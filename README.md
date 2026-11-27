@@ -75,9 +75,37 @@ Puis ouvrir http://localhost:8000 (redirige vers la documentation interactive `/
 | Point d'entrée | Commande |
 | --- | --- |
 | API | `uvicorn app.api:app --app-dir platform` |
-| Worker | `cd platform && celery -A app.worker worker -B` (-B : alertes chaque jour à 07:00, heure de Tunis) |
+| Worker | `cd platform && celery -A app.worker worker -B` (-B : alertes chaque jour à 07:00, heure de Tunis) ; il journalise chaque événement reçu (nom, identifiant, source) |
 | Voix (ébauche) | `uvicorn app.voice:app --app-dir platform --port 8001` |
 | CLI Rassed | `rassed import-afi`, `rassed alerts`, `rassed record-step`, `rassed or-demo 10 11 12` |
+
+## Bus d'événements
+
+Le code publie et s'abonne sur `kernel.events.bus` ; les modules n'importent que `kernel.events`.
+**Les abonnements se font avant que le processus ne commence à consommer** (au démarrage de l'API, du
+worker ou de la voix). Un événement reçu avant l'abonnement du gestionnaire est acquitté sans gestionnaire.
+
+Avec `EVENTS_TRANSPORT=redis`, les événements circulent sur le flux Redis `EVENTS_STREAM`, avec un groupe
+de consommateurs par rôle (`api`, `worker`, `voice`) : chaque rôle reçoit chaque événement, un seul
+consommateur de ce rôle le traite. En mode `memory` (forcé par la suite de tests), les gestionnaires s'exécutent tout de suite
+dans le processus de l'appelant.
+
+- **Livraison au moins une fois.** Une entrée est acquittée après le succès de ses gestionnaires ; une
+  entrée en échec ou interrompue est rejouée. **Un gestionnaire peut donc voir deux fois le même
+  `Event.id` et doit le tolérer.**
+- **Lettres mortes.** Après 5 tentatives où un gestionnaire a levé une exception (comptées dans
+  `<EVENTS_STREAM>:failures` ; une interruption ne compte pas), ou si l'entrée est illisible, elle passe
+  dans `<EVENTS_STREAM>:dead` avec sa raison. Ce flux existe, mais **rien ne le rejoue encore** : il se
+  consulte à la main.
+- **Redis injoignable à la publication.** L'événement est journalisé (nom et identifiant) et perdu ;
+  l'action qui l'a publié n'est pas refusée et l'appelant continue. Les journaux ne portent jamais les
+  données (`payload`) d'un événement.
+- **Limite de rétention.** Le flux est tronqué à environ `EVENTS_MAXLEN` entrées ; une entrée tronquée avant
+  qu'un rôle l'ait acquittée est perdue pour ce rôle (avertissement dans les journaux quand elle est
+  remarquée). Limite connue, non corrigée.
+
+La suite de tests tourne en mode `memory` ; les tests Redis (`pytest -m redis`) demandent
+`docker compose up -d redis` et sont ignorés sinon.
 
 ## Données Rassed
 
@@ -181,7 +209,10 @@ déclarer ses fonctions dans `contract.py`, l'ajouter à `MODULES` et au contrat
 | Variable | Rôle | Défaut |
 | --- | --- | --- |
 | `DATABASE_URL` | PostgreSQL commun (`postgres://` accepté) | `postgresql+psycopg://afi:afi_local@localhost:5433/afi` |
-| `REDIS_URL` | Redis (Celery, cache) | `redis://localhost:6379/0` |
+| `REDIS_URL` | Redis (Celery, cache, bus d'événements) | `redis://localhost:6379/0` |
+| `EVENTS_TRANSPORT` | `redis` (flux partagé entre processus) ou `memory` (un seul processus, tests) | `redis` (la suite de tests force `memory`) |
+| `EVENTS_STREAM` | nom du flux Redis du bus ; `<flux>:dead` et `<flux>:failures` en dérivent | `afi:events` |
+| `EVENTS_MAXLEN` | taille approximative à laquelle le flux est tronqué | `10000` |
 | `AS_OF` | date de calcul figée (démo reproductible) | aujourd'hui |
 | `RASSED_TENDER_SOURCE` | `db` ou `json` (lecture directe de `data/rassed/clean`) | `db` |
 | `RASSED_DATA_DIR`, `RASSED_RULES_FILE` | emplacements des données Rassed | `data/rassed`, `data/rassed/rules/rules_draft.yaml` |
