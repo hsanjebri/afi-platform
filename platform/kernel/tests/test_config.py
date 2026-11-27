@@ -2,13 +2,14 @@ import os
 from datetime import date
 
 import pytest
+from pydantic import ValidationError
 from sqlalchemy.engine import make_url
 
 from kernel.config import REPO_ROOT, RassedSettings, Settings, get_settings, legacy_env_names
 
 
 def _isolate(monkeypatch):
-    for name in ("DATABASE_URL", "REDIS_URL", "AS_OF", *[k for k in os.environ if k.startswith("RASSED_")]):
+    for name in ("DATABASE_URL", "REDIS_URL", "AS_OF", "EVENTS_TRANSPORT", "EVENTS_STREAM", "EVENTS_MAXLEN", *[k for k in os.environ if k.startswith("RASSED_")]):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setitem(Settings.model_config, "env_file", None)
     monkeypatch.setitem(RassedSettings.model_config, "env_file", None)
@@ -45,7 +46,48 @@ def test_default_database_is_neutral(isolated):
 
 def test_shared_settings_have_no_product_prefix(isolated):
     assert not Settings.model_config.get("env_prefix")
-    assert set(Settings.model_fields) == {"database_url", "redis_url", "as_of", "rassed"}
+    assert set(Settings.model_fields) == {
+        "database_url", "redis_url", "events_transport", "events_stream", "events_maxlen", "as_of", "rassed"
+    }
+
+
+def test_event_settings_defaults(isolated):
+    s = Settings(_env_file=None)
+    assert s.events_transport == "redis"
+    assert s.events_stream == "afi:events"
+    assert s.events_maxlen == 10_000
+
+
+def test_event_settings_from_env(isolated):
+    isolated.setenv("EVENTS_TRANSPORT", "memory")
+    isolated.setenv("EVENTS_STREAM", "custom:events")
+    isolated.setenv("EVENTS_MAXLEN", "500")
+    s = Settings(_env_file=None)
+    assert s.events_transport == "memory"
+    assert s.events_stream == "custom:events"
+    assert s.events_maxlen == 500
+
+
+@pytest.mark.parametrize("value", ["kafka", "", "REDIS"])
+def test_event_transport_rejects_unknown(isolated, value):
+    isolated.setenv("EVENTS_TRANSPORT", value)
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None)
+
+
+def test_event_stream_rejects_empty(isolated):
+    isolated.setenv("EVENTS_STREAM", "")
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None)
+
+
+def test_event_maxlen_bounds(isolated):
+    for bad in ("0", "-1"):
+        isolated.setenv("EVENTS_MAXLEN", bad)
+        with pytest.raises(ValidationError):
+            Settings(_env_file=None)
+    isolated.setenv("EVENTS_MAXLEN", "1")
+    assert Settings(_env_file=None).events_maxlen == 1
 
 
 def test_as_of_reads_the_neutral_name(isolated):

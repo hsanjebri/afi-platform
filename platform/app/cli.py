@@ -91,7 +91,9 @@ def main(argv: list[str] | None = None) -> int:
     p.set_defaults(func=_record_step)
 
     args = parser.parse_args(argv)
-    return args.func(args)
+    from app.bus import connected
+    with connected("cli", consume=False):
+        return args.func(args)
 
 
 if __name__ == "__main__":

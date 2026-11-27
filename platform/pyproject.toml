@@ -45,6 +45,7 @@ norecursedirs = ["scripts", ".*", "*.egg-info"]
 markers = [
     "integration: needs a running PostgreSQL (docker compose up)",
     "afi_data: needs AFI's data files in data/rassed/ (not in git)",
+    "redis: needs a running Redis (docker compose up -d redis)",
 ]
 addopts = "-q"
 
