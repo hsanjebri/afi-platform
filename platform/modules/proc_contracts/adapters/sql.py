@@ -36,6 +36,7 @@ tender_lots = Table(
     Column("days_left_to_j120", Integer),
     Column("dg_authorization_needed", Boolean),
     Column("board_after_j120", Boolean, nullable=False, default=False),
+    Column("commission_file_complete", DateTime),  # proc_contracts_0003 (#69)
     *[Column(c, DateTime) for c in _DATES],
     *[Column(c, Text) for c in _TEXTS],
 )
