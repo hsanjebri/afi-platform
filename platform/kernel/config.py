@@ -69,6 +69,9 @@ class Settings(BaseSettings):
                               validation_alias=AliasChoices("DATABASE_URL", "RASSED_DATABASE_URL"))
     redis_url: str = Field("redis://localhost:6379/0",
                            validation_alias=AliasChoices("REDIS_URL", "RASSED_REDIS_URL"))
+    events_transport: Literal["memory", "redis"] = Field("redis", validation_alias="EVENTS_TRANSPORT")
+    events_stream: str = Field("afi:events", min_length=1, validation_alias="EVENTS_STREAM")
+    events_maxlen: int = Field(10_000, ge=1, validation_alias="EVENTS_MAXLEN")
     as_of: date | None = Field(None, validation_alias=AliasChoices("AS_OF", "RASSED_AS_OF"))  # None = today
     rassed: RassedSettings = Field(default_factory=RassedSettings)
 
