@@ -1,4 +1,4 @@
-"""Print proc_or results for tenders 10, 11 and 12 (as of RASSED_AS_OF, default 2026-11-27).
+"""Print proc_or results for tenders 10, 11 and 12 (as of AS_OF, default 2026-11-27).
 
 Usage: python platform/scripts/or_demo.py [--json]   (same as: rassed or-demo 10 11 12)
 """
@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # platform/
-os.environ.setdefault("RASSED_AS_OF", "2026-11-27")
+os.environ.setdefault("AS_OF", "2026-11-27")
 
 from app.cli import main  # noqa: E402
 
