@@ -1,7 +1,7 @@
 # Database foundation: neutral settings, one schema per module, Alembic migrations
 
 - **Issue:** #3 (folds in #71; covers the migrations part of #70)
-- **Status:** Draft, revised after audit round 1
+- **Status:** Draft, revised after audit round 2
 - **Kind / product:** foundations · platform
 - **Modules touched:** `platform/kernel`, `platform/modules/*/migrations/` (new files only),
   `platform/modules/proc_contracts/adapters/sql.py`, `platform/app/tests/`, `platform/conftest.py`,
@@ -103,7 +103,8 @@ Architecture and tests:
 - `.github/workflows/tests.yml`: one job, `pip install -e ".[dev]"`, `lint-imports`, `pytest -rs`; no
   `services:` block, so every DB test skips in GitHub CI.
 - The image-test stage (`/dockerize-local`, `.claude/skills/implement-plan/image-tests.sh` in the main
-  checkout) runs `docker compose build api`, `up -d` (all services), then
+  checkout) runs `docker compose build` for every service that has a `build:` section (pipeline
+  change during this plan's review; before, it built only `api`), `up -d` (all services), then
   `docker compose run --rm --user root -v ./platform/conftest.py:/srv/platform/conftest.py:ro api sh -c
   "pip install -q -e '.[dev]' && lint-imports && pytest -rs"`. The compose file comes from the
   checkout under test, so compose changes in this plan apply there.
@@ -224,7 +225,12 @@ delivered as checks with stated limits, not as a proof. Two checks:
   `<module>_0001`.
 - Runtime (integration, after a full upgrade on an empty database, and on the compose database): no
   foreign key and no view crosses schemas, and no table, schema or extension exists beyond what the
-  migrations create (PostGIS's own `public.spatial_ref_sys` is the one allowed table in `public`).
+  migrations create: an explicit expected inventory of relations per schema, with extension-owned
+  relations (PostGIS's `spatial_ref_sys`, `geometry_columns`, `geography_columns`) excluded.
+- Safety of the tests themselves: every test that migrates down, drops or deletes runs on a temporary
+  database whose URL is rebuilt so nothing in the original URL can redirect it, through an engine that
+  checks `current_database()` on every connection and refuses anything without the `afi_test_` prefix
+  (U2). The only test that touches the configured database is read-only.
 
 What these checks **cannot** catch, stated here and in the test module's docstring: a schema named
 through a variable or computed value (`s = "identity"; Table(..., schema=s)`), SQL assembled from
@@ -320,22 +326,63 @@ the dispatching session provides; no unit installs anything.
 - **Files:** `platform/pyproject.toml`, `platform/kernel/testing.py` (new),
   `platform/kernel/tests/test_testing.py` (new)
 - **Change:**
-  - `pyproject.toml`: add `"alembic>=1.13"` to the runtime dependencies (it runs in the `migrate`
-    service). Nothing else in this file changes.
-  - `kernel/testing.py`: `@contextmanager def temporary_database(base_url: str | None = None) ->
-    Iterator[str]`. Takes `base_url` or `get_settings().database_url`; connects with an
-    `AUTOCOMMIT` engine (`NullPool`); `CREATE DATABASE "afi_test_<8 hex chars from uuid4>"`; yields the
-    URL with only the database name replaced (`make_url(...).set(database=name)`, rendered with
-    `render_as_string(hide_password=False)`); in `finally`, `DROP DATABASE IF EXISTS "<name>" WITH
-    (FORCE)` and dispose of the engine. Pure SQLAlchemy, no pytest import. Module docstring: used by
-    integration tests to get an empty database; needs a role allowed to create databases.
-- **Tests** (`kernel/tests/test_testing.py`, `@pytest.mark.integration`, skip with the existing
-  `if not db_available(): pytest.skip(...)` pattern):
-  - `test_temporary_database_is_empty_and_dropped`: inside the context, connecting to the yielded URL
-    works and `information_schema.tables` has no row outside `pg_catalog`/`information_schema`; after
-    the context, `SELECT 1 FROM pg_database WHERE datname = :name` returns nothing.
-  - `test_temporary_database_dropped_on_error`: an exception raised inside the context propagates and the
-    database is still dropped.
+  - `pyproject.toml`: add `"alembic>=1.16"` to the runtime dependencies (it runs in the `migrate`
+    service; 1.16 is the floor because U4 relies on its `path_separator` option). Nothing else in this
+    file changes.
+  - `kernel/testing.py` (pure SQLAlchemy, no pytest import). Module docstring: test support for
+    integration tests; the temporary database is the only database a destructive test may touch, and
+    every guard below exists so a test can never reach the configured database, which holds recorded
+    lifecycle events that cannot be re-imported. Contents:
+    - `TEMP_PREFIX = "afi_test_"`; `class NotATemporaryDatabase(RuntimeError)`.
+    - `temporary_url(base_url: str, name: str) -> str` (pure function, the redirect defence, ruling
+      (a)): **rebuild** the URL from its components with `URL.create(drivername, username, password,
+      host, port, database=name, query=kept)` where `kept` holds only the allow-listed query parameters
+      `sslmode`, `sslrootcert`, `sslcert`, `sslkey`, `connect_timeout`, `application_name`. Every other
+      parameter is dropped, in particular `dbname`, `database`, `host`, `hostaddr`, `port`, `service`,
+      `servicefile`, `options`, `target_session_attrs`. Raise `ValueError` if `name` does not start with
+      `TEMP_PREFIX`. Render with `render_as_string(hide_password=False)`.
+    - `require_temporary(connection) -> str` (ruling (b)): runs `SELECT current_database()` on the
+      given connection and returns the name, or raises `NotATemporaryDatabase` naming it when it does
+      not start with `TEMP_PREFIX`.
+    - `guarded_engine(url: str) -> Engine`: `create_engine(url, poolclass=NullPool)` plus a
+      `@event.listens_for(engine, "connect")` hook that runs the same `current_database()` check on
+      every new DBAPI connection (through a cursor) and raises `NotATemporaryDatabase` before the
+      connection is handed out. Every destructive call in the new tests (downgrade, adapter
+      `replace_all` which deletes rows, any `DROP`/`DELETE`) runs through an engine from this function,
+      so the check is on the very connection that would do the damage.
+    - `@contextmanager def temporary_database(base_url: str | None = None) -> Iterator[str]`: takes
+      `base_url` or `get_settings().database_url`. Refuses (raises `NotATemporaryDatabase`) when the
+      base URL's own database name starts with `TEMP_PREFIX`, so a misconfigured `DATABASE_URL` cannot
+      make the configured database look temporary. Connects with an `AUTOCOMMIT` `NullPool` engine on the
+      base URL; `CREATE DATABASE "afi_test_<8 hex chars from uuid4>"`; yields
+      `temporary_url(base_url, name)`; in `finally`, asserts the name it is about to drop starts with
+      `TEMP_PREFIX` (it built the name, so this is a last check against later edits), then
+      `DROP DATABASE IF EXISTS "<name>" WITH (FORCE)` and disposes of the engine.
+- **Tests** (`kernel/tests/test_testing.py`; ruling (c)):
+  - Unit, no DB: `test_temporary_url_cannot_be_redirected`, parametrised over base URLs carrying
+    `?dbname=afi`, `?database=afi`, `?host=elsewhere`, `?hostaddr=10.0.0.1`, `?port=1`,
+    `?service=prod`, `?options=-csearch_path%3Dx`, and a mix of these with `sslmode=require`: the result
+    of `temporary_url(base, "afi_test_x")` has `database == "afi_test_x"`, none of the dropped keys in
+    `make_url(result).query`, the same host/port/user as the base, and keeps `sslmode` when given.
+    `test_temporary_url_rejects_other_names`: a name without the prefix raises `ValueError`.
+  - Integration (`@pytest.mark.integration`, skip with the existing
+    `if not db_available(): pytest.skip(...)` pattern):
+    - `test_dbname_query_parameter_does_not_redirect`: with base URL = configured URL plus
+      `?dbname=<configured database name>` (the red team's case), inside `temporary_database(base)`,
+      a connection on the yielded URL reports `current_database()` equal to the temporary name, not
+      the configured one.
+    - `test_guarded_engine_refuses_the_configured_database`: `guarded_engine(configured URL)` raises
+      `NotATemporaryDatabase` on `connect()`, before any statement of the caller runs; and
+      `require_temporary` on a plain connection to the configured database raises too.
+    - `test_guarded_engine_accepts_a_temporary_database`: inside `temporary_database()`, a
+      `guarded_engine` connects and `require_temporary` returns the name.
+    - `test_temporary_database_refuses_a_prefixed_base`: a base URL whose database is named
+      `afi_test_something` raises `NotATemporaryDatabase` without creating anything.
+    - `test_temporary_database_is_empty_and_dropped`: inside the context, `information_schema.tables`
+      has no row outside `pg_catalog`/`information_schema`; after the context,
+      `SELECT 1 FROM pg_database WHERE datname = :name` returns nothing.
+    - `test_temporary_database_dropped_on_error`: an exception raised inside the context propagates and
+      the database is still dropped.
 - **Done when:** `pytest kernel -rs` green (integration tests skip without PostgreSQL),
   `lint-imports` passes.
 
@@ -420,13 +467,22 @@ the dispatching session provides; no unit installs anything.
       directory in `modules_dir` whose name does not start with `_` or `.`, that contains `contract.py`
       and a `migrations/` directory, sorted by name. Path-based only: never import `modules`.
     - `_config(owner, connection) -> alembic.config.Config`: `Config()` with
-      `script_location=str(Path(__file__).parent)`, `version_locations=str(owner.versions)`,
-      `attributes["owner"]=owner.name`, `attributes["connection"]=connection`.
-    - `upgrade(database_url: str | None = None, owners_: list[Owner] | None = None) -> None`: one
-      engine (`NullPool`) for the URL (default `get_settings().database_url`); for each owner in order,
+      `script_location=str(Path(__file__).parent)`, `path_separator="os"` (so `version_locations` is
+      split only on `os.pathsep`, never on spaces or commas: a checkout under a path containing a space
+      keeps its histories), `version_locations=str(owner.versions)`, `attributes["owner"]=owner.name`,
+      `attributes["connection"]=connection`. Set the options with `set_main_option`; `%` in a path must
+      be escaped as `%%` for Alembic's interpolation. A path containing `os.pathsep` (`:` on Linux)
+      is refused with a clear `ValueError` rather than silently split.
+    - Every public function takes `database_url: str | None = None, owners_: list[Owner] | None = None,
+      *, engine: Engine | None = None`. With `engine` given it is used as is (tests pass a
+      `kernel.testing.guarded_engine`, so every connection the runner opens is checked); otherwise one
+      `NullPool` engine is built from the URL (default `get_settings().database_url`) and disposed of at
+      the end.
+    - `upgrade(...) -> None`: for each owner in order,
       `with engine.begin() as conn: command.upgrade(_config(owner, conn), "head")`.
-    - `downgrade(database_url=None, owners_=None)`: same, reverse order, target `"base"`.
-    - `current(database_url=None, owners_=None) -> dict[str, str | None]`: owner name to the revision in
+    - `downgrade(...) -> None`: same, reverse order, target `"base"`. This is the operator command too, so
+      it carries no test-only guard itself; tests always call it with a guarded engine.
+    - `current(...) -> dict[str, str | None]`: owner name to the revision in
       `"<owner>".alembic_version`, `None` when the schema or table is absent (read with SQL, no Alembic
       command).
     - `heads(owners_=None) -> dict[str, str]`: owner to its head revision from
@@ -453,15 +509,25 @@ the dispatching session provides; no unit installs anything.
     migrations/), `gamma/` (migrations/ but no contract.py): result is `["kernel", "alpha"]` in that
     order. `test_owner_names_are_validated`: a name with a quote or uppercase is rejected.
     `test_kernel_history_has_one_head`: `heads([KERNEL_OWNER]) == {"kernel": "kernel_0001"}`.
+    `test_owner_path_with_space`: copy `kernel_0001_extensions.py` into
+    `tmp_path / "dir with space, and comma" / "versions"`; `heads([Owner("kernel", that_dir)])` finds
+    `kernel_0001` (fails if the path were split on spaces or commas).
+    `test_owner_path_with_pathsep_is_refused`: a versions path containing `os.pathsep` raises
+    `ValueError`.
   - Integration (`@pytest.mark.integration`, skip without `db_available()`), all inside
-    `temporary_database()` and with `owners_=[KERNEL_OWNER]` so this unit does not depend on module
-    migrations written in the same wave:
+    `temporary_database()`, all through `engine=guarded_engine(url)` (so a redirected URL would fail
+    closed), and with `owners_=[KERNEL_OWNER]` so this unit does not depend on module migrations
+    written in the same wave:
     - `test_kernel_upgrade_on_empty_database`: schema `kernel` exists, `kernel.alembic_version` holds
       `kernel_0001`, `pg_extension` lists `vector` and `postgis`, both in namespace `public`.
     - `test_upgrade_is_idempotent`: a second `upgrade` changes nothing and does not fail.
     - `test_downgrade_then_upgrade`: `downgrade` leaves `current() == {"kernel": None}` and no
       `vector`/`postgis` extension; `upgrade` again restores them.
-    - `test_cli_current`: `main(["current", "--database-url", url])` returns 0 and prints `kernel`.
+    - `test_cli_current`: `main(["current", "--database-url", url])` returns 0 and prints `kernel`
+      (read-only, so no guard is needed).
+    - `test_guarded_downgrade_refuses_the_configured_database`: `downgrade(engine=guarded_engine(
+      configured URL), owners_=[KERNEL_OWNER])` raises `NotATemporaryDatabase`, and the configured
+      database's `current()` is the same before and after.
 - **Done when:** `pytest kernel -rs` green, `lint-imports` passes (kernel still imports no module).
 
 ### U5: proc_contracts baseline migration and no runtime table creation
@@ -494,7 +560,8 @@ the dispatching session provides; no unit installs anything.
   arguments, e.g. `lot(1, get_args(TenderStatus)[0], opening=-10)` with `TenderStatus` from
   `modules.proc_contracts.contract`, so the test does not hard-code a status that PR #80 might rename):
   - `test_adapter_does_not_create_tables` (the #70 regression test, fails before because `create_all`
-    ran): in `temporary_database()`, `SqlRepository(create_engine(url)).replace_all([that lot], [])`
+    ran): in `temporary_database()`, with `engine = guarded_engine(url)` (never a plain
+    `create_engine`: `replace_all` deletes rows), `SqlRepository(engine).replace_all([that lot], [])`
     raises `SchemaNotMigrated`; afterwards `sqlalchemy.inspect(engine).get_table_names(schema=
     "proc_contracts")` is empty and the schema itself does not exist.
   - `test_reads_on_unmigrated_database_raise_schema_not_migrated`: `list_lots()`, `list_plan()`,
@@ -533,43 +600,77 @@ paths is touched by PR #80 or PR #81.
 - **Change:**
   - `conftest.py`: add an autouse fixture `_migrated_database(request)`: if the test has the
     `integration` marker and `kernel.db.db_available()` is true, run `kernel.migrations.upgrade()` once
-    per session (module-level flag), so integration tests against the configured database (for example
-    `test_sql.py`, `test_importers.py`) find their tables. Import `kernel` inside the fixture so
+    per session (module-level flag), so the remaining integration test against the configured database
+    (`proc_importers/tests/test_importers.py`) finds its tables. `upgrade` only adds; it never drops. Import `kernel` inside the fixture so
     collection does not need a database. Tests that use `temporary_database()` are unaffected.
   - `kernel/tests/test_migrations_all.py` (all `@pytest.mark.integration`, skip without
-    `db_available()`, each inside `temporary_database()`; reads modules only through SQL and paths):
+    `db_available()`; reads modules only through SQL and paths). Every test that migrates, downgrades or
+    writes does so inside `temporary_database()` through `engine=guarded_engine(url)`; the only test
+    touching the configured database (`test_configured_database_matches_migrations`) is read-only.
     - A module docstring stating what the runtime checks cannot catch (copied from the Approach's
       "cannot catch" paragraph): they inspect catalogue objects, so a query that reads another schema at
-      runtime is invisible to them.
-    - Shared helper in the file: `assert_database_matches_migrations(url)` checks (1) the set of schemas
-      outside `pg_catalog`, `information_schema`, `pg_toast*` and `public` equals
-      `{o.name for o in owners()}`; (2) the set of extensions in `pg_extension` equals
-      `{"plpgsql", "vector", "postgis"}`; (3) every table is in an owner schema, except
-      `public.spatial_ref_sys`; (4) `current(url) == heads()`.
+      runtime is invisible to them. It also states the safety rule: destructive calls only through a
+      guarded engine on a temporary database.
+    - `EXPECTED_RELATIONS: dict[str, set[str]]`, the explicit inventory the migrations must produce,
+      as a literal in the test file: `"kernel": {"alembic_version"}`, `"proc_contracts":
+      {"alembic_version", "tender_lots", "plan_items", "lifecycle_events"}`, every other owner from
+      `owners()`: `{"alembic_version"}` (built from the owner list, so a new module needs no edit until it
+      adds a table), and `"public": set()`. Relations that belong to an extension (a `pg_depend` row
+      with `deptype = 'e'` on the relation: PostGIS's `spatial_ref_sys`, `geometry_columns`,
+      `geography_columns`) are excluded from the inventory everywhere, because `kernel_0001` creates
+      them by creating the extension. A comment says: a migration that adds a table,
+      view or materialised view adds its name here in the same change. This is the spec for "no stray
+      tables": an unmigrated `identity.stray` fails it.
+    - Shared helper `assert_database_matches_migrations(engine)` (read-only queries) checks, and on
+      failure lists every difference:
+      1. the set of schemas outside `pg_catalog`, `information_schema`, `pg_toast*`, `pg_temp*` and
+         `public` equals `{o.name for o in owners()}`;
+      2. the set of extensions in `pg_extension` equals `{"plpgsql", "vector", "postgis"}`;
+      3. for every schema in `EXPECTED_RELATIONS`, the relations of kind table, partitioned table, view,
+         materialised view and foreign table (`pg_class.relkind in ('r','p','v','m','f')`), minus
+         extension members, equal the expected set exactly (sequences and indexes are not inventoried:
+         they belong to the tables); and no such relation exists in any other non-system schema;
+      4. no foreign key crosses schemas (`pg_constraint` with `contype = 'f'`, namespaces of `conrelid`
+         and `confrelid` differ: no row);
+      5. no view reads another schema: from `pg_depend` / `pg_rewrite` (or
+         `information_schema.view_table_usage`), no view in an owner schema or in `public` depends on a
+         relation in a different owner schema or in `public`; dependencies on `pg_catalog` and
+         `information_schema` are ignored, and so are extension-member views (PostGIS's catalogue views
+         read `pg_catalog`, which is expected);
+      6. `current(engine=engine) == heads()`.
+    - `test_inventory_check_catches_a_stray_table`: proves item 3 bites: after `upgrade` on a temporary
+      database, `CREATE TABLE identity.stray (id int)` through the guarded engine, then the helper raises
+      `AssertionError` naming `identity.stray`. Same for a cross-schema foreign key
+      (`CREATE TABLE audit.x (id int REFERENCES proc_contracts.lifecycle_events(id))`) and for a view in
+      one schema reading another, each on its own temporary database.
     - `test_command_upgrades_empty_database` (the Done when, as invoked, per ruling 1): in
       `temporary_database()`, run `subprocess.run([sys.executable, "-m", "kernel.migrations",
       "upgrade"], cwd=<platform dir>, env=os.environ | {"DATABASE_URL": url}, capture_output=True,
-      timeout=300)`; exit code 0; then `assert_database_matches_migrations(url)` and `proc_contracts`
-      has `tender_lots`, `plan_items`, `lifecycle_events`. Then run the same command with `current`:
-      exit 0 and one line per owner. Fails before (no `kernel.migrations` module).
-    - `test_upgrade_builds_every_schema_on_empty_database`: the same through the `upgrade(url)` function
+      timeout=300)`; exit code 0; then `assert_database_matches_migrations(guarded_engine(url))`. Then
+      run the same command with `current`: exit 0 and one line per owner. Fails before (no
+      `kernel.migrations` module). The subprocess only upgrades (non-destructive), and `url` comes from
+      `temporary_url`, so it cannot be redirected.
+    - `test_upgrade_builds_every_schema_on_empty_database`: the same through the `upgrade` function
       (keeps the failure readable when only the subprocess wiring breaks).
     - `test_configured_database_matches_migrations`: on the configured `DATABASE_URL` itself (the compose
       database in the image test, already migrated by the `migrate` service or the conftest fixture),
-      `assert_database_matches_migrations(get_settings().database_url)`. This is the check that catches
+      `assert_database_matches_migrations` with a plain engine, **read-only** (the helper issues only
+      `SELECT`s; this test never calls `upgrade`, `downgrade` or any write). It covers all six items,
+      foreign keys and views included, on the compose database. This is the check that catches
       objects the PostgreSQL image creates outside the migrations (such as `postgis_topology` and the
       `topology`/`tiger` schemas); temporary databases cannot see them because they are created from
       `template1`. It fails (it does not skip) when it finds extra objects, and the failure lists them:
       the configured database is meant to hold only migrated objects, which the README's "Base de
       données" subsection states.
-    - `test_no_foreign_key_crosses_schemas`: `pg_constraint` with `contype = 'f'` joined to the
-      namespaces of `conrelid` and `confrelid` returns no row with different namespaces.
-    - `test_no_view_reads_another_schema`: `information_schema.view_table_usage` returns no row where
-      `view_schema <> table_schema`.
-    - `test_full_round_trip`: `downgrade(url)` then `upgrade(url)` succeeds and `current == heads`.
-    - `test_upgrade_twice_is_a_no_op`.
+    - `test_full_round_trip`: with `engine=guarded_engine(url)`, `downgrade` then `upgrade` succeeds
+      and the helper passes.
+    - `test_upgrade_twice_is_a_no_op` (guarded engine).
+    (The foreign-key and view checks are items 4 and 5 of the helper, so they run on every database
+    the helper sees, the compose database included.)
   - `modules/proc_contracts/tests/test_baseline_migration.py` (all `@pytest.mark.integration`, skip
-    without `db_available()`, each inside `temporary_database()`, no `afi_data`; lots from
+    without `db_available()`, each inside `temporary_database()` and every engine from
+    `guarded_engine(url)` (these tests create tables, insert, `replace_all` and downgrade), no
+    `afi_data`; lots from
     `tests/helpers.py` as `lot(1, get_args(TenderStatus)[0], opening=-10)`, since `lot()` requires `n` and
     `status`):
     - `test_baseline_matches_adapter_tables`: after `kernel.migrations.upgrade(url)`, for each table in
@@ -645,13 +746,34 @@ paths is touched by PR #80 or PR #81.
     Fails before (no folders).
 - **Done when:** `pytest app -rs` green.
 
+### U9: Move the existing SQL round-trip tests off the configured database
+
+- **Module:** `platform/modules/proc_contracts` (tests only; the file is not in PR #80 or PR #81)
+- **Depends on:** U2 (`temporary_database`, `guarded_engine`), U4 (runner), U5, U6a, U6b (histories)
+- **Files:** `platform/modules/proc_contracts/tests/test_sql.py`
+- **Change:** today both tests write to the configured database: `test_sql_round_trip_matches_json`
+  replaces all lots through `SqlRepository().replace_all`, and `test_sql_record_event_round_trip`
+  records an event and then deletes `lifecycle_events` rows where `recorded_by == "pytest"`
+  (`:46-47`). Under the round-2 ruling no test may do that. Keep both tests, their markers
+  (`afi_data`, `integration`) and assertions, but run each inside `temporary_database()` with
+  `engine = guarded_engine(url)`, `kernel.migrations.upgrade(engine=engine)`, and
+  `SqlRepository(engine)` everywhere a repository is used. The cleanup delete stays, but only ever runs
+  on the temporary database (and is now redundant, since the database is dropped; keep it or remove
+  it, the guard makes it harmless either way). Keep the existing `db_available()` skip and its message
+  at the top of each test.
+- **Tests:** the file itself. `test_sql_round_trip_matches_json` and `test_sql_record_event_round_trip`
+  pass in the image test with AFI data present and skip without it, as today. A grep check in the
+  unit's report: no remaining `SqlRepository()` without an engine argument in the file.
+- **Done when:** `pytest modules/proc_contracts -rs` green; the file contains no call that can reach
+  the configured database.
+
 ## Dispatch waves
 
 | Wave | Units | Why these can run together |
 | --- | --- | --- |
 | 1 | U1, U2, U3 | No dependency. Disjoint files: U1 config/conftest/or_demo, U2 pyproject + kernel/testing, U3 compose/docker/.env.example/README. U2 adds Alembic; the session reinstalls before wave 2. |
 | 2 | U4, U5, U6a, U6b | All need Alembic (U2) and U4/U5 need `kernel.testing` (U2). Disjoint files: `kernel/migrations/` + `kernel/tests/test_migrations.py`; `proc_contracts/migrations/` + `adapters/sql.py` + `proc_contracts/tests/test_runtime_tables.py`; six module `migrations/` files each for U6a and U6b. No unit's test reads another unit's output: U4's integration tests use only the kernel owner, U5's tests use only the adapter on an unmigrated database, U6a/U6b have no test of their own in this wave (their test is in U8). |
-| 3 | U7, U8 | U7 needs U1 (conftest), U4, U5, U6a, U6b; U8 needs U5, U6a, U6b. Disjoint files: `kernel/tests/test_migrations_all.py` + `conftest.py` + `proc_contracts/tests/test_baseline_migration.py` versus `app/tests/test_schema_isolation.py`. |
+| 3 | U7, U8, U9 | U7 needs U1 (conftest), U4, U5, U6a, U6b; U8 needs U5, U6a, U6b; U9 needs U2, U4, U5, U6a, U6b. Disjoint files: `kernel/tests/test_migrations_all.py` + `conftest.py` + `proc_contracts/tests/test_baseline_migration.py`; `app/tests/test_schema_isolation.py`; `proc_contracts/tests/test_sql.py`. |
 
 ## Test strategy
 
@@ -666,7 +788,9 @@ it, not against the implementation:
 | `python -m kernel.migrations upgrade` builds every schema on an empty DB (#3 Done when, ruling 1) | `test_command_upgrades_empty_database` (subprocess, as invoked), `test_upgrade_builds_every_schema_on_empty_database` | no `kernel.migrations` module |
 | Extensions present, nothing created outside migrations | `test_kernel_upgrade_on_empty_database`, `test_configured_database_matches_migrations` (compose DB) | no `CREATE EXTENSION`; the PostGIS image's init script would add `postgis_topology` and the tiger schemas |
 | One history per module, each with a root revision | `test_every_module_has_one_root_revision` (U8), `test_owners_discovery`, `test_kernel_history_has_one_head` | no folders |
-| No module joins across schemas, within stated limits (ruling 2) | `test_no_module_reads_another_schema`, `test_checker_flags_cross_schema_access`, `test_checker_accepts_own_schema_and_prose`, `test_checker_known_limits` (static), `test_no_foreign_key_crosses_schemas`, `test_no_view_reads_another_schema`, `assert_database_matches_migrations` (runtime) | checker does not exist |
+| No module joins across schemas, within stated limits (ruling 2) | `test_no_module_reads_another_schema`, `test_checker_flags_cross_schema_access`, `test_checker_accepts_own_schema_and_prose`, `test_checker_known_limits` (static); `assert_database_matches_migrations` items 4 and 5 on temporary and compose databases, `test_inventory_check_catches_a_stray_table` (runtime) | checker does not exist |
+| No stray relations | `assert_database_matches_migrations` item 3 against `EXPECTED_RELATIONS`, `test_inventory_check_catches_a_stray_table` | no inventory |
+| Tests can never touch the configured database destructively (round 2 ruling) | `test_temporary_url_cannot_be_redirected` (incl. `?dbname=`), `test_dbname_query_parameter_does_not_redirect`, `test_guarded_engine_refuses_the_configured_database`, `test_temporary_database_refuses_a_prefixed_base`, `test_guarded_downgrade_refuses_the_configured_database` | no helper exists; `.set(database=...)` would keep `?dbname=` |
 | Baseline adopts runtime-created tables and matches the adapter | `test_baseline_adopts_runtime_created_tables`, `test_baseline_matches_adapter_tables`, `test_round_trip_after_migration` (U7) | no baseline exists |
 
 Commands, from `platform/`: `lint-imports`, `pytest -rs`. In GitHub CI there is no PostgreSQL, so every
@@ -706,6 +830,16 @@ part by the adoption test).
 - **A developer's `.env`** with product or legacy names: settings tests are isolated from it through
   both classes' `env_file` (U1, `test_isolation_ignores_dotenv`).
 - **Owner name with a quote or uppercase**: rejected before interpolation into SQL (U4).
+- **`DATABASE_URL` carrying `?dbname=`, `?service=`, `?host=` or similar**: the temporary URL is
+  rebuilt from components with an allow-list of query parameters, so the test connects to the
+  temporary database; if anything still resolved elsewhere, the guarded engine refuses the connection
+  (U2).
+- **Configured database itself named with the `afi_test_` prefix**: `temporary_database` refuses to run,
+  so the guard cannot be fooled by a misnamed production database (U2).
+- **Checkout path with a space or comma**: `path_separator="os"` keeps it whole; a path containing
+  `os.pathsep` is refused with a clear error (U4).
+- **A table created by hand in a module schema**: fails the inventory check on the temporary and the
+  compose databases (U7).
 - **Legacy and neutral env names both set**: neutral wins, no warning (U1). Legacy only: works, warns.
   `AS_OF=""`: `None` (today).
 - **Unmigrated database at runtime**: every SQL adapter method raises `SchemaNotMigrated` with the
@@ -749,15 +883,16 @@ part by the adoption test).
   `proc_contracts/adapters/http.py` (through the service). All now require a migrated database; compose
   guarantees it through `migrate`; locally the README adds the command before `rassed import-afi`.
 - **Existing DB tests**: `proc_contracts/tests/test_sql.py` (imports `lifecycle_events` from
-  `adapters.sql`, still exported) and `proc_importers/tests/test_importers.py:25` find their tables
-  through the conftest fixture (U7).
+  `adapters.sql`, still exported) moves to a temporary database (U9).
+  `proc_importers/tests/test_importers.py:25` still uses the configured database and finds its tables
+  through the conftest fixture (U7); see the residual in Risks.
 - **Schema**: new schemas `kernel` and one per module; new `alembic_version` table in each; extensions
   `vector`, `postgis` in `public`; `proc_contracts` tables unchanged in shape.
 - **Module boundaries**: no new cross-module import; `lint-imports` must pass after every wave. The
   kernel contract "depends on no module" holds because discovery is path-based.
 - **Infrastructure**: `docker-compose.yml` (new `migrate` service, new postgres image, new defaults),
-  the image-test script (builds `api`, `up -d` builds `afi-postgres:dev` and runs `migrate` before
-  `api`), `platform/Dockerfile` (no change: everything new lives under `kernel/` and `modules/`, which it
+  the image-test script (builds every service with a `build:` section, so both `afi-platform:dev` and
+  `afi-postgres:dev` from this checkout; `up -d` then runs `migrate` before `api`), `platform/Dockerfile` (no change: everything new lives under `kernel/` and `modules/`, which it
   already copies). GitHub CI (`tests.yml`): no change; integration tests keep skipping there.
 - **Open PRs**: PR #80 edits `proc_contracts/contract.py`, `service.py`, `tests/test_alerts.py` and
   `proc_rules`/`proc_importers` files: none is touched here. PR #81 edits `kernel/data_levels.py` and the
@@ -786,13 +921,23 @@ part by the adoption test).
   remove the forwarding properties from `Settings`. Not done here to avoid editing files PR #80 changes.
 - Non-blocking: GitHub CI has no PostgreSQL service, so the new integration tests run only in the image
   test. Adding a CI service with this image belongs to #17 (CI image builds).
+- Non-blocking, residual from the round-2 ruling: `proc_importers/tests/test_importers.py:25`
+  (`test_import_afi_into_db`, `afi_data` and `integration`) still imports into the configured
+  database. It replaces lots and plan items (re-importable from AFI files) and never deletes
+  `lifecycle_events`, but it does overwrite lot statuses that recorded events updated. Moving it to a
+  temporary database means editing a file open PR #80 changes, so it is a follow-up once PR #80 has
+  merged; the decision-maker may instead rule that this plan takes it on, which would add the file to
+  U9. The other pre-existing configured-database test, `proc_contracts/tests/test_sql.py`, is moved to
+  a temporary database by U9.
 - Open blocker issues: none (#3 lists no `Blocked by`).
 - No `BLOCKING` question.
 
 ## Verification
 
 1. Gates from `platform/`: `lint-imports`, `pytest -rs` after every wave.
-2. Image test (`/dockerize-local`): compose builds `afi-platform:dev` and `afi-postgres:dev`; `migrate`
+2. Image test (`/dockerize-local`): the script runs `docker compose build` for every service with a
+   `build:` section, so `afi-platform:dev` and `afi-postgres:dev` are both built from this checkout
+   (no stale cached PostgreSQL image without PostGIS); `migrate`
    exits 0; `docker compose run --rm api python -m kernel.migrations current` lists `kernel` and the 13
    module owners at their `_0001` heads; `pytest -rs` inside the image runs the integration tests of U2,
    U4, U5, U7 (not skipped), including `test_configured_database_matches_migrations` on the compose
@@ -875,3 +1020,60 @@ Round 1, Codex `gpt-6.1-sol` at effort `max`, plus two rulings by the decision-m
 **Could not be checked:** whether the init-script path and `postgresql-16-pgvector` package hold for
 the `postgis/postgis:16-3.5` tag at build time. Both are checked by the image build and by
 `test_configured_database_matches_migrations` in the image test.
+
+### Round 2
+
+Codex `gpt-6.1-sol` at effort `max`, plus the decision-maker's ruling on the blocker and a pipeline
+change.
+
+- **Audit verdict:** SOUND WITH FIXES
+- **Red team verdict:** DO NOT IMPLEMENT (one blocker)
+
+**Raised and fixed**
+
+- *Temporary-database isolation can fail (red team blocker):* `make_url(...).set(database=...)` keeps
+  a `?dbname=` query parameter, which psycopg honours, so a downgrade test could have reached the
+  configured database and its recorded lifecycle events. Fixed with defence in depth, per the ruling:
+  - (a) `temporary_url` rebuilds the URL from its components with an allow-list of query parameters
+    (`sslmode`, `sslrootcert`, `sslcert`, `sslkey`, `connect_timeout`, `application_name`). It drops
+    `dbname`, `database`, `host`, `hostaddr`, `port`, `service`, `servicefile`, `options` and the rest.
+  - (b) `guarded_engine` checks `SELECT current_database()` on every new connection and refuses
+    anything without the `afi_test_` prefix. Every downgrade, drop, delete and `replace_all` in the
+    new tests goes through such an engine, and the runner takes an `engine=` argument for this.
+    `temporary_database` also refuses a configured database whose own name has the prefix.
+  - (c) Tests prove both: the parametrised URL test (including `?dbname=`), a live `?dbname=` test
+    on PostgreSQL, the guarded engine refusing the configured database, a guarded downgrade refusing
+    it with `current()` unchanged, and the refusal of a prefixed base.
+  - The ruling covers every destructive test, so the pre-existing `proc_contracts/tests/test_sql.py`,
+    which wrote to the configured database and deleted event rows there, moves to a temporary
+    database (new U9, wave 3).
+- *Stray tables pass the runtime guard (audit major, red team major):* the helper now compares an
+  explicit `EXPECTED_RELATIONS` inventory per schema. It covers tables, views, materialised views,
+  partitioned and foreign tables, excluding extension members. `test_inventory_check_catches_a_stray_table`
+  shows that `identity.stray`, a cross-schema foreign key and a cross-schema view each fail it.
+- *Compose database lacked the foreign-key and view checks (audit minor):* both are now items of the
+  shared helper. `test_configured_database_matches_migrations` therefore runs them on the compose
+  database, read-only.
+- *Paths with spaces break history discovery (red team major):* `_config` sets
+  `path_separator="os"`, so `version_locations` is split only on `os.pathsep`. A path containing
+  `os.pathsep` is refused with a clear error. `test_owner_path_with_space` uses a directory named with
+  a space and a comma. The Alembic floor rises to 1.16 for that option.
+- *Inventory and view rules would misfire on PostGIS's own catalogue views (found while fixing the
+  above):* `geometry_columns` and `geography_columns` sit in `public` and read `pg_catalog`. Extension
+  members are excluded from the inventory, and view dependencies on `pg_catalog` and
+  `information_schema` are ignored.
+- *Image gate need not build PostgreSQL (audit major, red team minor):* resolved by the pipeline
+  change, since the image-test script now builds every service with a `build:` section. The Current
+  state, Interaction surface and Verification text now say so.
+
+**Raised and rejected:** none.
+
+**Residual, for the decision-maker:** `proc_importers/tests/test_importers.py` (an `afi_data` test)
+still imports into the configured database. It touches only re-importable lots and plan items, never
+`lifecycle_events`, but it does overwrite lot statuses. Moving it means editing a file that open PR #80
+changes, so the plan leaves it as a follow-up (Risks). The decision-maker may instead rule that this
+plan takes it on.
+
+**Could not be checked:** the exact name of the Alembic separator option in the installed version
+(`path_separator` from 1.16, `version_path_separator` before). `test_owner_path_with_space` fails if
+the wrong option is set, so the implementer sees it at once.
