@@ -1,22 +1,114 @@
+import os
 from datetime import date
 
-from kernel.config import REPO_ROOT, Settings
+import pytest
+from sqlalchemy.engine import make_url
+
+from kernel.config import REPO_ROOT, RassedSettings, Settings, get_settings, legacy_env_names
 
 
-def test_paths_resolve_from_repo_root():
-    s = Settings(as_of=date(2026, 11, 27), data_dir="data/rassed",
-                 rules_file="data/rassed/rules/rules_draft.yaml")
-    assert s.rules_path == REPO_ROOT / "data/rassed/rules/rules_draft.yaml"
-    assert s.rules_path.exists()  # rule catalogue is tracked in git
-    assert s.clean_dir == REPO_ROOT / "data/rassed/clean"
-    assert s.today() == date(2026, 11, 27)
+def _isolate(monkeypatch):
+    for name in ("DATABASE_URL", "REDIS_URL", "AS_OF", *[k for k in os.environ if k.startswith("RASSED_")]):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setitem(Settings.model_config, "env_file", None)
+    monkeypatch.setitem(RassedSettings.model_config, "env_file", None)
 
 
-def test_shared_env_names_and_driver(monkeypatch):
-    monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@db:5432/x")
-    monkeypatch.setenv("REDIS_URL", "redis://cache:6379/1")
-    monkeypatch.setenv("RASSED_AS_OF", "")
+@pytest.fixture
+def isolated(monkeypatch):
+    _isolate(monkeypatch)
+    return monkeypatch
+
+
+def test_isolation_ignores_dotenv(monkeypatch, tmp_path):
+    dotenv = tmp_path / ".env"
+    dotenv.write_text("RASSED_TENDER_SOURCE=json\nAS_OF=2000-01-01\n")
+    _isolate(monkeypatch)
+    monkeypatch.setitem(Settings.model_config, "env_file", dotenv)
+    monkeypatch.setitem(RassedSettings.model_config, "env_file", dotenv)
     s = Settings()
+    assert s.rassed.tender_source == "json"
+    assert s.as_of == date(2000, 1, 1)
+    monkeypatch.setitem(Settings.model_config, "env_file", None)
+    monkeypatch.setitem(RassedSettings.model_config, "env_file", None)
+    s = Settings()
+    assert s.rassed.tender_source == "db"
+    assert s.as_of is None
+
+
+def test_default_database_is_neutral(isolated):
+    url = make_url(Settings(_env_file=None).database_url)
+    assert url.database == "afi"
+    assert url.username == "afi"
+    assert "rassed" not in url.render_as_string(hide_password=False)
+
+
+def test_shared_settings_have_no_product_prefix(isolated):
+    assert not Settings.model_config.get("env_prefix")
+    assert set(Settings.model_fields) == {"database_url", "redis_url", "as_of", "rassed"}
+
+
+def test_as_of_reads_the_neutral_name(isolated):
+    isolated.setenv("AS_OF", "2026-01-02")
+    s = Settings(_env_file=None)
+    assert s.as_of == date(2026, 1, 2)
+    assert s.today() == date(2026, 1, 2)
+    isolated.setenv("AS_OF", "")
+    assert Settings(_env_file=None).as_of is None
+
+
+def test_legacy_names_still_work(isolated):
+    isolated.setenv("RASSED_AS_OF", "2026-03-04")
+    isolated.setenv("RASSED_DATABASE_URL", "postgresql://u:p@old:5432/x")
+    isolated.setenv("RASSED_REDIS_URL", "redis://old:6379/1")
+    s = Settings(_env_file=None)
+    assert s.as_of == date(2026, 3, 4)
+    assert s.database_url == "postgresql+psycopg://u:p@old:5432/x"
+    assert s.redis_url == "redis://old:6379/1"
+    isolated.setenv("AS_OF", "2026-05-06")
+    isolated.setenv("DATABASE_URL", "postgresql://u:p@new:5432/x")
+    isolated.setenv("REDIS_URL", "redis://new:6379/2")
+    s = Settings(_env_file=None)
+    assert s.as_of == date(2026, 5, 6)
+    assert s.database_url == "postgresql+psycopg://u:p@new:5432/x"
+    assert s.redis_url == "redis://new:6379/2"
+
+
+def test_legacy_names_warn(isolated):
+    assert legacy_env_names({"RASSED_AS_OF": "x"}) == [("RASSED_AS_OF", "AS_OF")]
+    assert legacy_env_names({"RASSED_AS_OF": "x", "AS_OF": "y"}) == []
+    assert legacy_env_names({}) == []
+    isolated.setenv("RASSED_AS_OF", "2026-03-04")
+    get_settings.cache_clear()
+    try:
+        with pytest.warns(DeprecationWarning, match="AS_OF"):
+            get_settings()
+    finally:
+        get_settings.cache_clear()
+
+
+def test_product_settings_are_namespaced(isolated):
+    isolated.setenv("RASSED_TENDER_SOURCE", "json")
+    s = Settings(_env_file=None)
+    assert s.rassed.tender_source == "json"
+    assert s.tender_source == "json"
+    assert RassedSettings.model_config["env_prefix"] == "RASSED_"
+
+
+def test_paths_resolve_from_repo_root(isolated):
+    r = RassedSettings(data_dir="data/rassed", rules_file="data/rassed/rules/rules_draft.yaml", _env_file=None)
+    assert r.rules_path == REPO_ROOT / "data/rassed/rules/rules_draft.yaml"
+    assert r.rules_path.exists()  # rule catalogue is tracked in git
+    assert r.clean_dir == REPO_ROOT / "data/rassed/clean"
+    assert r.raw_dir == REPO_ROOT / "data/rassed/raw"
+    assert Settings(as_of=date(2026, 11, 27), _env_file=None).today() == date(2026, 11, 27)
+
+
+def test_shared_env_names_and_driver(isolated):
+    isolated.setenv("DATABASE_URL", "postgresql://u:p@db:5432/x")
+    isolated.setenv("REDIS_URL", "redis://cache:6379/1")
+    isolated.setenv("AS_OF", "")
+    s = Settings(_env_file=None)
     assert s.database_url == "postgresql+psycopg://u:p@db:5432/x"
     assert s.redis_url == "redis://cache:6379/1"
     assert s.as_of is None
