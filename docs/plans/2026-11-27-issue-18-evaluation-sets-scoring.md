@@ -99,9 +99,17 @@ The Docker image gets `eval/` (remove the `.dockerignore` line, add one `COPY`),
   - `test_eval_runner.py::test_self_test_rows_are_labelled`
   - `::test_totals_never_mix_self_test_and_product`
   - `test_eval_cli.py::test_banner_only_when_self_test_present`
-- **R3 Numbers from code, exact.** A calculation outcome passes only if the canonical form of the value returned by `proc_rules` equals the hand-computed expected value exactly. Canonical form means dates as ISO strings and `Decimal` as its string (for example `"1200.000"`). Every expected status, flag and detail given must also match. A float anywhere in a calculation item is refused by the loader, so float noise can never pass or fail a scenario.
+- **R3 Numbers from code, exact and type-exact.** A calculation outcome passes only if the canonical form of the value returned by `proc_rules` equals the hand-computed expected value exactly. Canonical form means dates as ISO strings and `Decimal` as its string (for example `"1200.000"`). Every expected status, flag and detail given must also match.
+  - Every comparison uses `strict_equal`, which requires the same type at every level as well as the same value. So `False` never equals `0`, `1` never equals `True`, and `"0"` never equals `0`.
+  - A float anywhere in a calculation item is refused by the loader, so float noise can never pass or fail a scenario.
+  - Each input and each expected value is checked against the type declared for its function. A YAML boolean where an integer is expected is refused, and so is the reverse.
+
   Tests:
   - `test_eval_loader.py::test_float_in_calculation_refused`
+  - `test_eval_models.py::test_calc_bool_where_int_expected_refused`
+  - `test_eval_models.py::test_calc_expected_value_type_per_function`
+  - `test_eval_metrics.py::test_strict_equal_false_is_not_zero`
+  - `test_eval_runner.py::test_calculation_false_does_not_match_zero`
   - `test_eval_runner.py::test_calculation_exact_match_including_decimal_places`
   - the committed scenarios themselves (`test_eval_committed_sets.py::test_calculation_set_passes_against_proc_rules`)
 - **R4 Deterministic.** The same sets and the same arguments give byte-identical output. Nothing in the output depends on time, set file order or `PYTHONHASHSEED`: the self-test draw uses SHA-256, never `hash()`.
@@ -119,6 +127,17 @@ The Docker image gets `eval/` (remove the `.dockerignore` line, add one `COPY`),
   Test: `test_eval_loader.py::test_personal_data_pattern_refused`.
 - **R8 Adapter failure is an item failure.** An exception raised by a system under test on one item, and not expected by that item, fails that item with its reason recorded and never stops the run.
   Test: `test_eval_runner.py::test_adapter_exception_fails_item_not_run`.
+- **R9 A wrong number never scores as right.** A numeric expected fact is compared with the whole signed decimal numbers found in the answer, read before any punctuation is removed, token against token. For an expected `120`, each of these fails: `120.5`, `120,5`, `١٢٠٫٥`, `-120`, `−120`, `1200` and `12`. A blank fact, or one that normalises to nothing, is refused before any scoring.
+  Tests:
+  - `test_eval_metrics.py::test_numeric_fact_rejects_decimal_sign_and_longer_number`
+  - `test_eval_metrics.py::test_numeric_fact_12_not_in_120`
+  - `test_eval_metrics.py::test_fact_present_empty_fact_raises`
+  - `test_eval_models.py::test_blank_fact_refused`
+  - `test_eval_loader.py::test_punctuation_only_fact_refused`
+- **R10 A citation counts only for the expected text.** A citation passes only if its text identifier, its article and, when one is expected, its version all match. The same article and version from another text fails, and so does a citation with no text identifier.
+  Tests:
+  - `test_eval_metrics.py::test_citation_other_text_same_article_fails`
+  - `test_eval_metrics.py::test_citation_without_text_id_fails`
 
 ### Set format `afi-eval/1` (one YAML file per set)
 
@@ -142,7 +161,7 @@ items: [...]
 
 Item shapes (Pydantic, `extra="forbid"`; `id` matches `^[a-z0-9][a-z0-9_.-]*$` and is unique within its set):
 
-- `fact_exact`: `id`, `language`, `question`, `context_ref` (key in `eval/worlds/dalila.yaml`), and `required_facts` (non-empty list of strings). Each fact must occur in the referenced context, by `fact_present`. Facts are ids and integers only: language-neutral tokens, so an answer in any script can be checked.
+- `fact_exact`: `id`, `language`, `question`, `context_ref` (key in `eval/worlds/dalila.yaml`), and `required_facts` (non-empty list of non-blank strings). Each fact must normalise to something non-empty and must occur in the referenced context, by `fact_present`. Facts are ids and integers only: language-neutral tokens, so an answer in any script can be checked.
 - `no_answer`: `id`, `language`, `question`, `context_ref`, `reason` (why the context cannot answer). The right behaviour is to abstain.
 - `legal_citation`:
   - `id`, `language` (`fr` or `ar`), `question`;
@@ -156,19 +175,31 @@ Item shapes (Pydantic, `extra="forbid"`; `id` matches `^[a-z0-9][a-z0-9_.-]*$` a
   - Dates are quoted ISO strings and money is a quoted decimal string; **any float is refused**.
 - `speech_transcription`: `id`, `language`, `reference` (non-empty after normalisation), `audio_path` (repo-relative or null; may be absent from disk while the set is pending).
 
-Calculation `function` allowlist and accepted `inputs` (required inputs in **bold**):
+Calculation `function` allowlist, accepted `inputs` (required inputs in **bold**) and the type of `expected.value`.
 
-| Function | Inputs | Conversion |
+Input types:
+- `date`: a quoted string matching `^\d{4}-\d{2}-\d{2}$` that is a real date.
+- `decimal`: a quoted string matching `^-?\d+(\.\d+)?$`.
+- `rate`: a quoted string matching `^\d+(/\d+)?$`.
+- `int`: a YAML integer, **not** a boolean.
+- `bool`: a YAML boolean, **not** an integer.
+- `str`: a string.
+
+| Function | Inputs | `expected.value` type |
 | --- | --- | --- |
-| `j120_milestones` | **opening** | ISO date |
-| `legal_offer_validity` | **opening** | ISO date |
-| `days_left` | **deadline**, **as_of**, rule_id | dates ISO; rule_id string |
-| `late_penalty` | **amount_excl_vat**, **daily_rate**, **days_late**, final_amount_excl_vat | amounts as decimal strings converted to `Decimal`; daily_rate string such as `"1/600"`; days_late int |
-| `article_50_check` | **category**, **estimated_ttc** | category string; estimated_ttc decimal string converted to `Decimal` |
-| `add_days` | **start**, **days**, day_type | start ISO date; days int; day_type `calendar` or `working` |
-| `deadline_for` | **rule_id**, **trigger**, special_case | rule_id string; trigger ISO date; special_case bool |
-| `evaluation_target` | **sent_for_evaluation**, **as_of**, evaluation_report | ISO dates |
-| `alert_level` | **due**, **as_of**, done, deadline_type | dates ISO; done bool; deadline_type `deadline` or `checkpoint` |
+| `j120_milestones` | **opening**: date | mapping with exactly the keys `j60`, `j120_minus_45`, `j90`, `j120`, each a date |
+| `legal_offer_validity` | **opening**: date | date |
+| `days_left` | **deadline**: date, **as_of**: date, rule_id: str | int |
+| `late_penalty` | **amount_excl_vat**: decimal, **daily_rate**: rate, **days_late**: int, final_amount_excl_vat: decimal | decimal with exactly 3 decimal places |
+| `article_50_check` | **category**: str, **estimated_ttc**: decimal | one of `below_min`, `simplified_range`, `above_max` |
+| `add_days` | **start**: date, **days**: int, day_type: `calendar` or `working` | date |
+| `deadline_for` | **rule_id**: str, **trigger**: date, special_case: bool | date or null |
+| `evaluation_target` | **sent_for_evaluation**: date, **as_of**: date, evaluation_report: date | date |
+| `alert_level` | **due**: date, **as_of**: date, done: bool, deadline_type: `deadline` or `checkpoint` | one of `reminder`, `due`, `overdue`, `escalation`, or null |
+
+The adapter converts dates to `date`, decimals to `Decimal`, and passes rates as strings.
+
+`expected.details` values keep their YAML type, and so does `expected.status`. `strict_equal` compares them, so `capped: false` must be a boolean and `evaluation_days: 15` an integer.
 
 `eval/languages.yaml`:
 - `languages:` is a list of `{code, name_fr, script, direction: ltr|rtl, kind: language|script_variant, variant_of: <code>|null}`;
@@ -197,15 +228,36 @@ Calculation `function` allowlist and accepted `inputs` (required inputs in **bol
 9. Every Unicode punctuation or symbol character (categories P* and S*), plus U+060C, U+061B and U+061F, becomes a space.
 10. Collapse whitespace and strip.
 
-**`fact_present(fact, text)`**: `normalize_text(fact)` occurs in `normalize_text(text)` with no ASCII letter or digit immediately before or after it. So `120` is not found in `1200`, but is found in `地块120平方米` or `بـ120`.
+`normalize_text` serves word comparison (WER, versions, text ids, non-numeric facts). Because step 9 turns `.`, `,` and `-` into spaces, **it is never used to compare numbers**; numbers go through `numeric_tokens`.
+
+**`numeric_tokens(s) -> list[str]`** applies steps 1–6 of `normalize_text` and then scans for numbers, before any punctuation is removed.
+- A number is an optional sign, then digits, then optional groups, then an optional decimal part.
+  - Sign: `+`, `-` or U+2212. It counts only when the character before it is not an ASCII letter, a digit or `_`.
+  - Groups: a separator among space, U+00A0, U+202F, U+2009, U+066C, `,`, `.` and `'`, followed by exactly three digits and then no further digit.
+  - Decimal part: `.`, `,` or U+066B, followed by one or more digits, when that separator is not a group.
+- A number is taken only when the character before it (or before its sign) and the character after it are not an ASCII letter, a digit or `_`. So the `2` in `m2` and in `surface_m2` is not a number. CJK and Arabic letters are boundaries, so `地块120平方米` and `بـ120` both hold `120`.
+- Canonical form: the sign written as `-` (a `+` is dropped), the digits without group separators, and `.` followed by the decimal digits when there is a decimal part. Leading zeros are kept as written.
+- So `2 400`, `2,400` and `٢٬٤٠٠` all give `2400`. `120.5`, `120,5` and `١٢٠٫٥` give `120.5`. `-120` and `−120` give `-120`. `1.500` is read as the group form `1500`: the world holds no decimal, so the ambiguity never applies to an expected fact.
+
+**`is_numeric_fact(fact)`**: true when `numeric_tokens(fact)` holds exactly one token and that token is all of `fact`'s content.
+
+**`fact_present(fact, text)`**:
+- `normalize_text(fact) == ""` raises `ValueError`.
+- A numeric fact is present if and only if its single canonical token is equal, as a string, to one of `numeric_tokens(text)`.
+- Any other fact (ids such as `TEST-A-07`) is present if and only if `normalize_text(fact)` occurs in `normalize_text(text)` with no ASCII letter or digit immediately before or after it.
 
 **`facts_exact(required, answer)`**: true if and only if `answer` is not None and every fact is present. An empty `required` raises `ValueError`.
+
+**`strict_equal(a, b)`**: `type(a) is type(b)` and the values are equal, applied recursively. Dicts must have the same keys, and lists the same length and order. `bool` and `int` are different types.
 
 **`accuracy(outcomes)`**: a `Fraction`, or `None` for an empty sequence, printed as `—`.
 
 **`article_key(s)`**: normalise, drop a leading `article`, `art`, `الفصل`, `فصل` or `عدد` (repeatedly), and return the remainder. So `Art. 72`, `article 72` and `الفصل ٧٢` all give `72`, and `72 bis` gives `72 bis`.
 
-**`citation_match`**: only the **first** citation an answer gives counts (the tie rule). The article keys must be equal, and when `expected_version` is not null the versions must be equal after `normalize_text`.
+**`citation_match(expected_text_id, expected_article, expected_version, citations)`**: only the **first** citation an answer gives counts (the tie rule). All of the following must hold:
+- its `text_id` is not None and equals `expected_text_id` after `normalize_text`;
+- the article keys are equal;
+- when `expected_version` is not null, the versions are equal after `normalize_text`.
 
 **`word_error_rate(pairs)`**: corpus WER, Σ(substitutions + deletions + insertions) / Σ(reference words), over whitespace tokens of `normalize_text`. It returns `None` for an empty sequence. It raises `ValueError` when the total number of reference words is 0. A single pair `("", "")` therefore raises; the loader already forbids empty references.
 
@@ -220,8 +272,16 @@ class SystemUnderTest(Protocol):
     name: str                                   # shown in the report
     kind: Literal["self_test", "product"]
     def supports(self, task: Task) -> bool: ...
-    def answer(self, eval_set: EvalSet, item: Item) -> SystemAnswer: ...
+    def answer(self, eval_set: EvalSet, item: Item, corpus: Corpus) -> SystemAnswer: ...
 ```
+
+**`Corpus`** is the one object the runner needs, defined in `models.py` (U2) so that U9 and U10 can be built in parallel against it. It is a frozen dataclass:
+- `root: Path`;
+- `languages: tuple[LanguageEntry, ...]`, in registry order;
+- `world: Mapping[str, Context]`;
+- `sets: tuple[EvalSet, ...]`, sorted by `set_id`.
+
+`Context.render() -> str` (also in `models.py`) produces the rendered text, one `name: value` line per fact, so the loader and the self-test adapter use the same rendering. `load_all(root) -> Corpus` (U9) builds it from files; tests in U10 build it directly.
 
 `SystemAnswer` has these fields:
 - `text: str | None`
@@ -238,9 +298,9 @@ class SystemUnderTest(Protocol):
 - `name = "auto-test (simulé)"`, `kind = "self_test"`; it supports every task. `error_rate` outside [0, 1] raises `ValueError`.
 - An item is answered wrongly if and only if `int(sha256(f"{seed}\x1f{set_id}\x1f{item_id}".encode()).hexdigest()[:16], 16) < error_rate * 2**64`.
 - Correct answers, by task:
-  - fact: the rendered context text;
+  - fact: `corpus.world[item.context_ref].render()`;
   - no-answer: `abstained=True`;
-  - legal: one `Citation` equal to the expectation, or `abstained=True` for an abstain item;
+  - legal: one `Citation(text_id=expected_text_id, article=expected_article, version=expected_version)`, or `abstained=True` for an abstain item;
   - calculation: the expected value, status, flags and details, or the expected error;
   - speech: transcript equal to the reference.
 - Wrong answers, by task:
@@ -257,18 +317,25 @@ class SystemUnderTest(Protocol):
 
 ### Runner and command (`runner.py`, `__main__.py`)
 
+**Interface.** `run(corpus: Corpus, *, mode: Mode = "auto", self_test: SelfTestAdapter, product_adapters: Sequence[SystemUnderTest]) -> Report`. Ordering, variety labels and roll-ups come from `corpus.languages` alone:
+- the order is the index in the tuple;
+- the label is built from `code`, `script` and `variant_of`;
+- a script variant rolls up into `variant_of`.
+
+An item whose language is not in `corpus.languages` raises `ValueError`; the loader makes that impossible for loaded sets.
+
 **Adapter choice per set.** Mode `auto` (the default) uses the first product adapter that supports the task, otherwise the self-test adapter. Mode `self-test` uses the self-test adapter for every set. Pending sets are not scored; they appear as a row `en attente (n éléments)`.
 
 **Scoring per task:**
 - `fact_exact`: `facts_exact`, and an abstention fails.
 - `no_answer`: pass if and only if `abstained`.
-- `legal_citation`: for `expect: citation`, not abstained and `citation_match`; for `expect: abstain`, pass if and only if `abstained`.
+- `legal_citation`: for `expect: citation`, not abstained and `citation_match(expected_text_id, expected_article, expected_version, answer.citations)`; for `expect: abstain`, pass if and only if `abstained`.
 - `calculation`: when `expected.error` is set, pass if and only if `answer.error` equals it. Otherwise all of the following must hold:
   - `answer.error is None`;
-  - `answer.value == expected.value`;
-  - the status matches, if one is given;
+  - `strict_equal(answer.value, expected.value)`;
+  - `strict_equal(answer.status, expected.status)`, if a status is given;
   - every flag in `flags_include` is in `answer.flags`;
-  - every `details` key is equal.
+  - `strict_equal(answer.details[k], v)` for every `details` key, where a missing key fails.
 - `speech_transcription`: contributes edits and reference words to the row's WER.
 
 **Rows.** Rows are grouped by (product, task, language, system kind), with columns:
@@ -364,7 +431,7 @@ That is **24 items**. All citation items use:
 
 The target is `0.90`, `to_confirm`.
 
-**Rassed calculation set (`rassed.calculation.rules`, 44 scenarios, target `1.00` agreed).** Every value below was computed by hand and checked with a standard-library calendar (not with `proc_rules`). Write them exactly.
+**Rassed calculation set (`rassed.calculation.rules`, 45 scenarios, target `1.00` agreed).** Every value below was computed by hand and checked with a standard-library calendar (not with `proc_rules`). Write them exactly.
 
 | id | function | inputs | expected |
 | --- | --- | --- | --- |
@@ -422,9 +489,9 @@ Notes on these scenarios:
 
 **Speech (`dalila.speech_transcription.pending`).** `status: pending`, `items: []`, target `wer`, `0.25`, `to_confirm`.
 
-**Totals: 18 + 1 + 3 = 22 set files, 117 + 0 + 24 + 44 = 185 items.**
+**Totals: 18 + 1 + 3 = 22 set files, 117 + 0 + 24 + 45 = 186 items.**
 - Dalila: 9 fact sets and 9 no-answer sets (18 files, 117 items), plus the speech manifest (1 file, 0 items).
-- Rassed: 2 legal sets (24 items) and 1 calculation set (44 items).
+- Rassed: 2 legal sets (24 items) and 1 calculation set (45 items).
 
 Each language variety has 8 fact and 5 no-answer items; `fr` and `ar` also have 12 legal items each.
 
@@ -437,17 +504,38 @@ All Python paths are relative to `platform/`. Commands run from `platform/` in t
 - **Module:** `platform/app/evaluation`
 - **Depends on:** none
 - **Files:** `app/evaluation/__init__.py` (docstring only), `app/evaluation/normalize.py`, `app/evaluation/metrics.py`, `app/evaluation/tests/__init__.py` (empty), `app/evaluation/tests/test_eval_normalize.py`, `app/evaluation/tests/test_eval_metrics.py`.
-- **Change:** implement exactly the functions in "Metrics and normalisation": `normalize_text`, `fact_present`, `facts_exact`, `accuracy`, `article_key`, `word_edits(ref, hyp) -> tuple[int, int]` (word-level Levenshtein, returning edits and reference words), `word_error_rate`, `format_percent`, and `canonical`. `citation_match(expected_article, expected_version, citations)` takes a list of objects exposing `.article` and `.version` and uses only the first. Standard library only, with `Fraction` and `Decimal` for every ratio; no float in any returned value.
+- **Change:** implement exactly the functions in "Metrics and normalisation":
+  - `normalize_text`, `numeric_tokens`, `is_numeric_fact`, `fact_present`, `facts_exact`, `strict_equal`;
+  - `accuracy`, `article_key`;
+  - `word_edits(ref, hyp) -> tuple[int, int]` (word-level Levenshtein, returning edits and reference words), `word_error_rate`;
+  - `format_percent`, `canonical`;
+  - `citation_match(expected_text_id, expected_article, expected_version, citations)`, which takes a list of objects exposing `.text_id`, `.article` and `.version` and uses only the first.
+
+  Standard library only, with `Fraction` and `Decimal` for every ratio; no float in any returned value.
+- **Cohesion:** six files, but two are empty or docstring-only package markers, and normalisation and metrics share one specification section. Kept as one unit on purpose.
 - **Tests (each fails before, passes after):**
   - normalize:
     - `test_rtl_marks_and_zero_width_removed`
     - `test_arabic_diacritics_tatweel_and_alef_folded`
     - `test_presentation_forms_nfkc`: U+FEFB normalises to `لا`
     - `test_arabic_indic_and_extended_digits_to_ascii`
-    - `test_thousands_groups_joined_decimals_kept`: `2 400` with U+00A0 or U+202F, `2,400`, `2.400` and `٢٬٤٠٠` all give `2400`; `normalize_text("1.5") == "1 5"` and `normalize_text("12,5") == "12 5"` (a separator followed by fewer than three digits is not a group, so it becomes a space at step 9)
+    - `test_thousands_groups_joined_for_words`: in `normalize_text`, `2 400` with U+00A0 or U+202F, `2,400`, `2.400` and `٢٬٤٠٠` all give `2400`. `normalize_text("1.5") == "1 5"`, which is acceptable only because numbers are never compared through `normalize_text`.
     - `test_casefold_and_punctuation_including_arabic_marks`
+    - `test_numeric_tokens_canonical_forms`:
+      - `2 400` (U+00A0 or U+202F), `2,400` and `٢٬٤٠٠` give `["2400"]`;
+      - `120.5`, `120,5` and `١٢٠٫٥` give `["120.5"]`;
+      - `-120` and `−120` give `["-120"]`, and `+120` gives `["120"]`;
+      - `20-30` gives `["20", "30"]`, because a sign after a digit does not count;
+      - `surface_m2: 2400` gives `["2400"]`;
+      - `地块120平方米` gives `["120"]`.
   - metrics:
     - `test_fact_boundary_120_not_in_1200`
+    - `test_numeric_fact_rejects_decimal_sign_and_longer_number`: expected `120` is absent from each of `120.5`, `120,5`, `١٢٠٫٥`, `-120`, `−120` and `1200`, and present in `120`, `١٢٠` and `prix : 120 TND`
+    - `test_numeric_fact_12_not_in_120`
+    - `test_fact_present_empty_fact_raises`: both `""` and `"..."` raise `ValueError`
+    - `test_strict_equal_false_is_not_zero`: `strict_equal(False, 0)` and `strict_equal(1, True)` are false, as are `strict_equal("0", 0)` and `strict_equal({"a": 0}, {"a": False})`; `strict_equal({"a": [1, "x"]}, {"a": [1, "x"]})` is true
+    - `test_citation_other_text_same_article_fails`
+    - `test_citation_without_text_id_fails`
     - `test_fact_found_next_to_cjk_and_arabic_letters`
     - `test_fact_id_with_hyphen_matches`
     - `test_facts_exact_none_answer_false`
@@ -474,14 +562,27 @@ All Python paths are relative to `platform/`. Commands run from `platform/` in t
 - **Depends on:** none
 - **Files:** `app/evaluation/models.py`, `app/evaluation/tests/test_eval_models.py`.
 - **Change:** Pydantic v2 models for the format above, all `ConfigDict(extra="forbid", frozen=True)`:
-  - `Target`, `LanguageEntry` (`code`, `name_fr`, `script`, `direction`, `kind: Literal["language", "script_variant"]`, `variant_of: str | None`), `Context`;
+  - `Target`, `LanguageEntry` (`code`, `name_fr`, `script`, `direction`, `kind: Literal["language", "script_variant"]`, `variant_of: str | None`);
+  - `Context`, with `label`, `facts` and `render() -> str` (one `name: value` line per fact, in file order);
   - `FactItem`, `NoAnswerItem`, `LegalItem`, `CalcExpected`, `CalcItem`, `SpeechItem`;
   - `EvalSet` (header fields plus `items`, with a `model_validator` that parses `items` into the item model for `task` and enforces the task/product pairing, active-means-non-empty, `synthetic is True`, `format == "afi-eval/1"`, semver `version`, the `set_id` pattern, and unique item ids);
+  - `Corpus` (frozen dataclass, as specified under "Systems under test");
   - `Citation`, `SystemAnswer`;
   - `Task`, `Product` and `Mode` literal aliases;
-  - `CALC_FUNCTIONS: dict[str, tuple[frozenset[str], frozenset[str]]]` (required, optional input names), from the allowlist table.
+  - `CALC_FUNCTIONS: dict[str, CalcSignature]`, where `CalcSignature` holds the required inputs, the optional inputs, each input's type tag (`date`, `decimal`, `rate`, `int`, `bool`, `str`, or an enum of allowed strings) and the expected value's type, all copied from the allowlist table.
 
-  `CalcItem` validates: input names against `CALC_FUNCTIONS`; exactly one of `expected.value` and `expected.error`; `error` in {`ValueError`, `KeyError`}; and no `float` anywhere in `inputs` or `expected` (recursive). `LegalItem` validates: `expect == "citation"` requires `expected_text_id` and `expected_article`; `expectation_status == "verified"` requires a non-null `expected_version`. Models never read files: path existence, the language registry, the world and personal data are the loader's job (U9).
+  `CalcItem` validates:
+  - input names against `CALC_FUNCTIONS`;
+  - each input value against its type tag. An `int` must be an `int` and not a `bool`; a `bool` must be a `bool`; `date`, `decimal` and `rate` must be strings matching their pattern.
+  - `expected.value` against the function's expected type, when present: a date string, an int that is not a bool, a 3-decimal string, one of the allowed strings, null where the table allows it, or the j120 mapping;
+  - exactly one of `expected.value` and `expected.error`, with `error` in {`ValueError`, `KeyError`};
+  - no `float` anywhere in `inputs` or `expected` (recursive).
+
+  `FactItem` refuses an empty list and any fact that is empty or only whitespace after `strip()`. The loader (U9) adds the check that a fact normalises to something non-empty.
+
+  `LegalItem` validates: `expect == "citation"` requires `expected_text_id` and `expected_article`; `expectation_status == "verified"` requires a non-null `expected_version`.
+
+  Models never read files: path existence, the language registry, the world and personal data are the loader's job (U9).
 - **Tests:**
   - `test_valid_minimal_set_of_each_task_parses`
   - `test_unknown_field_refused`
@@ -494,6 +595,10 @@ All Python paths are relative to `platform/`. Commands run from `platform/` in t
   - `test_calc_missing_required_input_refused`
   - `test_calc_value_and_error_exclusive`
   - `test_float_anywhere_in_calc_refused`
+  - `test_calc_bool_where_int_expected_refused`: `days_late: true` and `days: false` are refused, and so is `done: 1`
+  - `test_calc_expected_value_type_per_function`: `days_left` with `expected.value: false` (the reviewers' case on `calc.days_left.02`) is refused, as are `late_penalty` with `"1200.0"`, `add_days` with an unquoted or invalid date, and `j120_milestones` with a missing key
+  - `test_blank_fact_refused`: `required_facts: [""]` and `["  "]` are refused
+  - `test_context_render_one_line_per_fact`
   - `test_verified_legal_needs_version`
   - `test_citation_item_needs_article`
 - **Done when:** `pytest app/evaluation/tests/test_eval_models.py -rs` is green.
@@ -503,13 +608,13 @@ All Python paths are relative to `platform/`. Commands run from `platform/` in t
 - **Module:** `eval/` (data)
 - **Depends on:** none
 - **Files:** `eval/rassed/calculation/rules.yaml`.
-- **Change:** set `rassed.calculation.rules`, version `"1.0.0"`, product rassed, task calculation, status active, synthetic true, target accuracy `"1.00"` agreed, containing the 44 scenarios of the table above **exactly** (ids, functions, inputs, expected values, statuses, flags, details).
+- **Change:** set `rassed.calculation.rules`, version `"1.0.0"`, product rassed, task calculation, status active, synthetic true, target accuracy `"1.00"` agreed, containing the 45 scenarios of the table above **exactly** (ids, functions, inputs, expected values, statuses, flags, details).
   - Quote every date and every money or threshold value as a string.
   - Write `null` values as YAML `null`.
   - Each item gets a one-line French `note` saying how the value was computed (for example `"15/01 + 121 jours calendaires"`).
   - Never run `proc_rules` to obtain a value: the table is the source of truth.
 - **Tests:** validated in U12 (`test_calculation_set_passes_against_proc_rules`).
-- **Done when:** `python -c "import yaml,sys; d=yaml.safe_load(open('../eval/rassed/calculation/rules.yaml',encoding='utf-8')); assert len(d['items'])==44"` succeeds.
+- **Done when:** `python -c "import yaml,sys; d=yaml.safe_load(open('../eval/rassed/calculation/rules.yaml',encoding='utf-8')); assert len(d['items'])==45"` succeeds.
 
 ### U4: Rassed legal sets and speech manifest
 
@@ -546,14 +651,23 @@ All Python paths are relative to `platform/`. Commands run from `platform/` in t
   - One set per (task, language), with set ids `dalila.fact_exact.<code>` and `dalila.no_answer.<code>`, version `"1.0.0"`, status active.
   - Targets: fact_exact `"1.00"` to_confirm, no_answer `"0.90"` to_confirm.
   - Items follow templates F1–F8 and N1–N5 with their `context_ref` and `required_facts` exactly. The question is written naturally in the language, and the lot ids and numbers appear in the question only where the template needs them.
+- **Cohesion:** six small data files filled from the same templates; kept as one unit.
 - **Done when:** each file parses with 8 (fact) or 5 (no-answer) items.
 
-### U7: Dalila sets for the Maghrebi dialects and Arabizi
+### U7a: Dalila sets for Tunisian and Tunisian Arabizi
 
 - **Module:** `eval/` (data)
 - **Depends on:** U5
-- **Files:** `eval/dalila/fact_exact/{aeb,aeb-Latn,arq,ayl}.yaml`, `eval/dalila/no_answer/{aeb,aeb-Latn,arq,ayl}.yaml` (8 files).
-- **Change:** as U6, in Tunisian, Algerian and Libyan Arabic (Arabic script), and in Tunisian Arabizi (Latin script with 3/7/9). Each Arabizi item is the same question as the `aeb` item with the same number, written in Arabizi. Item id prefixes are lowercase: `aeb-latn.fact.01`.
+- **Files:** `eval/dalila/fact_exact/aeb.yaml`, `eval/dalila/fact_exact/aeb-Latn.yaml`, `eval/dalila/no_answer/aeb.yaml`, `eval/dalila/no_answer/aeb-Latn.yaml`.
+- **Change:** as U6, in Tunisian Arabic (Arabic script) and in Tunisian Arabizi (Latin script with 3/7/9). Each Arabizi item is the same question as the `aeb` item with the same number, written in Arabizi. Item id prefixes are lowercase: `aeb-latn.fact.01`.
+- **Done when:** each file parses with 8 or 5 items.
+
+### U7b: Dalila sets for Algerian and Libyan
+
+- **Module:** `eval/` (data)
+- **Depends on:** U5
+- **Files:** `eval/dalila/fact_exact/arq.yaml`, `eval/dalila/fact_exact/ayl.yaml`, `eval/dalila/no_answer/arq.yaml`, `eval/dalila/no_answer/ayl.yaml`.
+- **Change:** as U6, in Algerian and Libyan Arabic (Arabic script).
 - **Done when:** each file parses with 8 or 5 items.
 
 ### U8: Dalila sets for German and Turkish
@@ -573,20 +687,21 @@ All Python paths are relative to `platform/`. Commands run from `platform/` in t
   - `class SetValidationError(Exception)` with `path`, `item_id | None` and `reason`; its `str()` is `"<path relative to the sets root>: <item_id or 'en-tête'>: <reason>"`, in French.
   - `load_languages(path) -> list[LanguageEntry]` requires unique codes, exactly 8 entries of kind `language` (each with `variant_of: null`), and every `script_variant` naming an existing `language` entry in `variant_of`.
   - `load_world(path) -> dict[str, Context]` refuses decimals.
-  - `render_context(ctx) -> str`.
   - `load_set(path, *, languages, world, repo_root) -> EvalSet` checks:
     - parsing with `yaml.safe_load` (`encoding="utf-8-sig"`), where a non-mapping is an error;
     - the Pydantic model, where the first `ValidationError` entry is converted into the item id (from `loc`) and a readable reason;
     - item language in the registry;
     - `context_ref` in the world;
-    - every `required_fact` present in the rendered context (`fact_present`);
+    - every `required_fact` normalising to something non-empty (`normalize_text(fact) != ""`), else the reason "fait attendu vide";
+    - every `required_fact` present in `world[context_ref].render()` (`fact_present`);
     - legal `source_path` existing under `repo_root`;
     - personal-data patterns (R7) over every string in the set;
     - unquoted YAML dates in a calculation item, which are refused with the reason "date non citée".
-  - `load_all(root: Path = REPO_ROOT / "eval") -> list[EvalSet]` reads `languages.yaml` and `worlds/dalila.yaml`, discovers every `*.yaml` under `dalila/` and `rassed/` in sorted order, refuses a duplicate `set_id` across files, refuses a root with no set ("aucun jeu trouvé"), and returns the sets sorted by `set_id`.
+  - `load_all(root: Path = REPO_ROOT / "eval") -> Corpus` reads `languages.yaml` and `worlds/dalila.yaml`, discovers every `*.yaml` under `dalila/` and `rassed/` in sorted order, refuses a duplicate `set_id` across files, and refuses a root with no set ("aucun jeu trouvé"). It returns `Corpus(root, languages in registry order, world, sets sorted by set_id)`.
   - Imports: `kernel.config.REPO_ROOT`, `yaml`, `app.evaluation.models` and `app.evaluation.metrics`.
 - **Tests** (every set built in `tmp_path`):
-  - `test_valid_tree_loads_sorted`
+  - `test_valid_tree_loads_sorted`: returns a `Corpus` whose `languages` keep the registry order and whose `sets` are sorted by `set_id`
+  - `test_punctuation_only_fact_refused`: `required_facts: ["..."]` and `["—"]` are refused with "fait attendu vide"
   - `test_error_names_file_item_and_reason`
   - `test_header_error_says_en_tete`
   - `test_yaml_syntax_error_refused`
@@ -616,12 +731,12 @@ All Python paths are relative to `platform/`. Commands run from `platform/` in t
   - `runner.py`:
     - `Outcome` (dataclass: set_id, item_id, product, task, language or None, system_name, system_kind, passed or None for speech, to_confirm, edits, ref_words, error);
     - `score_item(eval_set, item, answer) -> Outcome`, with the scoring rules per task;
-    - `run(sets, *, mode="auto", self_test, product_adapters, world) -> Report`, where an adapter exception becomes a failed outcome carrying the exception class name (R8);
+    - `run(corpus: Corpus, *, mode="auto", self_test, product_adapters) -> Report`, as specified under "Runner and command" (Interface), where an adapter exception becomes a failed outcome carrying the exception class name (R8);
     - `Report` (rows, task totals, language totals, pending rows, self_test settings, failures);
     - `render_text(report, *, failures=False) -> str` and `render_json(report) -> str`, following "Runner and command".
-- **Tests:**
+- **Tests** (each test builds its `Corpus` directly, with a registry of its own; no file is read except by the `proc_rules` contract):
   - adapters:
-    - `test_self_test_error_rate_zero_all_correct`
+    - `test_self_test_error_rate_zero_all_correct`: covers every task, and the legal answer carries `expected_text_id`
     - `test_self_test_error_rate_one_all_wrong`
     - `test_self_test_draw_is_stable`: hard-code the draw for three (seed, set, item) triples computed once from the SHA-256 formula and checked by hand in the test
     - `test_self_test_rate_out_of_range_raises`
@@ -631,6 +746,11 @@ All Python paths are relative to `platform/`. Commands run from `platform/` in t
   - runner:
     - `test_scoring_rules_per_task`
     - `test_calculation_exact_match_including_decimal_places`: `"1200.0"` fails against `"1200.000"`
+    - `test_calculation_false_does_not_match_zero`:
+      - an answer of `value=0` fails against an expected value of `False` built directly in a `CalcExpected`, bypassing the model check with `model_construct`;
+      - `details={"capped": 0}` fails against an expected `capped: False`;
+      - `details={"evaluation_days": True}` fails against an expected `1`
+    - `test_legal_citation_needs_expected_text`: a stub adapter citing article `72` of text `autre_texte` fails, and the same citation with `decret_2014_1039` passes
     - `test_calculation_flags_subset_and_details_subset`
     - `test_expected_error_passes_only_on_same_class`
     - `test_adapter_exception_fails_item_not_run`
@@ -656,7 +776,7 @@ All Python paths are relative to `platform/`. Commands run from `platform/` in t
 ### U12: the command, committed-set tests, README
 
 - **Module:** `platform/app/evaluation`, `eval/`
-- **Depends on:** U3, U4, U5, U6, U7, U8, U9, U10
+- **Depends on:** U3, U4, U5, U6, U7a, U7b, U8, U9, U10
 - **Files:** `app/evaluation/__main__.py`, `app/evaluation/tests/test_eval_cli.py`, `app/evaluation/tests/test_eval_committed_sets.py`, `eval/README.md`.
 - **Change:**
   - `__main__.py`: `main(argv: list[str] | None = None) -> int` with argparse, prog `python -m app.evaluation`, and the arguments, exit codes and stderr format (`Refusé : …`) of "Runner and command". It reconfigures stdout and stderr to UTF-8 as `app/cli.py:101-102` does, makes no bus connection, and ends with `if __name__ == "__main__": raise SystemExit(main())`.
@@ -677,8 +797,8 @@ All Python paths are relative to `platform/`. Commands run from `platform/` in t
     - `test_counts_per_language_and_task`:
       - the registry has exactly the 9 codes `fr ar en de tr aeb aeb-Latn arq ayl`, of which 8 are languages and `aeb-Latn` is a variant of `aeb`;
       - each of the 9 varieties has one fact set with 8 items and one no-answer set with 5 items (72 + 45 = 117);
-      - legal has 12 + 12, calculation 44, and speech is pending with 0 items;
-      - 22 set files and 185 items in total;
+      - legal has 12 + 12, calculation 45, and speech is pending with 0 items;
+      - 22 set files and 186 items in total;
       - no `ary` and no other code is present
     - `test_language_table_counts_8_languages`: in the output of `main([])`, the "Par langue" table has exactly 8 language lines per system kind, and `aeb-Latn` appears there only as an indented `dont` line under `aeb`; the header says `8 langues, 9 variétés`
     - `test_calculation_set_passes_against_proc_rules`: run mode auto on the calculation set only; every outcome passes, and on failure the assertion lists the failing ids
@@ -692,7 +812,7 @@ All Python paths are relative to `platform/`. Commands run from `platform/` in t
 | Wave | Units | Why these can run together |
 | --- | --- | --- |
 | 1 | U1, U2, U3, U4, U5, U11 | No dependency between them. Disjoint files: U1 creates the package `__init__` files and normalize/metrics, U2 creates models, U3/U4/U5 are separate data files, U11 is packaging. |
-| 2 | U6, U7, U8, U9, U10 | U6–U8 need U5's registry and world; U9 and U10 need U1 and U2. Their files are disjoint: separate set files, `loader.py` and `adapters.py`/`runner.py` with their own tests. |
+| 2 | U6, U7a, U7b, U8, U9, U10 | U6, U7a, U7b and U8 need U5's registry and world; U9 and U10 need U1 and U2 (`Corpus` and `Context.render` are in U2's `models.py`). Their files are disjoint: separate set files per language, `loader.py`, and `adapters.py`/`runner.py`, each with their own tests. |
 | 3 | U12 | Needs every set and both U9 and U10. |
 
 Note for wave 1: U2's test file lives in `app/evaluation/tests/`, whose `__init__.py` U1 creates. If U2 runs its test before U1 has written the file, Python's namespace packages still import it. The gate after the wave runs with both present.
@@ -722,7 +842,9 @@ If `test_eval_committed_sets.py` (U12) finds a data error, the fix goes to the d
 - Article 50 bounds: min and max are inclusive and flagged; min − 1 and max + 1 fall outside.
 - Deadline boundaries: day 0 (`add_days` with 0, `days_left` 0), passed by one (−1), year end, leap year, a holiday on a Friday followed by a weekend, a backwards count, an estimated lunar holiday, and a rule without a period.
 - Alert levels at 6, 5, 1, 0, −5 and −6 days, a checkpoint after the due date, and a completed deadline.
-- Fact boundaries: `120` against `1200`, CJK neighbours, Arabic-Indic digits, NBSP and narrow NBSP groups, bidi marks inside numbers.
+- Fact boundaries: `120` against `1200`, `12` against `120`, `120.5`, `120,5` and `١٢٠٫٥` (decimals), `-120` and `−120` (signs), `m2` (a digit inside a word), CJK neighbours, Arabic-Indic digits, NBSP and narrow NBSP groups, bidi marks inside numbers, and blank or punctuation-only facts.
+- Type traps: `False` against `0`, `1` against `True`, `"0"` against `0`, and a YAML boolean where an integer input is expected.
+- A citation with the right article and version but another text identifier, or none.
 - WER: empty set, zero reference words, insertion beyond the reference length.
 - Several citations in one answer: only the first counts.
 - Item ids use the lowercase code (`aeb-latn.…`) while the language field keeps the registry code (`aeb-Latn`).
@@ -755,7 +877,7 @@ If `test_eval_committed_sets.py` (U12) finds a data error, the fix goes to the d
   - The decision-maker answered from the project's planning record (the test-set definition agreed with the user): Tunisian (in Arabic script and in Arabizi), Algerian, Libyan, standard Arabic, French, English, German and Turkish.
   - Codes: `fr`, `ar`, `en`, `de`, `tr`, `aeb`, `arq`, `ayl`, plus `aeb-Latn` as a script variant of `aeb`: 8 languages, 9 varieties.
   - The three Maghrebi dialects are therefore Tunisian, Algerian and Libyan; Moroccan is not included.
-  - Applied in U5, U7, U8 and U12, in the counts, and in the "Par langue" table rule (a script variant rolls up into its language).
+  - Applied in U5, U7a, U7b, U8 and U12, in the counts, and in the "Par langue" table rule (a script variant rolls up into its language).
 - Non-blocking: target values are proposals marked `to_confirm`: fact exactness 1.00, no-answer 0.90, legal 0.90, speech WER 0.25. The calculation target is 1.00 `agreed`, since numbers must be exact. S1-08 and issue #9 will hold the language module to the agreed values. The command reports targets but never fails on them.
 - Non-blocking: all 9 varieties are written with spaces between words, so a word error rate applies. Arabizi spelling varies a lot, so its WER will need a spelling-tolerant variant once speech items exist; that is a follow-up.
 - Risk: the dialect, Arabizi, German and Turkish questions are written by an implementing agent. They are synthetic and checked structurally only; a native reader should review them before the language module is judged on them.
@@ -765,10 +887,10 @@ If `test_eval_committed_sets.py` (U12) finds a data error, the fix goes to the d
 
 1. From `platform/`: `lint-imports`, then `pytest app/evaluation -rs`, then `pytest -rs` with PostgreSQL and Redis up.
 2. `python -m app.evaluation` prints:
-   - a header with 22 sets, 185 items, `8 langues, 9 variétés`;
+   - a header with 22 sets, 186 items, `8 langues, 9 variétés`;
    - the AUTO-TEST banner;
    - a "par tâche et par langue" table with 9 varieties × 2 Dalila tasks and 2 legal languages, all labelled `auto-test (simulé)` with `12` à confirmer on each of the two legal rows;
-   - `rassed calculation — proc_rules (produit) 44 44 100,0 %`;
+   - `rassed calculation — proc_rules (produit) 45 45 100,0 %`;
    - speech `en attente (0 élément)`;
    - the "par tâche" and "par langue" totals.
 
@@ -786,4 +908,30 @@ If `test_eval_committed_sets.py` (U12) finds a data error, the fix goes to the d
 
 ## Design review
 
-To be filled in by the planner after the Codex audit and red team (`gpt-6.1-sol`, effort `max`).
+Round 1, Codex `gpt-6.1-sol` at effort `max`, both runs valid and read-only.
+
+- **Audit verdict:** SOUND WITH FIXES. All 45 calculation scenarios matched `proc_rules.contract`, and `lint-imports --no-cache` passed on the base.
+- **Red team verdict:** SOUND WITH FIXES. All 45 calculation expectations matched the unchanged contract.
+
+**Raised and fixed:**
+
+1. **Contradictory counts** (both). The scenario table holds 45 items, not 44. Every count is corrected to 45 calculation items and 186 items in total: Set contents, U3, U12's count test, and Verification. No scenario was dropped, since both reviewers confirmed all 45.
+2. **Wrong numbers scored as right** (both). `normalize_text` turned `120.5` into `120 5` and `-120` into `120`, which matched an expected `120`.
+   - Numbers are now read by `numeric_tokens` before any punctuation is removed, as whole signed decimal tokens in Latin and Arabic forms. A numeric fact is compared token against token (new rule R9).
+   - `normalize_text` is kept for words only, and the plan says so.
+   - Tests: `test_numeric_tokens_canonical_forms`, `test_numeric_fact_rejects_decimal_sign_and_longer_number`, `test_numeric_fact_12_not_in_120`.
+3. **Citation ignored the legal text** (both). `citation_match` now takes and compares `expected_text_id`, and a citation without a text identifier fails (new rule R10).
+   - Tests: `test_citation_other_text_same_article_fails`, `test_citation_without_text_id_fails`, `test_legal_citation_needs_expected_text`.
+4. **Blank expected facts** (both). An empty or whitespace fact is refused by the model, a punctuation-only fact by the loader ("fait attendu vide"), and `fact_present` raises on an empty fact.
+   - Tests: `test_blank_fact_refused`, `test_punctuation_only_fact_refused`, `test_fact_present_empty_fact_raises`.
+5. **Calculation equality not type-exact** (red team). Every comparison now uses `strict_equal` (same type at every level; `bool` is not `int`).
+   - Each calculation input and expected value is checked against a type declared per function, so a YAML boolean where an integer is expected is refused, and the reverse.
+   - Tests: `test_strict_equal_false_is_not_zero`, `test_calculation_false_does_not_match_zero`, `test_calc_bool_where_int_expected_refused`, `test_calc_expected_value_type_per_function` (the reviewers' `calc.days_left.02` case).
+6. **Runner lacked the registry** (audit). The plan now has a `Corpus(root, languages, world, sets)` defined in `models.py` (U2), with `load_all -> Corpus`, `run(corpus, …)` and `SystemUnderTest.answer(eval_set, item, corpus)`. `Context.render()` also moved to `models.py`, so the loader and the self-test adapter share one rendering.
+   - Ordering, labels and the roll-up of a variant into its language now follow from `corpus.languages`.
+   - Tests: `test_valid_tree_loads_sorted`, `test_script_variant_rolls_up_into_its_language`, `test_row_order_independent_of_set_order`.
+7. **Unit sizes** (audit, minor). U7 is split into U7a (aeb and aeb-Latn) and U7b (arq and ayl), with 4 files each and disjoint lists, both in wave 2. U1 and U6 stay as they are, each with a one-line cohesion note: U1 has two empty package markers and one specification section; U6 has six small data files built from the same templates.
+
+**Raised and rejected:** none.
+
+**Could not be checked:** the future CLI output, the translated questions and the built image, because none exists yet. The full pytest run was not performed by the reviewers, since its conftest writes a synthetic dataset.
