@@ -3,9 +3,13 @@
 - **Issue:** #7 (kata `hscj`)
 - **Status:** Draft
 - **Kind / product:** foundations · platform
-- **Modules touched:** `platform/modules/identity`, `platform/app` (entry point), `platform/kernel/tests` (one inventory line), `platform/pyproject.toml`, `.env.example`, `README.md`
+- **Modules touched:** `platform/modules/identity`, `platform/modules/proc_contracts` (HTTP adapter only), `platform/app` (entry point), `platform/kernel/tests` (one inventory line), `platform/pyproject.toml`, `.env.example`, `README.md`
 - **Plan item:** S1-06 (phase 1, wave 1)
-- **Base:** `origin/main` at `141f033`
+- **Base:** `origin/main` at `141f033` for waves 1 to 3. **Waves 4 and 5 are stacked on #8:** before
+  wave 4 the branch is rebased onto `issue-8-audit-module-append-only` once #8's units are built
+  there, and the pull request merges after #8's (merge order ruled by the project owner, kata `hscj`).
+  #8's plan read for this amendment: `AFI-wt/issue-8-audit-module-append-only`,
+  `docs/plans/2026-11-27-issue-8-audit-module-append-only.md` at `f7945b5`, cited below as "#8 plan".
 - **Branch / worktree:** `issue-7-identity-core-invites-roles`, `AFI-wt/issue-7-identity-core-invites-roles`
 - **Date:** 2026-11-27
 
@@ -24,6 +28,20 @@ Boundaries set by the team, kept here on purpose: authenticator codes, lockout, 
 sign-in log and invitation e-mails are a separate issue (kata `f9s1`); the Next.js sign-in screen and
 web shell are kata `hbk1`; writing audit records is #8. Nothing in the Done-when needs any of them:
 the invitation link is returned to the super admin, who hands it over by hand.
+
+**Scope ruling (project owner, kata `hscj`, after the first draft):** #7 lands after #8. #7 owns the
+switch from body-supplied names to the session user: `recorded_by` on `POST /lots/{lot_id}/events`
+and `by` on `POST /alerts/{alert_id}/acknowledge` are client free text today (bug #70), and the session
+user must then feed the audit actor that #8 writes. Stored alerts (#47) carry only an audience list of
+role names; real recipients depend on this issue's users (recorded under Out of scope: no recipient
+resolution is asked of #7).
+
+**What waits for #8.** The identity module itself (accounts, invitations, sessions, passwords, the
+seed function, its HTTP router) touches no file of #8 and is built first, on `origin/main`. The
+Done-when needs the guard wired into `app/api.py`, which #8's U5 also edits, so **route protection
+(the Done-when) lands in wave 4, after the rebase onto #8**, together with the SQL migration (whose
+inventory line shares `kernel/tests/test_migrations_all.py` with #8's U4) and the settings
+documentation (`.env.example`, `README.md`, both edited by #8). The session-actor switch is wave 5.
 
 The repository is public. The super admin's e-mail and password come from `.env` only.
 
@@ -63,6 +81,27 @@ All paths relative to `platform/`, read on the worktree of fresh `origin/main` (
     `GET /tenders/{n}/save` (`:45`), `GET /or/save` (`:55`).
   - `modules/proc_rules/adapters/http.py:7` router prefix `/rules`; `GET /rules/penalty` (`:10`).
   - `app/voice.py:24`: a separate app with `GET /health` only.
+- `modules/proc_contracts/adapters/http.py:35-41`: `StepIn(step, on, recorded_by: str, confirmed,
+  correction, note)`; `:44-48` `post_event` passes `**body.model_dump()` into `LifecycleEvent`, so the
+  actor is whatever the client wrote. `:76-78` `AcknowledgeIn(by: str, note)`; `:84-85` refuses a
+  blank `by` with 422; `:87` `acknowledge_alert(alert_id, body.by, body.note)`. Neither body model
+  forbids unknown fields.
+- Callers that send those fields today: `app/tests/test_api.py:113` (`"recorded_by"`),
+  `app/tests/test_api_stored_alerts.py:38,42,48,50` (`"by"`; `:41` asserts the stored `by`). The CLI
+  (`app/cli.py:91`, `recorded_by=args.by`) calls the contract directly, not HTTP.
+- #8 (not built; plan only) and the actor: the audit entry for a recorded step takes
+  `actor = rec.recorded_by`, `actor_kind = user` (#8 plan `:359`) and
+  `Validation(by=rec.recorded_by, ...)` (`:365`); for an alert history row `actor = row.by`, `user`,
+  or `system` when `by` is null (`:319`). `modules.audit.contract.list_events(target=None, *,
+  module=None, ...)` reads entries (#8 plan `:71`, `:176`); `record` refuses `details` holding
+  personal data (`:194-195`, rule 5). #8 keeps `proc_contracts/adapters/http.py` unchanged (#8 plan
+  `:789-791`: "The routes `http.py:44-48,76-88` ... keep their signatures"); it edits
+  `proc_contracts/service.py` and `contract.py` (#8 U6, `:626-635`).
+- #8's file list that overlaps this plan: `app/api.py` (#8 U5 `:597`, `:607`, mounts
+  `GET /audit/events` and `GET /audit/events/{event_id}`), `kernel/tests/test_migrations_all.py`
+  (#8 U4 `:546-551`), `README.md` (#8 U4), `.env.example` (#8 U2 `:469`), root `conftest.py`
+  (#8 U3 `:492`), `app/cli.py` (#8 U5), and a new `app/tests/test_api_audit.py` (#8 U5) that calls the
+  audit routes with an anonymous `TestClient(app)` (`:612`).
 - `modules/proc_contracts/service.py:228-229`: alert audiences use the role strings
   `procurement_officer` and `director_general`; nothing filters alerts by caller.
 - Persistence prior art: `kernel/db.py:8` `get_engine()` (sync SQLAlchemy Core, psycopg 3);
@@ -109,7 +148,8 @@ and a `Repository` protocol with two adapters (memory for unit tests, SQL for pr
 accept an invitation, create an invitation) in `modules/identity/adapters/http.py`, and a single
 global guard in `app/access.py` that reads one declarative permission table. The guard sits in `app/`
 because `kernel` may not import modules and because the policy is an entry-point decision; the
-business modules' routers are not edited at all.
+business modules' routers are not edited for protection. The only business router edit is the
+session-actor switch on the two `proc_contracts` write routes (U6, below).
 
 **The guard.** `app/api.py` builds the app with `FastAPI(..., dependencies=[Depends(enforce_access)])`,
 so every `APIRoute` registered on it, including included routers and the health routes, runs the
@@ -148,6 +188,33 @@ spread across modules owned by other people, and a new router would be public by
 guard is fail-closed. Seeding in a migration: migrations are frozen history and should not read
 secrets.
 
+**Session actor (wave 5, stacked on #8).** On the two write routes the actor is the signed-in user,
+never the request body:
+
+- `StepIn` loses `recorded_by`; `AcknowledgeIn` loses `by`. Both models get
+  `model_config = ConfigDict(extra="forbid")`, so a body that still names an actor (`recorded_by`,
+  `by`, or any unknown field) is **refused with 422 and nothing is written**. Rejecting rather than
+  silently ignoring makes an old client fail loudly instead of believing its name was recorded.
+- The routes take `user: User = Depends(identity.current_user)` (identity contract; it reuses the
+  user the global guard already resolved, and answers 401 itself if ever mounted without the guard).
+  `post_event` builds `LifecycleEvent(lot_id=..., recorded_by=user.id, **body.model_dump())`;
+  `post_acknowledge` calls `acknowledge_alert(alert_id, user.id, body.note)`. The blank-`by` check
+  (`http.py:84-85`) is removed: a session user id is never blank.
+- **The actor value is the user's stable id** (`User.id`, 32 hex characters), not the display name or
+  the e-mail: #8's audit table is append-only and can never be edited (#8 plan rule on UPDATE/DELETE
+  refusal), so a personal name written there could never be corrected or erased; the id resolves to
+  the person through identity. `AlertHistoryEntry.by` and `RecordedEvent.recorded_by` therefore hold
+  the id from now on; screens resolve it (kata `hbk1`).
+- **How it feeds the audit actor.** No proc_contracts service or contract change is needed: #8's
+  writers already take `actor = rec.recorded_by` / `actor_kind = user` for a step and
+  `actor = row.by` for an acknowledgement (#8 plan `:359`, `:319`), and the validation of a step
+  `Validation(by=rec.recorded_by, ...)` (`:365`). Passing `user.id` at the HTTP boundary makes the
+  audit actor, the validation's `by` and the stored history agree. This plan assumes those three
+  #8 mappings and `modules.audit.contract.list_events(target=None, *, module=None, limit=100)`
+  (#8 plan `:71-72`) exactly as written; if #8 is built differently, wave 5 stops and reports.
+- The CLI (`app/cli.py:62-70,88-97`) keeps `--by`: it is a local operator command with no session,
+  and #8 edits that file. Recorded under Out of scope.
+
 ### Rules (each has a test that fails if it is broken)
 
 | # | Rule | Test |
@@ -164,6 +231,9 @@ secrets.
 | R10 | Login gives the same refusal for an unknown e-mail, a wrong password and an inactive account, and runs one argon2 verification in each case. | `test_service.py::test_login_refusal_does_not_reveal_accounts` |
 | R11 | Passwords and tokens never appear in logs or error messages. | `test_service.py::test_secrets_never_logged`, `test_http.py::test_errors_do_not_echo_secrets` |
 | R12 | The session cookie is `HttpOnly`, `SameSite=Lax`, `Secure` by default, `Path=/`, `Max-Age` = TTL, and the token is not in the body. | `test_http.py::test_login_sets_a_safe_cookie` |
+| R13 | On `POST /lots/{lot_id}/events` and `POST /alerts/{alert_id}/acknowledge` the stored actor (`recorded_by`, history `by`) is the session user's id, whoever the request claims to be. | `app/tests/test_session_actor.py::test_step_actor_is_the_session_user`, `::test_acknowledge_actor_is_the_session_user` |
+| R14 | A body naming an actor (`recorded_by`, `by`) or carrying any unknown field on those two routes is refused with 422 and changes nothing (no event, no history row, no audit entry). | `test_session_actor.py::test_body_actor_is_refused` (parametrised over both routes and both field names, plus an unknown field) |
+| R15 | The audit entry #8 writes for those two actions has `actor` = the session user's id and `actor_kind = "user"`; a step's `validation.by` is the same id; no display name or e-mail appears anywhere in the entry. | `test_session_actor.py::test_audit_actor_is_the_session_user` |
 
 ### Permission matrix (the default this plan ships)
 
@@ -185,6 +255,7 @@ recorded as a non-blocking question below. Groups:
 | `POST /alerts/{alert_id}/acknowledge` | `{procurement_officer, director_general}` |
 | `GET /tenders/{n}/risk`, `POST /or/schedule`, `POST /or/what-if`, `GET /or/backtest`, `GET /tenders/{n}/save`, `GET /or/save` | `PLANNING` |
 | `GET /rules/penalty` | `READ_TENDERS` plus `legal_admin` |
+| `GET /audit/events`, `GET /audit/events/{event_id}` (added by #8; present after the rebase) | `{director_general}` |
 
 `super_admin`, `dalila_admin` and `afi_agent` reach no Rassed route. `procurement_officer` reaches
 every business route, which is what the existing API tests use.
@@ -224,6 +295,8 @@ def invite(email: str, roles: list[Role], invited_by: str, *, now=None) -> Issue
 def accept_invitation(token: str, display_name: str, password: str, *, now=None) -> User
 def ensure_super_admin(*, now=None) -> SeedOutcome
 def has_any_role(user: User, roles: frozenset[Role]) -> bool  # active and roles intersect
+def current_user(request: Request) -> User   # FastAPI dependency for other modules' routers:
+                                             # delegates lazily to adapters.http.require_user (401 if none)
 def health() -> ModuleHealth
 ```
 
@@ -244,6 +317,21 @@ Paths relative to the repository root. Every unit's tests run with
 `cd platform && pytest <paths> -rs` and `lint-imports`. No unit installs anything or starts a
 service; the test environment is provided by the dispatching session.
 
+**Two groups.** U1, U2 and U4 touch no file in #8's list and are built now on `origin/main`.
+U3, U5 and U6 are **held until #8's branch is built; rebase onto it first**: before wave 4 the
+dispatching session rebases `issue-7-identity-core-invites-roles` onto
+`issue-8-audit-module-append-only` (after #8's waves are committed there), runs `lint-imports` and
+`pytest -rs`, and only then dispatches wave 4. If #8's built code differs from the #8 plan facts cited
+in "Current state" (the audit routes, the actor mappings, `list_events`), wave 4 stops and reports.
+
+**Skip gate.** CI starts PostgreSQL and Redis and sets `AFI_TESTS_FORBID_SKIPS=1`
+(`.github/workflows/tests.yml`, `kernel/pytest_skip_gate.py`): any skip whose test lacks the
+`afi_data` marker fails the run. No test in this plan needs AFI data, so none carries `afi_data` and
+none may skip in CI. The only skip allowed is the database one in U3, written exactly as
+`modules/proc_contracts/tests/test_stored_alerts_sql.py` writes it; in CI it never fires (the
+database is up), and if it did the gate would fail the run, which is the intended signal. No test
+skips on a missing library: `argon2-cffi` is a declared dependency.
+
 ### U1: Identity contract, settings, repository protocol, shared repository tests
 
 - **Module:** `platform/modules/identity`
@@ -251,12 +339,15 @@ service; the test environment is provided by the dispatching session.
 - **Files:** `platform/modules/identity/contract.py`, `platform/modules/identity/settings.py` (new),
   `platform/modules/identity/repository.py` (new), `platform/modules/identity/adapters/__init__.py`
   (new, empty), `platform/modules/identity/tests/test_contract.py`,
-  `platform/modules/identity/tests/repository_contract.py` (new), `platform/pyproject.toml`,
-  `.env.example`, `README.md`.
+  `platform/modules/identity/tests/repository_contract.py` (new), `platform/pyproject.toml`.
+  (`.env.example` and `README.md` moved to U3: #8 edits both.)
 - **Change:**
   - `contract.py`: everything under "Contract after this issue". Update the module docstring (no
     longer a stub; API keys still planned). `health()` is implemented in `contract.py` itself from
-    `settings.py` (no service call).
+    `settings.py` (no service call). `current_user(request: Request) -> User` (with
+    `from fastapi import Request`) lazily imports `modules.identity.adapters.http.require_user` and
+    returns `require_user(request)`; that module arrives in U4, and nothing calls `current_user`
+    before then.
   - `settings.py`: `IdentitySettings(BaseSettings)` with
     `SettingsConfigDict(env_prefix="IDENTITY_", env_file=REPO_ROOT / ".env", extra="ignore")`
     (`from kernel.config import REPO_ROOT`). Fields: `superadmin_email: str = ""`,
@@ -292,11 +383,8 @@ service; the test environment is provided by the dispatching session.
     tests for `SessionGrant`, `IssuedInvitation`, the constants, and `IdentitySettings` bounds
     (`session_ttl_hours` 0 and 169 rejected, 1 and 168 accepted; `superadmin_configured` false when
     only one of the two is set).
-  - `pyproject.toml`: add `"argon2-cffi>=23.1"` to `dependencies`. Nothing else.
-  - `.env.example`: an "Identité" block with the seven `IDENTITY_*` names, e-mail and password left
-    empty, a comment that the password is never committed.
-  - `README.md`: rows for the seven variables in the settings table (French), and identity's line in
-    the module status table.
+  - `pyproject.toml`: add `"argon2-cffi>=23.1"` to `dependencies`. Nothing else. (#8 does not list
+    this file.)
 - **Tests:** `modules/identity/tests/test_contract.py` (all green at the end of the wave).
 - **Done when:** `pytest modules/identity app/tests/test_architecture.py -rs` and `lint-imports` green.
 
@@ -350,14 +438,18 @@ service; the test environment is provided by the dispatching session.
   raised exception does not contain them).
 - **Done when:** `pytest modules/identity -rs` and `lint-imports` green.
 
-### U3: SQL adapter and migration
+### U3: SQL adapter, migration, settings documentation (held for #8)
 
-- **Module:** `platform/modules/identity`
-- **Depends on:** U1
+- **Held until #8's branch is built; rebase onto it first.** It shares
+  `kernel/tests/test_migrations_all.py` (#8 U4), `README.md` (#8 U4) and `.env.example` (#8 U2).
+  The migration cannot land without its inventory line: with tables and no line, the inventory test
+  fails in CI.
+- **Module:** `platform/modules/identity` (plus three shared files)
+- **Depends on:** U1 (protocol, shared repository tests); the rebase onto #8
 - **Files:** `platform/modules/identity/adapters/sql.py` (new),
   `platform/modules/identity/migrations/identity_0002_accounts.py` (new),
   `platform/modules/identity/tests/test_sql_repository.py` (new),
-  `platform/kernel/tests/test_migrations_all.py`.
+  `platform/kernel/tests/test_migrations_all.py`, `.env.example`, `README.md`.
 - **Change:**
   - Migration `identity_0002` (`down_revision = "identity_0001"`), docstring "Frozen copy of the
     definitions in adapters/sql.py at the time of this revision". Tables in schema `identity`:
@@ -380,18 +472,25 @@ service; the test environment is provided by the dispatching session.
     `AccountConflict`; else insert and `True`. `add_user` maps the unique violation to
     `AccountConflict`.
   - `kernel/tests/test_migrations_all.py`: add `"identity": {"alembic_version", "users",
-    "invitations", "sessions"}` to `EXPECTED_RELATIONS`. Nothing else in that file.
-- **Tests:** `tests/test_sql_repository.py`, marked `pytest.mark.integration` and skipped without a
-  database exactly like `modules/proc_contracts/tests/test_stored_alerts_sql.py` (fixture:
-  `temporary_database()` + `guarded_engine` + `migrations.upgrade(engine=eng)`):
+    "invitations", "sessions"}` to `EXPECTED_RELATIONS`, next to #8's `audit` entry. Nothing else in
+    that file.
+  - `.env.example`: an "Identité" block with the seven `IDENTITY_*` names, e-mail and password left
+    empty, a comment that the password is never committed.
+  - `README.md`: rows for the seven variables in the settings table (French), and identity's line in
+    the module status table.
+- **Tests:** `tests/test_sql_repository.py`, with module-level
+  `pytestmark = [pytest.mark.integration, pytest.mark.skipif(not db_available(), reason=...)]` and
+  the fixture of `modules/proc_contracts/tests/test_stored_alerts_sql.py` (`temporary_database()` +
+  `guarded_engine` + `migrations.upgrade(engine=eng)`); no other skip, no `afi_data` marker (see
+  "Skip gate"):
   `class TestSqlRepository(RepositoryContract)`; `test_concurrent_acceptance_creates_one_user` (two
   threads redeem the same token with a `threading.Barrier`: one `User`, one `InvitationRejected`, one
   row in `users`); `test_concurrent_seed_creates_one_super_admin` (two threads, two different e-mails:
   one `True`, one `False`, exactly one super admin); `test_unmigrated_schema_is_reported`
   (`SchemaNotMigrated` on a database migrated only to `identity_0001`, or on an empty temporary
   database); `test_migration_round_trip` (upgrade, downgrade of identity to `identity_0001`, upgrade).
-- **Done when:** `pytest modules/identity kernel/tests/test_migrations_all.py -rs` and `lint-imports`
-  green, with Postgres available (CI forbids skips).
+- **Done when:** `AFI_TESTS_FORBID_SKIPS=1 pytest modules/identity kernel/tests/test_migrations_all.py -rs`
+  and `lint-imports` green, with Postgres available (no skip reported).
 
 ### U4: Identity HTTP router and test helper
 
@@ -404,7 +503,8 @@ service; the test environment is provided by the dispatching session.
     `session_user(request) -> User | None` reads cookie `SESSION_COOKIE`, calls
     `contract.authenticate`, returns `None` on `NotAuthenticated`, caches the result in
     `request.state.identity_user` so a second call in the same request does not query again;
-    `require_user(request) -> User` raises `HTTPException(401, "Session requise.")` on `None`.
+    `require_user(request) -> User` raises `HTTPException(401, "Session requise.")` on `None`
+    (this is what `contract.current_user` delegates to).
     Routes (JSON bodies, Pydantic `extra="forbid"` models): `POST /auth/login` `{email, password}` →
     200 `UserOut(id, display_name, email, roles)` and the cookie (attributes in R12; `Max-Age` from
     `session_ttl_hours`); 401 `"Identifiants invalides."`. `POST /auth/logout` → 204, deletes the
@@ -428,16 +528,23 @@ service; the test environment is provided by the dispatching session.
   400), `test_business_role_cannot_invite` (403), `test_invite_super_admin_role_rejected` (422),
   `test_accept_weak_password_rejected` (422, invitation still usable afterwards),
   `test_unknown_fields_rejected` (422), `test_errors_do_not_echo_secrets` (no password or token in any
-  error body).
+  error body), `test_current_user_dependency` (a throwaway route using
+  `Depends(contract.current_user)`: 401 without a cookie, the user with one, and a single
+  `authenticate` call when `session_user` already ran in the same request).
 - **Done when:** `pytest modules/identity -rs` and `lint-imports` green.
 
-### U5: Protect the API: permission table, global guard, first-launch seed
+### U5: Protect the API: permission table, global guard, first-launch seed (held for #8)
 
+- **Held until #8's branch is built; rebase onto it first.** `app/api.py` is edited by #8 U5 (audit
+  router), and #8's `app/tests/test_api_audit.py` calls the audit routes anonymously, so it must be
+  signed in here. **This unit delivers the issue's Done-when.**
 - **Module:** `platform/app`
-- **Depends on:** U4 (router, `session_user`, test helper), U2 (seed), U3 (production adapter)
+- **Depends on:** U4 (router, `session_user`, test helper), U2 (seed); the rebase onto #8. Not U3:
+  tests use the memory repository; U3 runs in the same wave on disjoint files.
 - **Files:** `platform/app/access.py` (new), `platform/app/api.py`, `platform/app/tests/conftest.py`
   (new), `platform/app/tests/test_access.py` (new), `platform/app/tests/test_api.py`,
-  `platform/app/tests/test_api_or_v2.py`, `platform/app/tests/test_api_stored_alerts.py`.
+  `platform/app/tests/test_api_or_v2.py`, `platform/app/tests/test_api_stored_alerts.py`,
+  `platform/app/tests/test_api_audit.py` (created by #8).
 - **Change:**
   - `app/access.py`: `PUBLIC` and `ANY_SESSION` sentinels, `READ_TENDERS`, `PLANNING`, and
     `POLICY: dict[tuple[str, str], ...]` exactly as the permission matrix above, keyed by
@@ -448,9 +555,10 @@ service; the test environment is provided by the dispatching session.
     route.path), DENY)`; `PUBLIC` returns; otherwise `session_user(request)`; `None` → 401
     `"Session requise."`; `ANY_SESSION` returns; `DENY` or no role in the set → 403
     `"Accès refusé pour votre rôle."`. Sets `request.state.user`.
-  - `app/api.py`: `FastAPI(..., dependencies=[Depends(enforce_access)])`; include
-    `modules.identity.adapters.http.router`; in `lifespan`, call `identity.ensure_super_admin()` before
-    `connected(...)` and log the outcome (`SeedRefused` propagates and stops startup). Keep the rest.
+  - `app/api.py` (as #8 left it, audit router included): `FastAPI(..., dependencies=[Depends(enforce_access)])`;
+    include `modules.identity.adapters.http.router`; in `lifespan`, call `identity.ensure_super_admin()`
+    before `connected(...)` and log the outcome (`SeedRefused` propagates and stops startup). Keep the
+    rest.
   - `app/tests/conftest.py`: an autouse fixture that sets `IDENTITY_SUPERADMIN_EMAIL` and
     `IDENTITY_SUPERADMIN_PASSWORD` to empty strings and `IDENTITY_COOKIE_SECURE` unchanged, clearing
     `get_identity_settings`'s cache before and after, so no test seeds the configured database from a
@@ -458,7 +566,10 @@ service; the test environment is provided by the dispatching session.
     `use_memory_identity`, `add_account`, `TestClient(app, base_url="https://testserver")`, `sign_in`).
   - Existing tests: `test_api.py`, `test_api_or_v2.py`, `test_api_stored_alerts.py` switch their
     `client` fixture to a signed-in `procurement_officer` (function scope, since `monkeypatch` is
-    function-scoped). Assertions unchanged.
+    function-scoped); `test_api_audit.py` (#8) switches to a signed-in `director_general`. Assertions
+    unchanged; the request bodies that still carry `by` / `recorded_by` stay as they are until U6.
+  - `app/tests/conftest.py` must not clash with #8's root `conftest.py` fixtures (audit store reset):
+    use distinct fixture names.
 - **Tests:** `app/tests/test_access.py`: R1 `test_policy_covers_every_route_exactly` (set of
   `(method, path)` over `APIRoute`s equals `POLICY` keys; the non-API routes are exactly
   `/openapi.json`, `/docs`, `/docs/oauth2-redirect`, `/redoc`); R2 `test_unlisted_route_is_refused`
@@ -472,30 +583,76 @@ service; the test environment is provided by the dispatching session.
   `/health/{module}`, `/`, `/docs`); `test_startup_seeds_super_admin` (settings with both values,
   memory identity, `with TestClient(app)`: then the super admin signs in, and a second startup leaves
   one super admin); `test_startup_without_configuration_starts` (warning logged, no repository call);
-  `test_startup_refuses_half_configuration` (entering the lifespan raises `SeedRefused`).
+  `test_startup_refuses_half_configuration` (entering the lifespan raises `SeedRefused`). R1 covers
+  #8's two audit routes through the real route list.
+- **Done when:** `pytest -rs` (whole suite) and `lint-imports` green.
+
+### U6: Session actor on the two write routes (held for #8)
+
+- **Held until #8's branch is built; rebase onto it first** (done before wave 4). Merge order is a
+  ruling; R15 reads #8's audit entries.
+- **Module:** `platform/modules/proc_contracts` (HTTP adapter only) and `platform/app/tests`
+- **Depends on:** U5 (guard, `client_as`, and the same two test files), U4 (`require_user` behind
+  `identity.current_user`), #8 built (audit writers, `list_events`).
+- **Files:** `platform/modules/proc_contracts/adapters/http.py`,
+  `platform/app/tests/test_session_actor.py` (new), `platform/app/tests/test_api.py`,
+  `platform/app/tests/test_api_stored_alerts.py`.
+- **Change:**
+  - `http.py`: `from modules.identity import contract as identity` (the allowed door; no other
+    identity import). `StepIn` drops `recorded_by`; `AcknowledgeIn` drops `by`; both get
+    `model_config = ConfigDict(extra="forbid")`. `post_event(lot_id, body, user: User =
+    Depends(identity.current_user))` builds `LifecycleEvent(lot_id=lot_id, recorded_by=user.id,
+    **body.model_dump())`. `post_acknowledge(alert_id, body, user = Depends(identity.current_user))`
+    calls `acknowledge_alert(alert_id, user.id, body.note)`; remove the blank-`by` check
+    (`:84-85`). Error mapping (422, 409, 404) unchanged. No change to `service.py` or `contract.py`
+    (both #8's).
+  - `test_api.py:113`: drop `recorded_by` from the body; the expected status stays.
+  - `test_api_stored_alerts.py:38,42,48,50`: drop `by`; `:41` expects the signed-in user's id
+    instead of the old literal; `:48` becomes a body `{"by": "x"}` that is refused with 422 (R14).
+- **Tests:** `app/tests/test_session_actor.py`, with a signed-in client per role from U5's
+  `client_as` and a writable proc_contracts store (`InMemoryRepository` via
+  `monkeypatch.setattr(modules.proc_contracts.service, "repository", ...)`, as
+  `test_api_stored_alerts.py:24` does): R13 `test_step_actor_is_the_session_user`
+  (`committee_secretariat` posts a confirmed step: the stored event's `recorded_by` equals that
+  user's id) and `test_acknowledge_actor_is_the_session_user` (`director_general`: the history row's
+  `by` equals that user's id); R14 `test_body_actor_is_refused` (parametrised: each route with
+  `recorded_by`, with `by`, and with an unknown field; 422, and the event list, the alert's history
+  and `list_events` are unchanged); R15 `test_audit_actor_is_the_session_user` (after each action,
+  `modules.audit.contract.list_events(target=...)` with `lot:{lot_id}` / `alert:{alert_id}` returns
+  one entry with `actor == user.id` and `actor_kind == "user"`; the step's `validation.by == user.id`;
+  the user's e-mail and display name are absent from `model_dump_json()`).
 - **Done when:** `pytest -rs` (whole suite) and `lint-imports` green.
 
 ## Dispatch waves
 
-| Wave | Units | Why these can run together |
-| --- | --- | --- |
-| 1 | U1 | The contract, settings, protocol and shared repository tests everything else consumes |
-| 2 | U2, U3 | Both need only U1; disjoint files (`service.py`, `passwords.py`, `adapters/memory.py`, two tests vs `adapters/sql.py`, a migration, one test, the migration inventory) |
-| 3 | U4 | Needs the service from U2 |
-| 4 | U5 | Needs U4's router and helper; edits `app/` only |
+| Wave | Units | Base | Why these can run together |
+| --- | --- | --- | --- |
+| 1 | U1 | `origin/main` | The contract, settings, protocol and shared repository tests everything else consumes |
+| 2 | U2 | `origin/main` | Needs U1 |
+| 3 | U4 | `origin/main` | Needs the service from U2 |
+| — | rebase | — | **Held point.** Wait for #8's branch to be built; rebase onto `issue-8-audit-module-append-only`; `lint-imports` and `pytest -rs` green before going on |
+| 4 | U3, U5 | stacked on #8 | **Held for #8.** Both need only waves 1 to 3 and the rebase; disjoint files (identity SQL, migration, its test, the inventory, `.env.example`, `README.md` vs `app/` files). U5 delivers the Done-when |
+| 5 | U6 | stacked on #8 | **Held for #8.** Needs U5's guard and fixture and edits two of U5's test files |
+
+After wave 3 the identity module is complete and tested on the memory repository, with its router
+built but not mounted: nothing is protected yet. The Done-when is met at the end of wave 4.
 
 ## Test strategy
 
-The spec is the issue's Done-when plus rules R1 to R12; each rule names its test above, written
-against the rule, not the code. The decisive tests for the Done-when are R1 to R5 in
+The spec is the issue's Done-when, the scope ruling on the session actor, and rules R1 to R15; each
+rule names its test above, written against the rule, not the code. R13 to R15 test the ruling: the
+actor comes from the session, a body that names one is refused, and #8's audit entry carries the
+session user's id. The decisive tests for the Done-when are R1 to R5 in
 `app/tests/test_access.py`: they walk the real `app.api:app` routes, so a route added later without a
 policy entry, or a guard bypassed, fails the suite. Boundaries covered: password length 11/12 and
 256/257, e-mail 254/255, TTL settings 0/1 and 168/169, expiry at `expires_at` minus one microsecond
 and at `expires_at` for both sessions and invitations.
 
-Commands: `cd platform && lint-imports && pytest -rs`. Unit tests use the memory repository and need
-nothing. `test_sql_repository.py` and the migration inventory need Postgres: skipped locally without
-it, run in CI where skips are forbidden. No test needs AFI data. The cookie's behaviour in a real
+Commands: `cd platform && lint-imports && pytest -rs`; for waves 4 and 5 also
+`AFI_TESTS_FORBID_SKIPS=1 pytest -rs` with Postgres and Redis up, as CI runs it. Unit tests use the
+memory repository and need nothing. `test_sql_repository.py` and the migration inventory need
+Postgres: skipped locally without it, never skipped in CI (a skip there fails the run, see "Skip
+gate"). No test needs AFI data, so no test carries `afi_data`. The cookie's behaviour in a real
 browser (Secure on `http://localhost`) is a manual check for the web shell issue (`hbk1`).
 
 ## Edge cases
@@ -513,46 +670,65 @@ browser (Secure on `http://localhost`) is a manual check for the web shell issue
 - Password with leading or trailing spaces: kept as typed.
 - `HEAD` requests: FastAPI declares no `HEAD` on these routes, so they get 405 before the guard.
 - Unknown path: 404 without a session (no data).
+- A client still sending `by` or `recorded_by` after wave 5: 422, nothing written (R14). A blank or
+  whitespace `by` is refused the same way, so the old "by est obligatoire" case keeps a 422.
+- A session user deactivated between the guard and the write: impossible within one request (one
+  lookup, cached on `request.state`); the next request gets 401.
+- The super admin cannot record a step or acknowledge an alert (R4), so no audit entry ever has the
+  super admin as actor of a business action.
 
 ## Project rules
 
 - **Numbers from code.** No deadline, penalty, threshold or score is touched. Not otherwise touched.
 - **Humans decide (BF18).** The guard only restricts who may call the existing write routes
   (record a step, acknowledge an alert); it decides nothing. The two write routes still require their
-  existing explicit confirmation fields.
+  existing explicit confirmation fields (`confirmed: true` for a step). After wave 5 the person who
+  confirmed is the authenticated session user, not a name typed in the body, so #8's
+  `Validation(by=...)` names a real account.
 - **Data protection.** No model call is made by identity. Personal data (e-mails, names) stays in the
-  `identity` schema; passwords only as argon2id; tokens only as SHA-256; nothing secret is logged
+  `identity` schema; the actor written to proc_contracts and to #8's append-only trail is the opaque
+  user id, never a name or e-mail (R15); passwords only as argon2id; tokens only as SHA-256; nothing secret is logged
   (R8, R11). The super admin is kept away from business data by the matrix (R4), matching the
   contract's docstring.
 - **No secrets in the repo.** Super-admin credentials only from `.env`; `.env.example` holds empty
   values.
 - **Module boundaries.** `app/` imports `modules.identity.adapters.http` and `modules.identity.contract`
-  (allowed); no business module imports identity; `kernel` untouched except one test file. Business
-  module routers are not edited.
+  (allowed). `modules/proc_contracts/adapters/http.py` imports `modules.identity.contract` only (the
+  allowed door, U6). `kernel` untouched except one test file. The `proc_or` and `proc_rules` routers
+  are not edited.
 - **Citations.** Not touched.
 - **Languages.** Error messages are French, like the CLI's "Refusé". Arabic belongs to the screens
   (`hbk1`).
 
 ## Interaction surface
 
-- **Every HTTP consumer.** All 15 business routes now need a session. Consumers: the three app test
-  files (updated in U5); the future web shell (`hbk1`) must sign in and send the cookie; any script or
+- **Every HTTP consumer.** All 15 business routes, and #8's two audit routes, now need a session.
+  Consumers: the three app test files and #8's `test_api_audit.py` (updated in U5); the future web shell (`hbk1`) must sign in and send the cookie; any script or
   demo calling the API anonymously. The CLI (`app/cli.py`) and the worker (`app/worker.py:71`) call
   module contracts directly and are unaffected.
-- **Routes added by parallel work.** Sessions building #5 (inference), #6 (guards) and #8 (audit) may
-  add routes or routers to `app/api.py`. After this merges, any route without a `POLICY` entry is
-  refused and fails R1: whoever merges second adds the entry. This is the intended fail-closed
-  behaviour; say so in the pull request.
-- **Shared files likely touched by parallel sessions** (textual merge risk): `platform/app/api.py`
-  (routers, lifespan), `platform/pyproject.toml` (dependencies), `.env.example` and the README
-  settings table (new settings for inference), `platform/kernel/tests/test_migrations_all.py`
-  (`EXPECTED_RELATIONS`: #8 adds an `audit` entry on the neighbouring line). Alembic heads do not
-  conflict: each module has its own history and identity's is touched only here.
+- **The two write routes' request bodies (U6).** `StepIn` loses `recorded_by`, `AcknowledgeIn` loses
+  `by`, both refuse unknown fields: a breaking change for any HTTP client (none outside the tests
+  today; the web shell `hbk1` is not built). `AlertHistoryEntry.by` and `RecordedEvent.recorded_by`
+  now hold a user id; the CLI still writes its `--by` text there. The proc_contracts service and
+  contract signatures are unchanged.
+- **#8 (stacked).** Waves 4 and 5 run on top of #8's branch. Files both plans edit, now in order
+  rather than in conflict: `app/api.py`, `kernel/tests/test_migrations_all.py`, `README.md`,
+  `.env.example`; `app/tests/test_api_audit.py` (#8 creates, U5 signs in). #8's
+  `proc_contracts/service.py`, `contract.py` and `app/cli.py` are not edited here. #8's root
+  `conftest.py` is not edited; `app/tests/conftest.py` is new and uses distinct fixture names.
+- **Routes added by other parallel work.** Sessions building #5 (inference) and #6 (guards) may add
+  routes to `app/api.py`. After this merges, any route without a `POLICY` entry is refused and fails
+  R1: whoever merges second adds the entry. This is the intended fail-closed behaviour; say so in the
+  pull request.
+- **Shared files likely touched by #5 and #6** (textual merge risk): `platform/app/api.py`,
+  `platform/pyproject.toml` (dependencies; edited in wave 1), `.env.example` and the README settings
+  table. Alembic heads do not conflict: each module has its own history and identity's is touched
+  only here.
 - **Schema.** New tables `identity.users`, `identity.invitations`, `identity.sessions`
   (`identity_0002`). No cross-schema key. `app/tests/test_schema_isolation.py` is satisfied because
   only identity's own files name the schema.
 - **Roles.** The matrix above. Alert audiences (`modules/proc_contracts/service.py:228-229`) keep
-  their strings; still no filtering of alerts by caller.
+  their role strings; turning an audience into recipient users is not asked of #7 (see Out of scope).
 - **Events and jobs.** No event published or consumed. The daily job is unaffected.
 - **Health.** `/health/identity` changes from `stub` to `ok`; `/health` stays `ok` in tests.
 - **Voice.** `app/voice.py` serves only `/health`; when it hosts WebSockets it must reuse
@@ -561,13 +737,17 @@ browser (Secure on `http://localhost`) is a manual check for the web shell issue
 
 ## Risks and open questions
 
-- No `BLOCKING` question: the Done-when is deliverable without `f9s1`, `hbk1` or #8.
+- No `BLOCKING` question. The Done-when does not need `f9s1` or `hbk1`; it needs #8's branch only
+  because of the ruled merge order and the shared `app/api.py` (wave 4). The ruling's actor switch is
+  delivered in wave 5 with no decision left open: reject the body fields, write the user id.
+- Dependency risk: waves 4 and 5 assume #8 is built as its plan says (audit routes, actor mappings
+  `:319`, `:359`, `:365`, `list_events` `:71-72`). If #8's audit round changes those, re-read #8's
+  final plan before wave 4; R15 is the test that will show a mismatch.
 - Non-blocking: **the permission matrix** is this plan's least-privilege default, not a team decision.
   Proceeding with the table above; it is one dictionary in `app/access.py` to change.
-- Non-blocking: `recorded_by` (`POST /lots/{lot_id}/events`) and `by`
-  (`POST /alerts/{alert_id}/acknowledge`) stay free-text body fields, so a signed-in user can still
-  write another name. Binding them to the session user changes `proc_contracts`' HTTP API and belongs
-  with #8 (audit, "who"); proposed as a follow-up issue.
+- Non-blocking: screens showing `by` / `recorded_by` will see a user id; resolving it to a name for
+  business roles needs a lookup the web shell (`hbk1`) can call. Proceeding: no lookup route here.
+- Non-blocking: the audit routes' access (`director_general` only) is part of the default matrix.
 - Non-blocking: no brute-force protection on `/auth/login` until `f9s1` (lockout). Argon2 cost slows
   guessing; accepted for the MVP behind AFI's network.
 - Non-blocking: no route to list, deactivate or change the roles of users. `active` exists and is
@@ -584,8 +764,11 @@ browser (Secure on `http://localhost`) is a manual check for the web shell issue
    super admin → 200 and a cookie; `GET /tenders` → 403; `POST /admin/invitations`
    `{"email": "...", "roles": ["procurement_officer"]}` → 201 with a link; a fresh jar:
    `POST /auth/invitations/accept` with the token → 201; the same token again → 400; log in as the new
-   user; `GET /tenders` → 200; `POST /auth/logout`; `GET /tenders` → 401. Restart the stack: the log
-   says the super admin exists, nothing is created.
+   user; `GET /tenders` → 200; with a writable store, `POST /lots/{lot_id}/events` with a confirmed
+   step and no `recorded_by` → 201 and `recorded_by` is the user's id; the same with
+   `"recorded_by": "x"` → 422; `GET /audit/events?target=lot:<id>` as a `director_general` shows the
+   user's id as actor; `POST /auth/logout`; `GET /tenders` → 401. Restart the stack: the log says the
+   super admin exists, nothing is created.
 3. Regression signals after merge: any 401 in a consumer that used to call anonymously; R1 failing
    after another branch adds a route.
 
@@ -596,8 +779,12 @@ browser (Secure on `http://localhost`) is a manual check for the web shell issue
 - Audit records for login, invitation, acceptance and seeding: #8 (the service functions are the
   places to call it from).
 - Integrator API keys (`authenticate_api_key` stays planned) and scopes.
-- User administration (list, deactivate, change roles); binding `by`/`recorded_by` to the session.
-- Protecting the CLI and the worker (local operator processes, not network-facing).
+- User administration (list, deactivate, change roles).
+- Recipients for stored alerts: the ruling notes that real recipients depend on this issue's users,
+  but asks nothing of #7; a later issue can add `identity` users-by-role to the contract.
+- Protecting the CLI and the worker (local operator processes, not network-facing). The CLI keeps
+  `--by` as its free-text actor (`app/cli.py`, edited by #8); binding it to an account needs a CLI
+  sign-in, which no issue asks for yet.
 
 ## Design review
 
