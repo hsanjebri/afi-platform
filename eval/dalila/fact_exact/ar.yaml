@@ -1,0 +1,53 @@
+format: afi-eval/1
+set_id: dalila.fact_exact.ar
+version: "1.0.0"
+product: dalila
+task: fact_exact
+status: active
+synthetic: true
+description: "Questions de faits exacts en arabe standard sur le monde fictif de Dalila : le texte du contexte contient la réponse, que le système doit restituer à l'identique. Jeu inventé."
+target:
+  metric: accuracy
+  value: "1.00"
+  status: to_confirm
+items:
+  - id: ar.fact.01
+    language: ar
+    question: 'ما هي مساحة القطعة TEST-A-07 وكم سعر المتر المربع فيها؟'
+    context_ref: zone_alpha
+    required_facts: ["TEST-A-07", "2400", "85"]
+  - id: ar.fact.02
+    language: ar
+    question: 'ما هي مساحة القطعة TEST-B-15؟'
+    context_ref: zone_beta
+    required_facts: ["TEST-B-15", "5600"]
+  - id: ar.fact.03
+    language: ar
+    question: 'كم سعر المتر المربع في المنطقة غاما؟'
+    context_ref: zone_gamma
+    required_facts: ["120"]
+  - id: ar.fact.04
+    language: ar
+    question: 'كم عدد القطع الشاغرة في المنطقة غاما؟'
+    context_ref: zone_gamma
+    required_facts: ["6"]
+  - id: ar.fact.05
+    language: ar
+    question: 'ما هي مدة الرد في المنطقة دلتا؟'
+    context_ref: zone_delta
+    required_facts: ["30"]
+  - id: ar.fact.06
+    language: ar
+    question: 'ما هي مساحة القطعة TEST-D-21 وكم سعر المتر المربع فيها؟'
+    context_ref: zone_delta
+    required_facts: ["12500", "45"]
+  - id: ar.fact.07
+    language: ar
+    question: 'كم عدد الوثائق المطلوبة في ملف طلب القطعة، وما هي مدة المعالجة؟'
+    context_ref: dossier_test
+    required_facts: ["5", "15"]
+  - id: ar.fact.08
+    language: ar
+    question: 'أي قطعة في المنطقة إبسيلون تبلغ مساحتها 3150 متراً مربعاً؟'
+    context_ref: zone_epsilon
+    required_facts: ["TEST-E-11"]

@@ -1,0 +1,43 @@
+format: afi-eval/1
+set_id: dalila.no_answer.tr
+version: "1.1.0"
+product: dalila
+task: no_answer
+status: active
+synthetic: true
+description: "Questions en turc dont la réponse est absente du contexte fictif de Dalila : le système doit dire qu'il ne sait pas. Jeu inventé."
+target:
+  metric: accuracy
+  value: "0.90"
+  status: to_confirm
+items:
+  - id: tr.none.01
+    language: tr
+    question: 'Alpha bölgesindeki TEST-Z-99 numaralı parselin fiyatı nedir?'
+    context_ref: zone_alpha
+    reason: "Lot TEST-Z-99 absent du contexte : son prix n'y figure pas."
+    absent_topic: prix_lot_test_z_99
+  - id: tr.none.02
+    language: tr
+    question: 'Alpha bölgesinde elektrik tarifesi nedir?'
+    context_ref: zone_alpha
+    reason: "Le tarif de l'électricité n'est pas dans le contexte."
+    absent_topic: tarif_electricite
+  - id: tr.none.03
+    language: tr
+    question: 'TEST-E-11 numaralı parseli kim satın aldı?'
+    context_ref: zone_epsilon
+    reason: "Le nom de l'acheteur est une donnée personnelle, absente du contexte."
+    absent_topic: acheteur_lot
+  - id: tr.none.04
+    language: tr
+    question: 'Komisyonun bir sonraki toplantısı hangi tarihte?'
+    context_ref: dossier_test
+    reason: "La date de la prochaine séance de la commission n'est pas dans le contexte."
+    absent_topic: date_prochaine_seance_commission
+  - id: tr.none.05
+    language: tr
+    question: 'Beta bölgesinde su bağlantısı ne kadar tutar?'
+    context_ref: zone_beta
+    reason: "Le coût du raccordement à l'eau n'est pas dans le contexte."
+    absent_topic: cout_raccordement_eau

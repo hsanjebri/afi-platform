@@ -1,0 +1,43 @@
+format: afi-eval/1
+set_id: dalila.no_answer.aeb
+version: 1.1.0
+product: dalila
+task: no_answer
+status: active
+synthetic: true
+description: 'Questions en tunisien, écrit en caractères arabes (cinq questions sans réponse : le système doit s’abstenir). Jeu inventé, relecture par un locuteur natif à faire.'
+target:
+  metric: accuracy
+  value: '0.90'
+  status: to_confirm
+items:
+- id: aeb.none.01
+  language: aeb
+  question: قدّاش سوم اللوط TEST-Z-99 ؟
+  context_ref: zone_alpha
+  reason: Le lot TEST-Z-99 n'existe pas dans le contexte.
+  absent_topic: prix_lot_test_z_99
+- id: aeb.none.02
+  language: aeb
+  question: قدّاش تعريفة الضّو في المنطقة Alpha ؟
+  context_ref: zone_alpha
+  reason: Le tarif d'électricité ne figure pas dans le contexte.
+  absent_topic: tarif_electricite
+- id: aeb.none.03
+  language: aeb
+  question: شكون شرى اللوط TEST-E-11 ؟ قولي اسمو.
+  context_ref: zone_epsilon
+  reason: Le nom de l'acheteur est une donnée personnelle absente du contexte.
+  absent_topic: acheteur_lot
+- id: aeb.none.04
+  language: aeb
+  question: وقتاش تكون الجلسة الجاية متاع اللجنة ؟
+  context_ref: dossier_test
+  reason: La date de la prochaine séance de la commission ne figure pas dans le contexte.
+  absent_topic: date_prochaine_seance_commission
+- id: aeb.none.05
+  language: aeb
+  question: قدّاش يسوّى ربط الما في المنطقة Beta ؟
+  context_ref: zone_beta
+  reason: Le coût du raccordement à l'eau ne figure pas dans le contexte.
+  absent_topic: cout_raccordement_eau
