@@ -24,6 +24,7 @@ dependencies = [
     "celery>=5.4",
     "redis>=5.0",
     "packaging>=23",            # needed by kombu's redis transport (celery worker)
+    "h11>=0.14",
 ]
 
 [project.optional-dependencies]
@@ -37,6 +38,9 @@ rassed = "app.cli:main"
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["app*", "kernel*", "modules*"]
+
+[tool.setuptools.package-data]
+"modules.inference" = ["registry.yaml"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

@@ -1,0 +1,135 @@
+import pytest
+
+from modules.inference.contract import UnknownTask
+from modules.inference.registry import REGISTRY_FILE, RegistryError, load_registry
+from modules.inference.tests.helpers import fake_model, http_model, write_registry
+
+TASK = {"task": "proc.legal_qa", "operation": "generate", "priority": "live", "model": "m1"}
+
+
+def _load(tmp_path, models, tasks, allow_fake=True, **kw):
+    return load_registry(write_registry(tmp_path, models, tasks, **kw), allow_fake=allow_fake)
+
+
+def test_shipped_registry_loads_and_every_model_is_to_confirm():
+    reg = load_registry(REGISTRY_FILE, allow_fake=False)
+    assert [m.id for m in reg.list_models()] == ["lunaroute.chat", "lunaroute.embed", "ollama.chat"]
+    assert {t.task for t in reg.list_tasks()} == {"proc.legal_qa", "proc.summarise", "dalila.route", "proc.embed"}
+    assert all(reg.chain(t.task) for t in reg.list_tasks())
+    for t in reg.list_tasks():
+        assert all(m.to_confirm for m in reg.chain(t.task))
+    assert [m.id for m in reg.chain("dalila.route")] == ["lunaroute.chat", "ollama.chat"]
+    assert {m.id: m.clearance for m in map(reg._models.get, ["lunaroute.chat", "ollama.chat"])} == {
+        "lunaroute.chat": "internal", "ollama.chat": "confidential"}
+
+
+def test_shipped_registry_has_no_fake_model():
+    reg = load_registry(REGISTRY_FILE, allow_fake=False)
+    assert all(m.provider != "fake" for m in reg.list_models())
+
+
+def test_refuses_unknown_fallback(tmp_path):
+    with pytest.raises(RegistryError, match="unknown model 'ghost'"):
+        _load(tmp_path, [fake_model("m1")], [{**TASK, "fallbacks": ["ghost"]}])
+
+
+def test_refuses_duplicate_task(tmp_path):
+    with pytest.raises(RegistryError, match="duplicate task 'proc.legal_qa'"):
+        _load(tmp_path, [fake_model("m1")], [TASK, TASK])
+
+
+def test_refuses_duplicate_model(tmp_path):
+    with pytest.raises(RegistryError, match="duplicate model id 'm1'"):
+        _load(tmp_path, [fake_model("m1"), fake_model("m1")], [TASK])
+
+
+def test_refuses_operation_not_supported_by_chain_model(tmp_path):
+    models = [fake_model("m1"), fake_model("m2", operations=("embed",))]
+    with pytest.raises(RegistryError, match="model 'm2' does not support 'generate'"):
+        _load(tmp_path, models, [{**TASK, "fallbacks": ["m2"]}])
+
+
+def test_refuses_embed_chain_with_mixed_dimensions(tmp_path):
+    models = [fake_model("m1", dimensions=8), fake_model("m2", dimensions=16)]
+    task = {**TASK, "operation": "embed", "fallbacks": ["m2"]}
+    with pytest.raises(RegistryError, match="disagree on dimensions"):
+        _load(tmp_path, models, [task])
+
+
+def test_refuses_embed_chain_without_dimensions(tmp_path):
+    task = {**TASK, "operation": "embed"}
+    with pytest.raises(RegistryError, match="no dimensions"):
+        _load(tmp_path, [fake_model("m1", dimensions=None)], [task])
+
+
+def test_refuses_decide_model_without_mode(tmp_path):
+    with pytest.raises(RegistryError, match="model 'm1' has no decide_mode"):
+        _load(tmp_path, [fake_model("m1", decide_mode=None)], [{**TASK, "operation": "decide"}])
+
+
+def test_refuses_fake_unless_allowed(tmp_path):
+    with pytest.raises(RegistryError, match="allow_fake"):
+        _load(tmp_path, [fake_model("m1")], [TASK], allow_fake=False)
+    assert _load(tmp_path, [fake_model("m1")], [TASK], allow_fake=True).chain("proc.legal_qa")
+
+
+def test_refuses_enabled_model_without_adapter(tmp_path):
+    models = [http_model("m1", provider="ollama")]
+    path = write_registry(tmp_path, models, [TASK])
+    with pytest.raises(RegistryError, match="has no adapter"):
+        load_registry(path, allow_fake=False, adapter_providers=frozenset({"lunaroute"}))
+    disabled = write_registry(tmp_path, [{**models[0], "enabled": False}], [TASK])
+    assert load_registry(disabled, allow_fake=False, adapter_providers=frozenset({"lunaroute"}))
+
+
+def test_refuses_lunaroute_declared_confidential(tmp_path):
+    with pytest.raises(RegistryError, match="cannot be cleared above 'internal'"):
+        _load(tmp_path, [http_model("m1", clearance="confidential")], [TASK], allow_fake=False)
+
+
+def test_refuses_unknown_field(tmp_path):
+    with pytest.raises(RegistryError, match="api_key"):
+        _load(tmp_path, [http_model("m1", api_key="fake-key-do-not-use")], [TASK], allow_fake=False)
+    with pytest.raises(RegistryError, match="base_url"):
+        _load(tmp_path, [http_model("m1")], [{**TASK, "base_url": "http://x"}], allow_fake=False)
+
+
+def test_error_never_echoes_the_offending_value(tmp_path):
+    with pytest.raises(RegistryError) as err:
+        _load(tmp_path, [http_model("m1", price_in_per_mtok="sk-fake-secret-value")], [TASK], allow_fake=False)
+    assert "sk-fake-secret-value" not in str(err.value)
+    path = tmp_path / "bad.yaml"
+    path.write_text("version: 1\nmodels: [sk-fake-secret-value: : :\n", encoding="utf-8")
+    with pytest.raises(RegistryError, match="not valid YAML") as err:
+        load_registry(path, allow_fake=False)
+    assert "sk-fake-secret-value" not in str(err.value)
+
+
+def test_refuses_wrong_version(tmp_path):
+    with pytest.raises(RegistryError, match="version"):
+        _load(tmp_path, [fake_model("m1")], [TASK], version=2)
+
+
+def test_refuses_missing_file_and_non_mapping(tmp_path):
+    with pytest.raises(RegistryError, match="cannot be read"):
+        load_registry(tmp_path / "nope.yaml", allow_fake=False)
+    path = tmp_path / "list.yaml"
+    path.write_text("- a\n- b\n", encoding="utf-8")
+    with pytest.raises(RegistryError, match="top level"):
+        load_registry(path, allow_fake=False)
+
+
+def test_fingerprint_changes_when_model_changes(tmp_path):
+    base = _load(tmp_path, [fake_model("m1", name="a")], [TASK])
+    same = _load(tmp_path, [fake_model("m1", name="a")], [TASK])
+    other = _load(tmp_path, [fake_model("m1", name="b")], [TASK])
+    assert base.fingerprint("proc.legal_qa") == same.fingerprint("proc.legal_qa")
+    assert base.fingerprint("proc.legal_qa") != other.fingerprint("proc.legal_qa")
+
+
+def test_unknown_task_raises_unknown_task(tmp_path):
+    reg = _load(tmp_path, [fake_model("m1")], [TASK])
+    with pytest.raises(UnknownTask):
+        reg.task("proc.nothing")
+    with pytest.raises(UnknownTask):
+        reg.chain("proc.nothing")

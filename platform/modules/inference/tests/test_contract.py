@@ -30,17 +30,25 @@ def _model(provider, clearance, operations=("generate",)):
     return ModelSpec(id="m", provider=provider, name="n", clearance=clearance, operations=list(operations))  # noqa: F405
 
 
-def test_health_reports_stub():
-    h = contract.health()
-    assert h.module == "inference" and h.status == "stub" and h.db_schema == 'inference'
-    assert h.details["planned"] == contract.PLANNED
+def test_health_is_ok_and_lists_not_built():
+    from kernel.config import InferenceSettings, Settings
+    from modules.inference.runtime import build_runtime, shutdown, use_runtime
+
+    rt = build_runtime(Settings(_env_file=None, inference=InferenceSettings(_env_file=None, meter="memory",
+                                                                             cache_enabled=False)))
+    try:
+        with use_runtime(rt):
+            h = contract.health()
+    finally:
+        shutdown(rt)
+    assert h.module == "inference" and h.status == "ok" and h.db_schema == 'inference'
+    assert h.details["not_built"] == ["transcribe", "speak"]
     for fn in contract.PLANNED:
         assert callable(getattr(contract, fn))
 
 
-@pytest.mark.parametrize("fn", contract.PLANNED)
-def test_every_planned_function_is_a_stub(fn):
-    assert set(ARGS) == set(contract.PLANNED)
+@pytest.mark.parametrize("fn", ["transcribe", "speak"])
+def test_transcribe_and_speak_are_not_built(fn):
     with pytest.raises(NotImplementedError):
         getattr(contract, fn)(*ARGS[fn]())
 
@@ -149,7 +157,7 @@ def test_model_clearance_cannot_be_personal():
         _model("ollama", "internal", operations=())
 
 
-@pytest.mark.parametrize("provider", [p for p in get_args(Provider) if p != "ollama"])  # noqa: F405
+@pytest.mark.parametrize("provider", [p for p in get_args(Provider) if p not in LOCAL_PROVIDERS])  # noqa: F405
 def test_external_models_never_cleared_for_confidential(provider):
     with pytest.raises(ValidationError):
         _model(provider, "confidential")
@@ -158,8 +166,9 @@ def test_external_models_never_cleared_for_confidential(provider):
 
 
 def test_local_models_can_be_cleared_for_confidential():
-    _model("ollama", "confidential")
-    assert LOCAL_PROVIDERS == {"ollama"}  # noqa: F405
+    assert LOCAL_PROVIDERS == {"ollama", "fake"}  # noqa: F405
+    for provider in LOCAL_PROVIDERS:  # noqa: F405
+        _model(provider, "confidential")
 
 
 def test_task_spec_fallbacks():
@@ -180,3 +189,35 @@ def test_policy_blocked_carries_its_reason():
     e = PolicyBlocked("a.b", "confidential", "internal")  # noqa: F405
     assert (e.task, e.level, e.clearance) == ("a.b", "confidential", "internal")
     assert isinstance(e, InferenceError)  # noqa: F405
+
+
+def test_decide_unlabelled_options_make_the_call_confidential():
+    def req(options_level=None, level="public"):
+        msgs = [{"role": "user", "content": "x", "level": level}]
+        return DecideRequest(task="a.b", messages=msgs, options=["a", "b"], options_level=options_level)  # noqa: F405
+    assert req().data_level() == "confidential"
+    assert req("public").data_level() == "public"
+    assert req("internal").data_level() == "internal"
+    assert req("public", level="internal").data_level() == "internal"
+    assert req("personal").data_level() == "personal"
+
+
+def test_decide_refuses_27_options_accepts_26():
+    def req(n):
+        return DecideRequest(task="a.b", messages=MSG, options=[f"o{i}" for i in range(n)])  # noqa: F405
+    assert len(req(26).options) == 26
+    with pytest.raises(ValidationError):
+        req(27)
+
+
+def test_decision_method_defaults_to_verbalized():
+    assert _decision({"a": 0.5, "b": 0.5}).method == "verbalized"
+    d = Decision(task="a.b", choice="a", probabilities={"a": 1.0}, usage=USAGE, method="logprobs")  # noqa: F405
+    assert d.method == "logprobs"
+    with pytest.raises(ValidationError):
+        Decision(task="a.b", choice="a", probabilities={"a": 1.0}, usage=USAGE, method="guess")  # noqa: F405
+
+
+def test_operation_mismatch_and_stream_interrupted_are_inference_errors():
+    assert issubclass(OperationMismatch, InferenceError)  # noqa: F405
+    assert issubclass(StreamInterrupted, InferenceError)  # noqa: F405

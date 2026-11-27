@@ -1,0 +1,30 @@
+version: 1
+models:
+  - id: lunaroute.chat
+    provider: lunaroute
+    name: to-confirm-chat         # provider-side name, to confirm with the key holder
+    clearance: internal
+    operations: [generate, stream, decide]
+    decide_mode: logprobs
+    price_in_per_mtok: 0.0        # USD per million tokens, to confirm
+    price_out_per_mtok: 0.0
+    to_confirm: true
+  - id: lunaroute.embed
+    provider: lunaroute
+    name: to-confirm-embed
+    clearance: internal
+    operations: [embed]
+    dimensions: 1024
+    to_confirm: true
+  - id: ollama.chat
+    provider: ollama
+    name: to-confirm-local-chat
+    clearance: confidential       # granted only for a local destination
+    operations: [generate, stream, decide]
+    decide_mode: verbalized
+    to_confirm: true
+tasks:
+  - {task: proc.legal_qa, operation: generate, priority: live, model: lunaroute.chat, fallbacks: [ollama.chat]}
+  - {task: proc.summarise, operation: generate, priority: background, model: lunaroute.chat, fallbacks: [ollama.chat]}
+  - {task: dalila.route, operation: decide, priority: live, model: lunaroute.chat, fallbacks: [ollama.chat]}
+  - {task: proc.embed, operation: embed, priority: background, model: lunaroute.embed}
