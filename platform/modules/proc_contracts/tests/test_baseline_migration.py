@@ -12,7 +12,7 @@ from sqlalchemy import Engine, MetaData, String, Table, inspect
 from sqlalchemy.dialects import postgresql
 
 from kernel.db import db_available, ensure_schema
-from kernel.migrations import current, upgrade
+from kernel.migrations import current, heads, upgrade
 from kernel.testing import guarded_engine, temporary_database
 from modules.proc_contracts.adapters import sql
 from modules.proc_contracts.contract import SCHEMA, PlanItem, RecordedEvent, TenderStatus
@@ -95,11 +95,12 @@ def test_baseline_adopts_runtime_created_tables():
         engine = guarded_engine(url)
         try:
             ensure_schema(engine, SCHEMA)
-            sql.metadata.create_all(engine)
+            # databases from before migrations only ever had the three baseline tables
+            sql.metadata.create_all(engine, tables=[sql.tender_lots, sql.plan_items, sql.lifecycle_events])
             repo = sql.SqlRepository(engine)
             repo.replace_all([lot(1, get_args(TenderStatus)[0], opening=-10)], [])
             upgrade(engine=engine)
-            assert current(engine=engine)[SCHEMA] == "proc_contracts_0001"
+            assert current(engine=engine)[SCHEMA] == heads()[SCHEMA]  # baseline adopted, later revisions ran
             assert [t.id for t in repo.list_lots()] == ["1"]
         finally:
             engine.dispose()
