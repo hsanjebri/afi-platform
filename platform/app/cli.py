@@ -31,8 +31,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="rassed")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p = sub.add_parser("import-afi", help="load afi_data/clean into PostgreSQL (schema proc_contracts)")
-    p.add_argument("--from-raw", action="store_true", help="regenerate clean JSON from afi_data/raw first")
+    p = sub.add_parser("import-afi", help="load data/rassed/clean into PostgreSQL (schema proc_contracts)")
+    p.add_argument("--from-raw", action="store_true", help="regenerate clean JSON from data/rassed/raw first")
     p.set_defaults(func=_import_afi)
 
     p = sub.add_parser("or-demo", help="print critical path, risk, schedule and what-if for tenders")
@@ -40,7 +40,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--extra-board", nargs="*", type=date.fromisoformat, default=[date(2026, 12, 11)],
                    help="extra board session dates for the what-if (YYYY-MM-DD)")
     p.add_argument("--eval-max", type=int, default=30, help="evaluation cap in days for the what-if")
-    p.add_argument("--json", action="store_true", help="read tenders from afi_data/clean instead of the DB")
+    p.add_argument("--json", action="store_true", help="read tenders from data/rassed/clean instead of the DB")
     p.set_defaults(func=_or_demo)
 
     args = parser.parse_args(argv)

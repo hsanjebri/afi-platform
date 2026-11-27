@@ -1,4 +1,4 @@
-"""Celery worker entry point: `celery -A app.worker.celery_app worker`."""
+"""Celery worker entry point: `celery -A app.worker worker` (run from platform/)."""
 from celery import Celery
 
 from kernel.config import get_settings

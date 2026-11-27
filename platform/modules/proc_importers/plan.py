@@ -3,7 +3,7 @@
 Writes clean/plan_2026.json: tenders (sheet طلبات العروض) and consultations (sheet الإستشارات),
 with planned months as YYYY-MM.
 
-Used by proc_importers.service.regenerate_clean (copied from afi_data/scripts/import_plan.py).
+Used by proc_importers.service.regenerate_clean (copied from data/rassed/scripts/import_plan.py).
 """
 import json
 import re

@@ -1,4 +1,4 @@
-"""FastAPI entry point: `uvicorn app.api.main:app --app-dir platform`. Routers come from modules."""
+"""FastAPI entry point: `uvicorn app.api:app --app-dir platform`. Routers come from modules."""
 from fastapi import FastAPI
 from fastapi.responses import RedirectResponse
 

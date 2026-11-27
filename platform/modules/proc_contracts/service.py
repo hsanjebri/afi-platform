@@ -84,7 +84,7 @@ class SqlRepository:
 
 
 class JsonRepository:
-    """Read-only, straight from afi_data/clean (tests, demo without Docker)."""
+    """Read-only, straight from data/rassed/clean (tests, demo without Docker)."""
 
     def __init__(self, clean_dir: Path | None = None):
         self.clean_dir = clean_dir or get_settings().clean_dir

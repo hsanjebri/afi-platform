@@ -3,10 +3,9 @@ requires = ["setuptools>=69"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "rassed"
+name = "afi-platform"
 version = "0.1.0"
-description = "Rassed - AFI procurement co-pilot (modular monolith)"
-readme = "README.md"
+description = "AFI platform: Python modular monolith shared by Dalila and Rassed"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "fastapi>=0.115",
@@ -31,16 +30,18 @@ dev = ["pytest>=8.2", "httpx>=0.27"]
 [project.scripts]
 rassed = "app.cli:main"
 
-# platform/ is the source root, NOT a package (it would shadow stdlib `platform`)
+# this folder (platform/) is the source root, NOT a package: a package named
+# `platform` would shadow the stdlib module of the same name
 [tool.setuptools.packages.find]
-where = ["platform"]
+where = ["."]
 include = ["app*", "kernel*", "modules*"]
 
 [tool.pytest.ini_options]
-pythonpath = ["platform"]
-testpaths = ["platform"]
+pythonpath = ["."]
+testpaths = ["."]
+norecursedirs = ["scripts", ".*", "*.egg-info"]
 markers = [
     "integration: needs a running PostgreSQL (docker compose up)",
-    "afi_data: needs AFI's data files in afi_data/ (not in git)",
+    "afi_data: needs AFI's data files in data/rassed/ (not in git)",
 ]
 addopts = "-q"

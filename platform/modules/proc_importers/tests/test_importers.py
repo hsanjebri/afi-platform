@@ -12,7 +12,7 @@ from modules.proc_importers import plan, tracking
 def test_raw_reimport_matches_committed_clean(tmp_path):
     s = get_settings()
     if not (s.raw_dir / "suivi_ao_2026.xlsx").exists():
-        pytest.skip("AFI raw files absent (afi_data/raw is shared outside git)")
+        pytest.skip("AFI raw files absent (data/rassed/raw is shared outside git)")
     tracking.main(s.raw_dir, tmp_path, today=datetime(2026, 11, 27))
     plan.main(s.raw_dir, tmp_path)
     for f in ("tenders_2026.json", "plan_2026.json"):

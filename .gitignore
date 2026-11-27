@@ -10,9 +10,9 @@ dist/
 ~$*
 
 # AFI data: confidential, shared outside git
-afi_data/raw/
-afi_data/clean/
-afi_data/DATA_NOTES.md
+data/rassed/raw/
+data/rassed/clean/
+data/rassed/DATA_NOTES.md
 
 # IDE
 .idea/

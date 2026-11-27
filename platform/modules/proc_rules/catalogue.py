@@ -1,4 +1,4 @@
-"""Load the YAML rule catalogue (afi_data/rules/rules_draft.yaml)."""
+"""Load the YAML rule catalogue (data/rassed/rules/rules_draft.yaml)."""
 from functools import lru_cache
 from pathlib import Path
 from typing import Any

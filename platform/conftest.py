@@ -17,7 +17,7 @@ def afi_data_present() -> bool:
 def pytest_collection_modifyitems(config, items):
     if afi_data_present():
         return
-    skip = pytest.mark.skip(reason="AFI data absent (afi_data/clean is shared outside git)")
+    skip = pytest.mark.skip(reason="AFI data absent (data/rassed/clean is shared outside git)")
     for item in items:
         if "afi_data" in item.keywords:
             item.add_marker(skip)
