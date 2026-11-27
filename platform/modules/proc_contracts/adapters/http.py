@@ -1,8 +1,10 @@
 from datetime import date
 
-from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, ConfigDict
 
+from modules.identity import contract as identity
+from modules.identity.contract import User
 from modules.proc_contracts.contract import (
     Alert, AlertHistoryEntry, AlertLevel, AlertNotFound, AlertRejected, AlertStatus, EventRejected,
     LifecycleEvent, ReadOnlyStore, RecordedEvent, Step, StoredAlert, TenderLot, TenderStatus,
@@ -33,19 +35,20 @@ def get_tender_alerts(n: int, as_of: date | None = None) -> list[Alert]:
 
 
 class StepIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")   # the actor is the session user, never the body
+
     step: Step
     on: date
-    recorded_by: str
     confirmed: bool = False
     correction: bool = False
     note: str | None = None
 
 
 @router.post("/lots/{lot_id}/events", response_model=RecordedEvent, status_code=201, tags=["events"])
-def post_event(lot_id: str, body: StepIn) -> RecordedEvent:
+def post_event(lot_id: str, body: StepIn, user: User = Depends(identity.current_user)) -> RecordedEvent:
     """Record a completed step. A person must confirm it (`confirmed: true`, BF18)."""
     try:
-        return record_event(LifecycleEvent(lot_id=lot_id, **body.model_dump()))
+        return record_event(LifecycleEvent(lot_id=lot_id, recorded_by=user.id, **body.model_dump()))
     except EventRejected as e:
         raise HTTPException(422, str(e)) from e
     except ReadOnlyStore as e:
@@ -74,18 +77,18 @@ def get_stored_alert_history(alert_id: int) -> list[AlertHistoryEntry]:
 
 
 class AcknowledgeIn(BaseModel):
-    by: str
+    model_config = ConfigDict(extra="forbid")   # the actor is the session user, never the body
+
     note: str | None = None
 
 
 @router.post("/alerts/{alert_id}/acknowledge", response_model=StoredAlert, tags=["alerts"])
-def post_acknowledge(alert_id: int, body: AcknowledgeIn) -> StoredAlert:
+def post_acknowledge(alert_id: int, body: AcknowledgeIn,
+                     user: User = Depends(identity.current_user)) -> StoredAlert:
     """A person acknowledges the alert. Only its status and history change: nothing is sent,
     notified or approved (BF18)."""
-    if not body.by.strip():
-        raise HTTPException(422, "by est obligatoire : qui prend en compte cette alerte ?")
     try:
-        return acknowledge_alert(alert_id, body.by, body.note)
+        return acknowledge_alert(alert_id, user.id, body.note)
     except AlertNotFound as e:
         raise HTTPException(404, str(e)) from e
     except AlertRejected as e:  # resolved or already acknowledged: the current state forbids it

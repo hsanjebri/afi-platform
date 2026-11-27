@@ -5,15 +5,9 @@ from pydantic import ValidationError
 
 from modules.identity import contract
 from modules.identity.contract import *  # noqa: F403
+from modules.identity.settings import IdentitySettings, get_identity_settings
 
-ARGS = {
-    "authenticate": ("t",),
-    "authenticate_api_key": ("k",),
-    "get_user": ("u1",),
-    "has_role": (None, "finance"),
-    "invite": ("a@example.test", ["finance"], "u1"),
-    "accept_invitation": ("t", "Name", "pw"),
-}
+ARGS = {"authenticate_api_key": ("k",)}
 FUTURE = datetime(2030, 1, 1, tzinfo=timezone.utc)
 
 
@@ -25,16 +19,31 @@ def _invitation(roles, expires_at=FUTURE):
     return Invitation(id="i", email="a@example.test", roles=roles, invited_by="u0", expires_at=expires_at)  # noqa: F405
 
 
-def test_health_reports_stub():
+def test_health_reports_ok_without_touching_the_database():
     h = contract.health()
-    assert h.module == "identity" and h.status == "stub" and h.db_schema == 'identity'
-    assert h.details["planned"] == contract.PLANNED
-    for fn in contract.PLANNED:
+    assert h.module == "identity" and h.status == "ok" and h.db_schema == "identity"
+    assert h.details["planned"] == ["authenticate_api_key"]
+    assert isinstance(h.details["super_admin_configured"], bool)
+    for fn in ("login", "authenticate", "logout", "invite", "accept_invitation", "ensure_super_admin",
+               "has_any_role", "current_user", "get_user", "has_role", "authenticate_api_key"):
         assert callable(getattr(contract, fn))
 
 
+def test_health_reflects_the_super_admin_configuration(monkeypatch):
+    get_identity_settings.cache_clear()
+    monkeypatch.setenv("IDENTITY_SUPERADMIN_EMAIL", "root@example.test")
+    monkeypatch.setenv("IDENTITY_SUPERADMIN_PASSWORD", "not-a-real-password")
+    try:
+        assert contract.health().details["super_admin_configured"] is True
+        monkeypatch.setenv("IDENTITY_SUPERADMIN_PASSWORD", "")
+        get_identity_settings.cache_clear()
+        assert contract.health().details["super_admin_configured"] is False
+    finally:
+        get_identity_settings.cache_clear()
+
+
 @pytest.mark.parametrize("fn", contract.PLANNED)
-def test_every_planned_function_is_a_stub(fn):
+def test_only_api_keys_are_still_a_stub(fn):
     assert set(ARGS) == set(contract.PLANNED)
     with pytest.raises(NotImplementedError):
         getattr(contract, fn)(*ARGS[fn])
@@ -92,3 +101,57 @@ def test_invitation_roles_rules():
 
 def test_integrators_have_no_roles():
     assert "roles" not in ApiClient.model_fields  # noqa: F405
+
+
+def test_constants():
+    assert (MIN_PASSWORD_LENGTH, MAX_PASSWORD_LENGTH) == (12, 256)  # noqa: F405
+    assert (MAX_EMAIL_LENGTH, MAX_DISPLAY_NAME_LENGTH) == (254, 120)  # noqa: F405
+    assert SESSION_COOKIE == "afi_session"  # noqa: F405
+    assert PLANNED == ["authenticate_api_key"]  # noqa: F405
+
+
+def test_errors_share_one_base():
+    for exc in (NotAuthenticated, NotAllowed, InvitationRejected, InvalidInput, AccountConflict, SeedRefused):  # noqa: F405
+        assert issubclass(exc, IdentityError)  # noqa: F405
+
+
+def test_session_grant_and_issued_invitation_models():
+    grant = SessionGrant(token="t", user=_user(["finance"]), expires_at=FUTURE)  # noqa: F405
+    assert grant.user.roles == ["finance"] and grant.expires_at == FUTURE
+    with pytest.raises(ValidationError):
+        SessionGrant(token="t", user=_user(["finance"]), expires_at=datetime(2030, 1, 1))  # noqa: F405
+    issued = IssuedInvitation(invitation=_invitation(["finance"]), token="t", link="http://x.test/i#t")  # noqa: F405
+    assert issued.link.endswith("#t")
+    with pytest.raises(ValidationError):
+        IssuedInvitation(invitation=_invitation(["finance"]), token="t")  # noqa: F405
+
+
+def _settings(**kw):
+    return IdentitySettings(_env_file=None, **kw)
+
+
+@pytest.mark.parametrize("field,bad,good", [
+    ("session_ttl_hours", (0, 169), (1, 168)),
+    ("invite_ttl_hours", (0, 721), (1, 720)),
+])
+def test_ttl_settings_bounds(field, bad, good):
+    for v in bad:
+        with pytest.raises(ValidationError):
+            _settings(**{field: v})
+    for v in good:
+        assert getattr(_settings(**{field: v}), field) == v
+
+
+def test_settings_defaults():
+    s = _settings()
+    assert (s.session_ttl_hours, s.invite_ttl_hours, s.cookie_secure) == (12, 72, True)
+    assert s.superadmin_email == "" and s.superadmin_password.get_secret_value() == ""
+    assert "not-a-real" not in repr(_settings(superadmin_password="not-a-real-password"))
+
+
+def test_superadmin_configured_needs_both_values():
+    assert _settings(superadmin_email="r@example.test", superadmin_password="not-a-real-password").superadmin_configured
+    assert not _settings(superadmin_email="r@example.test").superadmin_configured
+    assert not _settings(superadmin_password="not-a-real-password").superadmin_configured
+    assert not _settings(superadmin_email="  ", superadmin_password="not-a-real-password").superadmin_configured
+    assert not _settings(superadmin_email="r@example.test", superadmin_password="   ").superadmin_configured
