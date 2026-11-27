@@ -9,6 +9,8 @@ from modules.guards.detectors import (
     PSEUDONYM_ORDER,
     Detection,
     TooComplex,
+    _ARABIC_HONORIFICS,
+    _LATIN_HONORIFICS,
     detect,
     resolve,
 )
@@ -369,3 +371,141 @@ def test_worst_case_inputs_are_bounded():
         except TooComplex:
             pass
         assert time.perf_counter() - began < 5, name
+
+
+# grouped amounts
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        "1,000,000 DT",
+        "12,500,000.50 DT",
+        "1٬000 DT",
+        "1'000 TND",
+        "1\u2019000 TND",
+        "1,000 000 DT",
+        "1\u00a0000,5 DT",
+        "1\u202f000 DT",
+        "1٬000٫50 DT",
+        "DT 1,000,000",
+        "TND 12,500,000.50",
+        "TND 1٬000٫50",
+        "DT 1'000",
+    ],
+)
+def test_grouped_amount_is_one_span(written):
+    text = f"Offre de {written} au total"
+    assert found(text) == [("amount", written)]
+
+
+def test_comma_followed_by_space_is_a_list_separator():
+    # rule: grouping and decimal separators join digits only when written with no space after them
+    assert found("1, 2, 3 DT") == [("amount", "3 DT")]
+    assert found("DT 1, 2, 3") == [("amount", "DT 1")]
+    assert found("lots 4, 5 DT") == [("amount", "5 DT")]
+
+
+def test_grouped_amount_stops_at_other_text():
+    assert found("lot 12, offre 1,000 DT") == [("amount", "1,000 DT")]
+    assert found("1,000 DT et 2,000 DT") == [("amount", "1,000 DT"), ("amount", "2,000 DT")]
+
+
+def test_grouped_amount_scan_is_linear():
+    text = "1," * 99_000 + "1 DT"
+    began = time.perf_counter()
+    result = detect(text)
+    assert time.perf_counter() - began < 5
+    assert [d.kind for d in result] == ["amount"]
+
+
+# invisible fillers and whitespace inside identifiers
+
+
+@pytest.mark.parametrize("filler", ["\u3164", "\u2800", "\uffa0", "\u115f", "\u1160", "\u17b4", "\u17b5"])
+def test_filler_between_digit_groups_is_still_an_identifier(filler):
+    text = f"CIN 0000{filler}0000 fin"
+    assert found(text) == [("cin", f"0000{filler}0000")]
+    assert found(f"0 0{filler}0 0 0 0 0 0") != []
+
+
+@pytest.mark.parametrize("gap", ["    ", "\t\t\t\t\t", "\n", "\r\n\r\n", " " * 300, " \u00a0 \n "])
+def test_whitespace_run_between_digit_groups_is_still_an_identifier(gap):
+    assert found(f"x 0000{gap}0000 y") == [("cin", f"0000{gap}0000")]
+
+
+def test_date_ranges_survive_whitespace_runs():
+    assert kinds("2026-01-01    2026-02-02") == []
+    assert kinds("2026-01-01\n\n2026-02-02") == []
+    assert kinds("2026-01-01 - 2026-02-02") == []
+    assert kinds("01/01/2026      02/02/2026") == []
+
+
+def test_date_glued_to_digits_is_an_identifier():
+    assert found("2026-11-2712345678") == [("cin", "2026-11-2712345678")]
+    assert found("12345678 2026-11-27") != []
+
+
+# honorifics
+
+
+@pytest.mark.parametrize("honorific", sorted(_LATIN_HONORIFICS))
+def test_every_latin_honorific_triggers_person_detection(honorific):
+    text = f"Contact {honorific.capitalize()}. Fakename Alpha demain"
+    assert found(text) == [("person_name", "Fakename Alpha")]
+
+
+@pytest.mark.parametrize("honorific", sorted(_ARABIC_HONORIFICS))
+def test_every_arabic_honorific_triggers_person_detection(honorific):
+    text = f"حضر {honorific} فلان الفلاني اليوم"
+    assert [k for k, _ in found(text)] == ["person_name"]
+
+
+@pytest.mark.parametrize("honorific", ["Mlle", "Pr", "Madame", "Mrs", "Me", "Mademoiselle"])
+def test_named_latin_honorifics(honorific):
+    assert found(f"{honorific} Fakename Alpha") == [("person_name", "Fakename Alpha")]
+
+
+@pytest.mark.parametrize("honorific", ["الاستاذ", "الانسه"])
+def test_named_arabic_honorifics(honorific):
+    assert [k for k, _ in found(f"{honorific} فلان")] == ["person_name"]
+
+
+# currency literals
+
+
+@pytest.mark.parametrize("literal", ["kdt", "KDT", "millime", "millimes", "دنانير", "مليم", "د.ت", "دينار"])
+def test_currency_literals_make_an_amount(literal):
+    text = f"prix 500 {literal} net"
+    assert found(text) == [("amount", f"500 {literal}")]
+
+
+# Arabic proclitic before a known value
+
+
+def test_arabic_al_proclitic_before_known_value():
+    text = "مع الفاكنيم اليوم"
+    assert found(text, known=known_bidder("فاكنيم")) == [("bidder_name", "فاكنيم")]
+    assert found("مع بالفاكنيم", known=known_bidder("فاكنيم")) == [("bidder_name", "فاكنيم")]
+    assert found("مع الفاكنيمات", known=known_bidder("فاكنيم")) == []
+
+
+# normalised length
+
+
+@pytest.mark.parametrize("char", ["\ufdfa", "\ufdfb"])
+def test_nfkc_expanding_input_is_bounded(char):
+    text = char * 200_000
+    known = known_bidder("Fakename Alpha")
+    began = time.perf_counter()
+    try:
+        detect(text, known=known)
+    except TooComplex:
+        pass
+    assert time.perf_counter() - began < 2, hex(ord(char))
+
+
+def test_normalised_length_over_the_cap_is_too_complex():
+    with pytest.raises(TooComplex):
+        detect("\ufdfa" * 20_000)
+    assert detect("\ufdfa" * 5_000) == []

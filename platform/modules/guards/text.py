@@ -79,8 +79,17 @@ def _structural(c: str) -> str | None:
     return None
 
 
+# invisible fillers that are not format characters (Hangul and Braille blanks, Khmer inherent vowels)
+_FILLERS = frozenset("\u3164\u2800\uffa0\u115f\u1160\u17b4\u17b5")
+
+
 def _dropped(c: str) -> bool:
-    return unicodedata.category(c) == "Cf" or c == _TATWEEL
+    return unicodedata.category(c) == "Cf" or c == _TATWEEL or c in _FILLERS
+
+
+def is_dropped(c: str) -> bool:
+    """True for a character the normalisation removes (format characters, tatweel, invisible fillers)."""
+    return _dropped(c)
 
 
 @lru_cache(maxsize=8192)
@@ -110,7 +119,14 @@ def _map_char(ch: str, casefold: bool, confusables: bool) -> str:
     return "".join(out)
 
 
-def normalise(original: str, *, casefold: bool = True, confusables: bool = True) -> Normalised:
+class TextTooLong(Exception):
+    """The normalised text went past the length given by the caller."""
+
+
+def normalise(
+    original: str, *, casefold: bool = True, confusables: bool = True, max_chars: int | None = None
+) -> Normalised:
+    """Normalised view with an origin per character; raises TextTooLong as soon as it holds more than `max_chars`."""
     chars: list[str] = []
     origin: list[int] = []
     for index, ch in enumerate(original):
@@ -118,6 +134,8 @@ def normalise(original: str, *, casefold: bool = True, confusables: bool = True)
         for m in mapped:
             chars.append(m)
             origin.append(index)
+        if max_chars is not None and len(chars) > max_chars:
+            raise TextTooLong
     return Normalised("".join(chars), tuple(origin))
 
 
@@ -156,10 +174,15 @@ def digit_runs(n: Normalised) -> list[DigitRun]:
             groups.append(j - group_start + 1)
             last = j
             k = j + 1
-            limit = min(size, j + 1 + _MAX_SEPARATORS)
-            while k < limit and text[k] in _JOINERS:
-                k += 1
-            if k < size and k - (j + 1) <= _MAX_SEPARATORS and _is_ascii_digit(text[k]):
+            count = 0
+            while k < size and count < _MAX_SEPARATORS and text[k] in _JOINERS:
+                if text[k] == " ":  # a run of whitespace of any length is one separator
+                    while k < size and text[k] == " ":
+                        k += 1
+                else:
+                    k += 1
+                count += 1
+            if k < size and _is_ascii_digit(text[k]):
                 group_start = k
                 j = k
                 continue

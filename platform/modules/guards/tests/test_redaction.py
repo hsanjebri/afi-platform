@@ -141,3 +141,33 @@ def test_too_complex_is_refused():
     with pytest.raises(GuardsRefused) as info:
         scanner.redact("a" * 5_000, ["aa", "aaa", "aaaa", "aaaaa", "aaaaaa"])
     assert info.value.__cause__ is None and info.value.__context__ is None
+
+
+@pytest.mark.parametrize("filler", ["\u3164", "\u2800", "\uffa0", "\u115f", "\u1160", "\u17b4", "\u17b5"])
+def test_cin_with_invisible_filler_is_redacted(filler):
+    r = scanner.redact(f"CIN 0000{filler}0000 fin")
+    assert r.text == "CIN [CIN] fin" and r.removed == {"cin": 1}
+
+
+@pytest.mark.parametrize("gap", ["    ", "\t\t\t", "\n", "\r\n\r\n", " " * 200])
+def test_cin_with_whitespace_run_is_redacted(gap):
+    r = scanner.redact(f"CIN 0000{gap}0000 fin")
+    assert r.text == "CIN [CIN] fin" and r.removed == {"cin": 1}
+
+
+@pytest.mark.parametrize("honorific", ["Mademoiselle", "Mlle", "Pr", "Madame", "Mrs", "Me"])
+def test_name_after_every_long_honorific_is_redacted(honorific):
+    r = scanner.redact(f"{honorific} Fakename Alpha")
+    assert r.text == f"{honorific} [NAME]" and r.removed == {"name": 1}
+
+
+@pytest.mark.parametrize("char", ["\ufdfa", "\ufdfb"])
+def test_nfkc_expanding_input_is_refused_or_fast(char):
+    import time
+
+    began = time.perf_counter()
+    try:
+        scanner.redact(char * 200_000, known_names=["Fakename Alpha"])
+    except GuardsRefused:
+        pass
+    assert time.perf_counter() - began < 2, hex(ord(char))

@@ -119,3 +119,29 @@ def test_findings_carry_no_text():
     assert result.findings
     assert marker not in repr(result) and marker not in result.model_dump_json()
     assert set(result.findings[0].model_dump()) == {"kind", "start", "end"}
+
+
+@pytest.mark.parametrize("char", ["\ufdfa", "\ufdfb"])
+def test_nfkc_expanding_input_is_bounded(char):
+    import time
+
+    began = time.perf_counter()
+    result = scanner.scan(req(char * 200_000, known_names=["Fakename Alpha"]))
+    assert time.perf_counter() - began < 2, hex(ord(char))
+    assert result.allowed or result.reasons
+
+
+def test_normalised_text_over_the_cap_is_refused():
+    result = scanner.scan(req("\ufdfa" * 20_000))
+    assert not result.allowed and result.reasons == ["input_too_complex"]
+
+
+def test_filler_and_whitespace_run_inside_identifier_are_personal():
+    for text in ("CIN 0000\u31640000", "CIN 0000\u28000000", "CIN 0000    0000", "CIN 0000\n0000"):
+        result = scanner.scan(req(text, level="public", clearance="confidential"))
+        assert "personal_data_found" in result.reasons, repr(text)
+
+
+def test_mademoiselle_name_is_personal():
+    result = scanner.scan(req("Mademoiselle Fakename Alpha", level="public", clearance="confidential"))
+    assert "personal_data_found" in result.reasons

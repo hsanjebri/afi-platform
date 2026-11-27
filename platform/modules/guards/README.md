@@ -130,6 +130,13 @@ milieu d'une requête repose sur les keepalives TCP (environ 4 s) et n'est pas t
   numéro de texte après un mot clé juridique; lettres substituées à des chiffres dans un identifiant (`O`
   pour `0`); nom de personne ni connu ni précédé d'une civilité; valeur connue de squelette inférieur à
   2 caractères; courriel écrit avec des mots au lieu de `@`.
+- Table de sosies fermée : seules les lettres cyrilliques et grecques de `CONFUSABLES` (dans `text.py`) sont
+  ramenées à une lettre latine; une lettre hors de cette table (par exemple arménienne) n'est pas repliée,
+  donc une valeur connue écrite avec elle n'est pas reconnue. La barrière de niveau décide.
+- Un courriel écrit avec des espaces autour de `[at]` (`nom [ at ] example.invalid`) n'est pas détecté; seules
+  les formes collées `[at]`, `(at)`, `{at}` le sont. La barrière de niveau décide.
+- Montants : une virgule suivie d'une espace sépare les éléments d'une liste (`1, 2, 3 DT` ne couvre que
+  `3 DT`); une virgule collée aux chiffres est un séparateur de groupes ou de décimales.
 - Les formats d'identifiants sont des hypothèses, à confirmer avec AFI; le rappel réel sur ses données n'est
   pas mesuré.
 - Une même passe qui remplace deux écritures d'un même nombre (chiffres arabo-indiens et ASCII) leur donne

@@ -229,3 +229,90 @@ def test_empty_key_is_refused(monkeypatch):
     with pytest.raises(GuardsRefused) as info:
         _run(MemoryStore(), "Offre de 500 DT")
     assert "500" not in str(info.value)
+
+
+class _WideStore:
+    """Store whose issue holds more entries than the call issued."""
+
+    def __init__(self, inner):
+        self._inner = inner
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+    def lookup_issue(self, issue_id):
+        mapping_id, originals = self._inner.lookup_issue(issue_id)
+        return mapping_id, {**originals, "[BIDDER_Z]": "Fakename Extra", "[AMOUNT_Z]": "9999 DT"}
+
+
+def test_restore_only_restores_the_issued_set():
+    store = MemoryStore()
+    r = _run(store, "Offre de 1000 DT")
+    assert _placeholders(r) == ["[AMOUNT_A]"]
+    wide = _WideStore(store)
+    assert restore("[AMOUNT_A] [BIDDER_Z] [AMOUNT_Z]", r, wide) == "1000 DT [BIDDER_Z] [AMOUNT_Z]"
+
+
+GROUPED = [
+    "1,000,000 DT", "12,500,000.50 DT", "1٬000 DT", "1'000 TND", "1\u2019000 TND", "1,000 000 DT",
+    "TND 1,000,000", "DT 12,500,000.50",
+]
+
+
+@pytest.mark.parametrize("written", GROUPED)
+def test_grouped_amount_is_replaced_whole_and_restored(written):
+    from modules.guards import scanner
+    from modules.guards.contract import OutboundScanRequest
+
+    store = MemoryStore()
+    text = f"Offre de {written} au total."
+    r = _run(store, text)
+    assert r.text == "Offre de [AMOUNT_A] au total."
+    assert restore(r.text, r, store) == text
+    assert not any(c.isdigit() for c in r.text)
+    scan = scanner.scan(OutboundScanRequest(
+        text=r.text, task="proc.test", model="m", clearance="internal", level="internal"))
+    assert scan.findings == [] and scan.allowed
+
+
+def test_two_grouped_amounts_get_two_placeholders():
+    store = MemoryStore()
+    text = "1,000,000 DT puis 1,000,001 DT puis 1,000,000 DT"
+    r = _run(store, text)
+    assert r.text == "[AMOUNT_A] puis [AMOUNT_B] puis [AMOUNT_A]"
+    assert restore(r.text, r, store) == text
+
+
+def test_list_of_numbers_is_not_swallowed_by_an_amount():
+    store = MemoryStore()
+    text = "Lots 1, 2, 3 DT."
+    r = _run(store, text)
+    assert r.text == "Lots 1, 2, [AMOUNT_A]."
+    assert restore(r.text, r, store) == text
+
+
+def test_first_written_form_wins_within_one_call():
+    store = MemoryStore()
+    r = _run(store, "1000 DT puis ١٠٠٠ DT")
+    assert len(r.pseudonyms) == 1
+    assert restore(r.text, r, store) == "1000 DT puis 1000 DT"
+    store = MemoryStore()
+    r = _run(store, "١٠٠٠ DT puis 1000 DT")
+    assert restore(r.text, r, store) == "١٠٠٠ DT puis ١٠٠٠ DT"
+
+
+def test_empty_name_key_is_refused(monkeypatch):
+    monkeypatch.setattr("modules.guards.pseudonyms.name_key", lambda written: "")
+    with pytest.raises(GuardsRefused) as info:
+        _run(MemoryStore(), "Offre de Fakename Alpha", known_bidders=["Fakename Alpha"])
+    assert "Fakename" not in str(info.value)
+
+
+@pytest.mark.parametrize("char", ["\ufdfa", "\ufdfb"])
+def test_nfkc_expanding_input_is_bounded(char):
+    began = time.monotonic()
+    try:
+        _run(MemoryStore(), char * 200_000, known_bidders=["Fakename Alpha"])
+    except GuardsRefused:
+        pass
+    assert time.monotonic() - began < 2, hex(ord(char))
