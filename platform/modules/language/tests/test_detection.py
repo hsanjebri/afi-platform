@@ -1,11 +1,10 @@
-import time
-
 import pytest
 
 from modules.language import detection, lexicon
 from modules.language.contract import ALLOWED_SCRIPTS
 from modules.language.detection import detect
 from modules.language.normalize import normalize_arabic
+from modules.language.tests.timing import bounded
 
 FR_LONG = "nous avons besoin du délai pour cette offre merci"
 
@@ -157,9 +156,8 @@ def test_long_input_is_bounded():
     big = "3aslema merci " * 80000
     assert len(worst) >= 200_000 and len(big) >= 1_000_000
     for text in (worst[:200_000], big[:1_000_000]):
-        start = time.thread_time()
-        detect(text, use_model=False)
-        assert time.thread_time() - start < 2.0
+        with bounded(f"detect.{len(text)}"):
+            detect(text, use_model=False)
 
 
 def test_character_cues_read_before_folding():
