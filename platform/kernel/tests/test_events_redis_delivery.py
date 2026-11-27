@@ -353,6 +353,53 @@ def test_entry_removed_before_acknowledgement_is_logged(rig, caplog):
     assert rig.pending() == 0
 
 
+def test_reclaim_of_deleted_entry_drops_its_failure_count(rig, caplog):
+    def failing(event):
+        raise ValueError("boom")
+
+    first = rig.consumer("c1", {"t.thing": failing})
+    rig.send()
+    assert first.poll_once() == 0
+    (entry_id,) = rig.pending_ids()
+    assert rig.failure_fields() == [f"{rig.group}:{entry_id.decode()}".encode()]
+    rig.client.xdel(rig.stream, entry_id)
+    time.sleep(PAST_IDLE)
+    second = rig.consumer("c2", {"*": lambda e: None})
+    with caplog.at_level(logging.WARNING):
+        assert second.poll_once() == 0
+    assert any(r.levelno == logging.WARNING and entry_id.decode() in r.getMessage() for r in caplog.records)
+    assert rig.pending() == 0
+    assert rig.failure_fields() == []
+    assert rig.dead_entries() == []
+
+
+def test_stop_requested_mid_batch_leaves_the_rest_untouched(rig):
+    handled: list[str] = []
+    holder: dict = {}
+
+    def first_asks_to_stop(event):
+        handled.append(event.id)
+        holder["consumer"].stop()  # no thread yet: only sets the stop flag
+
+    first_consumer = rig.consumer("c1", {"t.thing": first_asks_to_stop})
+    holder["consumer"] = first_consumer
+    events = [rig.send(n=i) for i in range(3)]
+    assert first_consumer.poll_once() == 1
+    assert handled == [events[0].id]
+    remaining = rig.pending_ids()
+    assert len(remaining) == 2
+    assert rig.failure_fields() == []
+    assert rig.dead_entries() == []
+
+    later: list[str] = []
+    second = rig.consumer("c2", {"t.thing": lambda e: later.append(e.id)})
+    time.sleep(PAST_IDLE)
+    assert second.poll_once() == 2
+    assert later == [events[1].id, events[2].id]
+    assert rig.pending() == 0
+    assert rig.failure_fields() == []
+
+
 def test_recover_skips_entry_acknowledged_elsewhere(rig, caplog):
     calls: list[Event] = []
     consumer = rig.consumer("c1", {"*": calls.append})
