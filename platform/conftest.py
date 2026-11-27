@@ -6,6 +6,9 @@ import pytest
 
 os.environ.setdefault("AS_OF", "2026-11-27")
 os.environ.setdefault("RASSED_TENDER_SOURCE", "json")
+# the suite never attaches the global bus to a shared stream; Redis tests build their own transport and pass
+# EVENTS_TRANSPORT=redis to child processes explicitly
+os.environ["EVENTS_TRANSPORT"] = "memory"
 
 
 def afi_data_present() -> bool:
