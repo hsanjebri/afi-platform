@@ -6,10 +6,11 @@ thin data carry label "simulé".
 from datetime import date
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, computed_field, model_validator
 
 from kernel.health import ModuleHealth
 from kernel.results import SIMULATED
+from modules.proc_or.display import format_risk, result_label
 
 SCHEMA = "proc_or"  # reserved: results are computed on demand
 
@@ -107,13 +108,18 @@ class LotRisk(BaseModel):
     days_left: int | None
     risk: float | None                 # P(signature after J120)
     simulated: bool
-    label: str = SIMULATED
+    label: str = SIMULATED             # "simulé" when simulated, "constaté" for facts
     current_step: str | None
     elapsed_days: int | None
     signature_p10: date | None = None
     signature_p50: date | None = None
     signature_p90: date | None = None
     flags: list[str] = []
+
+    @computed_field
+    @property
+    def risk_display(self) -> str:
+        return format_risk(self.risk, self.simulated)
 
 
 class RunInfo(BaseModel):
@@ -124,6 +130,7 @@ class RunInfo(BaseModel):
     assumptions: list[str]
     data_anomalies: list[DataAnomaly]
     observed_samples: dict[str, int]   # step -> number of observed durations
+    thin_steps: list[str] = []         # steps with fewer than 5 observed durations
     settings: ORSettings               # resolved (calendars explicit)
 
 
@@ -133,6 +140,15 @@ class TenderRisk(BaseModel):
     lots: list[LotRisk]
     critical_paths: list[CriticalPathResult]
     run: RunInfo
+
+    @computed_field
+    @property
+    def risk_display(self) -> str:
+        """Display of the riskiest lot (a fact wins over a simulation at equal risk)."""
+        scored = [x for x in self.lots if x.risk is not None]
+        if not scored:
+            return format_risk(None, False)
+        return max(scored, key=lambda x: (x.risk, not x.simulated)).risk_display
 
 
 class ScheduleRequest(BaseModel):
@@ -188,6 +204,18 @@ class LotDelta(BaseModel):
     new_risk: float | None
     delta: float | None
     saved: bool                        # old >= threshold and new < threshold
+    old_simulated: bool = True
+    new_simulated: bool = True
+
+    @computed_field
+    @property
+    def old_display(self) -> str:
+        return format_risk(self.old_risk, self.old_simulated)
+
+    @computed_field
+    @property
+    def new_display(self) -> str:
+        return format_risk(self.new_risk, self.new_simulated)
 
 
 class WhatIfResult(BaseModel):
@@ -203,7 +231,121 @@ class WhatIfResult(BaseModel):
     new_schedule: ScheduleResult
 
 
+# ---- backtest: what Rassed would have said on a past day vs what happened ----
+Outcome = Literal["on_time", "expired", "unsuccessful", "open"]
+
+
+class BacktestRow(BaseModel):
+    lot_id: str
+    n: int
+    status_at_as_of: str
+    j120: date | None
+    predicted_risk: float | None
+    predicted_simulated: bool
+    predicted_signature_p50: date | None
+    outcome: Outcome                   # known on truth_date
+    outcome_basis: str                 # French, e.g. "non signé au 2026-11-27, J120 le 2026-09-17 dépassé"
+    flags: list[str] = []
+
+    @computed_field
+    @property
+    def risk_display(self) -> str:
+        return format_risk(self.predicted_risk, self.predicted_simulated)
+
+
+class Confusion(BaseModel):
+    threshold: float = 0.5
+    warned_expired: int = 0            # risk >= threshold and the offers expired
+    warned_on_time: int = 0            # false alarm
+    missed_expired: int = 0            # risk < threshold but the offers expired
+    quiet_on_time: int = 0
+
+
+class BacktestResult(BaseModel):
+    as_of: date
+    truth_date: date
+    rows: list[BacktestRow]
+    brier_score: float | None          # mean (risk - expired)^2 over on_time / expired rows
+    confusion: Confusion
+    not_open: list[str]                # requested lots that were not open on as_of
+    label: str = SIMULATED
+    run: RunInfo
+
+
+# ---- "what would save this tender": smallest set of actions under the threshold ----
+Lever = Literal["sign_within", "report_by", "commission_session", "board_session"]
+LEVER_EFFORT: dict[str, int] = {"sign_within": 1, "report_by": 2, "commission_session": 3, "board_session": 4}
+SaveStatus = Literal["already_safe", "saved", "cannot_save", "expired", "not_open"]
+
+
+class SaveAction(BaseModel):
+    lever: Lever
+    on: date | None = None             # report_by, commission_session, board_session
+    days: int | None = None            # sign_within: days after the board
+    description: str                   # French
+
+
+class SaveOption(BaseModel):
+    actions: list[SaveAction]
+    effort: int                        # sum of LEVER_EFFORT
+    risk: float                        # confirmed with settings.n_runs draws
+    signature_p50: date | None = None
+
+    @computed_field
+    @property
+    def risk_display(self) -> str:
+        return format_risk(self.risk, True)
+
+
+class SaveResult(BaseModel):
+    lot_id: str
+    n: int
+    status: SaveStatus
+    threshold: float
+    current_risk: float | None
+    current_simulated: bool
+    options: list[SaveOption] = []     # saved: up to 3; cannot_save: the best attempt
+    alternatives: list[str] = []       # French recommendations when nothing in the model saves the lot
+    alternatives_kind: Literal["recommendation"] = "recommendation"
+    alternatives_status: Literal["to_confirm"] = "to_confirm"
+    evaluated_scenarios: int = 0
+    label: str = SIMULATED
+    assumptions: list[str] = []
+
+    @computed_field
+    @property
+    def current_display(self) -> str:
+        return format_risk(self.current_risk, self.current_simulated)
+
+
+def _check_threshold(threshold: float) -> None:
+    if not 0 < threshold <= 1:
+        raise ValueError("threshold must be in (0, 1]")
+
+
 # ---- public functions (data from proc_contracts, date from kernel settings) ----
+def save_tender(n: int, threshold: float = 0.5, settings: ORSettings | None = None) -> list[SaveResult]:
+    """One result per lot of tender n (empty list if unknown). Proposals only (BF18)."""
+    _check_threshold(threshold)
+    from modules.proc_or import service
+    return service.save_tender(n, threshold, settings or ORSettings())
+
+
+def save_all(threshold: float = 0.5, settings: ORSettings | None = None) -> list[SaveResult]:
+    """Every open lot whose risk is at or above the threshold (expired lots included)."""
+    _check_threshold(threshold)
+    from modules.proc_or import service
+    return service.save_all(threshold, settings or ORSettings())
+
+
+def backtest(ns: list[int], as_of: date, truth_date: date | None = None,
+             settings: ORSettings | None = None) -> BacktestResult:
+    """Replay tenders `ns` as known on `as_of` (no look-ahead) and compare with the outcome known
+    on `truth_date` (default today). Raises ValueError if as_of is after truth_date."""
+    from modules.proc_or import backtest as bt
+    return bt.backtest(ns, as_of, truth_date, settings or ORSettings())
+
+
 def tender_risk(n: int, settings: ORSettings | None = None) -> TenderRisk | None:
     from modules.proc_or import service
     return service.tender_risk(n, settings or ORSettings())

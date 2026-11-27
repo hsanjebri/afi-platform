@@ -40,44 +40,45 @@ def test_apply_changes_merges_sessions_and_capacity():
     assert new.evaluation_max_days == 30 and base.evaluation_max_days is None
 
 
-# ---- real AFI data (JSON source, as of 2026-11-27) ----------------------------
+# ---- synthetic portfolio (JSON source, as of 2026-11-27) ----------------------
 @pytest.fixture(scope="module")
 def ctx():
     return service.build_context(ORSettings())
 
 
-@pytest.mark.afi_data
-def test_real_data_risks(ctx):
+def test_synthetic_risks(ctx):
     risks = {r.lot_id: r for r in service.open_lot_risks(ORSettings(), ctx)[0]}
-    for lid in ("1", "2", "3", "5", "6", "7", "8", "4.1"):
+    # J120 = opening + 121 days; day 0 = 2026-11-27. Openings -124, -126, -127, -160 give J120 at
+    # -3 (108), -5 (109), -6 (110), -39 (111.x): all before today, so risk is 1.0 without simulation.
+    for lid in ("108", "109", "110", "111.1", "111.2"):
         assert risks[lid].risk == 1.0 and "expired" in risks[lid].flags
-    assert risks["10"].risk == pytest.approx(9 / 13, abs=0.015)
-    assert risks["11.1"].risk == 1.0 and "beyond_observed_history" in risks["11.1"].flags
-    assert risks["12"].risk > 0.95
-    assert risks["15.1"].risk == 0.0
+    # 117: board done at -2 (as_of clamps it to 0); signature = 0 + U{3..15} <= 15 < J120 (-80 + 121 = +41).
+    assert risks["117"].risk == 0.0
+    # 106: board done at -3, J120 = -116 + 121 = +5. Signature = max(-3, 0) + delay, delay uniform on the
+    # 13 whole days 3..15 (signature_delay_days=(3, 15)); it passes J120 when delay > 5, i.e. 6..15 = 10 of 13.
+    assert risks["106"].risk == pytest.approx(10 / 13, abs=0.015)
 
 
-@pytest.mark.afi_data
-def test_real_data_tender_risk_aggregates_lots(ctx):
-    tr = service.tender_risk(11, ORSettings(), ctx)
+def test_synthetic_tender_risk_aggregates_lots(ctx):
+    tr = service.tender_risk(104, ORSettings(), ctx)
     assert len(tr.lots) == 3 and tr.risk == max(r.risk for r in tr.lots)
     assert tr.run.label == "simulé" and tr.run.n_runs == 10_000
     assert any("Signature après CA" in a for a in tr.run.assumptions)
-    assert [a.n for a in tr.run.data_anomalies] == [10]
+    # only 116 has a step dated before the previous one (report -175 before sent -170)
+    assert [a.n for a in tr.run.data_anomalies] == [116]
     assert service.tender_risk(999, ORSettings(), ctx) is None
 
 
-@pytest.mark.afi_data
-def test_real_data_schedule(ctx):
+def test_synthetic_schedule(ctx):
     res = service.schedule(ScheduleRequest(), ctx)
     assert res.solver_status == "OPTIMAL"
     ids = {a.lot_id for a in res.assignments}
-    assert {"11.1", "12", "14.2", "16"} <= ids and "10" not in ids  # 10 is past the board
+    # 106, 110, 117 already have a board date (not in the pool); 114 awaits the board with J120 at +51
+    assert not ({"106", "110", "117"} & ids) and "114" in ids
     for load in res.session_load:
         assert load.used <= load.capacity
 
 
-@pytest.mark.afi_data
 def test_what_if_identical_settings_changes_nothing():
     res = service.what_if(WhatIfRequest())
     assert all(d.delta in (0, None) for d in res.lots)
@@ -85,13 +86,20 @@ def test_what_if_identical_settings_changes_nothing():
     assert res.expected_expirations_old == res.expected_expirations_new
 
 
-@pytest.mark.afi_data
-def test_what_if_extra_board_and_capped_evaluation_saves_12():
+def test_what_if_extra_board_and_capped_evaluation_saves_118():
     req = WhatIfRequest(changes=ORSettingsChanges(
         evaluation_max_days=30, extra_board_sessions=[Session(date=date(2026, 12, 11), capacity=10)]))
     res = service.what_if(req)
     by_id = {d.lot_id: d for d in res.lots}
-    assert by_id["12"].saved and by_id["12"].new_risk == pytest.approx(6 / 13, abs=0.02)
-    assert by_id["11.1"].new_risk == 1.0  # J120 12-09 is before the earliest board (12-11)
-    assert "12" in res.saved_by_schedule
+    # 118: report at -60, J120 = -95 + 121 = +26. Commission at the first session (+7), board at least 7 days
+    # later; default board calendar is anchored on the last past board (117, day -2) + 28 = +26, then signature
+    # >= 3 days later: always after J120, so base risk is 1.0.
+    assert by_id["118"].old_risk >= 0.95
+    # With a board on +14 (12-11): signature = 14 + U{3..15} = 17..29, after J120 only for 27..29 = 3 of 13.
+    assert by_id["118"].new_risk == pytest.approx(3 / 13, abs=0.02)
+    assert by_id["118"].new_risk < by_id["118"].old_risk
+    # saved_by_risk: old risk >= 0.5 > new risk. saved_by_schedule: the old plan seats it on +26 (+9 median
+    # signature delay > J120) so it expires, the new plan seats it on +14 (+14+9 = 23 <= 26) so it does not.
+    assert by_id["118"].saved and "118" in res.saved_by_risk
+    assert "118" in res.saved_by_schedule
     assert res.expected_expirations_new < res.expected_expirations_old

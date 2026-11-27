@@ -213,3 +213,70 @@ def test_compare_flags_numeric_afi_cell_as_unparseable(tmp_path):
     res = t.compare_with_afi_sheet(build(tmp_path, [tender(), tender(afi=46000, n=2)]))
     assert [(m["row"], m["milestone"], m["afi"]) for m in res] == [
         (t.FIRST_ROW + 1, "j120", "unparseable")]
+
+
+# ---- AFI's real header texts and lot rows (shape of suivi_ao_2026.xlsx, synthetic values) ----
+REAL_J120 = "J120 Date limite de validité de l’offre "      # E7 and Y7 in AFI's sheet
+FORMULA_TEXT = "03/12/2026\nالأيام المتبقية : 6"           # what column E holds under that header
+
+
+def put(raw, cells):
+    path = raw / "suivi_ao_2026.xlsx"
+    wb = openpyxl.load_workbook(path)
+    for cell, value in cells.items():
+        wb[t.SHEET][cell] = value
+    wb.save(path)
+    return raw
+
+
+@pytest.mark.parametrize("text,key", [
+    ("J60", "j60"), ("J90", "j90"), ("J 120", "j120"), ("J120", "j120"),
+    (REAL_J120, "j120"), ("j120 date limite", "j120"),
+    ("J120 (-45j)", "j120_minus_45"), ("J120 (-45 J)", "j120_minus_45"), ("J120(-45j)", "j120_minus_45"),
+    ("J120-45j", "j120_minus_45"), ("J120 − 45", "j120_minus_45"),
+    ("J120 45", None), ("J1200", None), ("J120X", None), ("J120 (rappel)", None),
+    ("Date limite J120", None), ("J60 bis", None), ("Date Limite (+1)", None),
+])
+def test_header_key_grammar(text, key):
+    assert t.header_key(text) == key
+
+
+def test_real_afi_headers_find_the_date_columns(tmp_path):
+    """AFI repeats the J120 header over column E, which holds a formula's text, not dates."""
+    headers = {"E7": REAL_J120, "W7": "J60", "X7": "J90", "P7": REAL_J120, "Z7": "J120 (-45j)"}
+    raw = put(build(tmp_path, [tender()], headers=headers),
+              {f"E{t.FIRST_ROW}": FORMULA_TEXT, f"W{t.FIRST_ROW}": datetime(2026, 10, 4),
+               f"X{t.FIRST_ROW}": datetime(2026, 11, 3), f"Z{t.FIRST_ROW}": datetime(2026, 10, 19)})
+    ws = openpyxl.load_workbook(raw / "suivi_ao_2026.xlsx")[t.SHEET]
+    assert t.find_afi_j_columns(ws) == {"j120": "P", "j60": "W", "j90": "X", "j120_minus_45": "Z"}
+    assert t.compare_with_afi_sheet(raw) == []
+
+
+def test_two_date_columns_under_one_header_stay_ambiguous(tmp_path):
+    raw = put(build(tmp_path, [tender()], headers={"P7": REAL_J120, "R7": REAL_J120}),
+              {f"R{t.FIRST_ROW}": J120_OK})
+    with pytest.raises(t.AfiComparisonError, match="ambiguous AFI header for j120: columns P and R"):
+        t.compare_with_afi_sheet(raw)
+
+
+def test_only_text_columns_under_one_header_stay_ambiguous(tmp_path):
+    raw = put(build(tmp_path, [tender(afi=FORMULA_TEXT)], headers={"P7": REAL_J120, "R7": REAL_J120}),
+              {f"R{t.FIRST_ROW}": FORMULA_TEXT})
+    with pytest.raises(t.AfiComparisonError, match="ambiguous"):
+        t.compare_with_afi_sheet(raw)
+
+
+def test_blank_afi_cell_on_a_lot_row_inherits_the_tender_row(tmp_path):
+    lot = {"ref": "AO 1/2026 القسط 2"}                      # no n, no AFI J120: AFI left it blank
+    assert t.compare_with_afi_sheet(build(tmp_path, [tender(), lot])) == []
+
+
+def test_lot_row_inheriting_a_wrong_tender_value_is_flagged_too(tmp_path):
+    lot = {"ref": "AO 1/2026 القسط 2"}
+    res = t.compare_with_afi_sheet(build(tmp_path, [tender(afi=J120_OFF), lot]))
+    assert [(m["row"], m["milestone"]) for m in res] == [(t.FIRST_ROW, "j120"), (t.FIRST_ROW + 1, "j120")]
+
+
+def test_blank_afi_cell_on_a_tender_row_is_still_flagged(tmp_path):
+    res = t.compare_with_afi_sheet(build(tmp_path, [tender(), tender(afi=None, n=2), {"ref": "AO 2/2026 القسط 2"}]))
+    assert [(m["row"], m["afi"]) for m in res] == [(t.FIRST_ROW + 1, "empty"), (t.FIRST_ROW + 2, "empty")]

@@ -1,7 +1,7 @@
 """In-memory store (tests, what-if scratch copies). Same interface as the SQL store."""
 from collections.abc import Iterable
 
-from modules.proc_contracts.contract import PlanItem, RecordedEvent, TenderLot
+from modules.proc_contracts.contract import AlertHistoryEntry, PlanItem, RecordedEvent, StoredAlert, TenderLot
 
 
 class InMemoryRepository:
@@ -9,6 +9,8 @@ class InMemoryRepository:
         self.lots = {t.id: t for t in lots}
         self.plan = list(plan)
         self.events: list[RecordedEvent] = []
+        self.alerts: dict[int, StoredAlert] = {}
+        self.history: list[AlertHistoryEntry] = []
 
     def list_lots(self) -> list[TenderLot]:
         return list(self.lots.values())
@@ -24,3 +26,42 @@ class InMemoryRepository:
 
     def list_events(self, lot_id: str | None = None) -> list[RecordedEvent]:
         return [e for e in self.events if lot_id is None or e.lot_id == lot_id]
+
+    # ---- stored alerts ----
+    def list_stored_alerts(self) -> list[StoredAlert]:
+        return [self.alerts[k] for k in sorted(self.alerts)]
+
+    def get_alert(self, alert_id: int) -> StoredAlert | None:
+        return self.alerts.get(alert_id)
+
+    def save_alerts(self, changes: list[tuple[StoredAlert, list[AlertHistoryEntry]]]) -> list[StoredAlert]:
+        return [a for a, _ in self.save_alerts_with_history(changes)]
+
+    def save_alerts_with_history(
+        self, changes: list[tuple[StoredAlert, list[AlertHistoryEntry]]],
+    ) -> list[tuple[StoredAlert, list[AlertHistoryEntry]]]:
+        """Insert (id None) or replace each alert, then append its history entries.
+        Returns each alert with the history rows inserted by this call."""
+        saved = []
+        for alert, entries in changes:
+            if alert.id is None:
+                if any(a.alert_key == alert.alert_key for a in self.alerts.values()):
+                    raise ValueError(f"duplicate alert_key {alert.alert_key}")  # same rule as the unique index
+                alert = alert.model_copy(update={"id": max(self.alerts, default=0) + 1})
+            self.alerts[alert.id] = alert
+            inserted = []
+            for e in entries:
+                row = e.model_copy(update={"id": len(self.history) + 1, "alert_id": alert.id})
+                self.history.append(row)
+                inserted.append(row)
+            saved.append((alert, inserted))
+        return saved
+
+    def alert_history(self, alert_id: int) -> list[AlertHistoryEntry]:
+        return [e for e in self.history if e.alert_id == alert_id]
+
+    def replace_all(self, lots: list[TenderLot], plan: list[PlanItem]) -> dict[str, int]:
+        """Same contract as the SQL store: lots and plan replaced, events and alerts kept."""
+        self.lots = {t.id: t for t in lots}
+        self.plan = list(plan)
+        return {"tender_lots": len(lots), "plan_items": len(plan)}

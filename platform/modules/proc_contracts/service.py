@@ -1,22 +1,33 @@
 """proc_contracts implementation: store choice, life-cycle events, alerts."""
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time
 from typing import Protocol
 
 from kernel.config import get_settings
 from kernel.events import Event, bus
 from kernel.health import ModuleHealth
 from modules.proc_contracts.contract import (
-    SCHEMA, SEVERITY, STEPS, Alert, AlertLevel, EventRejected, LegalReference, LifecycleEvent, PlanItem,
-    RecordedEvent, TenderLot, TenderStatus,
+    EVENT_ORDER, SCHEMA, SEVERITY, STEPS, Alert, AlertHistoryEntry, AlertLevel, AlertNotFound, AlertRejected, AlertStatus,
+    AlertSyncReport, AuditRepairReport, EventRejected, LegalReference, LifecycleEvent, PlanItem, RecordedEvent, ReplaceReport,
+    StepConflict, StoredAlert, TenderLot, TenderStatus,
 )
+from modules.audit import contract as audit
+from modules.proc_contracts import audit_trail
 from modules.proc_rules import contract as rules
 
 
 class Repository(Protocol):
     def list_lots(self) -> list[TenderLot]: ...
     def list_plan(self) -> list[PlanItem]: ...
+    def replace_all(self, lots: list[TenderLot], plan: list[PlanItem]) -> dict[str, int]: ...
     def apply_event(self, lot: TenderLot, record: RecordedEvent) -> RecordedEvent: ...
     def list_events(self, lot_id: str | None = None) -> list[RecordedEvent]: ...
+    def list_stored_alerts(self) -> list[StoredAlert]: ...
+    def get_alert(self, alert_id: int) -> StoredAlert | None: ...
+    def save_alerts(self, changes: list[tuple[StoredAlert, list[AlertHistoryEntry]]]) -> list[StoredAlert]: ...
+    def save_alerts_with_history(
+        self, changes: list[tuple[StoredAlert, list[AlertHistoryEntry]]],
+    ) -> list[tuple[StoredAlert, list[AlertHistoryEntry]]]: ...
+    def alert_history(self, alert_id: int) -> list[AlertHistoryEntry]: ...
 
 
 def repository() -> Repository:
@@ -27,9 +38,53 @@ def repository() -> Repository:
     return SqlRepository()
 
 
-def replace_all(lots: list[TenderLot], plan: list[PlanItem]) -> dict[str, int]:
-    from modules.proc_contracts.adapters.sql import SqlRepository
-    return SqlRepository().replace_all(lots, plan)
+def replace_all(lots: list[TenderLot], plan: list[PlanItem], repo: Repository | None = None,
+                as_of: date | None = None) -> ReplaceReport:
+    """Re-import: recorded step dates are put back on the imported lots before they are written (#65)."""
+    if repo is None:
+        from modules.proc_contracts.adapters.sql import SqlRepository
+        repo = SqlRepository()
+    merged, reapplied, conflicts, orphans = reapply_recorded_steps(
+        lots, repo.list_events(), as_of or get_settings().today())
+    counts = repo.replace_all(merged, plan)
+    return ReplaceReport(**counts, reapplied_steps=reapplied, conflicts=conflicts, orphan_events=orphans)
+
+
+def reapply_recorded_steps(lots: list[TenderLot], events: list[RecordedEvent], as_of: date
+                           ) -> tuple[list[TenderLot], int, list[StepConflict], list[str]]:
+    """Pure. For each (lot, step) the latest recorded event (corrections come later) wins over the
+    imported date; lots that change get their status and derived fields recomputed."""
+    latest: dict[tuple[str, str], RecordedEvent] = {}
+    for e in sorted(events, key=lambda e: e.id or 0):
+        latest[(e.lot_id, e.step)] = e
+    by_id = {t.id: t for t in lots}
+    changed: set[str] = set()
+    reapplied = 0
+    conflicts: list[StepConflict] = []
+    orphans: set[str] = set()
+    for (lot_id, step), e in latest.items():
+        lot = by_id.get(lot_id)
+        if lot is None:
+            orphans.add(lot_id)
+            continue
+        current = getattr(lot, step)
+        if current is not None and current.date() == e.on:
+            continue  # the file already holds the recorded date
+        if current is not None:
+            conflicts.append(StepConflict(lot_id=lot_id, step=step, imported=current.date(), recorded=e.on))
+        by_id[lot_id] = lot.model_copy(update=_step_update(step, e.on))
+        changed.add(lot_id)
+        reapplied += 1
+    merged = [with_derived_fields(by_id[t.id], as_of) if t.id in changed else t for t in lots]
+    return merged, reapplied, sorted(conflicts, key=lambda c: (c.lot_id, c.step)), sorted(orphans)
+
+
+def _step_update(step: str, on: date) -> dict:
+    """Field updates for one step date; the J-milestones follow the opening date."""
+    upd = {step: _midnight(on)}
+    if step == "opening":
+        upd |= {k: _midnight(v) for k, v in rules.j120_milestones(on).value.items()}
+    return upd
 
 
 # ---- status ---------------------------------------------------------------------
@@ -85,38 +140,72 @@ def apply_event(lot: TenderLot, event: LifecycleEvent, as_of: date,
     if event.correction and not note:
         raise EventRejected("une correction exige une note expliquant le changement")
 
-    idx = STEPS.index(event.step)
+    idx = EVENT_ORDER.index(event.step)
     flags = []
-    earlier = [getattr(lot, s).date() for s in STEPS[:idx] if getattr(lot, s)]
+    earlier = [getattr(lot, s).date() for s in EVENT_ORDER[:idx] if getattr(lot, s)]
     if earlier and event.on < max(earlier):
         flags.append("before_previous_step")
-    if any(getattr(lot, s) and getattr(lot, s).date() < event.on for s in STEPS[idx + 1:]):
+    if any(getattr(lot, s) and getattr(lot, s).date() < event.on for s in EVENT_ORDER[idx + 1:]):
         flags.append("after_next_step")
-    missing = [s for s in STEPS[:idx] if getattr(lot, s) is None]
+    missing = [s for s in EVENT_ORDER[:idx] if s in STEPS and getattr(lot, s) is None]
     if missing:
         flags.append("missing_earlier_steps:" + ",".join(missing))
     if event.correction and prev_date is None:
         flags.append("correction_without_previous_date")
 
-    upd = {event.step: _midnight(event.on)}
-    if event.step == "opening":  # J-milestones follow the opening date
-        upd |= {k: _midnight(v) for k, v in rules.j120_milestones(event.on).value.items()}
-    new = lot.model_copy(update=upd)
-    status = derive_status(new, as_of)
-    se, er = new.sent_for_evaluation, new.evaluation_report
-    eval_days = ((er.date() if er else as_of) - se.date()).days if se else None
-    new = new.model_copy(update={
-        "status": status,
-        "days_left_to_j120": (new.j120.date() - as_of).days
-        if new.j120 and status not in ("signed", "unsuccessful") else None,
-        "evaluation_days": eval_days,
-        "dg_authorization_needed": eval_days > 15 if eval_days is not None else None,
-        "board_after_j120": bool(new.board_date and new.j120 and new.board_date > new.j120),
-    })
+    new = with_derived_fields(lot.model_copy(update=_step_update(event.step, event.on)), as_of)
     record = RecordedEvent(lot_id=lot.id, step=event.step, on=event.on, previous=prev_date,
                            recorded_by=who, recorded_at=now, correction=event.correction, note=note,
-                           status_before=lot.status, status_after=status, flags=flags)
+                           status_before=lot.status, status_after=new.status, flags=flags)
     return new, record
+
+
+def with_derived_fields(lot: TenderLot, as_of: date) -> TenderLot:
+    """Status and the fields AFI's sheet computes from dates, as of a day."""
+    status = derive_status(lot, as_of)
+    se, er = lot.sent_for_evaluation, lot.evaluation_report
+    eval_days = ((er.date() if er else as_of) - se.date()).days if se else None
+    return lot.model_copy(update={
+        "status": status,
+        "days_left_to_j120": (lot.j120.date() - as_of).days
+        if lot.j120 and status not in ("signed", "unsuccessful") else None,
+        "evaluation_days": eval_days,
+        "dg_authorization_needed": eval_days > 15 if eval_days is not None else None,
+        "board_after_j120": bool(lot.board_date and lot.j120 and lot.board_date > lot.j120),
+    })
+
+
+# ---- snapshot (backtests: only what was known on a past day) -------------------------
+LINKED = {  # fields learnt together with a step
+    "commission_submission": ("commission_number", "commission_opinion"),
+    "board_date": ("board_number", "board_opinion", "awardee", "amount_tnd"),
+    "signature_date": ("registration_date",),
+}
+MILESTONES = ("j60", "j90", "j120", "j120_minus_45")
+
+
+def snapshot_as_of(lots: list[TenderLot], as_of: date) -> list[TenderLot]:
+    """Copies of the lots as they were known on `as_of` (no look-ahead)."""
+    out = []
+    for t in lots:
+        if t.tuneps_insertion is None or t.tuneps_insertion.date() > as_of:
+            blank = {s: None for s in (*EVENT_ORDER, *MILESTONES, *(f for fs in LINKED.values() for f in fs))}
+            out.append(t.model_copy(update=blank | {
+                "status": "not_launched", "days_left_to_j120": None, "evaluation_days": None,
+                "dg_authorization_needed": None, "board_after_j120": False}))
+            continue
+        upd = {}
+        for step in EVENT_ORDER:
+            when = getattr(t, step)
+            # the opening date is announced on TUNEPS in advance: known once inserted
+            if when is not None and when.date() > as_of and step != "opening":
+                upd[step] = None
+                upd |= {f: None for f in LINKED.get(step, ())}
+        decided = any(d is not None and d.date() <= as_of for d in (t.board_date, t.commission_submission))
+        # "unsuccessful" is only known once the commission or the board has decided
+        upd["status"] = "unsuccessful" if t.status == "unsuccessful" and decided else "not_launched"
+        out.append(with_derived_fields(t.model_copy(update=upd), as_of))
+    return out
 
 
 def record_event(event: LifecycleEvent, as_of: date | None = None,
@@ -130,6 +219,7 @@ def record_event(event: LifecycleEvent, as_of: date | None = None,
     new, record = apply_event(lot, event, as_of, datetime.now(UTC))
     saved = repo.apply_event(new, record)       # ReadOnlyStore on the JSON store
     bus.publish(Event("proc_contracts.step_recorded", saved.model_dump(mode="json"), "proc_contracts"))
+    repair_audit_trail(repo, alert_ids=[], event_ids=[saved.id])
     return saved
 
 
@@ -154,7 +244,7 @@ def _plural(k: int, word: str) -> str:
 
 
 def _message(label: str, milestone: str, level: str, d: int, due: date,
-             legal: LegalReference | None = None) -> str:
+             legal: LegalReference | None = None, note: str | None = None) -> str:
     when = due.strftime("%d/%m/%Y")
     if legal is not None and milestone == "j120":
         when += f" ; 120 jours légaux, art. {legal.article}, {legal.version} : {legal.due.strftime('%d/%m/%Y')}"
@@ -167,6 +257,8 @@ def _message(label: str, milestone: str, level: str, d: int, due: date,
         text = f"{label} : {WHAT[milestone]} aujourd'hui ({when})"
     else:
         text = f"{label} : {WHAT[milestone]} dépassé de {_plural(-d, 'jour')} ({when})"
+    if note:
+        text += f" ({note})"
     if milestone == "j120" and d >= 0:
         text += ", fin de validité des offres"
     return text + (" — à remonter à la Direction générale." if level == "escalation" else ".")
@@ -184,12 +276,12 @@ def lot_alerts(lot: TenderLot, as_of: date, policy: rules.AlertPolicy | None = N
         source=legal.source, article=legal.details["article"], version=legal.details["version"],
         flags=legal.flags) if legal.details["citable"] else None
 
-    def add(milestone, due, level_result, rule_id, kind, status, source, flags, legal_reference=None):
+    def add(milestone, due, level_result, rule_id, kind, status, source, flags, legal_reference=None, note=None):
         d = level_result.details["days_left"]
         out.append(Alert(
             lot_id=lot.id, n=lot.n, lot_label=label, milestone=milestone, due=due, days_left=d,
             level=level_result.value, rule_id=rule_id, kind=kind, rule_status=status, source=source,
-            audience=AUDIENCE[level_result.value], message=_message(label, milestone, level_result.value, d, due, legal_reference),
+            audience=AUDIENCE[level_result.value], message=_message(label, milestone, level_result.value, d, due, legal_reference, note),
             flags=sorted(set(flags + level_result.flags)), legal_reference=legal_reference))
 
     ms = rules.j120_milestones(lot.opening)  # offer validity: J60, J120-45, J90 checkpoints; J120 deadline
@@ -200,14 +292,20 @@ def lot_alerts(lot: TenderLot, as_of: date, policy: rules.AlertPolicy | None = N
             add(milestone, due, r, ms.rule_id, ms.kind, ms.status, ms.source, list(ms.flags),
                 legal_ref if milestone == "j120" else None)
 
-    # art. 72: commission opinion within 20 days of the complete file (submission date stands in)
-    if lot.commission_submission and not lot.commission_opinion and not lot.board_date:
+    # art. 72: commission opinion within 20 days of the complete file received (#69). Until a person
+    # validates that date, the submission date stands in and the alert says so.
+    filed = lot.commission_file_complete or lot.commission_submission
+    if filed and not lot.commission_opinion and not lot.board_date:
         rule = rules.get_deadline("control_commission_opinion")
-        due = lot.commission_submission.date() + timedelta(days=rule.days)
+        due = rules.deadline_for(rule.id, filed).value  # complete file (#69), rule's day type (#79)
         r = rules.alert_level(due, as_of, policy=policy)
         if r.value:
-            add(rule.id, due, r, rule.id, rule.kind, rule.status, rule.source,
-                [rule.status, "trigger_is_commission_submission"])
+            if lot.commission_file_complete:
+                flags, note = [rule.status, "trigger_is_complete_file"], None
+            else:
+                flags = [rule.status, "trigger_is_commission_submission", "complete_file_not_validated"]
+                note = "compté depuis le dépôt, dossier complet non validé"
+            add(rule.id, due, r, rule.id, rule.kind, rule.status, rule.source, flags, note=note)
     return out
 
 
@@ -218,6 +316,171 @@ def list_alerts(as_of: date | None = None, levels: list[AlertLevel] | None = Non
     alerts = [a for t in (repo or repository()).list_lots() if n is None or t.n == n
               for a in lot_alerts(t, as_of, policy) if levels is None or a.level in levels]
     return sorted(alerts, key=lambda a: (SEVERITY[a.level], a.days_left, a.n, a.lot_id))
+
+
+# ---- stored alerts (#47, #66) ---------------------------------------------------------
+LEVEL_FR = {"reminder": "rappel", "due": "échéance", "overdue": "retard", "escalation": "escalade"}
+STATUS_ORDER = {"new": 0, "acknowledged": 1, "resolved": 2}
+_ALERT_FIELDS = ("lot_id", "n", "milestone", "level", "due", "days_left", "rule_id", "kind", "rule_status",
+                 "source", "message", "audience", "flags", "legal_reference")
+
+
+def alert_key(alert: Alert) -> str:
+    """Stable identity of an alert: the lot and the milestone (the level moves inside the row)."""
+    return f"{alert.lot_id}:{alert.milestone}"
+
+
+def _day_stamp(as_of: date) -> datetime:
+    """System history is stamped with the day the sync describes, so a rerun that day is a no-op."""
+    return datetime.combine(as_of, time.min, tzinfo=UTC)
+
+
+def _resolution_note(alert: StoredAlert, lot: TenderLot | None) -> str:
+    if lot is None:
+        return "Lot absent des données : alerte close."
+    if lot.status == "signed":
+        return "Contrat signé : alerte close."
+    if lot.status == "unsuccessful":
+        return "Lot infructueux : alerte close."
+    if alert.milestone == "control_commission_opinion":
+        return "Avis de la commission ou séance du CA enregistré : alerte close."
+    if alert.milestone != "j120":
+        return f"Jalon {WHAT.get(alert.milestone, alert.milestone)} passé : alerte close."
+    return "Alerte plus active : close."
+
+
+def sync_alerts(as_of: date | None = None, repo: Repository | None = None) -> AlertSyncReport:
+    as_of = as_of or get_settings().today()
+    repo = repo or repository()
+    stored = {s.alert_key: s for s in repo.list_stored_alerts()}
+    last = max((s.last_seen_at.date() for s in stored.values()), default=None)
+    if last is not None and as_of < last:
+        raise ValueError(f"alertes déjà synchronisées au {last} : une synchronisation au {as_of} "
+                         "réécrirait l'historique à l'envers")
+    lots = {t.id: t for t in repo.list_lots()}
+    policy = rules.alert_policy()
+    active = [a for t in lots.values() for a in lot_alerts(t, as_of, policy)]
+    stamp = _day_stamp(as_of)
+    entry = lambda action, note: AlertHistoryEntry(at=stamp, action=action, by=None, note=note)
+
+    changes: list[tuple[StoredAlert, list[AlertHistoryEntry]]] = []
+    publish: dict[str, str] = {}            # alert_key -> change published on the bus
+    counts = {"raised": 0, "level_changed": 0, "seen_again": 0, "resolved": 0, "unchanged": 0}
+    for a in active:
+        key = alert_key(a)
+        fields = {f: getattr(a, f) for f in _ALERT_FIELDS}
+        old = stored.get(key)
+        if old is None:
+            changes.append((StoredAlert(alert_key=key, **fields, status="new", first_raised_at=stamp,
+                                        last_seen_at=stamp),
+                            [entry("raised", f"Alerte levée au niveau {LEVEL_FR[a.level]}.")]))
+            publish[key], counts["raised"] = "raised", counts["raised"] + 1
+        elif old.status == "resolved":
+            changes.append((old.model_copy(update=fields | {"status": "new", "resolved_at": None,
+                                                            "last_seen_at": stamp}),
+                            [entry("seen_again", f"Alerte de nouveau active au niveau {LEVEL_FR[a.level]}.")]))
+            publish[key], counts["seen_again"] = "seen_again", counts["seen_again"] + 1
+        else:
+            new = old.model_copy(update=fields | {"last_seen_at": stamp})
+            entries = []
+            if old.level != a.level:
+                note = f"Niveau {LEVEL_FR[old.level]} → {LEVEL_FR[a.level]}."
+                if old.status == "acknowledged":  # a new level needs fresh attention
+                    new = new.model_copy(update={"status": "new"})
+                    note += " L'alerte avait été prise en compte : elle redevient nouvelle."
+                entries.append(entry("level_changed", note))
+                publish[key], counts["level_changed"] = "level_changed", counts["level_changed"] + 1
+            else:
+                counts["unchanged"] += 1
+            if new != old:
+                changes.append((new, entries))
+    active_keys = {alert_key(a) for a in active}
+    for key, old in stored.items():
+        if key not in active_keys and old.status != "resolved":
+            changes.append((old.model_copy(update={"status": "resolved", "resolved_at": stamp}),
+                            [entry("resolved", _resolution_note(old, lots.get(old.lot_id)))]))
+            counts["resolved"] += 1
+
+    result = repo.save_alerts_with_history(changes) if changes else []
+    saved = [a for a, _ in result]
+    fresh = frozenset(r.id for _, rows in result for r in rows)
+    published = 0
+    for s in saved:
+        if s.alert_key in publish:
+            bus.publish(Event("proc_contracts.alert_raised",
+                              s.model_dump(mode="json") | {"change": publish[s.alert_key]}, "proc_contracts"))
+            published += 1
+    repair_audit_trail(repo, fresh_history_ids=fresh)
+    by_level: dict[str, int] = {}
+    for a in active:
+        by_level[a.level] = by_level.get(a.level, 0) + 1
+    return AlertSyncReport(as_of=as_of, active=len(active), published=published, by_level=by_level, **counts)
+
+
+def list_stored_alerts(status: AlertStatus | None = None, level: AlertLevel | None = None,
+                       n: int | None = None, repo: Repository | None = None) -> list[StoredAlert]:
+    found = [a for a in (repo or repository()).list_stored_alerts()
+             if (status is None or a.status == status) and (level is None or a.level == level)
+             and (n is None or a.n == n)]
+    return sorted(found, key=lambda a: (STATUS_ORDER[a.status], SEVERITY[a.level], a.days_left, a.n, a.lot_id))
+
+
+def get_alert_history(alert_id: int, repo: Repository | None = None) -> list[AlertHistoryEntry]:
+    repo = repo or repository()
+    if repo.get_alert(alert_id) is None:
+        raise AlertNotFound(f"alerte inconnue : {alert_id}")
+    return repo.alert_history(alert_id)
+
+
+def acknowledge_alert(alert_id: int, by: str, note: str | None = None, repo: Repository | None = None,
+                      now: datetime | None = None) -> StoredAlert:
+    """Human action: status and history only. Nothing is sent, notified or approved (BF18)."""
+    who = (by or "").strip()
+    if not who:
+        raise AlertRejected("by est obligatoire : qui prend en compte cette alerte ?")
+    repo = repo or repository()
+    alert = repo.get_alert(alert_id)
+    if alert is None:
+        raise AlertNotFound(f"alerte inconnue : {alert_id}")
+    if alert.status == "resolved":
+        raise AlertRejected(f"l'alerte {alert_id} est close : rien à prendre en compte")
+    if alert.status == "acknowledged":
+        raise AlertRejected(f"l'alerte {alert_id} est déjà prise en compte")
+    entry = AlertHistoryEntry(at=now or datetime.now(UTC), action="acknowledged", by=who,
+                              note=(note or "").strip() or None)
+    [(saved, rows)] = repo.save_alerts_with_history([(alert.model_copy(update={"status": "acknowledged"}), [entry])])
+    repair_audit_trail(repo, alert_ids=[saved.id], event_ids=[], fresh_history_ids=frozenset(r.id for r in rows))
+    return saved
+
+
+# ---- audit trail ----------------------------------------------------------------------
+def repair_audit_trail(repo: Repository | None = None, *, alert_ids: list[int] | None = None,
+                       event_ids: list[int] | None = None,
+                       fresh_history_ids: frozenset[int] | set[int] = frozenset()) -> AuditRepairReport:
+    """Write the audit entries missing for committed history rows and recorded steps (None = all).
+
+    A history row is `repaired: false` only when its id is in `fresh_history_ids`, i.e. written by the call that
+    inserted it; every other row is read from the alert as it is now."""
+    repo = repo or repository()
+    candidates: list[tuple[str, object]] = []        # (dedupe key, builder)
+    for alert in repo.list_stored_alerts():
+        if alert_ids is not None and alert.id not in alert_ids:
+            continue
+        for row in sorted(repo.alert_history(alert.id), key=lambda r: r.id):
+            candidates.append((audit_trail.alert_history_key(row.id),
+                               lambda alert=alert, row=row: audit_trail.alert_history_event(
+                                   alert, row, repaired=row.id not in fresh_history_ids)))
+    for rec in sorted(repo.list_events(), key=lambda r: r.id or 0):
+        if rec.id is None or (event_ids is not None and rec.id not in event_ids):
+            continue
+        candidates.append((audit_trail.step_key(rec.id), lambda rec=rec: audit_trail.step_event(rec)))
+    existing = audit.existing_keys([k for k, _ in candidates]) if candidates else set()
+    written = 0
+    for key, build in candidates:
+        if key not in existing:
+            audit_trail.write(build())
+            written += 1
+    return AuditRepairReport(checked=len(candidates), written=written)
 
 
 # ---- health -----------------------------------------------------------------------

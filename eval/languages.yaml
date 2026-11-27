@@ -1,0 +1,12 @@
+# Registre des langues des jeux d'évaluation. Un code de type script_variant
+# appartient à la même langue que son variant_of ; chaque script reste une variété séparée.
+languages:
+  - {code: fr, name_fr: "français", script: Latn, direction: ltr, kind: language, variant_of: null}
+  - {code: ar, name_fr: "arabe standard", script: Arab, direction: rtl, kind: language, variant_of: null}
+  - {code: en, name_fr: "anglais", script: Latn, direction: ltr, kind: language, variant_of: null}
+  - {code: de, name_fr: "allemand", script: Latn, direction: ltr, kind: language, variant_of: null}
+  - {code: tr, name_fr: "turc", script: Latn, direction: ltr, kind: language, variant_of: null}
+  - {code: aeb, name_fr: "tunisien", script: Arab, direction: rtl, kind: language, variant_of: null}
+  - {code: aeb-Latn, name_fr: "tunisien (arabizi)", script: Latn, direction: ltr, kind: script_variant, variant_of: aeb}
+  - {code: arq, name_fr: "algérien", script: Arab, direction: rtl, kind: language, variant_of: null}
+  - {code: ayl, name_fr: "libyen", script: Arab, direction: rtl, kind: language, variant_of: null}

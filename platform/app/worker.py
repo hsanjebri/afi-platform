@@ -5,8 +5,6 @@ The worker attaches the Redis transport on `worker_init` (so its events reach th
 subscribes its logging handler and starts its consumer on `worker_ready`, and stops both on
 `worker_shutdown`. A handler in the worker may see the same event more than once (at-least-once delivery).
 """
-from collections import Counter
-
 from celery import Celery
 from celery.schedules import crontab
 from celery.signals import worker_init, worker_ready, worker_shutdown
@@ -67,10 +65,8 @@ def ping() -> str:
 
 @celery.task(name="proc_contracts.daily_alerts")
 def daily_alerts() -> dict:
-    """Compute today's alerts and publish each one on the event bus (proc_contracts.alert_raised).
-    Nothing is sent outside: notifying people stays a human decision (BF18)."""
-    from modules.proc_contracts.contract import list_alerts
-    alerts = list_alerts()
-    for a in alerts:
-        bus.publish(Event("proc_contracts.alert_raised", a.model_dump(mode="json"), "proc_contracts"))
-    return {"alerts": len(alerts), "by_level": dict(Counter(a.level for a in alerts))}
+    """Store today's alerts (proc_contracts.sync_alerts): new alerts, level changes and resolutions,
+    with history. Only new alerts and level changes are published on the event bus
+    (proc_contracts.alert_raised). Nothing is sent to people: notifying stays a human decision (BF18)."""
+    from modules.proc_contracts.contract import sync_alerts
+    return sync_alerts().model_dump(mode="json")

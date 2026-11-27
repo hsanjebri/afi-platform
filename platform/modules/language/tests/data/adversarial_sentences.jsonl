@@ -1,0 +1,33 @@
+{"id": "adv-01", "text": "Les dossiers de Ena et Saha sont dans le bureau de la direction.", "expected_language": "fr", "expected_script": "Latn", "source": "audit"}
+{"id": "adv-02", "text": "Ena Saha est la directrice de la société, elle travaille avec nous.", "expected_language": "fr", "expected_script": "Latn", "source": "audit"}
+{"id": "adv-03", "text": "Monsieur Barra et Madame Hna ont signé le contrat avec la société.", "expected_language": "fr", "expected_script": "Latn", "source": "audit"}
+{"id": "adv-04", "text": "Ahla et Wallah sont deux restaurants très connus dans la ville de Tunis.", "expected_language": "fr", "expected_script": "Latn", "source": "audit"}
+{"id": "adv-05", "text": "Le restaurant El Elli est très bien et le service est rapide pour tous.", "expected_language": "fr", "expected_script": "Latn", "source": "audit"}
+{"id": "adv-06", "text": "Elli et Hna sont deux filles qui habitent à Sousse avec leur mère", "expected_language": "fr", "expected_script": "Latn", "source": "audit"}
+{"id": "adv-07", "text": "محمد نبي الله ويجب علينا اتباعه في كل شيء", "expected_language": "ar", "expected_script": "Arab", "source": "audit"}
+{"id": "adv-08", "text": "شن الجيش هجوما كبيرا علي المدينة", "expected_language": "ar", "expected_script": "Arab", "source": "audit"}
+{"id": "adv-09", "text": "هذا الرجل ماشي في الطريق وهو يحب ان يتكلم", "expected_language": "ar", "expected_script": "Arab", "source": "audit"}
+{"id": "adv-10", "text": "الفريق ماشي وقاع الملعب جيد وهذا هو المهم", "expected_language": "ar", "expected_script": "Arab", "source": "audit"}
+{"id": "adv-11", "text": "قاع المحيط وماشي القارب هناك", "expected_language": "ar", "expected_script": "Arab", "source": "audit"}
+{"id": "adv-12", "text": "وزي الاطفال وقاع البحر وماشي هنا", "expected_language": "ar", "expected_script": "Arab", "source": "audit"}
+{"id": "adv-13", "text": "Rendez-vous avec Ena Saha et Hna Barra devant le bureau de la direction demain matin.", "expected_language": "fr", "expected_script": "Latn", "source": "implementer"}
+{"id": "adv-14", "text": "Le village de Barra est situé à côté de la rivière, près de la ville de Sfax.", "expected_language": "fr", "expected_script": "Latn", "source": "implementer"}
+{"id": "adv-15", "text": "Wallah Elli Ena et Hna sont des noms de lieux dans le roman de cet auteur.", "expected_language": "fr", "expected_script": "Latn", "source": "implementer"}
+{"id": "adv-16", "text": "Madame Kifah Behi et Monsieur Fama ont visité les locaux avec nous hier soir.", "expected_language": "fr", "expected_script": "Latn", "source": "implementer"}
+{"id": "adv-17", "text": "Mr Elli Hna and Mrs Saha Barra signed the contract with the company yesterday.", "expected_language": "en", "expected_script": "Latn", "source": "implementer"}
+{"id": "adv-18", "text": "The restaurant Ahla Wallah is located near the station and it is very popular.", "expected_language": "en", "expected_script": "Latn", "source": "implementer"}
+{"id": "adv-19", "text": "Mrs Ena Barra works with us and she signed the contract with the company.", "expected_language": "en", "expected_script": "Latn", "source": "implementer"}
+{"id": "adv-20", "text": "Die Familie Ena und Saha wohnt in der Stadt Barra und arbeitet bei der Firma.", "expected_language": "de", "expected_script": "Latn", "source": "implementer"}
+{"id": "adv-21", "text": "Herr Saha und Frau Hna haben den Vertrag mit der Firma El Elli unterschrieben.", "expected_language": "de", "expected_script": "Latn", "source": "implementer"}
+{"id": "adv-22", "text": "Ena ve Saha dün akşam Hna caddesindeki restoranda yemek yedi.", "expected_language": "tr", "expected_script": "Latn", "source": "implementer"}
+{"id": "adv-23", "text": "Saha ve Ahla bu şehirde çok güzel iki lokanta işletiyor.", "expected_language": "tr", "expected_script": "Latn", "source": "implementer"}
+{"id": "adv-24", "text": "كان الطفل يلعب على قاع البحر ثم صعد الى السطح بسرعة", "expected_language": "ar", "expected_script": "Arab", "source": "implementer"}
+{"id": "adv-25", "text": "قال نبي الله موسى لقومه كلمة طيبة وهذا ما يجب علينا", "expected_language": "ar", "expected_script": "Arab", "source": "implementer"}
+{"id": "adv-26", "text": "ارتدى الطلاب زي المدرسة الموحد في الحفل الكبير وهذا هو المهم", "expected_language": "ar", "expected_script": "Arab", "source": "implementer"}
+{"id": "adv-27", "text": "اكتشف العلماء كائن حي غريب في اعماق البحر وهذا مهم", "expected_language": "ar", "expected_script": "Arab", "source": "implementer"}
+{"id": "adv-28", "text": "جمع الرجل مالا كثيرا وبنى به بيتا كبيرا في المدينة", "expected_language": "ar", "expected_script": "Arab", "source": "implementer"}
+{"id": "adv-29", "text": "قال المعلم اني سأكتب الدرس على السبورة غدا وهذا مهم", "expected_language": "ar", "expected_script": "Arab", "source": "implementer"}
+{"id": "adv-30", "text": "قد تنجم عن هذا القرار مشاكل كثيرة في المستقبل ويجب الانتباه", "expected_language": "ar", "expected_script": "Arab", "source": "implementer"}
+{"id": "adv-31", "text": "فتح الطفل فمه وضحك كثيرا امام الجميع في القاعة", "expected_language": "ar", "expected_script": "Arab", "source": "implementer"}
+{"id": "adv-32", "text": "جاء زين الدين الى المكتب وقابل المدير في الصباح", "expected_language": "ar", "expected_script": "Arab", "source": "implementer"}
+{"id": "adv-33", "text": "الجندي ماشي على الطريق وقاع النهر بعيد عنه كثيرا", "expected_language": "ar", "expected_script": "Arab", "source": "implementer"}

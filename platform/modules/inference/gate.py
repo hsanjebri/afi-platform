@@ -1,0 +1,56 @@
+"""The policy gate: stage one of every call. Pure computation, no I/O.
+
+Order of checks: unknown task, operation mismatch, stream on a pseudonymising task, the request's level, then the eligible chain:
+the task's models that are enabled, support the operation and whose effective clearance (declared
+clearance capped by the locality of the configured host) admits the level. An unlabelled input
+counts as confidential and `personal` is refused by every clearance. The gate reads only the
+runtime's in-memory registry and settings: it resolves no name, opens no socket and touches no cache.
+"""
+from dataclasses import dataclass
+from typing import Protocol
+
+from kernel.data_levels import DATA_LEVELS, DataLevel, ModelClearance, clearance_allows
+from modules.inference.contract import NoModelAvailable, OperationMismatch, PolicyBlocked
+from modules.inference.locality import effective_clearance
+from modules.inference.registry import ModelEntry
+from modules.inference.runtime import Runtime
+
+_GENERATE_LIKE = frozenset({"generate", "stream"})
+
+
+class _Request(Protocol):
+    task: str
+
+    def data_level(self) -> DataLevel: ...
+
+
+@dataclass(frozen=True)
+class GateResult:
+    task: str
+    level: DataLevel
+    eligible: list[ModelEntry]  # in chain order: the primary first, then the fallbacks
+    require_local: bool  # the destination must be local when the level is above internal
+
+
+def _effective(rt: Runtime, entry: ModelEntry) -> ModelClearance:
+    return effective_clearance(
+        entry.clearance, entry.provider, rt.base_urls.get(entry.provider), rt.settings.local_host_names
+    )
+
+
+def gate(rt: Runtime, request: _Request, operation: str) -> GateResult:
+    spec = rt.registry.task(request.task)  # UnknownTask
+    allowed = _GENERATE_LIKE if operation in _GENERATE_LIKE else frozenset({operation})
+    if spec.operation not in allowed:
+        raise OperationMismatch(f"task {request.task!r} is registered for {spec.operation!r}, not {operation!r}")
+    if operation == "stream" and spec.pseudonymise:
+        raise OperationMismatch(f"task {request.task!r} pseudonymises its text and cannot stream")
+    level = request.data_level()
+    candidates = [m for m in rt.registry.chain(request.task) if m.spec.enabled and operation in m.spec.operations]
+    if not candidates:
+        raise NoModelAvailable(f"task {request.task!r}: no enabled model for {operation!r}")
+    eligible = [m for m in candidates if clearance_allows(_effective(rt, m), level)]
+    if not eligible:
+        highest = max((_effective(rt, m) for m in candidates), key=DATA_LEVELS.index)
+        raise PolicyBlocked(request.task, level, highest)
+    return GateResult(request.task, level, eligible, level not in ("public", "internal"))

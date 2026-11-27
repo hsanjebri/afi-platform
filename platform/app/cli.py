@@ -26,10 +26,67 @@ def _or_demo(args: argparse.Namespace) -> int:
     return 0
 
 
+def _or_backtest(args: argparse.Namespace) -> int:
+    _use_json(args)
+    from app.demo import backtest_report
+    try:
+        backtest_report(args.tenders, args.as_of, args.truth_date, args.board_session)
+    except ValueError as e:
+        print(f"Refusé : {e}", file=sys.stderr)
+        return 2
+    return 0
+
+
 LEVEL_FR = {"escalation": "ESCALADE", "overdue": "EN RETARD", "due": "ÉCHÉANCE", "reminder": "RAPPEL"}
 
 
+STATUS_FR = {"new": "nouvelle", "acknowledged": "prise en compte", "resolved": "close"}
+
+
+def _stored_alerts(args: argparse.Namespace) -> int:
+    from modules.proc_contracts.contract import list_stored_alerts
+    if args.level and len(args.level) > 1:
+        print("Refusé : --stored accepte un seul --level", file=sys.stderr)
+        return 2
+    alerts = list_stored_alerts(args.status, args.level[0] if args.level else None, args.n)
+    if not alerts:
+        print("Aucune alerte enregistrée.")
+    for a in alerts:
+        print(f"#{a.id:<4} [{LEVEL_FR[a.level]:<10}] {STATUS_FR[a.status]:<15} {a.message}"
+              f"  (depuis le {a.first_raised_at:%d/%m/%Y}, vue le {a.last_seen_at:%d/%m/%Y})")
+    print()
+    print(f"{len(alerts)} alerte(s) enregistrée(s). Prendre en compte : rassed ack <id> --by \"...\"")
+    return 0
+
+
+def _audit(args: argparse.Namespace) -> int:
+    from modules.audit.contract import list_events, render_line
+    try:
+        events = list_events(args.target, module=args.module, limit=args.limit)
+    except ValueError as e:
+        print(f"Refusé : {e}", file=sys.stderr)
+        return 2
+    if not events:
+        print("Aucune entrée d'audit.")
+    for e in events:
+        print(f"#{e.id} {render_line(e, args.lang)}")
+    return 0
+
+
+def _ack(args: argparse.Namespace) -> int:
+    from modules.proc_contracts.contract import AlertNotFound, AlertRejected, ReadOnlyStore, acknowledge_alert
+    try:
+        a = acknowledge_alert(args.alert_id, args.by, args.note)
+    except (AlertNotFound, AlertRejected, ReadOnlyStore) as e:
+        print(f"Refusé : {e}", file=sys.stderr)
+        return 2
+    print(f"Alerte #{a.id} prise en compte par {args.by.strip()}. Rien n'a été envoyé ni notifié.")
+    return 0
+
+
 def _alerts(args: argparse.Namespace) -> int:
+    if args.stored:
+        return _stored_alerts(args)
     _use_json(args)
     from modules.proc_contracts.contract import list_alerts
     alerts = list_alerts(args.as_of, args.level, args.n)
@@ -72,17 +129,41 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--json", action="store_true", help="read tenders from data/rassed/clean instead of the DB")
     p.set_defaults(func=_or_demo)
 
+    p = sub.add_parser("or-backtest", help="replay tenders as known on a past day and compare with what happened")
+    p.add_argument("tenders", nargs="*", type=int, default=[1, 2, 3, 4, 5])
+    p.add_argument("--as-of", type=date.fromisoformat, required=True, help="backtest day (YYYY-MM-DD)")
+    p.add_argument("--truth-date", type=date.fromisoformat, default=None, help="outcome known on (default today)")
+    p.add_argument("--board-session", nargs="*", type=date.fromisoformat, default=None,
+                   help="real board session dates to use instead of the default calendar")
+    p.add_argument("--json", action="store_true", help="read tenders from data/rassed/clean instead of the DB")
+    p.set_defaults(func=_or_backtest)
+
     p = sub.add_parser("alerts", help="list active J120 / checkpoint / art. 72 alerts")
     p.add_argument("--as-of", type=date.fromisoformat, default=None, help="reference date (YYYY-MM-DD)")
     p.add_argument("--level", nargs="*", choices=list(LEVEL_FR), default=None)
     p.add_argument("--n", type=int, default=None, help="only this tender number")
     p.add_argument("--json", action="store_true", help="read tenders from data/rassed/clean instead of the DB")
+    p.add_argument("--stored", action="store_true", help="list stored alerts with their status (database)")
+    p.add_argument("--status", choices=list(STATUS_FR), default=None, help="with --stored: only this status")
     p.set_defaults(func=_alerts)
 
-    from modules.proc_contracts.contract import STEPS
+    p = sub.add_parser("ack", help="acknowledge a stored alert (human action: nothing is sent)")
+    p.add_argument("alert_id", type=int)
+    p.add_argument("--by", required=True, help="who acknowledges")
+    p.add_argument("--note", default=None)
+    p.set_defaults(func=_ack)
+
+    p = sub.add_parser("audit", help="list the audit trail, newest first (read only)")
+    p.add_argument("--target", default=None, help='only this target, e.g. "tender:12"')
+    p.add_argument("--module", default=None, help="only this module")
+    p.add_argument("--limit", type=int, default=100)
+    p.add_argument("--lang", choices=["fr", "ar"], default="fr")
+    p.set_defaults(func=_audit)
+
+    from modules.proc_contracts.contract import EVENT_ORDER
     p = sub.add_parser("record-step", help="record a completed step for a lot (human confirmation required)")
     p.add_argument("lot_id", help='lot id, e.g. "12" or "11.2"')
-    p.add_argument("step", choices=STEPS)
+    p.add_argument("step", choices=EVENT_ORDER)
     p.add_argument("on", type=date.fromisoformat, help="date the step happened (YYYY-MM-DD)")
     p.add_argument("--by", required=True, help="who confirms")
     p.add_argument("--confirm", action="store_true", help="I confirm this step happened (BF18)")

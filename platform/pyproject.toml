@@ -23,7 +23,9 @@ dependencies = [
     "pyyaml>=6.0",
     "celery>=5.4",
     "redis>=5.0",
+    "argon2-cffi>=23.1",
     "packaging>=23",            # needed by kombu's redis transport (celery worker)
+    "h11>=0.14",
 ]
 
 [project.optional-dependencies]
@@ -38,13 +40,16 @@ rassed = "app.cli:main"
 where = ["."]
 include = ["app*", "kernel*", "modules*"]
 
+[tool.setuptools.package-data]
+"modules.inference" = ["registry.yaml"]
+
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["."]
 norecursedirs = ["scripts", ".*", "*.egg-info"]
 markers = [
     "integration: needs a running PostgreSQL (docker compose up)",
-    "afi_data: needs AFI's data files in data/rassed/ (not in git)",
+    "afi_data: real-data-only check, needs AFI's own files in data/rassed/ (not in git); everything else runs on the generated synthetic set",
     "redis: needs a running Redis (docker compose up -d redis)",
 ]
 addopts = "-q"
