@@ -45,18 +45,19 @@ _DE = _weights(
 
 _TR = _weights(
     ones="""ve bir bu şu ile ama biz siz onlar var yok daha gibi kadar sonra önce şimdi burada orada
-    olarak olan bile hiç tüm bütün ise veya eğer iyi güzel tamam kim ne""",
+    olarak olan bile hiç tüm bütün ise veya eğer iyi güzel tamam kim ne
+    hangi ben bana bize mi mu misiniz miyiz musunuz yarin tekrar""",
     twos="""için çok değil merhaba teşekkür teşekkürler lütfen sayın saygılarımla nasıl neden nerede
-    çünkü hayır evet günaydın""",
+    çünkü hayır evet günaydın icin cok degil tesekkur tesekkurler lutfen nasil""",
 )
 
 # Tunisian in Latin script (Arabizi): digits stand for Arabic letters (3 = ع, 7 = ح, 9 = ق, 5 = خ).
 _AEB_LATN = _weights(
-    ones="""ena inti houwa hiya hna e7na bech barra tawa nheb mabrouk marhbe ahla ahlen saha sahha
+    ones="""ena inti houwa hiya hna e7na bech barra tawa nheb marhbe ahla ahlen saha sahha
     wallah yesser 3ala 3ad 9bal 9olt b3ad 7at 7ata 5ater 7aja 3ayech 3ichek ye3tik 3andek 3andou
-    n7ebek mta3i mta3ek mrigel""",
+    n7ebek mta3i mta3ek mrigel el elli lazem ba3d tnajem""",
     twos="""3aslema n7eb mta3 3andi ya5i 9adech sba7 3lech 5ouya 7abibi 9ahwa ma3andich chnowa chniya
-    barcha behi yezzi famma mouch moush kifech kifah khouya chkoun""",
+    barcha behi yezzi famma mouch moush kifech kifah khouya chkoun mte3 fama""",
 )
 
 _AR = _weights(
@@ -66,9 +67,9 @@ _AR = _weights(
 )
 
 _AEB_ARAB = _weights(
-    ones="""موش متاعي متاعك متاعنا ماهوش ماهيش مانيش ماكش ماناش علخاطر ياخي زادا وقتاه شبيك بربي
-    مالا يزي يزيك باهيه فمه اشنوه""",
-    twos="""برشا برشه باهي شنوا شنيه فما متاع عسلامه يعيشك عيشك هكاكه""",
+    ones="""موش ماهوش ماهيش مانيش ماكش ماناش علخاطر ياخي زادا وقتاه شبيك بربي
+    مالا يزي يزيك باهيه فمه اشنوه نحب تنجم ننجم""",
+    twos="""برشا برشه باهي شنوا شنيه عسلامه يعيشك عيشك هكاكه شنوه قداش هكا""",
 )
 
 _ARQ_ARAB = _weights(
@@ -79,7 +80,7 @@ _ARQ_ARAB = _weights(
 
 _AYL_ARAB = _weights(
     ones="""يبي نبو تبو يبو شنهي اني هني هنيا دوغري ليش مش زي كيفك خوي بوي ايوا احنا انتوما ماني
-    مبارح بكري منهو وينهو""",
+    مبارح بكري منهو وينهو عليا بكره امبارح زين""",
     twos="""نبي تبي شن شنهو هكي توا شلونك هلبه""",
 )
 
