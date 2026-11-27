@@ -44,6 +44,31 @@ def test_bf18_action_without_validation_is_refused_and_not_stored():
     assert service.existing_keys(["a"], store=s) == set()
 
 
+def test_bf18_check_runs_before_key_lookup():
+    s = MemoryAuditStore()
+    service.record(make("k"), store=s)
+    with pytest.raises(AuditRejected):
+        service.record(make("k", action="proc_contracts.step_recorded", validation=None), store=s)
+    assert len(service.list_events(store=s)) == 1
+
+
+def test_bf18_action_with_rejected_validation_is_stored():
+    s = MemoryAuditStore()
+    stored = service.record(make("a", action="proc_contracts.step_recorded",
+                                 validation=Validation(by="u1", at=NOW, decision="rejected")), store=s)
+    assert stored.id
+    assert service.get_event(stored.id, store=s) == stored
+
+
+def test_actor_with_line_separator_is_stored_verbatim_and_rendered_on_one_line():
+    s = MemoryAuditStore()
+    actor = "ali\u2028bob"
+    stored = service.record(make("a", actor=actor), store=s)
+    assert service.get_event(stored.id, store=s).actor == actor
+    line = contract.render_line(stored)
+    assert "\u2028" not in line and "\n" not in line
+
+
 def test_stored_history_survives_mutation_of_input_and_output():
     s = MemoryAuditStore()
     event = make("a", details={"nested": {"v": [1, 2]}},
