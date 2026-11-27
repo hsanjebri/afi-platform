@@ -257,3 +257,47 @@ def test_view_check_catches_a_cross_schema_view():
                 assert schema_differences(conn) == [] and cross_schema_foreign_keys(conn) == []
         finally:
             engine.dispose()
+
+
+def _create_extension(engine: Engine) -> None:
+    try:
+        _execute(engine, "CREATE EXTENSION IF NOT EXISTS pg_trgm")
+    except Exception as exc:  # extension not shipped in this image
+        pytest.skip(f"pg_trgm not available: {type(exc).__name__}")
+
+
+_WIRING_CASES = {
+    "stray_table": (lambda e: _execute(e, "CREATE TABLE identity.stray (id int)"),
+                    "unexpected relation identity.stray"),
+    "cross_schema_fk": (lambda e: _execute(
+        e, "ALTER TABLE proc_contracts.lifecycle_events ADD CONSTRAINT stray_fk "
+           "FOREIGN KEY (lot_id) REFERENCES kernel.alembic_version (version_num)"),
+        "foreign key stray_fk crosses schemas"),
+    "cross_schema_view": (lambda e: _execute(
+        e, "CREATE VIEW audit.reads_contracts AS SELECT id FROM proc_contracts.tender_lots"),
+        "view audit.reads_contracts reads proc_contracts.tender_lots"),
+    "extra_schema": (lambda e: _execute(e, "CREATE SCHEMA stray_schema"),
+                     "schema stray_schema exists but no migration owner creates it"),
+    "extra_extension": (_create_extension, "unexpected extension pg_trgm"),
+    "revision": (lambda e: _execute(e, "UPDATE identity.alembic_version SET version_num = 'not_the_head'"),
+                 "identity: at not_the_head, head is"),
+}
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("case", sorted(_WIRING_CASES))
+def test_helper_fails_on_each_single_violation(case):
+    """assert_database_matches_migrations itself must run every check (pins the wiring)."""
+    _skip_without_db()
+    introduce, message = _WIRING_CASES[case]
+    with temporary_database() as url:
+        engine = guarded_engine(url)
+        try:
+            upgrade(engine=engine)
+            assert_database_matches_migrations(engine)  # clean before the violation
+            introduce(engine)
+            with pytest.raises(AssertionError) as raised:
+                assert_database_matches_migrations(engine)
+            assert message in str(raised.value)
+        finally:
+            engine.dispose()
