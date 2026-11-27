@@ -4,7 +4,7 @@ import os
 
 import pytest
 
-os.environ.setdefault("RASSED_AS_OF", "2026-11-27")
+os.environ.setdefault("AS_OF", "2026-11-27")
 os.environ.setdefault("RASSED_TENDER_SOURCE", "json")
 
 
