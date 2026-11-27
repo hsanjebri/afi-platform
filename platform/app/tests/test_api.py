@@ -1,12 +1,13 @@
 import pytest
-from fastapi.testclient import TestClient
 
 from app.api import MODULES, app
+from modules.identity.testing import signed_in_client
 
 
-@pytest.fixture(scope="module")
-def client():
-    return TestClient(app)
+@pytest.fixture
+def client(monkeypatch):
+    client, _ = signed_in_client(app, monkeypatch, ["procurement_officer"])
+    return client
 
 
 def test_root_redirects_to_docs(client):
