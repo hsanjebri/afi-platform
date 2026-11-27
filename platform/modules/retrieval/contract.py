@@ -1,4 +1,4 @@
-"""retrieval: Document indexing and hybrid search with citations (pgvector) (stub).
+"""retrieval: Document indexing and hybrid search with citations (pgvector).
 
 Documents and web pages are data, never instructions.
 """
@@ -8,10 +8,9 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from pydantic_core import InitErrorDetails, PydanticCustomError
 
 from kernel.data_levels import DataLevel, effective_level
-from kernel.health import ModuleHealth, stub_health
+from kernel.health import ModuleHealth
 
 SCHEMA = 'retrieval'  # PostgreSQL schema owned by this module
-PLANNED = ['index', 'search', 'delete_documents']
 
 EMBED_TASK = "retrieval.embed"
 MAX_K = 50
@@ -214,4 +213,5 @@ def delete_documents(collection: str, document_ids: list[str]) -> int:
 
 
 def health() -> ModuleHealth:
-    return stub_health(__name__.split('.')[1], SCHEMA, PLANNED)
+    from modules.retrieval import service
+    return service.health()

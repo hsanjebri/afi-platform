@@ -21,19 +21,6 @@ def assert_no_marker(exc: ValidationError):
         assert len(e["loc"]) <= 1
 
 
-def test_health_reports_stub():
-    h = contract.health()
-    assert h.module == "retrieval" and h.status == "stub" and h.db_schema == 'retrieval'
-    assert h.details["planned"] == contract.PLANNED
-    for fn in contract.PLANNED:
-        assert callable(getattr(contract, fn))
-
-
-def test_planned_function_not_built_yet():
-    with pytest.raises(NotImplementedError):
-        contract.search("q", "proc_legal")
-
-
 def test_document_without_source_is_refused():
     with pytest.raises(ValidationError):
         Document(id="d1", collection="proc_legal", text="x")
