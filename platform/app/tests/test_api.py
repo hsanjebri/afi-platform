@@ -23,6 +23,7 @@ def test_every_module_has_a_health_route(client):
     assert client.get("/health/unknown").status_code == 404
 
 
+@pytest.mark.integration  # guards and inference report on their tables: the database must be migrated first
 def test_health_ok_with_synthetic_data(client):
     assert client.get("/health").json()["status"] == "ok"
     body = client.get("/health/proc_contracts").json()
