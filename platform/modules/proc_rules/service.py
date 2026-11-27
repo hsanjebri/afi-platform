@@ -7,7 +7,8 @@ from kernel.config import get_settings
 from kernel.health import ModuleHealth
 from kernel.results import RuleResult
 from modules.proc_rules.adapters.yaml_catalogue import Catalogue, get_catalogue, normalize_status, status_flags
-from modules.proc_rules.models import AlertPolicy, DeadlineRule, DeadlineType
+from modules.proc_rules.adapters.holidays import HolidayCalendar, get_holidays
+from modules.proc_rules.models import AlertPolicy, DayType, DeadlineRule, DeadlineType, Suspension
 
 PENALTY_CAP = Fraction(5, 100)  # "5% of the final contract amount excluding VAT" (AFI note)
 MILLIME = Decimal("0.001")
@@ -173,6 +174,90 @@ def get_deadline(rule_id: str, cat: Catalogue | None = None) -> DeadlineRule:
     return DeadlineRule(id=raw["id"], kind=raw["kind"], source=raw["source"],
                         status=normalize_status(raw.get("status")), trigger=raw.get("trigger"),
                         days=raw.get("days"), day_type=raw.get("day_type"), rule=raw.get("rule"))
+
+
+# ---- deadline counting: calendar and working days, holidays, suspensions (#46, #79) ----
+def is_working_day(d: date | datetime, holidays: HolidayCalendar | None = None) -> bool:
+    """Monday to Friday, except Tunisian public holidays (holidays_tn.yaml, to_confirm)."""
+    return (holidays or get_holidays()).is_working_day(_as_date(d))
+
+
+def add_days(start: date | datetime, days: int, day_type: DayType = "calendar",
+             suspensions: list[Suspension] | tuple = (), holidays: HolidayCalendar | None = None) -> RuleResult:
+    """The date `days` days after `start` (before it when negative), the start day not counted.
+    Working days skip weekends and public holidays. A suspension that counts (dated document and
+    validator) stops the clock for each of its days; suspensions apply to deadlines that run forward."""
+    cal = holidays or get_holidays()
+    start_d = _as_date(start)
+    step = 1 if days >= 0 else -1
+    counted_susp = [s for s in suspensions if s.counts]
+    flags: list[str] = []
+    if any(not s.counts for s in suspensions):
+        flags.append("suspension_ignored_no_validated_document")
+    if counted_susp and days < 0:
+        flags.append("suspension_not_applied_backwards")
+    d, counted, suspended, estimated = start_d, 0, 0, set()
+    while counted < abs(days):
+        d += timedelta(days=step)
+        if days > 0 and any(s.start <= d <= s.end for s in counted_susp):
+            suspended += 1
+            continue
+        if day_type == "working":
+            h = cal.holiday(d)
+            if h and h[1]:
+                estimated.add(d.isoformat())
+            if d.weekday() in cal.weekend or h:
+                continue
+        counted += 1
+    if day_type == "working":
+        if cal.status != "active":
+            flags.append("holidays_to_confirm")
+        if estimated:
+            flags.append("estimated_holiday_in_window")
+        flags += [f"holidays_unknown_for_year:{y}" for y in range(min(start_d, d).year, max(start_d, d).year + 1)
+                  if not cal.covers(y)]
+    elif d != start_d and not cal.is_working_day(d):
+        flags.append("deadline_on_closed_day")   # informational: no roll-forward rule in the catalogue
+    if suspended:
+        flags.append(f"suspension_days:{suspended}")
+    return RuleResult(
+        rule_id="day_count", value=d, unit="date",
+        formula=(f"start {'+' if days >= 0 else '-'} {abs(days)} {day_type} days (start day not counted)"
+                 + ("; weekends and public holidays skipped" if day_type == "working" else "")
+                 + ("; validated suspension days added" if suspended else "")),
+        inputs={"start": start_d, "days": days, "day_type": day_type,
+                "suspensions": [s.model_dump(mode="json") for s in suspensions]},
+        source=cal.source if day_type == "working" else "Calendrier",
+        kind="internal", status="to_confirm" if day_type == "working" and cal.status != "active" else "active",
+        flags=flags, details={"suspended_days": suspended, "estimated_holidays": sorted(estimated)},
+    )
+
+
+def deadline_for(rule_id: str, trigger: date | datetime, suspensions: list[Suspension] | tuple = (),
+                 special_case: bool = False, cat: Catalogue | None = None,
+                 holidays: HolidayCalendar | None = None) -> RuleResult:
+    """Deadline of a catalogue rule from its trigger date, in the rule's own day type (#79).
+    Rules without a uniform period (days: null) return value None with flag no_uniform_period."""
+    catalogue = cat or get_catalogue()
+    raw = catalogue.deadline(rule_id)                      # KeyError if unknown
+    rule = get_deadline(rule_id, catalogue)
+    status = rule.status
+    base = dict(rule_id=rule.id, unit="date", source=rule.source, kind=rule.kind,
+                inputs={"trigger": _as_date(trigger), "special_case": special_case})
+    days = raw.get("special_case_days") if special_case else rule.days
+    if days is None:
+        return RuleResult(**base, value=None, status=status,
+                          formula=f"no uniform period: {rule.rule or 'set case by case'}",
+                          flags=status_flags(status) + ["no_uniform_period"])
+    day_type: DayType = rule.day_type or "calendar"
+    counted = add_days(trigger, days, day_type, suspensions, holidays)
+    flags = status_flags(status) + counted.flags + ([] if rule.day_type else ["day_type_unspecified"])
+    if counted.status == "to_confirm" and status == "active":
+        status = "to_confirm"                                # holidays are not confirmed yet
+    return RuleResult(**base, value=counted.value, status=status,
+                      formula=f"{rule.trigger or 'trigger'} {counted.formula.removeprefix('start ')}",
+                      flags=sorted(set(flags)),
+                      details={"days": days, "day_type": day_type, **counted.details})
 
 
 def alert_level(due: date | datetime, as_of: date, done: bool = False,

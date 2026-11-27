@@ -1,0 +1,37 @@
+# Tunisian public holidays used by proc_rules to count working days (#46).
+# status: to_confirm for every entry until checked against the official texts and, for the lunar
+# holidays, against each year's official announcement. Nothing here comes from AFI's files.
+# Working days: Monday to Friday, except the holidays below (public administration week).
+status: to_confirm
+source: "Jours fériés tunisiens : liste de travail, à vérifier (textes officiels et annonces annuelles)"
+weekend: [saturday, sunday]
+
+# Same date every year (MM-DD).
+fixed:
+  - {date: "01-01", name: "Jour de l'an"}
+  - {date: "03-20", name: "Fête de l'indépendance"}
+  - {date: "04-09", name: "Journée des martyrs"}
+  - {date: "05-01", name: "Fête du travail"}
+  - {date: "07-25", name: "Fête de la République"}
+  - {date: "08-13", name: "Fête de la femme"}
+  - {date: "10-15", name: "Fête de l'évacuation"}
+  - {date: "12-17", name: "Fête de la révolution"}   # replaced 14 January since 2021: to confirm
+
+# Lunar holidays: the date moves every year. Astronomical estimates (estimated: true) until the
+# official announcement; replace them and set estimated: false once announced.
+lunar:
+  - {date: 2026-03-20, name: "Aïd el-Fitr (1er jour)", estimated: true}
+  - {date: 2026-03-21, name: "Aïd el-Fitr (2e jour)", estimated: true}
+  - {date: 2026-05-27, name: "Aïd el-Idha (1er jour)", estimated: true}
+  - {date: 2026-05-28, name: "Aïd el-Idha (2e jour)", estimated: true}
+  - {date: 2026-06-16, name: "Ras el-Am el-Hijri", estimated: true}
+  - {date: 2026-08-25, name: "Mouled", estimated: true}
+  - {date: 2027-03-10, name: "Aïd el-Fitr (1er jour)", estimated: true}
+  - {date: 2027-03-11, name: "Aïd el-Fitr (2e jour)", estimated: true}
+  - {date: 2027-05-17, name: "Aïd el-Idha (1er jour)", estimated: true}
+  - {date: 2027-05-18, name: "Aïd el-Idha (2e jour)", estimated: true}
+  - {date: 2027-06-06, name: "Ras el-Am el-Hijri", estimated: true}
+  - {date: 2027-08-15, name: "Mouled", estimated: true}
+
+# Years whose lunar holidays are listed above; a working-day count outside them is flagged.
+years: [2026, 2027]
