@@ -36,3 +36,12 @@ def test_cli_alerts_and_refused_step(capsys):
     from app.cli import main
     assert main(["record-step", "12", "evaluation_report", "2026-11-27", "--by", "X"]) == 2
     assert "confirmation humaine" in capsys.readouterr().err
+
+
+@pytest.mark.afi_data
+def test_cli_or_backtest(capsys):
+    from app.cli import main
+    assert main(["or-backtest", "1", "2", "3", "4", "5", "77", "--as-of", "2026-07-15", "--json"]) == 0
+    out = capsys.readouterr().out
+    assert "Score de Brier" in out and "< 1 % (simulé)" in out and "AO 77 : introuvable" in out
+    assert main(["or-backtest", "--as-of", "2026-12-31", "--truth-date", "2026-11-27", "--json"]) == 2

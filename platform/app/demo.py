@@ -63,3 +63,34 @@ def run(tenders: list[int], extra_board: list[date], eval_max: int | None) -> No
             print(f"  - {a}")
         for an in run_info.data_anomalies:
             print(f"  ! Données AO {an.n} : {an.note}")
+
+
+OUTCOME_FR = {"expired": "offres expirées", "on_time": "signé à temps", "unsuccessful": "infructueux",
+              "open": "en cours"}
+
+
+def backtest_report(tenders: list[int], as_of: date, truth_date: date | None,
+                    board_sessions: list[date] | None) -> None:
+    from modules.proc_or.contract import backtest
+    s = ORSettings()
+    if board_sessions:
+        s = ORSettings(board_sessions=[Session(date=d, capacity=s.board_capacity) for d in board_sessions])
+    res = backtest(tenders, as_of, truth_date, s)
+    cal = "calendrier CA fourni : " + ", ".join(map(str, board_sessions)) if board_sessions else \
+        "calendrier CA par défaut (hypothèse)"
+    print(f"=== Rejeu au {res.as_of} des AO {', '.join(map(str, tenders))}, issue connue au {res.truth_date} "
+          f"[{res.label}] — {cal} ===")
+    for r in res.rows:
+        print(f"  lot {r.lot_id:<5} {r.status_at_as_of:<27} J120 {r.j120}  risque prédit {r.risk_display:>17}"
+              f"  signature p50 {r.predicted_signature_p50}  -> {OUTCOME_FR[r.outcome]}")
+    for lot_id in res.not_open:
+        print(f"  lot {lot_id:<5} pas ouvert au {res.as_of} : hors rejeu")
+    c = res.confusion
+    found = {r.n for r in res.rows} | {int(x.split('.')[0]) for x in res.not_open}
+    for n in sorted(set(tenders) - found):
+        print(f"  AO {n} : introuvable")
+    print(f"\n  Score de Brier : {res.brier_score if res.brier_score is not None else '—'} "
+          "(0 = parfait, 1 = toujours faux)")
+    print(f"  Seuil {c.threshold:.0%} : alertés et expirés {c.warned_expired}, fausses alertes {c.warned_on_time}, "
+          f"expirés manqués {c.missed_expired}, calmes et à temps {c.quiet_on_time}")
+    print(f"  Étapes à données minces : {', '.join(res.run.thin_steps) or 'aucune'}")

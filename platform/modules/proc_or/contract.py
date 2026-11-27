@@ -231,7 +231,56 @@ class WhatIfResult(BaseModel):
     new_schedule: ScheduleResult
 
 
+# ---- backtest: what Rassed would have said on a past day vs what happened ----
+Outcome = Literal["on_time", "expired", "unsuccessful", "open"]
+
+
+class BacktestRow(BaseModel):
+    lot_id: str
+    n: int
+    status_at_as_of: str
+    j120: date | None
+    predicted_risk: float | None
+    predicted_simulated: bool
+    predicted_signature_p50: date | None
+    outcome: Outcome                   # known on truth_date
+    outcome_basis: str                 # French, e.g. "non signé au 2026-11-27, J120 le 2026-09-17 dépassé"
+    flags: list[str] = []
+
+    @computed_field
+    @property
+    def risk_display(self) -> str:
+        return format_risk(self.predicted_risk, self.predicted_simulated)
+
+
+class Confusion(BaseModel):
+    threshold: float = 0.5
+    warned_expired: int = 0            # risk >= threshold and the offers expired
+    warned_on_time: int = 0            # false alarm
+    missed_expired: int = 0            # risk < threshold but the offers expired
+    quiet_on_time: int = 0
+
+
+class BacktestResult(BaseModel):
+    as_of: date
+    truth_date: date
+    rows: list[BacktestRow]
+    brier_score: float | None          # mean (risk - expired)^2 over on_time / expired rows
+    confusion: Confusion
+    not_open: list[str]                # requested lots that were not open on as_of
+    label: str = SIMULATED
+    run: RunInfo
+
+
 # ---- public functions (data from proc_contracts, date from kernel settings) ----
+def backtest(ns: list[int], as_of: date, truth_date: date | None = None,
+             settings: ORSettings | None = None) -> BacktestResult:
+    """Replay tenders `ns` as known on `as_of` (no look-ahead) and compare with the outcome known
+    on `truth_date` (default today). Raises ValueError if as_of is after truth_date."""
+    from modules.proc_or import backtest as bt
+    return bt.backtest(ns, as_of, truth_date, settings or ORSettings())
+
+
 def tender_risk(n: int, settings: ORSettings | None = None) -> TenderRisk | None:
     from modules.proc_or import service
     return service.tender_risk(n, settings or ORSettings())
