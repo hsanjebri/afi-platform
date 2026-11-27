@@ -1,7 +1,33 @@
+from typing import get_args
+
 import pytest
+from pydantic import ValidationError
 
 from modules.inference import contract
 from modules.inference.contract import *  # noqa: F403
+
+USAGE = {"provider": "ollama", "model": "m", "latency_ms": 0, "trace_id": "t"}
+MSG = [{"role": "user", "content": "hi", "level": "public"}]
+REQUESTS = (GenerateRequest, DecideRequest, EmbedRequest, TranscribeRequest, SpeakRequest)  # noqa: F405
+
+ARGS = {
+    "generate": lambda: (GenerateRequest(task="dalila.route", messages=MSG),),  # noqa: F405
+    "stream": lambda: (GenerateRequest(task="dalila.route", messages=MSG),),  # noqa: F405
+    "decide": lambda: (DecideRequest(task="dalila.route", messages=MSG, options=["a", "b"]),),  # noqa: F405
+    "embed": lambda: (EmbedRequest(task="proc.embed", texts=["x"]),),  # noqa: F405
+    "transcribe": lambda: (TranscribeRequest(task="dalila.stt", audio=b"x", mime_type="audio/wav"),),  # noqa: F405
+    "speak": lambda: (SpeakRequest(task="dalila.tts", text="x", language="fr"),),  # noqa: F405
+    "list_tasks": lambda: (),
+    "list_models": lambda: (),
+}
+
+
+def _decision(probabilities, choice="a"):
+    return Decision(task="proc.pick", choice=choice, probabilities=probabilities, usage=USAGE)  # noqa: F405
+
+
+def _model(provider, clearance, operations=("generate",)):
+    return ModelSpec(id="m", provider=provider, name="n", clearance=clearance, operations=list(operations))  # noqa: F405
 
 
 def test_health_reports_stub():
@@ -12,6 +38,145 @@ def test_health_reports_stub():
         assert callable(getattr(contract, fn))
 
 
-def test_planned_function_not_built_yet():
+@pytest.mark.parametrize("fn", contract.PLANNED)
+def test_every_planned_function_is_a_stub(fn):
+    assert set(ARGS) == set(contract.PLANNED)
     with pytest.raises(NotImplementedError):
-        contract.complete(CompletionRequest(task="t", messages=[Message(role="user", content="x")]))
+        getattr(contract, fn)(*ARGS[fn]())
+
+
+@pytest.mark.parametrize("name", ["dalila.route", "proc.legal_qa"])
+def test_task_names_are_dotted(name):
+    assert EmbedRequest(task=name, texts=["x"]).task == name  # noqa: F405
+
+
+@pytest.mark.parametrize("name", ["", "legal_qa", "Proc.qa", "proc.", ".qa", "proc.legal.qa", "gpt-4o"])
+def test_bad_task_names_rejected(name):
+    with pytest.raises(ValidationError):
+        EmbedRequest(task=name, texts=["x"])  # noqa: F405
+
+
+@pytest.mark.parametrize("cls", REQUESTS)
+def test_requests_name_no_model(cls):
+    assert "model" not in cls.model_fields and "provider" not in cls.model_fields
+
+
+def test_unlabelled_message_makes_the_call_confidential():
+    def req(*levels):
+        return GenerateRequest(  # noqa: F405
+            task="a.b", messages=[{"role": "user", "content": "x", "level": lv} for lv in levels])
+    assert req("public", "public").data_level() == "public"
+    assert req("public", None).data_level() == "confidential"
+    assert req("public", "personal").data_level() == "personal"
+    for cls, kw in ((EmbedRequest, {"texts": ["x"]}),  # noqa: F405
+                    (TranscribeRequest, {"audio": b"x", "mime_type": "audio/wav"}),  # noqa: F405
+                    (SpeakRequest, {"text": "x", "language": "fr"})):  # noqa: F405
+        assert cls(task="a.b", **kw).data_level() == "confidential"
+        assert cls(task="a.b", level="public", **kw).data_level() == "public"
+
+
+def test_payloads_cannot_be_empty():
+    with pytest.raises(ValidationError):
+        EmbedRequest(task="a.b", texts=[])  # noqa: F405
+    with pytest.raises(ValidationError):
+        TranscribeRequest(task="a.b", audio=b"", mime_type="audio/wav")  # noqa: F405
+    with pytest.raises(ValidationError):
+        SpeakRequest(task="a.b", text="", language="fr")  # noqa: F405
+    EmbedRequest(task="a.b", texts=["x"])  # noqa: F405
+    TranscribeRequest(task="a.b", audio=b"x", mime_type="audio/wav")  # noqa: F405
+    SpeakRequest(task="a.b", text="x", language="fr")  # noqa: F405
+
+
+@pytest.mark.parametrize("field,value", [
+    ("input_tokens", -1), ("output_tokens", -1), ("cost_usd", -0.01), ("latency_ms", -1)])
+def test_usage_counters_are_non_negative(field, value):
+    with pytest.raises(ValidationError):
+        CallUsage(**{**USAGE, field: value})  # noqa: F405
+    CallUsage(**{**USAGE, "input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0, "latency_ms": 0})  # noqa: F405
+
+
+def test_decide_needs_two_distinct_options():
+    def req(options):
+        return DecideRequest(task="a.b", messages=MSG, options=options)  # noqa: F405
+    with pytest.raises(ValidationError):
+        req(["a"])
+    req(["a", "b"])
+    with pytest.raises(ValidationError):
+        req(["a", "a"])
+    with pytest.raises(ValidationError):
+        req(["a", "  "])
+
+
+def test_decision_probabilities():
+    _decision({"a": 0.5, "b": 0.5})
+    _decision({"a": 1.0, "b": 0.0})
+    _decision({"a": 0.5 + 5e-7, "b": 0.5})
+    _decision({"a": 0.5 - 5e-7, "b": 0.5})
+    for bad in ({"a": 0.51, "b": 0.5}, {"a": 0.49, "b": 0.5}, {"a": 1.5, "b": -0.5}, {"a": 0.0, "b": 1.5}):
+        with pytest.raises(ValidationError):
+            _decision(bad)
+    with pytest.raises(ValidationError):
+        _decision({"a": 0.5, "b": 0.5}, choice="c")
+
+
+def test_generation_bounds():
+    def req(**kw):
+        return GenerateRequest(task="a.b", messages=MSG, **kw)  # noqa: F405
+    with pytest.raises(ValidationError):
+        req(max_tokens=0)
+    req(max_tokens=1)
+    req(temperature=0)
+    req(temperature=2)
+    for t in (-0.01, 2.01):
+        with pytest.raises(ValidationError):
+            req(temperature=t)
+    with pytest.raises(ValidationError):
+        GenerateRequest(task="a.b", messages=[])  # noqa: F405
+
+
+def test_stream_usage_only_on_last_chunk():
+    with pytest.raises(ValidationError):
+        StreamChunk(task="a.b", index=0, text="x", done=False, usage=USAGE)  # noqa: F405
+    StreamChunk(task="a.b", index=1, text="", done=True, usage=USAGE)  # noqa: F405
+    StreamChunk(task="a.b", index=0, text="x")  # noqa: F405
+
+
+def test_model_clearance_cannot_be_personal():
+    with pytest.raises(ValidationError):
+        _model("ollama", "personal")
+    _model("ollama", "internal")
+    with pytest.raises(ValidationError):
+        _model("ollama", "internal", operations=())
+
+
+@pytest.mark.parametrize("provider", [p for p in get_args(Provider) if p != "ollama"])  # noqa: F405
+def test_external_models_never_cleared_for_confidential(provider):
+    with pytest.raises(ValidationError):
+        _model(provider, "confidential")
+    _model(provider, "internal")
+    _model(provider, "public")
+
+
+def test_local_models_can_be_cleared_for_confidential():
+    _model("ollama", "confidential")
+    assert LOCAL_PROVIDERS == {"ollama"}  # noqa: F405
+
+
+def test_task_spec_fallbacks():
+    def spec(model, fallbacks):
+        return TaskSpec(task="a.b", operation="generate", priority="live", model=model, fallbacks=fallbacks)  # noqa: F405
+    spec("m1", ["m2", "m3"])
+    with pytest.raises(ValidationError):
+        spec("m1", ["m1"])
+    with pytest.raises(ValidationError):
+        spec("m1", ["m2", "m2"])
+
+
+def test_data_levels_exposed():
+    assert get_args(contract.DataLevel) == ("public", "internal", "confidential", "personal")
+
+
+def test_policy_blocked_carries_its_reason():
+    e = PolicyBlocked("a.b", "confidential", "internal")  # noqa: F405
+    assert (e.task, e.level, e.clearance) == ("a.b", "confidential", "internal")
+    assert isinstance(e, InferenceError)  # noqa: F405
