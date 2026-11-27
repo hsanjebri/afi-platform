@@ -51,12 +51,17 @@ def test_empty_values_count_as_absent(env):
     assert s.ollama_base_url is None
     assert s.registry_file is None
     # the values copied from .env.example parse
-    values = {}
-    for line in (REPO_ROOT / ".env.example").read_text().splitlines():
-        name, sep, value = line.partition("=")
-        if sep and name in (*ENV_NAMES, "INFERENCE_LOCAL_HOSTS"):
-            values[name] = value
-    assert set(values) == {*ENV_NAMES, "INFERENCE_LOCAL_HOSTS"}
+    template = REPO_ROOT / ".env.example"
+    if template.is_file():
+        values = {}
+        for line in template.read_text().splitlines():
+            name, sep, value = line.partition("=")
+            if sep and name in (*ENV_NAMES, "INFERENCE_LOCAL_HOSTS"):
+                values[name] = value
+        assert set(values) == {*ENV_NAMES, "INFERENCE_LOCAL_HOSTS"}
+    else:
+        # the platform image does not ship the repository's template: same names, empty values
+        values = dict.fromkeys((*ENV_NAMES, "INFERENCE_LOCAL_HOSTS"), "")
     for name, value in values.items():
         env.setenv(name, value)
     s = load()
