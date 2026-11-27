@@ -6,7 +6,7 @@ from kernel.config import get_settings
 from kernel.events import Event, bus
 from kernel.health import ModuleHealth
 from modules.proc_contracts.contract import (
-    SCHEMA, SEVERITY, STEPS, Alert, AlertHistoryEntry, AlertLevel, AlertNotFound, AlertRejected, AlertStatus,
+    EVENT_ORDER, SCHEMA, SEVERITY, STEPS, Alert, AlertHistoryEntry, AlertLevel, AlertNotFound, AlertRejected, AlertStatus,
     AlertSyncReport, EventRejected, LegalReference, LifecycleEvent, PlanItem, RecordedEvent, ReplaceReport,
     StepConflict, StoredAlert, TenderLot, TenderStatus,
 )
@@ -135,14 +135,14 @@ def apply_event(lot: TenderLot, event: LifecycleEvent, as_of: date,
     if event.correction and not note:
         raise EventRejected("une correction exige une note expliquant le changement")
 
-    idx = STEPS.index(event.step)
+    idx = EVENT_ORDER.index(event.step)
     flags = []
-    earlier = [getattr(lot, s).date() for s in STEPS[:idx] if getattr(lot, s)]
+    earlier = [getattr(lot, s).date() for s in EVENT_ORDER[:idx] if getattr(lot, s)]
     if earlier and event.on < max(earlier):
         flags.append("before_previous_step")
-    if any(getattr(lot, s) and getattr(lot, s).date() < event.on for s in STEPS[idx + 1:]):
+    if any(getattr(lot, s) and getattr(lot, s).date() < event.on for s in EVENT_ORDER[idx + 1:]):
         flags.append("after_next_step")
-    missing = [s for s in STEPS[:idx] if getattr(lot, s) is None]
+    missing = [s for s in EVENT_ORDER[:idx] if s in STEPS and getattr(lot, s) is None]
     if missing:
         flags.append("missing_earlier_steps:" + ",".join(missing))
     if event.correction and prev_date is None:
@@ -184,13 +184,13 @@ def snapshot_as_of(lots: list[TenderLot], as_of: date) -> list[TenderLot]:
     out = []
     for t in lots:
         if t.tuneps_insertion is None or t.tuneps_insertion.date() > as_of:
-            blank = {s: None for s in (*STEPS, *MILESTONES, *(f for fs in LINKED.values() for f in fs))}
+            blank = {s: None for s in (*EVENT_ORDER, *MILESTONES, *(f for fs in LINKED.values() for f in fs))}
             out.append(t.model_copy(update=blank | {
                 "status": "not_launched", "days_left_to_j120": None, "evaluation_days": None,
                 "dg_authorization_needed": None, "board_after_j120": False}))
             continue
         upd = {}
-        for step in STEPS:
+        for step in EVENT_ORDER:
             when = getattr(t, step)
             # the opening date is announced on TUNEPS in advance: known once inserted
             if when is not None and when.date() > as_of and step != "opening":
@@ -238,7 +238,7 @@ def _plural(k: int, word: str) -> str:
 
 
 def _message(label: str, milestone: str, level: str, d: int, due: date,
-             legal: LegalReference | None = None) -> str:
+             legal: LegalReference | None = None, note: str | None = None) -> str:
     when = due.strftime("%d/%m/%Y")
     if legal is not None and milestone == "j120":
         when += f" ; 120 jours légaux, art. {legal.article}, {legal.version} : {legal.due.strftime('%d/%m/%Y')}"
@@ -251,6 +251,8 @@ def _message(label: str, milestone: str, level: str, d: int, due: date,
         text = f"{label} : {WHAT[milestone]} aujourd'hui ({when})"
     else:
         text = f"{label} : {WHAT[milestone]} dépassé de {_plural(-d, 'jour')} ({when})"
+    if note:
+        text += f" ({note})"
     if milestone == "j120" and d >= 0:
         text += ", fin de validité des offres"
     return text + (" — à remonter à la Direction générale." if level == "escalation" else ".")
@@ -268,12 +270,12 @@ def lot_alerts(lot: TenderLot, as_of: date, policy: rules.AlertPolicy | None = N
         source=legal.source, article=legal.details["article"], version=legal.details["version"],
         flags=legal.flags) if legal.details["citable"] else None
 
-    def add(milestone, due, level_result, rule_id, kind, status, source, flags, legal_reference=None):
+    def add(milestone, due, level_result, rule_id, kind, status, source, flags, legal_reference=None, note=None):
         d = level_result.details["days_left"]
         out.append(Alert(
             lot_id=lot.id, n=lot.n, lot_label=label, milestone=milestone, due=due, days_left=d,
             level=level_result.value, rule_id=rule_id, kind=kind, rule_status=status, source=source,
-            audience=AUDIENCE[level_result.value], message=_message(label, milestone, level_result.value, d, due, legal_reference),
+            audience=AUDIENCE[level_result.value], message=_message(label, milestone, level_result.value, d, due, legal_reference, note),
             flags=sorted(set(flags + level_result.flags)), legal_reference=legal_reference))
 
     ms = rules.j120_milestones(lot.opening)  # offer validity: J60, J120-45, J90 checkpoints; J120 deadline
@@ -284,14 +286,20 @@ def lot_alerts(lot: TenderLot, as_of: date, policy: rules.AlertPolicy | None = N
             add(milestone, due, r, ms.rule_id, ms.kind, ms.status, ms.source, list(ms.flags),
                 legal_ref if milestone == "j120" else None)
 
-    # art. 72: commission opinion within 20 days of the complete file (submission date stands in)
-    if lot.commission_submission and not lot.commission_opinion and not lot.board_date:
+    # art. 72: commission opinion within 20 days of the complete file received (#69). Until a person
+    # validates that date, the submission date stands in and the alert says so.
+    filed = lot.commission_file_complete or lot.commission_submission
+    if filed and not lot.commission_opinion and not lot.board_date:
         rule = rules.get_deadline("control_commission_opinion")
-        due = rules.deadline_for(rule.id, lot.commission_submission).value  # rule's day type (#79)
+        due = rules.deadline_for(rule.id, filed).value  # complete file (#69), rule's day type (#79)
         r = rules.alert_level(due, as_of, policy=policy)
         if r.value:
-            add(rule.id, due, r, rule.id, rule.kind, rule.status, rule.source,
-                [rule.status, "trigger_is_commission_submission"])
+            if lot.commission_file_complete:
+                flags, note = [rule.status, "trigger_is_complete_file"], None
+            else:
+                flags = [rule.status, "trigger_is_commission_submission", "complete_file_not_validated"]
+                note = "compté depuis le dépôt, dossier complet non validé"
+            add(rule.id, due, r, rule.id, rule.kind, rule.status, rule.source, flags, note=note)
     return out
 
 

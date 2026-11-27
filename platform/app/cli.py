@@ -139,10 +139,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--note", default=None)
     p.set_defaults(func=_ack)
 
-    from modules.proc_contracts.contract import STEPS
+    from modules.proc_contracts.contract import EVENT_ORDER
     p = sub.add_parser("record-step", help="record a completed step for a lot (human confirmation required)")
     p.add_argument("lot_id", help='lot id, e.g. "12" or "11.2"')
-    p.add_argument("step", choices=STEPS)
+    p.add_argument("step", choices=EVENT_ORDER)
     p.add_argument("on", type=date.fromisoformat, help="date the step happened (YYYY-MM-DD)")
     p.add_argument("--by", required=True, help="who confirms")
     p.add_argument("--confirm", action="store_true", help="I confirm this step happened (BF18)")
