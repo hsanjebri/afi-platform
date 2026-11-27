@@ -1,0 +1,161 @@
+"""Privacy rule of insights: a bus event becomes a CapturedEvent made only of allowlisted codes, ids, counts and dates.
+
+Pure: no database, no settings, no key. A key or value that is not on the allowlist, or that fails its kind, is
+dropped. Free text, names and user ids cannot pass. Values are never logged.
+"""
+import logging
+import re
+from collections.abc import Iterable
+from datetime import date
+from typing import Any, get_args
+
+from kernel.events import Event
+from modules.audit.contract import ActorKind
+from modules.insights.contract import MIN_SESSIONS, BreakdownRow, CapturedEvent
+from modules.proc_contracts.contract import AlertLevel, AlertStatus, Step, TenderStatus
+
+log = logging.getLogger(__name__)
+
+ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
+OPEN_CODE_RE = re.compile(r"^[a-z0-9_]{1,64}$")
+REF_RE = re.compile(r"^[0-9a-f]{64}$")
+FP_RE = re.compile(r"^[0-9a-f]{8}$")
+MAX_INT = 10**9
+
+# kinds: "id", "int", "bool", "date", "count", "open_code", or a frozenset (closed code set)
+Kind = str | frozenset[str]
+
+STEPS = frozenset(get_args(Step))
+STATUSES = frozenset(get_args(TenderStatus))
+LEVELS = frozenset(get_args(AlertLevel))
+ALERT_STATUSES = frozenset(get_args(AlertStatus))
+CHANGES = frozenset({"raised", "level_changed", "seen_again"})
+KINDS = frozenset({"legal", "contractual", "internal", "recommendation"})
+RULE_STATUSES = frozenset({"active", "to_confirm", "inactive"})
+ACTOR_KINDS = frozenset(get_args(ActorKind))
+
+# event name -> (target field, target kind, {attr name: (source field, kind)})
+ALLOWLIST: dict[str, tuple[str, Kind, dict[str, tuple[str, Kind]]]] = {
+    "proc_contracts.step_recorded": ("lot_id", "id", {
+        "step": ("step", STEPS),
+        "on": ("on", "date"),
+        "previous": ("previous", "date"),
+        "correction": ("correction", "bool"),
+        "status_before": ("status_before", STATUSES),
+        "status_after": ("status_after", STATUSES),
+        "n_flags": ("flags", "count"),
+    }),
+    "proc_contracts.alert_raised": ("id", "int", {
+        "lot_id": ("lot_id", "id"),
+        "n": ("n", "int"),
+        "milestone": ("milestone", "open_code"),
+        "level": ("level", LEVELS),
+        "change": ("change", CHANGES),
+        "due": ("due", "date"),
+        "days_left": ("days_left", "int"),
+        "kind": ("kind", KINDS),
+        "rule_status": ("rule_status", RULE_STATUSES),
+        "rule_id": ("rule_id", "open_code"),
+        "status": ("status", ALERT_STATUSES),
+    }),
+    "proc_contracts.alert_acknowledged": ("alert_id", "int", {
+        "lot_id": ("lot_id", "id"),
+        "milestone": ("milestone", "open_code"),
+        "level": ("level", LEVELS),
+    }),
+    "proc_contracts.alert_resolved": ("alert_id", "int", {
+        "lot_id": ("lot_id", "id"),
+        "milestone": ("milestone", "open_code"),
+        "level": ("level", LEVELS),
+    }),
+    "proc_importers.import_completed": ("run_id", "id", {
+        "as_of": ("as_of", "date"),
+        "regenerated_from_raw": ("regenerated_from_raw", "bool"),
+        "tender_lots": ("tender_lots", "int"),
+        "plan_items": ("plan_items", "int"),
+        "reapplied_steps": ("reapplied_steps", "int"),
+        "conflicts": ("conflicts", "int"),
+        "orphan_events": ("orphan_events", "int"),
+    }),
+}
+
+# event name -> the attr names a summary breaks down by (besides the total group)
+DIMENSIONS: dict[str, tuple[str, ...]] = {
+    "proc_contracts.step_recorded": ("step", "status_after"),
+    "proc_contracts.alert_raised": ("change", "milestone", "level"),
+    "proc_contracts.alert_acknowledged": ("milestone", "level"),
+    "proc_contracts.alert_resolved": ("milestone",),
+    "proc_importers.import_completed": (),
+}
+
+_DROP: Any = object()
+
+
+def _is_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and abs(value) <= MAX_INT
+
+
+def _clean(value: Any, kind: Kind) -> Any:
+    """The value to keep for this kind, or _DROP."""
+    if isinstance(kind, frozenset):
+        return value if isinstance(value, str) and value in kind else _DROP
+    if kind == "id":
+        return value if isinstance(value, str) and ID_RE.fullmatch(value) else _DROP
+    if kind == "open_code":
+        return value if isinstance(value, str) and OPEN_CODE_RE.fullmatch(value) else _DROP
+    if kind == "int":
+        return value if _is_int(value) else _DROP
+    if kind == "bool":
+        return value if isinstance(value, bool) else _DROP
+    if kind == "date":
+        if isinstance(value, str) and len(value) == 10:
+            try:
+                date.fromisoformat(value)
+            except ValueError:
+                return _DROP
+            return value
+        return _DROP
+    if kind == "count":
+        return len(value) if isinstance(value, list) else _DROP
+    return _DROP
+
+
+def project(event: Event) -> CapturedEvent | None:
+    """The allowlisted projection of an event, or None when its name is unknown or its source is wrong."""
+    spec = ALLOWLIST.get(event.name)
+    if spec is None or event.source != event.name.split(".", 1)[0]:
+        log.warning("insights rejected event %s (%s)", event.name, event.id)
+        return None
+    target_field, target_kind, attr_specs = spec
+    payload = event.payload if isinstance(event.payload, dict) else {}
+
+    target: Any = _clean(payload.get(target_field), target_kind)
+    target_id = None if target is _DROP else str(target)
+
+    attrs: dict[str, str | int | bool] = {}
+    for name, (source, kind) in attr_specs.items():
+        value = _clean(payload.get(source), kind)
+        if value is not _DROP:
+            attrs[name] = value
+
+    ref, fp = payload.get("session_ref"), payload.get("session_key_fp")
+    if (isinstance(ref, str) and REF_RE.fullmatch(ref) and isinstance(fp, str) and FP_RE.fullmatch(fp)):
+        session_ref: str | None = ref
+        session_key_fp: str | None = fp
+    else:
+        session_ref = session_key_fp = None
+
+    actor = payload.get("actor_kind")
+    if isinstance(actor, str) and actor in ACTOR_KINDS:
+        actor_kind = actor
+    else:
+        actor_kind = "user" if session_ref is not None else "system"
+
+    return CapturedEvent(
+        event_id=event.id, name=event.name, module=event.source, at=event.at, target_id=target_id,
+        session_ref=session_ref, session_key_fp=session_key_fp, actor_kind=actor_kind, attrs=attrs)
+
+
+def visible(rows: Iterable[BreakdownRow], min_sessions: int = MIN_SESSIONS) -> list[BreakdownRow]:
+    """Rows that hold at least `min_sessions` distinct sessions; each row is judged on its own."""
+    return [r for r in rows if r.n_sessions >= min_sessions and r.n_sessions > 0]
