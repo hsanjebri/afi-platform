@@ -18,7 +18,8 @@ data/rassed/DATA_NOTES.md
 .idea/
 .vscode/
 
-# Dalila data: shared outside git (only the README is tracked)
+# Dalila data: AFI's database dump is tracked (private repository); anything else is shared outside git
 data/dalila/*
 !data/dalila/README.md
+!data/dalila/afi.sql
 .kata.local.toml
