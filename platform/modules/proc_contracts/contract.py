@@ -118,35 +118,83 @@ def replace_all(lots: list[TenderLot], plan: list[PlanItem]) -> dict[str, int]:
     return service.replace_all(lots, plan)
 
 
-# ---- planned (feat/j120-alerts): life-cycle events and J120 alerts ------------
-AlertLevel = Literal["reminder", "due", "overdue", "escalation"]   # rules_draft.yaml alert_levels
+# ---- life-cycle events (a human confirms every recorded step, BF18) ----------
+Step = Literal["tuneps_insertion", "opening", "sent_for_evaluation", "evaluation_report",
+               "commission_submission", "board_date", "signature_date"]
+
+
+class EventRejected(ValueError):
+    """The event breaks a rule (not confirmed, future date, unknown lot...). Nothing was written."""
+
+
+class ReadOnlyStore(RuntimeError):
+    """The configured store (RASSED_TENDER_SOURCE=json) cannot record events."""
 
 
 class LifecycleEvent(BaseModel):
     lot_id: str
-    step: str                   # one of STEPS
+    step: Step
     on: date
-    recorded_by: str            # a human confirms every recorded step (BF18)
+    recorded_by: str                 # the person who confirms
+    confirmed: bool = False          # must be True: the agent prepares, a human decides
+    correction: bool = False         # True to replace a date already recorded (note required)
     note: str | None = None
 
 
-class Alert(BaseModel):
+class RecordedEvent(BaseModel):
+    id: int | None = None
     lot_id: str
-    milestone: Literal["j60", "j90", "j120_minus_45", "j120"]
-    due: date
-    level: AlertLevel
-    days_left: int
-    rule_id: str = "offer_validity_j120"
+    step: Step
+    on: date
+    previous: date | None            # date the step had before (corrections)
+    recorded_by: str
+    recorded_at: datetime
+    correction: bool
+    note: str | None
+    status_before: TenderStatus
+    status_after: TenderStatus
+    flags: list[str] = []
 
 
-def record_event(event: LifecycleEvent) -> LifecycleEvent:
+def record_event(event: LifecycleEvent) -> RecordedEvent:
+    """Record one step date for a lot, recompute its status and J-milestones, keep an
+    append-only trace. Raises EventRejected or ReadOnlyStore."""
     from modules.proc_contracts import service
     return service.record_event(event)
 
 
-def list_alerts(as_of: date | None = None, levels: list[AlertLevel] | None = None) -> list[Alert]:
+def list_events(lot_id: str | None = None) -> list[RecordedEvent]:
     from modules.proc_contracts import service
-    return service.list_alerts(as_of, levels)
+    return service.list_events(lot_id)
+
+
+# ---- alerts (J-milestones of offer validity, legal deadlines) ---------------
+AlertLevel = Literal["reminder", "due", "overdue", "escalation"]   # catalogue alert_levels
+SEVERITY: dict[str, int] = {"escalation": 0, "overdue": 1, "due": 2, "reminder": 3}
+
+
+class Alert(BaseModel):
+    lot_id: str
+    n: int
+    lot_label: str                   # "AO 11, lot 2"
+    milestone: str                   # j60 | j120_minus_45 | j90 | j120 | control_commission_opinion
+    due: date
+    days_left: int
+    level: AlertLevel
+    rule_id: str
+    kind: Literal["legal", "contractual", "internal", "recommendation"]
+    rule_status: Literal["active", "to_confirm", "inactive"]
+    source: str
+    audience: list[str]              # roles to inform (identity roles)
+    message: str                     # French, for the screens
+    flags: list[str] = []
+
+
+def list_alerts(as_of: date | None = None, levels: list[AlertLevel] | None = None,
+                n: int | None = None) -> list[Alert]:
+    """Active alerts, most severe first. Informational: nothing is sent to anyone."""
+    from modules.proc_contracts import service
+    return service.list_alerts(as_of, levels, n)
 
 
 def health() -> ModuleHealth:

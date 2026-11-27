@@ -89,3 +89,25 @@ def test_penalty(client):
                                                 "days_late": 1}).status_code == 422
     assert client.get("/rules/penalty", params={"amount_excl_vat": 1, "daily_rate": "1/600",
                                                 "days_late": -1}).status_code == 422
+
+
+@pytest.mark.afi_data
+def test_alerts_endpoints(client):
+    body = client.get("/alerts", params={"as_of": "2026-11-27"}).json()
+    assert len(body) == 13 and body[0]["level"] == "escalation"
+    due = client.get("/alerts", params={"as_of": "2026-11-27", "level": ["due"]}).json()
+    assert [(a["lot_id"], a["milestone"]) for a in due] == [("15.1", "j90")]
+    (a,) = client.get("/tenders/10/alerts", params={"as_of": "2026-11-28"}).json()
+    assert a["level"] == "reminder" and a["message"].startswith("AO 10 : J120 dans 5 jours")
+    assert client.get("/alerts", params={"level": ["bogus"]}).status_code == 422
+
+
+@pytest.mark.afi_data
+def test_record_event_endpoint_guards(client):
+    body = {"step": "evaluation_report", "on": "2026-11-27", "recorded_by": "Responsable achats"}
+    r = client.post("/lots/12/events", json=body)                      # not confirmed
+    assert r.status_code == 422 and "BF18" in r.json()["detail"]
+    r = client.post("/lots/12/events", json=body | {"confirmed": True})  # JSON store: read-only
+    assert r.status_code == 409 and "lecture seule" in r.json()["detail"]
+    assert client.post("/lots/12/events", json=body | {"step": "nope"}).status_code == 422
+    assert client.get("/lots/12/events").json() == []
