@@ -5,14 +5,14 @@ from pathlib import Path
 
 from kernel.config import get_settings
 from modules.proc_contracts import contract as contracts
-from modules.proc_importers import plan, tracking
+from modules.proc_importers.adapters import plan_xlsx, tracking_xlsx
 from modules.proc_importers.contract import ImportReport
 
 
 def regenerate_clean(raw_dir: Path, clean_dir: Path, today: datetime) -> None:
     """Rebuild clean/*.json from AFI's originals (raw is only read)."""
-    tracking.main(raw_dir, clean_dir, today=today)
-    plan.main(raw_dir, clean_dir)
+    tracking_xlsx.main(raw_dir, clean_dir, today=today)
+    plan_xlsx.main(raw_dir, clean_dir)
 
 
 def read_clean(clean_dir: Path) -> tuple[list[contracts.TenderLot], list[contracts.PlanItem]]:

@@ -4,7 +4,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from fractions import Fraction
 
 from kernel.results import RuleResult
-from modules.proc_rules.catalogue import Catalogue, get_catalogue, normalize_status, status_flags
+from modules.proc_rules.adapters.yaml_catalogue import Catalogue, get_catalogue, normalize_status, status_flags
 
 PENALTY_CAP = Fraction(5, 100)  # "5% of the final contract amount excluding VAT" (AFI note)
 MILLIME = Decimal("0.001")

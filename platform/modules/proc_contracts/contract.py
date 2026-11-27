@@ -4,6 +4,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel
 
+SCHEMA = "proc_contracts"
+
 TenderStatus = Literal[
     "not_launched", "published", "opened", "under_evaluation", "evaluated",
     "at_commission", "approved_waiting_signature", "signed", "unsuccessful",
@@ -110,5 +112,5 @@ def list_plan() -> list[PlanItem]:
 
 def replace_all(lots: list[TenderLot], plan: list[PlanItem]) -> dict[str, int]:
     """Replace every lot and plan item in the database (one transaction)."""
-    from modules.proc_contracts.service import SqlRepository
-    return SqlRepository().replace_all(lots, plan)
+    from modules.proc_contracts import service
+    return service.replace_all(lots, plan)

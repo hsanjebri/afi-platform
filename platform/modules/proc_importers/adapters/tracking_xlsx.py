@@ -3,7 +3,7 @@
 Reads the raw .xlsx, cleans every row (one row per tender lot), and writes
 clean/tenders_2026.json and clean/tenders_2026.csv.
 
-Used by proc_importers.service.regenerate_clean (copied from data/rassed/scripts/import_tracking.py).
+Excel adapter used by proc_importers.service.regenerate_clean (copied from data/rassed/scripts/import_tracking.py).
 """
 import csv
 import json
