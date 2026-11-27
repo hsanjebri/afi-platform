@@ -1,8 +1,8 @@
 # Event bus over Redis across api, worker and voice
 
 - **Issue:** #4 (folds in #67: events published by the worker never reach the API process)
-- **Status:** Draft, revised after Codex round 1 (audit SOUND WITH FIXES, red team DO NOT IMPLEMENT);
-  awaiting the re-audit
+- **Status:** Draft, revised after Codex rounds 1 and 2 and the decision-maker's ordered fix on failure
+  counting; awaiting the final audit round
 - **Kind / product:** foundations · platform
 - **Modules touched:** `platform/kernel` (`events.py`, new `events_redis.py`, `config.py`, `testing.py`),
   `platform/app` (new `bus.py`, `api.py`, `worker.py`, `voice.py`, `cli.py`), `platform/conftest.py`,
@@ -154,19 +154,42 @@ history.
 
 **At-least-once processing (ruling 1).** For each entry a consumer holds:
 
-1. If its delivery count is above `max_attempts` (fixed, default 5): copy it to the dead-letter stream
-   `<stream>:dead` with reason `"handlers failed <max_attempts> times"`, then `XACK`. Handlers do not run.
-2. If it cannot be decoded: dead-letter with reason `"undecodable: <error>"`, then `XACK`.
-3. Otherwise `bus.deliver(event)`. If no handler failed (including when there is no handler), `XACK`. If one
-   failed, leave it pending and log a WARNING with name, id and attempt number; it is reclaimed later.
+1. If it cannot be decoded: copy it to the dead-letter stream `<stream>:dead` with reason
+   `"undecodable: <error>"`, then `XACK` (no handler can run, so no failure needs counting).
+2. Otherwise `bus.deliver(event)`. If no handler failed (including when there is no handler): `XACK`, then
+   `HDEL` its failure count.
+3. If at least one handler raised: `HINCRBY <stream>:failures <group>:<entry id> 1`, once for this delivery.
+   If the new count is below `max_attempts` (fixed, default 5), leave the entry pending and log a WARNING
+   with name, id and count; it is reclaimed later. If the count has reached `max_attempts`, dead-letter it
+   with reason `"handlers failed <max_attempts> times"`, then `XACK`, then `HDEL` the count.
+
+**Failure evidence (decision-maker's ordered fix, round 2).** An entry is dead-lettered for handler failure
+only on evidence that its handlers ran and raised: the explicit failure count in the hash
+`<stream>:failures`, field `<group>:<entry id>`, incremented only after `deliver` reported a failure. Redis's
+own delivery counter is **never** used for this decision, because `XCLAIM` and `XAUTOCLAIM` increment it
+when a batch is claimed, before any handler runs (an interrupted recovery would otherwise push an untouched
+entry over the limit). Consequences:
+
+- An interruption while handlers run (process killed, or any `BaseException` such as `KeyboardInterrupt` or
+  `SystemExit`, which `deliver` does not catch) records nothing: the entry stays pending, is reclaimed, and
+  its handlers run again.
+- If the failure-count write itself fails (Redis error), the entry stays pending, is not acknowledged and not
+  dead-lettered, and an ERROR names the entry id; it is retried after `min_idle_ms`. An entry is never
+  dead-lettered on an uncounted failure.
+- If the dead-letter write fails, the entry is not acknowledged and its count is kept; on the next attempt
+  the handlers run again and the count, already at the limit, sends it straight to the dead letter.
+- The count is removed when the entry is acknowledged or dead-lettered, and when Redis reports the entry gone
+  (see retention below). In tests, `temporary_stream` deletes the hash.
 
 Where entries come from, in this order:
 
 - **On start** (`recover`, run as the first step of the consumer's thread, never inside `start()`, so it
   can never hold up the API's startup or the worker's ready callback): the consumer's own pending entries,
   in **one bounded pass**. It pages through `XPENDING <stream> <group> <start> + <batch> <consumer>` with an
-  exclusive cursor (`(<last id seen>`), `XCLAIM`s each page with min-idle 0 (which increments the delivery
-  count) and processes it. Each entry is visited at most once per pass, the pass ends at the first empty page,
+  exclusive cursor (`(<last id seen>`), `XCLAIM`s each page with min-idle 0 and processes it. Ids that
+  `XPENDING` listed but `XCLAIM` did not return were deleted from the stream before acknowledgement (Redis 7
+  `XCLAIM` drops them from the pending list silently): they are logged at WARNING with their ids and their
+  failure counts removed, exactly like the deleted ids `XAUTOCLAIM` reports. Each entry is visited at most once per pass, the pass ends at the first empty page,
   and entries left pending (a handler failed, or the dead-letter write failed) are left to the regular
   reclaim below, which waits `min_idle_ms` between attempts, so a stuck entry costs one attempt per idle
   period, never a busy loop.
@@ -175,8 +198,7 @@ Where entries come from, in this order:
   the consumer, starting at `0-0`, back to `0-0` when Redis returns `0-0` after a full sweep). Redis
   examines at most 10 × COUNT pending entries per call, so restarting at `0-0` each time could revisit the
   same ineligible prefix forever and never reach an eligible entry behind it; the kept cursor guarantees
-  every pending entry is examined within one sweep. Then `XREADGROUP ... >` with `BLOCK` for new entries
-  (delivery count 1).
+  every pending entry is examined within one sweep. Then `XREADGROUP ... >` with `BLOCK` for new entries.
 
 **Subscribe before consuming.** A consumer acknowledges an event that has no handler in its process
 (nothing failed). Handlers must therefore be subscribed before the consumer starts: modules and the entry
@@ -184,9 +206,25 @@ points subscribe at import or before `connect`, the worker subscribes its logger
 consumer, and the tests that start a consumer in a child process wait for a readiness line printed after
 subscription and connection.
 
-Delivery counts of claimed entries come from one extended `XPENDING` call per batch, filtered on the
-consumer. Entries that `XAUTOCLAIM` reports as deleted (trimmed or removed before any acknowledgement,
-Redis 7) are logged at WARNING with their entry ids; that is the stated retention limit (ruling 4).
+Entries that `XAUTOCLAIM` reports as deleted, or that `XCLAIM` silently drops during recovery (trimmed or
+removed before any acknowledgement, Redis 7), are logged at WARNING with their entry ids and their failure
+counts removed; that is the stated retention limit (ruling 4).
+
+**Time bounds.** Two Redis clients per consumer: a *control* client (`socket_connect_timeout=2`,
+`socket_timeout=2`) for group creation, claims, acknowledgements, counts and dead letters, and a *read*
+client (`socket_connect_timeout=2`, `socket_timeout=block_ms / 1000 + 2`) used only for the blocking
+`XREADGROUP`. A Redis that accepts TCP but never answers therefore costs at most 2 s per control command and
+`block_ms / 1000 + 2` s per read, then raises `TimeoutError`, which the loop treats like a lost connection
+(warning, interruptible backoff). With the default `block_ms=1000`:
+
+- `start()` returns within 5 s whatever Redis does (one bounded `ensure_group`, then the thread is started);
+- `stop(timeout=5.0)` returns within `timeout`; when no handler is running, the thread ends within
+  `block_ms / 1000 + 2` s (3 s) of the stop request; a running handler is never interrupted, so if one is
+  still running when the timeout expires, `stop` logs a WARNING and returns False with the daemon thread
+  still finishing that entry (it acknowledges nothing after the stop request other than the entry in hand).
+  `stop` returns True when the thread has ended.
+- The transport's client uses the same 2 s bounds, so `publish` against an unresponsive Redis returns 0
+  within about 4 s (connect plus command) and never raises.
 
 **Repeats (ruling 2).** A handler may see the same `Event.id` more than once: after a failure of any handler
 on that event (all handlers of the event run again), after a crash between handling and acknowledgement, or
@@ -263,6 +301,7 @@ MAX_ATTEMPTS = 5
 RECLAIM_IDLE_MS = 60_000
 
 def dead_letter_key(stream: str) -> str          # f"{stream}:dead"
+def failure_count_key(stream: str) -> str        # f"{stream}:failures" (hash, field "<group>:<entry id>")
 
 class RedisStreamTransport:          # implements Transport
     def __init__(self, url: str, stream: str, *, maxlen: int = DEFAULT_MAXLEN, client=None)
@@ -273,13 +312,16 @@ class RedisStreamConsumer:
     def __init__(self, url: str, stream: str, group: str, consumer: str, bus: EventBus, *,
                  block_ms: int = 1000, batch: int = 100, min_idle_ms: int = RECLAIM_IDLE_MS,
                  max_attempts: int = MAX_ATTEMPTS, maxlen: int = DEFAULT_MAXLEN, client=None)
-        # client default: from_url(url, socket_connect_timeout=2, socket_timeout=block_ms / 1000 + 5)
+        # clients (see Time bounds): control = from_url(url, socket_connect_timeout=2, socket_timeout=2);
+        # read = from_url(url, socket_connect_timeout=2, socket_timeout=block_ms / 1000 + 2), used only by
+        # the blocking XREADGROUP. `client=` (tests) replaces both.
     def ensure_group(self) -> None      # XGROUP CREATE stream group $ MKSTREAM; BUSYGROUP is success
     def recover(self) -> int
         # one bounded pass over this consumer's own pending entries: page with XPENDING stream group
         # <cursor> + batch <consumer>, cursor "-" then "(<last id>"; XCLAIM each page with min-idle 0;
-        # process each entry (rules 1-3 of the Approach); stop at the first empty page. Never revisits an
-        # entry in the same pass, never raises on a failed handler or dead-letter write.
+        # ids listed but not returned by XCLAIM: WARNING with the ids, HDEL their counts; process each
+        # returned entry (rules 1-3 of the Approach); stop at the first empty page. Never revisits an
+        # entry in the same pass, never raises on a failed handler, count write or dead-letter write.
         # Returns entries acknowledged.
     def poll_once(self, block_ms: int | None = None) -> int
         # 1. XAUTOCLAIM stream group consumer min_idle_ms <self._claim_cursor> COUNT batch; store the
@@ -294,7 +336,9 @@ class RedisStreamConsumer:
                               # stopped; redis ConnectionError / TimeoutError: log WARNING, sleep with
                               # backoff 1 s doubling to 30 s (interruptible by stop), then ensure_group()
                               # and recover() again. Calling start twice is a no-op.
-    def stop(self, timeout: float = 5.0) -> None   # signal, join; safe if never started; never acks
+    def stop(self, timeout: float = 5.0) -> bool   # signal, join up to timeout; True if the thread ended,
+                                                   # False (and WARNING) if a handler is still running;
+                                                   # safe and True if never started
     @property
     def running(self) -> bool
 ```
@@ -302,14 +346,16 @@ class RedisStreamConsumer:
 Dead-letter entry fields: `event` (the raw field as read, empty string if absent), `entry` (original entry
 id), `group`, `consumer`, `reason`, `at` (ISO UTC). Written with `MAXLEN ~ maxlen` before the `XACK` of the
 original entry; if the dead-letter write fails, the original is not acknowledged (it will be reclaimed).
+The failure-count hash `<stream>:failures` holds one integer field per entry that has a counted failure and
+is neither acknowledged nor dead-lettered yet.
 
-`platform/kernel/testing.py` (U3, additions only; U3 spells the dead-letter key itself):
+`platform/kernel/testing.py` (U3, additions only; U3 spells the `:dead` and `:failures` suffixes itself):
 
 ```python
 def redis_available(url: str | None = None, timeout: float = 0.5) -> bool   # PING; False on any Exception
 @contextmanager
 def temporary_stream(url: str | None = None) -> Iterator[str]
-    # yields "afi_test:events:<uuid4 hex>"; finally DEL exactly that key and "<that key>:dead" (never
+    # yields "afi_test:events:<uuid4 hex>"; finally DEL exactly that key, "<key>:dead" and "<key>:failures" (never
     # FLUSHDB/FLUSHALL, never a pattern delete); url defaults to get_settings().redis_url
 ```
 
@@ -362,7 +408,8 @@ and its dead-letter key are unique to the test too), uses group names with a per
   `platform/kernel/tests/test_events_telemetry.py`, which must stay green unchanged.
 - **Change:** implement the `kernel/events.py` interface above. Add `id` as the last `Event` field. Move the
   delivery loop of `publish` into `deliver`, keeping its order (exact name, then `"*"`) and its rule (a
-  failing handler is skipped, the others run), counting failures; `dispatch` returns `deliver(...).ok`.
+  failing handler is skipped, the others run), counting failures; it catches `Exception` only, so a
+  `BaseException` (`KeyboardInterrupt`, `SystemExit`, an interruption) propagates and nothing is counted; `dispatch` returns `deliver(...).ok`.
   **Replace** the `log.exception("event handler failed: %s -> %r", ...)` at `events.py:48` with the
   payload-free failure record described in the Approach (`log.error`, no `exc_info`, no exception message,
   no handler `repr`). `publish` encodes first (raising on a bad payload or naive `at` before anything is
@@ -388,6 +435,8 @@ and its dead-letter key are unique to the test too), uses group names with a per
     raises, subscriber not called.
   - `test_deliver_counts_ok_and_failed`: exact before wildcard; one failing handler of three gives
     `Delivery(ok=2, failed=1)`; no handler gives `Delivery(0, 0)`; `dispatch` returns `ok`.
+  - `test_deliver_lets_base_exceptions_through`: a handler raising a `BaseException` subclass propagates out
+    of `deliver`.
   - `test_handler_failure_log_has_no_payload`: a handler raises `ValueError(marker)` where `marker` is a
     synthetic string also present in the payload; `caplog.text` and every record's `exc_text` (must be
     `None`) contain the event name, id, the handler's qualified name and `ValueError`, and never `marker`.
@@ -422,14 +471,15 @@ and its dead-letter key are unique to the test too), uses group names with a per
 - **Files:** `platform/kernel/testing.py` (additions only, keep every existing helper unchanged),
   `platform/kernel/tests/test_testing_redis.py` (new), `platform/pyproject.toml` (add the marker
   `"redis: needs a running Redis (docker compose up -d redis)"` to `markers`; nothing else).
-- **Change:** implement `redis_available` and `temporary_stream` exactly as in Interfaces (the dead-letter
-  key is spelled `f"{name}:dead"` here, matching `dead_letter_key` in U4, without importing it).
+- **Change:** implement `redis_available` and `temporary_stream` exactly as in Interfaces (the keys are
+  spelled `f"{name}:dead"` and `f"{name}:failures"` here, matching `dead_letter_key` and
+  `failure_count_key` in U4, without importing them).
 - **Tests** (`kernel/tests/test_testing_redis.py`): `test_redis_available_false_on_unreachable`
   (`redis://127.0.0.1:1/0`, returns False within 2 s) and `test_temporary_stream_names_are_unique` (no
   Redis); `@pytest.mark.redis test_temporary_stream_deletes_only_its_keys`: inside the block create the
-  stream, its `:dead` key and an unrelated `afi_test:other:<uuid>` key; after the block (also when the body
-  raises) the stream and its `:dead` key are gone and the other key still exists (then delete that other
-  key, which the test created).
+  stream, its `:dead` and `:failures` keys and an unrelated `afi_test:other:<uuid>` key; after the block
+  (also when the body raises) the stream and its two companion keys are gone and the other key still exists
+  (then delete that other key, which the test created).
 - **Done when:** `pytest kernel/tests/test_testing_redis.py kernel/tests/test_testing.py -rs` is green with
   Redis and skips the Redis test cleanly without it.
 
@@ -452,9 +502,15 @@ and its dead-letter key are unique to the test too), uses group names with a per
   - `test_bus_publish_survives_unreachable_redis`: a fresh `EventBus` with that transport, `publish` returns
     0 and does not raise.
   - `test_consumer_on_unreachable_redis_keeps_running_and_stops`: `start()` returns within 3 s, still
-    `running` after 0.5 s, a WARNING logged, `stop(timeout=5)` returns within 5 s and `running` is False;
-    `stop()` on a never-started consumer is a no-op.
-  - `test_dead_letter_key`: `dead_letter_key("s") == "s:dead"`.
+    `running` after 0.5 s, a WARNING logged, `stop(timeout=5)` returns True within 5 s and `running` is
+    False; `stop()` on a never-started consumer returns True.
+  - `test_unresponsive_server_respects_time_bounds` (audit and red team round 2): a local TCP server on
+    `127.0.0.1:<free port>` that accepts connections and never replies (a thread with a listening socket,
+    closed in `finally`); a consumer on it with `block_ms=1000`: `start()` returns within 5 s, `stop(timeout=5)`
+    returns True within 5 s and the thread has ended; a transport on it: `send` raises
+    `redis.exceptions.TimeoutError` within 5 s, and `EventBus.publish` with that transport returns 0 within 5 s.
+    Runs without Redis.
+  - `test_key_helpers`: `dead_letter_key("s") == "s:dead"`, `failure_count_key("s") == "s:failures"`.
 - **Tests with Redis, transport and lifecycle** (`test_events_redis.py`, `@pytest.mark.redis`, each on its
   own `temporary_stream()`, each consumer on a fresh `EventBus()`):
   - `test_round_trip_through_stream`: send an encoded event, `poll_once` dispatches one `Event` equal in every
@@ -474,9 +530,23 @@ and its dead-letter key are unique to the test too), uses group names with a per
 - **Tests with Redis, delivery rules** (`test_events_redis_delivery.py`, `@pytest.mark.redis`; reclaim
   tests use `min_idle_ms=100` and sleep 150 ms unless stated):
   - `test_failing_handler_leaves_entry_pending_and_it_is_redelivered` (ruling): a handler raises on its first
-    call and succeeds on the second; first `poll_once` returns 0 and `XPENDING` shows 1 entry with delivery
-    count 1; after the idle threshold, `poll_once` delivers it again with the same id, returns 1, and
-    `XPENDING` shows 0.
+    call and succeeds on the second; first `poll_once` returns 0, `XPENDING` shows the entry and the failure
+    count field is 1; after the idle threshold, `poll_once` delivers it again with the same id, returns 1,
+    `XPENDING` shows 0 and the failure count field is gone.
+  - `test_interrupted_recovery_never_dead_letters_an_untouched_entry` (red team round 2, ordered fix): send
+    events A then B; a raw `XREADGROUP` as `c1` reads both in one batch and never acknowledges them. Then,
+    seven times (more than `max_attempts=3`), a fresh consumer named `c1` runs `recover()` with a handler for
+    A that raises a test `BaseException` subclass (an interruption while the first entry is processed; it
+    propagates out of `recover`) and a counting handler for B. After each round: B's handler call count is 0,
+    B is still pending, the dead-letter stream is empty and the failure-count hash has no field for A or B
+    (Redis's own delivery counters have grown past the limit meanwhile, and must not matter). Finally a
+    consumer `c1` with normal handlers runs `recover()`: A and B are each handled exactly once, both
+    acknowledged, no dead letter.
+  - `test_failure_count_write_failure_keeps_entry_pending` (ordered fix): `<stream>:failures` pre-created as a
+    plain string key (so `HINCRBY` fails), a handler that always raises, `max_attempts=3`; five polls past the
+    idle threshold: the handler runs each time, an ERROR names the entry id, the entry stays pending and the
+    dead-letter stream stays empty. Then the test deletes its string key; three more failing polls past the
+    threshold dead-letter the entry (only counted failures count).
   - `test_entry_of_stopped_consumer_is_reclaimed_on_next_start` (ruling): a raw `XREADGROUP` as consumer
     `c1` reads an entry and never acknowledges it (a consumer stopped between read and acknowledge); a new
     `RedisStreamConsumer` named `c1` with `min_idle_ms=60_000` handles it after `start()` (recovery on its
@@ -494,10 +564,11 @@ and its dead-letter key are unique to the test too), uses group names with a per
     `<stream>:dead` as a plain string key (owned by the test, removed by `temporary_stream`); a raw read as
     `c1` leaves one undecodable entry pending; a consumer named `c1`: `recover()` returns within 2 s, returns
     0, the entry is still pending and no handler was called; and `start()` on a second consumer named `c1`
-    returns within 3 s and `stop()` within 5 s.
+    returns within 3 s and `stop()` returns True within 5 s.
   - `test_poison_handler_entry_goes_to_dead_letter_after_max_attempts` (ruling): a handler that always
     raises, `max_attempts=3`; polling past the threshold until the entry leaves the pending list: the handler
-    is called exactly 3 times; the dead-letter stream holds one entry with `reason` mentioning 3 failures,
+    is called exactly 3 times (the third counted failure dead-letters it at once), the failure count field
+    is removed; the dead-letter stream holds one entry with `reason` mentioning 3 failures,
     `entry` equal to the original id, the group and the raw envelope; `XPENDING` is 0; one more poll after
     the threshold does not call the handler (no longer redelivered).
   - `test_undecodable_entry_goes_to_dead_letter` (ruling): a raw `XADD` of `{"event": "not json"}`; one
@@ -509,6 +580,9 @@ and its dead-letter key are unique to the test too), uses group names with a per
     reaches the handler twice with the same id, and both entries are acknowledged.
   - `test_dead_letter_write_failure_keeps_entry_pending`: `<stream>:dead` pre-created as a plain string key and
     an undecodable entry: `poll_once` does not raise, the entry stays pending, an ERROR names the entry id.
+  - `test_recover_reports_entry_removed_before_acknowledgement` (audit round 2): a raw read as `c1`, then
+    `XDEL` of that entry (the test created it); a consumer `c1` runs `recover()`: a WARNING carries the entry
+    id, no handler is called, `XPENDING` is 0.
   - `test_entry_removed_before_acknowledgement_is_logged`: a raw read as `dead-1`, then `XDEL` of that entry
     (the test created it); after the threshold `poll_once` logs a WARNING with the entry id, does not call
     the handler, and `XPENDING` is 0.
@@ -537,7 +611,7 @@ and its dead-letter key are unique to the test too), uses group names with a per
   - `test_consumer_name_is_stable`: `consumer_name("worker")` is the same on two calls and starts with
     `"worker-"`.
   - `test_unreachable_redis_does_not_break_the_process` (no Redis needed): settings on
-    `redis://127.0.0.1:1/0`; `connect("api", consume=True, ...)` returns within 3 s, a publish on the global
+    `redis://127.0.0.1:1/0`; `connect("api", consume=True, ...)` returns within 5 s, a publish on the global
     bus does not raise, `close()` returns within 5 s, then `bus.transport` is None and the consumer is not
     running; a second `close()` is a no-op.
   - `test_connected_closes_on_error`: the context manager detaches the transport when the body raises.
@@ -646,8 +720,8 @@ and its dead-letter key are unique to the test too), uses group names with a per
     events travel on the Redis stream `EVENTS_STREAM`; one consumer group per role (`api`, `worker`,
     `voice`): every role receives every event, one consumer of a role handles it; delivery is at least once:
     an entry is acknowledged after its handlers succeed, a failed or interrupted one is retried, so **a
-    handler may see the same `Event.id` twice and must tolerate it**; after 5 failed attempts, or if it cannot
-    be read, an entry goes to `<EVENTS_STREAM>:dead` with its reason; if Redis is unreachable at publish time
+    handler may see the same `Event.id` twice and must tolerate it**; after 5 attempts in which a handler
+    raised (counted in `<EVENTS_STREAM>:failures`; an interruption does not count), or if it cannot be read, an entry goes to `<EVENTS_STREAM>:dead` with its reason; if Redis is unreachable at publish time
     the event is logged (name and id) and lost, the action that published it is not refused; logs never
     carry payloads; **retention limit:** the stream is trimmed to about `EVENTS_MAXLEN` entries, and an entry
     trimmed before a role acknowledged it is lost for that role (logged as a warning when noticed); the test
@@ -703,13 +777,19 @@ code.
   `READY` handshake in `test_subscriber_in_another_process_receives_event_published_here`); signal
   registrations (`test_worker_signals_attach_start_and_stop_the_bus` and the regression child firing
   `worker_init`).
-- **Boundaries:** `max_attempts=3` means exactly 3 handler calls, then the dead letter; an entry idle just
+- **Round 2 findings to test map:** claims mistaken for failures
+  (`test_interrupted_recovery_never_dead_letters_an_untouched_entry`,
+  `test_failure_count_write_failure_keeps_entry_pending`, `test_deliver_lets_base_exceptions_through`); time
+  bounds against a server that accepts and never answers (`test_unresponsive_server_respects_time_bounds`,
+  no Redis needed); retention warning during recovery (`test_recover_reports_entry_removed_before_acknowledgement`).
+- **Boundaries:** `max_attempts=3` means exactly 3 counted handler failures, then the dead letter; any
+  number of claims or interruptions without a counted failure never dead-letters; an entry idle just
   below `min_idle_ms` is not reclaimed, one past it is; `EVENTS_MAXLEN` 0 rejected, 1 accepted.
 - **Regression proof for #67:** `test_worker_alerts_reach_another_process` drives the real task body and the
   real worker wiring (the child fires Celery's `worker_init` signal) in a child process; on the base branch the alerts stay in the child's in-process bus and
   the parent receives nothing (the test fails; it also cannot import the new names).
-- **Isolation:** every Redis test uses its own `afi_test:events:<uuid>` key (and its `:dead` key) and deletes
-  only those; no `FLUSHDB`, `FLUSHALL` or pattern deletes; consumers in tests run on fresh `EventBus()`
+- **Isolation:** every Redis test uses its own `afi_test:events:<uuid>` key (and its `:dead` and `:failures`
+  keys) and deletes only those; no `FLUSHDB`, `FLUSHALL` or pattern deletes; consumers in tests run on fresh `EventBus()`
   instances except where the entry-point wiring itself is under test, and those restore the global bus in
   `finally`.
 - No test needs AFI's data. The existing `afi_data` test of the daily alerts keeps working in memory mode.
@@ -733,6 +813,14 @@ Commands, from `platform/`: `lint-imports`; `pytest -rs`; `REDIS_URL=redis://loc
   repeat, allowed).
 - The dead-letter write fails: the original entry is not acknowledged and will be reclaimed after
   `min_idle_ms`; startup recovery visits it once and moves on, so it never blocks startup or loops.
+- Recovery interrupted repeatedly while the first of several claimed entries is processed: Redis's delivery
+  counters grow, no failure is counted, nothing is dead-lettered, every entry is eventually handled.
+- The failure-count write fails: the entry stays pending and is retried; it is never dead-lettered on an
+  uncounted failure.
+- Redis accepts the connection but never answers: every command times out within 2 s (reads within
+  `block_ms / 1000 + 2` s); startup stays under 5 s and shutdown under its timeout unless a handler is running.
+- A handler still running at shutdown: `stop` returns False after its timeout and logs it; the daemon thread
+  finishes that entry and stops.
 - More pending entries than one `XAUTOCLAIM` call examines (10 × `batch`), with an ineligible prefix: the
   kept cursor reaches the eligible entries behind it within one sweep.
 - A handler whose exception message or `repr` contains payload values: the log line carries only the
@@ -786,8 +874,9 @@ Commands, from `platform/`: `lint-imports`; `pytest -rs`; `REDIS_URL=redis://loc
   `app/tests/test_api.py:9`, so no lifespan runs there); `app/voice.py` the same
   (`app/tests/test_entry_points.py` voice health test unaffected); `app/cli.py` keeps its exit codes and
   output; `app/worker.py` gains signal receivers only.
-- **Redis keys:** `afi:events` and `afi:events:dead` in the running stack, next to Celery's keys on the same
-  database; tests use `afi_test:events:<uuid>` and its `:dead` key only.
+- **Redis keys:** `afi:events`, `afi:events:dead` and the hash `afi:events:failures` in the running stack,
+  next to Celery's keys on the same database; tests use `afi_test:events:<uuid>` and its `:dead` and
+  `:failures` keys only.
 - **Compose:** `api` and `worker` now wait for a healthy Redis; nothing else changes. No `voice` service
   exists to wire.
 - **Routes, tables, screens, roles:** none changed. No migration.
@@ -875,3 +964,41 @@ decision-maker's ruling on delivery semantics).
 - **Could not be checked:** the Codex sandbox could not reach Redis, so the `XAUTOCLAIM` scan limit and
   cursor behaviour were checked against the Redis documentation, not a live server; the new prefix test is
   what proves it on the implementers' Redis (`redis://localhost:6390/0`).
+
+Round 2, Codex `gpt-6.1-sol` at effort `max`, on commit 0f32965, followed by the decision-maker's ordered fix
+for the red team blocker.
+
+- **Audit verdict:** SOUND WITH FIXES
+- **Red team verdict:** DO NOT IMPLEMENT (one blocker)
+- **Raised and fixed:**
+  - *Claims mistaken for handler failures* (red team blocker; fix ordered by the decision-maker): the plan
+    dead-lettered on Redis's delivery counter, which `XCLAIM`/`XAUTOCLAIM` increment before any handler
+    runs, so repeatedly interrupted recovery could dead-letter and acknowledge an entry whose handlers never
+    ran. Redis's counter is no longer used at all. A failure count lives in the hash `<stream>:failures`
+    (field `<group>:<entry id>`), incremented only after `deliver` reports a handler raised, removed on
+    acknowledgement, dead letter or deletion, and deleted by `temporary_stream`; the entry is dead-lettered
+    when that count reaches `max_attempts`. `deliver` catches `Exception` only, so an interruption counts
+    nothing. A failed count write leaves the entry pending, retried, never dead-lettered. Undecodable entries
+    are still dead-lettered at once. New tests `test_interrupted_recovery_never_dead_letters_an_untouched_entry`
+    (the red team's scenario: two entries read in one batch, recovery interrupted seven times while the
+    first is processed), `test_failure_count_write_failure_keeps_entry_pending`,
+    `test_deliver_lets_base_exceptions_through`; the redelivery and poison tests now check the count field.
+  - *Lifecycle time bounds conflicted* (audit major, red team major): one client with a 6 s read timeout
+    could exceed the promised startup bound and outlive the shutdown join when Redis accepts TCP but never
+    answers. The consumer now has a control client (2 s command timeout) and a read client
+    (`block_ms / 1000 + 2` s, used only by the blocking read); the plan states the bounds (start within 5 s;
+    stop within its timeout, thread ended within 3 s unless a handler is running, in which case `stop`
+    returns False and logs it). New test `test_unresponsive_server_respects_time_bounds` against a local
+    socket that accepts and never replies, which runs without Redis, also covering `publish`.
+  - *Recovery could hide retention losses* (audit minor): Redis 7 `XCLAIM` silently drops pending ids whose
+    entries were deleted. Recovery now compares the ids `XPENDING` listed with those `XCLAIM` returned and
+    logs the missing ones at WARNING (and removes their counts). New test
+    `test_recover_reports_entry_removed_before_acknowledgement`.
+- **Raised and rejected:** none.
+- **Could not be checked:** as in round 1, Codex could not reach Redis; the claim-count behaviour of
+  `XCLAIM`/`XAUTOCLAIM` and the silent drop by `XCLAIM` are taken from the Redis 7 documentation and are
+  proven by the new tests on the implementers' Redis (`redis://localhost:6390/0`).
+- **Unit and wave impact:** none. All changes fall inside existing units: U1 (`deliver` catches `Exception`
+  only, one test), U3 (`temporary_stream` also deletes `:failures`), U4 (counting, two clients, recovery
+  warnings, four new tests), U5 (startup bound 5 s in one test), U8 (README wording). File lists and
+  waves are unchanged.
