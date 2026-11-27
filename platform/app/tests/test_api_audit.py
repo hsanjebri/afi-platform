@@ -2,9 +2,9 @@
 from datetime import UTC, datetime
 
 import pytest
-from fastapi.testclient import TestClient
 
 from app.api import app
+from modules.identity.testing import signed_in_client
 from modules.audit.contract import AuditEvent, record
 
 NOW = datetime(2026, 11, 27, 9, 0, tzinfo=UTC)
@@ -18,8 +18,9 @@ def seed(key, **over):
 
 
 @pytest.fixture
-def client():
-    return TestClient(app)
+def client(monkeypatch):
+    client, _ = signed_in_client(app, monkeypatch, ["director_general"])
+    return client
 
 
 def test_list_returns_entries_with_one_line_each(client):
