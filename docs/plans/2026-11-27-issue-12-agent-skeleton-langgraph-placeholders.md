@@ -1,7 +1,7 @@
 # Agent skeleton: LangGraph graph, typed tool calling, placeholder validator
 
 - **Issue:** #12
-- **Status:** Draft (revised after audit round 1)
+- **Status:** Approved for build under the owner's round 2 ruling (see Design review)
 - **Kind / product:** foundations · platform
 - **Modules touched:** new `platform/modules/agent`; `platform/pyproject.toml`; one new test in `platform/app/tests/`
 - **Plan item:** D1-07, R1-08 (`docs/PLAN.md:120`, `docs/PLAN.md:155`), the shared part only
@@ -181,12 +181,23 @@ implementation calls `modules.inference.contract`.
 - **Invisible character**: any character of Unicode category `Cf`, `Cs`, `Co` or `Cn`
   (zero-width characters, bidirectional controls such as U+202E and U+2066, private use,
   unassigned).
-- **Span** (`mask_text`): a maximal run of letters, numeric characters and the joiners
-  `. , / : - _` that contains at least one numeric character, with leading and trailing joiners
-  left outside, then extended by one directly following `%` or `‰`. Two spans separated by
-  exactly one space, no-break space or narrow no-break space are joined when the first ends with
-  a digit and the second is exactly three digits (thousands groups). The display of a user fact
-  is its original text, unchanged. `mask_text` is also the scanner the structural check uses.
+- **Span** (`find_spans`, used by `mask_text`): a maximal run of letters, numeric characters
+  and the joiners `. , / : - _` that contains at least one numeric character, with leading and
+  trailing joiners left outside, then extended by one directly following `%` or `‰`. Two spans
+  separated by exactly one space, no-break space or narrow no-break space are joined when the
+  first ends with a digit and the second is exactly three digits (thousands groups).
+- **Signs belong to the value (rule 13).** A sign character (`SIGN_CHARS`: U+002D hyphen-minus,
+  U+2212 minus sign, U+002B plus sign) directly before a span, with no space between, is carried
+  into the span when the character before the sign is the start of the text, whitespace, or one
+  of `OPENERS`. So `-7` and `−7` are one fact whose value is minus seven, and `+7` one fact whose
+  display keeps the plus. A span whose nearest non-whitespace character before it, on the same
+  line, is any other dash (category `Pd`), a mathematical symbol (category `Sm`), or a sign
+  separated from it by whitespace (`- 7`) is marked `sign_ambiguous`: it stays a fact the model
+  sees as a token, but it is never a candidate for an `int` or `Decimal` parameter. A hyphen
+  inside a run (`3-7`, `J-120`, `lot-7`) is a joiner, so the whole run is one span, which parses
+  as neither `int` nor `Decimal`.
+- The display of a user fact is its original text, sign included, unchanged. `find_spans` is also
+  the scanner the structural check uses.
 - **Tool facts** (`view_of`): the tool output model is walked in field declaration order,
   depth first. `int`, `float`, `Decimal`, `date` and `datetime` leaves become one fact each;
   `str` leaves are masked like user text, except fields listed in `opaque_fields`, which become
@@ -206,49 +217,85 @@ implementation calls `modules.inference.contract`.
 
 Constants and character sets below live in `modules/agent/contract.py` so tests can import them.
 
-1. **The validator: no model writes, alters or joins a number or identifier.** A draft is
-   accepted only when every condition holds; each failure has its problem kind:
+1. **The validator: no model writes, alters, extends or joins a number or identifier.** Before
+   validation, code normalises the draft to NFC and replaces each `\r\n` with `\n`; the delivered
+   text is built from that normalised draft. A draft is accepted only when every condition holds;
+   each failure has its problem kind:
    - V1 `blank` / `too_long`: not blank; at most `MAX_DRAFT_CHARS = 8000` characters.
    - V2 `invisible_char`: no invisible character anywhere in the draft.
    - V3 `malformed_token` / `number_outside_token`: outside the matches of `TOKEN_PATTERN`
      there is no `⟦`, no `⟧`, and no numeric character.
    - V4 `unknown_token`: every token was issued in this run.
-   - V5 `glued_token`: the character immediately before a token is the start of the text,
-     a whitespace character (space, tab, line break, U+00A0, U+202F) or one of `( « “ "`; the
-     character immediately after is the end of the text, a whitespace character, or one of
-     `. , ; : ! ? ) » ” " ، ؛ ؟`.
-   - V6 `bad_neighbour`: skipping whitespace, the nearest character on each side of a token is
-     the text boundary, a letter (category `L*`), or one of `( ) « » “ ” " . , ; : ! ? ، ؛ ؟ •`.
-     This refuses every sign, dash, mathematical symbol, currency symbol, `%`, `‰` and `°`,
-     spaced or not.
+   - V5 `char_not_allowed`, the draft alphabet, a whitelist. Outside tokens, every character is
+     one of the following, and any other character refuses the draft wherever it stands:
+     - a letter (categories `Lu`, `Ll`, `Lt`, `Lm`, `Lo`);
+     - a combining mark (`Mn`, `Mc`, `Me`) whose preceding character is a letter or a combining
+       mark that itself follows a letter (Arabic vowel signs, decomposed accents);
+     - `WHITESPACE_OK`, exactly: U+0020 space, U+000A line feed, U+00A0 no-break space,
+       U+202F narrow no-break space;
+     - `OPENERS`: `(` U+0028, `«` U+00AB, `“` U+201C, `"` U+0022;
+     - `CLOSERS`: `)` U+0029, `»` U+00BB, `”` U+201D, `"` U+0022;
+     - `SENTENCE_PUNCT`: `.` U+002E, `,` U+002C, `;` U+003B, `:` U+003A, `!` U+0021, `?` U+003F,
+       `…` U+2026, `،` U+060C, `؛` U+061B, `؟` U+061F, `۔` U+06D4;
+     - `BULLET` `•` U+2022, only at the start of a line (after optional spaces) and followed by a space;
+     - `WORD_JOINERS` `-` U+002D, `‐` U+2010, `'` U+0027, `’` U+2019, only when the character
+       before is a letter (or a combining mark following a letter) and the character after is a
+       letter, as in « c’est-à-dire ».
+     So every sign and dash outside a word (`-`, `−`, `+`, `±`, `–`, `—`), every mathematical
+     symbol (`Sm`: `< = > ~ × ÷`), currency symbol (`Sc`), other symbol (`Sk`, `So`), and `%`,
+     `‰`, `°`, `/`, `\`, `_`, `@`, `#`, `&`, `*`, `[`, `]`, `{`, `}`, `|`, tab and a carriage return
+     not followed by a line feed are refused. Units and currency are attached by code through
+     `ToolSpec.units`, never written by the model.
+   - V6 `glued_token`: nothing is glued to a token. After a token comes the end of the text,
+     a `WHITESPACE_OK` character, or a run of `CLOSERS` and `SENTENCE_PUNCT` characters that is
+     itself followed by the end of the text or a `WHITESPACE_OK` character. Before a token comes
+     the start of the text, a `WHITESPACE_OK` character, or a run of `OPENERS` that is itself
+     preceded by the start of the text or a `WHITESPACE_OK` character.
    - V7 `adjacent_tokens`: the text between two consecutive tokens contains at least one letter
      or one line break.
    - V8 `missing_required`: every token the tools marked required appears.
-   Tests (U2, `tests/test_validator.py`): `test_accepts_plain_sentences_and_each_allowed_neighbour`;
-   `test_rejects_sign_before_token` (`-`, U+2212 `−`, U+2010 `‐`, U+2013 `–`, `+`, `±`, each
-   glued and spaced); `test_rejects_adjacent_tokens` (`⟦F1⟧⟦F2⟧`, `⟦F1⟧⟦F1⟧`, `⟦F1⟧ ⟦F2⟧`,
-   `⟦F1⟧, ⟦F2⟧`, `⟦F1⟧.⟦F2⟧`, `⟦F1⟧ - ⟦F2⟧`); `test_accepts_tokens_separated_by_word_or_line_break`;
-   `test_rejects_glued_letter_or_digit_like` (`X⟦F1⟧`, `l⟦F1⟧`, `⟦F1⟧e`, `⟦F1⟧O`, `⟦F1⟧ذ`);
-   `test_rejects_unit_and_currency_neighbours` (`⟦F1⟧%`, `⟦F1⟧ %`, `⟦F1⟧‰`, `⟦F1⟧°`,
-   `⟦F1⟧DT`, `€⟦F1⟧`, `⟦F1⟧ $`, `$ ⟦F1⟧`); `test_rejects_lookalike_digits` (`٣`, `۳`, `３`,
-   `𝟏`, `²`, `½`, `Ⅻ` outside a token); `test_rejects_lookalike_tokens` (`〚F1〛`, `[F1]`,
-   `⟦Ｆ1⟧`, `⟦F１⟧`, `⟦F01⟧`, `⟦F1`, `F1⟧`, a lone `⟦`); `test_rejects_invisible_chars`
-   (U+200B, U+200D, U+202E, U+2066, both next to a token and far from it);
-   `test_rejects_unknown_and_missing_required`; `test_length_boundary` (exactly 8000 accepted,
-   8001 refused); `test_blank_refused`.
-2. **The structural check: the delivered text holds the facts' displays and nothing else
-   numeric.** `render` returns the text and the list of rendered spans (start, end, token).
-   `check_rendered(text, spans, table)` accepts only when: P1 each span's text equals its fact's
-   display; P2 no numeric or invisible character lies outside the spans; P3 every span found by
-   `mask_text` in the rendered text lies inside exactly one rendered span, so two facts can never
-   read as one number; P4 V5, V6 and V7 hold at every rendered span boundary. A failure sends
-   the run to `fallback`; the fallback text and every fixed reply are checked the same way, with
-   tests. Tests (U2, `tests/test_render.py`): `test_render_substitutes_displays_exactly`;
-   `test_check_rendered_rejects_merged_numbers` (texts built directly, bypassing the validator:
-   `153` from two spans `15` and `3`, `77` from two spans `7`, `350 000` from spans `350` and
-   `000`); `test_check_rendered_rejects_sign_and_unit_neighbours` (`-15`, `15%` around span `15`);
-   `test_check_rendered_rejects_number_outside_spans`; `test_negative_and_unit_displays_pass`
-   (`-3`, `15 %` as displays); `test_fallback_text_passes_check_rendered`.
+   Tests (U2, `tests/test_validator.py`), each run with a number fact and with an opaque
+   identifier fact where the form applies:
+   `test_accepts_french_sentence_with_hyphens_and_apostrophes` (« C’est-à-dire qu’il reste ⟦F1⟧
+   jours, d’après l’outil. », also in decomposed form, must PASS);
+   `test_accepts_arabic_sentence` (an Arabic sentence with vowel signs, the Arabic comma and
+   question mark, and two tokens, must PASS);
+   `test_accepts_allowed_token_neighbours` (`(⟦F1⟧).`, `« ⟦F1⟧ »`, `"⟦F1⟧",` then a space,
+   `• ⟦F1⟧` at a line start, a token at the very start and the very end);
+   `test_rejects_parenthesised_sign` (`-(⟦F1⟧)`, `- (⟦F1⟧)`, `(-⟦F1⟧)`, `−(⟦F1⟧)` with U+2212);
+   `test_rejects_signs_and_symbols_anywhere` (`-⟦F1⟧`, `+⟦F1⟧`, `±⟦F1⟧`, `~⟦F1⟧`, `<⟦F1⟧`,
+   `=`, `×`, en dash, em dash, a free U+2010, and a sign elsewhere in the sentence:
+   « le délai - voir plus bas - est de ⟦F1⟧ jours »);
+   `test_rejects_units_and_currency` (`⟦F1⟧%`, `⟦F1⟧ %`, `⟦F1⟧‰`, `⟦F1⟧°`, `€⟦F1⟧`, `⟦F1⟧ $`,
+   `⟦F1⟧ /an`);
+   `test_rejects_glued_after_token` (`⟦F1⟧.ALT`, `⟦F1⟧,5`, `⟦F1⟧:x`, `⟦F1⟧)x`, `⟦F1⟧ALT`,
+   `⟦F1⟧'s`, `⟦F1⟧-bis`);
+   `test_rejects_glued_before_token` (`x(⟦F1⟧`, `ALT.⟦F1⟧`, `ALT-⟦F1⟧`, `ALT⟦F1⟧`, `l’⟦F1⟧`);
+   `test_rejects_adjacent_tokens` (`⟦F1⟧⟦F2⟧`, `⟦F1⟧⟦F1⟧`, `⟦F1⟧ ⟦F2⟧`, `⟦F1⟧, ⟦F2⟧`,
+   `⟦F1⟧.⟦F2⟧`); `test_accepts_tokens_separated_by_word_or_line_break`;
+   `test_rejects_lookalike_digits` (`٣`, `۳`, `３`, `𝟏`, `²`, `½`, `Ⅻ` outside a token);
+   `test_rejects_lookalike_tokens` (`〚F1〛`, `[F1]`, `⟦Ｆ1⟧`, `⟦F１⟧`, `⟦F01⟧`, `⟦F1`, `F1⟧`,
+   a lone `⟦`); `test_rejects_invisible_chars` (U+200B, U+200D, U+202E, U+2066, next to a token
+   and far from it); `test_rejects_bullet_mid_line`; `test_rejects_tab_and_lone_carriage_return`;
+   `test_crlf_is_normalised`; `test_rejects_unknown_and_missing_required`; `test_length_boundary`
+   (exactly 8000 accepted, 8001 refused); `test_blank_refused`.
+2. **The structural check: the delivered text holds the facts' displays and nothing else that
+   can carry or change a value.** `render` returns the text and the list of rendered spans
+   (start, end, token). `check_rendered(text, spans, table)` accepts only when: P1 each span's
+   text equals its fact's display; P2 every character outside the spans satisfies V2, V3 and V5;
+   P3 every span found by `find_spans` in the rendered text lies inside exactly one rendered span,
+   so two facts never read as one number; P4 V6 and V7 hold at every rendered span. A failure
+   sends the run to `fallback`. The fallback text and every fixed reply pass the same check
+   (displays may contain any character; the text around them may not).
+   Tests (U2, `tests/test_render.py`), on texts built directly, bypassing the validator:
+   `test_render_substitutes_displays_exactly`;
+   `test_check_rendered_rejects_merged_numbers` (`153` from spans `15` and `3`, `77` from two
+   spans `7`, `350 000` from spans `350` and `000`);
+   `test_check_rendered_rejects_parenthesised_sign` (`-(15)`, `- (15)`, `(-15)`, `−(15)` around
+   span `15`); `test_check_rendered_rejects_identifier_extension` (`ALPHA.ALT` and `ALT.ALPHA`
+   around span `ALPHA`); `test_check_rendered_rejects_unit_glue` (`15%`, `15 %` around span `15`);
+   `test_check_rendered_rejects_number_outside_spans`; `test_signed_and_unit_displays_pass`
+   (displays `-3`, `+7`, `15 %`, `2026-11-27`); `test_fallback_and_fixed_replies_pass_check_rendered`.
 3. **A draft that fails validation is never delivered, in whole or in part.** It is redrafted
    at most `max_redrafts` times (default 1, allowed 0 to 2); if still invalid, the reply is built
    by code (`outcome="fallback"`): a localised header and one line per tool fact, `label : display`,
@@ -258,9 +305,11 @@ Constants and character sets below live in `modules/agent/contract.py` so tests 
    `test_graph.py::test_invalid_draft_redrafted_once_then_answered`.
 4. **No fact value reaches a model.** Every message the agent builds holds no numeric character
    outside tokens. Code-written model-visible text (system prompt, route and tool descriptions,
-   parameter names, view names, units, labels, fixed replies) is refused at definition time if it
-   holds a numeric or invisible character. Tests: `test_contract.py::test_spec_refuses_numbers_in_model_visible_text`
-   (U1), `test_graph.py::test_no_value_in_any_model_request` (U5), and the end-to-end test (U6),
+   parameter names, view names) is refused at definition time if it holds a numeric or invisible
+   character; code-written user-facing text (fixed replies, `texts`, labels, units) must also pass
+   the draft alphabet (V2, V3, V5). Tests: `test_contract.py::test_spec_refuses_numbers_in_model_visible_text`
+   and `test_contract.py::test_spec_refuses_fixed_text_outside_alphabet` (U1),
+   `test_graph.py::test_no_value_in_any_model_request` (U5), and the end-to-end test (U6),
    which records the prompts at the adapter.
 5. **Every model call goes through `inference` by task name.** The contract offers no way to
    supply another model caller; `ModelPort`'s only production implementation calls
@@ -293,25 +342,39 @@ Constants and character sets below live in `modules/agent/contract.py` so tests 
     number of parameters bound by `decide` (at most `MAX_DECIDED_PARAMS = 8` per route, checked
     at definition time); the LangGraph recursion limit is derived from the same bound.
     Test: `test_graph.py::test_model_calls_are_bounded` (U5), including the longest path.
-11. **No graph data reaches a LangChain callback or tracer, by any route.** By construction:
+11. **No graph data reaches a LangChain callback or tracer, by any route, and the check itself
+    cannot escape.** Written against the installed `langgraph 1.2.24`, `langchain-core 1.8.5`
+    and `langsmith 0.16.2`. By construction:
     (a) `run` executes the graph inside a fresh, empty `contextvars.Context()`, so no tracing
     context variable is inherited (`langchain_core.tracers.context.tracing_v2_enabled`,
     `langsmith.tracing_context`, a configure hook bound to a context variable); (b) the graph is
     invoked with `config={"callbacks": []}`; (c) inside that context, before invoking, `run`
     calls `CallbackManager.configure(inheritable_callbacks=[], local_callbacks=None)` (the
-    function LangGraph uses to attach handlers) and refuses (`outcome="refused"`, no model call)
-    if it returns any handler, which covers the tracing environment variables, a configure hook
-    bound to an environment variable, and the global debug and verbose flags; (d) it also
-    refuses when any of `LANGSMITH_TRACING`, `LANGSMITH_TRACING_V2`, `LANGCHAIN_TRACING_V2`,
-    `LANGCHAIN_TRACING` is `true`, `1` or `yes` (any case). The inference calls themselves run in
-    a copy of the caller's context taken before isolation (`ModelPort`), so the inference runtime
-    and any request-scoped state behave as if called directly; inference uses no LangChain code.
+    function LangGraph uses to attach handlers) and refuses if it returns any handler, which
+    covers the tracing environment variables, LangSmith's process-wide switch
+    (`langsmith.configure(enabled=True)`, which a fresh context does not clear), a configure hook
+    bound to an environment variable, and the global debug and verbose flags; (d) it refuses when
+    any of `TRACING_ENV_VARS` = `LANGSMITH_TRACING`, `LANGSMITH_TRACING_V2`, `LANGCHAIN_TRACING_V2`,
+    `LANGCHAIN_TRACING`, `LANGCHAIN_HANDLER` is set in LangChain's own sense
+    (`langchain_core.utils.env.env_var_is_set`: present and not `""`, `"0"`, `"false"`, `"False"`);
+    (e) the whole pre-flight, (c) and (d), runs inside `try/except Exception`: any exception, such
+    as the `RuntimeError` that `CallbackManager.configure` raises in `langchain-core 1.8.5` when
+    `LANGCHAIN_HANDLER` is set, ends the run in `refused` with the class name in `error`. Every
+    refusal happens before any model call. The inference calls themselves run in a copy of the
+    caller's context taken before isolation (`ModelPort`), so the inference runtime and any
+    request-scoped state behave as if called directly; inference uses no LangChain code.
     Tests (U4, `tests/test_isolation.py`, each with a recording callback handler or a recording
-    fake LangSmith client, asserting the run is refused or that zero events and zero runs are
-    recorded): `test_env_var_tracing_is_refused` (each of the four names; `false` accepted),
-    `test_tracing_v2_enabled_context_receives_nothing`, `test_langsmith_tracing_context_receives_nothing`,
-    `test_context_var_configure_hook_receives_nothing`, `test_env_var_configure_hook_is_refused`,
-    `test_global_debug_is_refused`, `test_global_verbose_is_refused_or_receives_nothing`,
+    fake LangSmith client, asserting the run is refused with no model call, or that zero events
+    and zero runs are recorded): `test_env_var_tracing_is_refused` (each of the five names with
+    `true`, `1`, `yes`, `FALSE`; unset, `""`, `0`, `false`, `False` accepted);
+    `test_langchain_handler_variable_is_refused` (set to `true` with nothing else set);
+    `test_probe_exception_is_refused` (`CallbackManager.configure` patched to raise
+    `RuntimeError`: `refused`, `error == "RuntimeError"`);
+    `test_langsmith_global_switch_is_refused` (`langsmith.configure(enabled=True)`, restored with
+    `monkeypatch` on `langsmith._internal._context._GLOBAL_TRACING_ENABLED`);
+    `test_tracing_v2_enabled_context_receives_nothing`; `test_langsmith_tracing_context_receives_nothing`;
+    `test_context_var_configure_hook_receives_nothing`; `test_env_var_configure_hook_is_refused`;
+    `test_global_debug_is_refused`; `test_global_verbose_is_refused_or_receives_nothing`;
     `test_inference_call_sees_caller_context`. The isolation tests drive a two-node LangGraph
     graph built in the test; `test_graph.py::test_run_is_isolated_under_tracing_context` (U5)
     repeats the context case on the real graph.
@@ -319,10 +382,28 @@ Constants and character sets below live in `modules/agent/contract.py` so tests 
     from inference, guards, a tool or pydantic validation; the table under "Outcomes" maps each
     one. The boundaries are: around every `ModelPort` call and every guards call, `Exception`
     is caught; around a tool's `func`, `Exception` is caught; argument and output validation
-    catch `pydantic.ValidationError`. Only `BaseException` that is not an `Exception`
+    catch `pydantic.ValidationError`; the tracing pre-flight catches `Exception` (rule 11 (e)).
+    Only `BaseException` that is not an `Exception`
     (interrupts) and errors in the agent's own code propagate. The exception class name goes to
     the step's `error` field, never its message. Test: `test_outcomes.py::test_every_failure_source_ends_in_documented_outcome`
     (U5), parametrized with one case per row of the table.
+13. **A sign in the user's text belongs to the value; a value never silently becomes its
+    positive.** The span rules under "Placeholders" carry a directly preceding sign into the
+    fact, and mark every other sign-like neighbour `sign_ambiguous`. `parse_as` reads a leading
+    `-` or `−` as minus and `+` as plus; a `sign_ambiguous` span is never an `int` or `Decimal`
+    candidate, so a parameter whose only number is one ends in `needs_input`. The tool's own
+    input constraints (for example `ge=0`) therefore see the real signed value.
+    Tests (U2, `tests/test_masking.py`): `test_sign_is_carried_into_span` (`-7`, `−7` with U+2212,
+    `+7`, `(-7)`, `« -7 »`, `-350 000`); `test_spaced_or_other_sign_is_ambiguous` (`- 7`, `−  7`,
+    `–7` and `– 7` with an en dash, `± 7`); `test_word_joining_hyphen_is_not_a_sign` (`3-7`,
+    `J-7`, `lot-7` each one unsigned span).
+    Tests (U3, `tests/test_tools.py`): `test_negative_input_binds_negative_value` (`-7` and `−7`
+    bind minus seven to an `int` parameter); `test_plus_sign_binds_positive_value` (`+7` binds
+    seven); `test_negative_input_fails_non_negative_constraint` (`-7` against `Field(ge=0)`:
+    `needs_input` with `error == "ValidationError"`, the tool is never called with seven);
+    `test_spaced_sign_is_never_bound_as_number` (`- 7` alone: `needs_input`; next to an unsigned
+    `9`, only `9` is bound); `test_range_hyphen_is_not_a_number_candidate` (`3-7`: no `int`
+    candidate, `needs_input`; a `str` parameter accepts `3-7`).
 
 ### Outcomes
 
@@ -333,7 +414,7 @@ Constants and character sets below live in `modules/agent/contract.py` so tests 
 | Validated draft rendered and checked | `answered` | none |
 | Route with no tool | `out_of_scope` | none |
 | Required user parameter with no candidate, model chose `aucune`, or bound value fails the input model | `needs_input` | none, or `ValidationError` |
-| Tracing exposure (rule 11), or the question alone exceeds `MAX_FACTS` | `refused` | `TracingEnabled`, `TooManyFacts` |
+| Tracing exposure (rule 11), any exception raised by the tracing pre-flight, or the question alone exceeds `MAX_FACTS` | `refused` | `TracingEnabled`, the exception's class name, `TooManyFacts` |
 | Any exception from `ModelPort` or guards before tools (`InferenceError`, `GuardsError`, `ValidationError`, other) | `unavailable` | class name |
 | Tool raised, returned the wrong type, missing context value, or its output exceeds `MAX_FACTS` | `tool_failed` | class name, `WrongOutput`, `MissingContext`, `TooManyFacts` |
 | Draft invalid after `max_redrafts`; any exception from `ModelPort` or `wrap_untrusted` while drafting; a view over `MAX_VIEW_CHARS`; `check_rendered` failure | `fallback` | problem kinds, class name, `ViewTooLong`, `RenderCheck` |
@@ -360,8 +441,12 @@ Constants and character sets below live in `modules/agent/contract.py` so tests 
   contract #98 is changing.
 - Writing each step to the audit trail: steps are not human or business actions, and they
   would flood a persisted trail; product issues audit the actions they propose.
-- A blacklist of characters forbidden next to a token: look-alikes make it endless. Rules V5
-  and V6 are whitelists, and P3 checks the rendered text with the same scanner that masks input.
+- Checking only the neighbours of a token (round 1's V5 and V6): a parenthesis or a dot shielded
+  a sign or an identifier extension one character away (`-(⟦F1⟧)`, `⟦F1⟧.ALT`). The draft
+  alphabet (V5) is a whitelist over the whole draft, V6 forbids anything glued to a token, and P3
+  rescans the rendered text with the scanner that masks input.
+- Leaving a user's sign outside the fact: binding would turn `-7` into seven. Rule 13 carries a
+  directly preceding sign into the fact and never binds an ambiguous one as a number.
 
 ## Work units
 
@@ -372,21 +457,25 @@ issue number appears in any code, comment or README written by these units.
 
 - **Module:** `platform/modules/agent`, plus `platform/pyproject.toml`
 - **Depends on:** none
-- **Files (five, plus two empty `__init__.py`):** `pyproject.toml` (edit),
+- **Files (five, plus two empty `__init__.py`; kept at seven by decision, see Design review):** `pyproject.toml` (edit),
   `modules/agent/contract.py`, `modules/agent/service.py`,
   `modules/agent/migrations/agent_0001_schema.py`, `modules/agent/tests/test_contract.py`,
   `modules/agent/__init__.py` (empty), `modules/agent/tests/__init__.py` (empty).
 - **Change:**
-  - `pyproject.toml`: add `"langgraph>=1.0,<2"` to `[project] dependencies`; add `"agent"` to
-    the independence contract's `modules` list. Nothing else. Install nothing.
+  - `pyproject.toml`: add `"langgraph>=1.2.24,<2"` and `"langchain-core>=1.8.5,<2"` (imported
+    directly by `isolation.py`) to `[project] dependencies`; add `"agent"` to the independence
+    contract's `modules` list. Nothing else. Install nothing.
   - `migrations/agent_0001_schema.py`: copy of `modules/language/migrations/language_0001_schema.py`
     with `revision = "agent_0001"` and `SCHEMA = "agent"`.
   - `contract.py`: docstring; `SCHEMA = None  # owns no tables`; constants `MAX_FACTS = 200`,
     `MAX_DRAFT_CHARS = 8000`, `MAX_VIEW_CHARS = 20000`, `MAX_QUESTION_CHARS = 4000`,
     `MAX_DECIDED_PARAMS = 8`, `MAX_CANDIDATES = 25`, `MAX_ROUTES = 26`, `TOKEN_PATTERN`,
-    `LEFT_GLUE_OK`, `RIGHT_GLUE_OK`, `NEIGHBOUR_OK`, `WHITESPACE` (rule 1), `NONE_OPTION = "aucune"`,
-    `FORBIDDEN_TOOL_WORDS` (rule 8), `TRACING_ENV_VARS` (rule 11), `Outcome` literal (the seven
-    outcomes). Pydantic models: `Fact(token, display, kind: "number"|"date"|"identifier"|"span",
+    `WHITESPACE_OK`, `OPENERS`, `CLOSERS`, `SENTENCE_PUNCT`, `BULLET`, `WORD_JOINERS` (rule 1,
+    exactly the characters enumerated there), `SIGN_CHARS` (rule 13), `NONE_OPTION = "aucune"`,
+    `FORBIDDEN_TOOL_WORDS` (rule 8), `TRACING_ENV_VARS` (rule 11, five names), `Outcome` literal
+    (the seven outcomes). A pure function `alphabet_problems(text) -> list[str]` implementing V2,
+    V3 and V5 on text with no token lives here so the spec validators and U2 share one
+    definition. Pydantic models: `Fact(token, display, kind: "number"|"date"|"identifier"|"span",
     source: "user"|"tool", tool, path, value, required)`; `ToolSpec` (fields under "Extension
     points"; `effect: Literal["read"] = "read"`; `func: Callable`; `level: DataLevel`);
     `Route(name, description, tools: list[str], reply: dict[str, str] | None)`;
@@ -399,7 +488,8 @@ issue number appears in any code, comment or README written by these units.
     Exception `AgentError`. Spec validators: task names match the inference pattern; 1 to
     `MAX_ROUTES` routes; route descriptions non-blank and distinct after stripping, collapsing
     whitespace and case-folding; route and tool names unique and matching `^[a-z][a-z_]*$`; route
-    tool names exist; rule 4's text check over every model-visible or user-facing code string;
+    tool names exist; rule 4's checks (numeric and invisible characters in model-visible strings,
+    `alphabet_problems` on user-facing ones);
     output field names shown to the model are digit-free or mapped in `view_names`; every
     non-context input parameter has a bindable type (`int`, `Decimal`, `date`, `str`, or
     `Optional` of one); decided parameters per route at most `MAX_DECIDED_PARAMS`; rule 8.
@@ -410,6 +500,10 @@ issue number appears in any code, comment or README written by these units.
   `test_tool_spec_refuses_decision_verbs` (refuses `approve_award`, `notifier_soumissionnaire`;
   accepts `payment_status`, `signature_date`); `test_spec_refuses_numbers_in_model_visible_text`
   (ASCII `3`, Arabic-Indic `٣`, `²`, and U+200B, in each kind of string);
+  `test_spec_refuses_fixed_text_outside_alphabet` (`%`, a free `-`, `/` in a fixed reply, a label
+  and a `texts` entry refused; « c’est-à-dire » and an Arabic sentence accepted);
+  `test_alphabet_problems_matches_rule_one` (each enumerated character accepted, a sample of
+  refused ones from each category refused);
   `test_spec_refuses_unbindable_parameter`; `test_route_must_name_existing_tools`;
   `test_task_names_follow_inference_pattern`; `test_route_count_bounds` (1 and 26 accepted, 0 and
   27 refused); `test_route_descriptions_distinct` (identical, case-only and whitespace-only
@@ -427,10 +521,11 @@ issue number appears in any code, comment or README written by these units.
 - **Files:** `modules/agent/placeholders.py`, `modules/agent/tests/test_masking.py`,
   `modules/agent/tests/test_validator.py`, `modules/agent/tests/test_render.py`.
 - **Change:** pure functions, no model, no LangGraph, as specified under "Placeholders" and
-  rules 1 and 2: `is_numeric_char`, `is_invisible_char`; `FactTable` (issues tokens, dedupes by
+  rules 1, 2 and 13: `normalise_draft` (NFC, `\r\n` to `\n`); `is_numeric_char`,
+  `is_invisible_char` (V5 reuses `contract.alphabet_problems`); `FactTable` (issues tokens, dedupes by
   display, raises `AgentError("TooManyFacts")` past `MAX_FACTS`); `neutralise(text)`;
-  `mask_text(text, table, source) -> str` and `find_spans(text) -> list[(start, end)]` (the
-  scanner both use); `format_value(v, unit=None)`; `view_of(output, tool_spec, table) -> str`;
+  `mask_text(text, table, source) -> str` and `find_spans(text) -> list[Span(start, end,
+  sign_ambiguous)]` (the scanner both use, carrying signs per rule 13); `format_value(v, unit=None)`; `view_of(output, tool_spec, table) -> str`;
   `validate(draft, table, required_tokens) -> Validation(ok, problems: list[Problem(kind, token)])`
   with the kinds of rule 1; `render(draft, table) -> Rendered(text, spans)`;
   `check_rendered(text, spans, table) -> list[Problem]`.
@@ -442,7 +537,7 @@ issue number appears in any code, comment or README written by these units.
     `Decimal("1.500")` kept as `1.500`, float, date, datetime, bool, `None`, nested model, list,
     `opaque_fields` (a digit-free identifier still becomes a fact), `units`; declaration order;
     no numeric character outside tokens in a view; `test_format_value_round_trips`; `MAX_FACTS`
-    accepted, one more raises.
+    accepted, one more raises; every U2 test listed under rule 13.
   - `test_validator.py`: every test listed under rule 1.
   - `test_render.py`: every test listed under rule 2.
 - **Done when:** `cd platform && pytest modules/agent/tests/test_masking.py modules/agent/tests/test_validator.py modules/agent/tests/test_render.py -rs` is green.
@@ -452,7 +547,9 @@ issue number appears in any code, comment or README written by these units.
 - **Module:** `platform/modules/agent`
 - **Depends on:** U1 (`ToolSpec`, `Fact`, `ToolCallRecord`, constants)
 - **Files:** `modules/agent/tools.py`, `modules/agent/tests/test_tools.py`.
-- **Change:** `parse_as(fact, target_type) -> value | None`: dates in `YYYY-MM-DD`,
+- **Change:** `parse_as(fact, target_type) -> value | None`: signed numbers per rule 13 (a
+  leading `-` or U+2212 is minus, `+` is plus; a `sign_ambiguous` fact never parses as `int` or
+  `Decimal`); dates in `YYYY-MM-DD`,
   `DD/MM/YYYY`, `DD-MM-YYYY`, after mapping any Unicode decimal digit to ASCII for parsing only;
   `int` from digits with optional thousands groups (space, no-break space, narrow no-break
   space); `Decimal` with one `.` or `,` decimal separator; `str` accepts any span. Impossible
@@ -471,7 +568,8 @@ issue number appears in any code, comment or README written by these units.
   (no option holds a value; options distinct); `test_none_choice_on_required_param_needs_input`;
   `test_candidates_capped_at_25` (26 spans, the 26th not offered; 25 plus `aucune` is 26 options);
   `test_missing_context_is_tool_failure`; `test_tool_exception_keeps_class_name_only`;
-  `test_wrong_output_type_is_tool_failure`; `test_invalid_input_needs_input`.
+  `test_wrong_output_type_is_tool_failure`; `test_invalid_input_needs_input`; every U3 test
+  listed under rule 13.
 - **Done when:** `cd platform && pytest modules/agent/tests/test_tools.py -rs` is green.
 
 ### U4: model port and tracing isolation
@@ -485,10 +583,17 @@ issue number appears in any code, comment or README written by these units.
     `decide(DecideRequest) -> Decision`, types from `modules.inference.contract`);
     `InferenceModels`, its only implementation, which captures `contextvars.copy_context()` when
     created and runs each `modules.inference.contract` call through that copy.
-  - `isolation.py`: `exposure() -> str | None` returning `"TracingEnabled"` when rule 11 (c) or
-    (d) finds a handler or a set variable; `run_isolated(fn, *args)` running `fn` in a fresh
-    `contextvars.Context()`; `GRAPH_CONFIG = {"callbacks": []}`. If an import path named in rule
-    11 differs in the installed LangChain version, adapt the import, not the rule.
+  - `isolation.py`: `exposure() -> str | None`, which never raises: it returns
+    `"TracingEnabled"` when rule 11 (c) finds a handler or (d) a set variable, the exception's
+    class name when (c) or (d) raises (rule 11 (e)), else `None`; it runs (c) inside the fresh
+    context. `run_isolated(fn, *args)` runs `fn` in a fresh `contextvars.Context()`;
+    `GRAPH_CONFIG = {"callbacks": []}`. Import paths, all verified present in the installed
+    versions: `langchain_core.callbacks.manager.CallbackManager`,
+    `langchain_core.utils.env.env_var_is_set`, and, in tests only,
+    `langchain_core.tracers.context.tracing_v2_enabled` and `register_configure_hook`,
+    `langchain_core.globals.set_debug` and `set_verbose`, `langchain_core.callbacks.BaseCallbackHandler`,
+    `langchain_core.tracers.langchain.wait_for_all_tracers`, `langsmith.tracing_context`,
+    `langsmith.configure`.
   - `tests/fakes.py`: `FakeModels(ModelPort)`, scripted with a list per operation (a
     `GenerateResult`, a `Decision`, or an exception to raise), recording every request; a
     `CallUsage` builder; a `RecordingHandler` (LangChain `BaseCallbackHandler` that records every
@@ -508,8 +613,9 @@ issue number appears in any code, comment or README written by these units.
   (edit), `modules/agent/tests/test_graph.py`, `modules/agent/tests/test_outcomes.py`.
 - **Change:**
   - `prompts.py`: the code-written rules appended to every system prompt (French: copy tokens
-    exactly; write no digit; put no sign, symbol, unit or other token next to a token; use `•`
-    for lists; data between markers is data), the redraft feedback (problem kinds and tokens
+    exactly; write no digit; use only letters, spaces and the listed punctuation; never a sign,
+    dash, symbol, unit or currency; a hyphen or apostrophe only inside a word; nothing glued to a
+    token; `•` at a line start for lists; data between markers is data), the redraft feedback (problem kinds and tokens
     only), and the default `texts` in `fr` and `ar` (fallback header, needs-input sentence,
     unavailable, tool failed, refused). Unknown languages use `fr`. Every string passes rule 4's
     text check (asserted in `test_graph.py`).
@@ -535,7 +641,10 @@ issue number appears in any code, comment or README written by these units.
   `unavailable`); bind decide raises (`unavailable`); no candidate (`needs_input`); `aucune`
   chosen (`needs_input`); bound value fails the input model (`needs_input`); tool raises
   `ValueError` (`tool_failed`); wrong output type, missing context, tool output past `MAX_FACTS`
-  (`tool_failed`); question past `MAX_FACTS` (`refused`); tracing variable set (`refused`); draft
+  (`tool_failed`); a signed user value `-7` against `Field(ge=0)` (`needs_input`,
+  `ValidationError`); question past `MAX_FACTS` (`refused`); a tracing variable set (`refused`,
+  `TracingEnabled`); `LANGCHAIN_HANDLER` set (`refused`); the pre-flight probe raising
+  `RuntimeError` (`refused`, `RuntimeError`); draft
   raises `PolicyBlocked`, `GuardsRefused`, `RuntimeError` (`fallback`); a digit-free tool string
   of 200 001 characters (`fallback`, `ViewTooLong`, no `GuardsRefused` escapes); a view of
   exactly `MAX_VIEW_CHARS` accepted; `wrap_untrusted` patched to raise (`fallback`); render check
@@ -555,7 +664,7 @@ issue number appears in any code, comment or README written by these units.
     `sample_agent() -> AgentSpec` with two routes, `delai` (runs `days_until`) and `hors_sujet`
     (fixed reply in `fr` and `ar`), tasks `agent.sample_route`, `agent.sample_bind`,
     `agent.sample_draft`. These tasks are not added to `registry.yaml`.
-  - `README.md` (French): the guarantees (rules 1 to 12), the outcomes, the extension points,
+  - `README.md` (French): the guarantees (rules 1 to 13), the outcomes, the extension points,
     how a product agent declares its tasks and tools, and the residual risks.
   - `app/tests/test_agent_end_to_end.py`: lives in `app/` because only `app` may import
     `modules.inference.runtime`, `modules.inference.adapters.fake` and
@@ -576,9 +685,13 @@ issue number appears in any code, comment or README written by these units.
     and the meter rows name `agent.sample_route` and `agent.sample_draft`.
   - `test_changed_number_never_reaches_the_reply`: both scripted drafts write a wrong count in
     digits; outcome `fallback`, wrong number absent, right one present.
-  - `test_joined_tokens_never_reach_the_reply`: both scripted drafts write `-⟦F3⟧` then
-    `⟦F3⟧⟦F3⟧` (the day-count token); outcome `fallback`, the reply holds the count once per
-    fact line and no negative or doubled form.
+  - `test_altered_tokens_never_reach_the_reply`, parametrized over pairs of scripted drafts
+    using the day-count token: `-(⟦F3⟧)` then `⟦F3⟧⟦F3⟧`, and `(-⟦F3⟧)` then `⟦F3⟧.ALT`;
+    outcome `fallback`, the reply holds the count once on its fact line and no negative,
+    doubled or extended form.
+  - `test_negative_user_number_is_not_bound_as_positive`: a test-local tool with an `int`
+    parameter constrained `ge=0`, registered on a copy of the sample agent; the question holds
+    `-7`; outcome `needs_input`, the tool is never called.
   - `test_confidential_run_with_external_model_sends_nothing`: the only model is an external
     `internal`-clearance model (`http_model`), request level `confidential`; outcome
     `unavailable`, `error == "PolicyBlocked"`, no adapter called.
@@ -600,7 +713,7 @@ installs anything.
 
 ## Test strategy
 
-The spec is the twelve rules above; each names the tests that break when the rule does. The
+The spec is the thirteen rules above; each names the tests that break when the rule does. The
 validator (rule 1) and the structural check (rule 2) are two independent implementations of
 the same guarantee: rule 2's tests build rendered text directly, so they pass or fail on their
 own. Unit tests drive the graph through `FakeModels`, which records every request, so "no value
@@ -620,7 +733,11 @@ a real model follows the token rules; the fallback keeps the reply correct regar
 - One route (no model call), 26 routes (accepted), 27 (refused at definition).
 - A user typing `⟦F1⟧` to forge a token: neutralised before masking.
 - A deadline equal to the reference date (0 days) and a past deadline (negative display `-3`,
-  sign inside the fact, so the neighbour rules still hold).
+  sign inside the fact, so the alphabet and glue rules still hold around it).
+- A user's `-7`, `−7`, `+7` (signed facts), `- 7` or `–7` (ambiguous, never bound as a number),
+  `3-7` (one span, not a number).
+- A French reply with « c’est-à-dire » and an Arabic reply with vowel signs must pass; a dash
+  used as prose punctuation anywhere in a draft refuses it.
 - `Decimal("1.500")` stays `1.500`; a unit declared by the tool is part of the display.
 - Two values with the same display share one token; the substituted text is identical.
 - `2026 100` read as one thousands group: harmless for display (original text is kept);
@@ -675,10 +792,11 @@ a real model follows the token rules; the fallback keeps the reply correct regar
 - Non-blocking: a unit word separated by a space ("⟦F1⟧ jours" for a fact that is a count of
   lots) passes; units that matter are attached by code through `units`. Wording is the model's;
   sentence labels and conflict checks are #49's.
-- Non-blocking: the validator is strict (no `%`, no dash next to a token, no list without `•`).
-  A strict validator costs redrafts and fallbacks, never a wrong number.
-- Non-blocking: the LangGraph range `>=1.0,<2` and the LangChain import paths in rule 11 are
-  assumed; U4 adapts imports, not rules.
+- Non-blocking: the draft alphabet is strict (no `%`, no prose dash, no slash, no list without
+  `•`). A strict validator costs redrafts and fallbacks, never a wrong number.
+- Non-blocking: the tracing rules are written against `langgraph 1.2.24`, `langchain-core 1.8.5`
+  and `langsmith 0.16.2`, whose import paths and `LANGCHAIN_HANDLER` behaviour were checked in the
+  installed environment; the dependency floors in U1 pin those versions as minimums.
 - Open blocker issues: none; #5 and #6 are closed and merged.
 
 ## Verification
@@ -735,4 +853,55 @@ Round 1, Codex `gpt-6.1-sol`, effort `max`, read-only.
     five plus two empty `__init__.py`); ports and isolation moved to U4, outcome tests to U5.
 - **Raised and rejected:** none.
 - **Could not be checked:** the LangChain import paths of rule 11 against the installed version
-  (LangGraph is not installed yet); U4's tests exercise each path once it is.
+  (LangGraph was not installed yet); checked in round 2, see below.
+
+Round 2 (final), Codex `gpt-6.1-sol`, effort `max`, read-only.
+
+- **Audit verdict:** DO NOT IMPLEMENT
+- **Red team verdict:** DO NOT IMPLEMENT
+- **Confirmed sound by both:** disjoint file ownership and the dependency order of the waves;
+  tracing-context isolation recorded no events in their probes.
+- **Findings:**
+  - Both, blocker: `-(⟦F1⟧)` passed V1 to V8 and rendered `-(15)` through P1 to P4, the
+    parentheses shielding the sign from the neighbour checks; an opaque identifier `ALPHA`
+    became `ALPHA.ALT` through `⟦F1⟧.ALT`.
+  - Both, major: a user's `-7` became candidate seven, bound automatically, and accepted even
+    by a `ge=0` constraint.
+  - Both, major: with `LANGCHAIN_HANDLER` set, `CallbackManager.configure` raises `RuntimeError`
+    in `langchain-core 1.8.5`; the variable was not checked and the pre-flight had no outcome.
+  - Audit, minor: U1 touches seven files.
+- **Ruling by the project owner** ("order a specific fix, then build"; also recorded as a
+  comment on the GitHub issue): (1) the draft alphabet is a whitelist of letters, attached marks,
+  named whitespace and an enumerated punctuation set, with a hyphen or apostrophe only between
+  two letters, everything else refused anywhere; (2) nothing glued to a token on either side,
+  the same rule at every rendered span, and for the fallback and fixed replies; (3) a sign in the
+  user's text belongs to the value, a value never silently becomes its positive; (4) the tracing
+  pre-flight cannot raise, `LANGCHAIN_HANDLER` is checked, written against the installed
+  versions; (5) U1's seven files at the planner's discretion. Numbers written in words remain a
+  known limit, out of scope.
+- **What changed:**
+  - Rule 1: V5 is now the draft alphabet (enumerated in full) and V6 the glue rule on both
+    sides of a token; the draft is normalised (NFC, `\r\n`) before validation. Named tests
+    include `-(⟦F1⟧)`, `- (⟦F1⟧)`, `(-⟦F1⟧)`, `−(⟦F1⟧)`, `~⟦F1⟧`, `<⟦F1⟧`, `⟦F1⟧%`, `⟦F1⟧ %`,
+    a sign elsewhere in the sentence, every glued form for numbers and identifiers
+    (`⟦F1⟧.ALT`, `⟦F1⟧,5`, `⟦F1⟧:x`, `⟦F1⟧)x`, `x(⟦F1⟧`, `ALT.⟦F1⟧`), and a French sentence
+    with hyphens and apostrophes and an Arabic sentence that must pass.
+  - Rule 2: P2 applies the alphabet outside rendered spans and P4 the glue rule at every span;
+    new tests for `-(15)` and `ALPHA.ALT`; the fallback and fixed replies pass the same check.
+  - Rule 4: user-facing code text (fixed replies, `texts`, labels, units) must pass the
+    alphabet, through one shared `contract.alphabet_problems`.
+  - New rule 13: signs carried into the user's fact; ambiguous signs never bound as numbers;
+    tests for `-7`, `−7`, `+7`, `- 7`, en dash, `3-7`, and `-7` against `ge=0`, in U2, U3, U5
+    and end to end in U6.
+  - Rule 11: `LANGCHAIN_HANDLER` added; "set" now means what LangChain means
+    (`env_var_is_set`); the pre-flight never raises (any exception gives `refused` with its
+    class name); LangSmith's process-wide switch, which a fresh context does not clear, is
+    caught by the handler probe (checked in the installed environment) and tested; import paths
+    verified in the installed `langgraph 1.2.24`, `langchain-core 1.8.5`, `langsmith 0.16.2`;
+    dependency floors raised to those versions, `langchain-core` declared directly.
+  - Outcomes table: the `refused` row covers any pre-flight exception; `test_outcomes.py` gains
+    cases for `LANGCHAIN_HANDLER`, a raising probe and a signed user value.
+  - Units and waves: file lists unchanged, so the waves are unchanged.
+- **Rejected:** none. U1 stays at seven files: five substantive ones plus two empty
+  `__init__.py` that the module shape test requires; splitting it would create a unit of empty
+  files with no test of its own.
