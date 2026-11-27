@@ -9,5 +9,9 @@ def record(event):
     _planned("record")
 
 
-def list_events(target, limit):
+def get_event(event_id):
+    _planned("get_event")
+
+
+def list_events(target, *, module, limit):
     _planned("list_events")
