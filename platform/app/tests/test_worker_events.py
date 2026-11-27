@@ -41,19 +41,16 @@ CHILD_SCRIPT = """
 import json
 from celery.signals import worker_init
 import app.worker
-import modules.proc_contracts.contract as contract
+from modules.proc_contracts import service
+from modules.proc_contracts.adapters.memory import InMemoryRepository
+from modules.proc_contracts.tests.helpers import lot
 
-
-class Alert:
-    def __init__(self, lot_id, level):
-        self.level = level
-        self._data = {"lot_id": lot_id, "level": level}
-
-    def model_dump(self, mode=None):
-        return dict(self._data)
-
-
-contract.list_alerts = lambda: [Alert("synthetic-1", "escalation"), Alert("synthetic-2", "due")]
+# synthetic lots: one J120 passed 30 days ago (escalation), one J120 today (due)
+repo = InMemoryRepository([
+    lot(1, "approved_waiting_signature", opening=-30 - 121, board_date=-60),
+    lot(2, "under_evaluation", opening=-121, sent_for_evaluation=-110),
+])
+service.repository = lambda: repo
 worker_init.send(sender=app.worker.celery)
 print(json.dumps(app.worker.daily_alerts.run()), flush=True)
 """
@@ -77,19 +74,22 @@ def test_worker_alerts_reach_another_process():
         consumer = RedisStreamConsumer(url, stream, f"g-{uuid4().hex[:8]}-api", "api-test", parent_bus)
         consumer.start()  # the group exists when start returns, so nothing published later is missed
         try:
-            env = os.environ | {"REDIS_URL": url, "EVENTS_TRANSPORT": "redis", "EVENTS_STREAM": stream}
+            env = os.environ | {"REDIS_URL": url, "EVENTS_TRANSPORT": "redis", "EVENTS_STREAM": stream,
+                                "AS_OF": "2026-11-27"}  # the synthetic lots are dated from this day
             done = subprocess.run(
                 [sys.executable, "-c", CHILD_SCRIPT], cwd=PLATFORM_DIR, env=env,
                 capture_output=True, text=True, timeout=60,
             )
             assert done.returncode == 0, done.stderr[-2000:]
             summary = json.loads(done.stdout.strip().splitlines()[-1])
-            assert summary == {"alerts": 2, "by_level": {"escalation": 1, "due": 1}}
+            assert (summary["raised"], summary["published"]) == (2, 2)
+            assert summary["by_level"] == {"escalation": 1, "due": 1}
             assert both.wait(15), f"parent received {len(received)} of 2 events"
         finally:
             assert consumer.stop()
         assert len(received) == 2
-        assert sorted(e.payload["lot_id"] for e in received) == ["synthetic-1", "synthetic-2"]
+        assert sorted(e.payload["lot_id"] for e in received) == ["1", "2"]
+        assert {e.payload["change"] for e in received} == {"raised"}
         assert {e.source for e in received} == {"proc_contracts"}
         assert {e.name for e in received} == {"proc_contracts.alert_raised"}
 
@@ -184,14 +184,16 @@ def test_worker_signals_in_memory_mode():
 
 
 def test_no_alert_publishes_nothing(monkeypatch):
-    import modules.proc_contracts.contract as contract
-    monkeypatch.setattr(contract, "list_alerts", lambda: [])
+    from modules.proc_contracts import service
+    from modules.proc_contracts.adapters.memory import InMemoryRepository
+    monkeypatch.setattr(service, "repository", lambda: InMemoryRepository([]))
     seen: list[Event] = []
     bus.subscribe("*", seen.append)
     try:
-        assert worker.daily_alerts.run() == {"alerts": 0, "by_level": {}}
+        summary = worker.daily_alerts.run()
     finally:
         bus.unsubscribe("*", seen.append)
+    assert (summary["active"], summary["published"], summary["by_level"]) == (0, 0, {})
     assert seen == []
 
 

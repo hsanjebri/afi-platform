@@ -4,14 +4,16 @@ from contextlib import contextmanager
 
 import psycopg.errors
 from sqlalchemy import (
-    JSON, Boolean, Column, Date, DateTime, Engine, Float, Integer, MetaData, String, Table, Text,
+    JSON, Boolean, Column, Date, DateTime, Engine, Float, ForeignKey, Integer, MetaData, String, Table, Text,
     delete, insert, select, update,
 )
 from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.dialects.postgresql import JSONB
 
 from kernel.db import get_engine
-from modules.proc_contracts.contract import SCHEMA, EventRejected, PlanItem, RecordedEvent, TenderLot
+from modules.proc_contracts.contract import (
+    SCHEMA, AlertHistoryEntry, EventRejected, PlanItem, RecordedEvent, StoredAlert, TenderLot,
+)
 
 metadata = MetaData(schema=SCHEMA)
 
@@ -67,6 +69,42 @@ lifecycle_events = Table(
     Column("status_before", Text, nullable=False),
     Column("status_after", Text, nullable=False),
     Column("flags", JSON().with_variant(JSONB(), "postgresql")),
+)
+
+
+# stored alerts (#47, #66): one row per (lot, milestone), level changes go to alert_history
+alerts = Table(
+    "alerts", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("alert_key", String(64), nullable=False, unique=True, index=True),  # unique index
+    Column("lot_id", String(16), nullable=False, index=True),
+    Column("n", Integer, nullable=False),
+    Column("milestone", String(40), nullable=False),
+    Column("level", String(16), nullable=False),
+    Column("due", Date, nullable=False),
+    Column("days_left", Integer, nullable=False),
+    Column("rule_id", String(64), nullable=False),
+    Column("kind", String(16), nullable=False),
+    Column("rule_status", String(16), nullable=False),
+    Column("source", Text, nullable=False),
+    Column("message", Text, nullable=False),
+    Column("audience", JSON().with_variant(JSONB(), "postgresql"), nullable=False),
+    Column("flags", JSON().with_variant(JSONB(), "postgresql"), nullable=False),
+    Column("legal_reference", JSON().with_variant(JSONB(), "postgresql")),
+    Column("status", String(16), nullable=False, index=True),
+    Column("first_raised_at", DateTime(timezone=True), nullable=False),
+    Column("last_seen_at", DateTime(timezone=True), nullable=False),
+    Column("resolved_at", DateTime(timezone=True)),
+)
+
+alert_history = Table(
+    "alert_history", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("alert_id", Integer, ForeignKey(f"{SCHEMA}.alerts.id"), nullable=False, index=True),
+    Column("at", DateTime(timezone=True), nullable=False),
+    Column("action", String(16), nullable=False),
+    Column("by", Text),
+    Column("note", Text),
 )
 
 
@@ -130,3 +168,39 @@ class SqlRepository:
         with _migrated(), self.engine.connect() as conn:
             return [RecordedEvent(on=r["on_date"], **{k: v for k, v in r.items() if k != "on_date"})
                     for r in conn.execute(q).mappings()]
+
+    # ---- stored alerts ----
+    def list_stored_alerts(self) -> list[StoredAlert]:
+        with _migrated(), self.engine.connect() as conn:
+            return [StoredAlert(**r) for r in conn.execute(select(alerts).order_by(alerts.c.id)).mappings()]
+
+    def get_alert(self, alert_id: int) -> StoredAlert | None:
+        with _migrated(), self.engine.connect() as conn:
+            row = conn.execute(select(alerts).where(alerts.c.id == alert_id)).mappings().first()
+        return StoredAlert(**row) if row else None
+
+    def save_alerts(self, changes: list[tuple[StoredAlert, list[AlertHistoryEntry]]]) -> list[StoredAlert]:
+        """Insert (id None) or update each alert and append its history, all in one transaction."""
+        saved = []
+        with _migrated(), self.engine.begin() as conn:
+            for alert, entries in changes:
+                row = alert.model_dump(mode="json", exclude={"id"})
+                # keep real date / datetime objects for the typed columns
+                row |= {k: getattr(alert, k) for k in ("due", "first_raised_at", "last_seen_at", "resolved_at")}
+                if alert.id is None:
+                    new_id = conn.execute(insert(alerts).values(**row).returning(alerts.c.id)).scalar_one()
+                    alert = alert.model_copy(update={"id": new_id})
+                else:
+                    res = conn.execute(update(alerts).where(alerts.c.id == alert.id).values(**row))
+                    if res.rowcount != 1:
+                        raise LookupError(f"stored alert {alert.id} vanished")
+                if entries:
+                    conn.execute(insert(alert_history), [
+                        e.model_dump(exclude={"id"}) | {"alert_id": alert.id} for e in entries])
+                saved.append(alert)
+        return saved
+
+    def alert_history(self, alert_id: int) -> list[AlertHistoryEntry]:
+        q = select(alert_history).where(alert_history.c.alert_id == alert_id).order_by(alert_history.c.id)
+        with _migrated(), self.engine.connect() as conn:
+            return [AlertHistoryEntry(**r) for r in conn.execute(q).mappings()]
