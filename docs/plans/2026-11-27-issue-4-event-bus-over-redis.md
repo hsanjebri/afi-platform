@@ -327,7 +327,7 @@ class RedisStreamConsumer:
         # 1. XAUTOCLAIM stream group consumer min_idle_ms <self._claim_cursor> COUNT batch; store the
         #    returned next cursor (it is "0-0" after a full sweep); process the claimed entries; log the
         #    deleted ids it reports. 2. XREADGROUP group consumer COUNT batch BLOCK block_ms
-        #    STREAMS stream >: process with attempt 1. Returns entries acknowledged after a successful
+        #    STREAMS stream >: process each entry. Returns entries acknowledged after a successful
         #    delivery (dead-lettered entries are not counted).
         # A NOGROUP error (stream or group deleted): ensure_group() and return 0.
     def start(self) -> None   # best-effort ensure_group() synchronously (bounded by the 2 s connect
@@ -749,7 +749,7 @@ Three points of truth: the ruling, Approach and Interfaces sections (spec), the 
 code.
 
 - **Runs everywhere, including GitHub CI (no Redis):** the envelope codec and its boundaries (U1), the
-  memory-mode semantics kept as they are (the unchanged `test_events_telemetry.py`), the delivery counts,
+  memory-mode semantics kept as they are (the unchanged `test_events_telemetry.py`), the `Delivery` ok and failed counts,
   the transport hook with a fake transport, the settings boundaries (U2), and every "Redis unreachable"
   behaviour (U3, U4, U5): an unreachable URL on port 1 fails fast, so these tests need no service; and the
   worker signal registrations (U6, `test_worker_signals_attach_start_and_stop_the_bus`).
