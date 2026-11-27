@@ -1,7 +1,7 @@
 # Database foundation: neutral settings, one schema per module, Alembic migrations
 
 - **Issue:** #3 (folds in #71; covers the migrations part of #70)
-- **Status:** Draft
+- **Status:** Draft, revised after audit round 1
 - **Kind / product:** foundations · platform
 - **Modules touched:** `platform/kernel`, `platform/modules/*/migrations/` (new files only),
   `platform/modules/proc_contracts/adapters/sql.py`, `platform/app/tests/`, `platform/conftest.py`,
@@ -160,7 +160,7 @@ dropping the forwarding properties is a follow-up once PR #80 has merged (see op
   `migrations/` folder. The PostgreSQL schema name equals the owner's name. Each owner's version table
   is `alembic_version` **inside its own schema**, so a module's history and its bookkeeping never touch
   another schema.
-- One shared Alembic environment at `kernel/migrations/env.py` (+ `script.py.mako`). The runner builds
+- One shared Alembic environment at `kernel/migrations/env.py`. The runner builds
   an `alembic.config.Config` per owner in code: `script_location` = `kernel/migrations`,
   `version_locations` = the owner's folder (`kernel/migrations/versions` or
   `modules/<name>/migrations`), and `config.attributes` carrying the owner name and an open
@@ -172,10 +172,12 @@ dropping the forwarding properties is a follow-up once PR #80 has merged (see op
   rule "kernel depends on no module".
 - Command: `python -m kernel.migrations upgrade` runs Alembic `upgrade head` for `kernel` first, then
   every module owner in name order. `downgrade` runs `downgrade base` in reverse order; `current` prints
-  each owner's revision. This is the "one command" of the scope ruling. A bare `alembic upgrade head`
-  cannot address several independent histories from one ini file; the issue's Done when is met by this
-  command, which runs `upgrade head` on every history (stated in open questions so the reviewer can
-  object).
+  each owner's revision. The URL comes from `DATABASE_URL` (settings) unless `--database-url` is given.
+  Per the decision-maker's ruling on #3, this command is the accepted form of the Done when ("`alembic
+  upgrade head` builds every schema"): it runs Alembic `upgrade head` on every history. It is tested as
+  invoked, in a subprocess against an empty temporary database (U7).
+- Revisions are hand-written (no `script.py.mako`, no `alembic revision` generation): a new revision
+  copies the shape of the owner's latest one.
 - Revision ids are `<owner>_0001`, `<owner>_0002`, ... Every module gets a `<module>_0001` root revision
   now, so the issues that add each module's tables have a known `down_revision` to append to.
 - `kernel_0001` runs `CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public` and the same for
@@ -193,6 +195,12 @@ dropping the forwarding properties is a follow-up once PR #80 has merged (see op
 `docker/postgres/Dockerfile` builds `FROM postgis/postgis:16-3.5` (Debian, PostgreSQL 16, PGDG apt
 repository already configured) and installs `postgresql-16-pgvector`. Compose builds it as
 `afi-postgres:dev`. Same PostgreSQL major version as today, so an existing data volume stays readable.
+The `postgis/postgis` image ships an init script (`/docker-entrypoint-initdb.d/10_postgis.sh`) that, on
+a fresh volume, creates `template_postgis` and installs `postgis`, `postgis_topology`, `fuzzystrmatch`
+and `postgis_tiger_geocoder` (schemas `topology`, `tiger`, `tiger_data`) in the configured database,
+outside any migration history. Our Dockerfile deletes that script, so the image only makes the
+extensions **available** and `kernel_0001` is the only thing that creates them. U7 checks the compose
+database itself (not just temporary databases) for extensions and schemas outside the migrations.
 Issue #17 (S1-12, full Compose stack) can take this image over; it is introduced here because the scope
 ruling keeps the extensions in this issue, and deferring would leave `kernel_0001` failing on the
 current image.
@@ -201,14 +209,30 @@ current image.
 `api` and `worker` depend on it with `service_completed_successfully`. Database, user and password
 defaults become `afi` / `afi` / `afi_local`.
 
-**Schema isolation.** Two checks. Static (`app/tests/test_schema_isolation.py`, runs everywhere, no
-DB): for every module, its source and migration files may only name its own schema (in `schema=`
-keywords, module-level `SCHEMA = "..."` literals, `ForeignKey("<schema>.<table>.<col>")` strings, and
-SQL string literals after `FROM|JOIN|INTO|UPDATE|REFERENCES|TABLE`), and may not import `SCHEMA` from
-another module's contract; every module has a `migrations/` folder with exactly one root revision
-`<module>_0001`. Runtime (integration, after a full upgrade on an empty database): no foreign key and no
-view crosses schemas, and no table exists outside the owner schemas except PostGIS's own
-`public.spatial_ref_sys`.
+**Schema isolation.** Per the decision-maker's ruling on #3, "no module joins across schemas" is
+delivered as checks with stated limits, not as a proof. Two checks:
+
+- Static (`app/tests/test_schema_isolation.py`, runs everywhere, no DB). For every module, its code and
+  its non-docstring string literals may name only its own schema: `schema=` keyword literals,
+  module-level `SCHEMA = "..."` literals, `ForeignKey("<schema>.<table>.<col>")` strings, imports of
+  `SCHEMA` from another module's contract, and, inside string literals that read as SQL (they start,
+  after whitespace, with `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `WITH`, `CREATE`, `ALTER` or `DROP`),
+  any qualified name `<other>.<identifier>` or `"<other>"."<identifier>"`. Docstrings are skipped and
+  prose is never matched, so the existing docstring "load AFI files into proc_contracts." at
+  `modules/proc_importers/contract.py:1` is not a violation (it is a regression case in the checker's
+  own tests). Every module also has a `migrations/` folder with exactly one root revision
+  `<module>_0001`.
+- Runtime (integration, after a full upgrade on an empty database, and on the compose database): no
+  foreign key and no view crosses schemas, and no table, schema or extension exists beyond what the
+  migrations create (PostGIS's own `public.spatial_ref_sys` is the one allowed table in `public`).
+
+What these checks **cannot** catch, stated here and in the test module's docstring: a schema named
+through a variable or computed value (`s = "identity"; Table(..., schema=s)`), SQL assembled from
+pieces (f-strings, concatenation, `text()` built at runtime), SQL in a literal that does not start with
+one of the listed keywords, SQL in files outside `platform/modules/`, and any query issued at runtime
+that reads another schema (a hand-written cross-schema `SELECT` creates no catalogue object for the
+runtime check to find). Enforcing this in the database would take one PostgreSQL role per module with
+grants on its own schema only, which the same ruling puts out of scope.
 
 Rejected alternative: one Alembic history with a branch per module and a single shared version table.
 It makes `upgrade head` fail with several heads (`heads` would be needed), puts every module's
@@ -256,9 +280,16 @@ the dispatching session provides; no unit installs anything.
   - `conftest.py:7`: `os.environ.setdefault("AS_OF", "2026-11-27")` replaces `RASSED_AS_OF`. Keep
     `RASSED_TENDER_SOURCE` (still the correct, namespaced name). Do not add fixtures (U7 does).
   - `scripts/or_demo.py:1,10`: `RASSED_AS_OF` becomes `AS_OF` in the docstring and the `setdefault`.
-- **Tests** (`kernel/tests/test_config.py`; every test builds settings with `_env_file=None` and clears
-  `DATABASE_URL`, `REDIS_URL`, `AS_OF`, `RASSED_*` with `monkeypatch.delenv(..., raising=False)` first,
-  because `conftest.py` sets defaults at import):
+- **Tests** (`kernel/tests/test_config.py`). Isolation first: `Settings(_env_file=None)` does **not**
+  reach the nested `RassedSettings` built by `default_factory`, which would still read `REPO_ROOT/.env`.
+  So the file defines one fixture `isolated(monkeypatch)` that (a) deletes `DATABASE_URL`, `REDIS_URL`,
+  `AS_OF` and every `RASSED_*` variable from the environment (`monkeypatch.delenv(..., raising=False)`;
+  `conftest.py` sets some at import), and (b) sets `env_file` to `None` in both classes' config for the
+  test's duration (`monkeypatch.setitem(Settings.model_config, "env_file", None)` and the same for
+  `RassedSettings.model_config`). Every test below uses it, so no test reads the developer's `.env`.
+  One more test proves the isolation: `test_isolation_ignores_dotenv` points both classes' `env_file`
+  at a `tmp_path` file containing `RASSED_TENDER_SOURCE=json` and `AS_OF=2000-01-01`, checks those
+  values are read, then applies the isolation and checks the defaults (`"db"`, `None`) come back.
   - `test_default_database_is_neutral` (the #71 regression test, fails before): parse
     `Settings(_env_file=None).database_url` with `sqlalchemy.engine.make_url`; `database == "afi"`,
     `username == "afi"`, and `"rassed"` does not appear in the URL.
@@ -319,10 +350,13 @@ the dispatching session provides; no unit installs anything.
     FROM postgis/postgis:16-3.5
     RUN apt-get update \
      && apt-get install -y --no-install-recommends postgresql-16-pgvector \
-     && rm -rf /var/lib/apt/lists/*
+     && rm -rf /var/lib/apt/lists/* \
+     && rm -f /docker-entrypoint-initdb.d/10_postgis.sh
     ```
-    with a comment: PostgreSQL 16 with PostGIS and pgvector, both extensions created by
-    `kernel_0001`.
+    with a comment: PostgreSQL 16 with PostGIS and pgvector made available; the base image's init script
+    is removed because it would install `postgis`, `postgis_topology`, `fuzzystrmatch` and the tiger
+    geocoder outside the migrations; `kernel_0001` creates the two extensions the platform uses.
+    Leave `/usr/local/bin/update-postgis.sh` alone (it only runs when invoked).
   - `docker-compose.yml`:
     - `postgres`: replace `image: pgvector/pgvector:pg16` with `build: { context: docker/postgres }`
       and `image: afi-postgres:dev`; defaults `POSTGRES_DB: ${POSTGRES_DB:-afi}`,
@@ -353,11 +387,18 @@ the dispatching session provides; no unit installs anything.
       `RASSED_AS_OF` remain accepted but deprecated; the `RASSED_*` product rows stay.
     - A short "Base de données" subsection: one schema per module, named after the module; a module adds
       tables only as a migration in `platform/modules/<module>/migrations/` with ids `<module>_000N`; no
-      module reads another module's schema (checked by `app/tests/test_schema_isolation.py`).
-    - Upgrade note for an existing local volume created with the old `rassed` defaults: either set
-      `POSTGRES_DB=rassed`, `POSTGRES_USER=rassed`, `POSTGRES_PASSWORD=rassed_local` in `.env` to keep it,
-      or `docker compose down -v` and reload with `rassed import-afi` (the data comes from the AFI files).
-      Tables created by the old runtime code are adopted by the baseline migration.
+      module reads another module's schema (checked, within stated limits, by
+      `app/tests/test_schema_isolation.py` and the integration tests); the database holds only what the
+      migrations create (no hand-made tables, schemas or extensions), which an integration test checks.
+    - Upgrade note for an existing local volume created with the old `rassed` defaults: keep it by
+      setting `POSTGRES_DB=rassed`, `POSTGRES_USER=rassed`, `POSTGRES_PASSWORD=rassed_local` in `.env`
+      (a `.env` copied from the old `.env.example` already has them). The new image reads the same
+      PostgreSQL 16 volume, its init scripts do not run on a non-empty volume, and the baseline migration
+      adopts the tables created by the old code. Warn explicitly: **do not delete the volume**
+      (`docker compose down -v`) to switch names: `proc_contracts.lifecycle_events` holds the steps people
+      recorded and confirmed, which exist only in the database; `rassed import-afi` restores lots and plan
+      items, not those events. `down -v` appears in the README only inside this warning, never as a
+      step to follow.
 - **Tests:** none in pytest (no Python). Verified by `docker compose config -q` here and by the image
   test after the build (U7's integration tests run against this image).
 - **Done when:** `docker compose config -q` exits 0 and the README commands match the code.
@@ -367,9 +408,9 @@ the dispatching session provides; no unit installs anything.
 - **Module:** `platform/kernel`
 - **Depends on:** U2 (Alembic installed; `kernel.testing.temporary_database`)
 - **Files:** `platform/kernel/migrations/__init__.py` (new), `platform/kernel/migrations/__main__.py`
-  (new), `platform/kernel/migrations/env.py` (new), `platform/kernel/migrations/script.py.mako` (new),
+  (new), `platform/kernel/migrations/env.py` (new),
   `platform/kernel/migrations/versions/kernel_0001_extensions.py` (new),
-  `platform/kernel/tests/test_migrations.py` (new)
+  `platform/kernel/tests/test_migrations.py` (new). No `script.py.mako`: revisions are hand-written.
 - **Change:**
   - `kernel/migrations/__init__.py`:
     - `@dataclass(frozen=True) class Owner: name: str; versions: Path`.
@@ -391,7 +432,9 @@ the dispatching session provides; no unit installs anything.
     - `heads(owners_=None) -> dict[str, str]`: owner to its head revision from
       `ScriptDirectory.from_config`; raises `ValueError` if an owner has more than one head.
     - `main(argv: list[str] | None = None) -> int`: `argparse` with subcommands `upgrade`, `downgrade`,
-      `current` and an optional `--database-url`; prints one line per owner; returns 0.
+      `current` and an optional `--database-url` (default: `DATABASE_URL` through settings); prints one
+      line per owner (`<owner> <revision>`); returns 0, or 1 with the error on stderr when a migration
+      fails. Never print the URL (it carries a password).
   - `kernel/migrations/__main__.py`: `raise SystemExit(main())`.
   - `kernel/migrations/env.py`: reads `owner` and `connection` from `context.config.attributes`
     (offline mode is not supported: raise a clear error). On the connection: `SELECT
@@ -400,8 +443,6 @@ the dispatching session provides; no unit installs anything.
     version_table_schema=owner, target_metadata=None, transactional_ddl=True)`; then
     `with context.begin_transaction(): context.run_migrations()`. The owner name is validated against
     `^[a-z][a-z0-9_]*$` before it is interpolated.
-  - `script.py.mako`: the standard Alembic template, plus a header comment that a module's migration
-    names only its own schema through a module-level `SCHEMA = "<owner>"` constant.
   - `versions/kernel_0001_extensions.py`: `revision = "kernel_0001"`, `down_revision = None`;
     upgrade: `CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public`, then the same for `postgis`;
     downgrade: `DROP EXTENSION IF EXISTS postgis` then `vector`, without `CASCADE` (a downgrade must not
@@ -449,9 +490,11 @@ the dispatching session provides; no unit installs anything.
     `list_lots`, `list_plan`, `apply_event`, `list_events` in it. Behaviour on a migrated database is
     unchanged.
 - **Tests** (`tests/test_runtime_tables.py`, `@pytest.mark.integration`, skip without `db_available()`,
-  **no** `afi_data` marker: lots come from `tests/helpers.py` `lot()`):
+  **no** `afi_data` marker: lots come from `tests/helpers.py`, whose `lot(n, status, ...)` requires both
+  arguments, e.g. `lot(1, get_args(TenderStatus)[0], opening=-10)` with `TenderStatus` from
+  `modules.proc_contracts.contract`, so the test does not hard-code a status that PR #80 might rename):
   - `test_adapter_does_not_create_tables` (the #70 regression test, fails before because `create_all`
-    ran): in `temporary_database()`, `SqlRepository(create_engine(url)).replace_all([lot(...)], [])`
+    ran): in `temporary_database()`, `SqlRepository(create_engine(url)).replace_all([that lot], [])`
     raises `SchemaNotMigrated`; afterwards `sqlalchemy.inspect(engine).get_table_names(schema=
     "proc_contracts")` is empty and the schema itself does not exist.
   - `test_reads_on_unmigrated_database_raise_schema_not_migrated`: `list_lots()`, `list_plan()`,
@@ -460,32 +503,31 @@ the dispatching session provides; no unit installs anything.
     `create_all` nor `ensure_schema` (cheap guard against reintroduction).
 - **Done when:** `pytest modules/proc_contracts -rs` green, `lint-imports` passes.
 
-### U6: Root revisions for every other module
+### U6a and U6b: Root revisions for the twelve other modules
 
-- **Module:** the twelve other modules, new files only (one per module, from one template)
-- **Depends on:** U2 (Alembic installed)
-- **Files** (all new): `platform/modules/<m>/migrations/<m>_0001_schema.py` for `<m>` in `audit`,
-  `guards`, `identity`, `inference`, `insights`, `language`, `proc_importers`, `proc_legal`, `proc_or`,
-  `proc_rules`, `retrieval`, `voice`; plus `platform/kernel/tests/test_module_revisions.py` (new).
-  Twelve files exceed the usual five, but each is the same ten-line template with one name changed, so
-  one context holds it easily. None of these paths is touched by PR #80 or PR #81.
+Two units with the same template, split to stay near the file budget. New files only; none of these
+paths is touched by PR #80 or PR #81.
+
+- **Module:** U6a: `audit`, `guards`, `identity`, `inference`, `insights`, `language`. U6b:
+  `proc_importers`, `proc_legal`, `proc_or`, `proc_rules`, `retrieval`, `voice`.
+- **Depends on:** U2 (Alembic installed). Neither depends on U5 or on the other: each writes only its
+  six files, and the "every module has a root revision" test lives in U8 (wave 3).
+- **Files** (all new): `platform/modules/<m>/migrations/<m>_0001_schema.py` for each `<m>` of the unit.
 - **Change:** each file: docstring "Root revision of the `<m>` schema; tables are added by the issue that
   implements the module, as `<m>_0002` and later."; `revision = "<m>_0001"`, `down_revision = None`,
   `branch_labels = None`, `depends_on = None`, `SCHEMA = "<m>"`; `upgrade()` runs
   `op.execute(f'CREATE SCHEMA IF NOT EXISTS "{SCHEMA}"')` (already done by `env.py`, kept so the
   revision states what it owns); `downgrade()` does nothing (the schema holds the version table).
-- **Tests** (`kernel/tests/test_module_revisions.py`, unit, no DB, reads files with `ast`, imports no
-  module): for every directory under `platform/modules/` (same rule as
-  `app/tests/test_architecture.py:15-19`), `migrations/` exists, exactly one file defines
-  `down_revision = None`, its `revision` is `"<m>_0001"`, and every `SCHEMA` literal in the folder equals
-  `<m>`. Fails before (no folders).
-- **Done when:** `pytest kernel -rs` green.
+- **Tests:** these files are data for the runner; their behaviour is tested in wave 3 by U8
+  (`test_every_module_has_one_root_revision`, static) and U7 (`test_upgrade_builds_every_schema_on_empty_database`,
+  integration). In-wave check: `python -m py_compile` on each new file.
+- **Done when:** the six files compile; `pytest -rs` and `lint-imports` still pass.
 
 ### U7: Full upgrade on an empty database, schema isolation at runtime, test fixture
 
 - **Module:** `platform/kernel` tests, `platform/conftest.py`, and one new test file in
   `platform/modules/proc_contracts/tests/`
-- **Depends on:** U1 (conftest edited there), U4 (runner), U5 and U6 (module histories)
+- **Depends on:** U1 (conftest edited there), U4 (runner), U5, U6a and U6b (module histories)
 - **Files:** `platform/kernel/tests/test_migrations_all.py` (new), `platform/conftest.py`,
   `platform/modules/proc_contracts/tests/test_baseline_migration.py` (new)
 - **Change:**
@@ -496,56 +538,111 @@ the dispatching session provides; no unit installs anything.
     collection does not need a database. Tests that use `temporary_database()` are unaffected.
   - `kernel/tests/test_migrations_all.py` (all `@pytest.mark.integration`, skip without
     `db_available()`, each inside `temporary_database()`; reads modules only through SQL and paths):
-    - `test_upgrade_builds_every_schema_on_empty_database` (the Done when): after `upgrade(url)`, the set
-      of schemas outside `pg_catalog`, `information_schema`, `pg_toast*`, `public` equals
-      `{o.name for o in owners()}`, which is `kernel` plus every directory under `modules/`;
-      `current(url) == heads()`; `proc_contracts` has `tender_lots`, `plan_items`, `lifecycle_events`.
+    - A module docstring stating what the runtime checks cannot catch (copied from the Approach's
+      "cannot catch" paragraph): they inspect catalogue objects, so a query that reads another schema at
+      runtime is invisible to them.
+    - Shared helper in the file: `assert_database_matches_migrations(url)` checks (1) the set of schemas
+      outside `pg_catalog`, `information_schema`, `pg_toast*` and `public` equals
+      `{o.name for o in owners()}`; (2) the set of extensions in `pg_extension` equals
+      `{"plpgsql", "vector", "postgis"}`; (3) every table is in an owner schema, except
+      `public.spatial_ref_sys`; (4) `current(url) == heads()`.
+    - `test_command_upgrades_empty_database` (the Done when, as invoked, per ruling 1): in
+      `temporary_database()`, run `subprocess.run([sys.executable, "-m", "kernel.migrations",
+      "upgrade"], cwd=<platform dir>, env=os.environ | {"DATABASE_URL": url}, capture_output=True,
+      timeout=300)`; exit code 0; then `assert_database_matches_migrations(url)` and `proc_contracts`
+      has `tender_lots`, `plan_items`, `lifecycle_events`. Then run the same command with `current`:
+      exit 0 and one line per owner. Fails before (no `kernel.migrations` module).
+    - `test_upgrade_builds_every_schema_on_empty_database`: the same through the `upgrade(url)` function
+      (keeps the failure readable when only the subprocess wiring breaks).
+    - `test_configured_database_matches_migrations`: on the configured `DATABASE_URL` itself (the compose
+      database in the image test, already migrated by the `migrate` service or the conftest fixture),
+      `assert_database_matches_migrations(get_settings().database_url)`. This is the check that catches
+      objects the PostgreSQL image creates outside the migrations (such as `postgis_topology` and the
+      `topology`/`tiger` schemas); temporary databases cannot see them because they are created from
+      `template1`. It fails (it does not skip) when it finds extra objects, and the failure lists them:
+      the configured database is meant to hold only migrated objects, which the README's "Base de
+      données" subsection states.
     - `test_no_foreign_key_crosses_schemas`: `pg_constraint` with `contype = 'f'` joined to the
       namespaces of `conrelid` and `confrelid` returns no row with different namespaces.
     - `test_no_view_reads_another_schema`: `information_schema.view_table_usage` returns no row where
       `view_schema <> table_schema`.
-    - `test_no_stray_tables`: every table in the database is in an owner schema, except
-      `public.spatial_ref_sys` (PostGIS).
     - `test_full_round_trip`: `downgrade(url)` then `upgrade(url)` succeeds and `current == heads`.
     - `test_upgrade_twice_is_a_no_op`.
   - `modules/proc_contracts/tests/test_baseline_migration.py` (all `@pytest.mark.integration`, skip
     without `db_available()`, each inside `temporary_database()`, no `afi_data`; lots from
-    `tests/helpers.py`):
+    `tests/helpers.py` as `lot(1, get_args(TenderStatus)[0], opening=-10)`, since `lot()` requires `n` and
+    `status`):
     - `test_baseline_matches_adapter_tables`: after `kernel.migrations.upgrade(url)`, for each table in
-      `adapters.sql.metadata`, the column names, nullability, primary key columns and indexed columns
-      reported by `sqlalchemy.inspect` equal those declared on the adapter's `Table`, and the database
-      has no extra table in `proc_contracts` besides `alembic_version`. This is the drift guard: an
-      adapter change without a new migration fails it.
+      `adapters.sql.metadata`, the column names, **types**, nullability, primary key columns and indexed
+      columns reported by `sqlalchemy.inspect` equal those declared on the adapter's `Table`, and the
+      database has no extra table in `proc_contracts` besides `alembic_version`. Types are compared as
+      strings compiled with the PostgreSQL dialect (`col.type.compile(dialect=postgresql.dialect())`
+      on both sides, the adapter's `JSON().with_variant(JSONB(), "postgresql")` resolving to `JSONB`),
+      after one documented normalisation: `FLOAT` equals `DOUBLE PRECISION` (PostgreSQL stores `float`
+      as `double precision`). Lengths are compared (`VARCHAR(16)` differs from `VARCHAR(32)`), as is
+      `TIMESTAMP WITH` versus `WITHOUT TIME ZONE`. Add another normalisation only for a pure dialect
+      alias, with a comment, never to hide a length or timezone difference. This is the drift guard: an
+      adapter change without a new migration fails it. A second case proves the guard bites: a copy of
+      one adapter table with one column's `String(16)` changed to `String(32)` is reported as different
+      by the same comparison function.
     - `test_baseline_adopts_runtime_created_tables`: simulate an existing deployment with
       `ensure_schema(engine, "proc_contracts")` plus `adapters.sql.metadata.create_all(engine)` (what the
       old runtime code did) and insert one synthetic lot; then `kernel.migrations.upgrade(url)` succeeds,
       `current(url)["proc_contracts"] == "proc_contracts_0001"`, and the lot is still there.
-    - `test_round_trip_after_migration`: after `upgrade`, `SqlRepository(engine).replace_all([lot()],
+    - `test_round_trip_after_migration`: after `upgrade`, `SqlRepository(engine).replace_all([that lot],
       [])` then `list_lots()` returns that lot; `apply_event`/`list_events` round-trip one event.
 - **Done when:** `pytest -rs` green; in the image test (PostgreSQL up) these tests run and pass.
 
 ### U8: Static schema-isolation check
 
 - **Module:** `platform/app/tests` (architecture tests)
-- **Depends on:** U5, U6 (it scans their migration files)
+- **Depends on:** U5, U6a, U6b (it scans their migration files)
 - **Files:** `platform/app/tests/test_schema_isolation.py` (new)
-- **Change:** a checker `schema_violations(owner: str, source: str, module_names: set[str]) ->
-  list[str]` defined in the test file (it parses with `ast`, imports nothing from `modules`), and tests
-  that apply it to every `.py` file under each `modules/<m>/` (including `adapters/`, `migrations/`,
-  `tests/`). A violation is, for `other` in `module_names - {owner}`:
-  - a `schema=` keyword argument whose value is the string literal `other`;
-  - a module-level assignment `SCHEMA = "<literal>"` whose literal is not `owner`;
-  - a string literal matching `(?i)\b(from|join|into|update|references|table)\s+"?<other>"?\s*\.`;
-  - a string literal argument of a call named `ForeignKey` that starts with `<other>.`;
-  - an `ImportFrom` of `SCHEMA` from `modules.<other>.contract`.
+- **Change:** a module docstring that states what the check cannot catch (the Approach's "cannot catch"
+  paragraph, nearly verbatim: variables or computed schema names, SQL assembled from pieces, SQL
+  literals not starting with a listed keyword, files outside `platform/modules/`, runtime queries), and
+  a checker `schema_violations(owner: str, source: str, module_names: set[str]) -> list[str]` defined in
+  the test file (it parses with `ast`, imports nothing from `modules`), applied to every `.py` file under
+  each `modules/<m>/` (including `adapters/`, `migrations/`, `tests/`).
+  - **Skipped:** docstrings (the first statement of a module, class or function when it is a string
+    constant). Comments are invisible to `ast` already. Other string literals are inspected only by the
+    rules below; plain prose never matches them.
+  - **A violation is**, for `other` in `module_names - {owner}`:
+    - a `schema=` keyword argument whose value is the string literal `other`;
+    - a module-level assignment `SCHEMA = "<literal>"` whose literal is not `owner`;
+    - a string literal argument of a call named `ForeignKey` (attribute or bare name) that starts with
+      `<other>.`;
+    - an `ImportFrom` of the name `SCHEMA` from `modules.<other>.contract`;
+    - an SQL string literal (it matches `(?is)^\s*(select|insert|update|delete|with|create|alter|drop)\b`)
+      that contains a qualified name of another schema, matched by
+      `(?i)(?<![\w.])"?<other>"?\."?[a-z_][a-z0-9_]*` (so `identity.users`, `"identity"."users"`; the
+      comma-join `SELECT * FROM audit.entries a, identity.users u` is flagged through `identity.users`).
 - **Tests:**
-  - `test_checker_flags_cross_schema_access`: synthetic sources for each rule above flag a violation
-    (e.g. owner `audit` with `'SELECT * FROM identity.users'`, `Table("x", m, schema="identity")`,
-    `ForeignKey("identity.users.id")`, `from modules.identity.contract import SCHEMA`).
-  - `test_checker_accepts_own_schema`: the same shapes naming the owner, and an ordinary French or
-    English sentence containing a module name followed by a full stop, produce no violation (boundary
-    against false positives).
-  - `test_no_module_reads_another_schema`: run over the real tree; no violation.
+  - `test_checker_flags_cross_schema_access`: one synthetic source per rule flags a violation, owner
+    `audit`: `'SELECT * FROM identity.users'`; `'select a.x from audit.entries a, identity.users u where
+    a.user_id = u.id'` (comma join); `'INSERT INTO "identity"."users" VALUES (1)'`;
+    `Table("x", m, schema="identity")`; `SCHEMA = "identity"`; `ForeignKey("identity.users.id")` and
+    `sa.ForeignKey("identity.users.id")`; `from modules.identity.contract import SCHEMA`.
+  - `test_checker_accepts_own_schema_and_prose` (no false positives): the same shapes naming `audit`
+    itself; the existing docstring text `"""proc_importers public contract: load AFI files into
+    proc_contracts."""` checked with owner `proc_importers` (regression case for the prose finding); the
+    same sentence as an ordinary non-docstring string literal (not SQL, so not matched); a French
+    sentence `"Mise à jour de identity. Voir la note."`; a task name such as `"language.detect"` in a
+    non-SQL literal.
+  - `test_checker_known_limits` documents the stated limits as executable facts: a schema passed
+    through a variable (`s = "identity"; Table("x", m, schema=s)`) and an f-string query are **not**
+    flagged (asserts an empty list), so a future reader sees the boundary instead of assuming coverage.
+  - `test_no_module_reads_another_schema`: run over the real tree; no violation. No module names
+    another schema today, so this test passes before and after the change. It is a guard for later
+    changes; the checker tests above carry the fail-before evidence. Residual false-positive risk: a
+    non-docstring literal that starts with an SQL verb in prose ("Update ...") and contains
+    `<other module>.<word>` would be flagged; the remedy is rewording the literal, not widening the
+    checker.
+  - `test_every_module_has_one_root_revision` (moved here from U6 to remove the same-wave dependency):
+    for every directory under `platform/modules/` (same rule as `app/tests/test_architecture.py:15-19`),
+    `migrations/` exists, exactly one file in it assigns `down_revision = None`, that file's `revision`
+    is `"<m>_0001"`, and every `SCHEMA` literal in the folder equals `<m>`. Read with `ast`, no import.
+    Fails before (no folders).
 - **Done when:** `pytest app -rs` green.
 
 ## Dispatch waves
@@ -553,8 +650,8 @@ the dispatching session provides; no unit installs anything.
 | Wave | Units | Why these can run together |
 | --- | --- | --- |
 | 1 | U1, U2, U3 | No dependency. Disjoint files: U1 config/conftest/or_demo, U2 pyproject + kernel/testing, U3 compose/docker/.env.example/README. U2 adds Alembic; the session reinstalls before wave 2. |
-| 2 | U4, U5, U6 | All need Alembic (U2) and U4/U5 need `kernel.testing` (U2). Disjoint new folders: `kernel/migrations/` + `kernel/tests/test_migrations.py`, `proc_contracts/migrations/` + `adapters/sql.py` + `proc_contracts/tests/test_runtime_tables.py`, twelve module `migrations/` + `kernel/tests/test_module_revisions.py`. U4's integration tests use only the kernel owner, so they do not race the module files being written. |
-| 3 | U7, U8 | U7 needs U1 (conftest), U4, U5, U6; U8 needs U5, U6. Disjoint files: `kernel/tests/test_migrations_all.py` + `conftest.py` + `proc_contracts/tests/test_baseline_migration.py` versus `app/tests/test_schema_isolation.py`. |
+| 2 | U4, U5, U6a, U6b | All need Alembic (U2) and U4/U5 need `kernel.testing` (U2). Disjoint files: `kernel/migrations/` + `kernel/tests/test_migrations.py`; `proc_contracts/migrations/` + `adapters/sql.py` + `proc_contracts/tests/test_runtime_tables.py`; six module `migrations/` files each for U6a and U6b. No unit's test reads another unit's output: U4's integration tests use only the kernel owner, U5's tests use only the adapter on an unmigrated database, U6a/U6b have no test of their own in this wave (their test is in U8). |
+| 3 | U7, U8 | U7 needs U1 (conftest), U4, U5, U6a, U6b; U8 needs U5, U6a, U6b. Disjoint files: `kernel/tests/test_migrations_all.py` + `conftest.py` + `proc_contracts/tests/test_baseline_migration.py` versus `app/tests/test_schema_isolation.py`. |
 
 ## Test strategy
 
@@ -566,14 +663,15 @@ it, not against the implementation:
 | Shared settings and DB have neutral names (#71) | `test_default_database_is_neutral`, `test_shared_settings_have_no_product_prefix`, `test_as_of_reads_the_neutral_name` | default URL names `rassed`; class prefix is `RASSED_`; `AS_OF` is ignored |
 | Product settings namespaced, old names still work | `test_product_settings_are_namespaced`, `test_legacy_names_still_work`, `test_legacy_names_warn` | no `rassed` namespace; no warning |
 | Tables are not created at runtime (#70) | `test_adapter_does_not_create_tables`, `test_reads_on_unmigrated_database_raise_schema_not_migrated` | `create_all` ran on write |
-| One command builds every schema on an empty DB (#3 Done when) | `test_upgrade_builds_every_schema_on_empty_database` | no migrations exist |
-| Extensions present | `test_kernel_upgrade_on_empty_database` | no `CREATE EXTENSION` |
-| One history per module, each with a root revision | `test_module_revisions`, `test_owners_discovery`, `test_kernel_history_has_one_head` | no folders |
-| No module joins across schemas | `test_no_module_reads_another_schema` (static), `test_no_foreign_key_crosses_schemas`, `test_no_view_reads_another_schema`, `test_no_stray_tables` (runtime) | check does not exist |
+| `python -m kernel.migrations upgrade` builds every schema on an empty DB (#3 Done when, ruling 1) | `test_command_upgrades_empty_database` (subprocess, as invoked), `test_upgrade_builds_every_schema_on_empty_database` | no `kernel.migrations` module |
+| Extensions present, nothing created outside migrations | `test_kernel_upgrade_on_empty_database`, `test_configured_database_matches_migrations` (compose DB) | no `CREATE EXTENSION`; the PostGIS image's init script would add `postgis_topology` and the tiger schemas |
+| One history per module, each with a root revision | `test_every_module_has_one_root_revision` (U8), `test_owners_discovery`, `test_kernel_history_has_one_head` | no folders |
+| No module joins across schemas, within stated limits (ruling 2) | `test_no_module_reads_another_schema`, `test_checker_flags_cross_schema_access`, `test_checker_accepts_own_schema_and_prose`, `test_checker_known_limits` (static), `test_no_foreign_key_crosses_schemas`, `test_no_view_reads_another_schema`, `assert_database_matches_migrations` (runtime) | checker does not exist |
 | Baseline adopts runtime-created tables and matches the adapter | `test_baseline_adopts_runtime_created_tables`, `test_baseline_matches_adapter_tables`, `test_round_trip_after_migration` (U7) | no baseline exists |
 
 Commands, from `platform/`: `lint-imports`, `pytest -rs`. In GitHub CI there is no PostgreSQL, so every
-`integration` test skips there (unchanged); the static checks (U6, U8, U1, U4 unit tests) run in CI.
+`integration` test skips there (unchanged); the static checks (U1, U4 unit tests, U5's source guard,
+U8) run in CI.
 The integration tests run in the image-test stage, where compose (from this branch) starts the new
 PostgreSQL image, the `migrate` service runs, and `DATABASE_URL` points at a superuser able to create
 temporary databases and extensions. `afi_data` tests still skip without AFI files; none of the new tests
@@ -598,8 +696,15 @@ part by the adoption test).
 - **Two processes migrating at once** (`migrate` service plus a developer, or a future second
   replica): the transaction-scoped advisory lock serialises them.
 - **Owner with no `migrations/` folder or no `contract.py`, or a `_private` folder**: not an owner
-  (U4 discovery test). A new module added later without a `migrations/` folder fails U6's test, which
-  is the intended prompt to add its root revision.
+  (U4 discovery test). A new module added later without a `migrations/` folder fails U8's
+  `test_every_module_has_one_root_revision`, which is the intended prompt to add its root revision.
+- **Fresh compose volume on the PostGIS image**: the base image's init script is deleted, so the
+  configured database holds only what the migrations create (U3; checked by
+  `test_configured_database_matches_migrations`). An existing volume never runs init scripts.
+- **Existing volume with recorded lifecycle events**: kept, never reset; the README forbids
+  `down -v` as an upgrade path because those events cannot be re-imported (U3).
+- **A developer's `.env`** with product or legacy names: settings tests are isolated from it through
+  both classes' `env_file` (U1, `test_isolation_ignores_dotenv`).
 - **Owner name with a quote or uppercase**: rejected before interpolation into SQL (U4).
 - **Legacy and neutral env names both set**: neutral wins, no warning (U1). Legacy only: works, warns.
   `AS_OF=""`: `None` (today).
@@ -663,10 +768,15 @@ part by the adoption test).
 
 ## Risks and open questions
 
-- Non-blocking: the issue's Done when names `alembic upgrade head`. This plan delivers it as
-  `python -m kernel.migrations upgrade`, which runs Alembic `upgrade head` on every module history,
-  because one ini file cannot address independent per-module histories. Assumed acceptable per the scope
-  ruling ("one command that upgrades all of them").
+- Decided (ruling 1 on #3): the Done when is delivered as `python -m kernel.migrations upgrade`, which
+  runs Alembic `upgrade head` on every history, and is tested as invoked (`test_command_upgrades_empty_database`).
+- Decided (ruling 2 on #3): "no module joins across schemas" is delivered as static and runtime checks
+  with stated limits (Approach, and the docstrings of both test files); per-module database roles are
+  out of scope.
+- Non-blocking: the deleted init script is located by its current path in the `postgis/postgis`
+  image (`/docker-entrypoint-initdb.d/10_postgis.sh`). If a later base tag renames it, `rm -f` is
+  silent, but `test_configured_database_matches_migrations` fails in the image test and names the extra
+  extensions and schemas.
 - Non-blocking: `postgis/postgis` publishes `linux/amd64` images; on arm64 machines Docker emulates it
   (slower, works). If that matters, #17 can switch to a multi-arch base.
 - Non-blocking: hosting (Railway) needs a PostgreSQL with both extensions available and a role allowed
@@ -685,10 +795,15 @@ part by the adoption test).
 2. Image test (`/dockerize-local`): compose builds `afi-platform:dev` and `afi-postgres:dev`; `migrate`
    exits 0; `docker compose run --rm api python -m kernel.migrations current` lists `kernel` and the 13
    module owners at their `_0001` heads; `pytest -rs` inside the image runs the integration tests of U2,
-   U4, U5, U7 (not skipped) and they pass; `/health` answers as before.
-3. Manual, on an empty volume: `docker compose down -v && docker compose up -d`; `psql` `\dn` shows one
-   schema per module plus `kernel`; `\dx` shows `vector` and `postgis`. With AFI data present,
-   `rassed import-afi` then the API's watchlist works as before.
+   U4, U5, U7 (not skipped), including `test_configured_database_matches_migrations` on the compose
+   database, and they pass; `/health` answers as before. The image test uses its own compose project
+   (`afi-<folder>`), so its volume is fresh and nobody's existing volume is touched.
+3. Manual, on a fresh volume without touching an existing one: `docker compose -p afi-check up -d`
+   (a separate project name gives a separate, empty volume); `psql` `\dn` shows one schema per module
+   plus `kernel` and `public`, and no `topology` or `tiger`; `\dx` shows `plpgsql`, `vector`, `postgis`
+   only. Then `docker compose -p afi-check down` (without `-v` is fine; removing that throwaway project's
+   volume is also safe since it holds no recorded events). On the developer's own stack, with AFI data
+   present, `rassed import-afi` then the API's watchlist works as before.
 4. Regression signals after merge: a module adding a table without a migration (U5's adapter guard,
    U7's baseline-vs-adapter test), a module referencing another schema (U8), `api` failing to start
    because `migrate` failed (compose `depends_on`).
@@ -707,5 +822,56 @@ part by the adoption test).
 
 ## Design review
 
-Filled in by the planner after the Codex audit and red team (`gpt-6.1-sol`, effort `max`), before
-anything is built.
+Round 1, Codex `gpt-6.1-sol` at effort `max`, plus two rulings by the decision-maker recorded on #3.
+
+- **Audit verdict:** DO NOT IMPLEMENT
+- **Red team verdict:** SOUND WITH FIXES
+
+**Raised and fixed**
+
+- *Same-wave dependency (audit blocker, red team major):* U6's test required a root revision for
+  every module, including `proc_contracts`, which U5 writes in the same wave. The test moved to U8
+  (wave 3) as `test_every_module_has_one_root_revision`; U6 now has no in-wave test reading another
+  unit's output, and the waves table states which outputs each wave-2 test reads.
+- *Static checker flags existing prose (audit major):* the regex matched `into proc_contracts.` in the
+  docstring at `modules/proc_importers/contract.py:1`. The checker now skips docstrings and applies its
+  qualified-name rule only to literals that start with an SQL verb. That docstring is a regression case
+  in `test_checker_accepts_own_schema_and_prose`, together with a French sentence and a dotted task
+  name.
+- *Cross-schema joins and variables escape the checks (audit major, red team major):* handled per
+  ruling 2. The SQL rule now flags any qualified name of another schema inside an SQL literal, which
+  catches the audit's comma-join example. The remaining limits (variables, assembled SQL, runtime
+  queries) are stated in the Approach and in both test modules' docstrings, and pinned by
+  `test_checker_known_limits`. There is no attempt at completeness, and per-module roles stay out of
+  scope.
+- *PostGIS image creates objects outside migrations (audit major, red team major):* the base image's
+  `10_postgis.sh` installs `postgis_topology`, `fuzzystrmatch` and the tiger geocoder in the configured
+  database, and its dependent extension would block `DROP EXTENSION postgis`. U3's Dockerfile deletes
+  that init script. `test_configured_database_matches_migrations` checks the compose database itself
+  (extensions exactly `plpgsql`, `vector`, `postgis`; schemas exactly the owners plus `public`), which
+  temporary databases cannot do.
+- *Acceptance command untested (audit major):* handled per ruling 1.
+  `test_command_upgrades_empty_database` runs `python -m kernel.migrations upgrade` and `current` in a
+  subprocess against an empty temporary database, with `DATABASE_URL` set in the environment, as an
+  operator would.
+- *Drift test omitted types (audit minor):* types are now compared, compiled with the PostgreSQL dialect,
+  with one stated normalisation (`FLOAT` equals `DOUBLE PRECISION`), lengths and timezone included. A
+  negative case (`String(16)` changed to `String(32)`) shows the comparison catches it.
+- *`lot()` needs `n` and `status` (audit minor):* every call site in the plan now passes both, taking
+  the status from `get_args(TenderStatus)[0]` so the test does not hard-code a value PR #80 might change.
+- *Units over the file budget (audit minor):* U4 drops `script.py.mako` (revisions are hand-written),
+  which brings it to five files. U6 is split into U6a and U6b with six template files each, and its test
+  file moved to U8.
+- *README reset loses lifecycle events (red team major):* `docker compose down -v` is no longer
+  suggested anywhere. The README keeps the existing volume through `.env` values and warns that
+  `lifecycle_events` cannot be re-imported. The manual verification uses a separate compose project
+  instead of deleting a volume.
+- *Settings tests still read `.env` through the nested class (red team minor):* `_env_file=None` does
+  not reach `default_factory=RassedSettings`. The tests now null `env_file` in both classes' config
+  through a fixture, and `test_isolation_ignores_dotenv` proves the isolation.
+
+**Raised and rejected:** none. Every finding was either fixed or resolved by a ruling.
+
+**Could not be checked:** whether the init-script path and `postgresql-16-pgvector` package hold for
+the `postgis/postgis:16-3.5` tag at build time. Both are checked by the image build and by
+`test_configured_database_matches_migrations` in the image test.
