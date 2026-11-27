@@ -28,8 +28,8 @@ def run_import(from_raw: bool = False) -> ImportReport:
     if from_raw:
         regenerate_clean(s.raw_dir, s.clean_dir, today)
     lots, items = read_clean(s.clean_dir)
-    counts = contracts.replace_all(lots, items)
-    return ImportReport(as_of=s.today(), regenerated_from_raw=from_raw, **counts)
+    report = contracts.replace_all(lots, items)
+    return ImportReport(as_of=s.today(), regenerated_from_raw=from_raw, **report.model_dump())
 
 
 def health() -> ModuleHealth:
