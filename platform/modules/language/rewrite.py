@@ -1,8 +1,8 @@
 """Reply rewriting: a model rewrites a reply in the visitor's language and script, and code checks the result.
 
 The model only produces words. The output is accepted only when every fact of the reply (numbers, dates,
-identifiers, URLs, e-mails, amounts with their unit) survives unchanged, the script, the length and the language
-are plausible. On any rejection or model failure the original reply is returned byte for byte. Nothing the
+identifiers, URLs, e-mails, handles, amounts with their unit) survives unchanged, the numeric facts in the same
+order, the script, the length and the language are plausible. On any rejection or model failure the original reply is returned byte for byte. Nothing the
 visitor wrote or the model returned is logged.
 """
 from collections import Counter
@@ -36,8 +36,17 @@ _INSTRUCTION = (
 )
 
 
-def _facts(text: str) -> Counter:
-    return Counter(f"{t.kind}:{t.canonical}" for t in tokens.fact_tokens(text, lexicon.ARABIZI_WORDS))
+_ORDERED_KINDS = frozenset({"num", "amb", "cmp", "date"})  # numbers, amounts with units, dates: compared in order
+
+
+def _facts(text: str) -> tuple[list[str], Counter]:
+    """(numeric facts in text order, identifiers, URLs, e-mails and handles as a multiset)."""
+    found = tokens.fact_tokens(text, lexicon.ARABIZI_WORDS)
+    ordered = [f"{t.kind}:{t.canonical}" for t in found if t.kind in _ORDERED_KINDS]
+    others = Counter(f"{t.kind}:{t.canonical}" for t in found if t.kind not in _ORDERED_KINDS)
+    if "@" in text or "#" in text:
+        others.update(f"handle:{c.core}" for c in tokens.chunks(text) if c.kind == "handle")
+    return ordered, others
 
 
 def _text_without_facts(text: str) -> str:

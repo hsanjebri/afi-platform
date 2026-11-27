@@ -28,7 +28,7 @@ def test_every_language_has_entries():
     for lang, words in LATN.items():
         assert len(words) >= 30, lang
     for lang, words in ARAB.items():
-        assert len(words) >= 30, lang
+        assert len(words) >= 25, lang  # was 30: words that are ordinary standard Arabic were removed
     assert set(LATN) == {"fr", "en", "de", "tr", "aeb"}
     assert set(ARAB) == {"ar", "aeb", "arq", "ayl"}
 

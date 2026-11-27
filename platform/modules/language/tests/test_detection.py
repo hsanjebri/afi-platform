@@ -71,9 +71,13 @@ def test_repeated_single_cue_counts_once():
 
 
 def test_single_cue_with_majority_share_fires():
+    # A single cue word type reaches a combined score of 2 at most, below the firing minimum of 3: it no longer
+    # switches French off, so the answer is the dialect with low confidence (it used to be confident).
     result = detect("n7eb n7eb n7eb n7eb nous avons", use_model=False)
     assert result.language == "aeb" and result.script == "Latn"
-    assert not result.low_confidence and result.mixed
+    assert result.low_confidence and result.mixed
+    fires = detect("n7eb n7eb 3andi 3andi nous avons", use_model=False)
+    assert fires.language == "aeb" and not fires.low_confidence and fires.mixed
     alone = detect("n7eb n7eb n7eb", use_model=False)
     assert alone.language == "aeb"
 

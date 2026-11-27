@@ -109,6 +109,9 @@ def test_describe_never_contains_url_or_key():
         assert secret not in text
     info = describe(rt)
     assert info["not_built"] == ["transcribe", "speak"]
+    # describe() exposes only a count of tasks, so the ids come from the registry the runtime was built with
     assert info["tasks"] >= 4 and info["models"] == 3
+    task_ids = {t.task for t in rt.registry.list_tasks()}
+    assert {"proc.legal_qa", "proc.summarise", "dalila.route", "proc.embed"} <= task_ids
     assert info["local_destinations"] == {"ollama": True}
     shutdown(rt)

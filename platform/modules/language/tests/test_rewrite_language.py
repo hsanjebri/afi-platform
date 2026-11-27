@@ -49,7 +49,7 @@ def test_arabizi_target_detected_as_aeb_latn_accepted(monkeypatch):
 
 def test_arabic_script_wrong_dialect_confident_rejected(monkeypatch):
     reply = "The file is ready and nothing is wrong, 100 TND."
-    output = "كاين الملف تاعي و قاع ما كاش مشكل، زعما 100 TND"
+    output = "الملف تاعي واش ما كاش مشكل بزاف، دروك 100 TND"
     found = detection.detect(output, use_model=False)
     assert (found.language, found.low_confidence) == ("arq", False)
     out = _run(monkeypatch, reply, output, "aeb", "Arab")
