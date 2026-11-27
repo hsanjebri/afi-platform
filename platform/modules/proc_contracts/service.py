@@ -6,7 +6,7 @@ from kernel.config import get_settings
 from kernel.events import Event, bus
 from kernel.health import ModuleHealth
 from modules.proc_contracts.contract import (
-    SCHEMA, SEVERITY, STEPS, Alert, AlertLevel, EventRejected, LifecycleEvent, PlanItem,
+    SCHEMA, SEVERITY, STEPS, Alert, AlertLevel, EventRejected, LegalReference, LifecycleEvent, PlanItem,
     RecordedEvent, TenderLot, TenderStatus,
 )
 from modules.proc_rules import contract as rules
@@ -153,8 +153,11 @@ def _plural(k: int, word: str) -> str:
     return f"{k} {word}{'s' if k > 1 else ''}"
 
 
-def _message(label: str, milestone: str, level: str, d: int, due: date) -> str:
+def _message(label: str, milestone: str, level: str, d: int, due: date,
+             legal: LegalReference | None = None) -> str:
     when = due.strftime("%d/%m/%Y")
+    if legal is not None and milestone == "j120":
+        when += f" ; 120 jours légaux, art. {legal.article}, {legal.version} : {legal.due.strftime('%d/%m/%Y')}"
     if milestone == "j120" and d < 0:
         text = (f"{label} : validité des offres expirée depuis {_plural(-d, 'jour')} "
                 f"(J120 le {when}), contrat non signé")
@@ -175,20 +178,27 @@ def lot_alerts(lot: TenderLot, as_of: date, policy: rules.AlertPolicy | None = N
     policy = policy or rules.alert_policy()
     label, out = lot_label(lot), []
 
-    def add(milestone, due, level_result, rule_id, kind, status, source, flags):
+    legal = rules.legal_offer_validity(lot.opening)  # shown only once cited (article and version)
+    legal_ref = LegalReference(
+        rule_id=legal.rule_id, due=legal.value, kind=legal.kind, rule_status=legal.status,
+        source=legal.source, article=legal.details["article"], version=legal.details["version"],
+        flags=legal.flags) if legal.details["citable"] else None
+
+    def add(milestone, due, level_result, rule_id, kind, status, source, flags, legal_reference=None):
         d = level_result.details["days_left"]
         out.append(Alert(
             lot_id=lot.id, n=lot.n, lot_label=label, milestone=milestone, due=due, days_left=d,
             level=level_result.value, rule_id=rule_id, kind=kind, rule_status=status, source=source,
-            audience=AUDIENCE[level_result.value], message=_message(label, milestone, level_result.value, d, due),
-            flags=sorted(set(flags + level_result.flags))))
+            audience=AUDIENCE[level_result.value], message=_message(label, milestone, level_result.value, d, due, legal_reference),
+            flags=sorted(set(flags + level_result.flags)), legal_reference=legal_reference))
 
     ms = rules.j120_milestones(lot.opening)  # offer validity: J60, J120-45, J90 checkpoints; J120 deadline
     for milestone, due in ms.value.items():
         r = rules.alert_level(due, as_of, deadline_type="deadline" if milestone == "j120" else "checkpoint",
                               policy=policy)
         if r.value:
-            add(milestone, due, r, ms.rule_id, ms.kind, ms.status, ms.source, list(ms.flags))
+            add(milestone, due, r, ms.rule_id, ms.kind, ms.status, ms.source, list(ms.flags),
+                legal_ref if milestone == "j120" else None)
 
     # art. 72: commission opinion within 20 days of the complete file (submission date stands in)
     if lot.commission_submission and not lot.commission_opinion and not lot.board_date:

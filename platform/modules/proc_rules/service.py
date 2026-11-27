@@ -23,11 +23,37 @@ def j120_milestones(opening: date | datetime, cat: Catalogue | None = None) -> R
     offsets = {**rule["milestones"], "j120": rule["days"]}
     op = _as_date(opening)
     value = {k: op + timedelta(days=v) for k, v in sorted(offsets.items(), key=lambda kv: kv[1])}
+    shown = ", ".join(f"{k}: {v}" for k, v in sorted(offsets.items(), key=lambda kv: kv[1]))
     return RuleResult(
         rule_id=rule["id"], value=value, unit="date",
-        formula="opening + {j60: 61, j120_minus_45: 76, j90: 91, j120: 121} days (calendar)",
+        formula=f"opening + {{{shown}}} days (calendar)",
         inputs={"opening": op}, source=rule["source"], kind=rule["kind"], status=status,
         flags=status_flags(status) + ["validity_to_confirm_per_tender"],
+        details={"legal_rule_id": "offer_validity_legal_120"},
+    )
+
+
+def _clean_text(x: object) -> str | None:
+    s = None if x is None else str(x).strip()
+    return s or None
+
+
+def legal_offer_validity(opening: date | datetime, cat: Catalogue | None = None) -> RuleResult:
+    """Opening + the catalogue's days for the legal rule. Always computed; a consumer must show
+    the value to a user only when details["citable"] is true, and then with its article and version."""
+    rule = (cat or get_catalogue()).deadline("offer_validity_legal_120")
+    status = normalize_status(rule["status"])
+    op = _as_date(opening)
+    article = _clean_text(rule.get("article"))
+    version = _clean_text(rule.get("version"))
+    cited = article is not None and version is not None
+    return RuleResult(
+        rule_id=rule["id"], value=op + timedelta(days=rule["days"]), unit="date",
+        formula=f"opening + {rule['days']} days (calendar)",
+        inputs={"opening": op}, source=rule["source"], kind=rule["kind"], status=status,
+        flags=status_flags(status) + ([] if cited else ["citation_missing"]),
+        details={"article": article, "version": version, "citable": status == "active" and cited,
+                 "contractual_rule_id": "offer_validity_j120"},
     )
 
 

@@ -8,10 +8,12 @@ Excel adapter used by proc_importers.service.regenerate_clean (copied from data/
 import csv
 import json
 import re
-from datetime import datetime, timedelta
+from datetime import date, datetime
 from pathlib import Path
 
 import openpyxl
+
+from modules.proc_rules.contract import j120_milestones
 
 SHEET = "آجال الصفقات"
 FIRST_ROW, LAST_ROW = 8, 58  # tender rows; summary block starts below
@@ -28,6 +30,8 @@ COLS = {
 
 NATURE = {"عادية": "ordinary", "وفق الإجراءات المبسطة": "simplified", "إطارية": "framework"}
 UNSUCCESSFUL = "غير مثمر"
+J_HEADERS = {"J60": "j60", "J90": "j90", "J120": "j120", "J120-45": "j120_minus_45"}
+J_KEYS = ("j60", "j90", "j120", "j120_minus_45")
 SHARED_DATES = ("plan_month", "tuneps_insertion", "opening", "sent_for_evaluation")
 
 
@@ -106,9 +110,13 @@ def status_of(r):
     return "not_launched"
 
 
-def main(raw_dir, out_dir, today=None):
-    today = today or datetime.now()
-    ws = openpyxl.load_workbook(Path(raw_dir) / "suivi_ao_2026.xlsx", data_only=True)[SHEET]
+class AfiComparisonError(ValueError):
+    """The comparison with AFI's J-columns cannot be done. Messages hold only fixed text,
+    keys, column letters, row numbers and counts, never cell contents."""
+
+
+def _parse_rows(ws):
+    """Parse the tender rows of the sheet (lot rows inherit SHARED_DATES from their tender)."""
     rows, current = [], {}
     for i in range(FIRST_ROW, LAST_ROW + 1):
         cell = lambda key: ws[f"{COLS[key]}{i}"].value
@@ -143,14 +151,26 @@ def main(raw_dir, out_dir, today=None):
         aw = cell("awardee")
         r["awardee"] = aw.strip() if isinstance(aw, str) and aw.strip() else None
         r["amount_tnd"] = parse_amount(cell("amount"))
+        rows.append(r)
+    return rows
 
-        # Rules visible in AFI's own formulas: J120 = opening + 1 + 120 days;
-        # evaluation target = sent + 15 days; DG authorization when evaluation > 15 days
+
+def main(raw_dir, out_dir, today=None):
+    today = today or datetime.now()
+    ws = openpyxl.load_workbook(Path(raw_dir) / "suivi_ao_2026.xlsx", data_only=True)[SHEET]
+    rows = []
+    for r in _parse_rows(ws):
+        # J-dates come from the offer_validity_j120 rule (opening + 121 days for J120, AFI's own
+        # formula); the opening's time of day is kept.
+        # Evaluation target = sent + 15 days; DG authorization when evaluation > 15 days
         op = r["opening"]
-        r["j60"] = op + timedelta(days=61) if op else None
-        r["j90"] = op + timedelta(days=91) if op else None
-        r["j120"] = op + timedelta(days=121) if op else None
-        r["j120_minus_45"] = op + timedelta(days=76) if op else None
+        if op:
+            ms = j120_milestones(op).value
+            for k in J_KEYS:
+                r[k] = datetime.combine(ms[k], op.time())
+        else:
+            for k in J_KEYS:
+                r[k] = None
         se, er = r["sent_for_evaluation"], r["evaluation_report"]
         r["evaluation_days"] = ((er or today) - se).days if se else None
         r["dg_authorization_needed"] = (r["evaluation_days"] > 15) if r["evaluation_days"] is not None else None
@@ -174,3 +194,86 @@ def main(raw_dir, out_dir, today=None):
         w.writerows(ser)
     return rows
 
+
+def _normalise_header(v):
+    s = re.sub(r"\s+", " ", v).strip().upper()
+    for dash in ("\u2212", "\u2013", "\u2014"):
+        s = s.replace(dash, "-")
+    return re.sub(r" ?- ?", "-", s)
+
+
+def find_afi_j_columns(ws) -> dict[str, str]:
+    """Column letter of AFI's own J60/J90/J120/J120-45 columns, by exact header match."""
+    found: dict[str, str] = {}
+    for row in ws.iter_rows(min_row=1, max_row=FIRST_ROW - 1):
+        for c in row:
+            if not isinstance(c.value, str):
+                continue
+            m = re.fullmatch(r"J ?(60|90|120|120-45)", _normalise_header(c.value))
+            if not m:
+                continue
+            key = J_HEADERS["J" + m.group(1)]
+            if key in found and found[key] != c.column_letter:
+                raise AfiComparisonError(
+                    f"ambiguous AFI header for {key}: columns {found[key]} and {c.column_letter}")
+            found[key] = c.column_letter
+    return found
+
+
+def _afi_side(v):
+    if v is None or (isinstance(v, str) and not v.strip()):
+        return "empty"
+    if isinstance(v, datetime):
+        d = parse_date(v)
+        return d.date() if d else "empty"
+    if isinstance(v, str):
+        d = parse_date(v)
+        return d.date() if d else "unparseable"
+    return "unparseable"
+
+
+def compare_with_afi_sheet(raw_dir, today=None) -> list[dict]:
+    """Read-only: every (row, milestone) where AFI's J-date and ours differ."""
+    ws = openpyxl.load_workbook(Path(raw_dir) / "suivi_ao_2026.xlsx", data_only=True)[SHEET]
+    letters = find_afi_j_columns(ws)
+    if "j120" not in letters:
+        raise AfiComparisonError("AFI J120 column not found")
+    parsed = {r["row"]: r for r in _parse_rows(ws)}
+    out, compared_j120 = [], 0
+    for i in range(FIRST_ROW, LAST_ROW + 1):
+        r = parsed.get(i)
+        ms, ours_state = None, "empty"
+        if r is not None and r["opening"]:
+            try:
+                ms = j120_milestones(r["opening"]).value
+            except OverflowError:
+                ours_state = "unparseable"
+        elif r is not None:
+            raw = ws[f"{COLS['opening']}{i}"].value
+            blank = raw is None or (isinstance(raw, str) and not raw.strip())
+            placeholder = isinstance(raw, datetime) and raw.year < 2000
+            if not blank and not placeholder:
+                ours_state = "unparseable"
+        for k, letter in letters.items():
+            ours = ms[k] if ms is not None else ours_state
+            afi = _afi_side(ws[f"{letter}{i}"].value)
+            if ours == "empty" and afi == "empty":
+                continue
+            if k == "j120":
+                compared_j120 += 1
+            if isinstance(ours, date) and isinstance(afi, date) and ours == afi:
+                continue
+            out.append({"row": i, "milestone": k, "ours": ours, "afi": afi})
+    if compared_j120 == 0:
+        raise AfiComparisonError("no AFI J120 values compared")
+    return out
+
+
+def afi_mismatch_keys(raw_dir) -> tuple[list[tuple[int, str]] | None, str | None]:
+    """compare_with_afi_sheet reduced to (row, milestone) pairs; errors become safe messages."""
+    try:
+        return sorted((m["row"], m["milestone"]) for m in compare_with_afi_sheet(raw_dir)), None
+    except AfiComparisonError as e:  # message is safe by construction
+        return None, str(e)
+    except Exception as e:  # anything else: type name only
+        return None, f"comparison crashed: {type(e).__name__}"
