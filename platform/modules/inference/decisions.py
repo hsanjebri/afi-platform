@@ -32,7 +32,7 @@ def instruction(options: list[str], mode: Literal["logprobs", "verbalized"]) -> 
     """Code-owned English instruction listing the options under their labels."""
     lbls = labels(len(options))
     lines = ["Choose exactly one of the following options.", "Options:"]
-    lines += [f"{label}. {option}" for label, option in zip(lbls, options)]
+    lines += [f"[{label}] {option}" for label, option in zip(lbls, options)]
     if mode == "logprobs":
         lines.append("Answer with the single letter of the chosen option and nothing else.")
     else:
@@ -109,7 +109,8 @@ def from_verbalized(text: str, labels: list[str], options: list[str]) -> list[fl
 
     Accepted: a JSON object (one code fence allowed) whose keys are labels and whose values are
     finite numbers >= 0 with a positive sum (missing labels are 0, the values are renormalised);
-    else a bare label or the exact option text, which gives a one-hot distribution. Anything else
+    else a bare label, a bare bracketed label such as `[A]`, or the exact option text, which gives a
+    one-hot distribution. Anything else
     is invalid: the answer is never guessed.
     """
     if len(labels) != len(options):
@@ -127,6 +128,8 @@ def from_verbalized(text: str, labels: list[str], options: list[str]) -> list[fl
         scores = [_parse_number(parsed[label]) if label in parsed else 0.0 for label in labels]
         return _normalise(scores)
     bare = text.strip()
+    if len(bare) == 3 and bare[0] == "[" and bare[2] == "]" and bare[1] in labels:
+        bare = bare[1]
     if bare in labels:
         return [1.0 if label == bare else 0.0 for label in labels]
     matches = [i for i, option in enumerate(options) if option == bare]

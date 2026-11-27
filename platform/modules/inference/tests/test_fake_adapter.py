@@ -18,6 +18,18 @@ def _call(text="hello", model="m1", **kw) -> ChatCall:
                     temperature=0.0, priority="live", **kw)
 
 
+@pytest.mark.parametrize("n", [2, 26])
+def test_fake_adapter_reads_bracketed_option_lines(n):
+    options = [f"Option{i}" for i in range(n)]
+    call = _call(instruction(options, "verbalized"))
+    reply = FakeAdapter().chat(call, _budget())
+    dist = json.loads(reply.text)
+    assert list(dist) == labels(n)
+    assert abs(sum(dist.values()) - 1.0) < 1e-4
+    lp = FakeAdapter().chat(_call(instruction(options, "logprobs"), top_logprobs=5), _budget())
+    assert set(lp.top_logprobs[0]) == set(labels(n))
+
+
 def test_ok_is_deterministic():
     a, b = FakeAdapter(), FakeAdapter()
     assert a.chat(_call(), _budget()).text == b.chat(_call(), _budget()).text

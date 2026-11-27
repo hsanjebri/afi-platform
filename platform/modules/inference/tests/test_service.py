@@ -532,4 +532,4 @@ def test_decide_puts_the_instruction_last(harness):
     messages = rec.chat_calls[0].messages
     assert [m.content for m in messages[:2]] == ["sys", "question"]
     assert messages[-1].role == "user" and messages[-1].content.startswith("Choose exactly one")
-    assert all(f"{label}. {opt}" in messages[-1].content for label, opt in zip("ABC", OPTIONS))
+    assert all(f"[{label}] {opt}" in messages[-1].content for label, opt in zip("ABC", OPTIONS))
