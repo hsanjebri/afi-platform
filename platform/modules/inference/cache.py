@@ -119,6 +119,7 @@ class BoundedCache:
         self._cond = threading.Condition(self._lock)
         self._job: tuple[Callable[[], object], dict] | None = None
         self._busy = False
+        self._closed = False
         self._thread: threading.Thread | None = None
         self._open_until = 0.0
         self.timeouts = 0
@@ -132,10 +133,24 @@ class BoundedCache:
     def set(self, key: str, value: str, ttl_s: int, *, limit_s: float) -> None:
         self._run(lambda: self._inner.set(key, value, ttl_s), limit_s)
 
+    def close(self) -> None:
+        """Stop the worker thread; later operations are bypassed. Idempotent, never raises."""
+        try:
+            with self._cond:
+                self._closed = True
+                self._cond.notify_all()
+            thread = self._thread
+            if thread is not None and thread is not threading.current_thread():
+                thread.join(0.2)
+        except Exception:  # noqa: BLE001
+            pass
+
     def _worker(self) -> None:
         while True:
             with self._cond:
                 while self._job is None:
+                    if self._closed:
+                        return
                     self._cond.wait()
                 fn, box = self._job
                 self._job = None
@@ -150,7 +165,7 @@ class BoundedCache:
 
     def _run(self, fn: Callable[[], object], limit_s: float) -> tuple[bool, object]:
         with self._cond:
-            if self._clock() < self._open_until or self._busy or limit_s <= 0:
+            if self._closed or self._clock() < self._open_until or self._busy or limit_s <= 0:
                 self.bypassed += 1
                 return False, None
             self._busy = True

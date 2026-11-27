@@ -86,11 +86,17 @@ def test_use_runtime_restores_previous():
 def test_shutdown_stops_the_meter_writer_thread():
     import threading
     from modules.inference.meter import MeterRow
-    rt = build_runtime(settings())
+    from modules.inference.cache import BoundedCache, MemoryCache
+    rt = build_runtime(settings(), cache=BoundedCache(MemoryCache(), breaker_s=1.0))
+    rt.cache.set("k", "v", 5, limit_s=1.0)
+    cache_thread = rt.cache._thread
+    assert cache_thread is not None and cache_thread.is_alive()
     rt.meter.record(MeterRow(trace_id="t", task="t", operation="generate", priority="live",
                              data_level="public", outcome="ok"))
     assert any(t.name == "inference-meter-writer" for t in threading.enumerate())
     shutdown(rt)
+    cache_thread.join(1)
+    assert not cache_thread.is_alive()
     assert not any(t.name == "inference-meter-writer" and t.is_alive() for t in threading.enumerate())
     shutdown(rt)  # twice is harmless
 

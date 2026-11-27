@@ -28,7 +28,7 @@ from kernel.data_levels import (  # noqa: F401  (re-exported for callers)
     effective_level,
     highest_level,
 )
-from kernel.health import ModuleHealth, stub_health
+from kernel.health import ModuleHealth
 
 SCHEMA = 'inference'  # PostgreSQL schema owned by this module
 PLANNED = ['generate', 'stream', 'decide', 'embed', 'transcribe', 'speak', 'list_tasks', 'list_models']
@@ -364,4 +364,6 @@ def list_models() -> list[ModelSpec]:
 
 
 def health() -> ModuleHealth:
-    return stub_health(__name__.split('.')[1], SCHEMA, PLANNED)
+    """`ok` with counts and flags (never a URL or a key), or `down` with the failure's class name."""
+    from modules.inference import service
+    return service.health()
