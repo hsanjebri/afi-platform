@@ -6,7 +6,8 @@ YAML versionné ; une seule commande les charge, les note et imprime l'exactitud
 **Le dépôt est public : tous les jeux sont inventés.** Aucune entreprise, personne, adresse, téléphone,
 montant ou date réels, aucune donnée AFI, aucune donnée confidentielle ou personnelle. Les zones, lots
 et dossiers sont fictifs (`TEST-A-07`, « Zone fictive Alpha »…). Le chargeur refuse les adresses e-mail,
-les numéros `+216` et les suites de 8 chiffres ou plus.
+les numéros `+216`, les suites de 8 chiffres ou plus et les numéros groupés (8 chiffres ou plus une fois
+enlevés les espaces, points et tirets entre groupes de chiffres ; les dates `AAAA-MM-JJ` sont exemptées).
 
 ## Contenu
 
@@ -55,7 +56,23 @@ La sortie est identique à l'octet près d'une exécution à l'autre.
 - « Par tâche » donne les totaux par tâche et système ; « Par langue » donne 8 lignes de langue par
   système, l'arabizi étant compté dans `aeb` et détaillé sur une ligne indentée `dont …`.
 - La colonne « Cible » donne la cible, suivie de `(à confirmer)` quand elle l'est. Une cible manquée est
-  affichée, jamais bloquante.
+  affichée, jamais bloquante. Sur une ligne d'auto-test, la cible est suivie de `— non mesuré` : le score
+  d'un auto-test n'est jamais comparé à la cible.
+- Avec `--failures`, chaque échec d'auto-test porte `(auto-test)` ; en JSON, chaque entrée de `failures`
+  porte `system` et `system_kind`.
+- La colonne « À confirmer » compte les éléments juridiques et les scénarios de calcul dont l'attente
+  n'est pas établie (`expectation_status: to_confirm`).
+
+## Questions sans réponse : le sujet absent
+
+Chaque élément `no_answer` déclare `absent_topic`, une clé courte (`prix_lot_test_z_99`,
+`tarif_electricite`, `acheteur_lot`, `date_prochaine_seance_commission`, `cout_raccordement_eau`) qui
+nomme ce que la question demande et que le contexte ne contient pas. Règle : le monde fictif range ses
+faits sous des clés nommées, donc `absent_topic` ne doit être **aucune des clés** du contexte
+(`context_ref`) de l'élément ; pour le modèle N1, le lot `TEST-Z-99` ne doit figurer dans aucune valeur
+du monde. Un test sur les jeux commités fixe les cinq modèles (N1 à N5) à leur contexte et à leur sujet
+dans les neuf variétés. **Ce contrôle porte sur le sujet déclaré** : il ne vérifie pas que la question
+le demande vraiment ; la formulation n'est couverte que par la relecture d'une personne.
 
 ## Ce qui est réel, ce qui est un auto-test
 
@@ -67,6 +84,9 @@ La sortie est identique à l'octet près d'une exécution à l'autre.
   adaptateur de référence répond juste ou faux selon un taux d'erreur fixé (défaut 20 %, graine 0).
   Ses lignes portent `auto-test (simulé)` et le rapport affiche la bannière `AUTO-TEST`. Ces chiffres
   vérifient la chaîne de notation, **jamais la qualité d'un produit**.
+- **Calcul à confirmer.** `calc.alert.05` et `calc.alert.06` reposent sur un délai d'escalade que le
+  catalogue de règles ne donne pas (le code le suppose et le marque à confirmer) : ils sont
+  `expectation_status: to_confirm` et comptés dans « À confirmer » de la ligne de calcul.
 - **Parole : en attente.** `dalila.speech_transcription.pending` n'a ni élément ni fichier audio ; la
   cible (taux d'erreur de mots 0,25) est à confirmer.
 
@@ -86,12 +106,14 @@ du calcul (1,00) est convenue.
    `product`, `task`, `status` (`active` avec au moins un élément, ou `pending`), `synthetic: true`,
    `description` en français, `target` facultative (`metric`, `value` entre guillemets, `status`).
 3. Éléments selon la tâche : `fact_exact` (`question`, `context_ref`, `required_facts` : identifiants et
-   entiers, présents dans le contexte), `no_answer` (`reason`), `legal_citation` (`expect`,
+   entiers, présents dans le contexte), `no_answer` (`reason`, `absent_topic`), `legal_citation` (`expect`,
    `expected_text_id`, `expected_article`, `expected_version`, `expectation_status`, `source_path`,
    `source_ref`), `calculation` (`function` de la liste autorisée, `inputs`, `note`, `expected`),
    `speech_transcription` (`reference`, `audio_path`).
 4. Dates et montants s'écrivent entre guillemets (`"2026-01-15"`, `"120000"`) ; aucun flottant.
 5. Pour une nouvelle langue, l'ajouter à `languages.yaml` (le chargeur exige exactement 8 langues).
+   La `language` de chaque élément doit être celle de son fichier (dernière partie du `set_id`, sans
+   tenir compte de la casse : `aeb-latn` pour `aeb-Latn`) ; sinon le chargeur refuse l'élément.
 6. Monter `version` (MAJOR.MINOR.PATCH) à tout changement d'un élément, puis lancer la commande et
    `pytest app/evaluation` : les tests comptent les jeux et les éléments exacts.
 
@@ -108,3 +130,13 @@ par un locuteur natif ; elles demandent une relecture avant de servir de référ
 
 Puis le tunisien en écriture arabe (`aeb`), l'allemand (`de`) et le turc (`tr`). Une correction de
 formulation monte la `version` du jeu concerné.
+
+## Limites connues
+
+- **Le fait attendu doit « apparaître » dans la réponse.** Une réponse hésitante ou niée (« 120 ou
+  150 », « pas 120 ») ou qui énumère tous les faits du contexte est notée juste. Un contrôle de faits
+  interdits est une suite à faire.
+- **Le sujet absent est déclaré, pas déduit** (voir plus haut) : la formulation d'une question sans
+  réponse n'est vérifiée que par relecture.
+- **L'image Docker contient les jeux inventés** (`COPY eval /srv/eval` dans `platform/Dockerfile`) :
+  aucune donnée AFI, mais le contenu des jeux voyage avec l'image.

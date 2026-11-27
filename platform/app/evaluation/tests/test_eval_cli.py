@@ -89,7 +89,7 @@ def test_failures_lists_item_ids(tmp_path, capsys):
     assert "Éléments en échec" in out
     assert "dalila.fact_exact.fr" in out
     for n in range(1, 9):
-        assert f"fr.fact.0{n}" in out
+        assert f"    fr.fact.0{n} (auto-test)" in out
 
 
 def test_output_is_deterministic(tmp_path, capsys):
@@ -102,25 +102,68 @@ def test_output_is_deterministic(tmp_path, capsys):
     assert runs[0].strip()
 
 
+_ALLOWED_MODULE_IMPORT = re.compile(r"^modules\.[a-z_]+\.contract(\..+)?$")
+
+
+def forbidden_module_imports(source: str) -> list[str]:
+    """Imports de `modules` qui ne passent pas par `modules.<nom>.contract`."""
+    found: list[str] = []
+    for node in ast.walk(ast.parse(source)):
+        names: list[str] = []
+        if isinstance(node, ast.Import):
+            names = [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            if node.module == "modules" or re.fullmatch(r"modules\.[a-z_]+", node.module):
+                # `from modules.<name> import contract` is the same as importing its contract;
+                # `from modules import <name>` reaches the module itself.
+                names = [f"{node.module}.{alias.name}" for alias in node.names]
+            else:
+                names = [node.module]
+        for name in names:
+            if (name == "modules" or name.startswith("modules.")) and not _ALLOWED_MODULE_IMPORT.match(name):
+                found.append(name)
+    return found
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from modules import proc_rules",
+        "from modules import proc_rules as rules, other",
+        "import modules.proc_rules",
+        "import modules.proc_rules as rules",
+        "import modules",
+        "from modules.proc_rules import compute",
+        "from modules.proc_rules.internal import compute",
+        "import modules.proc_rules.internal",
+    ],
+)
+def test_import_checker_flags_imports_that_skip_the_contract(source):
+    assert forbidden_module_imports(source)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from modules.proc_rules.contract import compute",
+        "from modules.proc_rules import contract",
+        "import modules.proc_rules.contract",
+        "import modules.proc_rules.contract as c",
+        "from app.evaluation import models",
+        "import os",
+    ],
+)
+def test_import_checker_accepts_contract_imports(source):
+    assert forbidden_module_imports(source) == []
+
+
 def test_package_imports_modules_only_through_contracts():
     package = Path(app.evaluation.__file__).parent
-    allowed = re.compile(r"^modules\.[a-z_]+\.contract$")
     checked = 0
     for path in package.rglob("*.py"):
         if "tests" in path.relative_to(package).parts:
             continue
         checked += 1
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            names: list[str] = []
-            if isinstance(node, ast.Import):
-                names = [alias.name for alias in node.names]
-            elif isinstance(node, ast.ImportFrom) and node.module:
-                if re.fullmatch(r"modules\.[a-z_]+", node.module):
-                    # `from modules.<name> import contract` is the same as importing its contract
-                    names = [f"{node.module}.{alias.name}" for alias in node.names]
-                else:
-                    names = [node.module]
-            for name in names:
-                if name.startswith("modules."):
-                    assert allowed.match(name), f"{path.name} importe {name}"
+        bad = forbidden_module_imports(path.read_text(encoding="utf-8"))
+        assert not bad, f"{path.name} importe {bad}"
     assert checked >= 7

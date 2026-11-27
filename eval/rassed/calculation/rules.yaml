@@ -1,6 +1,6 @@
 format: afi-eval/1
 set_id: rassed.calculation.rules
-version: "1.0.0"
+version: "1.1.0"
 product: rassed
 task: calculation
 status: active
@@ -14,7 +14,7 @@ items:
   - id: calc.j120.01
     function: j120_milestones
     inputs: {opening: "2026-01-15"}
-    note: "15/01 + 60, 76, 91 et 121 jours calendaires"
+    note: "15/01 + 61, 76, 91 et 121 jours calendaires"
     expected:
       value: {j60: "2026-03-17", j120_minus_45: "2026-04-01", j90: "2026-04-16", j120: "2026-05-16"}
       status: active
@@ -23,14 +23,14 @@ items:
   - id: calc.j120.02
     function: j120_milestones
     inputs: {opening: "2026-11-01"}
-    note: "01/11 + 60, 76, 91 et 121 jours calendaires, passage de fin d'année"
+    note: "01/11 + 61, 76, 91 et 121 jours calendaires, passage de fin d'année"
     expected:
       value: {j60: "2027-01-01", j120_minus_45: "2027-01-16", j90: "2027-01-31", j120: "2027-03-02"}
 
   - id: calc.j120.03
     function: j120_milestones
     inputs: {opening: "2028-01-01"}
-    note: "01/01/2028 + 60, 76, 91 et 121 jours calendaires, année bissextile"
+    note: "01/01/2028 + 61, 76, 91 et 121 jours calendaires, année bissextile"
     expected:
       value: {j60: "2028-03-02", j120_minus_45: "2028-03-17", j90: "2028-04-01", j120: "2028-05-01"}
 
@@ -307,12 +307,14 @@ items:
     inputs: {due: "2026-06-10", as_of: "2026-06-15"}
     note: "5 jours après l'échéance : retard"
     expected: {value: overdue}
+    expectation_status: to_confirm
 
   - id: calc.alert.06
     function: alert_level
     inputs: {due: "2026-06-10", as_of: "2026-06-16"}
     note: "6 jours après l'échéance : escalade"
     expected: {value: escalation}
+    expectation_status: to_confirm
 
   - id: calc.alert.07
     function: alert_level

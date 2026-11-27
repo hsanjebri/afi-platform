@@ -92,15 +92,15 @@ def _rewrite(root: Path, name: str, data: Any) -> None:
 
 
 def test_valid_tree_loads_sorted(tree: Path) -> None:
-    _rewrite(tree, "b.yaml", _set("dalila.fact_exact.zz"))
-    _rewrite(tree, "a.yaml", _set("dalila.fact_exact.aa"))
+    _rewrite(tree, "b.yaml", _set("dalila.fact_exact.tr", items=[_fact_item(language="tr")]))
+    _rewrite(tree, "a.yaml", _set("dalila.fact_exact.de", items=[_fact_item(language="de")]))
     corpus = load_all(tree, repo_root=tree.parent)
     assert isinstance(corpus, Corpus)
     assert [e.code for e in corpus.languages] == [e["code"] for e in _LANGS] + ["aeb-Latn"]
     assert [s.set_id for s in corpus.sets] == [
-        "dalila.fact_exact.aa",
+        "dalila.fact_exact.de",
         "dalila.fact_exact.fr",
-        "dalila.fact_exact.zz",
+        "dalila.fact_exact.tr",
     ]
     assert corpus.root == tree
     assert set(corpus.world) == {"zone_x"}
@@ -234,6 +234,45 @@ def test_personal_data_pattern_refused(tree: Path, text: str) -> None:
     assert load_all(tree, repo_root=tree.parent).sets
 
 
+@pytest.mark.parametrize("text", ["20 123 456", "20.123.456", "20-123-456", "2012 3456", "٢٠ ١٢٣ ٤٥٦"])
+def test_grouped_phone_like_number_refused(tree: Path, text: str) -> None:
+    _rewrite(tree, "fr.yaml", _set(items=[_fact_item(question=f"appeler {text}")]))
+    _refused(tree, "donnée personnelle", "fr.fact.01")
+
+
+def test_dates_and_short_groups_are_not_personal_data(tree: Path) -> None:
+    question = "avant 2026-05-15 voir 12 34 56 et 1.5.2 puis 2400 m2"
+    _rewrite(tree, "fr.yaml", _set(items=[_fact_item(question=question)]))
+    assert load_all(tree, repo_root=tree.parent).sets
+
+
+@pytest.mark.parametrize("text", ["jean@example.org", "+216 xx xx", "20 123 456"])
+def test_personal_data_in_world_refused(tmp_path: Path, text: str) -> None:
+    for where in ("label", "fact_value", "fact_name"):
+        context: dict[str, Any] = {"label": "Zone X", "facts": {"lot": "TEST-X-01"}}
+        if where == "label":
+            context["label"] = text
+        elif where == "fact_value":
+            context["facts"]["contact"] = text
+        else:
+            context["facts"][text] = "x"
+        path = _dump(tmp_path / f"{where}.yaml", {"contexts": {"zone_x": context}})
+        with pytest.raises(SetValidationError, match="donnée personnelle") as info:
+            load_world(path)
+        assert "zone_x" in str(info.value)
+
+
+def test_item_language_must_match_file_language(tree: Path) -> None:
+    _rewrite(tree, "fr.yaml", _set(items=[_fact_item(language="en")]))
+    error = _refused(tree, "fr.fact.01", "'en'", "'fr'", "fr.yaml")
+    assert "langue" in error.reason
+    # Case-insensitive: the arabizi variant is written aeb-latn in the set id.
+    _rewrite(tree, "fr.yaml", _set("dalila.fact_exact.aeb-latn", items=[_fact_item(language="aeb-Latn")]))
+    assert len(load_all(tree, repo_root=tree.parent).sets) == 1
+    _rewrite(tree, "fr.yaml", _set("dalila.fact_exact.aeb-latn", items=[_fact_item(language="aeb")]))
+    _refused(tree, "fr.fact.01", "langue")
+
+
 def _calc(**over: Any) -> dict[str, Any]:
     item: dict[str, Any] = {
         "id": "calc.01",
@@ -300,7 +339,7 @@ def test_unicode_rtl_question_round_trips(tmp_path: Path) -> None:
     world = {"contexts": {"zone_x": {"label": "منطقة", "facts": {"lot": "TEST-X-01", "surface_m2": 2400}}}}
     _dump(root / "worlds" / "dalila.yaml", world)
     question = "ما هي مساحة القطعة ؟ ‏"
-    sets = _set(items=[_fact_item(language="ar", question=question, required_facts=["2400"])])
+    sets = _set("dalila.fact_exact.ar", items=[_fact_item(language="ar", question=question, required_facts=["2400"])])
     path = root / "dalila" / "ar.yaml"
     path.parent.mkdir(parents=True)
     path.write_bytes(b"\xef\xbb\xbf" + yaml.safe_dump(sets, allow_unicode=True).encode("utf-8"))

@@ -136,6 +136,8 @@ class Failure:
     set_id: str
     item_id: str
     error: str | None
+    system: str
+    system_kind: str
 
 
 @dataclass(frozen=True)
@@ -232,6 +234,7 @@ def score_item(eval_set: EvalSet, item: Item, answer: SystemAnswer) -> Outcome:
             )
     else:
         assert isinstance(item, CalcItem)
+        to_confirm = item.expectation_status == "to_confirm"
         passed = _score_calculation(item, answer)
     return Outcome(**base, passed=bool(passed), to_confirm=to_confirm, error=answer.error)
 
@@ -394,7 +397,7 @@ def run(
         )
 
     failures = tuple(
-        Failure(o.set_id, o.item_id, o.error)
+        Failure(o.set_id, o.item_id, o.error, o.system_name, o.system_kind)
         for o in sorted(outcomes, key=lambda o: (o.set_id, o.item_id))
         if o.passed is False or (o.passed is None and o.error is not None)
     )
@@ -427,7 +430,9 @@ def _target_text(row: Row) -> str:
     text = format_percent(Fraction(row.target))
     if row.target_metric == "wer":
         text = f"WER {text}"
-    return text + (" (à confirmer)" if row.target_status == "to_confirm" else "")
+    text += " (à confirmer)" if row.target_status == "to_confirm" else ""
+    # A self-test score is never compared with the target: the cell says so.
+    return text + f" {DASH} non mesuré" if row.system_kind == "self_test" else text
 
 
 def _table(headers: list[str], body: list[list[str]]) -> list[str]:
@@ -487,7 +492,8 @@ def render_text(report: Report, *, failures: bool = False) -> str:
             if f.set_id != current:
                 current = f.set_id
                 out.append(f"  {f.set_id}")
-            out.append(f"    {f.item_id}" + (f" ({f.error})" if f.error else ""))
+            label = " (auto-test)" if f.system_kind == "self_test" else ""
+            out.append(f"    {f.item_id}{label}" + (f" ({f.error})" if f.error else ""))
         if not report.failures:
             out.append("  aucun")
     return "\n".join(out) + "\n"
@@ -543,7 +549,11 @@ def render_json(report: Report) -> str:
             for p in report.pending
         ],
         "failures": [
-            {"set_id": f.set_id, "item_id": f.item_id, "error": f.error} for f in report.failures
+            {
+                "set_id": f.set_id, "item_id": f.item_id, "error": f.error,
+                "system": f.system, "system_kind": f.system_kind,
+            }
+            for f in report.failures
         ],
     }
     return json.dumps(data, sort_keys=True, ensure_ascii=False, indent=2) + "\n"

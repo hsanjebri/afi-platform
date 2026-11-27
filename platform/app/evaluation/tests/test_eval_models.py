@@ -48,6 +48,7 @@ NO_ANSWER = {
     "question": "Quel est le prix ?",
     "context_ref": "zone_a",
     "reason": "Le contexte ne donne pas de prix.",
+    "absent_topic": "prix_lot",
 }
 LEGAL = {
     "id": "fr.001",
@@ -353,3 +354,23 @@ def test_language_registry_rules() -> None:
         check_language_registry([*langs[:7], _entry("l7", "language", "l0")])
     with pytest.raises(ValueError, match="double"):
         check_language_registry([*langs, _entry("l0")])
+
+
+def test_no_answer_needs_a_short_absent_topic() -> None:
+    without = {k: v for k, v in NO_ANSWER.items() if k != "absent_topic"}
+    with pytest.raises(ValidationError, match="absent_topic"):
+        EvalSet.model_validate(_header("dalila", "no_answer", [without]))
+    for bad in ("", "Prix du lot", "prix-lot", "prix__lot", "_prix"):
+        with pytest.raises(ValidationError, match="absent_topic"):
+            EvalSet.model_validate(_header("dalila", "no_answer", [{**NO_ANSWER, "absent_topic": bad}]))
+    ok = EvalSet.model_validate(_header("dalila", "no_answer", [NO_ANSWER]))
+    assert ok.items[0].absent_topic == "prix_lot"
+
+
+def test_calc_item_status_defaults_to_verified_and_accepts_to_confirm() -> None:
+    item = MINIMAL[("rassed", "calculation")]
+    assert EvalSet.model_validate(_header("rassed", "calculation", [item])).items[0].expectation_status == "verified"
+    flagged = {**item, "expectation_status": "to_confirm"}
+    assert EvalSet.model_validate(_header("rassed", "calculation", [flagged])).items[0].expectation_status == "to_confirm"
+    with pytest.raises(ValidationError):
+        EvalSet.model_validate(_header("rassed", "calculation", [{**item, "expectation_status": "maybe"}]))

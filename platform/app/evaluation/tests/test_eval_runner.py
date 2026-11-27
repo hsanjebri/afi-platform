@@ -91,7 +91,7 @@ def test_scoring_rules_per_task():
     assert score_item(fact_set, item, SystemAnswer(text="delai: 120", abstained=True)).passed is False
     assert score_item(fact_set, item, SystemAnswer(text=None)).passed is False
     noans = make_set("d.no", "dalila", "no_answer", [
-        {"id": "n", "language": "fr", "question": "q", "context_ref": "w1", "reason": "r"}])
+        {"id": "n", "language": "fr", "question": "q", "context_ref": "w1", "reason": "r", "absent_topic": "sujet"}])
     assert score_item(noans, noans.items[0], SystemAnswer(abstained=True)).passed is True
     assert score_item(noans, noans.items[0], SystemAnswer(text="x")).passed is False
     leg = make_set("r.leg", "rassed", "legal_citation", [legal("c"), legal("a", expect="abstain")])
@@ -188,6 +188,20 @@ def test_adapter_exception_fails_item_not_run():
     assert (row.n, row.passed) == (2, 1)
     assert [(f.item_id, f.error) for f in report.failures] == [("bad", "RuntimeError")]
     assert "bad (RuntimeError)" in render_text(report, failures=True)
+    assert [(f.system, f.system_kind) for f in report.failures] == [("stub (produit)", "product")]
+    assert "(auto-test)" not in render_text(report, failures=True)
+
+
+def test_failures_carry_system_and_kind_in_text_and_json():
+    fs = make_set("d.fact", "dalila", "fact_exact", [fact("a"), fact("b")])
+    report = run(corpus_of(fs), mode="self-test", self_test=SelfTestAdapter(Fraction(1), seed=0),
+                 product_adapters=[])
+    assert [(f.system, f.system_kind) for f in report.failures] == [("auto-test (simulé)", "self_test")] * 2
+    lines = render_text(report, failures=True).splitlines()
+    assert "    a (auto-test)" in lines and "    b (auto-test)" in lines
+    entries = json.loads(render_json(report))["failures"]
+    assert len(entries) == 2
+    assert all(e["system"] == "auto-test (simulé)" and e["system_kind"] == "self_test" for e in entries)
 
 
 def one_of_each():
@@ -207,6 +221,31 @@ def test_self_test_rows_are_labelled():
     product = Stub(["fact_exact", "legal_citation"], lambda s, i: SystemAnswer(abstained=True))
     only_product = run(one_of_each(), mode="auto", self_test=zero(), product_adapters=[product])
     assert "AUTO-TEST" not in render_text(only_product)
+
+
+def test_json_labels_every_self_test_row_and_total():
+    report = run(one_of_each(), mode="self-test", self_test=zero(), product_adapters=[])
+    data = json.loads(render_json(report))
+    assert data["rows"] and data["task_totals"] and data["language_totals"]
+    for entry in data["rows"] + data["task_totals"] + data["language_totals"]:
+        assert entry["system"] == "auto-test (simulé)"
+        assert entry["system_kind"] == "self_test"
+
+
+def test_language_totals_keep_product_and_self_test_apart():
+    cs = corpus_of(
+        make_set("d.fact", "dalila", "fact_exact", [fact("a")]),
+        make_set("r.leg", "rassed", "legal_citation", [legal("c")]),
+    )
+    product = Stub(["legal_citation"], lambda s, i: SystemAnswer(abstained=True))
+    report = run(cs, mode="auto", self_test=zero(), product_adapters=[product])
+    french = [t for t in report.language_totals if t.language == "fr"]
+    assert [(t.system_kind, t.system, t.n, t.passed) for t in french] == [
+        ("product", "stub (produit)", 1, 0),
+        ("self_test", "auto-test (simulé)", 1, 1),
+    ]
+    entries = json.loads(render_json(report))["language_totals"]
+    assert [e["system_kind"] for e in entries if e["language"] == "fr"] == ["product", "self_test"]
 
 
 def test_totals_never_mix_self_test_and_product():
@@ -238,10 +277,29 @@ def test_to_confirm_count_reported():
     assert report.rows[0].n == 3
 
 
+def test_calculation_to_confirm_items_are_counted():
+    items = [calc("a"), {**calc("b"), "expectation_status": "to_confirm"},
+             {**calc("c"), "expectation_status": "to_confirm"}]
+    cs = make_set("r.calc", "rassed", "calculation", items)
+    report = run(corpus_of(cs), mode="auto", self_test=zero(), product_adapters=[RulesCalculationAdapter()])
+    assert (report.rows[0].n, report.rows[0].to_confirm) == (3, 2)
+    assert json.loads(render_json(report))["rows"][0]["to_confirm"] == 2
+    line = [ln for ln in render_text(report).splitlines() if ln.startswith("rassed") and " calculation " in ln][0]
+    assert line.split(" | ")[-1].strip() == "2"
+
+
 def test_target_shown_with_to_confirm_marker():
     report = run(one_of_each(), mode="self-test", self_test=zero(), product_adapters=[])
     text = render_text(report)
+    assert "80,0 % (à confirmer) — non mesuré" in text
+
+
+def test_target_not_marked_unmeasured_for_a_product_row():
+    cs = corpus_of(make_set("d.fact", "dalila", "fact_exact", [fact("a")], target=TARGET))
+    product = Stub(["fact_exact"], lambda s, i: SystemAnswer(text="delai: 120"))
+    text = render_text(run(cs, mode="auto", self_test=zero(), product_adapters=[product]))
     assert "80,0 % (à confirmer)" in text
+    assert "non mesuré" not in text
 
 
 def test_pending_set_shown_not_scored():
@@ -255,7 +313,7 @@ def test_row_order_independent_of_set_order():
     sets = [
         make_set("r.calc", "rassed", "calculation", [calc("a")]),
         make_set("d.no", "dalila", "no_answer", [
-            {"id": "n", "language": "ar", "question": "q", "context_ref": "w1", "reason": "r"}]),
+            {"id": "n", "language": "ar", "question": "q", "context_ref": "w1", "reason": "r", "absent_topic": "sujet"}]),
         make_set("d.fact.ar", "dalila", "fact_exact", [fact("a", "ar")]),
         make_set("d.fact.fr", "dalila", "fact_exact", [fact("a", "fr")]),
         make_set("r.leg", "rassed", "legal_citation", [legal("c")]),

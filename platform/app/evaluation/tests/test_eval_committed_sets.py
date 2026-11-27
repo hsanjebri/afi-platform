@@ -138,3 +138,88 @@ def test_no_required_fact_is_given_away_by_its_question():
                     continue
                 assert not fact_present(fact, item.question), f"{item.id}: {fact!r} figure dans la question"
     assert checked == 72
+
+
+# Templates of the no-answer sets: context and declared absent topic, the same in every variety.
+NO_ANSWER_TEMPLATES = {
+    1: ("zone_alpha", "prix_lot_test_z_99"),
+    2: ("zone_alpha", "tarif_electricite"),
+    3: ("zone_epsilon", "acheteur_lot"),
+    4: ("dossier_test", "date_prochaine_seance_commission"),
+    5: ("zone_beta", "cout_raccordement_eau"),
+}
+ARABIC_VARIETIES = {"ar", "aeb", "arq", "ayl"}
+LATIN_VARIETIES = {"fr", "en", "de", "tr", "aeb-Latn"}
+ARABIC_LETTERS = re.compile(r"[ء-يٱ-ۓ]")
+LOT_ID = re.compile(r"TEST-[A-Z]-\d+")
+
+
+def _number(item) -> int:
+    return int(item.id.rsplit(".", 1)[1])
+
+
+def test_no_answer_templates_are_pinned_and_their_topic_is_absent_from_the_world():
+    corpus = load_all()
+    found = sets_of(corpus, "dalila", "no_answer")
+    assert len(found) == 9
+    for s in found:
+        assert [_number(i) for i in s.items] == [1, 2, 3, 4, 5], s.set_id
+        for item in s.items:
+            context_ref, topic = NO_ANSWER_TEMPLATES[_number(item)]
+            assert (item.context_ref, item.absent_topic) == (context_ref, topic), item.id
+            context = corpus.world[item.context_ref]
+            assert item.absent_topic not in context.facts, item.id
+    # The lot of N1 is invented and must not exist anywhere in the world.
+    lot = "TEST-Z-99"
+    for name, context in corpus.world.items():
+        assert lot not in map(str, context.facts.values()), name
+
+
+def test_question_script_matches_its_variety():
+    corpus = load_all()
+    seen = set()
+    for task in ("fact_exact", "no_answer"):
+        for s in sets_of(corpus, "dalila", task):
+            for item in s.items:
+                seen.add(item.language)
+                has_arabic = bool(ARABIC_LETTERS.search(item.question))
+                if item.language in ARABIC_VARIETIES:
+                    assert has_arabic, f"{item.id} : aucune lettre arabe"
+                else:
+                    assert item.language in LATIN_VARIETIES
+                    assert not has_arabic, f"{item.id} : lettre arabe dans une variété latine"
+    assert seen == ARABIC_VARIETIES | LATIN_VARIETIES
+
+
+def test_each_template_names_the_same_lots_in_every_variety():
+    corpus = load_all()
+    for task in ("fact_exact", "no_answer"):
+        found = sets_of(corpus, "dalila", task)
+        assert len(found) == 9
+        lots: dict[int, dict[str, list[str]]] = {}
+        for s in found:
+            for item in s.items:
+                lots.setdefault(_number(item), {})[item.language] = sorted(LOT_ID.findall(item.question))
+        assert sorted(lots) == list(range(1, 1 + len(lots)))
+        for number, per_language in lots.items():
+            assert set(per_language) == set(CODES), (task, number)
+            reference = per_language["fr"]
+            for language, named in per_language.items():
+                assert named == reference, f"{task} modèle {number} : {language} nomme {named}, fr {reference}"
+
+
+def test_calculation_scenarios_resting_on_an_unstated_delay_are_to_confirm():
+    corpus = load_all()
+    (calc_set,) = sets_of(corpus, "rassed", "calculation")
+    flagged = sorted(i.id for i in calc_set.items if i.expectation_status == "to_confirm")
+    assert flagged == ["calc.alert.05", "calc.alert.06"]
+    note = {i.id: i.note for i in calc_set.items}["calc.j120.01"]
+    assert "+ 61, 76, 91 et 121" in note and "60" not in note
+
+
+def test_command_counts_the_two_calculation_scenarios_to_confirm(capsys):
+    assert main([]) == 0
+    out = capsys.readouterr().out
+    line = next(ln for ln in out.splitlines() if ln.startswith("rassed") and " calculation " in ln)
+    cells = [c.strip() for c in line.split(" | ")]
+    assert cells[3] == "proc_rules (produit)" and cells[-1] == "2"

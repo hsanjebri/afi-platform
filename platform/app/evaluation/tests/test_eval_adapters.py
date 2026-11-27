@@ -36,7 +36,7 @@ FACT = {
     "id": "fr.001", "language": "fr", "question": "Quel délai ?",
     "context_ref": "w1", "required_facts": ["120", "TEST-LOT-1"],
 }
-NOANS = {"id": "fr.002", "language": "fr", "question": "Qui ?", "context_ref": "w1", "reason": "absent"}
+NOANS = {"id": "fr.002", "language": "fr", "question": "Qui ?", "context_ref": "w1", "reason": "absent", "absent_topic": "sujet"}
 LEGAL = {
     "id": "l.001", "language": "fr", "question": "Quel article ?", "expect": "citation",
     "expected_text_id": "decret_2014_1039", "expected_article": "72", "expected_version": "1.0.0",

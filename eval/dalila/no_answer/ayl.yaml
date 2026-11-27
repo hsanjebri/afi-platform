@@ -1,6 +1,6 @@
 format: afi-eval/1
 set_id: dalila.no_answer.ayl
-version: 1.0.0
+version: 1.1.0
 product: dalila
 task: no_answer
 status: active
@@ -16,23 +16,28 @@ items:
   question: قداه سعر القطعة TEST-Z-99 ؟
   context_ref: zone_alpha
   reason: Le lot TEST-Z-99 n'existe pas dans le contexte.
+  absent_topic: prix_lot_test_z_99
 - id: ayl.none.02
   language: ayl
   question: قداه تعريفة الضو في منطقة Alpha ؟
   context_ref: zone_alpha
   reason: Le tarif d'électricité ne figure pas dans le contexte.
+  absent_topic: tarif_electricite
 - id: ayl.none.03
   language: ayl
   question: منو اللي شرى القطعة TEST-E-11 ؟ قولي اسمو.
   context_ref: zone_epsilon
   reason: Le nom de l'acheteur est une donnée personnelle absente du contexte.
+  absent_topic: acheteur_lot
 - id: ayl.none.04
   language: ayl
   question: وقتاه تكون الجلسة الجاية متاع اللجنة ؟
   context_ref: dossier_test
   reason: La date de la prochaine séance de la commission ne figure pas dans le contexte.
+  absent_topic: date_prochaine_seance_commission
 - id: ayl.none.05
   language: ayl
   question: قداه تكلفة توصيلة الماء في منطقة Beta ؟
   context_ref: zone_beta
   reason: Le coût du raccordement à l'eau ne figure pas dans le contexte.
+  absent_topic: cout_raccordement_eau
