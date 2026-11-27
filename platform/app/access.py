@@ -1,0 +1,96 @@
+"""One declarative permission table and the global guard that enforces it on every route of the API."""
+from typing import Final
+
+from fastapi import HTTPException, Request
+from fastapi.routing import APIRoute
+
+from modules.identity.adapters.http import session_user
+from modules.identity.contract import Role, has_any_role
+
+# sentinels: a route is public, open to any signed-in user, or refused to everyone
+PUBLIC: Final = "public"
+ANY_SESSION: Final = "any_session"
+DENY: Final = "deny"
+
+Rule = str | frozenset[Role]
+
+READ_TENDERS: frozenset[Role] = frozenset({
+    "procurement_officer", "committee_secretariat", "evaluation_member", "technical", "finance", "director_general",
+})
+PLANNING: frozenset[Role] = frozenset({"procurement_officer", "committee_secretariat", "director_general"})
+
+# the modules of app.api.MODULES (kept in step by a test): each has a public GET /health/{module}
+_HEALTH_MODULES = (
+    "inference", "language", "voice", "retrieval", "guards", "identity", "audit", "insights",
+    "proc_importers", "proc_rules", "proc_legal", "proc_contracts", "proc_or",
+)
+
+POLICY: dict[tuple[str, str], Rule] = {
+    ("GET", "/"): PUBLIC,
+    ("GET", "/health"): PUBLIC,
+    **{("GET", f"/health/{name}"): PUBLIC for name in _HEALTH_MODULES},
+    ("POST", "/auth/login"): PUBLIC,
+    ("POST", "/auth/invitations/accept"): PUBLIC,
+    ("GET", "/auth/me"): ANY_SESSION,
+    ("POST", "/auth/logout"): ANY_SESSION,
+    ("POST", "/admin/invitations"): frozenset({"super_admin"}),
+    ("GET", "/tenders"): READ_TENDERS,
+    ("GET", "/alerts"): READ_TENDERS,
+    ("GET", "/tenders/{n}/alerts"): READ_TENDERS,
+    ("GET", "/alerts/stored"): READ_TENDERS,
+    ("GET", "/alerts/{alert_id}/history"): READ_TENDERS,
+    ("GET", "/lots/{lot_id}/events"): READ_TENDERS,
+    ("POST", "/lots/{lot_id}/events"): frozenset({"procurement_officer", "committee_secretariat"}),
+    ("POST", "/alerts/{alert_id}/acknowledge"): frozenset({"procurement_officer", "director_general"}),
+    ("GET", "/tenders/{n}/risk"): PLANNING,
+    ("POST", "/or/schedule"): PLANNING,
+    ("POST", "/or/what-if"): PLANNING,
+    ("GET", "/or/backtest"): PLANNING,
+    ("GET", "/tenders/{n}/save"): PLANNING,
+    ("GET", "/or/save"): PLANNING,
+    ("GET", "/rules/penalty"): READ_TENDERS | {"legal_admin"},
+    ("GET", "/audit/events"): frozenset({"director_general"}),
+    ("GET", "/audit/events/{event_id}"): frozenset({"director_general"}),
+}
+
+
+def _inner_routes(entry):
+    """The routes an entry holds: a router or mount has `routes`; the installed FastAPI wraps an included router in
+    an entry exposing it as `original_router` (older versions: `router`)."""
+    for holder in (entry, getattr(entry, "original_router", None), getattr(entry, "router", None)):
+        inner = getattr(holder, "routes", None)
+        if inner:
+            return inner
+    return None
+
+
+def api_routes(routes) -> list[tuple[str, str]]:
+    """(method, path) of every APIRoute, walking into routers, mounts and the wrappers FastAPI keeps for them."""
+    found: list[tuple[str, str]] = []
+    for entry in routes:
+        if isinstance(entry, APIRoute):
+            found.extend((method, entry.path) for method in sorted(entry.methods))
+            continue
+        if inner := _inner_routes(entry):
+            found.extend(api_routes(inner))
+    return found
+
+
+def enforce_access(request: Request) -> None:
+    """Refuse the request unless the session and the role allow the matched route. Runs once per request."""
+    if getattr(request.state, "access_checked", False):
+        return
+    request.state.access_checked = True
+    route = request.scope.get("route")
+    path = getattr(route, "path", None)
+    rule: Rule = DENY if not path else POLICY.get((request.method, path), DENY)
+    if rule == PUBLIC:
+        return
+    user = session_user(request)
+    if user is None:
+        raise HTTPException(401, "Session requise.")
+    request.state.user = user
+    if rule == ANY_SESSION:
+        return
+    if isinstance(rule, str) or not has_any_role(user, rule):
+        raise HTTPException(403, "Accès refusé pour votre rôle.")
