@@ -220,7 +220,8 @@ déclarer ses fonctions dans `contract.py`, l'ajouter à `MODULES` et au contrat
 | `proc_contracts` : étapes enregistrées et alertes J120 / art. 72 | ✅ opérationnels, testés |
 | `audit` | ✅ opérationnel, testé : journal en ajout seul (`audit.events`), voir ci-dessous |
 | `identity` | ✅ opérationnel, testé : comptes, invitations, sessions et rôles ; premier super administrateur créé au démarrage depuis `.env` |
-| `inference`, `language`, `voice`, `retrieval`, `guards`, `insights`, `proc_legal` | ébauches : contrat typé, `health()` = `stub` |
+| `retrieval` | ✅ construit : indexation par morceaux, recherche hybride (vecteurs + texte intégral) avec sources, testé |
+| `inference`, `language`, `voice`, `guards`, `insights`, `proc_legal` | ébauches : contrat typé, `health()` = `stub` |
 | `web/`, `mobile/`, `widget/` | espaces réservés |
 
 **Journal d'audit.** La table `audit.events` (migration `audit_0002`) est en ajout seul : des déclencheurs
