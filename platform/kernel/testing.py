@@ -11,6 +11,7 @@ current_database()` on the actual connection returns a registered name. The effe
 is learned by connecting and reading `current_database()`, never from the URL's parsed path, because
 query parameters such as `?dbname=` override the path.
 """
+import os
 import re
 import threading
 import uuid
@@ -23,6 +24,7 @@ from sqlalchemy.pool import NullPool
 
 import redis
 from kernel.config import get_settings
+from kernel.db import get_engine
 
 _NAME = re.compile(r"^[a-z][a-z0-9_]{0,62}$")
 _KEPT_QUERY = ("sslmode", "sslrootcert", "sslcert", "sslkey", "connect_timeout", "application_name")
@@ -91,9 +93,8 @@ def require_temporary(connection) -> str:
     return name
 
 
-def guarded_engine(url: str) -> Engine:
-    """Engine whose every new connection is checked against the registry before it is handed out."""
-    engine = create_engine(url, poolclass=NullPool)
+def _attach_guard(engine: Engine) -> Engine:
+    """Check every new connection of `engine` against the registry before it is handed out."""
 
     @event.listens_for(engine, "connect")
     def _check(dbapi_connection, _record):
@@ -111,6 +112,40 @@ def guarded_engine(url: str) -> Engine:
         dbapi_connection.rollback()
 
     return engine
+
+
+def guarded_engine(url: str) -> Engine:
+    """Engine whose every new connection is checked against the registry before it is handed out."""
+    return _attach_guard(create_engine(url, poolclass=NullPool))
+
+
+@contextmanager
+def configured_database(url: str) -> Iterator[None]:
+    """Point the configured settings and engine at `url`, which must be a database this process created.
+
+    The identity is read by connecting (`effective_database_name`), so a reachable server is needed.
+    The engine `get_engine()` builds carries the same guard as `guarded_engine`. Everything is restored on exit.
+    """
+    name = effective_database_name(url)
+    if not _is_registered(name):
+        raise NotATemporaryDatabase(f"refusing to configure database {name!r}: not created by this process")
+    previous = os.environ.get("DATABASE_URL")
+    os.environ["DATABASE_URL"] = url
+    get_settings.cache_clear()
+    get_engine.cache_clear()
+    try:
+        _attach_guard(get_engine())
+        yield
+    finally:
+        try:
+            get_engine().dispose()
+        finally:
+            if previous is None:
+                os.environ.pop("DATABASE_URL", None)
+            else:
+                os.environ["DATABASE_URL"] = previous
+            get_settings.cache_clear()
+            get_engine.cache_clear()
 
 
 def _admin_engine(base_url: str) -> Engine:

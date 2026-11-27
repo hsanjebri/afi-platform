@@ -8,11 +8,19 @@ on:
 jobs:
   platform:
     runs-on: ubuntu-latest
+    env:
+      # Compose defaults: user afi, database afi, host ports 5433 (postgres) and 6379 (redis)
+      DATABASE_URL: postgresql+psycopg://afi:afi_local@localhost:5433/afi
+      REDIS_URL: redis://localhost:6379/0
+      AFI_TESTS_FORBID_SKIPS: "1"
     defaults:
       run:
         working-directory: platform
     steps:
       - uses: actions/checkout@v4
+      - name: Start PostgreSQL and Redis
+        working-directory: .
+        run: docker compose up -d --wait postgres redis
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -20,5 +28,20 @@ jobs:
           cache-dependency-path: platform/pyproject.toml
       - run: pip install -e ".[dev]"
       - run: lint-imports
-      # AFI data is not in git: tests marked afi_data are skipped here
+      - name: Wait for PostgreSQL and Redis
+        run: |
+          for i in $(seq 1 30); do
+            if python -c "import sys; from kernel.db import db_available; from kernel.testing import redis_available; sys.exit(0 if db_available() and redis_available() else 1)"; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "PostgreSQL or Redis still unreachable after 60 s"
+          exit 1
+      # The synthetic set runs everywhere; only the afi_data real-data checks may skip,
+      # AFI_TESTS_FORBID_SKIPS fails the job on any other skip
       - run: pytest -rs
+      - name: Service logs
+        if: always()
+        working-directory: .
+        run: docker compose logs postgres redis --tail 50

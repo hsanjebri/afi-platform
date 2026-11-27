@@ -133,38 +133,56 @@ def test_deterministic_and_fast():
     assert run(like_12()) == first
 
 
-# ---- real AFI data (as of 2026-11-27) ----------------------------------------------
+# ---- synthetic portfolio (as of 2026-11-27) --------------------------------------------
 @pytest.fixture(scope="module")
 def ctx():
     from modules.proc_or import service
     return service.build_context(ORSettings())
 
 
-@pytest.mark.afi_data
-def test_real_data_tender_10_saved_by_signature(ctx):
+def test_synthetic_tender_106_saved_by_signature(ctx):
     from modules.proc_or import service
-    (res,) = service.save_tender(10, 0.5, ORSettings(), ctx)
+    # 106: board held at -3, J120 = -116 + 121 = +5, only the signature is left. Signature day =
+    # max(board, today) + delay, so sign_within K counts from today here (the board is past) and the delay
+    # becomes uniform on 3..min(15, K). The signature passes J120 (+5) only when the delay is above 5.
+    # K = 5: delay 3..5, never late, risk 0 (the safe variant). K = 7: delay 3..7, late for 6 and 7 = 2 of 5
+    # = 0.4, still clearly below 0.5 (the least demanding option). K = 8: 3 of 6 = 0.5, not saved.
+    (res,) = service.save_tender(106, 0.5, ORSettings(), ctx)
     assert res.status == "saved"
-    assert any(o.actions[0].lever == "sign_within" and o.actions[0].days == 6 and o.risk < 0.01
+    assert any(o.actions[0].lever == "sign_within" and o.actions[0].days == 5 and o.risk < 0.01
                for o in res.options)
+    assert all(o.actions[0].lever == "sign_within" and o.effort == 1 for o in res.options)
+    assert max(o.actions[0].days for o in res.options) == 7
 
 
-@pytest.mark.afi_data
-def test_real_data_expired_and_safe_tenders(ctx):
+def test_synthetic_expired_not_open_and_safe_tenders(ctx):
     from modules.proc_or import service
-    for n in range(1, 9):
-        assert {r.status for r in service.save_tender(n, 0.5, ORSettings(), ctx)} <= {"expired", "not_open"}
-    for n in range(16, 23):
-        assert [r.status for r in service.save_tender(n, 0.5, ORSettings(), ctx)] == ["already_safe"]
+    # J120 passed and not signed: 108 (-124), 109 (-126), 110 (-127), 111 (-160); every lot is expired
+    for n, lots in ((108, 1), (109, 1), (110, 1), (111, 2)):
+        res = service.save_tender(n, 0.5, ORSettings(), ctx)
+        assert [r.status for r in res] == ["expired"] * lots, n
+    # closed lots: 101 not launched, 113 unsuccessful
+    for n in (101, 113):
+        assert [r.status for r in service.save_tender(n, 0.5, ORSettings(), ctx)] == ["not_open"]
+    # current risk 0: 102 (J120 at +131), 103 (+101), 104 (+61), 114 (+51; board at +26 at the earliest, plus
+    # at most 15 days of signature) and 117 (board at -2, latest signature +13, J120 +41)
+    for n, lots in ((102, 1), (103, 1), (104, 3), (114, 1), (117, 1)):
+        res = service.save_tender(n, 0.5, ORSettings(), ctx)
+        assert [r.status for r in res] == ["already_safe"] * lots, n
     assert service.save_tender(999, 0.5, ORSettings(), ctx) == []
 
 
-@pytest.mark.afi_data
-def test_real_data_save_all(ctx):
+def test_synthetic_save_all(ctx):
     from modules.proc_or import service
     res = service.save_all(0.5, ORSettings(), ctx)
-    assert len(res) == 17 and {r.status for r in res} <= {"expired", "saved", "cannot_save"}
-    assert sum(r.status == "expired" for r in res) == 12
+    by_id = {r.lot_id: r.status for r in res}
+    # open lots at or above 0.5: the five past J120, 105 (J120 +30, board no earlier than +26: late for
+    # delays above 4), 106, 107 (J120 today), 118 (J120 +26, board no earlier than +26)
+    assert len(res) == 9 and sorted(by_id) == ["105", "106", "107", "108", "109", "110", "111.1", "111.2", "118"]
+    assert {i for i, st in by_id.items() if st == "expired"} == {"108", "109", "110", "111.1", "111.2"}
+    assert {i for i, st in by_id.items() if st == "saved"} == {"105", "106", "118"}
+    # 107: J120 today and an extra session needs 3 days' notice, so nothing can be signed by today
+    assert by_id["107"] == "cannot_save"
 
 
 def test_threshold_validated():

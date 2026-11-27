@@ -1,0 +1,62 @@
+"""The gate is proved by real inner pytest sessions: each case would pass vacuously if the hooks were missing."""
+import os
+import subprocess
+import sys
+import textwrap
+from pathlib import Path
+
+import kernel
+from kernel.pytest_skip_gate import ENV
+
+PLATFORM = Path(kernel.__file__).parents[1]
+
+PASSING = "def test_ok():\n    assert True\n"
+PLAIN_SKIP = "import pytest\n\ndef test_skipped():\n    pytest.skip('plain reason')\n"
+MODULE_SKIP = "import pytest\n\npytest.skip('module reason', allow_module_level=True)\n"
+AFI_SKIP = (
+    "import pytest\n\n@pytest.mark.afi_data\ndef test_real_only():\n    pytest.skip('AFI data absent')\n"
+)
+FAILING = "def test_bad():\n    assert False\n"
+
+
+def run_session(tmp_path: Path, files: dict[str, str], value: str | None):
+    (tmp_path / "pytest.ini").write_text("[pytest]\nmarkers =\n    afi_data: real data only\n")
+    for name, body in files.items():
+        (tmp_path / name).write_text(textwrap.dedent(body))
+    env = {k: v for k, v in os.environ.items() if k != ENV}
+    env["PYTHONPATH"] = str(PLATFORM)
+    if value is not None:
+        env[ENV] = value
+    return subprocess.run(
+        [sys.executable, "-m", "pytest", "-p", "kernel.pytest_skip_gate", "-p", "no:cacheprovider",
+         "-q", "-rs", *files],
+        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=120,
+    )
+
+
+def test_gate_fails_on_an_unmarked_skip(tmp_path):
+    result = run_session(tmp_path, {"test_a.py": PASSING, "test_b.py": PLAIN_SKIP}, "1")
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "test_b.py::test_skipped: plain reason" in result.stdout
+
+
+def test_gate_fails_on_a_collection_skip(tmp_path):
+    result = run_session(tmp_path, {"test_a.py": PASSING, "test_mod.py": MODULE_SKIP}, "1")
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "test_mod.py: module reason" in result.stdout
+
+
+def test_gate_allows_afi_data_skips(tmp_path):
+    result = run_session(tmp_path, {"test_a.py": PASSING, "test_b.py": AFI_SKIP}, "1")
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_gate_is_off_without_the_variable(tmp_path):
+    files = {"test_a.py": PASSING, "test_b.py": PLAIN_SKIP}
+    assert run_session(tmp_path, files, None).returncode == 0
+    assert run_session(tmp_path, files, "0").returncode == 0
+
+
+def test_gate_keeps_a_failure_failing(tmp_path):
+    result = run_session(tmp_path, {"test_a.py": FAILING, "test_b.py": PLAIN_SKIP}, "1")
+    assert result.returncode == 1, result.stdout + result.stderr

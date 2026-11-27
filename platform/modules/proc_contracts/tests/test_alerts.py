@@ -127,18 +127,34 @@ def test_legal_date_raises_no_alert(monkeypatch):
     assert levels(lot_alerts(t, AS_OF)) == [("j120", "reminder", 1)]
 
 
-# ---- real AFI data (JSON source) ---------------------------------------------
-@pytest.mark.afi_data
-def test_real_data_alerts_on_27_november():
+# ---- synthetic portfolio (JSON source) --------------------------------------
+def test_synthetic_alerts_on_27_november():
     got = list_alerts_public(date(2026, 11, 27))
-    esc = sorted(a.lot_id for a in got if a.level == "escalation")
-    assert esc == sorted(["1", "2", "3", "4.1", "4.2", "4.4", "4.8", "4.10", "5", "6", "7", "8"])
-    assert all(a.milestone == "j120" for a in got if a.level == "escalation")
-    assert [(a.lot_id, a.milestone) for a in got if a.level == "due"] == [("15.1", "j90")]
-    assert not [a for a in got if a.n == 10]      # J120 in 6 days: outside the 5-day window
+    # hand-derived from the portfolio table: J120 = opening + 121 days, days_left = J120 - 2026-11-27
+    expected = {
+        ("111.1", "j120", "escalation", -39), ("111.2", "j120", "escalation", -39),
+        ("110", "j120", "escalation", -6),      # first value past the overdue band
+        ("108", "j120", "overdue", -3),
+        ("109", "j120", "overdue", -5),         # band edge
+        ("114", "control_commission_opinion", "overdue", -1),
+        ("105", "j90", "due", 0),               # checkpoint
+        ("107", "j120", "due", 0),
+        ("104.1", "j60", "reminder", 1), ("104.2", "j60", "reminder", 1),
+        ("104.3", "j60", "reminder", 1),        # checkpoint
+        ("106", "j120", "reminder", 5),         # band edge
+    }
+    assert len(got) == 12
+    assert {(a.lot_id, a.milestone, a.level, a.days_left) for a in got} == expected
+    assert got[0].level == "escalation"
+    by_level = {}
+    for a in got:
+        by_level[a.level] = by_level.get(a.level, 0) + 1
+    assert by_level == {"escalation": 3, "overdue": 3, "due": 2, "reminder": 4}
+    due = sorted((a.lot_id, a.milestone) for a in got if a.level == "due")
+    assert due == [("105", "j90"), ("107", "j120")]
+    assert not [a for a in got if a.n in (101, 102, 103, 112, 113, 115, 116, 117, 118)]
 
 
-@pytest.mark.afi_data
-def test_real_data_tender_10_reminder_from_28_november():
-    (a,) = list_alerts_public(date(2026, 11, 28), n=10)
-    assert (a.milestone, a.level, a.days_left) == ("j120", "reminder", 5)
+def test_synthetic_tender_106_reminder_from_28_november():
+    (a,) = list_alerts_public(date(2026, 11, 28), n=106)
+    assert (a.milestone, a.level, a.days_left) == ("j120", "reminder", 4)

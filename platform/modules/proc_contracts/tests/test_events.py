@@ -94,7 +94,6 @@ def test_derive_status_published_vs_opened():
     assert derive_status(lot(1, "published", opening=0), AS_OF) == "opened"
 
 
-@pytest.mark.afi_data
 def test_derive_status_matches_afi_importer_on_every_lot():
     from modules.proc_contracts.contract import list_tenders
     for t in list_tenders():
