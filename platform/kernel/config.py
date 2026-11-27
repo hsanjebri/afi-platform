@@ -86,6 +86,10 @@ class InferenceSettings(BaseSettings):
     cache_timeout_s: float = Field(0.2, gt=0)
     cache_breaker_s: float = Field(30.0, gt=0)
 
+    guards_timeout_s: float = Field(2.0, gt=0)
+    guards_breaker_s: float = Field(30.0, ge=0)
+    guards_workers: int = Field(4, ge=1, le=32)
+
     meter: Literal["sql", "memory", "off"] = "sql"
     meter_queue_max: int = Field(10_000, ge=1)
     meter_flush_interval_s: float = Field(1.0, gt=0)

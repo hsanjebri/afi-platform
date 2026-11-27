@@ -6,7 +6,7 @@ It opens no socket, reads no file and never sleeps. The registry accepts provide
 Behaviour per model name comes from a script, one entry per call: `ok`, `fail:<ErrorKind>` or
 `reply:<text>`. Entries are consumed in order and the last one repeats; the default is `ok`.
 Text, log-probabilities and embeddings derive from the sha256 of the call. When the last message
-lists options as lines `A. ...`, `B. ...` (see `decisions.instruction`), `ok` answers a JSON
+lists options as lines `[A] ...`, `[B] ...` (see `decisions.instruction`), `ok` answers a JSON
 distribution over those labels, or log-probabilities when `top_logprobs` is requested; these
 numbers describe a scripted choice among options and are not a business fact.
 """
@@ -22,7 +22,7 @@ from modules.inference.adapters.base import (
     Budget, ChatCall, ChatReply, EmbedCall, EmbedReply, ErrorKind, ProviderError, StreamEvent,
 )
 
-_OPTION_LINE = re.compile(r"^([A-Z])\. ", re.MULTILINE)
+_OPTION_LINE = re.compile(r"^\[([A-Z])\] ", re.MULTILINE)
 _KINDS = frozenset(get_args(ErrorKind))
 
 

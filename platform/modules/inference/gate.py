@@ -1,6 +1,6 @@
 """The policy gate: stage one of every call. Pure computation, no I/O.
 
-Order of checks: unknown task, operation mismatch, the request's level, then the eligible chain:
+Order of checks: unknown task, operation mismatch, stream on a pseudonymising task, the request's level, then the eligible chain:
 the task's models that are enabled, support the operation and whose effective clearance (declared
 clearance capped by the locality of the configured host) admits the level. An unlabelled input
 counts as confidential and `personal` is refused by every clearance. The gate reads only the
@@ -43,6 +43,8 @@ def gate(rt: Runtime, request: _Request, operation: str) -> GateResult:
     allowed = _GENERATE_LIKE if operation in _GENERATE_LIKE else frozenset({operation})
     if spec.operation not in allowed:
         raise OperationMismatch(f"task {request.task!r} is registered for {spec.operation!r}, not {operation!r}")
+    if operation == "stream" and spec.pseudonymise:
+        raise OperationMismatch(f"task {request.task!r} pseudonymises its text and cannot stream")
     level = request.data_level()
     candidates = [m for m in rt.registry.chain(request.task) if m.spec.enabled and operation in m.spec.operations]
     if not candidates:

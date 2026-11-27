@@ -12,7 +12,9 @@ declared clearance is granted only when the address it actually connects to is l
 allow-listed host); any other destination is capped at "internal", and no external provider is ever
 cleared above it: confidential data never goes to an external model. Audio cannot be text-scanned, so a transcription call is governed
 by the level its caller declares and the model's clearance (unlabelled audio is confidential and
-therefore blocked at every external engine). Anthropic and OpenAI adapters are planned and off.
+therefore blocked at every external engine). Guards runs on every call to a non-local destination
+(redaction, outbound scan, egress record); a call to a local destination is not scanned because nothing
+leaves AFI. Anthropic and OpenAI adapters are planned and off.
 """
 from collections.abc import Iterator
 from typing import Annotated, Literal
@@ -97,11 +99,25 @@ class Message(_PrivateModel):
     level: DataLevel | None = None  # None = unlabelled = confidential
 
 
+class KnownValues(_PrivateModel):
+    """Names and references the caller knows are in its text, so that guards can recognise them.
+    Never shown in a repr, a validation error or a log."""
+
+    scope: str | None = Field(None, min_length=1, max_length=200, repr=False)
+    bidders: list[str] = Field(default_factory=list, repr=False)
+    persons: list[str] = Field(default_factory=list, repr=False)
+    references: list[str] = Field(default_factory=list, repr=False)
+
+    def is_empty(self) -> bool:
+        return not (self.bidders or self.persons or self.references)
+
+
 class GenerateRequest(_PrivateModel):
     task: TaskName
     messages: list[Message] = Field(min_length=1)
     max_tokens: int = Field(1024, ge=1)
     temperature: float = Field(0.0, ge=0.0, le=2.0)
+    known: KnownValues | None = Field(None, repr=False)
 
     def data_level(self) -> DataLevel:
         return highest_level(m.level for m in self.messages)
@@ -112,6 +128,7 @@ class DecideRequest(_PrivateModel):
     messages: list[Message] = Field(min_length=1)
     options: list[str] = Field(min_length=2, max_length=26)  # labelled A..Z
     options_level: DataLevel | None = None  # None = unlabelled = confidential
+    known: KnownValues | None = Field(None, repr=False)
 
     @model_validator(mode="after")
     def _options_rules(self):
@@ -129,6 +146,7 @@ class EmbedRequest(_PrivateModel):
     task: TaskName
     texts: list[str] = Field(min_length=1)
     level: DataLevel | None = None
+    known: KnownValues | None = Field(None, repr=False)
 
     def data_level(self) -> DataLevel:
         return effective_level(self.level)
@@ -237,11 +255,15 @@ class Speech(_PrivateModel):
 
 
 class TaskSpec(BaseModel):
+    """`pseudonymise` is off by default; when on, the text is pseudonymised before it leaves and
+    the stream operation is refused."""
+
     task: TaskName
     operation: Operation
     priority: Priority
     model: str
     fallbacks: list[str] = []
+    pseudonymise: bool = False
 
     @model_validator(mode="after")
     def _fallback_rules(self):

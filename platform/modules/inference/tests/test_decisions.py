@@ -97,10 +97,19 @@ def test_labels_boundary_26_and_27():
             labels(n)
 
 
-def test_instruction_lists_options_under_labels():
+def test_instruction_renders_bracketed_labels():
     text = instruction(["oui", "non"], "logprobs")
-    assert "A. oui" in text and "B. non" in text
+    assert "[A] oui" in text and "[B] non" in text
+    assert not any(line.startswith(("A. ", "B. ")) for line in text.split("\n"))
     assert "JSON" in instruction(["oui", "non"], "verbalized")
+
+
+def test_verbalized_accepts_a_bracketed_label():
+    assert from_verbalized("[A]", ["A", "B"], ["oui", "non"]) == [1.0, 0.0]
+    assert from_verbalized("  [B]\n", ["A", "B"], ["oui", "non"]) == [0.0, 1.0]
+    for bad in ("[a]", "[AA]", "[ A ]", "[C]", "[A", "A]"):
+        with pytest.raises(InvalidDecision):
+            from_verbalized(bad, ["A", "B"], ["oui", "non"])
 
 
 def test_distribution_invariants_hold_for_random_inputs():

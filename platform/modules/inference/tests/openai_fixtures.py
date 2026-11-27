@@ -19,6 +19,7 @@ from modules.inference.meter import AsyncMeter, MemorySink
 from modules.inference.runtime import Runtime
 from modules.inference.runtime import build_runtime as _build_runtime
 from modules.inference.tests.fake_http_server import RecordedRequest, Respond, Sse
+from modules.inference.tests.guards_double import MemoryGuards
 from modules.inference.tests.helpers import http_model, write_registry
 
 FAKE_KEY = "fake-key-for-tests-only"
@@ -34,9 +35,9 @@ def _json(status: int, payload: dict, header: tuple[str, str] | None) -> Respond
 
 
 def _option_count(request: RecordedRequest) -> int:
-    """How many labelled options the last message lists (`A. ...`, `B. ...`)."""
+    """How many labelled options the last message lists (`[A] ...`, `[B] ...`)."""
     content = request.json["messages"][-1]["content"]
-    return max(2, sum(1 for line in content.split("\n") if len(line) > 2 and line[1:3] == ". " and line[0].isupper()))
+    return max(2, sum(1 for line in content.split("\n") if len(line) > 4 and line[0] == "[" and line[2:4] == "] " and line[1].isupper()))
 
 
 def _logprob_block(top: dict[str, float]) -> dict:
@@ -116,12 +117,13 @@ def _url(server) -> str | None:
 
 
 def build_runtime(registry_path, servers: Mapping[str, object], *, local_hosts: str = "", meter=None, cache=None,
-                  resolver=None, budgets: Mapping[str, float] | None = None, api_key: str | None = FAKE_KEY
-                  ) -> Runtime:
+                  resolver=None, budgets: Mapping[str, float] | None = None, api_key: str | None = FAKE_KEY,
+                  guards=None, guards_timeout_s: float | None = None) -> Runtime:
     """An isolated runtime: real adapters and client over `servers` (provider -> fake server or URL).
 
     The caller installs it with `use_runtime` and shuts it down with `shutdown`. With no `meter`, an
-    `AsyncMeter` over a `MemorySink` (read through `runtime.meter._sink`) is used.
+    `AsyncMeter` over a `MemorySink` (read through `runtime.meter._sink`) is used. `guards` defaults to the
+    in-memory double, so no test here needs a database.
     """
     limits = {**BUDGETS, **(budgets or {})}
     timing = {f"{cls}_{name}": value for cls in ("live", "background") for name, value in limits.items()}
@@ -129,7 +131,7 @@ def build_runtime(registry_path, servers: Mapping[str, object], *, local_hosts: 
     settings = Settings(_env_file=None, inference=InferenceSettings(
         _env_file=None, registry_file=registry_path, lunaroute_base_url=lunaroute, lunaroute_api_key=api_key,
         ollama_base_url=ollama, local_hosts=local_hosts, allow_fake=False, meter="memory", cache_enabled=False,
-        **timing))
+        **timing, **({} if guards_timeout_s is None else {"guards_timeout_s": guards_timeout_s})))
     names = settings.inference.local_host_names
     http = GuardedHttpClient(is_local=lambda host, addresses: addresses_are_local(host, addresses, names),
                              resolver=resolver or socket.getaddrinfo)
@@ -139,7 +141,8 @@ def build_runtime(registry_path, servers: Mapping[str, object], *, local_hosts: 
     }
     if meter is None:
         meter = AsyncMeter(MemorySink(), flush_interval_s=0.05)
-    return _build_runtime(settings, adapters=adapters, cache=cache, meter=meter)
+    return _build_runtime(settings, adapters=adapters, cache=cache, meter=meter,
+                          guards=guards if guards is not None else MemoryGuards())
 
 
 def standard_models() -> list[dict]:

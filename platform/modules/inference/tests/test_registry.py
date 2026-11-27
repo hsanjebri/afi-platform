@@ -137,3 +137,46 @@ def test_unknown_task_raises_unknown_task(tmp_path):
         reg.task("proc.nothing")
     with pytest.raises(UnknownTask):
         reg.chain("proc.nothing")
+
+
+def test_pseudonymise_flag_loads_and_defaults_off(tmp_path):
+    reg = _load(tmp_path, [fake_model("m1")], [TASK, {**TASK, "task": "proc.other", "pseudonymise": True}])
+    assert reg.task("proc.legal_qa").pseudonymise is False
+    assert reg.task("proc.other").pseudonymise is True
+    assert reg.fingerprint("proc.legal_qa") != reg.fingerprint("proc.other")
+
+
+def test_unknown_task_key_still_rejected(tmp_path):
+    with pytest.raises(RegistryError, match="pseudonymize"):
+        _load(tmp_path, [fake_model("m1")], [{**TASK, "pseudonymize": True}])
+    with pytest.raises(RegistryError, match="pseudonymise"):
+        _load(tmp_path, [fake_model("m1")], [{**TASK, "pseudonymise": "sometimes"}])
+
+
+@pytest.mark.parametrize("model_id, accepted", [
+    ("m-1234", True), ("m-12345", False), ("m-1234-5678", True), ("m-123456", False),
+    ("a" * 128, True), ("a" * 129, False), ("-m", False), ("m id", False), ("m_é", False),
+])
+def test_model_id_with_five_digit_run_is_rejected(tmp_path, model_id, accepted):
+    models = [http_model(model_id)]
+    if accepted:
+        assert _load(tmp_path, models, [{**TASK, "model": model_id}], allow_fake=False).chain("proc.legal_qa")
+    else:
+        with pytest.raises(RegistryError, match="egress"):
+            _load(tmp_path, models, [{**TASK, "model": model_id}], allow_fake=False)
+    # a fake model never leaves, so its id is exempt
+    assert _load(tmp_path, [fake_model("m-12345")], [{**TASK, "model": "m-12345"}]).chain("proc.legal_qa")
+
+
+def test_task_name_that_cannot_be_recorded_is_rejected(tmp_path):
+    ok = {**TASK, "task": "a" * 32 + ".b"}
+    assert _load(tmp_path, [fake_model("m1")], [{**ok, "task": "a" * 32 + "." + "b" * 64}]).chain("a" * 32 + "." + "b" * 64)
+    for name in ("a" * 33 + ".b", "a." + "b" * 65):
+        with pytest.raises(RegistryError, match="egress"):
+            _load(tmp_path, [fake_model("m1")], [{**TASK, "task": name}])
+
+
+def test_shipped_registry_passes_egress_shapes():
+    reg = load_registry(REGISTRY_FILE, allow_fake=False)
+    assert reg.list_models() and reg.list_tasks()
+    assert all(not t.pseudonymise for t in reg.list_tasks())

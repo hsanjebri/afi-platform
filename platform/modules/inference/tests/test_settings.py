@@ -135,3 +135,23 @@ def test_default_registry_path_points_at_the_shipped_file(env):
     assert s.registry_path == REPO_ROOT / "platform/modules/inference/registry.yaml"
     env.setenv("INFERENCE_REGISTRY_FILE", "some/other.yaml")
     assert load().registry_path == REPO_ROOT / "some/other.yaml"
+
+
+def test_guards_settings_defaults_and_env(env):
+    s = load()
+    assert (s.guards_timeout_s, s.guards_breaker_s, s.guards_workers) == (2.0, 30.0, 4)
+    env.setenv("INFERENCE_GUARDS_TIMEOUT_S", "0.5")
+    env.setenv("INFERENCE_GUARDS_BREAKER_S", "0")
+    env.setenv("INFERENCE_GUARDS_WORKERS", "1")
+    s = load()
+    assert (s.guards_timeout_s, s.guards_breaker_s, s.guards_workers) == (0.5, 0.0, 1)
+    env.setenv("INFERENCE_GUARDS_WORKERS", "0")
+    with pytest.raises(ValidationError):
+        load()
+    env.setenv("INFERENCE_GUARDS_WORKERS", "33")
+    with pytest.raises(ValidationError):
+        load()
+    env.setenv("INFERENCE_GUARDS_WORKERS", "1")
+    env.setenv("INFERENCE_GUARDS_TIMEOUT_S", "0")
+    with pytest.raises(ValidationError):
+        load()

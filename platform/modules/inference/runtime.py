@@ -4,7 +4,8 @@
 Redis or database connection made (the cache and the meter connect on first use, on their own
 threads). A provider with no URL, or no key where one is required, is not an error here: its
 adapter answers `not_configured` when called. Tests build an isolated runtime with
-`build_runtime` and install it with `use_runtime`; `shutdown` stops the meter's writer thread.
+`build_runtime` and install it with `use_runtime`; `shutdown` stops the meter's writer thread and
+closes the guards runner (its fixed daemon workers are started at build, with no I/O).
 Nothing here logs or stores a prompt, an option, a reply or a key.
 """
 import threading
@@ -21,6 +22,7 @@ from modules.inference.adapters.openai_compat import OpenAICompatAdapter
 from modules.inference.cache import BoundedCache, NullCache, RedisCache
 from modules.inference.locality import addresses_are_local, effective_clearance
 from modules.inference.meter import AsyncMeter, MemorySink, NullMeter, SqlSink
+from modules.inference.protection import ContractGuards, GuardRunner, GuardsPort
 from modules.inference.registry import Registry, load_registry
 
 NOT_BUILT = ["transcribe", "speak"]
@@ -34,6 +36,8 @@ class Runtime:
     meter: AsyncMeter | NullMeter
     settings: InferenceSettings
     base_urls: dict[str, str | None]
+    guards: GuardsPort
+    guard_runner: GuardRunner
     clock: Callable[[], float] = time.monotonic
     sleep: Callable[[float], None] = time.sleep
     _closed: bool = field(default=False, repr=False)
@@ -45,6 +49,7 @@ def build_runtime(
     adapters: dict[str, Adapter] | None = None,
     cache: BoundedCache | NullCache | None = None,
     meter: AsyncMeter | NullMeter | None = None,
+    guards: GuardsPort | None = None,
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
 ) -> Runtime:
@@ -83,8 +88,10 @@ def build_runtime(
         else:
             meter = NullMeter()
 
+    guard_runner = GuardRunner(inf.guards_workers, inf.guards_timeout_s, inf.guards_breaker_s, clock)
     return Runtime(registry=registry, adapters=adapters, cache=cache, meter=meter, settings=inf,
-                   base_urls=base_urls, clock=clock, sleep=sleep)
+                   base_urls=base_urls, guards=guards if guards is not None else ContractGuards(),
+                   guard_runner=guard_runner, clock=clock, sleep=sleep)
 
 
 _lock = threading.Lock()
@@ -132,6 +139,10 @@ def shutdown(rt: Runtime, timeout_s: float = 2.0) -> None:
             adapter.close()
         except Exception:  # noqa: BLE001
             pass
+    try:
+        rt.guard_runner.close()
+    except Exception:  # noqa: BLE001
+        pass
     sink = getattr(rt.meter, "_sink", None)
     engine = getattr(sink, "engine", None)
     if engine is not None:
@@ -173,5 +184,6 @@ def describe(rt: Runtime) -> dict:
         "cache": type(rt.cache).__name__,
         "meter": type(rt.meter).__name__,
         "meter_stats": rt.meter.stats(),
+        "guards": rt.guard_runner.stats(),
         "not_built": list(NOT_BUILT),
     }
