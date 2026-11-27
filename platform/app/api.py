@@ -8,6 +8,7 @@ from fastapi.responses import RedirectResponse
 
 from app.bus import connected
 from kernel.health import ModuleHealth
+from modules.audit.adapters.http import router as audit_router
 from modules.proc_contracts.adapters.http import router as contracts_router
 from modules.proc_or.adapters.http import router as or_router
 from modules.proc_rules.adapters.http import router as rules_router
@@ -31,6 +32,7 @@ app = FastAPI(title="AFI platform API", version="0.1.0", lifespan=lifespan,
 app.include_router(contracts_router)
 app.include_router(or_router)
 app.include_router(rules_router)
+app.include_router(audit_router)
 
 
 def module_health(name: str) -> ModuleHealth:

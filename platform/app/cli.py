@@ -59,6 +59,20 @@ def _stored_alerts(args: argparse.Namespace) -> int:
     return 0
 
 
+def _audit(args: argparse.Namespace) -> int:
+    from modules.audit.contract import list_events, render_line
+    try:
+        events = list_events(args.target, module=args.module, limit=args.limit)
+    except ValueError as e:
+        print(f"Refusé : {e}", file=sys.stderr)
+        return 2
+    if not events:
+        print("Aucune entrée d'audit.")
+    for e in events:
+        print(f"#{e.id} {render_line(e, args.lang)}")
+    return 0
+
+
 def _ack(args: argparse.Namespace) -> int:
     from modules.proc_contracts.contract import AlertNotFound, AlertRejected, ReadOnlyStore, acknowledge_alert
     try:
@@ -138,6 +152,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--by", required=True, help="who acknowledges")
     p.add_argument("--note", default=None)
     p.set_defaults(func=_ack)
+
+    p = sub.add_parser("audit", help="list the audit trail, newest first (read only)")
+    p.add_argument("--target", default=None, help='only this target, e.g. "tender:12"')
+    p.add_argument("--module", default=None, help="only this module")
+    p.add_argument("--limit", type=int, default=100)
+    p.add_argument("--lang", choices=["fr", "ar"], default="fr")
+    p.set_defaults(func=_audit)
 
     from modules.proc_contracts.contract import EVENT_ORDER
     p = sub.add_parser("record-step", help="record a completed step for a lot (human confirmation required)")
