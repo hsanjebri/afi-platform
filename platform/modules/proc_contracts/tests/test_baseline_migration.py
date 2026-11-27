@@ -4,6 +4,7 @@ Limits: the comparison covers column names, types, nullability, primary key colu
 It does not compare index names, defaults, or constraints other than the primary key. Every test runs in
 a registered temporary database through a guarded engine.
 """
+from datetime import date, datetime, timezone
 from typing import get_args
 
 import pytest
@@ -14,7 +15,7 @@ from kernel.db import db_available, ensure_schema
 from kernel.migrations import current, upgrade
 from kernel.testing import guarded_engine, temporary_database
 from modules.proc_contracts.adapters import sql
-from modules.proc_contracts.contract import SCHEMA, TenderStatus
+from modules.proc_contracts.contract import SCHEMA, PlanItem, RecordedEvent, TenderStatus
 from modules.proc_contracts.tests.helpers import lot
 
 # PostgreSQL stores `float` as `double precision`: a pure dialect alias, the only normalisation.
@@ -100,5 +101,35 @@ def test_baseline_adopts_runtime_created_tables():
             upgrade(engine=engine)
             assert current(engine=engine)[SCHEMA] == "proc_contracts_0001"
             assert [t.id for t in repo.list_lots()] == ["1"]
+        finally:
+            engine.dispose()
+
+
+@pytest.mark.integration
+def test_round_trip_after_migration():
+    _skip_without_db()
+    status = get_args(TenderStatus)[0]
+    with temporary_database() as url:
+        engine = guarded_engine(url)
+        try:
+            upgrade(engine=engine)
+            repo = sql.SqlRepository(engine)
+            lots = [lot(1, status, opening=-10), lot(2, status, opening=-20)]
+            plan = [PlanItem(id="tender-1", n=1, kind="tender", object="synthetic",
+                             planned={"launch": "2026-03"})]
+            assert repo.replace_all(lots, plan) == {"tender_lots": 2, "plan_items": 1}
+            assert repo.list_lots() == lots
+            assert repo.list_plan() == plan
+            stored = repo.list_lots()[0]
+            record = RecordedEvent(lot_id=stored.id, step="evaluation_report", on=date(2026, 11, 27),
+                                   previous=None, recorded_by="pytest",
+                                   recorded_at=datetime(2026, 11, 27, 9, 0, tzinfo=timezone.utc),
+                                   correction=False, note=None, status_before=status,
+                                   status_after=status)
+            saved = repo.apply_event(stored, record)
+            assert saved.id is not None
+            assert repo.list_events(stored.id) == [saved]
+            repo.replace_all(lots, plan)  # events are not part of the replaced data
+            assert repo.list_events() == [saved]
         finally:
             engine.dispose()
