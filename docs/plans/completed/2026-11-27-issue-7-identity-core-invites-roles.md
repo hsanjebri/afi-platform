@@ -1,7 +1,7 @@
 # Identity core: seeded super admin, invites, roles, protected routes
 
 - **Issue:** #7 (kata `hscj`)
-- **Status:** Draft
+- **Status:** Completed
 - **Kind / product:** foundations · platform
 - **Modules touched:** `platform/modules/identity`, `platform/modules/proc_contracts` (HTTP adapter only), `platform/app` (entry point), `platform/kernel/tests` (one inventory line), `platform/pyproject.toml`, `.env.example`, `README.md`
 - **Plan item:** S1-06 (phase 1, wave 1)
