@@ -1,7 +1,8 @@
 # Agent skeleton: LangGraph graph, typed tool calling, placeholder validator
 
 - **Issue:** #12
-- **Status:** Approved for build under the owner's round 2 ruling (see Design review)
+- **Status:** Approved for build under the owner's round 2 ruling; U1 built; build clarifications
+  added (see Design review)
 - **Kind / product:** foundations · platform
 - **Modules touched:** new `platform/modules/agent`; `platform/pyproject.toml`; one new test in `platform/app/tests/`
 - **Plan item:** D1-07, R1-08 (`docs/PLAN.md:120`, `docs/PLAN.md:155`), the shared part only
@@ -166,7 +167,7 @@ Eight nodes, each appending one `Step` to the trace:
    the same structural check.
 
 A route with no tools carries a fixed code-written reply (`out_of_scope`) and ends after
-`route`. Every model call goes through the internal `ModelPort`, whose only production
+`route`; a route has tools or a reply, never both and never neither (rule 15). Every model call goes through the internal `ModelPort`, whose only production
 implementation calls `modules.inference.contract`.
 
 ### Placeholders
@@ -206,9 +207,17 @@ implementation calls `modules.inference.contract`.
   tool's `view_names`) and tokens only.
 - **Display** (`format_value`): `int` as `str(v)`, `Decimal` as `format(v, "f")` (scale kept),
   `float` as `repr(v)`, `date` as ISO `YYYY-MM-DD`, `datetime` as `isoformat()`. When the tool
-  declares `units[path]` (code-written, for example `%` or `DT`), the display is the value, a
-  no-break space, then the unit, so a unit or a currency is attached by code, never by the
-  model. Locale formatting is out of scope (language module, #9).
+  declares `units[path]` (code-written, for example `%` or `DT`; what a unit may contain is
+  rule 14), the display is the value, one U+00A0 no-break space, then the unit, so a unit or a
+  currency is attached by code, never by the model. The unit is part of the display: it never
+  appears in a view (the view shows tokens only), so it never reaches a model, and it lies inside
+  the rendered span. Locale formatting is out of scope (language module, #9).
+- **Output paths.** A field of a tool's output model is named by its dotted path from the output
+  model's root: field names joined by `.`, with no list index (`days`, `lot.days`, and
+  `lots.days` for the `days` field of every item of a `lots: list[Lot]`). This is the only form
+  accepted as a key of `units`, `labels` and `view_names` and as an entry of `required_fields`
+  and `opaque_fields`, and it is the value of `Fact.path`. A bare field name is accepted only
+  because a top-level field's path is its name.
 - One token per distinct display string in a run; numbering follows the order of first
   appearance: question spans first, then tool outputs in route order. At most `MAX_FACTS = 200`
   facts per run.
@@ -254,6 +263,16 @@ Constants and character sets below live in `modules/agent/contract.py` so tests 
    - V7 `adjacent_tokens`: the text between two consecutive tokens contains at least one letter
      or one line break.
    - V8 `missing_required`: every token the tools marked required appears.
+   V2, V3 and V5 are computed by one call to `contract.alphabet_problems` on the normalised draft
+   in which every `TOKEN_PATTERN` match is replaced by the single letter `X`. The function returns
+   the problem kinds `invisible_char`, `malformed_token`, `number_outside_token` and
+   `char_not_allowed`, deduplicated, in order of first appearance; it knows nothing of tokens,
+   length, glue or adjacency, which `validate` checks itself (V1, V4, V6, V7, V8). The letter
+   stand-in keeps the context-dependent rules honest: a `BULLET` is accepted only when U+0020
+   spaces alone precede it on its line (so `⟦F1⟧ • x` is a mid-line bullet), and a word joiner is
+   judged by the characters really next to it; V6 refuses independently whatever is glued to a
+   token, so the stand-in never makes a glued form pass. Running the function on each segment
+   between tokens separately is wrong and is not done.
    Tests (U2, `tests/test_validator.py`), each run with a number fact and with an opaque
    identifier fact where the form applies:
    `test_accepts_french_sentence_with_hyphens_and_apostrophes` (« C’est-à-dire qu’il reste ⟦F1⟧
@@ -276,7 +295,8 @@ Constants and character sets below live in `modules/agent/contract.py` so tests 
    `test_rejects_lookalike_digits` (`٣`, `۳`, `３`, `𝟏`, `²`, `½`, `Ⅻ` outside a token);
    `test_rejects_lookalike_tokens` (`〚F1〛`, `[F1]`, `⟦Ｆ1⟧`, `⟦F１⟧`, `⟦F01⟧`, `⟦F1`, `F1⟧`,
    a lone `⟦`); `test_rejects_invisible_chars` (U+200B, U+200D, U+202E, U+2066, next to a token
-   and far from it); `test_rejects_bullet_mid_line`; `test_rejects_tab_and_lone_carriage_return`;
+   and far from it); `test_rejects_bullet_mid_line` (`a • b`, and `⟦F1⟧ • x` where the bullet
+   follows a token on the same line); `test_rejects_tab_and_lone_carriage_return`;
    `test_crlf_is_normalised`; `test_rejects_unknown_and_missing_required`; `test_length_boundary`
    (exactly 8000 accepted, 8001 refused); `test_blank_refused`.
 2. **The structural check: the delivered text holds the facts' displays and nothing else that
@@ -286,7 +306,15 @@ Constants and character sets below live in `modules/agent/contract.py` so tests 
    P3 every span found by `find_spans` in the rendered text lies inside exactly one rendered span,
    so two facts never read as one number; P4 V6 and V7 hold at every rendered span. A failure
    sends the run to `fallback`. The fallback text and every fixed reply pass the same check
-   (displays may contain any character; the text around them may not).
+   (displays may contain any character; the text around them may not). P2 is one
+   `alphabet_problems` call on the rendered text with every rendered span replaced by the letter
+   `X`, as in rule 1. A rendered span covers the whole display, unit included: P1 compares the
+   span with the whole display (value, U+00A0, unit), P2 never looks inside it, P3 still rescans
+   the whole text, and P4 applies at the span's outer edges, after the unit. Because rule 14 keeps
+   every numeric character, sign and bracket out of a unit, the rescan finds no span inside a
+   unit, the `%`/`‰` extension of `find_spans` never crosses the U+00A0, and the thousands-group
+   join never reaches into a unit, so a reply carrying units passes P1 to P4 exactly when the same
+   reply without units would.
    Tests (U2, `tests/test_render.py`), on texts built directly, bypassing the validator:
    `test_render_substitutes_displays_exactly`;
    `test_check_rendered_rejects_merged_numbers` (`153` from spans `15` and `3`, `77` from two
@@ -295,20 +323,27 @@ Constants and character sets below live in `modules/agent/contract.py` so tests 
    span `15`); `test_check_rendered_rejects_identifier_extension` (`ALPHA.ALT` and `ALT.ALPHA`
    around span `ALPHA`); `test_check_rendered_rejects_unit_glue` (`15%`, `15 %` around span `15`);
    `test_check_rendered_rejects_number_outside_spans`; `test_signed_and_unit_displays_pass`
-   (displays `-3`, `+7`, `15 %`, `2026-11-27`); `test_fallback_and_fixed_replies_pass_check_rendered`.
+   (displays `-3`, `+7`, `15 %`, `1.500 DT`, `15 ‰`, a value with the unit `د.ت`, `2026-11-27`,
+   each followed by `.` and by a word, and in a `•` line);
+   `test_unit_is_inside_the_rendered_span` (render of `⟦F1⟧.` with display `15 %` gives one span
+   covering `15 %`; the same text checked with a span covering only `15` is refused by P2, and
+   `15 %x` is refused by P4); `test_check_rendered_rejects_mid_line_bullet_after_span`
+   (`15 • x`); `test_fallback_and_fixed_replies_pass_check_rendered`.
 3. **A draft that fails validation is never delivered, in whole or in part.** It is redrafted
    at most `max_redrafts` times (default 1, allowed 0 to 2); if still invalid, the reply is built
-   by code (`outcome="fallback"`): a localised header and one line per tool fact, `label : display`,
-   labels being code-written and digit-free. The invalid draft text appears nowhere in the reply.
+   by code (`outcome="fallback"`): the `fallback_header` text and one line per tool fact,
+   `label : display`, labels being code-written and passing the draft alphabet; the label is
+   chosen as rule 15 says. The invalid draft text appears nowhere in the reply.
    Tests (U5): `test_graph.py::test_invalid_draft_twice_falls_back_to_code_rendered_facts`,
    `test_graph.py::test_max_redrafts_zero_falls_back_at_once`,
    `test_graph.py::test_invalid_draft_redrafted_once_then_answered`.
 4. **No fact value reaches a model.** Every message the agent builds holds no numeric character
    outside tokens. Code-written model-visible text (system prompt, route and tool descriptions,
    parameter names, view names) is refused at definition time if it holds a numeric or invisible
-   character; code-written user-facing text (fixed replies, `texts`, labels, units) must also pass
-   the draft alphabet (V2, V3, V5). Tests: `test_contract.py::test_spec_refuses_numbers_in_model_visible_text`
-   and `test_contract.py::test_spec_refuses_fixed_text_outside_alphabet` (U1),
+   character; code-written user-facing text (fixed replies, `texts`, labels) must also pass
+   the draft alphabet (V2, V3, V5). Units are not text around a value but part of a display, and
+   follow rule 14 instead. Tests: `test_contract.py::test_spec_refuses_numbers_in_model_visible_text`
+   and `test_contract.py::test_spec_refuses_fixed_text_outside_alphabet` (U1, wording updated by U1b),
    `test_graph.py::test_no_value_in_any_model_request` (U5), and the end-to-end test (U6),
    which records the prompts at the adapter.
 5. **Every model call goes through `inference` by task name.** The contract offers no way to
@@ -336,11 +371,15 @@ Constants and character sets below live in `modules/agent/contract.py` so tests 
    `test_contract.py::test_tool_spec_refuses_decision_verbs`.
 9. **A step log carries no text and no value.** `Step` has only `node`, `outcome`, `ms`,
    `task`, `tool`, `tokens` (token names), `problems` (problem kinds), `error` (exception class
-   name), `count`. Each step is logged on `kernel.telemetry.get_logger("agent")` with the same
-   fields. Test: `test_graph.py::test_trace_and_logs_hold_no_text_or_value` (U5).
+   name), `count`; `ms` is a `float >= 0`. Each step is logged on `kernel.telemetry.get_logger("agent")`
+   with the same fields. Every agent model is built with `hide_input_in_errors=True` (U1 delivered
+   this), so a pydantic `ValidationError` raised by an agent model never prints the input; the
+   graph still records only the class name. Test: `test_graph.py::test_trace_and_logs_hold_no_text_or_value` (U5).
 10. **A run is bounded.** At most `1 + B + 1 + max_redrafts` model calls, where `B` is the
-    number of parameters bound by `decide` (at most `MAX_DECIDED_PARAMS = 8` per route, checked
-    at definition time); the LangGraph recursion limit is derived from the same bound.
+    number of parameters bound by `decide`. At definition time, the count of every non-context
+    input parameter of every tool in a route is at most `MAX_DECIDED_PARAMS = 8` (U1 delivered this
+    count, which bounds `B` from above whatever the candidates turn out to be); the LangGraph
+    recursion limit is derived from the same bound, with `B = MAX_DECIDED_PARAMS`.
     Test: `test_graph.py::test_model_calls_are_bounded` (U5), including the longest path.
 11. **No graph data reaches a LangChain callback or tracer, by any route, and the check itself
     cannot escape.** Written against the installed `langgraph 1.2.24`, `langchain-core 1.8.5`
@@ -404,6 +443,76 @@ Constants and character sets below live in `modules/agent/contract.py` so tests 
     `test_spaced_sign_is_never_bound_as_number` (`- 7` alone: `needs_input`; next to an unsigned
     `9`, only `9` is bound); `test_range_hyphen_is_not_a_number_candidate` (`3-7`: no `int`
     candidate, `needs_input`; a `str` parameter accepts `3-7`).
+14. **A unit can never carry or change a value.** A unit is written by a developer in code and
+    attached by code; it still lands in the delivered reply next to a value, so `ToolSpec`
+    refuses at definition time any unit that is not, exactly:
+    - 1 to `MAX_UNIT_CHARS = 12` characters;
+    - each character one of: a letter (`Lu`, `Ll`, `Lt`, `Lm`, `Lo`); a combining mark following
+      a letter or a mark that itself follows a letter (as in the draft alphabet); one of
+      `UNIT_SYMBOLS` = `%` U+0025, `‰` U+2030, `°` U+00B0; one of `UNIT_JOINERS` = `.` U+002E,
+      `/` U+002F, only between two letters (a letter, or a mark after a letter, before; a letter
+      after), as in `د.ت` or `DT/an`; a U+0020 space, only between two characters that are not
+      spaces (as in `jours ouvrés`).
+    So a unit holds no numeric character (`0`, `٣`, `²`, `½`), no sign or dash (`-`, `−`, `+`,
+    `±`, `–`, `—`), no `⟦` or `⟧`, no opener, closer or other sentence punctuation, no currency
+    symbol (write `DT`, `EUR`), no invisible character (U+200B, U+202E, U+2066), and no other
+    whitespace (U+00A0, U+202F, tab, line feed). A unit may be declared only for an output path
+    whose leaf type, after removing `Optional` and `list`, is `int`, `float` or `Decimal`.
+    A unit never reaches a model (it lives in the display, which no view shows) and it lies inside
+    the rendered span (rule 2), where P1 compares it as part of the display.
+    Tests (U1b, `tests/test_contract.py`): `test_unit_rule` (accepted: `%`, `‰`, `°`, `DT`,
+    `jours`, `jours ouvrés`, `د.ت`, `DT/an`, a decomposed accented word, 12 letters; refused: `""`,
+    13 letters, `0`, `٣`, `²`, `½`, `-`, `−`, `+`, `±`, `–`, `—`, `⟦`, `⟧`, `(`, `)`, `«`, `,`, `;`,
+    `€`, `$`, `_`, U+200B, U+202E, U+2066, U+00A0, U+202F, a tab, a line feed, ` DT`, `DT `,
+    `D  T`, `.DT`, `DT.`, `/an`, `D./T`); `test_unit_only_on_numeric_leaf` (an `int`, a `float`, a
+    `Decimal` and a `list[int]` leaf accepted; a `date`, a `str`, a `bool` leaf, a nested model's
+    path and an unknown path refused). U2's `test_signed_and_unit_displays_pass` and
+    `test_unit_is_inside_the_rendered_span` (rule 2) and `test_masking.py::test_view_never_shows_units`
+    cover the render and the view.
+15. **Code-written texts and output paths have one shape, checked at definition time.** Product
+    issues and U5 and U6 rely on exactly this; `contract.py` enforces it (U1b):
+    - **Route.** A route has either a non-empty `tools` list and no `reply`, or `reply` and an
+      empty `tools` list; a route with neither, or with both, is refused. `reply` maps a language
+      code (`^[a-z]{2}$`) to the reply, must hold `fr`, and each reply passes the draft alphabet.
+    - **`AgentSpec.texts`** is key first, then language: `texts[key][language]`. Keys are exactly
+      those of `TEXT_KEYS` = (`fallback_header`, `needs_input`, `unavailable`, `tool_failed`,
+      `refused`, `fact_label`); an unknown key is refused, which also refuses the language-first
+      shape (`{"fr": {...}}`, since `fr` is no key). Language codes match `^[a-z]{2}$`; each text
+      passes the draft alphabet. `texts` may override any subset; U5's `prompts.DEFAULT_TEXTS` has
+      the same shape and holds every key in `fr` and `ar`.
+    - **`ToolSpec.labels`** is path first, then language: `labels[path][language]`, the label of
+      the fallback line of every fact at that output path. A flat `labels[path] = "..."` is refused.
+      Language codes match `^[a-z]{2}$`; each label passes the draft alphabet.
+    - **Paths.** Every key of `units`, `labels`, `view_names` and every entry of `required_fields`
+      and `opaque_fields` is a dotted output path (see "Placeholders") that exists in the output
+      model; an unknown path, or a bare name of a nested field, is refused. `units`, `labels`,
+      `required_fields` and `opaque_fields` name leaf paths (no model inside the annotation);
+      `opaque_fields` name `str` leaves; `view_names` may name any path. An output field whose name
+      holds a numeric or invisible character is accepted only when its dotted path is a key of
+      `view_names`.
+    - **Choosing a text at run time** (U5, one function `pick(by_language, language)` = the entry
+      for `language`, else the entry for `fr`, else none): a fixed text is `texts[key]` picked for
+      the request language, else `DEFAULT_TEXTS[key]` picked for it, else `texts[key]` picked for
+      `fr`, else `DEFAULT_TEXTS[key]["fr"]`; so the request's language wins over an override in
+      another language. A route's reply is `pick(route.reply, language)`. A fallback label is
+      `pick(labels[path], language)`, else the `fact_label` text.
+    Tests (U1b, `tests/test_contract.py`): `test_route_has_tools_or_reply` (neither, both,
+    `reply={}`, a reply without `fr`, a reply keyed `FR` or `fra` refused; tools only and reply
+    only accepted); `test_texts_shape` (each `TEXT_KEYS` key accepted with `fr` and `ar`; an
+    unknown key, the language-first shape, a language code `FR` refused);
+    `test_labels_shape` (path then language accepted; the flat shape and a language code `fra`
+    refused); `test_output_paths_are_dotted` (an output model holding a nested model `lot` with
+    fields `days: int` and `ref: str`, and `lots: list[Lot]`: `lot.days` and `lots.days` accepted
+    in `units`, `labels`, `view_names` and `required_fields`, `lot.ref` in `opaque_fields`; bare
+    `days` and `lot.ghost` refused in each place; `lot` refused in `units`, `labels`,
+    `required_fields` and `opaque_fields` and accepted in `view_names`; `lot.days` refused in
+    `opaque_fields`; a nested field `f3` accepted only when `view_names` holds `lot.f3`, not `f3`);
+    `test_text_keys_constant`. Tests (U5, `tests/test_graph.py`):
+    `test_texts_are_picked_by_language_then_default` (an `ar` request with an `fr`-only override
+    gets the Arabic default; an unknown language gets the `fr` override; no override gets the
+    default); `test_fallback_labels_by_language` (a label in the request language, the `fr` label
+    for another language, `fact_label` for a path with no label; the reply passes
+    `check_rendered`).
 
 ### Outcomes
 
@@ -422,10 +531,15 @@ Constants and character sets below live in `modules/agent/contract.py` so tests 
 ### Extension points for the product issues
 
 - `AgentSpec`: name, three task names (`route_task`, `bind_task`, `draft_task`), 1 to 26 routes,
-  tools, system prompt, `max_redrafts`, `texts` (code-written replies per language).
-- `Route`: name, description, ordered tool names, or a fixed reply per language.
+  tools, system prompt, `max_redrafts`, `texts: dict[str, dict[str, str]]` (key, then language;
+  keys from `TEXT_KEYS`; rule 15).
+- `Route`: name, description, and either a non-empty ordered list of tool names or
+  `reply: dict[str, str]` (language to fixed reply, `fr` required), never both (rule 15).
 - `ToolSpec`: name, description, `input_model`, `output_model`, `func`, `level`,
-  `context_params`, `required_fields`, `opaque_fields`, `units`, `view_names`, `labels`.
+  `context_params` (input field names), `required_fields`, `opaque_fields`,
+  `units: dict[str, str]` (rule 14), `view_names: dict[str, str]`,
+  `labels: dict[str, dict[str, str]]` (path, then language); every output field is named by its
+  dotted path (rule 15).
 - `AgentRequest.context`: code-supplied values (reference date, the tender on screen).
 - Each product registers its own task names in `registry.yaml` in its own issue.
 - Sentence labels, conflict reporting, conversation memory and the grounding barrier are added
@@ -455,6 +569,9 @@ issue number appears in any code, comment or README written by these units.
 
 ### U1: dependency, module shape, contract
 
+- **Status:** built, commit `aeaec45` (gate after U1: import contracts 3 kept, 2208 passed,
+  2 skipped for absent AFI data). U1b amends `contract.py` and `test_contract.py`; the text below
+  is what U1 was asked for, with what it delivered noted where later units rely on it.
 - **Module:** `platform/modules/agent`, plus `platform/pyproject.toml`
 - **Depends on:** none
 - **Files (five, plus two empty `__init__.py`; kept at seven by decision, see Design review):** `pyproject.toml` (edit),
@@ -473,9 +590,15 @@ issue number appears in any code, comment or README written by these units.
     `WHITESPACE_OK`, `OPENERS`, `CLOSERS`, `SENTENCE_PUNCT`, `BULLET`, `WORD_JOINERS` (rule 1,
     exactly the characters enumerated there), `SIGN_CHARS` (rule 13), `NONE_OPTION = "aucune"`,
     `FORBIDDEN_TOOL_WORDS` (rule 8), `TRACING_ENV_VARS` (rule 11, five names), `Outcome` literal
-    (the seven outcomes). A pure function `alphabet_problems(text) -> list[str]` implementing V2,
-    V3 and V5 on text with no token lives here so the spec validators and U2 share one
-    definition. Pydantic models: `Fact(token, display, kind: "number"|"date"|"identifier"|"span",
+    (the seven outcomes). As delivered: `WHITESPACE_OK`, `OPENERS`, `CLOSERS`, `SENTENCE_PUNCT`,
+    `WORD_JOINERS`, `SIGN_CHARS` and `FORBIDDEN_TOOL_WORDS` are `frozenset[str]`; `BULLET` and
+    `TOKEN_PATTERN` are `str`; `TRACING_ENV_VARS` is a `tuple[str, ...]`. A pure function
+    `alphabet_problems(text) -> list[str]` implementing V2, V3 and V5 on text with no token lives
+    here so the spec validators and U2 share one definition; as delivered it returns, deduplicated
+    and in order of first appearance, kinds among `invisible_char`, `malformed_token`,
+    `number_outside_token`, `char_not_allowed`, and does not check issued or required tokens,
+    length, glue, adjacency or the text between tokens (U2 does; rule 1 says how U2 calls it).
+    Pydantic models, all with `hide_input_in_errors=True`: `Fact(token, display, kind: "number"|"date"|"identifier"|"span",
     source: "user"|"tool", tool, path, value, required)`; `ToolSpec` (fields under "Extension
     points"; `effect: Literal["read"] = "read"`; `func: Callable`; `level: DataLevel`);
     `Route(name, description, tools: list[str], reply: dict[str, str] | None)`;
@@ -484,7 +607,7 @@ issue number appears in any code, comment or README written by these units.
     `AgentRequest(question: str (1..MAX_QUESTION_CHARS), language: str (^[a-z]{2}$, default "fr"),
     level: DataLevel | None = None, context: dict[str, int | Decimal | date | datetime | str])`;
     `ToolCallRecord(tool, arguments: dict[str, str] (token or "context"), ok, error)`;
-    `Step` (rule 9 fields only); `AgentReply(text, outcome, route, facts, tool_calls, trace)`.
+    `Step` (rule 9 fields only; `ms: float >= 0`); `AgentReply(text, outcome, route, facts, tool_calls, trace)`.
     Exception `AgentError`. Spec validators: task names match the inference pattern; 1 to
     `MAX_ROUTES` routes; route descriptions non-blank and distinct after stripping, collapsing
     whitespace and case-folding; route and tool names unique and matching `^[a-z][a-z_]*$`; route
@@ -492,7 +615,8 @@ issue number appears in any code, comment or README written by these units.
     `alphabet_problems` on user-facing ones);
     output field names shown to the model are digit-free or mapped in `view_names`; every
     non-context input parameter has a bindable type (`int`, `Decimal`, `date`, `str`, or
-    `Optional` of one); decided parameters per route at most `MAX_DECIDED_PARAMS`; rule 8.
+    `Optional` of one); non-context input parameters of all the route's tools together at most
+    `MAX_DECIDED_PARAMS` (rule 10); rule 8.
     Functions `run(spec, request) -> AgentReply` and `health() -> ModuleHealth` (status `ok`),
     delegating lazily to `service` as `modules/guards/contract.py` does.
   - `service.py`: `run` raises `NotImplementedError` until U5; `health` returns `ok`.
@@ -514,10 +638,43 @@ issue number appears in any code, comment or README written by these units.
   pytest modules/agent app/tests/test_architecture.py app/tests/test_schema_isolation.py -rs`
   is green.
 
+### U1b: contract clarifications (units, route shape, texts, labels, paths)
+
+- **Module:** `platform/modules/agent`
+- **Depends on:** U1. Runs alone, before U2, U3 and U4, which build against the amended contract.
+- **Files (exhaustive):** `modules/agent/contract.py` (edit), `modules/agent/tests/test_contract.py` (edit).
+- **Change (`contract.py`), exactly rules 14 and 15 and nothing else:**
+  - New constants, added to `__all__`: `MAX_UNIT_CHARS = 12`, `UNIT_SYMBOLS = frozenset({"%", "‰", "°"})`,
+    `UNIT_JOINERS = frozenset({".", "/"})`, `TEXT_KEYS = ("fallback_header", "needs_input",
+    "unavailable", "tool_failed", "refused", "fact_label")`, `LANGUAGE_PATTERN = r"^[a-z]{2}$"`
+    (also used by `AgentRequest.language` in place of its inline pattern).
+  - New pure function `unit_ok(unit: str) -> bool`, true exactly when rule 14's length and
+    character rule holds; added to `__all__`.
+  - `ToolSpec.units`: the validator `_units_visible` (which refuses only invisible characters
+    today) is replaced by one that refuses a unit for which `unit_ok` is false; the model
+    validator refuses a unit on a path whose leaf type is not `int`, `float` or `Decimal`.
+  - `ToolSpec.labels`: type becomes `dict[str, dict[str, str]]` (path, then language); language
+    keys must match `LANGUAGE_PATTERN`; every label passes `alphabet_problems`.
+  - `ToolSpec` model validator: every key of `units`, `labels`, `view_names` and entry of
+    `required_fields`, `opaque_fields` must be a dotted path returned by `_output_field_names`;
+    leaf-only and `str`-only rules of rule 15; the digit-bearing field check (today
+    `name not in self.view_names and path not in self.view_names`) accepts the dotted path only.
+  - `Route`: a model validator refusing neither-tools-nor-reply and both; `reply` language keys
+    match `LANGUAGE_PATTERN` and include `fr`.
+  - `AgentSpec.texts`: keys in `TEXT_KEYS`, language keys match `LANGUAGE_PATTERN`; alphabet check
+    unchanged.
+- **Change (`test_contract.py`):** the tests named under rules 14 and 15 for U1b; update
+  `test_spec_refuses_fixed_text_outside_alphabet` and `test_spec_accepts_french_and_arabic_fixed_text`
+  to the new shapes (`texts={"fallback_header": {...}}`, `labels={"days_left": {"fr": ...}}`; the
+  `%` unit stays accepted, now by rule 14); give every `Route` that a test expects to be refused
+  for another reason (a bad description, a bad name) a `reply={"fr": ...}` or a tool, so it still
+  fails for the reason the test names. Every other existing test keeps passing unchanged.
+- **Done when:** `cd platform && lint-imports && pytest modules/agent app/tests/test_architecture.py -rs` is green.
+
 ### U2: placeholders, validator, structural check
 
 - **Module:** `platform/modules/agent`
-- **Depends on:** U1 (`Fact`, constants)
+- **Depends on:** U1, U1b (`Fact`, constants, the amended `ToolSpec`)
 - **Files:** `modules/agent/placeholders.py`, `modules/agent/tests/test_masking.py`,
   `modules/agent/tests/test_validator.py`, `modules/agent/tests/test_render.py`.
 - **Change:** pure functions, no model, no LangGraph, as specified under "Placeholders" and
@@ -525,10 +682,15 @@ issue number appears in any code, comment or README written by these units.
   `is_invisible_char` (V5 reuses `contract.alphabet_problems`); `FactTable` (issues tokens, dedupes by
   display, raises `AgentError("TooManyFacts")` past `MAX_FACTS`); `neutralise(text)`;
   `mask_text(text, table, source) -> str` and `find_spans(text) -> list[Span(start, end,
-  sign_ambiguous)]` (the scanner both use, carrying signs per rule 13); `format_value(v, unit=None)`; `view_of(output, tool_spec, table) -> str`;
+  sign_ambiguous)]` (the scanner both use, carrying signs per rule 13); `format_value(v, unit=None)`
+  (value, U+00A0, unit); `view_of(output, tool_spec, table) -> str`, which sets each tool fact's
+  `path` to its dotted output path (rule 15) and looks up `units`, `opaque_fields`,
+  `required_fields` and `view_names` by that path;
   `validate(draft, table, required_tokens) -> Validation(ok, problems: list[Problem(kind, token)])`
-  with the kinds of rule 1; `render(draft, table) -> Rendered(text, spans)`;
-  `check_rendered(text, spans, table) -> list[Problem]`.
+  with the kinds of rule 1, V2/V3/V5 by one `alphabet_problems` call with tokens replaced by `X`;
+  `render(draft, table) -> Rendered(text, spans)`, each span covering the whole display;
+  `check_rendered(text, spans, table) -> list[Problem]`, P2 by one `alphabet_problems` call with
+  spans replaced by `X` (rule 2).
 - **Tests:**
   - `test_masking.py`: `350 000` one span; `12 345 678` one span; `2026 15` two spans; `11.2`
     one; `2026-11-27` one; `J120` one; `15%` one span including `%`; `le 15.` keeps the final dot
@@ -536,7 +698,10 @@ issue number appears in any code, comment or README written by these units.
     gives the same token; user-typed `⟦F1⟧` neutralised first; `view_of` for int, negative int,
     `Decimal("1.500")` kept as `1.500`, float, date, datetime, bool, `None`, nested model, list,
     `opaque_fields` (a digit-free identifier still becomes a fact), `units`; declaration order;
-    no numeric character outside tokens in a view; `test_format_value_round_trips`; `MAX_FACTS`
+    no numeric character outside tokens in a view; `test_view_never_shows_units` (a view of an
+    output with units `%` and `DT` holds neither, and the facts' displays hold them after
+    U+00A0); `test_fact_paths_are_dotted` (a nested field's fact has path `lot.days`, a list
+    item's field `lots.days`); `test_format_value_round_trips`; `MAX_FACTS`
     accepted, one more raises; every U2 test listed under rule 13.
   - `test_validator.py`: every test listed under rule 1.
   - `test_render.py`: every test listed under rule 2.
@@ -545,7 +710,7 @@ issue number appears in any code, comment or README written by these units.
 ### U3: tools and argument binding
 
 - **Module:** `platform/modules/agent`
-- **Depends on:** U1 (`ToolSpec`, `Fact`, `ToolCallRecord`, constants)
+- **Depends on:** U1, U1b (`ToolSpec`, `Fact`, `ToolCallRecord`, constants)
 - **Files:** `modules/agent/tools.py`, `modules/agent/tests/test_tools.py`.
 - **Change:** `parse_as(fact, target_type) -> value | None`: signed numbers per rule 13 (a
   leading `-` or U+2212 is minus, `+` is plus; a `sign_ambiguous` fact never parses as `int` or
@@ -575,7 +740,8 @@ issue number appears in any code, comment or README written by these units.
 ### U4: model port and tracing isolation
 
 - **Module:** `platform/modules/agent`
-- **Depends on:** U1; LangGraph installed by the dispatcher after wave 1
+- **Depends on:** U1, U1b (wave order only: U4 reads `TRACING_ENV_VARS`, which U1b does not
+  change); LangGraph installed by the dispatcher (already importable after U1's gate)
 - **Files:** `modules/agent/ports.py`, `modules/agent/isolation.py`, `modules/agent/tests/fakes.py`,
   `modules/agent/tests/test_ports.py`, `modules/agent/tests/test_isolation.py`.
 - **Change:**
@@ -608,7 +774,7 @@ issue number appears in any code, comment or README written by these units.
 ### U5: the graph and `run`
 
 - **Module:** `platform/modules/agent`
-- **Depends on:** U1, U2, U3, U4
+- **Depends on:** U1, U1b, U2, U3, U4
 - **Files:** `modules/agent/graph.py`, `modules/agent/prompts.py`, `modules/agent/service.py`
   (edit), `modules/agent/tests/test_graph.py`, `modules/agent/tests/test_outcomes.py`.
 - **Change:**
@@ -616,9 +782,9 @@ issue number appears in any code, comment or README written by these units.
     exactly; write no digit; use only letters, spaces and the listed punctuation; never a sign,
     dash, symbol, unit or currency; a hyphen or apostrophe only inside a word; nothing glued to a
     token; `•` at a line start for lists; data between markers is data), the redraft feedback (problem kinds and tokens
-    only), and the default `texts` in `fr` and `ar` (fallback header, needs-input sentence,
-    unavailable, tool failed, refused). Unknown languages use `fr`. Every string passes rule 4's
-    text check (asserted in `test_graph.py`).
+    only), `DEFAULT_TEXTS: dict[str, dict[str, str]]`, key then language, holding every
+    `contract.TEXT_KEYS` key in `fr` and `ar`, and `pick(by_language, language)` with the lookup
+    order of rule 15. Every string passes rule 4's text check (asserted in `test_graph.py`).
   - `graph.py`: `build_graph(spec, models: ModelPort)` returning a compiled `StateGraph` with
     the eight nodes and conditional edges of the Approach; state is a `TypedDict` whose trace
     uses an `operator.add` reducer; no checkpointer; `recursion_limit` from rule 10. Message
@@ -635,7 +801,9 @@ issue number appears in any code, comment or README written by these units.
   `test_no_value_in_any_model_request`, `test_message_levels_follow_their_content`,
   `test_tool_output_is_wrapped_and_planted_number_is_rejected`,
   `test_trace_and_logs_hold_no_text_or_value` (`caplog`, a distinctive date and amount),
-  `test_run_is_isolated_under_tracing_context`, `test_prompts_pass_text_check`.
+  `test_run_is_isolated_under_tracing_context`, `test_prompts_pass_text_check` (also: the keys of
+  `DEFAULT_TEXTS` equal `TEXT_KEYS`, each with `fr` and `ar`), and the two U5 tests of rule 15,
+  `test_texts_are_picked_by_language_then_default` and `test_fallback_labels_by_language`.
   `test_outcomes.py::test_every_failure_source_ends_in_documented_outcome`, parametrized: route
   raises `PolicyBlocked`, `GuardsRefused`, `ValidationError`, `RuntimeError` (each
   `unavailable`); bind decide raises (`unavailable`); no candidate (`needs_input`); `aucune`
@@ -660,11 +828,13 @@ issue number appears in any code, comment or README written by these units.
 - **Change:**
   - `sample.py`: tool `days_until` (input `deadline: date` from the user, `as_of: date` from
     context; output `deadline`, `as_of`, `days: int` = `(deadline - as_of).days`;
-    `required_fields=["days"]`; level `internal`; labels in `fr` and `ar`) and
-    `sample_agent() -> AgentSpec` with two routes, `delai` (runs `days_until`) and `hors_sujet`
-    (fixed reply in `fr` and `ar`), tasks `agent.sample_route`, `agent.sample_bind`,
+    `required_fields=["days"]`; level `internal`; `labels` for `deadline`, `as_of` and `days`,
+    each `{"fr": ..., "ar": ...}` as rule 15 shapes them; no unit) and
+    `sample_agent() -> AgentSpec` with two routes, `delai` (runs `days_until`, no reply) and
+    `hors_sujet` (no tools, `reply={"fr": ..., "ar": ...}`), no `texts` override (the defaults
+    apply), tasks `agent.sample_route`, `agent.sample_bind`,
     `agent.sample_draft`. These tasks are not added to `registry.yaml`.
-  - `README.md` (French): the guarantees (rules 1 to 13), the outcomes, the extension points,
+  - `README.md` (French): the guarantees (rules 1 to 15), the outcomes, the extension points,
     how a product agent declares its tasks and tools, and the residual risks.
   - `app/tests/test_agent_end_to_end.py`: lives in `app/` because only `app` may import
     `modules.inference.runtime`, `modules.inference.adapters.fake` and
@@ -702,18 +872,19 @@ issue number appears in any code, comment or README written by these units.
 
 | Wave | Units | Why these can run together |
 | --- | --- | --- |
-| 1 | U1 | Contract, dependency, migration; everything imports it |
-| 2 | U2, U3, U4 | Each needs only U1; disjoint files (`placeholders.py`, `tools.py`, `ports.py` and `isolation.py`, each with its own tests) |
-| 3 | U5 | Needs U2, U3 and U4 |
-| 4 | U6 | Needs the working graph |
+| 1 | U1 (built, `aeaec45`) | Contract, dependency, migration; everything imports it |
+| 2 | U1b | Amends `contract.py` and `test_contract.py`, which every later unit imports; runs alone so no unit builds against a contract that is changing under it |
+| 3 | U2, U3, U4 | Each needs only U1 and U1b; disjoint files (`placeholders.py`, `tools.py`, `ports.py` and `isolation.py`, each with its own tests); none touches `contract.py` |
+| 4 | U5 | Needs U2, U3 and U4 |
+| 5 | U6 | Needs the working graph |
 
-Between waves 1 and 2 the dispatching session runs `pip install -e ".[dev]"` in `platform/`
-so that `langgraph` (and with it `langchain-core` and `langsmith`) is importable; no unit
-installs anything.
+Before wave 3 the dispatching session makes sure `pip install -e ".[dev]"` has run in
+`platform/` so that `langgraph` (and with it `langchain-core` and `langsmith`) is importable
+(it was, for U1's gate); no unit installs anything.
 
 ## Test strategy
 
-The spec is the thirteen rules above; each names the tests that break when the rule does. The
+The spec is the fifteen rules above; each names the tests that break when the rule does. The
 validator (rule 1) and the structural check (rule 2) are two independent implementations of
 the same guarantee: rule 2's tests build rendered text directly, so they pass or fail on their
 own. Unit tests drive the graph through `FakeModels`, which records every request, so "no value
@@ -738,7 +909,13 @@ a real model follows the token rules; the fallback keeps the reply correct regar
   `3-7` (one span, not a number).
 - A French reply with « c’est-à-dire » and an Arabic reply with vowel signs must pass; a dash
   used as prose punctuation anywhere in a draft refuses it.
-- `Decimal("1.500")` stays `1.500`; a unit declared by the tool is part of the display.
+- `Decimal("1.500")` stays `1.500`; a unit declared by the tool is part of the display and of
+  the rendered span. A unit that could forge a value (`0`, `000`, `-`, `⟦`, U+202E) is refused
+  when the tool is defined (rule 14).
+- A route with neither tools nor a reply, or with both, is refused when the spec is defined;
+  `texts` in the language-first shape is refused (rule 15).
+- A reply language with no text or label: the `fr` entry, then the default; a fact with no label
+  gets the `fact_label` text (rule 15).
 - Two values with the same display share one token; the substituted text is identical.
 - `2026 100` read as one thousands group: harmless for display (original text is kept);
   binding may parse it as one integer. Accepted and documented.
@@ -905,3 +1082,45 @@ Round 2 (final), Codex `gpt-6.1-sol`, effort `max`, read-only.
 - **Rejected:** none. U1 stays at seven files: five substantive ones plus two empty
   `__init__.py` that the module shape test requires; splitting it would create a unit of empty
   files with no test of its own.
+
+Build clarifications, after U1 (`aeaec45`), by a replacement planner at the owner's request; no
+audit round. The design and the round 2 ruling are unchanged: each point below only narrows what
+was left open.
+
+- **Units against the draft alphabet.** Unclear: rule 4 put units under the draft alphabet, while
+  its own `%` example and rule 2's `15 %` display need `%`; U1 refused only invisible characters in
+  units, so a unit `0`, `000`, `-` or `⟦` could forge or alter a value in the reply. Decided: new
+  rule 14, a unit whitelist (letters, attached marks, `%`, `‰`, `°`, `.` and `/` between letters,
+  a single space between non-spaces, at most 12 characters), only on numeric leaves; the unit is
+  part of the display and lies inside the rendered span, so P1 compares it and P2 never sees it,
+  and with no numeric character, sign or bracket allowed, P3's rescan cannot read anything new
+  out of it. Why: a whitelist matches the ruling's approach to the draft, and keeping the unit
+  inside the span is what the plan already said ("the display is the value, a no-break space,
+  then the unit"). Rule 4 no longer lists units.
+- **A route with neither tools nor reply.** Unclear: not stated. Decided: refused, and so is a
+  route with both; a reply must hold `fr` (rule 15). Why: such a route has no defined outcome in
+  the graph; refusing it at definition time keeps the Outcomes table total.
+- **Shape of `texts` and labels.** Unclear: `texts` was "two levels of keys" without an order, U1's
+  tests used key then language, and U6 asked for labels "in `fr` and `ar`" while U1 typed labels
+  as one string per path. Decided: key then language for both (`texts[key][language]`,
+  `labels[path][language]`), the same leaf shape as `Route.reply`; `TEXT_KEYS` fixed in the
+  contract so a wrong key or the inverted shape is refused; one lookup order for U5 (request
+  language, then `fr`, then the default; a fact with no label gets `fact_label`). Why: it matches
+  what U1 already tested and gives U5 and U6 one shape.
+- **Path format.** Unclear: U1 accepted a bare name or a dotted path for `view_names`. Decided:
+  the dotted path from the output root, with no list index, everywhere (`units`, `labels`,
+  `view_names`, `required_fields`, `opaque_fields`, `Fact.path`), and unknown paths refused. Why:
+  a bare name is ambiguous as soon as two nested models share a field name.
+- **How U2 calls `alphabet_problems`.** Found while settling the above: the function's bullet rule
+  looks at the start of its input line, so running it on each segment between tokens would accept
+  `⟦F1⟧ • x`. Decided: one call on the whole draft (or rendered text) with each token (or rendered
+  span) replaced by the letter `X`; V6 independently refuses anything glued. New test cases in
+  rules 1 and 2.
+- **Facts about U1 recorded:** the types of the constants, the kinds and order `alphabet_problems`
+  returns and what it does not check, the bullet's U+0020-only prefix, the decided-parameters cap
+  counting every non-context input parameter of a route's tools, `Step.ms` a `float >= 0`, and
+  `hide_input_in_errors` on every agent model.
+- **Units and waves:** new unit U1b (`contract.py`, `test_contract.py`) runs alone as wave 2,
+  because U2, U3 and U4 all import the contract it changes and folding it into U2 would let U3
+  and U4 build against a contract changing under them. U2 to U6 file lists are unchanged; waves
+  re-derived to five.
