@@ -1,15 +1,15 @@
 # Synthetic AFI-shaped data set so data-dependent tests run in CI
 
 - **Issue:** #72 (kata `wavn`)
-- **Status:** Approved
+- **Status:** Approved (units U1 to U8 built); Build amendments (U9 to U14) pending audit
 - **Kind / product:** ops · platform (bug)
 - **Modules touched:** `platform/conftest.py`, `platform/kernel` (testing helpers), `platform/modules/proc_importers`,
   tests of `proc_contracts`, `proc_or`, `proc_rules`, `app`; `.github/workflows/tests.yml`; `README.md`
 - **Plan item:** S1-13, audit 9 · phase 1 · wave 1
 - **Date:** 2026-11-27
-- **Branch:** `issue-72-data-dependent-tests-ci`, cut from `origin/integration/open-prs` (main plus the open
-  pull requests #80, #81, #82, #83). **The pull request must target `integration/open-prs`, not `main`.**
-  Freshness checks and diffs for this plan use `origin/integration/open-prs`.
+- **Branch:** `issue-72-data-dependent-tests-ci`, first cut from `origin/integration/open-prs`, now **rebased onto
+  `origin/main`** after the owner merged #80, #81, #82, #84, #85, #92 and #94 (see Build amendments).
+  Pull request #93 targets `main`; freshness checks and diffs use `origin/main`.
 
 ## Context
 
@@ -192,7 +192,7 @@ single-lot tenders use `AO-S <n-100 on two digits>/2026`.
 | 111.1 | −160 | −150 | | | | | | | | under_evaluation |
 | 111.2 | (inherits) | (inherits) | −100 | | | | | | | evaluated |
 | 112 | −200 | −190 | −170 | −150 | text | −130 | −110 | Entreprise fictive A | 120000 (number) | signed |
-| 113 | −150 | −140 | −120 | | | | | `غير مثمر` | `غير مثمر` | unsuccessful |
+| 113 | −150 | −140 | −120 | −100 (amendment U9) | (empty) | | | `غير مثمر` | `غير مثمر` | unsuccessful |
 | 114 | −70 | −60 | −40 | −21 | (empty) | | | | | at_commission |
 | 115 | −230 | −220 | −205 | −185 | text | −160 | −150 | Entreprise fictive B | `"85 500,5"` (text) | signed |
 | 116 | −180 | −170 | **−175** (before sent: the planted anomaly) | −150 | text | −130 | −120 | Entreprise fictive C | 40000 | signed |
@@ -203,9 +203,13 @@ Placeholder conventions exercised: 103's `sent_for_evaluation` is the 1900-01-01
 102's `tuneps_insertion` is written as the text `DD/MM/YYYY` (as_of − 10), not a datetime.
 
 The tracking sheet also carries AFI-style J columns, plain datetimes computed **by the generator's own
-arithmetic** (opening + 61, + 76, + 91, + 121 days, opening's time of day), with the header strings of
-`ALL_HEADERS` in `test_tracking_rules.py:154`, in columns the importer does not read: P = J120, R = J60,
-T = J90, U = J120-45. Row 1 holds the banner `DONNÉES SYNTHÉTIQUES : aucune donnée AFI` (no `J<digits>` text
+arithmetic** (opening + 61, + 76, + 91, + 121 days, opening's time of day), in columns the importer does not
+read. Since amendment U9 they follow the real sheet's **layout** (header texts and column letters, not values):
+row 7 holds E7 `J120 Date limite de validité de l'offre` over a column of **text** (an invented
+`DD/MM/YYYY / N j` string per tender row, never a date cell), W7 `J60`, X7 `J90`,
+Y7 `J120 Date limite de validité de l'offre`, Z7 `J120 (-45j)`, each over dates on tender rows; on lot rows
+(104.2, 104.3, 111.2) the J cells are left blank, as AFI leaves them. (Before U9: P = J120, R = J60, T = J90,
+U = J120-45 with short headers.) Row 1 holds the banner `DONNÉES SYNTHÉTIQUES : aucune donnée AFI` (no `J<digits>` text
 anywhere in rows 1 to 7 except the four J headers); row 7 holds short labels for the read columns. Both
 workbooks get `properties.title = "Synthetic AFI-shaped data"` and an extra first-position-agnostic sheet
 `SYNTHETIC` with the same banner.
@@ -696,3 +700,257 @@ Codex audit and red team, both on `gpt-6.1-sol` at effort `max`, read-only, one 
 - **Could not be checked:** the CI run itself (GitHub-hosted Compose build and service start) can only be
   observed on the pull request; the lot 106 numerator and the lot 118 saved list remain for U5 and U6 to derive
   from `simulate.py`, as the plan already says.
+
+## Build amendments
+
+Written after U1 to U8 were built (470 passed, 2 skipped, gate on, locally and in the image), and after the base
+moved. One Codex audit round runs on this part before U9 to U14 are built.
+
+### What changed under the plan
+
+- **Base.** The owner merged #80, #81, #82, #84 (event bus), #85 (proc_or v2: "what would save this tender",
+  backtest, `simulé` labels), #92 (stored alerts) and #94 (AFI J-column header match) into `main`.
+  `integration/open-prs` is obsolete. The branch was rebased onto `origin/main` before #94 (one conflict in
+  `app/tests/test_entry_points.py`, owner's version kept); pull request #93 targets `main`. On that tree:
+  540 passed, 16 skipped: 14 new `afi_data` tests from #85 and #92, plus the two real-data checks.
+- **CI workflow.** The `.github/workflows/tests.yml` change of U8 is built but could not be pushed (the token
+  lacks the `workflow` scope); it is held on the local branch `issue-72-with-ci-workflow`. Pushing it needs a
+  person with that scope. Nothing in U9 to U14 depends on it.
+- **Stored alerts (#92).** The daily task now calls `sync_alerts` (`platform/modules/proc_contracts/service.py:296-358`)
+  and returns an `AlertSyncReport` (`contract.py:259-268`): it stores alerts and publishes only changes
+  (raised, level changed, seen again). U6's synthetic version of the daily-alert test was replaced in the rebase
+  by the owner's in-memory test (`app/tests/test_entry_points.py:18-43`), which needs no data; the plan's
+  statement about `app/worker.py:76` and the `{"alerts": 12, "by_level": ...}` summary is obsolete. Checked on
+  the synthetic set (an explorer ran `sync_alerts` on an in-memory repository built from it): first run
+  `active 12, raised 12, published 12, by_level {reminder 4, due 2, overdue 3, escalation 3}`, second run
+  `raised 0, published 0, unchanged 12`, which confirms the portfolio's alert table through the new path.
+- **Migrations.** `kernel/tests/test_migrations_all.py:33-38` `EXPECTED_RELATIONS` already lists
+  `proc_contracts`' `alerts` and `alert_history` (`proc_contracts_0002_alerts.py`); it passes against the
+  throwaway PostgreSQL. Nothing to add.
+- **#94.** `find_afi_j_columns` now matches headers by a grammar (`_J_PATTERNS`, `header_key`), sets aside a
+  header's columns that hold only non-date text, and the comparison lets a blank J-cell on a lot row inherit the
+  tender row's value (`tracking_xlsx.py` on `origin/main`, functions `header_key`, `_is_text_column`,
+  `find_afi_j_columns`, `compare_with_afi_sheet`). Its new tests in `test_tracking_rules.py` build their own
+  workbooks in `tmp_path` and carry no `afi_data`; they change no expectation the converted tests rely on. The
+  generator's J columns (P/R/T/U, short headers) still match the new grammar, but they no longer exercise what
+  #94 fixed; U9 moves them to the real layout.
+
+### The 14 tests and the decision
+
+| File | Line | Test | Class | Decision |
+|---|---|---|---|---|
+| `modules/proc_contracts/tests/test_snapshot.py` | 42 | tenders 1-5 on 15 July | fact of the real files | synthetic, U10 |
+| same | 53 | snapshot today changes nothing | generic invariant, **fails on the current set** | synthetic after U9, U10 |
+| `modules/proc_or/tests/test_durations.py` | 25 | no look-ahead on 15 July | mostly generic, one literal | synthetic, U11 |
+| same | 38 | today's results unchanged, thin steps | facts | synthetic, U11 |
+| `modules/proc_or/tests/test_display.py` | 62 | labels | generic intent, ids | synthetic, U11 |
+| `modules/proc_or/tests/test_backtest.py` | 63 | rows and outcomes | facts | synthetic, U12 |
+| same | 76 | calendar assumption decides | facts | synthetic, U12 |
+| `modules/proc_or/tests/test_save.py` | 143 | tender saved by signature | fact | synthetic, U13 |
+| same | 152 | expired and safe tenders | facts | synthetic, U13 |
+| same | 162 | save all | facts | synthetic, U13 |
+| `app/tests/test_api_or_v2.py` | 21 | backtest endpoint | facts | synthetic, U14 |
+| same | 30 | save endpoints | facts | synthetic, U14 |
+| same | 44 | risk display on existing endpoints | facts | synthetic, U14 |
+| `app/tests/test_entry_points.py` | 52 | CLI `or-backtest` | facts | synthetic, U14 |
+
+None is a check against AFI's real files by nature: each asserts what the model does with a data set. All 14
+lose `afi_data`; none is routed through `afi_real_data`.
+
+**What the portfolio lacks, and what was decided.**
+
+- **The today-snapshot invariant fails on lot 113.** `snapshot_as_of` keeps a stored `unsuccessful` status only
+  once a commission submission or a board date is known (`service.py:157-159`); 113 has neither, so on the
+  reference date the snapshot recomputes it as `evaluated`. In AFI's sheet the unsuccessful mark sits in the
+  awardee column, a decision of the commission or the board, so the synthetic 113 is the unrealistic part.
+  **Decision: extend the portfolio by one cell** (U9): 113 gets `commission_submission = −100` (a 20-day
+  report → submission duration, like 112, 115 and 117), opinion empty. This adds one commission-duration sample
+  (9 → 10) and nothing else: 113 is closed, so no alert, no save, no what-if, no schedule involves it; lot,
+  tender and status counts do not change. Checked before writing this: the full suite was run with 113 patched
+  this way in memory (a scratch pytest plugin, nothing in the worktree touched) — see "Converted expectations"
+  below. Whether a lot declared unsuccessful at opening (no offers) should also keep its status in a snapshot
+  is a production question for the owner, not for this issue.
+- **No `on_time` backtest outcome.** The three signed tenders were signed before any usable backtest day, so
+  they are never scored. **Decision: assert on the current portfolio**, no extension. The `on_time`, `expired`
+  and `unsuccessful` outcome rules are already covered on in-memory lots (`test_backtest.py:25-31`
+  `test_outcome_rules`, `test_unsuccessful_outcome`), and the Brier / confusion arithmetic by
+  `test_brier_and_confusion_exact` (`:34`). Adding a signed tender would add signature and board samples and
+  move the Monte Carlo values the converted tests pin (the lot 106 value first), which is what the coordinator
+  asked to avoid.
+- **No synthetic lot saved by a session lever or `report_by`.** Every synthetic save is a single
+  `sign_within`. **Decision: assert on the current portfolio.** Session levers are covered by the in-memory
+  `like_12()` tests of `test_save.py`, which already run without data.
+- **15 July has nothing open among low tender numbers.** Backtest and snapshot days are chosen on the
+  synthetic calendar instead (below).
+
+**Converted expectations touched by U9.** By construction only values that depend on commission-duration
+samples can move: in `modules/proc_or/tests/test_service.py`, the 118 base risk and the 118 saving what-if,
+and any risk asserted for 104.x, 107 or 111.2; in `app/tests/test_api.py`, `test_what_if` (118) and
+`test_schedule` (114 is at commission, so it should not move). Counts, statuses, alerts, the 106 value (its only
+remaining step is the signature) and 117's 0.0 cannot move. **U9 pre-check, done by the planner on the rebased tree before #94:** the full suite with 113
+patched in memory (scratch pytest plugin, throwaway services) exited 0 with no failure and only the 16 known
+skips, so no converted expectation moved; on that patched set the today-snapshot equality holds, and the
+2026-10-01 backtest gives exactly the rows, `not_open` ids and outcomes listed below, Brier 0.0 with
+`warned_expired == 5` under the late calendar and 0.5638 with `warned_expired == 2` under the default one
+(confirming the relational assertions, not to be pasted as literals). U9 must re-run the full suite; if any converted literal moves, it stops and reports, and
+U10's today-snapshot test falls back to asserting equality on every lot but 113 plus 113's documented rule.
+
+### Expected facts for U9 to U14 (by hand, after U9)
+
+Reference date 2026-11-27 (offset 0). Day offsets used below: 2026-06-01 = −179, 2026-07-15 = −135,
+2026-10-01 = −57. All boards in the data: 115 at −160, 112 and 116 at −130, 110 at −10, 106 at −3, 117 at −2.
+
+- **Observed durations, full set** (one sample per tender and distinct date pair, negatives excluded):
+  `evaluation_report` 13 (tenders 104, 105, 106, 107, 109, 110, 111, 112, 113, 114, 115, 117, 118; 116 is the
+  anomaly); `commission_submission` 10 (105, 106, 109, 110, 112, 113, 114, 115, 116, 117); `board_date` 6
+  (106, 110, 112, 115, 116, 117); `signature_date` 3 (112, 115, 116). Thin steps (< 5,
+  `durations.py:13`): `["signature_date"]`.
+- **No look-ahead at 2026-06-01:** `board_date` 0 samples (the earliest board is −160); `evaluation_report`
+  1 sample (115, report at −205; 116's −175 is after −179); every step ≤ its full count.
+- **Snapshot at 2026-07-15:** tuneps on or before −135 means opening ≤ −115: 106 to 113, 115, 116.
+  106, 107, 108, 109, 110 `published` (opening after −135); 111.1 and 111.2 `under_evaluation` (111.2's report
+  at −100 is not yet known); 113 `under_evaluation` (its submission at −100 is not yet known, so `unsuccessful`
+  is not yet known either); 112 and 116 `at_commission` (boards at −130 not yet held), with `board_date` and
+  `amount_tnd` None (112's amount is blanked); 115 `signed`, board and amount kept; every other lot
+  `not_launched`.
+- **Snapshot at 2026-11-27:** equal to the stored lots, every lot (113 now decided by its submission).
+- **Risks today (default `ORSettings`, seed 42):** 108, 109, 110, 111.1, 111.2 → 1.0 observed (`constaté`,
+  J120 passed); 118 → 1.0 simulated (the commission can sit at +7, the board at the first default session
+  after it, anchored on the last board −2 + 28 = +26, which is 118's J120 day, and signing needs at least the
+  minimum delay after the board), displayed `> 99 % (simulé)`; 106 → the value the converted
+  `test_service.py` pins (derived again, independently, by U11 and U14).
+- **Save, threshold 0.5:** `save_tender(106)`: one lot, `saved`, an option whose first action is
+  `sign_within` with `days == 5` and risk < 0.01 (the board is held; J120 is at +5; the latest window in which
+  no signature date falls after J120 is 5 days; the implementer confirms the lever's day origin in
+  `save.py` and writes it in the comment). Tenders 108, 109, 110, 111 → every lot `expired`; 101, 113 →
+  `not_open`; 102, 103, 104, 114, 117 → every lot `already_safe` (current risk 0: even the longest observed
+  durations plus a full calendar wait end before their J120); `save_tender(999) == []`.
+  `save_all(0.5)`: 9 lots — 105, 106, 107, 108, 109, 110, 111.1, 111.2, 118; `expired` the five past J120;
+  `saved` 105, 106, 118; `cannot_save` 107 (J120 today; an extra session needs `MIN_NOTICE_DAYS = 3`,
+  `save.py:22`, so nothing can be signed by today).
+- **Backtest, as of 2026-10-01, truth 2026-11-27, tenders 101 to 118:** open at as of, hence rows, 14:
+  104.1, 104.2, 104.3 (`opened`), 105, 107, 111.2, 117, 118 (`evaluated`), 106, 109, 110 (`at_commission`), 108,
+  111.1, 114 (`under_evaluation`); `not_open`: 101, 102, 103 (not launched by then), 112, 115, 116 (signed), 113
+  (unsuccessful, decided by its submission at −100). Outcomes: `expired` 108, 109, 110, 111.1, 111.2 (unsigned,
+  J120 before the truth date); every other row `open` (107's J120 is the truth date itself, not before it); no
+  `unsuccessful` row. `board_date` is a thin step on that day (3 boards held: 112, 115, 116). Label `simulé`;
+  a second identical call returns an equal result.
+- **Calendar decides the backtest:** same call with `ORSettings(board_sessions=[Session(date=date(2027, 1, 15),
+  capacity=20)])`: no board can sit before any scored lot's J120, so the five expired lots get risk 1.0:
+  `warned_expired == 5`, `missed_expired == 0`, `brier_score == 0.0`. With the default calendar (anchored on
+  the last board held by 2026-10-01, 07-20, every 28 days: sessions on 10-12 and 11-09 fall before 108's,
+  109's and 110's J120), some simulated paths sign in time, so the default Brier score is strictly greater than
+  0.0 and `warned_expired` is below 5.
+
+### U9: generator: 113 decided at the commission; J columns in the real layout
+
+- **Module:** `platform/modules/proc_importers`
+- **Depends on:** the branch rebased onto `origin/main` including #94 (done by the dispatching session first)
+- **Files:** `platform/modules/proc_importers/synthetic.py`, `platform/modules/proc_importers/tests/test_synthetic.py`.
+- **Change:** 113 gets `submission=-100` (opinion stays empty). The J columns move to the layout of the
+  portfolio section: E7 `J120 Date limite de validité de l’offre` over invented text cells
+  (`"<J120 as DD/MM/YYYY> / <days left> j"` on tender rows), W7 `J60`, X7 `J90`,
+  Y7 `J120 Date limite de validité de l’offre`, Z7 `J120 (-45j)` over dates on tender rows; lot rows (no `n` in
+  column B) leave E and W to Z blank. Copy the header strings from #94's
+  `test_real_afi_headers_find_the_date_columns` in `test_tracking_rules.py` (same apostrophe). Remove the P, R,
+  T, U columns. Column E is not read by the importer (`COLS`), nor are W to Z.
+- **Tests:** update `test_synthetic.py`: 113 has `commission_submission` at −100 and status `unsuccessful`;
+  new `test_j_columns_follow_the_real_layout`: `find_afi_j_columns(ws) == {"j60": "W", "j90": "X",
+  "j120": "Y", "j120_minus_45": "Z"}` (E is set aside because it holds only text); the existing
+  `test_sheet_j_columns_match_our_rule` stays and now also exercises the lot-row inheritance; any test that
+  named P/R/T/U is updated. Fails before (wrong columns, no submission), passes after.
+- **Done when:** `python -m pytest modules/proc_importers -rs` green, and the **full** suite
+  (`AFI_TESTS_FORBID_SKIPS` unset) shows no converted test failing. If one does, stop and report: do not edit
+  any test outside the two files.
+
+### U10: snapshot tests on the synthetic set
+
+- **Module:** `platform/modules/proc_contracts/tests`
+- **Depends on:** U9
+- **Files:** `platform/modules/proc_contracts/tests/test_snapshot.py`.
+- **Change:** remove `afi_data` from the two tests; rename `test_real_data_*` to `test_synthetic_*`;
+  `test_synthetic_snapshot_on_15_july` asserts the "Snapshot at 2026-07-15" facts (statuses of 106-110, 111.x,
+  112, 113, 115, 116, one `not_launched` example such as 118; board and amount None on 112, 113, 116, 111.x;
+  115's board and amount kept); `test_synthetic_snapshot_today_changes_nothing` unchanged except the marker.
+- **Done when:** `python -m pytest modules/proc_contracts -rs` green, no skip.
+
+### U11: durations and display tests on the synthetic set
+
+- **Module:** `platform/modules/proc_or/tests`
+- **Depends on:** U9
+- **Files:** `platform/modules/proc_or/tests/test_durations.py`, `platform/modules/proc_or/tests/test_display.py`.
+- **Change:** remove `afi_data` from the three tests; rename to `test_synthetic_*`.
+  - no look-ahead at 2026-06-01 (not 15 July): every step ≤ full; `board_date` 0; `evaluation_report` 1 vs 13;
+  - today: 111.1 risk 1.0, 118 > 0.95, 106 the pinned value (derive it again from the model; it must equal the
+    converted `test_service.py` value), thin steps `["signature_date"]`; also assert the full counts above
+    (13, 10, 6, 3);
+  - display: `tender_risk(108)` first lot `("constaté", "100 % (constaté)")`; `tender_risk(118)` first lot
+    label `simulé` and `risk_display == "> 99 % (simulé)"`.
+- **Done when:** `python -m pytest modules/proc_or/tests/test_durations.py modules/proc_or/tests/test_display.py -rs`
+  green, no skip.
+
+### U12: backtest tests on the synthetic set
+
+- **Module:** `platform/modules/proc_or/tests`
+- **Depends on:** U9
+- **Files:** `platform/modules/proc_or/tests/test_backtest.py`.
+- **Change:** remove `afi_data` from the two tests; rename; replace the "real AFI data" comment. Use
+  `bt.backtest(list(range(101, 119)), date(2026, 10, 1), date(2026, 11, 27), ...)` as the existing tests call
+  it. Assert the backtest facts above: 14 rows with the listed ids; the seven `not_open` ids; expired ids
+  exactly the five; no `unsuccessful` outcome; `{status_at_as_of for n == 104} == {"opened"}`; `board_date` in
+  thin steps; `simulé`; determinism. Calendar test: late calendar `warned_expired == 5`, `missed_expired == 0`,
+  `brier_score == 0.0`; default `brier_score > 0.0` and `warned_expired < 5`.
+- **Done when:** `python -m pytest modules/proc_or/tests/test_backtest.py -rs` green, no skip.
+
+### U13: save tests on the synthetic set
+
+- **Module:** `platform/modules/proc_or/tests`
+- **Depends on:** U9
+- **Files:** `platform/modules/proc_or/tests/test_save.py`.
+- **Change:** remove `afi_data` from the three tests; rename; assert the save facts above (106 saved by
+  `sign_within` 5 with risk < 0.01; the expired, `not_open` and `already_safe` tenders; 999 → `[]`;
+  `save_all(0.5)` the nine lots with their statuses). The `like_12()` tests stay as they are.
+- **Done when:** `python -m pytest modules/proc_or/tests/test_save.py -rs` green, no skip.
+
+### U14: API v2 and CLI tests on the synthetic set
+
+- **Module:** `platform/app/tests`
+- **Depends on:** U9
+- **Files:** `platform/app/tests/test_api_or_v2.py`, `platform/app/tests/test_entry_points.py`.
+- **Change:** remove `afi_data` from the four tests. Derive each value independently from the model and the
+  table (do not read U11 to U13's new tests; they run in the same wave and the full-suite gate compares):
+  - backtest endpoint: `/or/backtest?as_of=2026-10-01&truth_date=2026-11-27` with `n` = 101 to 118 (the
+    default `n` is 1 to 5, `proc_or/adapters/http.py:35`, which matches no synthetic tender): `simulé`, 14 rows,
+    the first row's `risk_display` ends with `(simulé)` (an open lot before its J120), `brier_score` not None;
+    `n=105` alone → lot ids `["105"]`;
+  - save endpoints: `/tenders/106/save` → one lot, `saved`, `simulé`, `current_display` the display of 106's
+    pinned risk, every option's `risk_display` ends with `(simulé)`, the first option's first action
+    description starts with `Signer le contrat`; `/tenders/999/save` → 404; `/tenders/110/save` → an
+    `expired` lot with `current_display == "100 % (constaté)"`; `/or/save?threshold=0.5` → 9 lots;
+  - risk display: `/tenders/118/risk` → `risk_display == "> 99 % (simulé)"`, first lot `simulé`;
+    `/tenders/108/risk` → first lot `"100 % (constaté)"`; `POST /or/what-if {}` → every lot has `old_display`
+    and `new_display`;
+  - CLI: `or-backtest 101 … 118 77 --as-of 2026-10-01 --json` (truth date defaults to the reference date) →
+    exit 0, output contains `Score de Brier`, `AO 77 : introuvable` and `(simulé)`; the `--as-of 2026-12-31
+    --truth-date 2026-11-27` call → exit 2 unchanged. The owner's daily-alerts test in the same file is not
+    touched.
+- **Done when:** `python -m pytest app -rs` green, no skip.
+
+### Dispatch waves for the amendment
+
+| Wave | Units | Why these can run together |
+| --- | --- | --- |
+| 0 | (dispatching session) | Rebase onto `origin/main` with #94; full suite green with the 16 known skips |
+| A | U9 | Changes the generator every later value depends on |
+| B | U10, U11, U12, U13, U14 | All need U9's set; each owns distinct test files |
+
+U11 and U14 both derive 106's risk display; U13 and U14 both derive the 106 save and the nine-lot save list;
+U12 and U14 both derive the 14 backtest rows. Each pair derives independently; the full suite after wave B
+must agree. Gate after wave B: `AFI_TESTS_FORBID_SKIPS=1 python -m pytest -rs` with the throwaway services,
+exactly two skips (the two real-data checks).
+
+### Rules for U9 to U14
+
+Tests only (U9 changes the test-data generator, not production code). No production module, route or schema
+changes. Numbers come from code; the synthetic values are invented; nothing of AFI's real files is
+reproduced: the J-column header texts and letters are layout, the values are the generator's own.
