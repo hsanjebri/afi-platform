@@ -57,16 +57,21 @@ def derive_status(lot: TenderLot, as_of: date) -> TenderStatus:
 
 
 # ---- life-cycle events ----------------------------------------------------------
-def apply_event(lot: TenderLot, event: LifecycleEvent, as_of: date,
-                now: datetime) -> tuple[TenderLot, RecordedEvent]:
-    """Validate and apply one event to a lot (pure). Raises EventRejected."""
+def check_request(event: LifecycleEvent, as_of: date) -> None:
+    """Checks that need no data: run before touching the store."""
     if not event.confirmed:
         raise EventRejected("confirmation humaine requise (BF18) : confirmed doit valoir true")
-    who = event.recorded_by.strip()
-    if not who:
+    if not event.recorded_by.strip():
         raise EventRejected("recorded_by est obligatoire : qui confirme cette étape ?")
     if event.on > as_of:
         raise EventRejected(f"date future ({event.on}) : seules les étapes réalisées s'enregistrent")
+
+
+def apply_event(lot: TenderLot, event: LifecycleEvent, as_of: date,
+                now: datetime) -> tuple[TenderLot, RecordedEvent]:
+    """Validate and apply one event to a lot (pure). Raises EventRejected."""
+    check_request(event, as_of)
+    who = event.recorded_by.strip()
     if lot.status == "unsuccessful":
         raise EventRejected(f"{lot.id} est infructueux : aucune étape à enregistrer")
     note = (event.note or "").strip() or None
@@ -116,8 +121,9 @@ def apply_event(lot: TenderLot, event: LifecycleEvent, as_of: date,
 
 def record_event(event: LifecycleEvent, as_of: date | None = None,
                  repo: Repository | None = None) -> RecordedEvent:
-    repo = repo or repository()
     as_of = as_of or get_settings().today()
+    check_request(event, as_of)
+    repo = repo or repository()
     lot = next((t for t in repo.list_lots() if t.id == event.lot_id), None)
     if lot is None:
         raise EventRejected(f"lot inconnu : {event.lot_id}")

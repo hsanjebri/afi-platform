@@ -74,9 +74,9 @@ Puis ouvrir http://localhost:8000 (redirige vers la documentation interactive `/
 | Point d'entrée | Commande |
 | --- | --- |
 | API | `uvicorn app.api:app --app-dir platform` |
-| Worker | `cd platform && celery -A app.worker worker` (test : `celery -A app.worker call platform.ping`) |
+| Worker | `cd platform && celery -A app.worker worker -B` (-B : alertes chaque jour à 07:00, heure de Tunis) |
 | Voix (ébauche) | `uvicorn app.voice:app --app-dir platform --port 8001` |
-| CLI Rassed | `rassed import-afi`, `rassed or-demo 10 11 12` |
+| CLI Rassed | `rassed import-afi`, `rassed alerts`, `rassed record-step`, `rassed or-demo 10 11 12` |
 
 ## Données Rassed
 
@@ -96,6 +96,8 @@ data/rassed/DATA_NOTES.md                     colonnes, constats, données manqu
 rassed import-afi                      # charge data/rassed/clean dans PostgreSQL (schéma proc_contracts)
 rassed import-afi --from-raw           # régénère d'abord clean/ depuis les Excel (raw/ n'est jamais modifié)
 rassed or-demo 10 11 12                # chemin critique, risque, planning, « et si » (--json : sans base)
+rassed alerts --as-of 2026-11-28       # alertes actives (J120, J60 / J120 − 45 / J90, art. 72)
+rassed record-step 12 evaluation_report 2026-11-27 --by "Responsable achats" --confirm
 ```
 
 Dans Docker, `data/rassed` est monté en lecture seule ; l'image ne contient que le catalogue de règles.
@@ -111,6 +113,10 @@ Dans Docker, `data/rassed` est monté en lecture seule ; l'image ne contient que
 | POST | `/or/schedule` | Proposition d'affectation aux séances de commission et de CA (CP-SAT) |
 | POST | `/or/what-if` | Mêmes données, paramètres modifiés : risques avant / après, AO sauvés |
 | GET | `/rules/penalty` | Pénalité de retard : formule, plafond 5 %, source |
+| GET | `/alerts?level=&n=&as_of=` | Alertes actives, les plus graves d'abord (information seulement) |
+| GET | `/tenders/{n}/alerts` | Alertes d'un AO |
+| POST | `/lots/{lot_id}/events` | Enregistrer une étape réalisée (`confirmed: true` obligatoire, BF18) |
+| GET | `/lots/{lot_id}/events` | Historique des étapes enregistrées d'un lot |
 
 ```bash
 curl "localhost:8000/rules/penalty?amount_excl_vat=100000&daily_rate=1/600&days_late=31"
@@ -155,7 +161,7 @@ déclarer ses fonctions dans `contract.py`, l'ajouter à `MODULES` et au contrat
 | Module | État |
 | --- | --- |
 | `proc_importers`, `proc_rules`, `proc_contracts` (AO, lots), `proc_or` | ✅ opérationnels, testés |
-| `proc_contracts` : événements et alertes J120 | ébauche (branche `feat/j120-alerts`) |
+| `proc_contracts` : étapes enregistrées et alertes J120 / art. 72 | ✅ opérationnels, testés |
 | `inference`, `language`, `voice`, `retrieval`, `guards`, `identity`, `audit`, `insights`, `proc_legal` | ébauches : contrat typé, `health()` = `stub` |
 | `web/`, `mobile/`, `widget/` | espaces réservés |
 
@@ -175,6 +181,8 @@ déclarer ses fonctions dans `contract.py`, l'ajouter à `MODULES` et au contrat
   J120 − 45 / J120 (ouverture + 121 jours), pénalité `min(montant HT × taux × jours, 5 % × montant final HT)`
   arrondie au millime, seuils de l'article 50 (statut `to_confirm`), objectif interne d'évaluation de
   15 jours (`inactive`). Chaque résultat porte sa formule, sa source et son statut.
+- **Alertes** (`proc_contracts`, niveaux calculés par `proc_rules`) : rappel de 5 à 1 jour avant (catalogue), échéance le jour même, retard jusqu'à 5 jours, puis escalade à la DG (seuil de 5 jours = hypothèse à confirmer). J120 parcourt les quatre niveaux ; J60, J120 − 45 et J90 sont des jalons (rappel et échéance seulement) ; l'avis de la commission de contrôle (art. 72, 20 jours, `to_confirm`) aussi. Les alertes informent : aucune notification n'est envoyée sans décision humaine.
+- **Étapes** : chaque date d'étape est confirmée par une personne (`recorded_by`, `confirmed`), jamais dans le futur ; une correction exige une note. Le statut et les jalons J sont recalculés et chaque enregistrement est conservé dans `proc_contracts.lifecycle_events` (un nouvel import des Excel AFI remplace les dates des lots, pas cet historique).
 - **Recherche opérationnelle** (`proc_or`) : durées observées en 2026 ; risque d'expiration par
   Monte Carlo (10 000 tirages, graine fixe, étiqueté « simulé ») ; chemin critique et marge par
   rapport à J120 ; ordonnanceur CP-SAT (d'abord minimiser les offres expirées, puis l'attente, pondérées

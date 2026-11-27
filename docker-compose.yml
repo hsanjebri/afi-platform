@@ -46,7 +46,7 @@ services:
 
   worker:
     <<: *platform
-    command: celery -A app.worker worker --loglevel=info
+    command: celery -A app.worker worker -B --loglevel=info   # -B: daily alert schedule (07:00 Tunis)
 
 volumes:
   pgdata:
