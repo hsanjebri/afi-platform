@@ -4,8 +4,10 @@ from fractions import Fraction
 
 import pytest
 
+from modules.proc_rules.adapters.yaml_catalogue import Catalogue
 from modules.proc_rules.contract import (
-    article_50_check, days_left, evaluation_target, j120_milestones, late_penalty, parse_rate,
+    article_50_check, days_left, evaluation_target, j120_milestones, late_penalty,
+    legal_offer_validity, parse_rate,
 )
 
 AS_OF = date(2026, 11, 27)
@@ -32,6 +34,84 @@ def test_milestones_match_afi_sheet_for_all_lots():
 def test_milestones_cross_year_and_leap():
     assert j120_milestones(date(2027, 11, 1)).value["j120"] == date(2028, 3, 1)  # 2028 leap year
     assert j120_milestones(date(2026, 12, 31)).value["j60"] == date(2027, 3, 2)
+
+
+# --- legal 120 days, citation gate, formula from the catalogue --------------
+def _cat(j120_days=121, legal_days=120, status="to_confirm", article=None, version=None):
+    return Catalogue({"deadlines": [
+        {"id": "offer_validity_j120", "kind": "contractual", "source": "synthetic",
+         "days": j120_days, "milestones": {"j60": 61, "j90": 91, "j120_minus_45": 76},
+         "status": "active"},
+        {"id": "offer_validity_legal_120", "kind": "legal", "source": "synthetic",
+         "article": article, "version": version, "days": legal_days, "status": status},
+    ]})
+
+
+def test_legal_offer_validity_is_opening_plus_120():
+    r = legal_offer_validity(date(2026, 8, 4))
+    assert r.value == date(2026, 12, 2) and r.unit == "date"
+    assert r.kind == "legal" and r.status == "to_confirm"
+    assert "citation_missing" in r.flags
+    assert r.details["citable"] is False
+    assert "120" in r.formula
+
+
+@pytest.mark.parametrize("opening,legal,j120", [
+    (date(2026, 8, 4), date(2026, 12, 2), date(2026, 12, 3)),
+    (date(2026, 12, 31), date(2027, 4, 30), date(2027, 5, 1)),
+    (date(2027, 2, 28), date(2027, 6, 28), date(2027, 6, 29)),
+    (datetime(2026, 8, 4, 23, 59), date(2026, 12, 2), date(2026, 12, 3)),
+])
+def test_legal_is_one_day_before_j120(opening, legal, j120):
+    assert legal_offer_validity(opening).value == legal
+    assert j120_milestones(opening).value["j120"] == j120
+
+
+def test_legal_and_j120_around_leap_day():
+    assert legal_offer_validity(date(2027, 11, 1)).value == date(2028, 2, 29)
+    assert j120_milestones(date(2027, 11, 1)).value["j120"] == date(2028, 3, 1)
+    assert legal_offer_validity(date(2026, 11, 1)).value == date(2027, 3, 1)
+    assert j120_milestones(date(2026, 11, 1)).value["j120"] == date(2027, 3, 2)
+
+
+def test_opening_time_of_day_is_ignored():
+    early, late = datetime(2026, 8, 4, 0, 0), datetime(2026, 8, 4, 23, 59)
+    assert legal_offer_validity(early).value == legal_offer_validity(late).value == date(2026, 12, 2)
+    assert j120_milestones(early).value == j120_milestones(late).value
+    assert j120_milestones(late).value["j120"] == date(2026, 12, 3)
+
+
+@pytest.mark.parametrize("status,article,version,citable,missing", [
+    ("to_confirm", "A1", "V1", False, False),
+    ("active", None, "V1", False, True),
+    ("active", "A1", None, False, True),
+    ("active", "   ", "V1", False, True),
+    ("active", "A1", "", False, True),
+    ("active", " A1 ", " V1 ", True, False),
+])
+def test_citable_only_when_active_with_article_and_version(status, article, version, citable, missing):
+    r = legal_offer_validity(date(2026, 8, 4), _cat(status=status, article=article, version=version))
+    assert r.details["citable"] is citable
+    assert ("citation_missing" in r.flags) is missing
+    if missing:
+        blank = lambda x: x is None or not str(x).strip()  # noqa: E731
+        assert (r.details["article"] is None) == blank(article)
+        assert (r.details["version"] is None) == blank(version)
+    if citable:
+        assert r.details["article"] == "A1" and r.details["version"] == "V1"
+
+
+def test_j120_formula_text_is_exact():
+    assert j120_milestones(date(2026, 8, 4)).formula == (
+        "opening + {j60: 61, j120_minus_45: 76, j90: 91, j120: 121} days (calendar)")
+
+
+def test_formula_follows_catalogue():
+    cat = _cat(j120_days=122, legal_days=119)
+    j = j120_milestones(date(2026, 8, 4), cat)
+    assert "j120: 122" in j.formula and j.value["j120"] == date(2026, 12, 4)
+    lg = legal_offer_validity(date(2026, 8, 4), cat)
+    assert "119" in lg.formula and lg.value == date(2026, 12, 1)
 
 
 # --- days left -------------------------------------------------------------

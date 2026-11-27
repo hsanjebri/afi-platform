@@ -114,6 +114,15 @@ deadlines:
     days: 121
     milestones: {j60: 61, j90: 91, j120_minus_45: 76}
     status: active
+  - id: offer_validity_legal_120
+    kind: legal          # hidden until article and version are filled and status is active
+    source: "Procurement decree: article and version to confirm"
+    article: null        # to fill from the consolidated decree text
+    version: null        # e.g. the consolidated version read, with its date
+    trigger: offer_opening_date
+    days: 120
+    day_type: calendar
+    status: to_confirm
   - id: evaluation_target
     kind: internal
     source: "Tracking sheet: '15 jours de dépouillement' = sent for evaluation + 15 days"

@@ -30,3 +30,15 @@ def test_import_afi_into_db():
     report = import_afi()
     assert (report.tender_lots, report.plan_items) == (51, 31)
     assert import_afi().tender_lots == 51  # idempotent
+
+
+@pytest.mark.afi_data
+def test_our_j_dates_equal_afi_tracking_table():
+    s = get_settings()
+    if not (s.raw_dir / "suivi_ao_2026.xlsx").exists():
+        pytest.skip("AFI raw files absent (data/rassed/raw is shared outside git)")
+    keys, error = tracking_xlsx.afi_mismatch_keys(s.raw_dir)
+    if error:
+        pytest.fail(error, pytrace=False)
+    if keys:
+        pytest.fail(f"{len(keys)} J-dates differ from AFI's table at (row, milestone) {keys}", pytrace=False)
