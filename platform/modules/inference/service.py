@@ -1,8 +1,15 @@
 """inference implementation: one call path in five stages (gate, cache, router, resilience, meter).
 
 `generate`, `decide`, `embed` and `stream` read the runtime, record `started_at`, pass the policy gate,
-read the cache when the call is cacheable (public or internal only), run the eligible chain through
-`run_chain` inside the class's whole-call deadline and hand one meter row per attempt to the meter.
+run the pure pre-flight of the protection layer when the chain holds a destination that is not local,
+read the cache when the call is cacheable (decided on the screen level, never before the pre-flight),
+run the eligible chain through `run_chain` inside the class's whole-call deadline and hand one meter row
+per attempt to the meter.
+
+A non-local attempt calls `prepare`, then `record_send` before every send, then sends exactly the strings
+that were scanned and restores its own reply. A local attempt is sent the original text, with no guards
+call and no egress record, to a destination verified local at connection time (except the in-process
+fake). When every attempt ended in a scan refusal the call is refused as `PolicyBlocked`.
 
 A refused call (`PolicyBlocked`) performs no network I/O and waits on nothing: the gate is pure, the
 cache and the adapters are not touched, and the `blocked` row is handed to the meter only from the
@@ -15,7 +22,7 @@ error message or meter row carries a prompt, an option, a reply or a key.
 import itertools
 import json
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 from uuid import uuid4
 
@@ -42,7 +49,8 @@ from modules.inference.decisions import InvalidDecision, choose, from_logprobs, 
 from modules.inference.gate import GateResult, gate
 from modules.inference.meter import MeterRow, cost_usd
 from modules.inference.registry import ModelEntry
-from modules.inference.resilience import policy_for, run_chain
+from modules.inference.protection import Built, CallProtection, Prepared, is_local_destination, request_sources
+from modules.inference.resilience import Attempt, policy_for, run_chain
 from modules.inference.runtime import Runtime, describe, runtime
 
 MAX_TOP_LOGPROBS = 20  # OpenAI-compatible APIs cap top_logprobs here
@@ -156,10 +164,6 @@ def _make_result(operation: str, task: str, payload: dict[str, Any], usage: Call
     return EmbedResult(task=task, vectors=payload["vectors"], usage=usage)
 
 
-def _messages(request) -> list[ChatMessage]:
-    return [ChatMessage(role=m.role, content=m.content) for m in request.messages]
-
-
 def _adapter(rt: Runtime, model: ModelEntry):
     adapter = rt.adapters.get(model.provider)
     if adapter is None:
@@ -167,34 +171,103 @@ def _adapter(rt: Runtime, model: ModelEntry):
     return adapter
 
 
+# -- builders: the exact strings one model is sent ----------------------------------------------
+
+
+def _decide_mode(model: ModelEntry, option_count: int) -> str:
+    mode = model.decide_mode or "verbalized"
+    if mode == "logprobs" and option_count > MAX_TOP_LOGPROBS:
+        mode = "verbalized"  # top_logprobs is capped: this call uses the verbalised path
+    return mode
+
+
+def _chat_builder(request, decide: bool):
+    """A pure builder: from the (possibly transformed) sources, the messages one model is sent. The
+    `ChatMessage`s are made with `model_construct` so that the wire strings are the very objects given."""
+    count = len(request.messages)
+
+    def build(model: ModelEntry, sources: tuple[str, ...]) -> Built:
+        messages = [ChatMessage.model_construct(role=m.role, content=sources[i])
+                    for i, m in enumerate(request.messages)]
+        lines: tuple[str, ...] = ()
+        sent: tuple[str, ...] | None = None
+        if decide:
+            options = list(sources[count:])
+            messages.append(ChatMessage.model_construct(
+                role="user", content=instruction(options, _decide_mode(model, len(options)))))
+            lines = tuple(f"[{label}] {option}" for label, option in zip(labels(len(options)), options))
+            sent = tuple(options)
+        return Built(outbound=messages, wire=tuple(m.content for m in messages), option_lines=lines,
+                     sent_options=sent)
+
+    return build
+
+
+def _embed_builder():
+    def build(model: ModelEntry, sources: tuple[str, ...]) -> Built:
+        texts = list(sources)
+        return Built(outbound=texts, wire=tuple(texts))
+
+    return build
+
+
+@dataclass
+class _Outbound:
+    """What one attempt sends: the object for the adapter, the options as sent, the preparation (None
+    for a local destination) and the per-attempt locality flag."""
+
+    outbound: Any = field(repr=False)
+    sent_options: tuple[str, ...] | None = field(repr=False)
+    prepared: Prepared | None = field(repr=False)
+    require_local: bool
+
+
+def _outbound(rt: Runtime, protection: CallProtection, gated: GateResult, request, model: ModelEntry,
+              budget: Budget, build) -> _Outbound:
+    """Local destination: the original text, no guards, sent only to an address verified local at
+    connection time (the in-process fake opens no socket). Otherwise prepare (scan what is sent), then
+    write the egress record, and send exactly what was scanned."""
+    if is_local_destination(rt, model):
+        built = build(model, request_sources(request))
+        return _Outbound(built.outbound, built.sent_options, None,
+                         gated.require_local or model.provider != "fake")
+    prepared = protection.prepare(model, budget, build)
+    protection.record_send(model, prepared, budget)
+    return _Outbound(prepared.outbound, prepared.sent_options, prepared, gated.require_local)
+
+
 # -- per-attempt calls ---------------------------------------------------------------------------
 
 
-def _generate_attempt(rt: Runtime, request: GenerateRequest, spec: TaskSpec, gated: GateResult
-                      ) -> Callable[[ModelEntry, Budget], _Done]:
+def _generate_attempt(rt: Runtime, request: GenerateRequest, spec: TaskSpec, gated: GateResult,
+                      protection: CallProtection, build) -> Callable[[ModelEntry, Budget], _Done]:
     def attempt(model: ModelEntry, budget: Budget) -> _Done:
-        call = ChatCall(model_name=model.name, messages=_messages(request), max_tokens=request.max_tokens,
-                        temperature=request.temperature, priority=spec.priority, require_local=gated.require_local)
+        out = _outbound(rt, protection, gated, request, model, budget, build)
+        call = ChatCall.model_construct(model_name=model.name, messages=out.outbound,
+                                        max_tokens=request.max_tokens, temperature=request.temperature,
+                                        top_logprobs=None, priority=spec.priority, require_local=out.require_local)
         reply = _adapter(rt, model).chat(call, budget)
-        return _Done({"text": reply.text}, reply.input_tokens, reply.output_tokens)
+        text = reply.text
+        if out.prepared is not None:
+            text = protection.restore(out.prepared, text, budget)  # only this attempt's own mappings
+        return _Done({"text": text}, reply.input_tokens, reply.output_tokens)
 
     return attempt
 
 
-def _decide_attempt(rt: Runtime, request: DecideRequest, spec: TaskSpec, gated: GateResult
-                    ) -> Callable[[ModelEntry, Budget], _Done]:
+def _decide_attempt(rt: Runtime, request: DecideRequest, spec: TaskSpec, gated: GateResult,
+                    protection: CallProtection, build) -> Callable[[ModelEntry, Budget], _Done]:
     options = request.options
     lbls = labels(len(options))
 
     def attempt(model: ModelEntry, budget: Budget) -> _Done:
-        mode = model.decide_mode or "verbalized"
-        if mode == "logprobs" and len(options) > MAX_TOP_LOGPROBS:
-            mode = "verbalized"  # top_logprobs is capped: this call uses the verbalised path
+        mode = _decide_mode(model, len(options))
         use_logprobs = mode == "logprobs"
-        messages = [*_messages(request), ChatMessage(role="user", content=instruction(options, mode))]
-        call = ChatCall(model_name=model.name, messages=messages, max_tokens=1 if use_logprobs else 200,
-                        temperature=0.0, top_logprobs=min(MAX_TOP_LOGPROBS, len(options)) if use_logprobs else None,
-                        priority=spec.priority, require_local=gated.require_local)
+        out = _outbound(rt, protection, gated, request, model, budget, build)
+        call = ChatCall.model_construct(
+            model_name=model.name, messages=out.outbound, max_tokens=1 if use_logprobs else 200, temperature=0.0,
+            top_logprobs=min(MAX_TOP_LOGPROBS, len(options)) if use_logprobs else None, priority=spec.priority,
+            require_local=out.require_local)
         reply = _adapter(rt, model).chat(call, budget)
         try:
             if use_logprobs:
@@ -205,8 +278,9 @@ def _decide_attempt(rt: Runtime, request: DecideRequest, spec: TaskSpec, gated: 
                     raise InvalidDecision("no position holds a label")
                 dist = from_logprobs(position, lbls)
             else:
-                dist = from_verbalized(reply.text, lbls, options)
-            choice, probabilities = choose(dist, lbls, options)
+                sent = list(out.sent_options) if out.sent_options is not None else options
+                dist = from_verbalized(reply.text, lbls, sent)
+            choice, probabilities = choose(dist, lbls, options)  # always the original options
         except InvalidDecision:
             raise ProviderError("invalid_response") from None
         return _Done({"choice": choice, "probabilities": probabilities, "method": mode},
@@ -215,12 +289,13 @@ def _decide_attempt(rt: Runtime, request: DecideRequest, spec: TaskSpec, gated: 
     return attempt
 
 
-def _embed_attempt(rt: Runtime, request: EmbedRequest, spec: TaskSpec, gated: GateResult
-                   ) -> Callable[[ModelEntry, Budget], _Done]:
+def _embed_attempt(rt: Runtime, request: EmbedRequest, spec: TaskSpec, gated: GateResult,
+                   protection: CallProtection, build) -> Callable[[ModelEntry, Budget], _Done]:
     def attempt(model: ModelEntry, budget: Budget) -> _Done:
         dims = model.dimensions or 0
-        call = EmbedCall(model_name=model.name, texts=request.texts, dimensions=dims, priority=spec.priority,
-                         require_local=gated.require_local)
+        out = _outbound(rt, protection, gated, request, model, budget, build)
+        call = EmbedCall.model_construct(model_name=model.name, texts=out.outbound, dimensions=dims,
+                                         priority=spec.priority, require_local=out.require_local)
         reply = _adapter(rt, model).embed(call, budget)
         vectors = reply.vectors
         if len(vectors) != len(request.texts) or any(len(v) != dims for v in vectors):
@@ -231,6 +306,10 @@ def _embed_attempt(rt: Runtime, request: EmbedRequest, spec: TaskSpec, gated: Ga
 
 
 _ATTEMPTS = {"generate": _generate_attempt, "decide": _decide_attempt, "embed": _embed_attempt}
+
+
+def _builder(request, operation: str):
+    return _embed_builder() if operation == "embed" else _chat_builder(request, operation == "decide")
 
 
 # -- the call path -------------------------------------------------------------------------------
@@ -244,6 +323,37 @@ def _gate(rt: Runtime, request, operation: str, trace: str) -> GateResult:
         raise
 
 
+def _begin(rt: Runtime, request, operation: str, gated: GateResult, spec: TaskSpec, level, trace: str,
+           started_at: float, deadline: float):
+    """Protection, pre-flight, and the chain left after it. A failed pre-flight writes its one meter row
+    and drops the non-local models; with none left the call is refused before any network or cache I/O."""
+    protection = CallProtection(rt, spec, request, operation, level, trace, deadline)
+    build = _builder(request, operation)
+    pre = protection.preflight(gated.eligible, build)
+    if pre is not None and pre.failed_kind:
+        _record(rt, trace_id=trace, task=spec.task, operation=operation, priority=spec.priority, data_level=level,
+                outcome="failed", error_kind=pre.failed_kind, attempt=0)
+    eligible = protection.eligible_after(pre, gated.eligible)
+    if not eligible:
+        kind = pre.failed_kind if pre is not None else None
+        raise _no_model(rt, [Attempt("", "", 0, False, kind, 0)], spec, operation, level, trace, started_at)
+    return protection, build, pre, eligible
+
+
+def _fail(rt: Runtime, protection: CallProtection, outcome, by_id: dict[str, ModelEntry], spec: TaskSpec,
+          operation: str, level, trace: str, started_at: float) -> Exception:
+    """The exception for a chain that served nothing. Attempts skipped after a guards failure write no
+    row. When every remaining attempt was a scan refusal the call is refused as `PolicyBlocked`."""
+    attempts = [a for a in outcome.attempts if a.error_kind != "guard_skipped"]
+    _record_attempts(rt, attempts, by_id, spec, operation, level, trace, None)
+    refusal = protection.refusal()
+    if attempts and refusal is not None and all(a.error_kind == "scan_refused" for a in attempts):
+        exc = PolicyBlocked(spec.task, *refusal)
+        _hand_refusal_to_meter(rt, exc, operation, trace)
+        return exc
+    return _no_model(rt, attempts, spec, operation, level, trace, started_at)
+
+
 def _serve(request, operation: str):
     rt = runtime()
     started_at = rt.clock()
@@ -254,12 +364,14 @@ def _serve(request, operation: str):
     deadline = started_at + policy.call_s
     level = gated.level
     by_id = {m.id: m for m in gated.eligible}
+    protection, build, pre, eligible = _begin(rt, request, operation, gated, spec, level, trace, started_at,
+                                              deadline)
 
     key = None
-    if not isinstance(rt.cache, NullCache) and cacheable(
-            operation, level, temperature=request.temperature if operation == "generate" else None):
+    if not isinstance(rt.cache, NullCache) and protection.cache_allowed(
+            pre, operation, request.temperature if operation == "generate" else None):
         key = cache_key(operation=operation, fingerprint=rt.registry.fingerprint(request.task),
-                        request_json=request.model_dump_json())
+                        request_json=request.model_dump_json(exclude={"known"}))
         hit = _cache_read(rt, key, deadline)
         if hit is not None:
             try:
@@ -274,20 +386,21 @@ def _serve(request, operation: str):
                         latency_ms=usage.latency_ms)
                 return result
 
-    outcome = run_chain(gated.eligible, _ATTEMPTS[operation](rt, request, spec, gated), policy,
+    outcome = run_chain(eligible, _ATTEMPTS[operation](rt, request, spec, gated, protection, build), policy,
                         started_at=started_at, model_id=lambda m: m.id, provider=lambda m: m.provider,
                         clock=rt.clock, sleep=rt.sleep)
     done: _Done | None = outcome.value
-    _record_attempts(rt, outcome.attempts, by_id, spec, operation, level, trace, done)
     if done is None or outcome.served_by is None:
-        raise _no_model(rt, outcome.attempts, spec, operation, level, trace, started_at)
+        raise _fail(rt, protection, outcome, by_id, spec, operation, level, trace, started_at)
+    _record_attempts(rt, [a for a in outcome.attempts if a.error_kind != "guard_skipped"], by_id, spec, operation,
+                     level, trace, done)
     served = outcome.served_by
     usage = CallUsage(
         provider=served.provider, model=served.id, input_tokens=done.input_tokens, output_tokens=done.output_tokens,
         cost_usd=cost_usd(done.input_tokens, done.output_tokens, served.price_in_per_mtok, served.price_out_per_mtok),
         latency_ms=_ms(rt.clock() - started_at), fallback_used=served.id != spec.model, trace_id=trace)
     result = _make_result(operation, request.task, done.payload, usage)
-    if key is not None:
+    if key is not None and protection.cache_write_allowed():
         _cache_write(rt, key, served.provider, served.id, done.payload, deadline)
     return result
 
@@ -405,10 +518,14 @@ def stream(request: GenerateRequest) -> Iterator[StreamChunk]:
     policy = policy_for(spec.priority, rt.settings)
     deadline = started_at + policy.call_s
     by_id = {m.id: m for m in gated.eligible}
+    protection, build, _pre, eligible = _begin(rt, request, "stream", gated, spec, gated.level, trace, started_at,
+                                               deadline)
 
     def attempt(model: ModelEntry, budget: Budget):
-        call = ChatCall(model_name=model.name, messages=_messages(request), max_tokens=request.max_tokens,
-                        temperature=request.temperature, priority=spec.priority, require_local=gated.require_local)
+        out = _outbound(rt, protection, gated, request, model, budget, build)
+        call = ChatCall.model_construct(model_name=model.name, messages=out.outbound,
+                                        max_tokens=request.max_tokens, temperature=request.temperature,
+                                        top_logprobs=None, priority=spec.priority, require_local=out.require_local)
         source = iter(_adapter(rt, model).chat_stream(call, budget, stream_deadline=deadline))
         try:
             first = next(source)
@@ -420,11 +537,12 @@ def stream(request: GenerateRequest) -> Iterator[StreamChunk]:
             raise
         return source, first
 
-    outcome = run_chain(gated.eligible, attempt, policy, started_at=started_at, model_id=lambda m: m.id,
+    outcome = run_chain(eligible, attempt, policy, started_at=started_at, model_id=lambda m: m.id,
                         provider=lambda m: m.provider, clock=rt.clock, sleep=rt.sleep)
-    _record_attempts(rt, outcome.attempts, by_id, spec, "stream", gated.level, trace, None, skip_ok=True)
     if outcome.value is None or outcome.served_by is None:
-        raise _no_model(rt, outcome.attempts, spec, "stream", gated.level, trace, started_at)
+        raise _fail(rt, protection, outcome, by_id, spec, "stream", gated.level, trace, started_at)
+    _record_attempts(rt, [a for a in outcome.attempts if a.error_kind != "guard_skipped"], by_id, spec, "stream",
+                     gated.level, trace, None, skip_ok=True)
     source, first = outcome.value
     return _ChunkStream(rt, spec, gated.level, trace, started_at, deadline, outcome.served_by,
                         outcome.attempts[-1].attempt, source, first)

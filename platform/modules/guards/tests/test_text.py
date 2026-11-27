@@ -1,5 +1,3 @@
-import time
-
 import pytest
 
 from modules.guards.text import (
@@ -11,6 +9,7 @@ from modules.guards.text import (
     skeleton,
     to_original,
 )
+from modules.guards.tests.timing import bounded
 
 INVISIBLE = (
     ["​", "‌", "‍", "‎", "‏", "­", "﻿"]
@@ -180,13 +179,11 @@ def test_everything_is_linear_on_adversarial_input():
     texts = ["0 " * (size // 2), "0" * size, "a-" * (size // 2), "​" * size, "+0 " * (size // 3),
              "ﬁ" * (size // 4)]
     for t in texts:
-        start = time.thread_time()
-        n = normalise(t)
-        digit_runs(n)
-        skeleton(t)
-        exact_key(t)
-        cpu = time.thread_time() - start
-        assert cpu < 2 and cpu < 10, (t[:4], cpu)  # tight limit, then a loose hard limit
+        with bounded(t[:4], hard_limit_s=10):  # a multiple of the reference workload, then a loose hard limit
+            n = normalise(t)
+            digit_runs(n)
+            skeleton(t)
+            exact_key(t)
 
 
 @pytest.mark.parametrize("filler", ["\u3164", "\u2800", "\uffa0", "\u115f", "\u1160", "\u17b4", "\u17b5"])

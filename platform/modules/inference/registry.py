@@ -7,6 +7,7 @@ The registry only declares a clearance: it is the contract that caps an external
 """
 import hashlib
 import json
+import re
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Literal
@@ -23,10 +24,14 @@ from modules.inference.contract import (
     TaskSpec,
     UnknownTask,
 )
+from modules.guards.contract import EGRESS_MODEL_PATTERN, EGRESS_TASK_PATTERN
 
 DEFAULT_ADAPTER_PROVIDERS: frozenset[str] = frozenset({"lunaroute", "ollama", "fake"})
 REGISTRY_FILE = Path(__file__).with_name("registry.yaml")  # the shipped registry
 _TOP_KEYS = {"version", "models", "tasks"}
+_EGRESS_MODEL = re.compile(EGRESS_MODEL_PATTERN)
+_EGRESS_TASK = re.compile(EGRESS_TASK_PATTERN)
+_DIGIT_RUN = re.compile(r"[0-9]{5,}")  # the egress record refuses such a run in a model id
 
 
 class RegistryError(InferenceError):
@@ -176,6 +181,8 @@ def load_registry(
             raise RegistryError(f"model {entry.id!r}: provider 'fake' is not allowed (allow_fake is off)")
         if entry.spec.enabled and entry.provider not in adapters:
             raise RegistryError(f"model {entry.id!r}: enabled but provider {entry.provider!r} has no adapter")
+        if entry.provider != "fake" and (not _EGRESS_MODEL.fullmatch(entry.id) or _DIGIT_RUN.search(entry.id)):
+            raise RegistryError(f"model {entry.id!r}: the id cannot be recorded in the egress log")
         models[entry.id] = entry
 
     tasks: dict[str, TaskSpec] = {}
@@ -187,6 +194,8 @@ def load_registry(
             raise RegistryError(f"task {ident!r}: {_describe(exc)}") from None
         if t.task in tasks:
             raise RegistryError(f"duplicate task {t.task!r}")
+        if not _EGRESS_TASK.fullmatch(t.task):
+            raise RegistryError(f"task {t.task!r}: the name cannot be recorded in the egress log")
         for model_id in (t.model, *t.fallbacks):
             if model_id not in models:
                 raise RegistryError(f"task {t.task!r}: unknown model {model_id!r}")

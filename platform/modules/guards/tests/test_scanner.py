@@ -1,6 +1,7 @@
 import pytest
 
 from modules.guards import scanner
+from modules.guards.tests.timing import bounded
 from modules.guards.contract import (
     MAX_KNOWN_VALUE_CHARS,
     MAX_KNOWN_VALUES,
@@ -123,12 +124,8 @@ def test_findings_carry_no_text():
 
 @pytest.mark.parametrize("char", ["\ufdfa", "\ufdfb"])
 def test_nfkc_expanding_input_is_bounded(char):
-    import time
-
-    began = time.thread_time()
-    result = scanner.scan(req(char * 200_000, known_names=["Fakename Alpha"]))
-    cpu = time.thread_time() - began
-    assert cpu < 2 and cpu < 5, (hex(ord(char)), cpu)  # tight limit, then the plan's hard limit
+    with bounded(hex(ord(char))):  # a multiple of the reference workload, then the hard limit
+        result = scanner.scan(req(char * 200_000, known_names=["Fakename Alpha"]))
     assert result.allowed or result.reasons
 
 
@@ -137,12 +134,8 @@ def test_nfkc_expanding_input_is_bounded(char):
     ["5 DT " * 40_000, "1,000 DT " * 20_000, "DT 1,000 " * 20_000, "1 " * 90_000, "dt " * 60_000],
 )
 def test_dense_amount_inputs_are_bounded(text):
-    import time
-
-    began = time.thread_time()
-    result = scanner.scan(req(text, known_bidders=[BIDDER]))
-    cpu = time.thread_time() - began
-    assert cpu < 2 and cpu < 5, cpu  # tight limit, then the plan's hard limit
+    with bounded(text[:10]):  # a multiple of the reference workload, then the hard limit
+        result = scanner.scan(req(text, known_bidders=[BIDDER]))
     assert result.allowed or result.reasons
 
 
