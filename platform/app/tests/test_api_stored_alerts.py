@@ -20,9 +20,13 @@ def repo(monkeypatch):
 
 
 @pytest.fixture
-def client(monkeypatch):
-    client, _ = signed_in_client(app, monkeypatch, ["procurement_officer"])
-    return client
+def signed_in(monkeypatch):
+    return signed_in_client(app, monkeypatch, ["procurement_officer"])
+
+
+@pytest.fixture
+def client(signed_in):
+    return signed_in[0]
 
 
 def test_list_filter_and_keep_the_computed_route(client, repo):
@@ -34,21 +38,21 @@ def test_list_filter_and_keep_the_computed_route(client, repo):
     assert len(client.get("/alerts", params={"as_of": AS_OF.isoformat()}).json()) == 2   # unchanged route
 
 
-def test_acknowledge_and_history(client, repo):
+def test_acknowledge_and_history(client, signed_in, repo):
     a = client.get("/alerts/stored", params={"n": 1}).json()[0]
-    r = client.post(f"/alerts/{a['id']}/acknowledge", json={"by": "Responsable achats", "note": "relancé"})
+    r = client.post(f"/alerts/{a['id']}/acknowledge", json={"note": "relancé"})
     assert r.status_code == 200 and r.json()["status"] == "acknowledged"
     history = client.get(f"/alerts/{a['id']}/history").json()
-    assert [(h["action"], h["by"]) for h in history] == [("raised", None), ("acknowledged", "Responsable achats")]
-    again = client.post(f"/alerts/{a['id']}/acknowledge", json={"by": "X"})
+    assert [(h["action"], h["by"]) for h in history] == [("raised", None), ("acknowledged", signed_in[1].id)]
+    again = client.post(f"/alerts/{a['id']}/acknowledge", json={})
     assert again.status_code == 409 and "déjà" in again.json()["detail"]
 
 
 def test_acknowledge_errors(client, repo):
     a = client.get("/alerts/stored").json()[0]
-    assert client.post(f"/alerts/{a['id']}/acknowledge", json={"by": "  "}).status_code == 422
-    assert client.post(f"/alerts/{a['id']}/acknowledge", json={}).status_code == 422
-    assert client.post("/alerts/999/acknowledge", json={"by": "X"}).status_code == 404
+    assert client.post(f"/alerts/{a['id']}/acknowledge", json={"by": "x"}).status_code == 422
+    assert client.post(f"/alerts/{a['id']}/acknowledge").status_code == 422
+    assert client.post("/alerts/999/acknowledge", json={}).status_code == 404
     assert client.get("/alerts/999/history").status_code == 404
 
 

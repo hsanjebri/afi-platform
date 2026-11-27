@@ -112,7 +112,7 @@ def test_alerts_endpoints_on_synthetic_set(client):
 
 
 def test_record_event_endpoint_guards_on_synthetic_set(client):
-    body = {"step": "evaluation_report", "on": "2026-11-27", "recorded_by": "Responsable achats"}
+    body = {"step": "evaluation_report", "on": "2026-11-27"}
     r = client.post("/lots/108/events", json=body)                      # not confirmed
     assert r.status_code == 422 and "BF18" in r.json()["detail"]
     r = client.post("/lots/108/events", json=body | {"confirmed": True})  # JSON store: read-only
