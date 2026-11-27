@@ -3,7 +3,9 @@ import json
 from pathlib import Path
 
 from kernel.config import get_settings
-from modules.proc_contracts.contract import PlanItem, ReadOnlyStore, RecordedEvent, TenderLot
+from modules.proc_contracts.contract import (
+    AlertHistoryEntry, PlanItem, ReadOnlyStore, RecordedEvent, StoredAlert, TenderLot,
+)
 
 
 class JsonRepository:
@@ -26,3 +28,17 @@ class JsonRepository:
 
     def list_events(self, lot_id: str | None = None) -> list[RecordedEvent]:
         return []  # no events without a database
+
+    # ---- stored alerts: nothing is stored without a database ----
+    def list_stored_alerts(self) -> list[StoredAlert]:
+        return []
+
+    def get_alert(self, alert_id: int) -> StoredAlert | None:
+        return None
+
+    def save_alerts(self, changes: list[tuple[StoredAlert, list[AlertHistoryEntry]]]) -> list[StoredAlert]:
+        raise ReadOnlyStore("RASSED_TENDER_SOURCE=json est en lecture seule : "
+                            "les alertes ne sont enregistrées qu'avec la base (RASSED_TENDER_SOURCE=db)")
+
+    def alert_history(self, alert_id: int) -> list[AlertHistoryEntry]:
+        return []

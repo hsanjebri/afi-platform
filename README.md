@@ -77,7 +77,7 @@ Puis ouvrir http://localhost:8000 (redirige vers la documentation interactive `/
 | API | `uvicorn app.api:app --app-dir platform` |
 | Worker | `cd platform && celery -A app.worker worker -B` (-B : alertes chaque jour à 07:00, heure de Tunis) ; il journalise chaque événement reçu (nom, identifiant, source) |
 | Voix (ébauche) | `uvicorn app.voice:app --app-dir platform --port 8001` |
-| CLI Rassed | `rassed import-afi`, `rassed alerts`, `rassed record-step`, `rassed or-demo 10 11 12`, `rassed or-backtest` |
+| CLI Rassed | `rassed import-afi`, `rassed alerts [--stored]`, `rassed ack`, `rassed record-step`, `rassed or-demo 10 11 12`, `rassed or-backtest` |
 
 ## Bus d'événements
 
@@ -136,6 +136,8 @@ rassed import-afi                      # charge data/rassed/clean dans PostgreSQ
 rassed import-afi --from-raw           # régénère d'abord clean/ depuis les Excel (raw/ n'est jamais modifié)
 rassed or-demo 10 11 12                # chemin critique, risque, planning, « et si » (--json : sans base)
 rassed alerts --as-of 2026-11-28       # alertes actives (J120, J60 / J120 − 45 / J90, art. 72)
+rassed alerts --stored [--status new]  # alertes enregistrées par la synchronisation quotidienne, avec leur statut
+rassed ack 12 --by "Responsable achats" --note "rapport relancé"   # prise en compte (rien n'est envoyé)
 rassed or-backtest 1 2 3 4 5 --as-of 2026-07-15 [--board-session 2026-09-24]   # rejeu sans regard vers l'avenir
 rassed record-step 12 evaluation_report 2026-11-27 --by "Responsable achats" --confirm
 ```
@@ -155,6 +157,9 @@ Dans Docker, `data/rassed` est monté en lecture seule ; l'image ne contient que
 | GET | `/rules/penalty` | Pénalité de retard : formule, plafond 5 %, source |
 | GET | `/alerts?level=&n=&as_of=` | Alertes actives, les plus graves d'abord (information seulement) |
 | GET | `/tenders/{n}/alerts` | Alertes d'un AO |
+| GET | `/alerts/stored?status=&level=&n=` | Alertes enregistrées avec leur statut (nouvelle, prise en compte, close) |
+| GET | `/alerts/{id}/history` | Historique d'une alerte (levée, changement de niveau, prise en compte, clôture) |
+| POST | `/alerts/{id}/acknowledge` | Prise en compte par une personne, `{by, note}` ; rien n'est envoyé ni notifié |
 | POST | `/lots/{lot_id}/events` | Enregistrer une étape réalisée (`confirmed: true` obligatoire, BF18) |
 | GET | `/lots/{lot_id}/events` | Historique des étapes enregistrées d'un lot |
 | GET | `/tenders/{n}/save?threshold=0.5` | Ce qui sauverait chaque lot : plus petit ensemble d'actions sous le seuil (propositions) |
@@ -256,6 +261,7 @@ Les données ne bougent pas ; seuls les index sont reconstruits. Un volume neuf 
   arrondie au millime, seuils de l'article 50 (statut `to_confirm`), objectif interne d'évaluation de
   15 jours (`inactive`). Chaque résultat porte sa formule, sa source et son statut.
 - **Alertes** (`proc_contracts`, niveaux calculés par `proc_rules`) : rappel de 5 à 1 jour avant (catalogue), échéance le jour même, retard jusqu'à 5 jours, puis escalade à la DG (seuil de 5 jours = hypothèse à confirmer). J120 parcourt les quatre niveaux ; J60, J120 − 45 et J90 sont des jalons (rappel et échéance seulement) ; l'avis de la commission de contrôle (art. 72, 20 jours, `to_confirm`) aussi. Les alertes informent : aucune notification n'est envoyée sans décision humaine.
+- **Alertes enregistrées** (#47, #66) : la tâche quotidienne (`proc_contracts.daily_alerts`) appelle `sync_alerts`, qui garde une ligne par lot et par jalon (`proc_contracts.alerts`) et note chaque changement dans `proc_contracts.alert_history` : levée, changement de niveau (rappel → échéance → retard → escalade), réapparition, prise en compte, clôture (contrat signé, étape enregistrée, jalon passé). Relancer la synchronisation le même jour ne change rien ; l'événement `proc_contracts.alert_raised` n'est publié que pour une nouvelle alerte ou un changement de niveau. Une alerte prise en compte qui change de niveau redevient nouvelle. La prise en compte est un geste humain : elle ne change que le statut et l'historique, et n'envoie rien.
 - **Étapes** : chaque date d'étape est confirmée par une personne (`recorded_by`, `confirmed`), jamais dans le futur ; une correction exige une note. Le statut et les jalons J sont recalculés et chaque enregistrement est conservé dans `proc_contracts.lifecycle_events` (un nouvel import des Excel AFI remplace les dates des lots, pas cet historique).
 - **Recherche opérationnelle** (`proc_or`) : durées observées en 2026 ; risque d'expiration par
   Monte Carlo (10 000 tirages, graine fixe, étiqueté « simulé ») ; chemin critique et marge par
