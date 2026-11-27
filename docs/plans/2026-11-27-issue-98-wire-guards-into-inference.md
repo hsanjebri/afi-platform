@@ -1,9 +1,9 @@
 # Wire guards into the inference pipeline: redaction, outbound scan and egress log on every external call
 
 - **Issue:** #98 (kata `bbr5`)
-- **Status:** Draft (revised after audit round 1)
+- **Status:** Draft (revised after audit rounds 1 and 2; final)
 - **Kind / product:** foundations · platform
-- **Modules touched:** `platform/modules/inference`, `platform/kernel/config.py` (three settings). `platform/modules/guards` is called through `modules.guards.contract` only and is not edited.
+- **Modules touched:** `platform/modules/inference` (including the decide label format in `decisions.py`), `platform/kernel/config.py` (three settings). `platform/modules/guards` is called through `modules.guards.contract` only and is not edited.
 - **Plan item:** none in the repository (there is no tracked `docs/PLAN.md`). The scope comes from the issue body (labels `foundations`, `platform`, `wave-1`) and from the notes for this issue in `docs/plans/2026-11-27-issue-6-data-protection-guards-module.md`.
 - **Date:** 2026-11-27
 - **Base branch:** `origin/issue-6-data-protection-guards-module` (pull request #101, open, rebased on `origin/main` at f5fa918; head 67d7ec6). This branch, `issue-98-wire-guards-into-inference`, is **stacked on #101**. Its pull request targets `main` once #101 is merged, or is rebased onto `main` then. It must not be merged before #101.
@@ -13,10 +13,10 @@
 
 `inference` is the only door to a model, and `guards` is the only code that knows how to remove personal data, recognise confidential values, pseudonymise and keep the egress log. The two were built at the same time (#5 and #6) and never joined. Today, a public or internal call to an external provider sends the caller's text exactly as given. If that text holds a national ID number or a dinar amount, nothing removes it, and nothing records that anything left AFI.
 
-This issue joins them inside the inference service. When a call's eligible chain holds a destination that is not local, a pure pre-flight step runs before any cache access. It redacts the caller's text and screens it with the scanner. Then, for each non-local model the chain reaches, five steps run before sending:
+This issue joins them inside the inference service. When a call's eligible chain holds a destination that is not local, a pure pre-flight step runs before any cache access. It redacts the caller's text and screens the outbound strings that would be built from the untransformed request. A scan failure code (too large, too complex, scanner error) drops every external model for the call. Then, for each non-local model the chain reaches, five steps run before sending:
 
 1. The redacted text is optionally pseudonymised.
-2. The outbound scan runs on the exact strings that request will carry, each one alone and all of them joined together.
+2. The outbound scan runs on **what is sent**: the exact final strings the adapter puts on the wire, each alone and all of them joined.
 3. An egress record is written. Nothing is sent if the record cannot be written.
 4. The request is sent.
 5. On a pseudonymising generate task, only that destination's reply is restored.
@@ -44,6 +44,13 @@ After audit round 1:
 10. **Pre-flight failure.** Any guards failure before the chain starts (timeout, saturation, open breaker, refusal) makes every non-local model ineligible for that call. Local models remain. The cache is skipped for that call, and one meter row with a fixed error kind is written. If no local model is eligible, the call is refused.
 11. **The L1 test** uses the TLS mode of the fake server, with a host that resolves to a non-loopback address, so that only the new `require_local` flag can stop the request.
 12. **Restoration** applies only to a reply from a model that was sent the pseudonymised text, using the `PseudonymisedText` issued for that attempt. A reply from a local model is returned as is and never touches guards.
+
+After audit round 2 (final):
+
+13. **The scan is defined on what is sent, not on what the caller supplied (replaces the old S3 wording).** For each request to a non-local destination, take the exact final strings the adapter will put on the wire, in order: every message content (including system messages and the generated decide instruction), every option as rendered, every embed entry. Each is scanned alone, then all of them joined with a space and joined with nothing. Caller sources are also scanned alone, as before. The frozen strings that were scanned are the same objects handed to the adapter.
+14. **(a) Screen = what would be sent.** The pre-flight screen runs on the outbound strings as they would be built for each non-local model from the untransformed request. The decide instruction is deterministic, so the cache decision uses the level of what would be sent. **(b) Labels.** The decide option labels must not collide with any detector: the instruction renders a bracketed letter, `[A]`, instead of `A.`.
+15. **Failure codes are not findings.** A screen or scan result whose reasons include anything other than a finding reason (`input_too_large`, `input_too_complex`, `scanner_error`, `known_values_over_limit`) triggers F1 for the whole call. Findings alone follow the normal path. The total-size rule is therefore enforced on the original request.
+16. **Guards waits leave time for a fallback.** Every guards wait is bounded by a fraction of the time left: half of the call's remaining time. The pre-flight timeout test uses a guards timeout shorter than the call budget.
 
 ## Current state
 
@@ -86,6 +93,10 @@ For a public or internal call, `require_local` is false today (`gate.py:54`). So
   - embed: `:330`, where the **whole batch goes in one request**.
 - Roles are the contract literal (`contract.py:94-97`), and the model name comes from the registry.
 - Decide options reach the wire only inside the instruction message (`decisions.py:31-43`).
+  - The instruction opens with the code-owned line `Choose exactly one of the following options.` (`decisions.py:34`).
+  - It renders each option as `f"{label}. {option}"` (`decisions.py:35`). With 13 or more options, the line `M. <Capitalised>` reads as an honorific to guards' person-name detector. This was confirmed by both round-2 reviewers.
+  - The same `X. ` format is parsed by the fake adapter (`adapters/fake.py:25`, `:69-71`) and by the fake HTTP handler (`tests/openai_fixtures.py:36-39`). It is pinned in `tests/test_decisions.py:102`.
+  - `from_verbalized` accepts a bare label (`decisions.py:129-131`).
 - The adapter serialises once per attempt and never retries.
 
 **Retry and fallback** live in `run_chain` (`resilience.py:70-125`).
@@ -202,13 +213,15 @@ The code-owned decide instruction template is not a source.
 **Step 0: pre-flight.** This step runs once per call, before any cache access, and only when at least one eligible model is non-local. It is pure, with no I/O.
 
 1. `redact` runs on every source. `known_names` is `known.persons` when the task does not pseudonymise, and `[]` when it does, so that person names get restorable placeholders. The scan still checks `known.persons`.
-2. The **screen** runs: `scan` on the **original** sources, using the scan set of Rule S3 below over the untransformed sequence.
+2. The **screen** runs (ruling 14a). For each non-local eligible model, the service's builder (step 2) runs on the **untransformed** request, which yields the outbound strings that model would carry if nothing were replaced. The decide instruction for that model's mode is included. Models that would build identical strings share one screen. Each set is scanned with the scan set of Rule S3 below:
    - Declared level: the gate level.
    - Clearance: `internal`, which is what external models are capped at. The returned level does not depend on clearance.
-   - Model: the id of the first non-local eligible model.
+   - Model: that model's id.
    - Known lists: from the request.
 
-The **screen level** is the highest level among those scans. Both results are memoised for the attempts. Failures are handled by Approach C2.
+The **screen level** is the highest level among all those scans. If any screen result carries a failure code (Rule S4), the whole pre-flight fails and Approach C2 applies. Both results are memoised for the attempts.
+
+**Equality (Rule K2).** When redaction replaced nothing and the task does not pseudonymise, the transformed request equals the original. Each model's per-model scan set in step 3 is then the screen set for that model, string for string, and its level equals the screen level. A call allowed to read the cache can therefore not meet a scan refusal afterwards: the cache requires a screen level of at most `internal`, and that equals the gate level, which every eligible clearance admits. The only exception is a non-deterministic scanner failure, which is F1 (Rule S4).
 
 **Step 1: transform.** This runs once per call and is memoised, the first time a non-local model is reached in the chain.
 
@@ -223,19 +236,30 @@ The **screen level** is the highest level among those scans. Both results are me
 
 The resulting strings are frozen in a tuple. The adapter call is built from these same string objects, and nothing is rebuilt between the scan and the send.
 
-**Step 3: scan, per model and memoised by model id. Rule S3 is the scan set.** For one request to one non-local destination, let `C` be the caller-derived sequence in the order sent:
+**Rule D1: option labels cannot collide with a detector (ruling 14b).**
 
-- the transformed message contents of the caller's messages, then the transformed options (decide);
-- or the transformed embed texts, in batch order.
+- `decisions.instruction` renders each option as `f"[{label}] {option}"` instead of `f"{label}. {option}"`. A bracketed single letter holds no digit, no currency and no dot after a letter, so neither the honorific, identifier nor amount patterns can match it.
+- The answer format is unchanged: a letter, or a JSON object keyed by letters.
+- `from_verbalized` also accepts a bare `[A]` answer as label `A`.
+- The fake adapter (`adapters/fake.py:25`) and the fake HTTP handler (`tests/openai_fixtures.py:36-39`) parse the new line format.
+- If the 26-option test below shows any collision, the implementer stops and reports. No other format may be invented.
+
+**Step 3: scan, per model and memoised by model id. Rule S3 is the scan set, defined on what is sent (ruling 13).** For one request to one non-local destination, let `W` be the exact final strings the adapter puts on the wire, in order:
+
+- chat (generate, stream, decide): every message content sent, in order. That includes system and assistant messages and, for decide, the generated instruction message;
+- embed: every entry of the batch, in order.
 
 The scan set is:
 
-- every string in `C` alone;
-- every message content actually sent alone, including the decide instruction;
-- `" ".join(C)`;
-- `"".join(C)`.
+- every string in `W` alone;
+- for decide, every option line as rendered in the instruction (`[A] <option>`) alone;
+- every caller source alone, in its transformed (sent) form;
+- `" ".join(W)`;
+- `"".join(W)`.
 
-When `C` has one element, the joins equal it and are not repeated. Every scan uses:
+When `W` has one element, the joins equal it and are not repeated. Every option and caller source is a substring of some element of `W`, so the joins over `W` also cover every boundary between a caller string and code-owned text. An example is a message ending in part of a known name followed by the instruction's opening word `Choose`.
+
+The strings in the set are the frozen objects of step 2. The service hands the **same objects** to the adapter, building `ChatMessage`, `ChatCall` and `EmbedCall` with `model_construct` so that pydantic makes no copy. Every scan uses:
 
 | Argument | Value |
 | --- | --- |
@@ -247,7 +271,16 @@ When `C` has one element, the joins equal it and are not repeated. Every scan us
 | `known_names` | `known.persons` |
 | `confidential_document_ids` | `known.references` |
 
-The destination is allowed only if **every** scan in the set allows. A value split across entries is therefore seen whole: an identifier cut into two digit groups, an amount cut from its currency, or a known name cut across two entries.
+The destination is allowed only if **every** scan in the set allows. A value split across entries is therefore seen whole: an identifier cut into two digit groups, an amount cut from its currency, or a known name cut across two entries or across a caller message and the instruction.
+
+**Rule S4: findings versus failure codes (ruling 15).** The finding reasons are `level_above_clearance` and `personal_data_found`. Every other reason is a failure code: `input_too_large`, `input_too_complex`, `scanner_error`, `known_values_over_limit`, and any reason added later.
+
+- A scan result whose reasons are all finding reasons is a refusal of that destination: `scan_refused`.
+- A result with any failure code triggers F1 for the whole call (Approach C2):
+  - in the screen: the pre-flight fails;
+  - in a per-model scan: the attempt fails with `guard_refused`, a call-level flag is set, and every later non-local model of the chain is skipped without calling guards.
+
+Because the screen runs on the untransformed request, the 200,000-character limit of each joined string is enforced on the original request, before redaction can shorten it.
 
 **Declared level, Rule P1.**
 
@@ -297,7 +330,8 @@ Any failure raises `ProviderError("guard_unavailable")`, or `ProviderError("guar
 
 **End of chain.**
 
-- If every attempt failed with `scan_refused`, the service raises `PolicyBlocked(task, level=<highest scan level>, clearance=<highest effective clearance among the refused models>)` and hands the `blocked` row to the meter on the exception path.
+- Attempts with kind `guard_skipped` (a non-local model skipped after an in-chain F1, Rule S4) are not meter rows and are ignored below.
+- If every remaining attempt failed with `scan_refused`, the service raises `PolicyBlocked(task, level=<highest scan level>, clearance=<highest effective clearance among the refused models>)`. It hands the `blocked` row to the meter on the exception path.
 - Mixed failures raise `NoModelAvailable`, as today.
 
 ### C. Bounding guards' time inside the call deadline (Rule T1)
@@ -305,8 +339,11 @@ Any failure raises `ProviderError("guard_unavailable")`, or `ProviderError("guar
 Every guards call made by inference runs through `GuardRunner` in `protection.py`.
 
 - It has a fixed pool of `INFERENCE_GUARDS_WORKERS` daemon threads, 4 by default. There is no queue: when no worker is free, the call fails at once with `guard_unavailable`.
-- The caller waits at most `limit = min(INFERENCE_GUARDS_TIMEOUT_S (default 2.0), deadline - now)`.
-  - `deadline` is the attempt budget's deadline inside the chain, and the call deadline in pre-flight.
+- **Rule T2 (ruling 16): a guards wait never takes more than half of the call's remaining time.** The caller waits at most:
+  - in the pre-flight: `limit = min(INFERENCE_GUARDS_TIMEOUT_S, 0.5 × (call_deadline - now))`;
+  - inside an attempt: `limit = min(INFERENCE_GUARDS_TIMEOUT_S, attempt_deadline - now, 0.5 × (call_deadline - now))`.
+
+  The fraction is fixed at one half (`GUARDS_WAIT_FRACTION = 0.5` in `protection.py`). After any single guards wait, at least half of the time left remains for the next model of the chain, so a local fallback is always reached with time to run. With the test budgets (call 1.5 s, attempt 0.6 s), a pre-flight that hangs waits at most 0.75 s, leaving 0.75 s for a local attempt of 0.6 s.
   - A limit at or below 0 fails without running anything.
 - On a timeout, the caller stops waiting and gets `guard_unavailable`. Nothing is sent. The abandoned job finishes on its worker within guards' own 18 s bound.
 - A timeout or a `GuardsUnavailable` opens a breaker for `INFERENCE_GUARDS_BREAKER_S`, 30 s by default. While it is open:
@@ -327,15 +364,23 @@ If step 0 fails for any reason:
 - the breaker is open;
 - redaction raises `GuardsRefused`;
 - the limit is at or below 0;
+- any screen result carries a failure code (Rule S4: `input_too_large`, `input_too_complex`, `scanner_error`, `known_values_over_limit`, or any non-finding reason);
 
 then, for that call:
 
 1. Every non-local model is removed from the eligible chain, and local models remain.
 2. The cache is neither read nor written.
-3. Exactly one meter row is handed to the meter with outcome `failed`, `attempt=0`, no provider and no model, and `error_kind` set to `guard_unavailable` (runner failures) or `guard_refused` (`GuardsRefused`).
+3. Exactly one meter row is handed to the meter with outcome `failed`, `attempt=0`, no provider and no model. Its `error_kind` is `guard_unavailable` for runner failures, or `guard_refused` for `GuardsRefused` or a failure code.
 4. If no local model remains, the call raises `NoModelAvailable` (with kinds `guard_unavailable` or `guard_refused`) without any network or cache I/O, plus today's `no_model` row.
 
-A scan inside the screen never fails this way. `scan_outbound` returns a refusal instead, for example `scanner_error` or `input_too_large`. A refusal only raises the screen level, at least to `confidential`, which turns the cache off (Approach E).
+**In-chain F1.** A per-model scan result that carries a failure code (Rule S4) applies the same rule from that point on:
+
+- that attempt fails with `guard_refused`, and its attempt row is the call's one F1 meter row;
+- every later non-local model in the chain fails at once with the internal kind `guard_skipped`, without calling guards, and writes no meter row;
+- local models remain;
+- the cache is not written for that call. A read can only have happened when the screen succeeded at a level of at most `internal`.
+
+A screen result whose reasons are only findings is not a failure. It raises the screen level, which turns the cache off (Approach E), and the call continues on the normal path (redact, then scan what is sent).
 
 ### D. Refusal paths and I/O (Rule G1, extended)
 
@@ -359,11 +404,11 @@ When at least one eligible model is non-local, the cache is read and written onl
 - the request carries no known values;
 - redaction replaced nothing.
 
-The screen scans the original text, so a request whose text the scan raises to `confidential` or `personal` is never cached, whichever model serves it in the end. That includes a local fallback after an external scan refusal. Under K1, the text sent to any destination equals the request text, so the key never names different text from what was sent.
+The screen scans what would be sent from the original request, generated decide instruction included. A request whose outbound text the scan raises to `confidential` or `personal` is therefore never cached, whichever model serves it in the end. That includes a local fallback after an external scan refusal. Under K1, the text sent to any destination equals the request text, so the key never names different text from what was sent.
 
 The key is `cache_key(operation, fingerprint, request.model_dump_json(exclude={"known"}))`. `known` is excluded so that no digest of known names reaches Redis. The fingerprint now includes `pseudonymise`, so every existing key changes once.
 
-The per-model scan can only be stricter than the screen through code-owned template text. Template lines hold no digits and no currency, which `test_protection.py::test_instruction_template_adds_no_finding` pins. So a call that read the cache never meets a scan refusal.
+By Rule K2 (step 0), a call that read the cache scans, for each model, exactly the strings the screen scanned, at the same level. It can therefore not meet a scan refusal after a cache read. `test_protection.py::test_screen_equals_sent_scan_on_13_capitalised_options[logprobs|verbalized]` pins this equality. That test replaces the earlier template test: with the old `A.` labels both sides would have been `personal`, and with Rule D1 both are allowed.
 
 ### F. Contract, registry and gate additions
 
@@ -374,7 +419,7 @@ The per-model scan can only be stricter than the screen through code-owned templ
 
   `GenerateRequest`, `DecideRequest` and `EmbedRequest` gain `known: KnownValues | None = Field(None, repr=False)`. Guards enforces 500 values per list and 200 characters per value. A list over those limits makes the scan refuse with `known_values_over_limit`, which fails closed.
 - **`TaskSpec.pseudonymise: bool = False`** has YAML key `pseudonymise`. The shipped `registry.yaml` is unchanged. The test tasks live in the tests' own registries.
-- **`ErrorKind`** gains `"scan_refused"`, `"guard_refused"` and `"guard_unavailable"`, none of them in `RETRYABLE`. No migration is needed.
+- **`ErrorKind`** gains `"scan_refused"`, `"guard_refused"`, `"guard_unavailable"` and `"guard_skipped"`, none of them in `RETRYABLE`. `guard_skipped` is internal: the service never hands a row of that kind to the meter. No migration is needed.
 - **Registry check.** Every model whose provider is not `fake` must have an `id` matching `EGRESS_MODEL_PATTERN` with no run of 5 or more digits, and every task name must match `EGRESS_TASK_PATTERN`. Both patterns come from `modules.guards.contract`. Otherwise the registry raises `RegistryError`.
 - **Gate.** For `operation == "stream"` on a pseudonymising task, the gate raises `OperationMismatch("task 'x' pseudonymises its text and cannot stream")`. The check is pure and runs before choosing models.
 - **Settings.** `InferenceSettings` gains three settings:
@@ -410,14 +455,18 @@ Rejected: importing `modules.guards.service.use_store` from inference tests, whi
 | L1 | Unscanned text reaches only a destination verified local at connection time | `test_guards_wiring.py::test_local_by_name_resolving_remote_sends_nothing_even_when_public` (TLS, non-loopback resolution, no connect) |
 | S1 | Every string sent to a non-local destination was scanned (no gap between check and use) | `test_guards_wiring.py::test_sent_strings_are_exactly_the_scanned_strings` |
 | S2 | No marker reaches a non-local destination on generate, decide (messages and options, both modes), embed, stream, a retry, or a fallback to a second external model | `test_guards_wiring.py::test_markers_never_reach_the_provider[...]` |
-| S3 | Values split across the strings of one request are seen by the joined scans | `test_protection.py::test_split_values_are_refused[embed-digits\|embed-amount\|embed-known-name\|decide-digits\|decide-amount\|decide-known-name]`, `test_guards_wiring.py::test_split_values_never_reach_the_provider[embed\|decide]` |
+| S3 | The scan runs on what is sent: each final wire string, each rendered option, each caller source, and the final wire strings joined with a space and with nothing; the scanned objects are the objects handed to the adapter | `test_protection.py::test_split_values_are_refused[embed-digits\|embed-amount\|embed-known-name\|decide-digits\|decide-amount\|decide-known-name]`, `test_protection.py::test_value_spanning_sent_messages_is_refused[decide-logprobs\|decide-verbalized\|generate-system]` (known bidder `Societe Fictive Choose`: message ends `Societe Fictive`, instruction starts `Choose`; generate: system message ends `Societe Fictive`, user message starts `Choose`), `test_guards_wiring.py::test_split_values_never_reach_the_provider[embed\|decide]`, `::test_value_spanning_sent_messages_never_reaches_the_provider[decide-logprobs\|decide-verbalized\|generate-system]`, `::test_adapter_receives_the_scanned_string_objects` |
+| S4 | A failure code (anything but a finding) in a screen or scan result triggers F1 for the whole call; findings alone follow the normal path; the size limit applies to the original request | `test_guards_wiring.py::test_request_over_the_size_limit_is_f1_even_if_redaction_shrinks_it` (three sources, each allowed, 270,000 characters in total, redaction would shrink them under the limit: no request to `lunaroute`, one F1 row), `::test_scanner_error_on_screen_is_f1_even_if_the_next_scan_allows`, `::test_failure_code_in_chain_skips_later_external_models` |
+| D1 | Decide option labels cannot collide with a detector | `test_decisions.py::test_instruction_renders_bracketed_labels`, `test_protection.py::test_label_lines_carry_no_finding[logprobs\|verbalized]`, `test_guards_wiring.py::test_decision_with_26_capitalised_options_is_not_refused_as_personal[logprobs\|verbalized]` |
+| K2 | The screen scans exactly what would be sent from the untransformed request; its level equals the per-model scan level when nothing is replaced | `test_protection.py::test_screen_equals_sent_scan_on_13_capitalised_options[logprobs\|verbalized]` |
 | E1 | One egress record per send, written before it; none for a call that did not leave | `test_guards_wiring.py::test_one_record_per_send`, `::test_retry_writes_one_record_per_send`, `test_guards_wiring_sql.py::test_done_when_one_record_for_a_call_that_left` |
 | E2 | A failing or slow egress record sends nothing to that destination | `test_guards_wiring.py::test_record_failure_sends_nothing`, `::test_record_hang_is_bounded_and_sends_nothing` |
 | E3 | No egress record carries text | `test_guards_wiring_sql.py::test_egress_rows_hold_no_marker` |
 | T1 | Guards' work is inside the call deadline (G7 bound) | `test_guards_wiring.py::test_slow_guards_are_bounded_by_the_call_deadline` |
+| T2 | A guards wait takes at most half of the call's remaining time, so a fallback always keeps time to run | `test_protection.py::test_runner_limit_is_half_the_remaining_call_time`, `test_guards_wiring.py::test_preflight_timeout_leaves_half_the_call_for_local_fallback` (default 2 s guards timeout, call 1.5 s: local serves within `BOUND`) |
 | G1b | A scan refusal without pseudonymisation does no network, cache or store I/O, with the cache enabled | `test_guards_wiring.py::test_scan_refusal_with_cache_enabled_does_no_io`, `test_guards_wiring_redis.py::test_scan_refusal_with_redis_does_no_network_io` |
 | K1 | The cache is decided on the screen level; a text raised to confidential or personal never touches the cache, even when a local model serves it | `test_guards_wiring.py::test_text_raised_by_screen_is_never_cached_even_when_local_serves`, `::test_redacted_call_neither_reads_nor_writes_the_cache`, `::test_clean_call_is_still_cached` |
-| F1 | A pre-flight failure removes non-local models, skips the cache, writes one fixed meter row, and refuses if nothing local remains | `test_guards_wiring.py::test_preflight_failure_drops_external_models_and_skips_cache[timeout\|busy\|breaker\|redaction_refused]`, `::test_preflight_failure_without_local_model_is_refused_without_io` |
+| F1 | A pre-flight failure (runner failure, redaction refusal or scan failure code) removes non-local models, skips the cache, writes one fixed meter row, and refuses if nothing local remains | `test_guards_wiring.py::test_preflight_failure_drops_external_models_and_skips_cache[timeout\|busy\|breaker\|redaction_refused\|scan_failure_code]`, `::test_preflight_failure_without_local_model_is_refused_without_io` |
 | R1 | Only a reply from a model that was sent pseudonymised text is restored; a local reply never touches guards | `test_guards_wiring.py::test_local_reply_is_returned_after_guards_fail_post_issue`, `test_protection.py::test_restore_uses_the_attempts_own_issues` |
 | P1 | A pseudonymised text declares at least `internal`; `personal` is always refused; stream on a pseudonymising task is refused before any I/O | `test_protection.py::test_declared_level_floor_is_internal`, `test_gate.py::test_stream_on_pseudonymising_task_is_refused` |
 | G9+ | No marker in any log, error or meter row on the guards paths | `test_guards_wiring.py::test_no_marker_in_logs_errors_or_meter_rows` |
@@ -446,7 +495,7 @@ All paths are under `platform/` unless they start with `docs/`. `inf/` means `pl
     - Add `known: KnownValues | None = Field(None, repr=False)` to `GenerateRequest`, `DecideRequest` and `EmbedRequest`.
     - Add `pseudonymise: bool = False` to `TaskSpec`. Its docstring says it is off by default and that stream is refused when it is on.
     - Update the module docstring: guards runs on every non-local call, and local calls are not scanned because nothing leaves AFI.
-  - In `inf/adapters/base.py`: add `"scan_refused"`, `"guard_refused"` and `"guard_unavailable"` to `ErrorKind`. `RETRYABLE` is unchanged.
+  - In `inf/adapters/base.py`: add `"scan_refused"`, `"guard_refused"`, `"guard_unavailable"` and `"guard_skipped"` to `ErrorKind`. `RETRYABLE` is unchanged.
   - In `kernel/config.py`, `InferenceSettings`: add `guards_timeout_s: float = Field(2.0, gt=0)`, `guards_breaker_s: float = Field(30.0, ge=0)` and `guards_workers: int = Field(4, ge=1, le=32)`.
 - **Tests:**
   - `test_contract.py::test_known_values_hidden_from_repr_and_validation_errors`
@@ -477,9 +526,9 @@ All paths are under `platform/` unless they start with `docs/`. `inf/` means `pl
 ### U3: protection core (port, runner, per-call protection)
 
 - **Module:** `platform/modules/inference`
-- **Depends on:** U1
+- **Depends on:** U1, U7 (`test_label_lines_carry_no_finding` and the 13-option equality test need the bracketed labels)
 - **Files:** `inf/protection.py` (new), `inf/tests/guards_double.py` (new), `inf/tests/test_protection.py` (new)
-- **Change:** implement Approach A, B, C, C2, E and G exactly.
+- **Change:** implement Approach A, B (including D1's consequences, S3 and S4), C (T1, T2), C2, E (K1, K2) and G exactly.
   - `GuardsPort`, a Protocol:
     - `redact(text, known_names) -> RedactionResult`
     - `scan(OutboundScanRequest) -> OutboundScan`
@@ -489,28 +538,33 @@ All paths are under `platform/` unless they start with `docs/`. `inf/` means `pl
     - `record(EgressRecord) -> EgressRecord`
   - `ContractGuards`, which delegates each method to `modules.guards.contract`.
   - `GuardRunner(workers, timeout_s, breaker_s, clock)`:
-    - `run(fn, *, deadline: float) -> T` waits at most `min(timeout_s, deadline - clock())` and does not queue.
+    - `run(fn, *, call_deadline: float, attempt_deadline: float | None = None) -> T` waits at most `min(timeout_s, attempt_deadline - clock(), GUARDS_WAIT_FRACTION × (call_deadline - clock()))`, with `GUARDS_WAIT_FRACTION = 0.5` (Rule T2). It does not queue.
     - It raises `ProviderError("guard_unavailable")` on a timeout, when no worker is free, when the breaker is open, or when the limit is at or below 0.
     - A `GuardsUnavailable` from `fn` becomes `guard_unavailable` and opens the breaker.
     - Any other `GuardsError`, or an unexpected exception, becomes `guard_refused`.
     - Errors are raised `from None` and carry no text.
     - It provides `stats()`, `close()` and `breaker_open()`.
   - `is_local_destination(rt, entry)`.
-  - `scan_set(C, sent_message_contents) -> tuple[str, ...]`, implementing Rule S3. It deduplicates, so the joins are not repeated when `len(C) == 1`.
+  - `scan_set(wire: Sequence[str], option_lines: Sequence[str], sources: Sequence[str]) -> tuple[str, ...]`, implementing Rule S3. `wire` is the final strings in wire order. It returns each string of `wire`, `option_lines` and `sources` alone, plus `" ".join(wire)` and `"".join(wire)`, deduplicated in that order.
+  - `FINDING_REASONS = frozenset({"level_above_clearance", "personal_data_found"})`, and `has_failure_code(scan) -> bool` (any reason outside that set), implementing Rule S4.
   - `CallProtection(rt, spec, request, operation, gate_level, trace, call_deadline)`:
-    - `preflight(eligible) -> Preflight | None`. It runs step 0 when some eligible model is non-local and returns `None` when all are local. On failure it returns `Preflight(failed_kind=...)` and never raises.
+    - `preflight(eligible, build) -> Preflight | None`. It runs step 0 when some eligible model is non-local and returns `None` when all are local.
+      - The screen calls `build(entry, untransformed_sources)` for each non-local eligible model and scans the result with `scan_set` (Rule K2).
+      - A runner failure, a redaction refusal or a screen failure code returns `Preflight(failed_kind=...)`. It never raises.
     - `eligible_after(preflight, eligible)` drops non-local models when `failed_kind` is set.
     - `cache_allowed(preflight, operation, temperature) -> bool` implements K1. Note that `cacheable` takes the screen level.
     - `prepare(entry, budget, build) -> Prepared` implements steps 1 to 3, memoised. It raises `ProviderError("scan_refused" | "guard_refused" | "guard_unavailable")`.
+      - A per-model scan with a failure code raises `guard_refused` and sets `in_chain_failed`. Every later `prepare` for a non-local model then raises `guard_skipped` at once, without calling guards.
+      - After `in_chain_failed` is set, `cache_write_allowed()` returns False.
     - `record_send(entry, prepared, budget)` implements step 4.
     - `restore(prepared, text, budget) -> str` implements step 5, using only `prepared.issued`.
     - `refusal() -> (level, clearance) | None`.
-  - `Prepared` is a frozen dataclass: `outbound`, `scanned: tuple[str, ...]`, `level`, `findings`, `replaced`, `mapping_id`, `issued: tuple[PseudonymisedText, ...]`, `sent_options: tuple[str, ...] | None`.
+  - `Prepared` is a frozen dataclass: `outbound`, `wire: tuple[str, ...]` (the exact objects to hand to the adapter), `scanned: tuple[str, ...]`, `level`, `findings`, `replaced`, `mapping_id`, `issued: tuple[PseudonymisedText, ...]`, `sent_options: tuple[str, ...] | None`.
   - The logger is `afi.inference.protection`. It logs only kinds, counts and model ids.
   - `tests/guards_double.py` provides two doubles. Both import only `modules.guards.contract` and `modules.inference.*`.
     - `MemoryGuards`, as in Approach G:
       - counters `calls[name]`;
-      - switches `fail_record`, `hang_record_s`, `fail_digest`, `fail_pseudonymise`, `fail_restore`, `hang_scan_s`, `hang_redact_s` and `refuse_redact`;
+      - switches `fail_record`, `hang_record_s`, `fail_digest`, `fail_pseudonymise`, `fail_restore`, `hang_scan_s`, `hang_redact_s`, `refuse_redact` and `scan_failure_codes`. `scan_failure_codes` is a list of reason lists returned in order by the next scans, for example `[["scanner_error"]]`, after which the real scan applies;
       - a `records` list.
     - `SpyGuards`, which records every scanned text.
 - **Tests** (`test_protection.py`):
@@ -520,8 +574,18 @@ All paths are under `platform/` unless they start with `docs/`. `inf/` means `pl
     - `lunaroute` at `127.0.0.1` is not;
     - `fake` is local.
   - `test_redaction_applies_to_every_source`: the CIN is absent from `Prepared.outbound`, and the instruction template is intact.
-  - `test_scan_set_contains_each_string_and_both_joins`: the exact set for 1, 2 and 3 strings, in order.
+  - `test_scan_set_contains_each_string_and_both_joins`: the exact set for 1, 2 and 3 wire strings, with option lines and sources, in order.
   - `test_split_values_are_refused`, with 6 parametrised cases: embed and decide options, each with digits, amount and known name. Each string alone is clean (asserted), and the destination is refused.
+  - `test_value_spanning_sent_messages_is_refused[decide-logprobs|decide-verbalized|generate-system]`:
+    - known bidder `Societe Fictive Choose`;
+    - decide: the last caller message ends with `Societe Fictive`, options `alpha` and `beta`;
+    - generate: a system message ends with `Societe Fictive` and the user message starts with `Choose`;
+    - every caller source alone is clean (asserted), and the destination is refused.
+  - `test_label_lines_carry_no_finding[logprobs|verbalized]`: 26 options of capitalised words, one per letter. Every rendered line alone, and the whole instruction, scan with no finding at clearance `internal`.
+  - `test_screen_equals_sent_scan_on_13_capitalised_options[logprobs|verbalized]`: options `OptionA` to `OptionM`. The screen level equals the per-model scan level. Both are `public` for a public request, and the scan allows.
+  - `test_screen_failure_code_fails_preflight[input_too_large|input_too_complex|scanner_error|known_values_over_limit]`
+  - `test_findings_only_do_not_fail_preflight`: an amount raises the screen level to `confidential` and the pre-flight succeeds.
+  - `test_runner_limit_is_half_the_remaining_call_time`: boundary cases, with remaining 1.0 s and timeout 2.0 giving a limit of 0.5, and remaining 0 giving a fail without running.
   - `test_declared_level_floor_is_internal`: boundary cases, public raised to internal when pseudonymising, public unchanged otherwise.
   - `test_amount_without_pseudonymisation_is_scan_refused`
   - `test_amount_with_pseudonymisation_is_allowed_and_counted`
@@ -529,7 +593,7 @@ All paths are under `platform/` unless they start with `docs/`. `inf/` means `pl
   - `test_screen_level_rises_for_amount_and_personal`
   - `test_preflight_failure_kinds[timeout|busy|breaker|redaction_refused|limit_zero]`: each returns `failed_kind` and never raises.
   - `test_cache_allowed_rule`: every K1 branch.
-  - `test_instruction_template_adds_no_finding`: options of digits and currency words. The scans of each sent instruction alone yield no level above the screen of `C`.
+  - `test_in_chain_failure_code_skips_later_external_models`: after a failure code, the next `prepare` raises `guard_skipped` with zero guards calls, and `cache_write_allowed()` is False.
   - `test_runner_timeout_returns_within_limit_and_opens_breaker`, `test_runner_busy_fails_fast`, `test_breaker_skips_guards_calls`, `test_scan_refusal_does_not_open_breaker`
   - `test_errors_carry_no_text_or_cause`
   - `test_restore_uses_the_attempts_own_issues`
@@ -539,7 +603,7 @@ All paths are under `platform/` unless they start with `docs/`. `inf/` means `pl
 ### U4: wire the service and the runtime
 
 - **Module:** `platform/modules/inference`
-- **Depends on:** U2, U3
+- **Depends on:** U2, U3, U7 (U7 edits `openai_fixtures.py` first)
 - **Files:** `inf/service.py`, `inf/runtime.py`, `inf/tests/openai_fixtures.py`, `inf/tests/test_runtime.py`
 - **Change:**
   - `runtime.py`:
@@ -549,7 +613,7 @@ All paths are under `platform/` unless they start with `docs/`. `inf/` means `pl
     - `describe` adds `"guards": rt.guard_runner.stats()`.
   - `service.py`, in `_serve` and `stream`, after `_gate`, in this order:
     1. Build `CallProtection`.
-    2. `pre = protection.preflight(gated.eligible)`.
+    2. `pre = protection.preflight(gated.eligible, build)`. `build` is the same per-operation builder the attempts use, so the screen scans what would be sent (Rule K2).
     3. If `pre` failed, hand the F1 meter row (`failed`, `attempt=0`, `error_kind=pre.failed_kind`) to the meter.
     4. `eligible = protection.eligible_after(pre, gated.eligible)`.
     5. If `eligible` is empty, raise `NoModelAvailable` through the existing `_no_model` path.
@@ -562,10 +626,14 @@ All paths are under `platform/` unless they start with `docs/`. `inf/` means `pl
     - Non-local path, in order:
       1. `prepared = protection.prepare(model, budget, build)`;
       2. `protection.record_send(model, prepared, budget)`;
-      3. build the call from `prepared.outbound` with `require_local = gated.require_local`;
+      3. build the call from `prepared.wire` with `ChatMessage.model_construct`, `ChatCall.model_construct` or `EmbedCall.model_construct`, so the adapter receives the **same string objects** that were scanned (Rule S3). Use `require_local = gated.require_local`;
       4. for decide, `from_verbalized(reply.text, lbls, list(prepared.sent_options))` and `choose(dist, lbls, request.options)`;
       5. for generate on a pseudonymising task, `protection.restore(prepared, reply.text, budget)`.
-  - After `run_chain`: if every attempt's `error_kind == "scan_refused"`, record the attempts, hand a `blocked` row to the meter, and raise `PolicyBlocked(task, *protection.refusal())`. Otherwise follow today's path.
+  - After `run_chain`:
+    - Drop attempts with kind `guard_skipped` before recording, so they make no meter row.
+    - If every remaining attempt's `error_kind == "scan_refused"`, record the attempts, hand a `blocked` row to the meter, and raise `PolicyBlocked(task, *protection.refusal())`.
+    - Otherwise follow today's path.
+    - Write the cache only if `protection.cache_write_allowed()`.
   - Update the module docstring.
   - `openai_fixtures.py`: `build_runtime` gains `guards=None`, defaulting to `MemoryGuards()`.
 - **Tests:**
@@ -592,6 +660,17 @@ All paths are under `platform/` unless they start with `docs/`. `inf/` means `pl
     - Non-pseudonymising `lunaroute`-only task: the CIN is redacted and the call leaves. An amount or bidder marker gives `PolicyBlocked` with zero requests.
     - Pseudonymising tasks: the call leaves with placeholders, and no marker appears. The generate reply `reply:[BIDDER_A]` is restored to the bidder.
   - `test_split_values_never_reach_the_provider[embed|decide]`: the three split forms. Each gives `PolicyBlocked` on a `lunaroute`-only task with zero requests. With a local `ollama` fallback, `ollama` serves.
+  - `test_value_spanning_sent_messages_never_reaches_the_provider[decide-logprobs|decide-verbalized|generate-system]`: the reviewers' case through the fake server. It gives `PolicyBlocked` with zero requests to `lunaroute`.
+  - `test_adapter_receives_the_scanned_string_objects`: a recording adapter registered as provider `lunaroute`, wrapping the real one. Every message content (and every embed entry) it receives `is` an object in `SpyGuards`' scanned set, on generate, decide, embed and stream.
+  - `test_decision_with_26_capitalised_options_is_not_refused_as_personal[logprobs|verbalized]`: 26 capitalised options with no marker, on a `lunaroute`-only decide task. The decision is served, one request is made, and one egress record is written.
+  - `test_request_over_the_size_limit_is_f1_even_if_redaction_shrinks_it`:
+    - three sources, each under the 200,000-character limit alone (so no single-source scan fails), totalling 270,000 characters;
+    - redaction would shrink them under 200,000, because they are dense with CIN markers;
+    - chain `lunaroute` then local `ollama`;
+    - `ollama` serves, `lunaroute` receives zero requests, there is one F1 row (`guard_refused`), and the cache is not touched.
+  - `test_scanner_error_on_screen_is_f1_even_if_the_next_scan_allows`: `MemoryGuards(scan_failure_codes=[["scanner_error"]])` on a clean request. Afterwards the real scan would allow, yet `lunaroute` receives zero requests and there is one F1 row. With a local fallback, the local model serves. Without one, the call raises `NoModelAvailable`.
+  - `test_failure_code_in_chain_skips_later_external_models`: the screen is clean, then the first per-model scan returns `input_too_complex`. Neither `lunaroute.chat` nor `lunaroute.chat2` receives a request, `ollama` serves, there is exactly one `guard_refused` row, no `guard_skipped` row, and no cache write.
+  - `test_preflight_timeout_leaves_half_the_call_for_local_fallback`: default `guards_timeout_s` (2.0) against call 1.5 s, with `hang_redact_s=5`. `ollama` serves, within `BOUND`.
   - `test_one_record_per_send`: one record, with provider, level, `replaced` ≥ 1, a 64-hex digest, and no marker.
   - `test_retry_writes_one_record_per_send`: a 503, then OK, gives 2 records and 2 clean bodies.
   - `test_fallback_to_second_external_model_is_rescanned`
@@ -609,7 +688,7 @@ All paths are under `platform/` unless they start with `docs/`. `inf/` means `pl
     - `ollama` receives 2 requests.
   - `test_redacted_call_neither_reads_nor_writes_the_cache`: a public text with the CIN, cache enabled, gives `cache.calls == []`.
   - `test_clean_call_is_still_cached`: the same call without a marker gives one request and a hit on the second call.
-  - `test_preflight_failure_drops_external_models_and_skips_cache[timeout|busy|breaker|redaction_refused]`, cache enabled, chain `lunaroute` then local `ollama`:
+  - `test_preflight_failure_drops_external_models_and_skips_cache[timeout|busy|breaker|redaction_refused|scan_failure_code]`, cache enabled, chain `lunaroute` then local `ollama`. The `timeout` case sets `guards_timeout_s=0.3`, shorter than the call budget of 1.5 s, with `hang_redact_s=5`:
     - `ollama` serves;
     - `lunaroute` receives zero requests;
     - `cache.calls == []`;
@@ -649,8 +728,12 @@ All paths are under `platform/` unless they start with `docs/`. `inf/` means `pl
   - Redis test: the `redis` marker, with the same skip pattern as `inf/tests/test_cache_redis.py`. It uses a real `RedisCache` in `BoundedCache`, under `NetworkAudit`.
   - README (French): a new section "Garde des sorties (guards)". It covers:
     - the local predicate and L1;
-    - the pre-flight and its failure rule F1;
-    - the order redact, pseudonymise, scan (S3 with both joins), record, send, restore (R1);
+    - the pre-flight, which screens what would be sent (K2), and its failure rule F1, including failure codes (S4);
+    - the order redact, pseudonymise, scan, record, send, restore (R1);
+    - that the scan is on **what is sent** (S3): each final wire string, each rendered option, each caller source, and the wire strings joined with a space and with nothing;
+    - the size limit on a **whole request**: no joined string may exceed 200,000 characters, measured on the original request;
+    - the bracketed decide labels (D1);
+    - the half-the-remaining-time rule (T2);
     - one record per send;
     - P1;
     - the stream refusal;
@@ -660,7 +743,7 @@ All paths are under `platform/` unless they start with `docs/`. `inf/` means `pl
     - the three settings;
     - the new error kinds;
     - the limits: the 200,000-character total per request to an external destination, and bidder names recognised only through `known`.
-  - Add rows to the guarantees table for L1, S1 to S3, E1 to E3, T1, G1b, K1, F1, R1 and P1.
+  - Add rows to the guarantees table for L1, S1 to S4, D1, E1 to E3, T1, T2, G1b, K1, K2, F1, R1 and P1.
 - **Tests:**
   - `test_guards_wiring_sql.py::test_done_when_one_record_for_a_call_that_left`: exactly one record (`lunaroute`, `internal`, `replaced` ≥ 1, `blocked` false), and clean server bodies.
   - `test_guards_wiring_sql.py::test_pseudonymised_call_restores_through_the_real_store`
@@ -670,13 +753,34 @@ All paths are under `platform/` unless they start with `docs/`. `inf/` means `pl
   - `test_guards_wiring_redis.py::test_clean_call_uses_redis`: control.
 - **Done when:** `cd platform && pytest modules/inference/tests/test_guards_wiring_sql.py modules/inference/tests/test_guards_wiring_redis.py -rs` is green with PostgreSQL and Redis available, and the whole `pytest -rs` is green.
 
+### U7: decide option labels that no detector can match (Rule D1)
+
+- **Module:** `platform/modules/inference`
+- **Depends on:** none
+- **Files:** `inf/decisions.py`, `inf/adapters/fake.py`, `inf/tests/openai_fixtures.py` (only `_option_count`, `:36-39`), `inf/tests/test_decisions.py`, `inf/tests/test_fake_adapter.py`
+- **Change:**
+  - `decisions.instruction` renders `f"[{label}] {option}"` (`decisions.py:35`). The rest of the instruction is unchanged.
+  - `from_verbalized` also accepts a bare `[A]` (exactly a bracketed label, after stripping) as label `A`.
+  - `adapters/fake.py`:
+    - `_OPTION_LINE = re.compile(r"^\[([A-Z])\] ", re.MULTILINE)`;
+    - update the module docstring (`:8-11`).
+  - `openai_fixtures._option_count` counts lines that start with `[X] ` for an uppercase `X`. Update its docstring.
+  - No other file.
+  - If `test_label_lines_carry_no_finding` (U3) or the 26-option test (U5) later shows a collision with guards' detectors, stop and report. Do not invent another format.
+- **Tests:**
+  - `test_decisions.py::test_instruction_renders_bracketed_labels`: replaces the assertion at `:102`, `"[A] oui" in text and "[B] non" in text`, and no line starts with `A. `.
+  - `test_decisions.py::test_verbalized_accepts_a_bracketed_label`: boundary cases, where `[A]` is accepted, while `[a]`, `[AA]` and `[ A ]` are refused.
+  - `test_fake_adapter.py::test_fake_adapter_reads_bracketed_option_lines`: 2 options and 26 options.
+  - The existing decision tests stay green over HTTP and over the fake adapter: `test_guarantees.py::test_decide_logprobs_and_verbalized_paths_over_http`, `test_service.py` decide tests, and `test_decide_with_20_options_uses_logprobs`.
+- **Done when:** `cd platform && pytest modules/inference -rs` is green.
+
 ## Dispatch waves
 
 | Wave | Units | Why these can run together |
 | --- | --- | --- |
-| 1 | U1 | Contract, error kinds and settings: everything else imports them |
-| 2 | U2, U3 | Both need only U1. U2 owns `registry.py`, `gate.py` and their tests; U3 owns three new files. No shared file |
-| 3 | U4 | Needs the gate refusal (U2) and the protection core (U3). Owns `service.py`, `runtime.py`, `openai_fixtures.py` and `test_runtime.py` |
+| 1 | U1, U7 | No dependency. U1 owns `contract.py`, `adapters/base.py`, `kernel/config.py`, `test_contract.py` and `test_settings.py`; U7 owns `decisions.py`, `adapters/fake.py`, `openai_fixtures.py`, `test_decisions.py` and `test_fake_adapter.py`. No shared file |
+| 2 | U2, U3 | U2 needs U1; U3 needs U1 and U7. U2 owns `registry.py`, `gate.py` and their tests; U3 owns three new files. No shared file |
+| 3 | U4 | Needs U2, U3 and U7. Owns `service.py`, `runtime.py`, `openai_fixtures.py` (after U7, ordered by the dependency edge) and `test_runtime.py` |
 | 4 | U5, U6 | Both test the wired service. U5 owns `test_guards_wiring.py`; U6 owns the SQL and Redis test files and `README.md`. No shared file |
 
 ## Test strategy
@@ -701,7 +805,14 @@ All paths are under `platform/` unless they start with `docs/`. `inf/` means `pl
 - **Split values.**
   - An identifier split into two digit groups, an amount separated from its currency, and a known name split across entries are all caught by the joins (S3).
   - Two separate numbers that happen to form an identifier when joined are refused. This is an accepted over-refusal, and it fails closed.
-- **Size.** The joined strings of one request count in full against guards' 200,000-character scan limit. A request to an external destination with more caller text than that is refused there (`input_too_large`). Embed callers keep batches under that total for external models. Local models are unaffected.
+- **Size.**
+  - The joined wire strings of one request count in full against guards' 200,000-character scan limit, measured by the screen on the **original** request (S4).
+  - A request over it triggers F1, which drops external models for the call, even if redaction or pseudonymisation would shrink it.
+  - Embed callers keep batches under that total for external models.
+  - Local models are unaffected.
+- **Labels.** Decide options that are capitalised words: with `[A]` labels, 26 such options produce no finding (D1).
+- **Spanning values.** A known value spanning a caller message and code-owned instruction text is refused (S3 joins over the wire). This is an accepted over-refusal when the coincidence is harmless.
+- **Non-deterministic failures.** A `scanner_error` on the screen followed by an allowing scan is still F1 (S4).
 - **Decide options after redaction.**
   - Two options can become identical after redaction. The labels still distinguish them, and a verbalised answer quoting the option text gives `invalid_response` and a fallback.
   - The choice always maps back to the original options by index.
@@ -741,6 +852,7 @@ All paths are under `platform/` unless they start with `docs/`. `inf/` means `pl
 ## Interaction surface
 
 - **Consumers of the inference contract:** none outside the module. The new `known` field is optional.
+- **The decide instruction format** (`decisions.instruction`) is used only by `service._decide_attempt`, the fake adapter and the fake HTTP handler. All three change in U7 and U4. There is no consumer outside inference.
 - **Consumers of the guards contract:** none until now. This issue is the first.
 - **Module boundaries:** `modules.inference` imports `modules.guards.contract` only.
 - **Schema:**
@@ -764,7 +876,8 @@ All paths are under `platform/` unless they start with `docs/`. `inf/` means `pl
   - an over-reporting egress log;
   - the pre-flight failure rule (F1).
 - **Non-blocking: known values.** Bidder names, person names and references are recognised only when the caller passes them in `known`. No caller exists yet. The callers (proc_legal, retrieval) fill it in their own issues.
-- **Non-blocking: request size.** Requests to an external destination are capped at 200,000 characters of caller text in total, through the joined scans. A caller that needs larger embed batches splits them, or a follow-up lets inference split a batch into several requests, each scanned and recorded.
+- **Non-blocking: request size.** Requests to an external destination are capped so that the joined wire strings stay under 200,000 characters, measured on the original request (S4, ruled). A caller that needs larger embed batches splits them, or a follow-up lets inference split a batch into several requests, each scanned and recorded.
+- **Non-blocking: decide labels.** The decide instruction now renders `[A]` labels (D1, ruled). The answer format is unchanged, so a real provider's answers parse the same way. If a provider echoes `[A]`, `from_verbalized` accepts it.
 - **Open blocker issues:**
   - #6 (guards) and its pull request #101 are open. This branch is stacked on it and assumes the guards contract as at 67d7ec6. If #101 changes the contract, U3 and U6 follow it.
   - #5 is closed.
@@ -819,4 +932,30 @@ Round 1: Codex `gpt-6.1-sol`, effort `max`. Audit and red team, both valid.
     - Tests: `test_local_reply_is_returned_after_guards_fail_post_issue`, `test_protection.py::test_restore_uses_the_attempts_own_issues`.
   - **Minor, audit: the reference to `docs/PLAN.md`,** which is not tracked. It is removed, and the header now says where the scope comes from.
 - **Raised and rejected:** none.
-- **Could not be checked:** the reviewers could not run pytest or lint-imports, because the supplied environment lacked their dependencies. Their detector probes were dependency-free and confirmed the split-value cases. Round 2 should run against the dispatcher's environment if one is available.
+- **Could not be checked:** the reviewers could not run pytest or lint-imports, because the supplied environment lacked their dependencies. Their detector probes were dependency-free and confirmed the split-value cases.
+
+Round 2 (final, the cap is two): Codex `gpt-6.1-sol`, effort `max`. Audit and red team, both valid.
+
+- **Audit verdict:** DO NOT IMPLEMENT
+- **Red team verdict:** DO NOT IMPLEMENT
+- **Raised and fixed:** every finding below was resolved by the decision-maker's rulings 13 to 16, which are written into the plan.
+  - **Blocker, both reviewers: the joined scan covered caller sources but not the messages actually sent.** A known bidder spanning the last caller message and the instruction's opening word `Choose` passed every scan.
+    - S3 is now defined on what is sent: each final wire string, each rendered option line, each caller source, and the wire strings joined with a space and with nothing.
+    - The scanned objects are handed to the adapter, using `model_construct`.
+    - Tests: `test_protection.py::test_value_spanning_sent_messages_is_refused[decide-logprobs|decide-verbalized|generate-system]`, `test_guards_wiring.py::test_value_spanning_sent_messages_never_reaches_the_provider[...]`, `::test_adapter_receives_the_scanned_string_objects`.
+  - **Major, both reviewers: the screen underestimated the generated instruction.** The 13th label line `M. OptionM` reads as an honorific.
+    - (a) The screen now builds and scans what would be sent from the untransformed request (K2). The template test is replaced by `test_screen_equals_sent_scan_on_13_capitalised_options[...]`.
+    - (b) Labels are now `[A]` (D1, new unit U7). Tests: `test_decisions.py::test_instruction_renders_bracketed_labels`, `test_protection.py::test_label_lines_carry_no_finding[...]`, `test_guards_wiring.py::test_decision_with_26_capitalised_options_is_not_refused_as_personal[...]`.
+  - **Major, both reviewers: failure codes were treated as levels, not failures.** An `input_too_large` result only disabled caching, so after redaction an external attempt proceeded. A `scanner_error` could likewise be followed by an allowing scan.
+    - S4 now separates findings from failure codes. A failure code in the screen or in a per-model scan triggers F1 for the whole call (`guard_skipped` for later external models, no meter row for them).
+    - The size limit therefore applies to the original request.
+    - Tests: `test_request_over_the_size_limit_is_f1_even_if_redaction_shrinks_it` (270,000 characters), `test_scanner_error_on_screen_is_f1_even_if_the_next_scan_allows`, `test_failure_code_in_chain_skips_later_external_models`, `test_protection.py::test_screen_failure_code_fails_preflight[...]`.
+  - **Minor, audit: the pre-flight timeout test could not reach the local model** (a 2 s guards timeout against a 1.5 s call).
+    - T2: every guards wait is at most half of the call's remaining time (`GUARDS_WAIT_FRACTION = 0.5`).
+    - The `timeout` case of the F1 test sets `guards_timeout_s=0.3`.
+    - Tests: `test_protection.py::test_runner_limit_is_half_the_remaining_call_time`, `test_guards_wiring.py::test_preflight_timeout_leaves_half_the_call_for_local_fallback`.
+- **Raised and rejected:** none.
+- **Could not be checked:**
+  - Round 2 ran `lint-imports` (pass) and 195 existing focused tests (pass).
+  - The full suite, PostgreSQL and Redis were not run, because the sandbox had no writable temporary directory.
+  - No third audit round is allowed. Any residual issue is for the build's quality gates and the spec audit.
