@@ -430,9 +430,15 @@ def test_constants_and_outcomes():
     assert set(c.Step.model_fields) == {"node", "outcome", "ms", "task", "tool", "tokens", "problems", "error", "count"}
 
 
-def test_run_is_a_stub_until_the_graph_exists():
-    with pytest.raises(NotImplementedError):
-        c.run(spec(), AgentRequest(question="q"))
+def test_run_delegates_to_the_service_and_returns_a_documented_outcome():
+    only_reply = AgentSpec(
+        name="demo", route_task="demo.route", bind_task="demo.bind", draft_task="demo.draft",
+        routes=[Route(name="other", description="Questions hors du sujet.", reply={"fr": "Hors du périmètre."})],
+        system_prompt="Tu réponds aux questions.",
+    )
+    reply = c.run(only_reply, AgentRequest(question="Une question ?"))
+    assert reply.outcome == "out_of_scope"
+    assert reply.text == "Hors du périmètre."
 
 
 def test_fact_sign_ambiguous_defaults_false():
