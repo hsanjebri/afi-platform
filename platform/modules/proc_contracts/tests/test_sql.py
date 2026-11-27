@@ -1,6 +1,8 @@
 import pytest
 
+from kernel import migrations
 from kernel.db import db_available
+from kernel.testing import guarded_engine, temporary_database
 from modules.proc_contracts.adapters.json_files import JsonRepository
 from modules.proc_contracts.adapters.sql import SqlRepository
 
@@ -12,11 +14,17 @@ def test_sql_round_trip_matches_json():
         pytest.skip("PostgreSQL not reachable (docker compose up -d)")
     js = JsonRepository()
     lots, items = js.list_lots(), js.list_plan()
-    sql = SqlRepository()
-    assert sql.replace_all(lots, items) == {"tender_lots": 51, "plan_items": 31}
-    assert sql.list_lots() == lots
-    assert sql.replace_all(lots, items) == {"tender_lots": 51, "plan_items": 31}  # idempotent
-    assert sql.list_plan() == sorted(items, key=lambda p: p.id)
+    with temporary_database() as url:
+        engine = guarded_engine(url)
+        try:
+            migrations.upgrade(engine=engine)
+            sql = SqlRepository(engine)
+            assert sql.replace_all(lots, items) == {"tender_lots": 51, "plan_items": 31}
+            assert sql.list_lots() == lots
+            assert sql.replace_all(lots, items) == {"tender_lots": 51, "plan_items": 31}  # idempotent
+            assert sql.list_plan() == sorted(items, key=lambda p: p.id)
+        finally:
+            engine.dispose()
 
 
 @pytest.mark.afi_data
@@ -32,16 +40,24 @@ def test_sql_record_event_round_trip():
 
     if not db_available():
         pytest.skip("PostgreSQL not reachable (docker compose up -d)")
-    js, sql = JsonRepository(), SqlRepository()
-    sql.replace_all(js.list_lots(), js.list_plan())
-    try:
-        rec = record_event(LifecycleEvent(lot_id="12", step="evaluation_report", on=date(2026, 11, 27),
-                                          recorded_by="pytest", confirmed=True),
-                           as_of=date(2026, 11, 27), repo=sql)
-        assert rec.id is not None and rec.status_after == "evaluated"
-        assert next(t for t in sql.list_lots() if t.id == "12").status == "evaluated"
-        assert sql.list_events("12")[-1] == rec
-    finally:  # restore AFI's data and drop the test trace
-        sql.replace_all(js.list_lots(), js.list_plan())
-        with sql.engine.begin() as conn:
-            conn.execute(delete(lifecycle_events).where(lifecycle_events.c.recorded_by == "pytest"))
+    js = JsonRepository()
+    with temporary_database() as url:
+        engine = guarded_engine(url)
+        try:
+            migrations.upgrade(engine=engine)
+            sql = SqlRepository(engine)
+            sql.replace_all(js.list_lots(), js.list_plan())
+            try:
+                rec = record_event(LifecycleEvent(lot_id="12", step="evaluation_report",
+                                                  on=date(2026, 11, 27), recorded_by="pytest",
+                                                  confirmed=True),
+                                   as_of=date(2026, 11, 27), repo=sql)
+                assert rec.id is not None and rec.status_after == "evaluated"
+                assert next(t for t in sql.list_lots() if t.id == "12").status == "evaluated"
+                assert sql.list_events("12")[-1] == rec
+            finally:  # redundant (the database is dropped), kept as the trace cleanup
+                with sql.engine.begin() as conn:
+                    conn.execute(delete(lifecycle_events)
+                                 .where(lifecycle_events.c.recorded_by == "pytest"))
+        finally:
+            engine.dispose()
