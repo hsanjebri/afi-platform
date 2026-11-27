@@ -2,7 +2,7 @@
 
 - **Issue:** #12
 - **Status:** Approved for build under the owner's round 2 ruling; U1 built; build clarifications
-  added (see Design review)
+  added; wave 3 built, reconciled by UR (see Design review)
 - **Kind / product:** foundations · platform
 - **Modules touched:** new `platform/modules/agent`; `platform/pyproject.toml`; one new test in `platform/app/tests/`
 - **Plan item:** D1-07, R1-08 (`docs/PLAN.md:120`, `docs/PLAN.md:155`), the shared part only
@@ -221,6 +221,17 @@ implementation calls `modules.inference.contract`.
 - One token per distinct display string in a run; numbering follows the order of first
   appearance: question spans first, then tool outputs in route order. At most `MAX_FACTS = 200`
   facts per run.
+- **One fact, several origins (rule 16).** When the same display is issued again (a user span and
+  a tool value both shown `15`), the token is shared and the `Fact` keeps the fields of its first
+  origin (`source`, `tool`, `path`, `kind`, `value`); `Fact.required` becomes true if any origin is
+  required, and `Fact.sign_ambiguous` true if any user occurrence was ambiguous. Every call that
+  issues or reuses a token is recorded, in order, in `FactTable.occurrences` as
+  `Occurrence(token, source, tool, path, required)`; code that needs "every tool fact" (the
+  fallback lines) reads the occurrences, never `Fact.source`.
+- **Where "sign ambiguous" lives.** `contract.Fact.sign_ambiguous: bool = False` is the single
+  representation. `FactTable.issue(..., sign_ambiguous=True)` sets it on the fact (any ambiguous
+  occurrence makes the token ambiguous, so `7` written once as `- 7` and once alone is never an
+  `int` or `Decimal` candidate); `tools.parse_as` reads it. Nothing else marks or reads it.
 
 ### Rules this issue exists to enforce, each with the tests that fail if it breaks
 
@@ -230,7 +241,9 @@ Constants and character sets below live in `modules/agent/contract.py` so tests 
    validation, code normalises the draft to NFC and replaces each `\r\n` with `\n`; the delivered
    text is built from that normalised draft. A draft is accepted only when every condition holds;
    each failure has its problem kind:
-   - V1 `blank` / `too_long`: not blank; at most `MAX_DRAFT_CHARS = 8000` characters.
+   - V1 `blank` / `too_long`: not blank, where blank means the draft holds no letter (`L*`) and
+     no `TOKEN_PATTERN` match (so `""`, spaces, `• `, `.`, `« »` are blank); at most
+     `MAX_DRAFT_CHARS = 8000` characters. `validate` returns `blank` or `too_long` alone.
    - V2 `invisible_char`: no invisible character anywhere in the draft.
    - V3 `malformed_token` / `number_outside_token`: outside the matches of `TOKEN_PATTERN`
      there is no `⟦`, no `⟧`, and no numeric character.
@@ -298,7 +311,9 @@ Constants and character sets below live in `modules/agent/contract.py` so tests 
    and far from it); `test_rejects_bullet_mid_line` (`a • b`, and `⟦F1⟧ • x` where the bullet
    follows a token on the same line); `test_rejects_tab_and_lone_carriage_return`;
    `test_crlf_is_normalised`; `test_rejects_unknown_and_missing_required`; `test_length_boundary`
-   (exactly 8000 accepted, 8001 refused); `test_blank_refused`.
+   (exactly 8000 accepted, 8001 refused); `test_blank_refused` (`""`, `"   "`, `"\n"`, `"• "`,
+   `"."`, `"« »"`, `"…"` refused as `blank`; `"Oui."` and `"⟦F1⟧"` alone accepted; the
+   letterless cases added by UR).
 2. **The structural check: the delivered text holds the facts' displays and nothing else that
    can carry or change a value.** `render` returns the text and the list of rendered spans
    (start, end, token). `check_rendered(text, spans, table)` accepts only when: P1 each span's
@@ -365,6 +380,7 @@ Constants and character sets below live in `modules/agent/contract.py` so tests 
    words, never a number, because rules 1 and 2 still hold.
    Test: `test_graph.py::test_tool_output_is_wrapped_and_planted_number_is_rejected` (U5).
 8. **The agent prepares, humans decide.** `ToolSpec.effect` accepts only `"read"`, and a tool
+   (the check reads the tool's name only, never its description, which is free prose)
    whose name contains the word `award`, `approve`, `sign`, `notify`, `pay`, `attribuer`,
    `approuver`, `signer`, `notifier` or `payer` (split on `_`) is refused.
    Tests (U1): `test_contract.py::test_tool_spec_refuses_write_effect`,
@@ -513,6 +529,27 @@ Constants and character sets below live in `modules/agent/contract.py` so tests 
     default); `test_fallback_labels_by_language` (a label in the request language, the `fr` label
     for another language, `fact_label` for a path with no label; the reply passes
     `check_rendered`).
+16. **Facts keep every origin, and an ambiguous sign is never bound, across units.** The
+    representation is under "Placeholders" (one fact, several origins; where "sign ambiguous"
+    lives). Consequences the graph relies on: the fallback has one line per distinct
+    `(token, tool, path)` among the occurrences whose source is `tool`, in order of first
+    occurrence, so a tool value that shares a user's display still gets its line; the required
+    tokens are `[f.token for f in table.facts if f.required]`, so a required tool value merged into
+    a user token stays required. A draft may satisfy that requirement with the shared token in any
+    sentence; this is accepted, because the token renders to the very same characters, so no
+    number can differ (whether the sentence presents it as the user's figure or the tool's is
+    wording, which sentence labels in #49 handle).
+    Tests (UR): `test_masking.py::test_occurrences_keep_every_origin` (user `15` then a tool `int`
+    15 at `days`: one token, `Fact.source == "user"`, two occurrences, the second with source
+    `tool` and path `days`; `required` on the tool occurrence makes the fact required);
+    `test_masking.py::test_sign_ambiguous_is_on_the_fact` (`- 7` gives `Fact.sign_ambiguous`;
+    `7` then `- 7` makes the shared fact ambiguous; `-7` does not);
+    `test_tools.py::test_masked_ambiguous_sign_is_never_bound` (through `mask_text` then `bind`,
+    with no hand-built fact: `- 7` alone gives `NeedsInput`; `- 7 et 9` binds 9; `7 puis - 7` gives
+    `NeedsInput`; `−7` binds minus seven); `test_contract.py::test_fact_sign_ambiguous_defaults_false`.
+    Tests (U5, `test_graph.py`): `test_fallback_lists_tool_fact_sharing_user_display`;
+    `test_required_tool_fact_sharing_user_display_stays_required` (a draft without the shared token
+    is refused with `missing_required`; with it, answered).
 
 ### Outcomes
 
@@ -525,7 +562,7 @@ Constants and character sets below live in `modules/agent/contract.py` so tests 
 | Required user parameter with no candidate, model chose `aucune`, or bound value fails the input model | `needs_input` | none, or `ValidationError` |
 | Tracing exposure (rule 11), any exception raised by the tracing pre-flight, or the question alone exceeds `MAX_FACTS` | `refused` | `TracingEnabled`, the exception's class name, `TooManyFacts` |
 | Any exception from `ModelPort` or guards before tools (`InferenceError`, `GuardsError`, `ValidationError`, other) | `unavailable` | class name |
-| Tool raised, returned the wrong type, missing context value, or its output exceeds `MAX_FACTS` | `tool_failed` | class name, `WrongOutput`, `MissingContext`, `TooManyFacts` |
+| Tool raised, returned the wrong type, missing context value, its output exceeds `MAX_FACTS`, or its output holds a value `view_of` cannot show (a `dict`, `set`, `bytes` or other unsupported field: `AgentError` raised by `view_of`) | `tool_failed` | class name, `WrongOutput`, `MissingContext`, `TooManyFacts`, `UnsupportedOutput` (for an `AgentError`, its message, always one of these fixed names) |
 | Draft invalid after `max_redrafts`; any exception from `ModelPort` or `wrap_untrusted` while drafting; a view over `MAX_VIEW_CHARS`; `check_rendered` failure | `fallback` | problem kinds, class name, `ViewTooLong`, `RenderCheck` |
 
 ### Extension points for the product issues
@@ -706,6 +743,19 @@ issue number appears in any code, comment or README written by these units.
   - `test_validator.py`: every test listed under rule 1.
   - `test_render.py`: every test listed under rule 2.
 - **Done when:** `cd platform && pytest modules/agent/tests/test_masking.py modules/agent/tests/test_validator.py modules/agent/tests/test_render.py -rs` is green.
+- **As built (wave 3), what U5 uses:** `normalise_draft`; `neutralise` (`⟦` to `(`, `⟧` to `)`);
+  `is_numeric_char`, `is_invisible_char`; `find_spans -> list[Span(start, end, sign_ambiguous)]`;
+  `FactTable` with `issue(display, *, kind, source, tool=None, path=None, value=None,
+  required=False, sign_ambiguous=False) -> Fact`, `get`, `__contains__`, `__len__`, `.facts`,
+  raising `AgentError("TooManyFacts")`; `mask_text(text, table, source, *, tool=None, path=None,
+  required=False) -> str` (user spans: `kind="span"`, `value` = the original text); `format_value`;
+  `view_of` (one line per field, two spaces per nesting level, a list as `label:` then `• item`
+  lines; does NOT apply `MAX_VIEW_CHARS`, U5 does; raises `AgentError("UnsupportedOutput")` for an
+  unsupported value); `validate -> Validation(ok, problems, .kinds)` with `Problem(kind, token)`,
+  returning `blank` or `too_long` alone, else alphabet kinds, `unknown_token`, glue and adjacency,
+  then `missing_required`; `render -> Rendered(text, spans)` with `RenderedSpan(start, end, token)`;
+  `check_rendered`, whose kinds beyond rule 1's are `display_mismatch`, `span_outside_fact`,
+  `bad_span`. UR changes `FactTable` (rule 16) and V1 (blank).
 
 ### U3: tools and argument binding
 
@@ -736,6 +786,14 @@ issue number appears in any code, comment or README written by these units.
   `test_wrong_output_type_is_tool_failure`; `test_invalid_input_needs_input`; every U3 test
   listed under rule 13.
 - **Done when:** `cd platform && pytest modules/agent/tests/test_tools.py -rs` is green.
+- **As built (wave 3), what U5 uses:** `parse_as(fact, target_type)`; `candidates(param: FieldInfo,
+  user_facts) -> list[(Fact, value)]`; `bind(tool, user_facts, context, choose) -> Binding(arguments,
+  tokens) | NeedsInput(parameter, error) | ToolFailure(error)`; `invoke(tool, arguments) -> output |
+  NeedsInput | ToolFailure`. `bind` omits an optional parameter with no candidate or answered
+  `aucune` (the input model fills the default); a missing context parameter gives
+  `MissingContext` even when the parameter has a default; `choose(param_label, options)` receives
+  the parameter name; an answer that is not an offered token counts as `aucune`. The marker
+  `tools.SIGN_AMBIGUOUS` in `Fact.value` is replaced by `Fact.sign_ambiguous` in UR.
 
 ### U4: model port and tracing isolation
 
@@ -770,11 +828,42 @@ issue number appears in any code, comment or README written by these units.
   is visible inside the patched contract call made from `run_isolated`).
   `test_isolation.py`: every test listed under rule 11 except the U5 one.
 - **Done when:** `cd platform && pytest modules/agent/tests/test_ports.py modules/agent/tests/test_isolation.py -rs` is green.
+- **As built (wave 3), what U5 uses:** `ports.ModelPort`, `ports.InferenceModels` (each call runs
+  in a copy of the context captured at creation); `isolation.GRAPH_CONFIG = {"callbacks": []}`,
+  `isolation.run_isolated(fn, *args, **kwargs)`, `isolation.exposure() -> None | str`
+  (`"TracingEnabled"` or an exception class name; never raises); `tests/fakes.py`: `make_usage`
+  (the usage builder), `FakeModels`, `RecordingHandler`, `RecordingLangSmithClient`.
+  `test_agent_imports_no_model_client` scans every non-test source under `modules/agent`,
+  including U5's `graph.py` and `prompts.py` and U6's `sample.py`; it forbids `langsmith` and
+  provider SDKs and HTTP clients, not `langchain_core` or `langgraph`.
+
+### UR: wave 3 reconciliation (sign ambiguity on the fact, fact origins, blank drafts)
+
+- **Module:** `platform/modules/agent`
+- **Depends on:** U1b, U2, U3 (wave 3 committed first). Runs alone, before U5.
+- **Files (exhaustive, all edits):** `modules/agent/contract.py`, `modules/agent/tests/test_contract.py`,
+  `modules/agent/placeholders.py`, `modules/agent/tests/test_masking.py`,
+  `modules/agent/tests/test_validator.py`, `modules/agent/tools.py`, `modules/agent/tests/test_tools.py`.
+  Seven files, each a few lines; kept as one unit because the contract field, the code that sets
+  it and the code that reads it must change together, and the cross-unit test needs all three.
+- **Change:**
+  - `contract.py`: `Fact` gains `sign_ambiguous: bool = False`. Nothing else.
+  - `placeholders.py`: `FactTable.issue(..., sign_ambiguous=True)` sets `fact.sign_ambiguous = True`
+    (any occurrence); the private ambiguous set and `is_sign_ambiguous` are removed. New frozen
+    dataclass `Occurrence(token, source, tool, path, required)` and `FactTable.occurrences`
+    (a list copy), appended on every `issue` call, new token or reused. `validate`'s V1: blank
+    when the normalised draft holds no letter and no token match (rule 1).
+  - `tools.py`: `parse_as` refuses `int` and `Decimal` when `fact.sign_ambiguous`; the
+    `SIGN_AMBIGUOUS` constant and the `Fact.value` marker are removed.
+  - Tests: the rule 16 tests for UR and the extended `test_blank_refused`; every existing test
+    that built an ambiguous fact by hand with `value=SIGN_AMBIGUOUS` or read
+    `is_sign_ambiguous` now uses `Fact(..., sign_ambiguous=True)` or `fact.sign_ambiguous`.
+- **Done when:** `cd platform && lint-imports && pytest modules/agent -rs` is green.
 
 ### U5: the graph and `run`
 
 - **Module:** `platform/modules/agent`
-- **Depends on:** U1, U1b, U2, U3, U4
+- **Depends on:** U1, U1b, U2, U3, U4, UR
 - **Files:** `modules/agent/graph.py`, `modules/agent/prompts.py`, `modules/agent/service.py`
   (edit), `modules/agent/tests/test_graph.py`, `modules/agent/tests/test_outcomes.py`.
 - **Change:**
@@ -789,7 +878,17 @@ issue number appears in any code, comment or README written by these units.
     the eight nodes and conditional edges of the Approach; state is a `TypedDict` whose trace
     uses an `operator.add` reducer; no checkpointer; `recursion_limit` from rule 10. Message
     levels per rule 6; step logging per rule 9 with `ms` from `time.perf_counter`; exception
-    boundaries per rule 12 and the Outcomes table.
+    boundaries per rule 12 and the Outcomes table. Built on the "As built" APIs of U2, U3 and U4
+    and on UR. `bind` gets `[f for f in table.facts if f.source == "user"]`; the required tokens
+    and the fallback lines follow rule 16 (occurrences, never `Fact.source`). `call_tools` catches
+    `AgentError` from `view_of` (`TooManyFacts`, `UnsupportedOutput`) and ends in `tool_failed`
+    with that name. `draft` applies `MAX_VIEW_CHARS` to each tool's view before `wrap_untrusted`
+    (`view_of` does not): over the cap, `fallback` with `ViewTooLong`.
+  - **Test hygiene:** `langsmith.configure(enabled=True)` also sets a context variable in the
+    caller's context and leaks into later tests on the same thread (it caused one real, rejected,
+    outbound attempt while U4 was built). Every U5 test that turns tracing on does it inside
+    `contextvars.copy_context().run(...)` and restores the globals, as U4's autouse fixture in
+    `test_isolation.py` does; reuse that fixture pattern.
   - `service.py`: `run(spec, request)`: `exposure()` check, then `run_isolated` around
     `build_graph(spec, InferenceModels()).invoke(..., config=GRAPH_CONFIG | {"recursion_limit": ...})`;
     returns `AgentReply`.
@@ -803,13 +902,16 @@ issue number appears in any code, comment or README written by these units.
   `test_trace_and_logs_hold_no_text_or_value` (`caplog`, a distinctive date and amount),
   `test_run_is_isolated_under_tracing_context`, `test_prompts_pass_text_check` (also: the keys of
   `DEFAULT_TEXTS` equal `TEXT_KEYS`, each with `fr` and `ar`), and the two U5 tests of rule 15,
-  `test_texts_are_picked_by_language_then_default` and `test_fallback_labels_by_language`.
+  `test_texts_are_picked_by_language_then_default` and `test_fallback_labels_by_language`, and
+  the two U5 tests of rule 16, `test_fallback_lists_tool_fact_sharing_user_display` and
+  `test_required_tool_fact_sharing_user_display_stays_required`.
   `test_outcomes.py::test_every_failure_source_ends_in_documented_outcome`, parametrized: route
   raises `PolicyBlocked`, `GuardsRefused`, `ValidationError`, `RuntimeError` (each
   `unavailable`); bind decide raises (`unavailable`); no candidate (`needs_input`); `aucune`
   chosen (`needs_input`); bound value fails the input model (`needs_input`); tool raises
   `ValueError` (`tool_failed`); wrong output type, missing context, tool output past `MAX_FACTS`
-  (`tool_failed`); a signed user value `-7` against `Field(ge=0)` (`needs_input`,
+  (`tool_failed`); a tool output with a `dict` field (`tool_failed`, `UnsupportedOutput`); a
+  user's `- 7` as the only number for an `int` parameter (`needs_input`); a signed user value `-7` against `Field(ge=0)` (`needs_input`,
   `ValidationError`); question past `MAX_FACTS` (`refused`); a tracing variable set (`refused`,
   `TracingEnabled`); `LANGCHAIN_HANDLER` set (`refused`); the pre-flight probe raising
   `RuntimeError` (`refused`, `RuntimeError`); draft
@@ -834,7 +936,7 @@ issue number appears in any code, comment or README written by these units.
     `hors_sujet` (no tools, `reply={"fr": ..., "ar": ...}`), no `texts` override (the defaults
     apply), tasks `agent.sample_route`, `agent.sample_bind`,
     `agent.sample_draft`. These tasks are not added to `registry.yaml`.
-  - `README.md` (French): the guarantees (rules 1 to 15), the outcomes, the extension points,
+  - `README.md` (French): the guarantees (rules 1 to 16), the outcomes, the extension points,
     how a product agent declares its tasks and tools, and the residual risks.
   - `app/tests/test_agent_end_to_end.py`: lives in `app/` because only `app` may import
     `modules.inference.runtime`, `modules.inference.adapters.fake` and
@@ -873,10 +975,11 @@ issue number appears in any code, comment or README written by these units.
 | Wave | Units | Why these can run together |
 | --- | --- | --- |
 | 1 | U1 (built, `aeaec45`) | Contract, dependency, migration; everything imports it |
-| 2 | U1b | Amends `contract.py` and `test_contract.py`, which every later unit imports; runs alone so no unit builds against a contract that is changing under it |
-| 3 | U2, U3, U4 | Each needs only U1 and U1b; disjoint files (`placeholders.py`, `tools.py`, `ports.py` and `isolation.py`, each with its own tests); none touches `contract.py` |
-| 4 | U5 | Needs U2, U3 and U4 |
-| 5 | U6 | Needs the working graph |
+| 2 | U1b (built, `5f3c077`) | Amends `contract.py` and `test_contract.py`, which every later unit imports; runs alone so no unit builds against a contract that is changing under it |
+| 3 | U2, U3, U4 (built) | Each needs only U1 and U1b; disjoint files (`placeholders.py`, `tools.py`, `ports.py` and `isolation.py`, each with its own tests); none touches `contract.py` |
+| 4 | UR | Edits files of U1b, U2 and U3 together (rule 16, V1); runs alone |
+| 5 | U5 | Needs U2, U3, U4 and UR |
+| 6 | U6 | Needs the working graph |
 
 Before wave 3 the dispatching session makes sure `pip install -e ".[dev]"` has run in
 `platform/` so that `langgraph` (and with it `langchain-core` and `langsmith`) is importable
@@ -884,7 +987,7 @@ Before wave 3 the dispatching session makes sure `pip install -e ".[dev]"` has r
 
 ## Test strategy
 
-The spec is the fifteen rules above; each names the tests that break when the rule does. The
+The spec is the sixteen rules above; each names the tests that break when the rule does. The
 validator (rule 1) and the structural check (rule 2) are two independent implementations of
 the same guarantee: rule 2's tests build rendered text directly, so they pass or fail on their
 own. Unit tests drive the graph through `FakeModels`, which records every request, so "no value
@@ -916,6 +1019,11 @@ a real model follows the token rules; the fallback keeps the reply correct regar
   `texts` in the language-first shape is refused (rule 15).
 - A reply language with no text or label: the `fr` entry, then the default; a fact with no label
   gets the `fact_label` text (rule 15).
+- A user's number and a tool's value with the same display share one token; the tool value still
+  gets its fallback line and stays required (rule 16). `7` written once as `- 7` and once alone is
+  never bound as a number.
+- A draft of only `• `, `.` or `« »` is blank (V1).
+- A tool output with a `dict`, `set` or `bytes` field ends in `tool_failed` with `UnsupportedOutput`.
 - Two values with the same display share one token; the substituted text is identical.
 - `2026 100` read as one thousands group: harmless for display (original text is kept);
   binding may parse it as one integer. Accepted and documented.
@@ -1124,3 +1232,35 @@ was left open.
   because U2, U3 and U4 all import the contract it changes and folding it into U2 would let U3
   and U4 build against a contract changing under them. U2 to U6 file lists are unchanged; waves
   re-derived to five.
+
+Wave 3 reconciliation, after U1b (`5f3c077`) and wave 3 (U2, U3, U4 built, each green alone), by
+the same replacement planner; no audit round. Design and ruling unchanged.
+
+- **A. "Sign ambiguous" had two homes.** U2 kept it in a set on `FactTable`; U3 read a marker
+  string in `Fact.value`, which U2 never writes, so joined in the graph a `- 7` would have bound as
+  seven, against rule 13. Decided: one typed field, `contract.Fact.sign_ambiguous`, set by
+  `FactTable.issue` (any ambiguous occurrence) and read by `parse_as`; the set, `is_sign_ambiguous`
+  and `SIGN_AMBIGUOUS` go. Why: the fact is what crosses from masking to binding; a field on it
+  cannot be read one way and written another. A cross-unit test (`mask_text` then `bind`, no
+  hand-built fact) pins it (rule 16).
+- **B. Dedupe by display hid tool origins.** Decided: keep one token per display (the design),
+  record every origin in `FactTable.occurrences`; the fallback lists tool occurrences, required
+  tokens come from `Fact.required` (already OR-ed on reuse). A draft satisfying a required tool
+  value with the shared token is accepted: the rendered characters are identical, so no number can
+  differ; the remaining risk is wording. Tests under rule 16.
+- **C. A draft of `• ` validated.** Decided: V1 `blank` means no letter and no token, so any
+  letterless, tokenless draft is refused; the bullet rule in `contract.alphabet_problems` is left
+  alone, since fixed texts never hit this and changing it would reopen U1b. Owner UR, test
+  `test_blank_refused`.
+- **D. Unowned behaviours.** `MAX_VIEW_CHARS` is applied by U5's `draft` node to each view before
+  `wrap_untrusted` (`fallback`, `ViewTooLong`, already in the Outcomes table). `AgentError` from
+  `view_of` (`UnsupportedOutput`, `TooManyFacts`) is caught by U5's `call_tools` and ends in
+  `tool_failed` with that name; the Outcomes row now says so and `test_outcomes.py` gains the
+  `dict` field case.
+- **E. Rule 8 is name-only**, as the plan always said ("whose name contains the word"); a
+  description is prose and is not checked. Rule 8 now says so explicitly.
+- **F. Recorded the as-built APIs** of U2, U3 and U4 in their sections, and U5's test hygiene for
+  `langsmith.configure(enabled=True)` (run inside `contextvars.copy_context().run(...)`, restore
+  the globals).
+- **Units and waves:** new unit UR (seven small edits across `contract.py`, `placeholders.py`,
+  `tools.py` and their tests) runs alone as wave 4; U5 depends on it; waves re-derived to six.
