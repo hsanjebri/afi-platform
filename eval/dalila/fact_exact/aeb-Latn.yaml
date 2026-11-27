@@ -1,0 +1,66 @@
+format: afi-eval/1
+set_id: dalila.fact_exact.aeb-latn
+version: 1.0.0
+product: dalila
+task: fact_exact
+status: active
+synthetic: true
+description: Questions en tunisien en arabizi (lettres latines) (huit faits exacts). Jeu inventé, relecture par un locuteur natif à faire.
+target:
+  metric: accuracy
+  value: '1.00'
+  status: to_confirm
+items:
+- id: aeb-latn.fact.01
+  language: aeb-Latn
+  question: 9olli 9addech mesa7et el lot TEST-A-07 w 9addech el prix mta3 el metre carré ?
+  context_ref: zone_alpha
+  required_facts:
+  - TEST-A-07
+  - '2400'
+  - '85'
+- id: aeb-latn.fact.02
+  language: aeb-Latn
+  question: 9addech el mesa7a mta3 el lot TEST-B-15 ?
+  context_ref: zone_beta
+  required_facts:
+  - TEST-B-15
+  - '5600'
+- id: aeb-latn.fact.03
+  language: aeb-Latn
+  question: 9addech el prix mta3 el metre carré fi zone Gamma ?
+  context_ref: zone_gamma
+  required_facts:
+  - '120'
+- id: aeb-latn.fact.04
+  language: aeb-Latn
+  question: 9addech men lot mazelou libre fi zone Gamma ?
+  context_ref: zone_gamma
+  required_facts:
+  - '6'
+- id: aeb-latn.fact.05
+  language: aeb-Latn
+  question: 9addech men nhar yekhdhou bech yjewbou 3al talab fi zone Delta ?
+  context_ref: zone_delta
+  required_facts:
+  - '30'
+- id: aeb-latn.fact.06
+  language: aeb-Latn
+  question: chnowa el mesa7a mta3 TEST-D-21 w 9addech el prix mta3 el metre ?
+  context_ref: zone_delta
+  required_facts:
+  - '12500'
+  - '45'
+- id: aeb-latn.fact.07
+  language: aeb-Latn
+  question: 9addech men wathika lazemni njib fil dossier mta3 talab el lot, w 9addech men nhar yekhdhou bech y3aljouh ?
+  context_ref: dossier_test
+  required_facts:
+  - '5'
+  - '15'
+- id: aeb-latn.fact.08
+  language: aeb-Latn
+  question: anehu lot mesa7tou 3150 metre carré ?
+  context_ref: zone_epsilon
+  required_facts:
+  - TEST-E-11

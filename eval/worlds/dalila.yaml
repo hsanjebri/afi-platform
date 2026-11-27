@@ -1,0 +1,46 @@
+# Monde fictif de Dalila. Tout est inventé : noms de zones, identifiants de lots, guichet et chiffres.
+# Aucune zone industrielle, entreprise ou personne réelle ; ne rien y mettre de réel.
+contexts:
+  zone_alpha:
+    label: "Zone fictive Alpha"
+    facts:
+      lot: TEST-A-07
+      surface_m2: 2400
+      prix_tnd_m2: 85
+      statut: disponible
+      distance_port_km: 12
+  zone_beta:
+    label: "Zone fictive Beta"
+    facts:
+      lot: TEST-B-15
+      surface_m2: 5600
+      prix_tnd_m2: 60
+      statut: réservé
+      distance_autoroute_km: 4
+  zone_gamma:
+    label: "Zone fictive Gamma"
+    facts:
+      lot: TEST-G-03
+      surface_m2: 980
+      prix_tnd_m2: 120
+      lots_libres: 6
+  zone_delta:
+    label: "Zone fictive Delta"
+    facts:
+      lot: TEST-D-21
+      surface_m2: 12500
+      prix_tnd_m2: 45
+      delai_reponse_jours: 30
+  zone_epsilon:
+    label: "Zone fictive Epsilon"
+    facts:
+      lot: TEST-E-11
+      surface_m2: 3150
+      prix_tnd_m2: 70
+      statut: vendu
+  dossier_test:
+    label: "Dossier fictif de demande de lot"
+    facts:
+      guichet: GUICHET-TEST-2
+      pieces_requises: 5
+      delai_traitement_jours: 15

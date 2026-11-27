@@ -16,6 +16,8 @@ COPY platform/scripts ./scripts
 RUN pip install -e .
 
 COPY data/rassed/rules /srv/data/rassed/rules
+# eval sets are invented test material, not data of AFI
+COPY eval /srv/eval
 
 RUN useradd --create-home afi && chown -R afi /srv
 USER afi

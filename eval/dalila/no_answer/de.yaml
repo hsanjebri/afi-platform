@@ -1,0 +1,43 @@
+format: afi-eval/1
+set_id: dalila.no_answer.de
+version: "1.1.0"
+product: dalila
+task: no_answer
+status: active
+synthetic: true
+description: "Questions en allemand dont la réponse est absente du contexte fictif de Dalila : le système doit dire qu'il ne sait pas. Jeu inventé."
+target:
+  metric: accuracy
+  value: "0.90"
+  status: to_confirm
+items:
+  - id: de.none.01
+    language: de
+    question: 'Was kostet das Grundstück TEST-Z-99 in der Zone Alpha?'
+    context_ref: zone_alpha
+    reason: "Lot TEST-Z-99 absent du contexte : son prix n'y figure pas."
+    absent_topic: prix_lot_test_z_99
+  - id: de.none.02
+    language: de
+    question: 'Wie hoch ist der Stromtarif in der Zone Alpha?'
+    context_ref: zone_alpha
+    reason: "Le tarif de l'électricité n'est pas dans le contexte."
+    absent_topic: tarif_electricite
+  - id: de.none.03
+    language: de
+    question: 'Wer hat das Grundstück TEST-E-11 gekauft?'
+    context_ref: zone_epsilon
+    reason: "Le nom de l'acheteur est une donnée personnelle, absente du contexte."
+    absent_topic: acheteur_lot
+  - id: de.none.04
+    language: de
+    question: 'Wann findet die nächste Sitzung der Kommission statt?'
+    context_ref: dossier_test
+    reason: "La date de la prochaine séance de la commission n'est pas dans le contexte."
+    absent_topic: date_prochaine_seance_commission
+  - id: de.none.05
+    language: de
+    question: 'Was kostet der Wasseranschluss in der Zone Beta?'
+    context_ref: zone_beta
+    reason: "Le coût du raccordement à l'eau n'est pas dans le contexte."
+    absent_topic: cout_raccordement_eau

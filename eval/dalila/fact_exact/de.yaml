@@ -1,0 +1,53 @@
+format: afi-eval/1
+set_id: dalila.fact_exact.de
+version: "1.0.0"
+product: dalila
+task: fact_exact
+status: active
+synthetic: true
+description: "Questions de faits exacts en allemand sur le monde fictif de Dalila : le texte du contexte contient la réponse, que le système doit restituer à l'identique. Jeu inventé."
+target:
+  metric: accuracy
+  value: "1.00"
+  status: to_confirm
+items:
+  - id: de.fact.01
+    language: de
+    question: 'Wie groß ist das Grundstück TEST-A-07 und was kostet der Quadratmeter?'
+    context_ref: zone_alpha
+    required_facts: ["TEST-A-07", "2400", "85"]
+  - id: de.fact.02
+    language: de
+    question: 'Wie groß ist das Grundstück TEST-B-15?'
+    context_ref: zone_beta
+    required_facts: ["TEST-B-15", "5600"]
+  - id: de.fact.03
+    language: de
+    question: 'Was kostet der Quadratmeter in der Zone Gamma?'
+    context_ref: zone_gamma
+    required_facts: ["120"]
+  - id: de.fact.04
+    language: de
+    question: 'Wie viele Grundstücke sind in der Zone Gamma noch frei?'
+    context_ref: zone_gamma
+    required_facts: ["6"]
+  - id: de.fact.05
+    language: de
+    question: 'Wie lange ist die Antwortfrist in der Zone Delta?'
+    context_ref: zone_delta
+    required_facts: ["30"]
+  - id: de.fact.06
+    language: de
+    question: 'Wie groß ist das Grundstück TEST-D-21 und was kostet der Quadratmeter?'
+    context_ref: zone_delta
+    required_facts: ["12500", "45"]
+  - id: de.fact.07
+    language: de
+    question: 'Wie viele Unterlagen sind für den Antrag auf ein Grundstück erforderlich und wie lange dauert die Bearbeitung?'
+    context_ref: dossier_test
+    required_facts: ["5", "15"]
+  - id: de.fact.08
+    language: de
+    question: 'Welches Grundstück in der Zone Epsilon ist 3150 Quadratmeter groß?'
+    context_ref: zone_epsilon
+    required_facts: ["TEST-E-11"]
