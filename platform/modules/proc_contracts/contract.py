@@ -1,8 +1,10 @@
-"""proc_contracts public contract: tender lots and annual plan items."""
-from datetime import datetime
+"""proc_contracts public contract: tender lots, annual plan items, life-cycle events, alerts."""
+from datetime import date, datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel
+
+from kernel.health import ModuleHealth
 
 SCHEMA = "proc_contracts"
 
@@ -114,3 +116,39 @@ def replace_all(lots: list[TenderLot], plan: list[PlanItem]) -> dict[str, int]:
     """Replace every lot and plan item in the database (one transaction)."""
     from modules.proc_contracts import service
     return service.replace_all(lots, plan)
+
+
+# ---- planned (feat/j120-alerts): life-cycle events and J120 alerts ------------
+AlertLevel = Literal["reminder", "due", "overdue", "escalation"]   # rules_draft.yaml alert_levels
+
+
+class LifecycleEvent(BaseModel):
+    lot_id: str
+    step: str                   # one of STEPS
+    on: date
+    recorded_by: str            # a human confirms every recorded step (BF18)
+    note: str | None = None
+
+
+class Alert(BaseModel):
+    lot_id: str
+    milestone: Literal["j60", "j90", "j120_minus_45", "j120"]
+    due: date
+    level: AlertLevel
+    days_left: int
+    rule_id: str = "offer_validity_j120"
+
+
+def record_event(event: LifecycleEvent) -> LifecycleEvent:
+    from modules.proc_contracts import service
+    return service.record_event(event)
+
+
+def list_alerts(as_of: date | None = None, levels: list[AlertLevel] | None = None) -> list[Alert]:
+    from modules.proc_contracts import service
+    return service.list_alerts(as_of, levels)
+
+
+def health() -> ModuleHealth:
+    from modules.proc_contracts import service
+    return service.health()

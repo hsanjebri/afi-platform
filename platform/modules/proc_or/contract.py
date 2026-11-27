@@ -8,7 +8,10 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
+from kernel.health import ModuleHealth
 from kernel.results import SIMULATED
+
+SCHEMA = "proc_or"  # reserved: results are computed on demand
 
 OPEN_STATUSES = ("published", "opened", "under_evaluation", "evaluated", "at_commission",
                  "approved_waiting_signature")
@@ -219,3 +222,9 @@ def schedule(request: ScheduleRequest) -> ScheduleResult:
 def what_if(request: WhatIfRequest) -> WhatIfResult:
     from modules.proc_or import service
     return service.what_if(request)
+
+
+def health() -> ModuleHealth:
+    import ortools
+    return ModuleHealth(module="proc_or", status="ok", db_schema=SCHEMA,
+                        details={"solver": f"OR-Tools CP-SAT {ortools.__version__}", "n_runs_default": 10_000})

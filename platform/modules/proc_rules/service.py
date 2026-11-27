@@ -3,6 +3,8 @@ from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from fractions import Fraction
 
+from kernel.config import get_settings
+from kernel.health import ModuleHealth
 from kernel.results import RuleResult
 from modules.proc_rules.adapters.yaml_catalogue import Catalogue, get_catalogue, normalize_status, status_flags
 
@@ -127,3 +129,15 @@ def evaluation_target(sent_for_evaluation: date | datetime, as_of: date,
         source=rule["source"], kind=rule["kind"], status=status, flags=status_flags(status),
         details={"evaluation_days": elapsed, "over_target": elapsed > rule["days"]},
     )
+
+
+def health(db_schema: str) -> ModuleHealth:
+    try:
+        cat = get_catalogue()
+    except Exception as e:
+        return ModuleHealth(module="proc_rules", status="down", db_schema=db_schema,
+                            details={"error": type(e).__name__})
+    statuses = [normalize_status(d.get("status")) for d in cat.deadlines.values()]
+    return ModuleHealth(module="proc_rules", status="ok", db_schema=db_schema, details={
+        "catalogue": get_settings().rules_path.name, "deadlines": len(statuses),
+        "to_confirm": statuses.count("to_confirm"), "inactive": statuses.count("inactive")})

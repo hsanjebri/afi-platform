@@ -1,7 +1,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from app.api import app
+from app.api import MODULES, app
 
 
 @pytest.fixture(scope="module")
@@ -12,7 +12,22 @@ def client():
 def test_root_redirects_to_docs(client):
     r = client.get("/", follow_redirects=False)
     assert r.status_code == 307 and r.headers["location"] == "/docs"
-    assert client.get("/health").json() == {"status": "ok"}
+
+
+def test_every_module_has_a_health_route(client):
+    for name in MODULES:
+        body = client.get(f"/health/{name}").json()
+        assert body["module"] == name and body["status"] in ("ok", "degraded", "down", "stub")
+    overall = client.get("/health").json()
+    assert set(overall["modules"]) == set(MODULES)
+    assert client.get("/health/unknown").status_code == 404
+
+
+@pytest.mark.afi_data
+def test_health_ok_with_data(client):
+    assert client.get("/health").json()["status"] == "ok"
+    body = client.get("/health/proc_contracts").json()
+    assert body["details"] == {"source": "json", "tender_lots": 51} and body["db_schema"] == "proc_contracts"
 
 
 @pytest.mark.afi_data

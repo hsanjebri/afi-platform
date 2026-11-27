@@ -4,6 +4,7 @@ from datetime import datetime
 from pathlib import Path
 
 from kernel.config import get_settings
+from kernel.health import ModuleHealth
 from modules.proc_contracts import contract as contracts
 from modules.proc_importers.adapters import plan_xlsx, tracking_xlsx
 from modules.proc_importers.contract import ImportReport
@@ -29,3 +30,11 @@ def run_import(from_raw: bool = False) -> ImportReport:
     lots, items = read_clean(s.clean_dir)
     counts = contracts.replace_all(lots, items)
     return ImportReport(as_of=s.today(), regenerated_from_raw=from_raw, **counts)
+
+
+def health() -> ModuleHealth:
+    s = get_settings()
+    raw = sorted(p.name for p in s.raw_dir.glob("*.xlsx")) if s.raw_dir.exists() else []
+    clean = (s.clean_dir / "tenders_2026.json").exists() and (s.clean_dir / "plan_2026.json").exists()
+    return ModuleHealth(module="proc_importers", status="ok" if clean else "degraded",
+                        details={"raw_files": raw, "clean_files_present": clean})
