@@ -40,7 +40,39 @@ def _or_backtest(args: argparse.Namespace) -> int:
 LEVEL_FR = {"escalation": "ESCALADE", "overdue": "EN RETARD", "due": "ÉCHÉANCE", "reminder": "RAPPEL"}
 
 
+STATUS_FR = {"new": "nouvelle", "acknowledged": "prise en compte", "resolved": "close"}
+
+
+def _stored_alerts(args: argparse.Namespace) -> int:
+    from modules.proc_contracts.contract import list_stored_alerts
+    if args.level and len(args.level) > 1:
+        print("Refusé : --stored accepte un seul --level", file=sys.stderr)
+        return 2
+    alerts = list_stored_alerts(args.status, args.level[0] if args.level else None, args.n)
+    if not alerts:
+        print("Aucune alerte enregistrée.")
+    for a in alerts:
+        print(f"#{a.id:<4} [{LEVEL_FR[a.level]:<10}] {STATUS_FR[a.status]:<15} {a.message}"
+              f"  (depuis le {a.first_raised_at:%d/%m/%Y}, vue le {a.last_seen_at:%d/%m/%Y})")
+    print()
+    print(f"{len(alerts)} alerte(s) enregistrée(s). Prendre en compte : rassed ack <id> --by \"...\"")
+    return 0
+
+
+def _ack(args: argparse.Namespace) -> int:
+    from modules.proc_contracts.contract import AlertNotFound, AlertRejected, ReadOnlyStore, acknowledge_alert
+    try:
+        a = acknowledge_alert(args.alert_id, args.by, args.note)
+    except (AlertNotFound, AlertRejected, ReadOnlyStore) as e:
+        print(f"Refusé : {e}", file=sys.stderr)
+        return 2
+    print(f"Alerte #{a.id} prise en compte par {args.by.strip()}. Rien n'a été envoyé ni notifié.")
+    return 0
+
+
 def _alerts(args: argparse.Namespace) -> int:
+    if args.stored:
+        return _stored_alerts(args)
     _use_json(args)
     from modules.proc_contracts.contract import list_alerts
     alerts = list_alerts(args.as_of, args.level, args.n)
@@ -97,7 +129,15 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--level", nargs="*", choices=list(LEVEL_FR), default=None)
     p.add_argument("--n", type=int, default=None, help="only this tender number")
     p.add_argument("--json", action="store_true", help="read tenders from data/rassed/clean instead of the DB")
+    p.add_argument("--stored", action="store_true", help="list stored alerts with their status (database)")
+    p.add_argument("--status", choices=list(STATUS_FR), default=None, help="with --stored: only this status")
     p.set_defaults(func=_alerts)
+
+    p = sub.add_parser("ack", help="acknowledge a stored alert (human action: nothing is sent)")
+    p.add_argument("alert_id", type=int)
+    p.add_argument("--by", required=True, help="who acknowledges")
+    p.add_argument("--note", default=None)
+    p.set_defaults(func=_ack)
 
     from modules.proc_contracts.contract import STEPS
     p = sub.add_parser("record-step", help="record a completed step for a lot (human confirmation required)")
