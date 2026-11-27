@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 
 from kernel.config import get_settings
-from modules.proc_contracts.contract import PlanItem, TenderLot
+from modules.proc_contracts.contract import PlanItem, ReadOnlyStore, RecordedEvent, TenderLot
 
 
 class JsonRepository:
@@ -19,3 +19,10 @@ class JsonRepository:
     def list_plan(self) -> list[PlanItem]:
         data = json.loads((self.clean_dir / "plan_2026.json").read_text(encoding="utf-8"))
         return PlanItem.from_clean(data)
+
+    def apply_event(self, lot: TenderLot, record: RecordedEvent) -> RecordedEvent:
+        raise ReadOnlyStore("RASSED_TENDER_SOURCE=json est en lecture seule : "
+                            "enregistrer les étapes avec la base (RASSED_TENDER_SOURCE=db)")
+
+    def list_events(self, lot_id: str | None = None) -> list[RecordedEvent]:
+        return []  # no events without a database

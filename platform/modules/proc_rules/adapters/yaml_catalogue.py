@@ -41,6 +41,10 @@ class Catalogue:
     def penalty(self) -> dict[str, Any]:
         return self.data["late_penalty"]
 
+    @property
+    def alert_levels(self) -> dict[str, Any]:
+        return self.data["alert_levels"]
+
 
 @lru_cache
 def get_catalogue() -> Catalogue:
