@@ -1,12 +1,12 @@
 """PostgreSQL storage for proc_contracts (schema proc_contracts)."""
 from sqlalchemy import (
-    JSON, Boolean, Column, DateTime, Engine, Float, Integer, MetaData, String, Table, Text,
-    delete, insert, select,
+    JSON, Boolean, Column, Date, DateTime, Engine, Float, Integer, MetaData, String, Table, Text,
+    delete, insert, select, update,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 
 from kernel.db import ensure_schema, get_engine
-from modules.proc_contracts.contract import SCHEMA, PlanItem, TenderLot
+from modules.proc_contracts.contract import SCHEMA, EventRejected, PlanItem, RecordedEvent, TenderLot
 
 metadata = MetaData(schema=SCHEMA)
 
@@ -47,6 +47,23 @@ plan_items = Table(
     Column("planned", JSON().with_variant(JSONB(), "postgresql")),
 )
 
+# append-only trace of every human-confirmed step (never deleted by a re-import)
+lifecycle_events = Table(
+    "lifecycle_events", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("lot_id", String(16), nullable=False, index=True),
+    Column("step", String(32), nullable=False),
+    Column("on_date", Date, nullable=False),
+    Column("previous", Date),
+    Column("recorded_by", Text, nullable=False),
+    Column("recorded_at", DateTime(timezone=True), nullable=False),
+    Column("correction", Boolean, nullable=False, default=False),
+    Column("note", Text),
+    Column("status_before", Text, nullable=False),
+    Column("status_after", Text, nullable=False),
+    Column("flags", JSON().with_variant(JSONB(), "postgresql")),
+)
+
 
 class SqlRepository:
     def __init__(self, engine: Engine | None = None):
@@ -76,3 +93,26 @@ class SqlRepository:
         with self.engine.connect() as conn:
             rows = conn.execute(select(plan_items).order_by(plan_items.c.id)).mappings()
             return [PlanItem(**r) for r in rows]
+
+    def apply_event(self, lot: TenderLot, record: RecordedEvent) -> RecordedEvent:
+        """Update the lot and append the event in one transaction."""
+        self.create()
+        row = record.model_dump(exclude={"id"})
+        row["on_date"] = row.pop("on")
+        with self.engine.begin() as conn:
+            res = conn.execute(update(tender_lots).where(tender_lots.c.id == lot.id)
+                               .values(**lot.model_dump(exclude={"id"})))
+            if res.rowcount != 1:
+                raise EventRejected(f"lot inconnu en base : {lot.id}")
+            new_id = conn.execute(insert(lifecycle_events).values(**row)
+                                  .returning(lifecycle_events.c.id)).scalar_one()
+        return record.model_copy(update={"id": new_id})
+
+    def list_events(self, lot_id: str | None = None) -> list[RecordedEvent]:
+        self.create()
+        q = select(lifecycle_events).order_by(lifecycle_events.c.id)
+        if lot_id is not None:
+            q = q.where(lifecycle_events.c.lot_id == lot_id)
+        with self.engine.connect() as conn:
+            return [RecordedEvent(on=r["on_date"], **{k: v for k, v in r.items() if k != "on_date"})
+                    for r in conn.execute(q).mappings()]
