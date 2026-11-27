@@ -36,6 +36,8 @@ EXPECTED_RELATIONS: dict[str, set[str]] = {
     "inference": {"alembic_version", "calls"},
     "proc_contracts": {"alembic_version", "tender_lots", "plan_items", "lifecycle_events", "alerts",
                        "alert_history"},
+    "guards": {"alembic_version", "pseudonym_scopes", "pseudonym_entries", "pseudonym_issues",
+               "pseudonym_issue_entries", "egress_log", "digest_key"},
     "public": set(),
 }
 EXPECTED_EXTENSIONS = {"plpgsql", "vector", "postgis"}
