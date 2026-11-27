@@ -125,9 +125,24 @@ def test_findings_carry_no_text():
 def test_nfkc_expanding_input_is_bounded(char):
     import time
 
-    began = time.perf_counter()
+    began = time.thread_time()
     result = scanner.scan(req(char * 200_000, known_names=["Fakename Alpha"]))
-    assert time.perf_counter() - began < 2, hex(ord(char))
+    cpu = time.thread_time() - began
+    assert cpu < 2 and cpu < 5, (hex(ord(char)), cpu)  # tight limit, then the plan's hard limit
+    assert result.allowed or result.reasons
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["5 DT " * 40_000, "1,000 DT " * 20_000, "DT 1,000 " * 20_000, "1 " * 90_000, "dt " * 60_000],
+)
+def test_dense_amount_inputs_are_bounded(text):
+    import time
+
+    began = time.thread_time()
+    result = scanner.scan(req(text, known_bidders=[BIDDER]))
+    cpu = time.thread_time() - began
+    assert cpu < 2 and cpu < 5, cpu  # tight limit, then the plan's hard limit
     assert result.allowed or result.reasons
 
 

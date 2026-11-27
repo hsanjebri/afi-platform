@@ -68,9 +68,14 @@ def _pseudonymise(request: PseudonymiseRequest, text: str, store: Store) -> Pseu
         firsts.setdefault((span.kind, key), written)
     items = [(kind, key, written) for (kind, key), written in firsts.items()]
     mapping_id, issue_id, placeholders = store.assign(request.scope, items)
-    out = text
-    for kind, key, start, end in reversed(keyed):
-        out = out[:start] + placeholders[(kind, key)] + out[end:]
+    pieces: list[str] = []
+    done = 0
+    for kind, key, start, end in keyed:  # spans are sorted and disjoint
+        pieces.append(text[done:start])
+        pieces.append(placeholders[(kind, key)])
+        done = end
+    pieces.append(text[done:])
+    out = "".join(pieces)
     used: dict[str, str] = {}
     for kind, key, _, _ in keyed:
         used.setdefault(placeholders[(kind, key)], kind)

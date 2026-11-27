@@ -214,14 +214,17 @@ def test_worst_case_inputs_are_bounded():
         "a" * MAX_TEXT_CHARS,
         "[BIDDER_A]" * 20_000,
         "M. " * 60_000,
+        "1,000 DT " * 20_000,
+        "DT 1,000 " * 20_000,
     ]
     for text in cases:
-        start = time.monotonic()
+        start = time.thread_time()
         try:
             _run(store, text, known_bidders=["aa"], known_persons=["a" * 200])
         except GuardsRefused:
             pass
-        assert time.monotonic() - start < 5
+        cpu = time.thread_time() - start
+        assert cpu < 2 and cpu < 5, (text[:10], cpu)  # tight limit, then the plan's hard limit
 
 
 def test_empty_key_is_refused(monkeypatch):
@@ -310,9 +313,10 @@ def test_empty_name_key_is_refused(monkeypatch):
 
 @pytest.mark.parametrize("char", ["\ufdfa", "\ufdfb"])
 def test_nfkc_expanding_input_is_bounded(char):
-    began = time.monotonic()
+    began = time.thread_time()
     try:
         _run(MemoryStore(), char * 200_000, known_bidders=["Fakename Alpha"])
     except GuardsRefused:
         pass
-    assert time.monotonic() - began < 2, hex(ord(char))
+    cpu = time.thread_time() - began
+    assert cpu < 2 and cpu < 5, (hex(ord(char)), cpu)  # tight limit, then the plan's hard limit
