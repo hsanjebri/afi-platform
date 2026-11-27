@@ -222,3 +222,21 @@ def test_hit_carries_level_citation_and_model():
     with pytest.raises(ValidationError):
         Hit(collection="c", document_id="d", chunk_index=0, source="s", title="t", excerpt="e",
             score=0.5, level="bogus", model=m)
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+def test_non_finite_floats_refused(bad):
+    cases = [
+        lambda: doc(citation={"a": bad}),
+        lambda: doc(citation={MARKER: [1, bad]}),
+        lambda: doc(citation={MARKER: [[bad]]}),
+        lambda: doc(metadata={MARKER: bad}),
+        lambda: _SearchArgs(query="a", collection="c", k=5, filters={MARKER: bad}),
+    ]
+    for build in cases:
+        with pytest.raises(ValidationError) as ei:
+            build()
+        assert_no_marker(ei.value)
+    assert doc(citation={"a": 1.5}).citation == {"a": 1.5}
+    assert doc(metadata={"a": 1.5}).metadata == {"a": 1.5}
+    assert _SearchArgs(query="a", collection="c", k=5, filters={"a": 1.5}).filters == {"a": 1.5}

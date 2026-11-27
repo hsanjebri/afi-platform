@@ -2,6 +2,7 @@
 
 Documents and web pages are data, never instructions.
 """
+import math
 from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
@@ -67,12 +68,22 @@ def _check_text(value: str) -> str:
     return value
 
 
+def _check_value(value) -> None:
+    """Text must be storable; floats must be finite (PostgreSQL JSONB rejects NaN and infinities)."""
+    if isinstance(value, str):
+        _check_text(value)
+    elif isinstance(value, float) and not math.isfinite(value):
+        raise ValueError("unsupported number")
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            _check_value(item)
+
+
 def _check_mapping(mapping: dict[str, CitationValue] | None):
     if mapping is not None:
         for key, value in mapping.items():
             _check_text(key)
-            if isinstance(value, str):
-                _check_text(value)
+            _check_value(value)
     return mapping
 
 
