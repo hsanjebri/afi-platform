@@ -1,8 +1,8 @@
 # Event bus over Redis across api, worker and voice
 
 - **Issue:** #4 (folds in #67: events published by the worker never reach the API process)
-- **Status:** Draft, revised after Codex rounds 1 and 2 and the decision-maker's ordered fix on failure
-  counting; awaiting the final audit round
+- **Status:** Approved (after Codex rounds 1, 2 and final, and the decision-maker's ordered fix on failure
+  counting)
 - **Kind / product:** foundations · platform
 - **Modules touched:** `platform/kernel` (`events.py`, new `events_redis.py`, `config.py`, `testing.py`),
   `platform/app` (new `bus.py`, `api.py`, `worker.py`, `voice.py`, `cli.py`), `platform/conftest.py`,
@@ -154,14 +154,39 @@ history.
 
 **At-least-once processing (ruling 1).** For each entry a consumer holds:
 
-1. If it cannot be decoded: copy it to the dead-letter stream `<stream>:dead` with reason
-   `"undecodable: <error>"`, then `XACK` (no handler can run, so no failure needs counting).
-2. Otherwise `bus.deliver(event)`. If no handler failed (including when there is no handler): `XACK`, then
-   `HDEL` its failure count.
-3. If at least one handler raised: `HINCRBY <stream>:failures <group>:<entry id> 1`, once for this delivery.
-   If the new count is below `max_attempts` (fixed, default 5), leave the entry pending and log a WARNING
-   with name, id and count; it is reclaimed later. If the count has reached `max_attempts`, dead-letter it
-   with reason `"handlers failed <max_attempts> times"`, then `XACK`, then `HDEL` the count.
+1. If it cannot be decoded: dead-letter it (the `DEAD` script below) with reason `"undecodable: <error>"`
+   (no handler can run, so no failure needs counting).
+2. Otherwise `bus.deliver(event)`. If no handler failed (including when there is no handler): acknowledge
+   it (the `ACK` script).
+3. If at least one handler raised: count the failure (the `COUNT` script), once for this delivery. If the
+   script reports the entry is no longer pending to this consumer (another consumer reclaimed it meanwhile),
+   do nothing more. If the new count is below `max_attempts` (fixed, default 5), leave the entry pending and
+   log a WARNING with name, id and count; it is reclaimed later. If the count has reached `max_attempts`,
+   dead-letter it with reason `"handlers failed <max_attempts> times"`.
+
+**Server-side scripts, so the count and the pending state never drift apart (final round).** Every write
+that touches both the pending list and the failure-count hash is one Lua script (`register_script`), which
+Redis runs atomically: a crash or lost connection leaves either all of it applied or none of it.
+
+- `ACK(stream, failures, group, id)`: `XACK`, then `HDEL <failures> <group>:<id>` (with `pcall`, so a
+  wrong-typed hash cannot abort an acknowledgement that has no count to remove).
+- `COUNT(stream, failures, group, consumer, id)`: if `XPENDING <stream> <group> <id> <id> 1` shows the entry
+  pending **to this consumer**, `HINCRBY` and return the new count; otherwise write nothing and return nil.
+  So a count is never created for an entry that another consumer has taken over or acknowledged.
+- `DEAD(stream, dead, failures, group, consumer, id, maxlen, fields...)`: if the entry is still pending to
+  this consumer, `XADD <dead> MAXLEN ~ maxlen * fields...` first, then `XACK`, then `HDEL` (with `pcall`);
+  otherwise nothing. If the `XADD` fails, the script aborts before the `XACK` (the entry stays pending with
+  its count).
+- `CLAIM_OWN(stream, failures, group, consumer, ids...)` (recovery, see below): for each id, if it is no
+  longer pending to this consumer, skip it; if it is pending to this consumer but absent from the stream
+  (`XRANGE <stream> <id> <id>` empty), `XACK` it, `HDEL` its count and return it as *gone*; otherwise claim
+  it (`XCLAIM ... 0`) and return the entry.
+
+Invariant: a field exists in `<stream>:failures` only for an entry that was pending to the counting consumer
+when it was written, and it is removed in the same atomic step as that entry's acknowledgement or dead
+letter, or when the entry is found gone. The only fields that can outlive their entry are those of entries
+trimmed or deleted while pending and not yet swept; every sweep (`XAUTOCLAIM`'s deleted ids, `CLAIM_OWN`'s
+gone ids) removes them, so the hash stays bounded by the pending entries plus one sweep's backlog.
 
 **Failure evidence (decision-maker's ordered fix, round 2).** An entry is dead-lettered for handler failure
 only on evidence that its handlers ran and raised: the explicit failure count in the hash
@@ -176,8 +201,9 @@ entry over the limit). Consequences:
 - If the failure-count write itself fails (Redis error), the entry stays pending, is not acknowledged and not
   dead-lettered, and an ERROR names the entry id; it is retried after `min_idle_ms`. An entry is never
   dead-lettered on an uncounted failure.
-- If the dead-letter write fails, the entry is not acknowledged and its count is kept; on the next attempt
-  the handlers run again and the count, already at the limit, sends it straight to the dead letter.
+- If the dead-letter write fails, the `DEAD` script aborts before acknowledging: the entry stays pending with
+  its count; on the next attempt the handlers run again, and if they fail again the count (at or above the
+  limit) sends it straight to the dead letter; if they succeed it is acknowledged and the count removed.
 - The count is removed when the entry is acknowledged or dead-lettered, and when Redis reports the entry gone
   (see retention below). In tests, `temporary_stream` deletes the hash.
 
@@ -186,10 +212,13 @@ Where entries come from, in this order:
 - **On start** (`recover`, run as the first step of the consumer's thread, never inside `start()`, so it
   can never hold up the API's startup or the worker's ready callback): the consumer's own pending entries,
   in **one bounded pass**. It pages through `XPENDING <stream> <group> <start> + <batch> <consumer>` with an
-  exclusive cursor (`(<last id seen>`), `XCLAIM`s each page with min-idle 0 and processes it. Ids that
-  `XPENDING` listed but `XCLAIM` did not return were deleted from the stream before acknowledgement (Redis 7
-  `XCLAIM` drops them from the pending list silently): they are logged at WARNING with their ids and their
-  failure counts removed, exactly like the deleted ids `XAUTOCLAIM` reports. Each entry is visited at most once per pass, the pass ends at the first empty page,
+  exclusive cursor (`(<last id seen>`), passes each page's ids to the `CLAIM_OWN` script and processes the
+  entries it returns. The listing is only a hint: `CLAIM_OWN` re-checks every id atomically, so an entry
+  another consumer acknowledged or took over after the listing is simply skipped (never reported as lost),
+  and an entry still pending to this consumer but absent from the stream is the only one reported *gone*
+  (logged at WARNING with its id, acknowledged, count removed). This replaces relying on what `XCLAIM`
+  returns, because Redis 7 `XCLAIM` silently drops deleted entries and a missing reply does not prove a loss.
+  Each entry is visited at most once per pass, the pass ends at the first empty page,
   and entries left pending (a handler failed, or the dead-letter write failed) are left to the regular
   reclaim below, which waits `min_idle_ms` between attempts, so a stuck entry costs one attempt per idle
   period, never a busy loop.
@@ -206,9 +235,9 @@ points subscribe at import or before `connect`, the worker subscribes its logger
 consumer, and the tests that start a consumer in a child process wait for a readiness line printed after
 subscription and connection.
 
-Entries that `XAUTOCLAIM` reports as deleted, or that `XCLAIM` silently drops during recovery (trimmed or
+Entries that `XAUTOCLAIM` reports as deleted, or that `CLAIM_OWN` finds gone during recovery (trimmed or
 removed before any acknowledgement, Redis 7), are logged at WARNING with their entry ids and their failure
-counts removed; that is the stated retention limit (ruling 4).
+counts removed (`HDEL` with the group prefix); that is the stated retention limit (ruling 4).
 
 **Time bounds.** Two Redis clients per consumer: a *control* client (`socket_connect_timeout=2`,
 `socket_timeout=2`) for group creation, claims, acknowledgements, counts and dead letters, and a *read*
@@ -318,9 +347,9 @@ class RedisStreamConsumer:
     def ensure_group(self) -> None      # XGROUP CREATE stream group $ MKSTREAM; BUSYGROUP is success
     def recover(self) -> int
         # one bounded pass over this consumer's own pending entries: page with XPENDING stream group
-        # <cursor> + batch <consumer>, cursor "-" then "(<last id>"; XCLAIM each page with min-idle 0;
-        # ids listed but not returned by XCLAIM: WARNING with the ids, HDEL their counts; process each
-        # returned entry (rules 1-3 of the Approach); stop at the first empty page. Never revisits an
+        # <cursor> + batch <consumer>, cursor "-" then "(<last id>"; CLAIM_OWN each page's ids (script):
+        # its "gone" ids get a WARNING (already acknowledged and uncounted by the script); process each
+        # claimed entry (rules 1-3 of the Approach); stop at the first empty page. Never revisits an
         # entry in the same pass, never raises on a failed handler, count write or dead-letter write.
         # Returns entries acknowledged.
     def poll_once(self, block_ms: int | None = None) -> int
@@ -493,7 +522,9 @@ and its dead-letter key are unique to the test too), uses group names with a per
   at-least-once and dead-letter tests).
 - **Change:** implement `kernel/events_redis.py` exactly as in Interfaces and the at-least-once rules of the
   Approach, including the bounded single-pass `recover`, the persistent `XAUTOCLAIM` cursor, recovery on
-  the consumer thread (never inside `start()`), and payload-free logs. `kernel` may import `redis` but not
+  the consumer thread (never inside `start()`), the four server-side scripts `ACK`, `COUNT`, `DEAD` and
+  `CLAIM_OWN` (every change that touches both the pending list and the count hash goes through one of them),
+  and payload-free logs. `kernel` may import `redis` but not
   `modules` or `app`. Redis 7 is assumed (`XAUTOCLAIM` returns deleted ids); the Compose image is
   `redis:7-alpine`.
 - **Tests without Redis** (`test_events_redis.py`, run in CI):
@@ -586,6 +617,18 @@ and its dead-letter key are unique to the test too), uses group names with a per
   - `test_entry_removed_before_acknowledgement_is_logged`: a raw read as `dead-1`, then `XDEL` of that entry
     (the test created it); after the threshold `poll_once` logs a WARNING with the entry id, does not call
     the handler, and `XPENDING` is 0.
+  - `test_recover_skips_entry_acknowledged_elsewhere` (red team final): a raw read as `c1`; then a raw
+    `XCLAIM` of that entry to `c2` and a raw `XACK` (another consumer took it over and handled it; the entry
+    stays in the stream); a consumer `c1` runs `recover()`: no handler call, no WARNING about a lost entry,
+    no dead letter.
+  - `test_failure_not_counted_for_entry_taken_over` (red team final): consumer `c1` polls an entry whose
+    handler, while running, performs a raw `XCLAIM` of that entry to `c2` and a raw `XACK` (a slow handler
+    overtaken by another consumer), then raises; after the poll the failure-count hash has no field for the
+    entry, the dead-letter stream is empty and `XPENDING` is 0.
+  - `test_count_hash_holds_only_pending_entries` (red team final): one run mixing a successful entry, an entry
+    that fails once then succeeds, a poison entry dead-lettered after `max_attempts=2`, an undecodable entry
+    and an entry `XDEL`eted while pending (reclaimed past the threshold): at the end `XPENDING` is 0 and
+    `HLEN <stream>:failures` is 0.
   - `test_consumer_logs_have_no_payload`: across an undecodable entry, a failing handler and a dead letter,
     `caplog.text` never contains a synthetic marker placed in the payloads.
 - **Done when:** `pytest kernel -rs` is green with Redis reachable, the Redis tests skip cleanly (reported
@@ -817,6 +860,13 @@ Commands, from `platform/`: `lint-imports`; `pytest -rs`; `REDIS_URL=redis://loc
   counters grow, no failure is counted, nothing is dead-lettered, every entry is eventually handled.
 - The failure-count write fails: the entry stays pending and is retried; it is never dead-lettered on an
   uncounted failure.
+- A crash or lost connection between acknowledging and removing a count: impossible to split, both happen in
+  one script (`ACK`, `DEAD`); if the reply is lost, the work was either fully done or not done (then the
+  entry is reclaimed and handled again, an allowed repeat).
+- A slow handler overtaken by another consumer that acknowledges the entry: the slow consumer's later
+  failure is not counted (`COUNT` checks ownership), and its acknowledgement is a no-op.
+- During recovery, an entry listed as own-pending but acknowledged elsewhere before the claim: skipped
+  silently, not reported as lost.
 - Redis accepts the connection but never answers: every command times out within 2 s (reads within
   `block_ms / 1000 + 2` s); startup stays under 5 s and shutdown under its timeout unless a handler is running.
 - A handler still running at shutdown: `stop` returns False after its timeout and logs it; the daemon thread
@@ -1002,3 +1052,29 @@ for the red team blocker.
   only, one test), U3 (`temporary_stream` also deletes `:failures`), U4 (counting, two clients, recovery
   warnings, four new tests), U5 (startup bound 5 s in one test), U8 (README wording). File lists and
   waves are unchanged.
+
+Final round, Codex `gpt-6.1-sol` at effort `max`, on commit 3f0541c. No further audit; the decision-maker
+approved the plan with these two fixes.
+
+- **Audit verdict:** SOUND (no findings)
+- **Red team verdict:** SOUND WITH FIXES (no blocker)
+- **Raised and fixed:**
+  - *Failure counts could leak permanently* (red team major): `XACK` then `HDEL` as two commands could leave
+    a count behind after the entry left the pending list, where no recovery path would ever find it. Every
+    write touching both the pending list and the count hash is now one atomic Lua script (`ACK`, `DEAD`,
+    `COUNT`, `CLAIM_OWN`); `COUNT` also refuses to create a count for an entry no longer pending to the
+    counting consumer, which closes the second way to orphan a field (a slow handler overtaken by another
+    consumer). The plan states the invariant that bounds the hash. New tests
+    `test_failure_not_counted_for_entry_taken_over` and `test_count_hash_holds_only_pending_entries`.
+  - *Recovery could falsely report retention loss* (red team minor): an id listed by `XPENDING` but not
+    returned by `XCLAIM` may simply have been acknowledged by another consumer in between. Recovery now hands
+    each page to the `CLAIM_OWN` script, which re-checks ownership and stream presence atomically and reports
+    as gone only an entry still pending to this consumer and absent from the stream. New test
+    `test_recover_skips_entry_acknowledged_elsewhere`; `test_recover_reports_entry_removed_before_acknowledgement`
+    keeps covering the true loss.
+- **Raised and rejected:** none.
+- **Could not be checked:** a crash in the middle of a script cannot be simulated from a test; atomicity
+  rests on Redis's guarantee that a script runs entirely or not at all, and the tests check the observable
+  invariant (no count without a pending entry) after every path.
+- **Unit and wave impact:** none. All changes fall inside U4 (scripts, three new tests). File lists and waves
+  are unchanged.
