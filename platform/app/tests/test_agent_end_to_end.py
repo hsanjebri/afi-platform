@@ -92,9 +92,21 @@ def ask(rt, spec=None, question=QUESTION, **request):
         return run(spec or sample_agent(), AgentRequest(question=question, **request))
 
 
+OPTION_LINE = re.compile(r"^\[[A-Z]\] (.*)$")
+
+
 def agent_messages(rt) -> list[str]:
-    """Every message the agent put in a request, without the instruction inference appends to a decision."""
-    return [text for call in rt.test_adapter.sent for text in call if not text.startswith(DECISION_INSTRUCTION)]
+    """Every message the agent put in a request. Of the message inference appends to a decision, only the
+    option text of each `[A] ...` line is kept: the agent wrote it (route description or token); inference's
+    own instruction lines and JSON example are dropped."""
+    out: list[str] = []
+    for call in rt.test_adapter.sent:
+        for text in call:
+            if text.startswith(DECISION_INSTRUCTION):
+                out += [m.group(1) for line in text.split("\n") if (m := OPTION_LINE.match(line))]
+            else:
+                out.append(text)
+    return out
 
 
 def numeric_outside_tokens(text: str) -> bool:
@@ -111,6 +123,9 @@ def test_sample_tool_call_runs_end_to_end(harness):
     by_path = {f.path: f for f in reply.facts if f.source == "tool"}
     assert by_path["days"].value == int(COUNT) and by_path["days"].display == COUNT
     prompts = "\n".join(agent_messages(rt))
+    # the option lines of the route decision are scanned too, not skipped with inference's instruction
+    assert sample_agent().routes[0].description in agent_messages(rt)
+    assert sample_agent().routes[1].description in agent_messages(rt)
     assert COUNT not in prompts and "2031" not in prompts
     assert not numeric_outside_tokens(prompts)
     rt.meter.flush(2.0)

@@ -83,9 +83,9 @@ Une rubrique sans outil porte une réponse fixe écrite par le code et s'arrête
 | --- | --- | --- |
 | Brouillon valide, rendu et contrôlé | `answered` | aucune |
 | Rubrique sans outil | `out_of_scope` | aucune |
-| Paramètre utilisateur obligatoire sans candidat, choix `aucune`, ou valeur refusée par le modèle d'entrée | `needs_input` | aucune ou `ValidationError` |
+| Paramètre utilisateur obligatoire sans candidat, choix `aucune` (ou réponse du modèle qui n'est pas l'une des options proposées, traitée comme `aucune`), ou valeur refusée par le modèle d'entrée | `needs_input` | aucune ou `ValidationError` |
 | Traçage exposé, exception du contrôle préalable, question au-delà de `MAX_FACTS` | `refused` | `TracingEnabled`, nom de la classe, `TooManyFacts` |
-| Exception de `ModelPort` ou des gardes avant les outils | `unavailable` | nom de la classe |
+| Exception de `ModelPort` ou des gardes avant les outils ; choix de rubrique qui ne correspond à aucune rubrique | `unavailable` | nom de la classe, `InvalidChoice` |
 | Outil en échec, mauvais type, valeur de contexte absente, sortie trop grosse ou non affichable | `tool_failed` | nom de la classe, `WrongOutput`, `MissingContext`, `TooManyFacts`, `UnsupportedOutput` |
 | Brouillon invalide après `max_redrafts`, exception pendant la rédaction, vue trop longue, contrôle structurel en échec | `fallback` | genres de problème, nom de la classe, `ViewTooLong`, `RenderCheck` |
 

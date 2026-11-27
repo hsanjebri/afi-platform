@@ -113,6 +113,33 @@ def test_none_choice_on_required_param_needs_input():
     assert bind(tool, facts("texte"), {}, no_choice) == NeedsInput("days")
 
 
+def test_choice_outside_the_offered_options_is_treated_as_none():
+    tool = make_tool(IntIn)
+    offered = []
+
+    def answers(text):
+        def choose(label, options):
+            offered.append(options)
+            return text
+        return choose
+
+    none_result = bind(tool, facts("120", "15"), {}, lambda label, options: NONE_OPTION)
+    # a token not offered, a bare value a model wrote itself, a letter, a mangled token, the empty string
+    for text in ("⟦F3⟧", "⟦F9⟧", "99", "15", "120", "B", "⟦F1", "⟦F1⟧ ", "AUCUNE", ""):
+        result = bind(tool, facts("120", "15"), {}, answers(text))
+        assert type(result) is type(none_result) is NeedsInput
+        assert result == none_result == NeedsInput("days") and result.error is None
+    assert len(offered) == 10 and all(o == ["⟦F1⟧", "⟦F2⟧", NONE_OPTION] for o in offered)
+    assert tool._calls == []  # type: ignore[attr-defined]
+    # an optional parameter then takes its default, exactly as for "aucune"
+
+    class OptIn(BaseModel):
+        days: int = 30
+
+    optional = make_tool(OptIn)
+    assert bind(optional, facts("120", "15"), {}, answers("99")) == Binding({}, {})
+
+
 def test_optional_param_gets_default_when_no_candidate():
     class OptIn(BaseModel):
         days: int = 30
