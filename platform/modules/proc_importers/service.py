@@ -71,7 +71,7 @@ def _write(event: audit.AuditEvent) -> None:
     """Record the entry; a failure logs the four safe values only and raises AuditWriteFailed."""
     try:
         audit.record(event)
-    except audit.AuditWriteFailed:
+    except (audit.AuditRejected, audit.AuditWriteFailed):
         raise
     except Exception as exc:
         error_type = type(exc).__name__

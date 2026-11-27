@@ -220,3 +220,30 @@ def test_every_entry_passes_check_event_and_has_only_the_listed_keys():
             assert set(e.details) <= LISTED
             assert {"history_id", "alert_key", "milestone", "kind", "rule_status", "flags", "repaired"} <= set(e.details)
             assert ("system_note" in e.details) != ("has_note" in e.details)
+
+
+def test_whitespace_only_note_gives_has_note_false():
+    repo = InMemoryRepository([j120_in(3)])
+    sync_alerts(day(0), repo)
+    acknowledge_alert(1, "X", "   ", repo)
+    ack = entries("alert:1")[-1]
+    assert ack.action == "proc_contracts.alert_acknowledged"
+    assert ack.details["has_note"] is False
+
+
+def test_first_sync_backfills_existing_history_through_sync_alerts(monkeypatch):
+    repo = InMemoryRepository([at_commission()])
+    monkeypatch.setattr(audit, "record", lambda event: event)       # audit absent: nothing is stored
+    sync_alerts(day(0), repo)
+    acknowledge_alert(1, "X", "n", repo)
+    step(repo)
+    sync_alerts(day(0), repo)                                       # the step's level change, still unaudited
+    monkeypatch.undo()
+    assert entries() == []
+    sync_alerts(day(0), repo)
+    stored = entries()
+    assert len(stored) == len(repo.history) + len(repo.events)
+    assert len({e.dedupe_key for e in stored}) == len(stored)
+    alert_entries = [e for e in stored if "history_id" in e.details]
+    assert len(alert_entries) == len(repo.history)
+    assert all(e.details["repaired"] is True for e in alert_entries)

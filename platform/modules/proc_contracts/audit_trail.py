@@ -80,7 +80,7 @@ def write(event: audit.AuditEvent) -> audit.AuditEvent:
     """Record one entry. A failure is logged without its message and raised as AuditWriteFailed."""
     try:
         return audit.record(event)
-    except audit.AuditWriteFailed:
+    except (audit.AuditRejected, audit.AuditWriteFailed):
         raise
     except Exception as e:      # the message can carry statement parameters: log the class name only
         error_type = type(e).__name__

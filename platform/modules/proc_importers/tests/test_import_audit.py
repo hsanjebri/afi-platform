@@ -128,3 +128,13 @@ def test_audit_failure_log_carries_no_exception_text(committed, monkeypatch, cap
     warnings = [r for r in caplog.records if r.levelno >= logging.WARNING]
     assert len(warnings) == 1 and warnings[0].exc_info is None
     assert "action=proc_importers.import_run" in caplog.text and "error=ConnectionError" in caplog.text
+
+
+def test_audit_rejected_passes_through_the_writer(committed, monkeypatch):
+    def rejected(event):
+        raise audit.AuditRejected("x")
+
+    monkeypatch.setattr(audit, "record", rejected)
+    with pytest.raises(audit.AuditRejected) as info:
+        import_afi()
+    assert not isinstance(info.value, audit.AuditWriteFailed)
