@@ -179,8 +179,14 @@ pytest platform                        # tests unitaires + règles d'import + fo
 cd platform && lint-imports            # détail des règles d'import
 ```
 
-Sans les données AFI, les tests marqués `afi_data` sont ignorés ; les tests `integration` demandent
-PostgreSQL (`docker compose up -d postgres`). La CI GitHub lance `lint-imports` puis `pytest`.
+À chaque session, la suite génère dans un dossier temporaire un jeu synthétique, inventé et étiqueté
+comme tel (`RASSED_DATA_DIR` est forcé vers ce dossier, jamais vers `data/rassed`). Les tests de
+données, d'API, d'alertes et de recherche opérationnelle tournent donc sans les fichiers de l'AFI ;
+le marqueur `afi_data` ne garde que les deux vérifications sur les vrais fichiers, ignorées s'ils sont
+absents. Les tests `integration` et Redis demandent PostgreSQL et Redis
+(`docker compose up -d postgres redis`). Avec `AFI_TESTS_FORBID_SKIPS=1`, tout autre test ignoré fait
+échouer la session. La CI GitHub démarre `postgres` et `redis` depuis `docker-compose.yml`, attend
+qu'ils répondent, lance `lint-imports` puis `pytest` avec cette variable.
 
 ## Règles des modules
 
