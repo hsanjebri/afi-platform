@@ -32,7 +32,8 @@ PLATFORM_DIR = Path(__file__).resolve().parents[2]
 # needs no edit until it adds a table.
 EXPECTED_RELATIONS: dict[str, set[str]] = {
     **{o.name: {"alembic_version"} for o in owners()},
-    "proc_contracts": {"alembic_version", "tender_lots", "plan_items", "lifecycle_events"},
+    "proc_contracts": {"alembic_version", "tender_lots", "plan_items", "lifecycle_events", "alerts",
+                       "alert_history"},
     "public": set(),
 }
 EXPECTED_EXTENSIONS = {"plpgsql", "vector", "postgis"}

@@ -4,7 +4,7 @@ from contextlib import contextmanager
 
 import psycopg.errors
 from sqlalchemy import (
-    JSON, Boolean, Column, Date, DateTime, Engine, Float, Integer, MetaData, String, Table, Text,
+    JSON, Boolean, Column, Date, DateTime, Engine, Float, ForeignKey, Integer, MetaData, String, Table, Text,
     delete, insert, select, update,
 )
 from sqlalchemy.exc import ProgrammingError
@@ -67,6 +67,42 @@ lifecycle_events = Table(
     Column("status_before", Text, nullable=False),
     Column("status_after", Text, nullable=False),
     Column("flags", JSON().with_variant(JSONB(), "postgresql")),
+)
+
+
+# stored alerts (#47, #66): one row per (lot, milestone), level changes go to alert_history
+alerts = Table(
+    "alerts", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("alert_key", String(64), nullable=False, unique=True, index=True),  # unique index
+    Column("lot_id", String(16), nullable=False, index=True),
+    Column("n", Integer, nullable=False),
+    Column("milestone", String(40), nullable=False),
+    Column("level", String(16), nullable=False),
+    Column("due", Date, nullable=False),
+    Column("days_left", Integer, nullable=False),
+    Column("rule_id", String(64), nullable=False),
+    Column("kind", String(16), nullable=False),
+    Column("rule_status", String(16), nullable=False),
+    Column("source", Text, nullable=False),
+    Column("message", Text, nullable=False),
+    Column("audience", JSON().with_variant(JSONB(), "postgresql"), nullable=False),
+    Column("flags", JSON().with_variant(JSONB(), "postgresql"), nullable=False),
+    Column("legal_reference", JSON().with_variant(JSONB(), "postgresql")),
+    Column("status", String(16), nullable=False, index=True),
+    Column("first_raised_at", DateTime(timezone=True), nullable=False),
+    Column("last_seen_at", DateTime(timezone=True), nullable=False),
+    Column("resolved_at", DateTime(timezone=True)),
+)
+
+alert_history = Table(
+    "alert_history", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("alert_id", Integer, ForeignKey(f"{SCHEMA}.alerts.id"), nullable=False, index=True),
+    Column("at", DateTime(timezone=True), nullable=False),
+    Column("action", String(16), nullable=False),
+    Column("by", Text),
+    Column("note", Text),
 )
 
 
