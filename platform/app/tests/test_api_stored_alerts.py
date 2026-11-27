@@ -1,8 +1,8 @@
 """Stored alerts over HTTP and the CLI (#47), synthetic lots in the memory store."""
 import pytest
-from fastapi.testclient import TestClient
 
 from app.api import app
+from modules.identity.testing import signed_in_client
 from modules.proc_contracts import service
 from modules.proc_contracts.adapters.memory import InMemoryRepository
 from modules.proc_contracts.tests.helpers import AS_OF, lot
@@ -20,8 +20,9 @@ def repo(monkeypatch):
 
 
 @pytest.fixture
-def client():
-    return TestClient(app)
+def client(monkeypatch):
+    client, _ = signed_in_client(app, monkeypatch, ["procurement_officer"])
+    return client
 
 
 def test_list_filter_and_keep_the_computed_route(client, repo):

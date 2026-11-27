@@ -1,14 +1,15 @@
 import re
 
 import pytest
-from fastapi.testclient import TestClient
 
 from app.api import app
+from modules.identity.testing import signed_in_client
 
 
-@pytest.fixture(scope="module")
-def client():
-    return TestClient(app)
+@pytest.fixture
+def client(monkeypatch):
+    client, _ = signed_in_client(app, monkeypatch, ["procurement_officer"])
+    return client
 
 
 def test_validation_without_data(client):
