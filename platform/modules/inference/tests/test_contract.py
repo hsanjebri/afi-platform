@@ -221,3 +221,47 @@ def test_decision_method_defaults_to_verbalized():
 def test_operation_mismatch_and_stream_interrupted_are_inference_errors():
     assert issubclass(OperationMismatch, InferenceError)  # noqa: F405
     assert issubclass(StreamInterrupted, InferenceError)  # noqa: F405
+
+
+def test_known_values_hidden_from_repr_and_validation_errors():
+    marker = "Societe Fictive Marker-Zeta"
+    known = KnownValues(scope="scope-marker-zeta", bidders=[marker], persons=["Personne Fictive Zeta"],  # noqa: F405
+                        references=["REF-FICTIVE-ZETA"])
+    assert not known.is_empty() and KnownValues().is_empty()  # noqa: F405
+    request = GenerateRequest(task="dalila.route", messages=MSG, known=known)  # noqa: F405
+    for text in (repr(known), str(known), repr(request), str(request)):
+        for hidden in (marker, "Personne Fictive Zeta", "REF-FICTIVE-ZETA", "scope-marker-zeta"):
+            assert hidden not in text
+    for build in (
+        lambda: KnownValues(scope="", bidders=[marker]),  # noqa: F405
+        lambda: KnownValues(scope="x" * 201, bidders=[marker]),  # noqa: F405
+        lambda: KnownValues(bidders=[marker, 5]),  # noqa: F405
+        lambda: GenerateRequest(task="dalila.route", messages=MSG, max_tokens=0,  # noqa: F405
+                                known={"bidders": [marker], "persons": "Personne Fictive Zeta"}),
+        lambda: EmbedRequest(task="proc.embed", texts=["x"], known={"references": [["REF-FICTIVE-ZETA"]]}),  # noqa: F405
+        lambda: DecideRequest.model_validate({"task": "dalila.route", "messages": MSG, "options": ["a"],  # noqa: F405
+                                              "known": {"bidders": [marker], "scope": ""}}),
+    ):
+        with pytest.raises(ValidationError) as exc:
+            build()
+        shown = " ".join((str(exc.value), repr(exc.value), str(exc.value.errors()), exc.value.json()))
+        for hidden in (marker, "Personne Fictive Zeta", "REF-FICTIVE-ZETA"):
+            assert hidden not in shown
+
+
+def test_known_defaults_to_none_and_task_spec_pseudonymise_defaults_false():
+    assert GenerateRequest(task="dalila.route", messages=MSG).known is None  # noqa: F405
+    assert DecideRequest(task="dalila.route", messages=MSG, options=["a", "b"]).known is None  # noqa: F405
+    assert EmbedRequest(task="proc.embed", texts=["x"]).known is None  # noqa: F405
+    spec = TaskSpec(task="dalila.route", operation="generate", priority="live", model="m")  # noqa: F405
+    assert spec.pseudonymise is False
+
+
+def test_new_error_kinds_are_not_retryable():
+    from modules.inference.adapters.base import RETRYABLE, ErrorKind, ProviderError
+
+    new = ("scan_refused", "guard_refused", "guard_unavailable", "guard_skipped")
+    assert set(new) <= set(get_args(ErrorKind))
+    for kind in new:
+        assert kind not in RETRYABLE
+        assert ProviderError(kind).retryable is False

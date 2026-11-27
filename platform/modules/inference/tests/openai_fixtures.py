@@ -34,9 +34,9 @@ def _json(status: int, payload: dict, header: tuple[str, str] | None) -> Respond
 
 
 def _option_count(request: RecordedRequest) -> int:
-    """How many labelled options the last message lists (`A. ...`, `B. ...`)."""
+    """How many labelled options the last message lists (`[A] ...`, `[B] ...`)."""
     content = request.json["messages"][-1]["content"]
-    return max(2, sum(1 for line in content.split("\n") if len(line) > 2 and line[1:3] == ". " and line[0].isupper()))
+    return max(2, sum(1 for line in content.split("\n") if len(line) > 4 and line[0] == "[" and line[2:4] == "] " and line[1].isupper()))
 
 
 def _logprob_block(top: dict[str, float]) -> dict:
