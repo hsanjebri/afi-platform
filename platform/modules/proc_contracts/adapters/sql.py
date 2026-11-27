@@ -11,7 +11,9 @@ from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.dialects.postgresql import JSONB
 
 from kernel.db import get_engine
-from modules.proc_contracts.contract import SCHEMA, EventRejected, PlanItem, RecordedEvent, TenderLot
+from modules.proc_contracts.contract import (
+    SCHEMA, AlertHistoryEntry, EventRejected, PlanItem, RecordedEvent, StoredAlert, TenderLot,
+)
 
 metadata = MetaData(schema=SCHEMA)
 
@@ -166,3 +168,39 @@ class SqlRepository:
         with _migrated(), self.engine.connect() as conn:
             return [RecordedEvent(on=r["on_date"], **{k: v for k, v in r.items() if k != "on_date"})
                     for r in conn.execute(q).mappings()]
+
+    # ---- stored alerts ----
+    def list_stored_alerts(self) -> list[StoredAlert]:
+        with _migrated(), self.engine.connect() as conn:
+            return [StoredAlert(**r) for r in conn.execute(select(alerts).order_by(alerts.c.id)).mappings()]
+
+    def get_alert(self, alert_id: int) -> StoredAlert | None:
+        with _migrated(), self.engine.connect() as conn:
+            row = conn.execute(select(alerts).where(alerts.c.id == alert_id)).mappings().first()
+        return StoredAlert(**row) if row else None
+
+    def save_alerts(self, changes: list[tuple[StoredAlert, list[AlertHistoryEntry]]]) -> list[StoredAlert]:
+        """Insert (id None) or update each alert and append its history, all in one transaction."""
+        saved = []
+        with _migrated(), self.engine.begin() as conn:
+            for alert, entries in changes:
+                row = alert.model_dump(mode="json", exclude={"id"})
+                # keep real date / datetime objects for the typed columns
+                row |= {k: getattr(alert, k) for k in ("due", "first_raised_at", "last_seen_at", "resolved_at")}
+                if alert.id is None:
+                    new_id = conn.execute(insert(alerts).values(**row).returning(alerts.c.id)).scalar_one()
+                    alert = alert.model_copy(update={"id": new_id})
+                else:
+                    res = conn.execute(update(alerts).where(alerts.c.id == alert.id).values(**row))
+                    if res.rowcount != 1:
+                        raise LookupError(f"stored alert {alert.id} vanished")
+                if entries:
+                    conn.execute(insert(alert_history), [
+                        e.model_dump(exclude={"id"}) | {"alert_id": alert.id} for e in entries])
+                saved.append(alert)
+        return saved
+
+    def alert_history(self, alert_id: int) -> list[AlertHistoryEntry]:
+        q = select(alert_history).where(alert_history.c.alert_id == alert_id).order_by(alert_history.c.id)
+        with _migrated(), self.engine.connect() as conn:
+            return [AlertHistoryEntry(**r) for r in conn.execute(q).mappings()]
