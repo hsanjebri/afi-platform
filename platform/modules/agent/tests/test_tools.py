@@ -5,12 +5,12 @@ import pytest
 from pydantic import BaseModel, Field, ValidationError
 
 from modules.agent.contract import MAX_CANDIDATES, NONE_OPTION, Fact, ToolSpec
-from modules.agent.tools import SIGN_AMBIGUOUS, Binding, NeedsInput, ToolFailure, bind, candidates, invoke, parse_as
+from modules.agent.tools import Binding, NeedsInput, ToolFailure, bind, candidates, invoke, parse_as
 
 
 def fact(display, n=1, ambiguous=False):
     return Fact(token=f"⟦F{n}⟧", display=display, kind="span", source="user",
-                value=SIGN_AMBIGUOUS if ambiguous else None)
+                sign_ambiguous=ambiguous)
 
 
 def facts(*displays):
@@ -215,6 +215,21 @@ def test_spaced_sign_is_never_bound_as_number():
     assert result == Binding({"days": 9}, {"days": "⟦F2⟧"})
     # a str parameter still accepts it
     assert parse_as(fact("7", ambiguous=True), str) == "7"
+
+
+def test_masked_ambiguous_sign_is_never_bound():
+    from modules.agent.placeholders import FactTable, mask_text
+    tool = make_tool(IntIn)
+
+    def bound(text):
+        table = FactTable()
+        mask_text(text, table, "user")
+        return bind(tool, table.facts, {}, no_choice)
+
+    assert bound("- 7") == NeedsInput("days")
+    assert bound("- 7 et 9") == Binding({"days": 9}, {"days": "⟦F2⟧"})
+    assert bound("7 puis - 7") == NeedsInput("days")
+    assert bound("\u22127") == Binding({"days": -7}, {"days": "⟦F1⟧"})
 
 
 def test_range_hyphen_is_not_a_number_candidate():

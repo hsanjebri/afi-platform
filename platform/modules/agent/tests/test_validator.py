@@ -156,10 +156,14 @@ def test_length_boundary(table):
     assert validate("a" * (MAX_DRAFT_CHARS - 5) + " ⟦F1⟧", table).ok
 
 
-@pytest.mark.parametrize("draft", ["", " ", "\n", " ", " \n  "])
+@pytest.mark.parametrize("draft", ["", " ", "\n", " ", " \n  ", "• ", ".", "« »", "•\n• "])
 def test_blank_refused(draft, table):
     result = validate(draft, table)
     assert not result.ok and result.kinds == ["blank"]
+
+
+def test_token_alone_is_not_blank(table):
+    assert validate("⟦F1⟧", table).ok
 
 
 def test_kinds_are_deduplicated_in_order(table):

@@ -16,10 +16,6 @@ from pydantic.fields import FieldInfo
 
 from modules.agent.contract import MAX_CANDIDATES, NONE_OPTION, Fact, ToolSpec
 
-# A user fact whose sign is ambiguous (rule 13) carries this marker in `Fact.value`; it never parses
-# as `int` or `Decimal`.
-SIGN_AMBIGUOUS = "sign_ambiguous"
-
 _MINUS = frozenset({"-", "−"})
 _GROUP_SPACES = "   "
 _INT = re.compile(rf"[0-9]+|[0-9]{{1,3}}(?:[{_GROUP_SPACES}][0-9]{{3}})+")
@@ -85,7 +81,7 @@ def parse_as(fact: Fact, target_type: Any) -> Any:
                 except ValueError:
                     return None
         return None
-    if target not in (int, Decimal) or fact.value == SIGN_AMBIGUOUS:
+    if target not in (int, Decimal) or fact.sign_ambiguous:
         return None
     sign, body = _split_sign(_ascii_digits(text.strip()))
     if target is int:
