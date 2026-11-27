@@ -1,0 +1,204 @@
+import json
+import logging
+import os
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+from celery.signals import worker_init, worker_ready, worker_shutdown
+
+import app.worker as worker
+from kernel.config import get_settings
+from kernel.events import Event, EventBus, bus, encode_event
+from kernel.events_redis import RedisStreamConsumer, RedisStreamTransport
+from kernel.testing import redis_available, temporary_stream
+
+PLATFORM_DIR = Path(__file__).resolve().parents[2]
+
+
+def _skip_without_redis():
+    if not redis_available():
+        pytest.skip("Redis not reachable (docker compose up -d redis)")
+
+
+def _restore_bus():
+    worker.stop_event_consumer()  # idempotent: stops the consumer, unsubscribes the logger, detaches
+    bus.unsubscribe("*", worker.log_received_event)
+    bus.use_transport(None)
+
+
+@pytest.fixture(autouse=True)
+def _bus_restored():
+    yield
+    _restore_bus()
+
+
+CHILD_SCRIPT = """
+import json
+from celery.signals import worker_init
+import app.worker
+import modules.proc_contracts.contract as contract
+
+
+class Alert:
+    def __init__(self, lot_id, level):
+        self.level = level
+        self._data = {"lot_id": lot_id, "level": level}
+
+    def model_dump(self, mode=None):
+        return dict(self._data)
+
+
+contract.list_alerts = lambda: [Alert("synthetic-1", "escalation"), Alert("synthetic-2", "due")]
+worker_init.send(sender=app.worker.celery)
+print(json.dumps(app.worker.daily_alerts.run()), flush=True)
+"""
+
+
+@pytest.mark.redis
+def test_worker_alerts_reach_another_process():
+    _skip_without_redis()
+    url = get_settings().redis_url
+    with temporary_stream() as stream:
+        parent_bus = EventBus()
+        received: list[Event] = []
+        both = threading.Event()
+
+        def handler(event: Event) -> None:
+            received.append(event)
+            if len(received) >= 2:
+                both.set()
+
+        parent_bus.subscribe("proc_contracts.alert_raised", handler)  # subscribe before consuming
+        consumer = RedisStreamConsumer(url, stream, f"g-{uuid4().hex[:8]}-api", "api-test", parent_bus)
+        consumer.start()  # the group exists when start returns, so nothing published later is missed
+        try:
+            env = os.environ | {"REDIS_URL": url, "EVENTS_TRANSPORT": "redis", "EVENTS_STREAM": stream}
+            done = subprocess.run(
+                [sys.executable, "-c", CHILD_SCRIPT], cwd=PLATFORM_DIR, env=env,
+                capture_output=True, text=True, timeout=60,
+            )
+            assert done.returncode == 0, done.stderr[-2000:]
+            summary = json.loads(done.stdout.strip().splitlines()[-1])
+            assert summary == {"alerts": 2, "by_level": {"escalation": 1, "due": 1}}
+            assert both.wait(15), f"parent received {len(received)} of 2 events"
+        finally:
+            assert consumer.stop()
+        assert len(received) == 2
+        assert sorted(e.payload["lot_id"] for e in received) == ["synthetic-1", "synthetic-2"]
+        assert {e.source for e in received} == {"proc_contracts"}
+        assert {e.name for e in received} == {"proc_contracts.alert_raised"}
+
+
+def test_worker_signals_attach_start_and_stop_the_bus(monkeypatch):
+    monkeypatch.setenv("EVENTS_TRANSPORT", "redis")
+    monkeypatch.setenv("REDIS_URL", "redis://127.0.0.1:1/0")
+    monkeypatch.setenv("EVENTS_STREAM", f"afi_test:events:{uuid4().hex}")
+    get_settings.cache_clear()
+    try:
+        assert bus.transport is None
+        worker_init.send(sender=worker.celery)
+        assert isinstance(bus.transport, RedisStreamTransport)
+
+        t0 = time.monotonic()
+        worker_ready.send(sender=None)
+        assert time.monotonic() - t0 < 3
+        assert worker._consumer is not None and worker._consumer.running
+        assert worker.log_received_event in bus._handlers["*"]
+        started = worker._consumer
+        worker_ready.send(sender=None)  # a second call is a no-op
+        assert worker._consumer is started
+        assert bus._handlers["*"].count(worker.log_received_event) == 1
+
+        t0 = time.monotonic()
+        worker_shutdown.send(sender=None)
+        assert time.monotonic() - t0 < 5
+        assert not started.running
+        assert worker._consumer is None
+        assert worker.log_received_event not in bus._handlers["*"]
+        assert bus.transport is None
+    finally:
+        _restore_bus()
+        monkeypatch.undo()
+        get_settings.cache_clear()
+
+
+@pytest.mark.redis
+def test_worker_consumer_logs_a_real_event(monkeypatch, caplog):
+    _skip_without_redis()
+    marker = "SYNTH-MARKER-4c1e"
+    with temporary_stream() as stream:
+        monkeypatch.setenv("EVENTS_TRANSPORT", "redis")
+        monkeypatch.setenv("EVENTS_STREAM", stream)
+        get_settings.cache_clear()
+        seen = threading.Event()
+        received: list[Event] = []
+        original = worker.log_received_event
+
+        def spy(event: Event) -> None:
+            original(event)
+            received.append(event)
+            seen.set()
+
+        try:
+            worker_init.send(sender=worker.celery)
+            monkeypatch.setattr(worker, "log_received_event", spy)  # subscribed by worker_ready
+            with caplog.at_level(logging.INFO, logger="afi"):
+                worker_ready.send(sender=None)  # the group exists when this returns
+                started = worker._consumer
+                assert started is not None and started.running
+                sender = RedisStreamTransport(get_settings().redis_url, stream)
+                event = Event("proc_contracts.alert_raised", {"note": marker}, "proc_contracts")
+                sender.send(encode_event(event))
+                assert seen.wait(15), "the worker consumer did not deliver the event"
+            assert [e.id for e in received] == [event.id]
+            text = caplog.text
+            assert event.name in text and event.id in text and "proc_contracts" in text
+            assert marker not in text
+
+            worker_shutdown.send(sender=None)
+            assert not started.running
+            assert worker._consumer is None
+            assert spy not in bus._handlers["*"]
+            assert bus.transport is None
+        finally:
+            _restore_bus()
+            monkeypatch.undo()
+            get_settings.cache_clear()
+
+
+def test_worker_signals_in_memory_mode():
+    assert get_settings().events_transport == "memory"
+    worker_init.send(sender=worker.celery)
+    assert bus.transport is None
+    worker_ready.send(sender=None)
+    assert worker._consumer is None
+    assert worker.log_received_event not in bus._handlers["*"]
+    worker_shutdown.send(sender=None)
+    assert bus.transport is None
+    assert worker.log_received_event not in bus._handlers["*"]
+
+
+def test_no_alert_publishes_nothing(monkeypatch):
+    import modules.proc_contracts.contract as contract
+    monkeypatch.setattr(contract, "list_alerts", lambda: [])
+    seen: list[Event] = []
+    bus.subscribe("*", seen.append)
+    try:
+        assert worker.daily_alerts.run() == {"alerts": 0, "by_level": {}}
+    finally:
+        bus.unsubscribe("*", seen.append)
+    assert seen == []
+
+
+def test_received_event_log_has_no_payload(caplog):
+    event = Event("proc_contracts.alert_raised", {"lot_id": "synthetic-1"}, "proc_contracts")
+    with caplog.at_level(logging.INFO, logger="afi"):
+        worker.log_received_event(event)
+    text = caplog.text
+    assert event.name in text and event.id in text and "proc_contracts" in text
+    assert "synthetic-1" not in text

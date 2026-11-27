@@ -7,29 +7,29 @@ x-platform: &platform
     - path: .env
       required: false
   environment:
-    DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-rassed}:${POSTGRES_PASSWORD:-rassed_local}@postgres:5432/${POSTGRES_DB:-rassed}
+    DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-afi}:${POSTGRES_PASSWORD:-afi_local}@postgres:5432/${POSTGRES_DB:-afi}
     REDIS_URL: redis://redis:6379/0
+    EVENTS_TRANSPORT: redis
+    EVENTS_STREAM: ${EVENTS_STREAM:-afi:events}
+    EVENTS_MAXLEN: ${EVENTS_MAXLEN:-10000}
   volumes:
     - ./data/rassed:/srv/data/rassed:ro   # AFI data stays on the host
-  depends_on:
-    postgres:
-      condition: service_healthy
-    redis:
-      condition: service_started
 
 services:
   postgres:
-    image: pgvector/pgvector:pg16
+    build:
+      context: docker/postgres
+    image: afi-postgres:dev
     environment:
-      POSTGRES_DB: ${POSTGRES_DB:-rassed}
-      POSTGRES_USER: ${POSTGRES_USER:-rassed}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-rassed_local}
+      POSTGRES_DB: ${POSTGRES_DB:-afi}
+      POSTGRES_USER: ${POSTGRES_USER:-afi}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-afi_local}
     ports:
       - "${POSTGRES_HOST_PORT:-5433}:5432"   # 5432 is often taken by a local install
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-rassed}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-afi} -d ${POSTGRES_DB:-afi}"]
       interval: 5s
       retries: 10
 
@@ -37,16 +37,42 @@ services:
     image: redis:7-alpine
     ports:
       - "${REDIS_HOST_PORT:-6379}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 10
+
+  migrate:
+    <<: *platform
+    command: python -m kernel.migrations upgrade
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
 
   api:
     <<: *platform
     command: uvicorn app.api:app --host 0.0.0.0 --port 8000
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     ports:
       - "${API_HOST_PORT:-8000}:8000"
 
   worker:
     <<: *platform
     command: celery -A app.worker worker -B --loglevel=info   # -B: daily alert schedule (07:00 Tunis)
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
 
 volumes:
   pgdata:
