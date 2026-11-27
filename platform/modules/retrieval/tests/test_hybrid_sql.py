@@ -405,3 +405,32 @@ def test_contract_functions_use_configured_database(monkeypatch):
         finally:
             eng.dispose()
     assert embedder.calls >= 2
+
+
+def test_punctuation_only_document_is_indexed_and_text_side_is_empty(engine, store):
+    r, _ = make(store)
+    punct = doc(8, "?! ... ; —", title="Ponctuation")
+    r.index([CORPUS[2], punct])
+    assert {d for d, _ in rows(engine)} == {CORPUS[2].id, punct.id}
+    hits = r.search("pénalités de retard plafonnées", COLLECTION, k=3)
+    assert hits[0].document_id == CORPUS[2].id
+    with store.snapshot(COLLECTION) as snap:
+        found = snap.text_candidates("pénalités de retard plafonnées", ("fake.bow", "bow-v1", DIMS), None, 20)
+    assert punct.id not in {c.document_id for c in found}
+    for hit in r.search("?! ...", COLLECTION, k=3):
+        assert hit.source and hit.citation
+
+
+def test_dimension_change_is_refused_end_to_end(engine, store):
+    r, _ = make(store)
+    r.index(CORPUS[:2])
+    sql = "SELECT document_id, chunk_index, model_id FROM retrieval.chunks ORDER BY 1, 2"
+    before = rows(engine, sql)
+    assert before
+    narrow, _ = make(store, FakeEmbedder(model_id="fake.bow", dims=128))
+    with pytest.raises(EmbeddingModelMismatch):
+        narrow.index([CORPUS[2]])
+    assert rows(engine, sql) == before
+    with pytest.raises(EmbeddingModelMismatch):
+        narrow.search("pénalités", COLLECTION)
+    assert rows(engine, sql) == before
