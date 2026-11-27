@@ -156,3 +156,15 @@ def test_long_input_is_bounded():
         start = time.thread_time()
         detect(text, use_model=False)
         assert time.thread_time() - start < 2.0
+
+
+def test_character_cues_read_before_folding():
+    # the only special letter is the eszett, which casefolds to "ss"
+    de = detect("Die Straße ist lang und breit", use_model=False)
+    assert de.language == "de"
+    assert detection._char_cues("Straße") == {"de": 2}
+    tr = detect("İstanbul ışık", use_model=False)
+    assert tr.language == "tr"
+    assert detection._char_cues("İyi") == {"tr": 2}
+    # an identifier with an accented letter is protected and gives no cue
+    assert detect("Zürich2 İzmir34", use_model=False).language is None

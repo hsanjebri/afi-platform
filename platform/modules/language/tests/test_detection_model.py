@@ -155,3 +155,26 @@ def test_level_forwarded(monkeypatch):
     detect("mkdj qsdf wxcv rtyu")
     assert calls[0].messages[1].level == "public"
     assert calls[1].messages[1].level is None
+
+
+def test_disagreeing_model_never_yields_a_confident_result(monkeypatch):
+    _stand_in(monkeypatch, "en", 0.99)
+    for text in ("merci hello", "hello thank merci cordialement"):
+        result = detect(text)  # the code's top is fr in each, the model says en
+        assert result.model_choice == "en"
+        assert result.confidence <= detection.MIXED_CAP and result.low_confidence
+    # a model that agrees with the code may raise the confidence
+    _stand_in(monkeypatch, "fr", 0.99)
+    agree = detect("mkdj qsdf wxcv rtyu")
+    assert agree.language == "fr" and agree.confidence == pytest.approx(0.99) and not agree.low_confidence
+
+
+def test_model_decides_when_code_has_no_evidence(monkeypatch):
+    _stand_in(monkeypatch, "de", 0.9)
+    result = detect("mkdj qsdf wxcv rtyu")
+    assert (result.language, result.decided_by, result.model_status) == ("de", "model", "used")
+    assert result.confidence == pytest.approx(0.9) and not result.low_confidence
+    # the short-text cap and the minimum probability still apply
+    assert detect("mkdj qsdf").confidence <= detection.SHORT_CAP
+    _stand_in(monkeypatch, "de", 0.4)
+    assert detect("mkdj qsdf wxcv rtyu").model_status == "rejected"
