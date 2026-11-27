@@ -1,0 +1,53 @@
+format: afi-eval/1
+set_id: dalila.fact_exact.en
+version: "1.0.0"
+product: dalila
+task: fact_exact
+status: active
+synthetic: true
+description: "Questions de faits exacts en anglais sur le monde fictif de Dalila : le texte du contexte contient la réponse, que le système doit restituer à l'identique. Jeu inventé."
+target:
+  metric: accuracy
+  value: "1.00"
+  status: to_confirm
+items:
+  - id: en.fact.01
+    language: en
+    question: 'What is the surface area of lot TEST-A-07 and what is its price per square metre?'
+    context_ref: zone_alpha
+    required_facts: ["TEST-A-07", "2400", "85"]
+  - id: en.fact.02
+    language: en
+    question: 'What is the surface area of lot TEST-B-15?'
+    context_ref: zone_beta
+    required_facts: ["TEST-B-15", "5600"]
+  - id: en.fact.03
+    language: en
+    question: 'What is the price per square metre in the Gamma zone?'
+    context_ref: zone_gamma
+    required_facts: ["120"]
+  - id: en.fact.04
+    language: en
+    question: 'How many lots are still free in the Gamma zone?'
+    context_ref: zone_gamma
+    required_facts: ["6"]
+  - id: en.fact.05
+    language: en
+    question: 'What is the response time in the Delta zone?'
+    context_ref: zone_delta
+    required_facts: ["30"]
+  - id: en.fact.06
+    language: en
+    question: 'What is the surface area of lot TEST-D-21 and what does it cost per square metre?'
+    context_ref: zone_delta
+    required_facts: ["12500", "45"]
+  - id: en.fact.07
+    language: en
+    question: 'How many documents are required for the lot application file, and how long does processing take?'
+    context_ref: dossier_test
+    required_facts: ["5", "15"]
+  - id: en.fact.08
+    language: en
+    question: 'Which lot in the Epsilon zone measures 3150 square metres?'
+    context_ref: zone_epsilon
+    required_facts: ["TEST-E-11", "3150"]

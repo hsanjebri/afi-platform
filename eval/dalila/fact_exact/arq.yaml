@@ -1,0 +1,67 @@
+format: afi-eval/1
+set_id: dalila.fact_exact.arq
+version: 1.0.0
+product: dalila
+task: fact_exact
+status: active
+synthetic: true
+description: Questions en algérien (darja), écrit en caractères arabes (huit faits exacts). Jeu inventé, relecture par un locuteur natif à faire.
+target:
+  metric: accuracy
+  value: '1.00'
+  status: to_confirm
+items:
+- id: arq.fact.01
+  language: arq
+  question: واش هي مساحة القطعة TEST-A-07 و شحال سعر المتر مربع تاعها ؟
+  context_ref: zone_alpha
+  required_facts:
+  - TEST-A-07
+  - '2400'
+  - '85'
+- id: arq.fact.02
+  language: arq
+  question: شحال هي مساحة القطعة TEST-B-15 ؟
+  context_ref: zone_beta
+  required_facts:
+  - TEST-B-15
+  - '5600'
+- id: arq.fact.03
+  language: arq
+  question: شحال سعر المتر مربع في المنطقة Gamma ؟
+  context_ref: zone_gamma
+  required_facts:
+  - '120'
+- id: arq.fact.04
+  language: arq
+  question: شحال بقاو من لوط حر في المنطقة Gamma ؟
+  context_ref: zone_gamma
+  required_facts:
+  - '6'
+- id: arq.fact.05
+  language: arq
+  question: شحال من يوم ياخذو باش يردو على الطلب في المنطقة Delta ؟
+  context_ref: zone_delta
+  required_facts:
+  - '30'
+- id: arq.fact.06
+  language: arq
+  question: واش هي مساحة TEST-D-21 و شحال سعر المتر تاعها ؟
+  context_ref: zone_delta
+  required_facts:
+  - '12500'
+  - '45'
+- id: arq.fact.07
+  language: arq
+  question: شحال من وثيقة لازم نجيب في الدوسي تاع طلب القطعة، و شحال من يوم ياخذو باش يعالجوه ؟
+  context_ref: dossier_test
+  required_facts:
+  - '5'
+  - '15'
+- id: arq.fact.08
+  language: arq
+  question: واش هي القطعة لي مساحتها 3150 متر مربع ؟
+  context_ref: zone_epsilon
+  required_facts:
+  - TEST-E-11
+  - '3150'
