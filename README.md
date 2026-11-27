@@ -39,7 +39,7 @@ mobile/  widget/       espaces réservés (coéquipiers)
 data/rassed/           données AFI : rules/ et scripts/ versionnés ; raw/, clean/, DATA_NOTES.md hors git
 data/dalila/           espace réservé (hors git)
 eval/                  jeux de test et scripts de métriques
-docker-compose.yml     PostgreSQL (pgvector) + Redis + api + worker
+docker-compose.yml     PostgreSQL (PostGIS + pgvector, image `docker/postgres`) + Redis + migrate + api + worker
 ```
 
 ## Installation
@@ -66,6 +66,7 @@ docker compose logs -f api worker
 
 ```bash
 docker compose up -d postgres redis    # PostgreSQL sur le port hôte 5433, Redis sur 6379
+(cd platform && python -m kernel.migrations upgrade)   # crée les schémas ; voir « Base de données »
 uvicorn app.api:app --app-dir platform --reload
 ```
 
@@ -91,6 +92,16 @@ data/rassed/clean/tenders_2026.json           produit par l'import (une ligne pa
 data/rassed/clean/plan_2026.json
 data/rassed/DATA_NOTES.md                     colonnes, constats, données manquantes
 ```
+
+Avant le premier import, créer les schémas (depuis `platform/`) :
+
+```bash
+python -m kernel.migrations upgrade    # un schéma par module + extensions ; ré-exécutable
+python -m kernel.migrations current    # révision de chaque schéma
+python -m kernel.migrations downgrade  # retour à zéro, dans l'ordre inverse (base locale uniquement)
+```
+
+`docker compose up` l'exécute lui-même grâce au service `migrate`.
 
 ```bash
 rassed import-afi                      # charge data/rassed/clean dans PostgreSQL (schéma proc_contracts)
@@ -169,11 +180,39 @@ déclarer ses fonctions dans `contract.py`, l'ajouter à `MODULES` et au contrat
 
 | Variable | Rôle | Défaut |
 | --- | --- | --- |
-| `DATABASE_URL` | PostgreSQL commun (`postgres://` accepté) | `postgresql+psycopg://rassed:rassed_local@localhost:5433/rassed` |
+| `DATABASE_URL` | PostgreSQL commun (`postgres://` accepté) | `postgresql+psycopg://afi:afi_local@localhost:5433/afi` |
 | `REDIS_URL` | Redis (Celery, cache) | `redis://localhost:6379/0` |
-| `RASSED_AS_OF` | date de calcul figée (démo reproductible) | aujourd'hui |
+| `AS_OF` | date de calcul figée (démo reproductible) | aujourd'hui |
 | `RASSED_TENDER_SOURCE` | `db` ou `json` (lecture directe de `data/rassed/clean`) | `db` |
 | `RASSED_DATA_DIR`, `RASSED_RULES_FILE` | emplacements des données Rassed | `data/rassed`, `data/rassed/rules/rules_draft.yaml` |
+
+`RASSED_DATABASE_URL`, `RASSED_REDIS_URL` et `RASSED_AS_OF` restent acceptés mais sont dépréciés ;
+le nom neutre l'emporte s'il est aussi défini.
+
+## Base de données
+
+- Un schéma PostgreSQL par module, du nom du module. Un module n'ajoute des tables que par une
+  migration dans `platform/modules/<module>/migrations/`, d'identifiants `<module>_000N`.
+- Aucun module ne lit le schéma d'un autre : vérifié, dans des limites documentées, par
+  `app/tests/test_schema_isolation.py` et les tests d'intégration.
+- La base ne contient que ce que les migrations créent (ni table, ni schéma, ni extension faits à la
+  main) ; un test d'intégration le vérifie.
+
+**Volume local existant** (créé avec les anciens défauts `rassed`) : le conserver en mettant dans `.env`
+`POSTGRES_DB=rassed`, `POSTGRES_USER=rassed` et `POSTGRES_PASSWORD=rassed_local` (un `.env` copié de
+l'ancien `.env.example` les a déjà). La nouvelle image lit le même volume PostgreSQL 16, ses scripts
+d'initialisation ne s'exécutent pas sur un volume non vide, et la migration de base reprend les tables
+créées par l'ancien code. **Ne pas supprimer le volume** (`docker compose down -v`) pour changer de
+nom : `proc_contracts.lifecycle_events` contient les étapes saisies et confirmées par les utilisateurs,
+qui n'existent que dans la base ; `rassed import-afi` recharge les lots et le plan, pas ces événements.
+
+**Volume existant : reconstruire les index après le changement d'image.** L'image PostgreSQL passe de Debian bookworm à Debian trixie ; la bibliothèque C, et donc l'ordre de tri du texte, change. Après le premier `docker compose up` avec la nouvelle image, lancez une fois :
+
+```bash
+docker compose exec postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "REINDEX DATABASE;" -c "ALTER DATABASE \"$POSTGRES_DB\" REFRESH COLLATION VERSION;"'
+```
+
+Les données ne bougent pas ; seuls les index sont reconstruits. Un volume neuf n'est pas concerné. Si PostgreSQL signale aussi « collation version mismatch » pour les bases `postgres` ou `template1`, lancez `ALTER DATABASE postgres REFRESH COLLATION VERSION;` et `ALTER DATABASE template1 REFRESH COLLATION VERSION;`.
 
 ## Rassed : calculs
 
