@@ -50,3 +50,9 @@ class InMemoryRepository:
 
     def alert_history(self, alert_id: int) -> list[AlertHistoryEntry]:
         return [e for e in self.history if e.alert_id == alert_id]
+
+    def replace_all(self, lots: list[TenderLot], plan: list[PlanItem]) -> dict[str, int]:
+        """Same contract as the SQL store: lots and plan replaced, events and alerts kept."""
+        self.lots = {t.id: t for t in lots}
+        self.plan = list(plan)
+        return {"tender_lots": len(lots), "plan_items": len(plan)}

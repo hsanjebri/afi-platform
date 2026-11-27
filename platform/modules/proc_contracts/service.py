@@ -7,8 +7,8 @@ from kernel.events import Event, bus
 from kernel.health import ModuleHealth
 from modules.proc_contracts.contract import (
     SCHEMA, SEVERITY, STEPS, Alert, AlertHistoryEntry, AlertLevel, AlertNotFound, AlertRejected, AlertStatus,
-    AlertSyncReport, EventRejected, LegalReference, LifecycleEvent, PlanItem, RecordedEvent, StoredAlert,
-    TenderLot, TenderStatus,
+    AlertSyncReport, EventRejected, LegalReference, LifecycleEvent, PlanItem, RecordedEvent, ReplaceReport,
+    StepConflict, StoredAlert, TenderLot, TenderStatus,
 )
 from modules.proc_rules import contract as rules
 
@@ -16,6 +16,7 @@ from modules.proc_rules import contract as rules
 class Repository(Protocol):
     def list_lots(self) -> list[TenderLot]: ...
     def list_plan(self) -> list[PlanItem]: ...
+    def replace_all(self, lots: list[TenderLot], plan: list[PlanItem]) -> dict[str, int]: ...
     def apply_event(self, lot: TenderLot, record: RecordedEvent) -> RecordedEvent: ...
     def list_events(self, lot_id: str | None = None) -> list[RecordedEvent]: ...
     def list_stored_alerts(self) -> list[StoredAlert]: ...
@@ -32,9 +33,53 @@ def repository() -> Repository:
     return SqlRepository()
 
 
-def replace_all(lots: list[TenderLot], plan: list[PlanItem]) -> dict[str, int]:
-    from modules.proc_contracts.adapters.sql import SqlRepository
-    return SqlRepository().replace_all(lots, plan)
+def replace_all(lots: list[TenderLot], plan: list[PlanItem], repo: Repository | None = None,
+                as_of: date | None = None) -> ReplaceReport:
+    """Re-import: recorded step dates are put back on the imported lots before they are written (#65)."""
+    if repo is None:
+        from modules.proc_contracts.adapters.sql import SqlRepository
+        repo = SqlRepository()
+    merged, reapplied, conflicts, orphans = reapply_recorded_steps(
+        lots, repo.list_events(), as_of or get_settings().today())
+    counts = repo.replace_all(merged, plan)
+    return ReplaceReport(**counts, reapplied_steps=reapplied, conflicts=conflicts, orphan_events=orphans)
+
+
+def reapply_recorded_steps(lots: list[TenderLot], events: list[RecordedEvent], as_of: date
+                           ) -> tuple[list[TenderLot], int, list[StepConflict], list[str]]:
+    """Pure. For each (lot, step) the latest recorded event (corrections come later) wins over the
+    imported date; lots that change get their status and derived fields recomputed."""
+    latest: dict[tuple[str, str], RecordedEvent] = {}
+    for e in sorted(events, key=lambda e: e.id or 0):
+        latest[(e.lot_id, e.step)] = e
+    by_id = {t.id: t for t in lots}
+    changed: set[str] = set()
+    reapplied = 0
+    conflicts: list[StepConflict] = []
+    orphans: set[str] = set()
+    for (lot_id, step), e in latest.items():
+        lot = by_id.get(lot_id)
+        if lot is None:
+            orphans.add(lot_id)
+            continue
+        current = getattr(lot, step)
+        if current is not None and current.date() == e.on:
+            continue  # the file already holds the recorded date
+        if current is not None:
+            conflicts.append(StepConflict(lot_id=lot_id, step=step, imported=current.date(), recorded=e.on))
+        by_id[lot_id] = lot.model_copy(update=_step_update(step, e.on))
+        changed.add(lot_id)
+        reapplied += 1
+    merged = [with_derived_fields(by_id[t.id], as_of) if t.id in changed else t for t in lots]
+    return merged, reapplied, sorted(conflicts, key=lambda c: (c.lot_id, c.step)), sorted(orphans)
+
+
+def _step_update(step: str, on: date) -> dict:
+    """Field updates for one step date; the J-milestones follow the opening date."""
+    upd = {step: _midnight(on)}
+    if step == "opening":
+        upd |= {k: _midnight(v) for k, v in rules.j120_milestones(on).value.items()}
+    return upd
 
 
 # ---- status ---------------------------------------------------------------------
@@ -103,10 +148,7 @@ def apply_event(lot: TenderLot, event: LifecycleEvent, as_of: date,
     if event.correction and prev_date is None:
         flags.append("correction_without_previous_date")
 
-    upd = {event.step: _midnight(event.on)}
-    if event.step == "opening":  # J-milestones follow the opening date
-        upd |= {k: _midnight(v) for k, v in rules.j120_milestones(event.on).value.items()}
-    new = with_derived_fields(lot.model_copy(update=upd), as_of)
+    new = with_derived_fields(lot.model_copy(update=_step_update(event.step, event.on)), as_of)
     record = RecordedEvent(lot_id=lot.id, step=event.step, on=event.on, previous=prev_date,
                            recorded_by=who, recorded_at=now, correction=event.correction, note=note,
                            status_before=lot.status, status_after=new.status, flags=flags)
