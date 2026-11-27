@@ -105,7 +105,7 @@ def test_digit_runs_join_separators():
     assert len(mixed) == 1 and mixed[0].digits == "0" * 8
     three = runs("00   00")
     assert len(three) == 1
-    assert len(runs("00    00")) == 2
+    assert len(runs("00    00")) == 1  # a run of whitespace of any length is one separator
     assert len(runs("00 - - 00")) == 2
     assert len(runs("00 a 00")) == 2
     # span excludes surrounding text
@@ -186,3 +186,34 @@ def test_everything_is_linear_on_adversarial_input():
         skeleton(t)
         exact_key(t)
     assert time.monotonic() - start < 10
+
+
+@pytest.mark.parametrize("filler", ["\u3164", "\u2800", "\uffa0", "\u115f", "\u1160", "\u17b4", "\u17b5"])
+def test_invisible_fillers_are_dropped(filler):
+    assert normalise(f"0000{filler}0000").text == "00000000"
+    assert exact_key("1") == "1"
+    runs = digit_runs(normalise(f"0000{filler}0000"))
+    assert [r.digits for r in runs] == ["00000000"]
+    assert skeleton(f"ab{filler}cd").text == "abcd"
+
+
+def test_whitespace_run_of_any_length_is_one_separator():
+    for gap in ("    ", "\t\t\t\t\t", "\n", "\r\n\r\n", " " * 500, " \u00a0\u202f \n "):
+        runs = digit_runs(normalise(f"0000{gap}0000"))
+        assert [r.digits for r in runs] == ["00000000"], repr(gap)
+        assert runs[0].groups == (4, 4)
+
+
+def test_whitespace_run_counts_once_but_other_joiners_still_count():
+    assert [r.digits for r in digit_runs(normalise("00 -  00"))] == ["0000"]
+    assert [r.digits for r in digit_runs(normalise("00 - - -00"))] == ["00", "00"]
+
+
+def test_normalise_max_chars_stops_early():
+    from modules.guards.text import TextTooLong
+
+    assert normalise("ab", max_chars=2).text == "ab"
+    with pytest.raises(TextTooLong):
+        normalise("abc", max_chars=2)
+    with pytest.raises(TextTooLong):
+        normalise("\ufdfa", max_chars=5)

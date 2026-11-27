@@ -11,7 +11,16 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date
 
-from modules.guards.text import DigitRun, Normalised, digit_runs, normalise, skeleton, to_original
+from modules.guards.contract import MAX_TEXT_CHARS
+from modules.guards.text import (
+    DigitRun,
+    Normalised,
+    TextTooLong,
+    digit_runs,
+    normalise,
+    skeleton,
+    to_original,
+)
 
 PATTERN_KINDS = frozenset({"cin", "phone", "rne", "email", "amount", "person_name"})
 PERSONAL_KINDS = frozenset({"cin", "rne", "phone", "email", "person_name"})
@@ -28,6 +37,9 @@ _WINDOW = 320  # most characters examined around one trigger
 _SEPARATORS = frozenset(" -./_()")
 _AMOUNT_SEPARATORS = frozenset(" -./_():")
 _MAX_GAP = 3
+# written between two digit groups of one amount (a comma followed by a space is a list separator, not grouping)
+_GROUP_SEPARATORS = frozenset(",.\u066b\u066c'\u2019 ")
+_AMOUNT_REACH = _WINDOW
 
 _EMAIL_LEFT = frozenset("abcdefghijklmnopqrstuvwxyz0123456789._%+-")
 _EMAIL_RIGHT = frozenset("abcdefghijklmnopqrstuvwxyz0123456789.-")
@@ -46,6 +58,7 @@ _CURRENCY_BEFORE_NUMBER = frozenset({"dt", "tnd"})
 _LATIN_HONORIFICS = frozenset({"m", "mme", "mlle", "monsieur", "madame", "mademoiselle", "mr", "mrs", "dr", "me", "pr"})
 _ARABIC_HONORIFICS = frozenset({"السيد", "السيده", "الانسه", "الدكتور", "الدكتوره", "الاستاذ", "الاستاذه"})
 _NAME_WORD_MAX = 40
+_HONORIFIC_MAX = max(map(len, _LATIN_HONORIFICS | _ARABIC_HONORIFICS)) + 2  # two Arabic proclitics
 
 # to_confirm
 _LEGAL_KEYWORDS = ("decret", "loi", "arrete", "circulaire", "امر", "قانون", "قرار", "منشور")
@@ -91,9 +104,16 @@ def detect(
     pattern_kinds: frozenset[str] = PATTERN_KINDS,
     max_candidates: int = _DEFAULT_MAX_CANDIDATES,
 ) -> list[Detection]:
-    """Every detection in `text`, as original spans; they may overlap. Raises TooComplex past the budget."""
+    """Every detection in `text`, as original spans; they may overlap.
+
+    Raises TooComplex past the candidate budget, and when the normalised text (which can be much longer than
+    the raw one, a ligature expands to many letters) is longer than the size cap.
+    """
     found: list[Detection] = []
-    n = normalise(text)
+    try:
+        n = normalise(text, max_chars=MAX_TEXT_CHARS)
+    except TextTooLong:
+        raise TooComplex from None
     s = n.text
     runs = digit_runs(n)
     starts = [bisect_left(n.origin, r.start) for r in runs]
@@ -162,8 +182,14 @@ def _is_date_run(written: str) -> bool:
         if pos == size:
             return True
         gap = pos
-        while pos < size and pos - gap < _MAX_GAP and written[pos] in _SEPARATORS:
-            pos += 1
+        count = 0
+        while pos < size and count < _MAX_GAP and written[pos] in _SEPARATORS:
+            if written[pos] == " ":  # a run of whitespace of any length is one separator
+                while pos < size and written[pos] == " ":
+                    pos += 1
+            else:
+                pos += 1
+            count += 1
         if pos == gap or pos >= size:
             return False
 
@@ -292,6 +318,36 @@ def _gap_ok(s: str, a: int, b: int) -> bool:
     return b - a <= _MAX_GAP and all(s[k] in _AMOUNT_SEPARATORS for k in range(a, b))
 
 
+def _digit(s: str, k: int) -> bool:
+    return 0 <= k < len(s) and "0" <= s[k] <= "9"
+
+
+def _grow_back(s: str, starts: list[int], ends: list[int], pos: int) -> int:
+    """Start of the written number ending at `pos`: digit groups joined by a separator with no space after a comma."""
+    floor = max(0, pos - _AMOUNT_REACH)
+    while pos - 2 >= floor and s[pos - 1] in _GROUP_SEPARATORS and _digit(s, pos - 2) and _digit(s, pos):
+        pos -= 1
+        while pos > floor and _digit(s, pos - 1):
+            pos -= 1
+        k = bisect_right(starts, pos) - 1
+        if k >= 0 and starts[k] < pos < ends[k]:
+            pos = starts[k]
+    return pos
+
+
+def _grow_forward(s: str, starts: list[int], ends: list[int], pos: int) -> int:
+    """End of the written number starting before `pos`, the mirror of `_grow_back`."""
+    ceiling = min(len(s), pos + _AMOUNT_REACH)
+    while pos + 1 < ceiling and s[pos] in _GROUP_SEPARATORS and _digit(s, pos - 1) and _digit(s, pos + 1):
+        pos += 1
+        while pos < ceiling and _digit(s, pos):
+            pos += 1
+        k = bisect_right(starts, pos - 1) - 1
+        if k >= 0 and starts[k] < pos < ends[k]:
+            pos = ends[k]
+    return pos
+
+
 def _amounts(
     s: str, runs: list[DigitRun], starts: list[int], ends: list[int]
 ) -> tuple[list[tuple[int, int]], set[int]]:
@@ -315,7 +371,8 @@ def _amounts(
             # to_confirm: a French decimal comma directly before the run belongs to the amount
             if i > 0 and first > 0 and s[first - 1] == "," and ends[i - 1] == first - 1:
                 first = starts[i - 1]
-                attached.add(i - 1)
+            first = _grow_back(s, starts, ends, first)
+            attached.update(range(bisect_left(starts, first), i + 1))
             spans.append((first, end))
             continue
         if literal in _CURRENCY_BEFORE_NUMBER:
@@ -325,7 +382,8 @@ def _amounts(
                 attached.add(j)
                 if j + 1 < len(runs) and last < size and s[last] == "," and starts[j + 1] == last + 1:
                     last = ends[j + 1]
-                    attached.add(j + 1)
+                last = _grow_forward(s, starts, ends, last)
+                attached.update(range(j, bisect_left(starts, last)))
                 spans.append((pos, last))
     return spans, attached
 
@@ -361,7 +419,7 @@ def _persons(n: Normalised, text: str) -> list[tuple[int, int]]:
         j = i + 1
         while j < size and s[j].isalpha():
             j += 1
-        if j - i <= 10:
+        if j - i <= _HONORIFIC_MAX:
             token = s[i:j]
             honorific = _arabic_honorific(token) or (
                 token in _LATIN_HONORIFICS

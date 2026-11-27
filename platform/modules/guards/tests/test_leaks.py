@@ -372,3 +372,16 @@ def test_documented_order_sends_nothing_when_recording_fails():
         assert _leaks(sent[0]) == [] and re.search(r"\[BIDDER_[A-Z]+\]", sent[0])
     finally:
         service.reset_store()
+
+
+def test_grouped_amount_leaves_no_digit_through_the_documented_path():
+    service.use_store(MemoryStore())
+    try:
+        text = "Offre 12,500,000.50 DT et 1٬000 DT puis 1'000 TND."
+        issued = contract.pseudonymise(PseudonymiseRequest(text=text, scope="scope-fake"))
+        assert not any(c.isdigit() for c in issued.text)
+        scan = contract.scan_outbound(OutboundScanRequest(
+            text=issued.text, task="proc.legal_qa", model="llama3.1:8b", clearance="internal", level="internal"))
+        assert scan.allowed and scan.findings == []
+    finally:
+        service.reset_store()
