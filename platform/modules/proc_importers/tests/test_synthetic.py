@@ -62,6 +62,7 @@ def test_placeholders_and_amounts(dataset):
     assert lots["115"].amount_tnd == 85500.5
     assert lots["113"].amount_tnd is None
     assert lots["113"].status == "unsuccessful"
+    assert lots["113"].commission_submission == datetime(2026, 8, 19)  # as_of - 100
 
 
 def test_plan_rows(dataset):
@@ -78,6 +79,18 @@ def test_plan_rows(dataset):
 def test_sheet_j_columns_match_our_rule(dataset):
     data_dir, _ = dataset
     assert tracking_xlsx.afi_mismatch_keys(data_dir / "raw") == ([], None)
+
+
+def test_j_columns_follow_the_real_layout(dataset):
+    data_dir, _ = dataset
+    ws = openpyxl.load_workbook(data_dir / "raw" / "suivi_ao_2026.xlsx")[tracking_xlsx.SHEET]
+    assert tracking_xlsx.find_afi_j_columns(ws) == {"j60": "W", "j90": "X", "j120": "Y", "j120_minus_45": "Z"}
+    assert ws["E7"].value == ws["Y7"].value
+    assert isinstance(ws["E11"].value, str) and ws["E11"].value.endswith(" j")  # text, never a date cell
+    assert isinstance(ws["Y11"].value, datetime)
+    assert all(ws[f"{c}{r}"].value is None for r in range(8, 29) for c in "PRTU")
+    # lot rows 104.2 and 104.3 (rows 12, 13) leave E and W to Z blank
+    assert all(ws[f"{c}{r}"].value is None for r in (12, 13) for c in "EWXYZ")
 
 
 def test_generation_is_deterministic(tmp_path):
