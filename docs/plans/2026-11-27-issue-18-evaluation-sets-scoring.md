@@ -76,7 +76,7 @@ Evidence from a worktree of fresh `origin/main` (141f033).
   - issues #9 and #32 say "8 languages" without naming them;
   - the only code list is `fr`, `ar`, `en` (`language/contract.py:15`).
 
-  See the BLOCKING question.
+  The decision-maker answered from the project's own planning record (Q1, answered): Tunisian (Arabic script and Arabizi), Algerian, Libyan, standard Arabic, French, English, German and Turkish.
 - No evaluation code, no WER or accuracy metric, no text normalisation helper (`language.normalize_arabic` is a stub), no Pydantic-validated YAML loader. `proc_rules`' `Catalogue.load` is a raw `yaml.safe_load`.
 - No repository scan for personal data, and no secret scanner.
 - No working-day roll-forward rule: a calendar deadline on a closed day is only flagged.
@@ -171,9 +171,11 @@ Calculation `function` allowlist and accepted `inputs` (required inputs in **bol
 | `alert_level` | **due**, **as_of**, done, deadline_type | dates ISO; done bool; deadline_type `deadline` or `checkpoint` |
 
 `eval/languages.yaml`:
-- `languages:` is a list of `{code, name_fr, script, direction: ltr|rtl, kind: language|dialect|arabizi}`;
-- the loader requires exactly **8** entries of kind `language`;
+- `languages:` is a list of `{code, name_fr, script, direction: ltr|rtl, kind: language|script_variant, variant_of: <code>|null}`;
+- the loader requires exactly **8** entries of kind `language`, each with `variant_of: null`;
+- every `script_variant` must name a `language` entry in `variant_of`;
 - codes are BCP-47-like (`fr`, `ar`, `aeb`, `aeb-Latn`, …);
+- a language and its script variants are one language. Each script is still a separate variety in the sets and in the per-variety rows;
 - an item's `language` must be a registry code.
 
 `eval/worlds/dalila.yaml`:
@@ -276,6 +278,7 @@ class SystemUnderTest(Protocol):
 - Score is the accuracy (`format_percent`), or `WER x,x %` for speech.
 - Cible is the target value, plus `(à confirmer)` when its status is `to_confirm`.
 - Calculation rows show `—` as language.
+- A script-variant row is labelled with its language, for example `aeb-Latn (aeb, arabizi)`, and Arabic-script `aeb` is labelled `aeb (arabe)`. A reader therefore sees two rows of one language.
 - The row order is fixed:
   - by product: dalila, rassed;
   - by task, in this order: fact_exact, no_answer, speech_transcription, legal_citation, calculation;
@@ -284,10 +287,10 @@ class SystemUnderTest(Protocol):
 
 Two more tables follow:
 - **Par tâche**: totals per (product, task, system kind).
-- **Par langue**: totals per (language, system kind) across the Dalila and legal tasks.
+- **Par langue**: totals per (language, system kind) across the Dalila and legal tasks. A script variant rolls up into its language, so this table has at most **8** language lines per system kind. Under a language that has variants, indented `dont <code> (<script>)` lines give the per-script totals and are not counted as languages.
 
 **Output.**
-- The text output starts with `Évaluation AFI — format afi-eval/1 — <n> jeux, <m> éléments`.
+- The text output starts with `Évaluation AFI — format afi-eval/1 — <n> jeux, <m> éléments, <L> langues, <V> variétés`; with the committed sets that is `8 langues, 9 variétés`.
 - When any self-test row exists, the banner follows: `AUTO-TEST : les lignes « auto-test (simulé) » viennent de l'adaptateur de référence (taux d'erreur <x> %, graine <s>). Ce ne sont pas des résultats du produit.`
 - `--json` prints the same report as JSON with sorted keys and decimals as strings, and no timestamp.
 - `--failures` appends the ids of the failed items per set, with the error class name when there is one.
@@ -332,7 +335,12 @@ Two more tables follow:
 | N4 | dossier_test | date of the next commission session | absent |
 | N5 | beta | water connection cost in Beta | absent |
 
-**Dalila varieties: 12.** 8 languages (`fr`, `ar`, `en`, plus five to be named, see BLOCKING), 3 Maghrebi dialects in Arabic script (`aeb` Tunisian, `ary` Moroccan, `arq` Algerian; assumption, see questions), and Tunisian Arabizi `aeb-Latn`. That gives 12 × 8 = **96 fact items** and 12 × 5 = **60 no-answer items**.
+**Dalila: 8 languages, 9 varieties** (Q1, answered):
+- `fr` French, `ar` standard Arabic, `en` English, `de` German, `tr` Turkish;
+- `aeb` Tunisian (Arabic script), and `aeb-Latn` Tunisian Arabizi (Latin script, a script variant of `aeb`);
+- `arq` Algerian and `ayl` Libyan (Arabic script).
+
+That gives 9 × 8 = **72 fact items** and 9 × 5 = **45 no-answer items**.
 
 **Rassed legal sets.** Two sets, `rassed.legal_citation.fr` and `rassed.legal_citation.ar`, each with:
 - 10 citation items, one per article referenced in `rules_draft.yaml`:
@@ -414,8 +422,8 @@ Notes on these scenarios:
 
 **Speech (`dalila.speech_transcription.pending`).** `status: pending`, `items: []`, target `wer`, `0.25`, `to_confirm`.
 
-**Totals: 9 + 24 + 4 = 37 set files, 156 + 24 + 44 = 224 items.**
-- Dalila: 12 fact sets and 12 no-answer sets (24 files, 156 items), plus the speech manifest (1 file, 0 items).
+**Totals: 18 + 1 + 3 = 22 set files, 117 + 0 + 24 + 44 = 185 items.**
+- Dalila: 9 fact sets and 9 no-answer sets (18 files, 117 items), plus the speech manifest (1 file, 0 items).
 - Rassed: 2 legal sets (24 items) and 1 calculation set (44 items).
 
 Each language variety has 8 fact and 5 no-answer items; `fr` and `ar` also have 12 legal items each.
@@ -466,7 +474,7 @@ All Python paths are relative to `platform/`. Commands run from `platform/` in t
 - **Depends on:** none
 - **Files:** `app/evaluation/models.py`, `app/evaluation/tests/test_eval_models.py`.
 - **Change:** Pydantic v2 models for the format above, all `ConfigDict(extra="forbid", frozen=True)`:
-  - `Target`, `LanguageEntry`, `Context`;
+  - `Target`, `LanguageEntry` (`code`, `name_fr`, `script`, `direction`, `kind: Literal["language", "script_variant"]`, `variant_of: str | None`), `Context`;
   - `FactItem`, `NoAnswerItem`, `LegalItem`, `CalcExpected`, `CalcItem`, `SpeechItem`;
   - `EvalSet` (header fields plus `items`, with a `model_validator` that parses `items` into the item model for `task` and enforces the task/product pairing, active-means-non-empty, `synthetic is True`, `format == "afi-eval/1"`, semver `version`, the `set_id` pattern, and unique item ids);
   - `Citation`, `SystemAnswer`;
@@ -519,12 +527,15 @@ All Python paths are relative to `platform/`. Commands run from `platform/` in t
 ### U5: language registry and Dalila world
 
 - **Module:** `eval/` (data)
-- **Depends on:** answer to BLOCKING question Q1
+- **Depends on:** none
 - **Files:** `eval/languages.yaml`, `eval/worlds/dalila.yaml`.
 - **Change:**
-  - `languages.yaml` lists 12 entries in this order: `fr`, `ar`, `en`, then the five languages named in the answer to Q1 (kind language), then `aeb`, `ary`, `arq` (kind dialect, script Arab, rtl) and `aeb-Latn` (kind arabizi, script Latn, ltr). `ar` is rtl and the others are ltr unless written right to left.
+  - `languages.yaml` lists 9 entries in this order: `fr`, `ar`, `en`, `de`, `tr`, `aeb`, `aeb-Latn`, `arq`, `ayl`.
+  - Every entry has kind `language` and `variant_of: null`, except `aeb-Latn`, which has kind `script_variant`, `variant_of: aeb`, script Latn, ltr.
+  - `ar`, `aeb`, `arq` and `ayl` are script Arab, rtl; `fr`, `en`, `de` and `tr` are script Latn, ltr.
+  - French names: français, arabe standard, anglais, allemand, turc, tunisien, tunisien (arabizi), algérien, libyen.
   - `worlds/dalila.yaml` holds the six contexts of the world table exactly, with a header comment stating that every name, id and number is invented.
-- **Done when:** both files parse, the registry holds exactly 8 entries of kind language, and the world holds 6 contexts.
+- **Done when:** both files parse, the registry holds 9 entries of which exactly 8 have kind language, and the world holds 6 contexts.
 
 ### U6: Dalila sets for fr, ar, en
 
@@ -541,16 +552,16 @@ All Python paths are relative to `platform/`. Commands run from `platform/` in t
 
 - **Module:** `eval/` (data)
 - **Depends on:** U5
-- **Files:** `eval/dalila/fact_exact/{aeb,ary,arq,aeb-Latn}.yaml`, `eval/dalila/no_answer/{aeb,ary,arq,aeb-Latn}.yaml` (8 files).
-- **Change:** as U6, in Tunisian, Moroccan and Algerian Arabic (Arabic script) and Tunisian Arabizi (Latin script with 3/7/9). Item id prefixes are lowercase: `aeb-latn.fact.01`.
+- **Files:** `eval/dalila/fact_exact/{aeb,aeb-Latn,arq,ayl}.yaml`, `eval/dalila/no_answer/{aeb,aeb-Latn,arq,ayl}.yaml` (8 files).
+- **Change:** as U6, in Tunisian, Algerian and Libyan Arabic (Arabic script), and in Tunisian Arabizi (Latin script with 3/7/9). Each Arabizi item is the same question as the `aeb` item with the same number, written in Arabizi. Item id prefixes are lowercase: `aeb-latn.fact.01`.
 - **Done when:** each file parses with 8 or 5 items.
 
-### U8: Dalila sets for the other five languages
+### U8: Dalila sets for German and Turkish
 
 - **Module:** `eval/` (data)
-- **Depends on:** U5 (and the answer to Q1)
-- **Files:** `eval/dalila/fact_exact/<code>.yaml` and `eval/dalila/no_answer/<code>.yaml` for each of the five codes from Q1 (10 files).
-- **Change:** as U6.
+- **Depends on:** U5
+- **Files:** `eval/dalila/fact_exact/de.yaml`, `eval/dalila/fact_exact/tr.yaml`, `eval/dalila/no_answer/de.yaml`, `eval/dalila/no_answer/tr.yaml`.
+- **Change:** as U6, in German and Turkish.
 - **Done when:** each file parses with 8 or 5 items.
 
 ### U9: loader with validation
@@ -560,7 +571,7 @@ All Python paths are relative to `platform/`. Commands run from `platform/` in t
 - **Files:** `app/evaluation/loader.py`, `app/evaluation/tests/test_eval_loader.py`.
 - **Change:**
   - `class SetValidationError(Exception)` with `path`, `item_id | None` and `reason`; its `str()` is `"<path relative to the sets root>: <item_id or 'en-tête'>: <reason>"`, in French.
-  - `load_languages(path) -> list[LanguageEntry]` requires exactly 8 entries of kind language and unique codes.
+  - `load_languages(path) -> list[LanguageEntry]` requires unique codes, exactly 8 entries of kind `language` (each with `variant_of: null`), and every `script_variant` naming an existing `language` entry in `variant_of`.
   - `load_world(path) -> dict[str, Context]` refuses decimals.
   - `render_context(ctx) -> str`.
   - `load_set(path, *, languages, world, repo_root) -> EvalSet` checks:
@@ -580,7 +591,8 @@ All Python paths are relative to `platform/`. Commands run from `platform/` in t
   - `test_header_error_says_en_tete`
   - `test_yaml_syntax_error_refused`
   - `test_unknown_language_refused`
-  - `test_registry_must_have_exactly_8_languages`
+  - `test_registry_must_have_exactly_8_languages`: 7 or 9 entries of kind language are refused; 8 languages plus a script variant are accepted
+  - `test_script_variant_must_point_to_a_language`: a missing `variant_of`, an unknown target, or a variant of a variant is refused
   - `test_unknown_context_ref_refused`
   - `test_required_fact_absent_from_context_refused`
   - `test_verified_legal_item_needs_version_and_existing_source`
@@ -627,6 +639,7 @@ All Python paths are relative to `platform/`. Commands run from `platform/` in t
     - `test_to_confirm_count_reported`
     - `test_pending_set_shown_not_scored`
     - `test_row_order_independent_of_set_order`
+    - `test_script_variant_rolls_up_into_its_language`: with a registry where `x-Latn` is a variant of `x`, the per-variety rows show both, labelled `x-Latn (x, …)`. The language totals hold one `x` line whose n is the sum of both varieties, plus two indented `dont` lines. The header counts languages and varieties separately.
     - `test_speech_row_shows_wer`: built in `tmp_path`, using a non-pending speech set with transcripts from a stub adapter
     - `test_auto_mode_uses_product_adapter_for_calculation_only`
     - `test_json_has_no_timestamp_and_sorted_keys`
@@ -661,7 +674,13 @@ All Python paths are relative to `platform/`. Commands run from `platform/` in t
     - `test_package_imports_modules_only_through_contracts`: AST over every `app/evaluation/**/*.py` except tests; every `Import` or `ImportFrom` whose module starts with `modules.` must match `^modules\.[a-z_]+\.contract$`
   - committed sets (real `REPO_ROOT/eval`, no `tmp_path`):
     - `test_all_committed_sets_load`
-    - `test_counts_per_language_and_task`: 12 varieties × (8 fact, 5 no-answer), legal 12 + 12, calculation 44, speech pending with 0 items
+    - `test_counts_per_language_and_task`:
+      - the registry has exactly the 9 codes `fr ar en de tr aeb aeb-Latn arq ayl`, of which 8 are languages and `aeb-Latn` is a variant of `aeb`;
+      - each of the 9 varieties has one fact set with 8 items and one no-answer set with 5 items (72 + 45 = 117);
+      - legal has 12 + 12, calculation 44, and speech is pending with 0 items;
+      - 22 set files and 185 items in total;
+      - no `ary` and no other code is present
+    - `test_language_table_counts_8_languages`: in the output of `main([])`, the "Par langue" table has exactly 8 language lines per system kind, and `aeb-Latn` appears there only as an indented `dont` line under `aeb`; the header says `8 langues, 9 variétés`
     - `test_calculation_set_passes_against_proc_rules`: run mode auto on the calculation set only; every outcome passes, and on failure the assertion lists the failing ids
     - `test_legal_expected_article_matches_rules_catalogue`: for each citation item, the `source:` string of `source_ref` in `rules_draft.yaml` contains `Art. <expected_article>`
     - `test_no_legal_item_is_verified_while_no_law_text_is_committed`
@@ -692,7 +711,7 @@ If `test_eval_committed_sets.py` (U12) finds a data error, the fix goes to the d
   - `python -m app.evaluation --system self-test --error-rate 0`, which must print 100,0 % on every scored row
 - **No skips.** Nothing in this plan needs AFI data, a database or Redis. No test may skip: the CI gate fails any skip without `afi_data`.
 - **Docker.** U11 plus `/dockerize-local` prove the sets are present in the image, because `test_eval_committed_sets.py` reads `REPO_ROOT/eval`.
-- **Cannot be covered here.** The quality of the questions written in the dialects and the five other languages is a human review. The sets are synthetic and small, and their wording does not change any metric code.
+- **Cannot be covered here.** The quality of the questions written in the dialects, Arabizi, German and Turkish is a human review. The sets are synthetic and small, and their wording does not change any metric code.
 
 ## Edge cases
 
@@ -731,22 +750,24 @@ If `test_eval_committed_sets.py` (U12) finds a data error, the fix goes to the d
 
 ## Risks and open questions
 
-- **BLOCKING Q1 (scoped to U5 and U8): which are the 8 Dalila languages?** The repository says "8 languages" in several places but names only French, Arabic and English (`language/contract.py:15`). The ruling assumed the list was in the docs; it is not. Please name the five others, as language codes.
-  - Planner's suggestion, to accept or replace: Italian `it`, German `de`, Spanish `es`, Chinese `zh`, Turkish `tr`. This is a guess based on investor-facing languages, not a fact from the repository.
-  - Every other unit (U1–U4, U6, U7, U9–U11) can be built without the answer. U5, U8 and U12's count test need it.
-- Non-blocking: the "3 Maghrebi dialects" are taken to be Tunisian (`aeb`), Moroccan (`ary`) and Algerian (`arq`), and Arabizi to be Tunisian Arabizi (`aeb-Latn`). Proceeding on that unless corrected.
+- **Q1, answered (no longer blocking): which are the 8 Dalila languages?**
+  - The repository names only French, Arabic and English (`language/contract.py:15`).
+  - The decision-maker answered from the project's planning record (the test-set definition agreed with the user): Tunisian (in Arabic script and in Arabizi), Algerian, Libyan, standard Arabic, French, English, German and Turkish.
+  - Codes: `fr`, `ar`, `en`, `de`, `tr`, `aeb`, `arq`, `ayl`, plus `aeb-Latn` as a script variant of `aeb`: 8 languages, 9 varieties.
+  - The three Maghrebi dialects are therefore Tunisian, Algerian and Libyan; Moroccan is not included.
+  - Applied in U5, U7, U8 and U12, in the counts, and in the "Par langue" table rule (a script variant rolls up into its language).
 - Non-blocking: target values are proposals marked `to_confirm`: fact exactness 1.00, no-answer 0.90, legal 0.90, speech WER 0.25. The calculation target is 1.00 `agreed`, since numbers must be exact. S1-08 and issue #9 will hold the language module to the agreed values. The command reports targets but never fails on them.
-- Non-blocking: WER over whitespace tokens is meaningless for Chinese, if Chinese is chosen. A character error rate for languages written without spaces is a follow-up for when speech items exist.
-- Risk: the dialect, Arabizi and five-language questions are written by an implementing agent. They are synthetic and checked structurally only; a native reader should review them before the language module is judged on them.
+- Non-blocking: all 9 varieties are written with spaces between words, so a word error rate applies. Arabizi spelling varies a lot, so its WER will need a spelling-tolerant variant once speech items exist; that is a follow-up.
+- Risk: the dialect, Arabizi, German and Turkish questions are written by an implementing agent. They are synthetic and checked structurally only; a native reader should review them before the language module is judged on them.
 - Open blocker issues: none (the issue lists no `Blocked by`).
 
 ## Verification
 
 1. From `platform/`: `lint-imports`, then `pytest app/evaluation -rs`, then `pytest -rs` with PostgreSQL and Redis up.
 2. `python -m app.evaluation` prints:
-   - a header with 37 sets and 224 items;
+   - a header with 22 sets, 185 items, `8 langues, 9 variétés`;
    - the AUTO-TEST banner;
-   - a "par tâche et par langue" table with 12 languages × 2 Dalila tasks and 2 legal languages, all labelled `auto-test (simulé)` with `12` à confirmer on each of the two legal rows;
+   - a "par tâche et par langue" table with 9 varieties × 2 Dalila tasks and 2 legal languages, all labelled `auto-test (simulé)` with `12` à confirmer on each of the two legal rows;
    - `rassed calculation — proc_rules (produit) 44 44 100,0 %`;
    - speech `en attente (0 élément)`;
    - the "par tâche" and "par langue" totals.
