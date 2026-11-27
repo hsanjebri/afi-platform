@@ -290,6 +290,18 @@ class AlertSyncReport(BaseModel):
     by_level: dict[str, int]
 
 
+class AuditRepairReport(BaseModel):
+    checked: int                     # history rows and recorded steps examined
+    written: int                     # audit entries that were missing and are now written
+
+
+def repair_audit_trail() -> AuditRepairReport:
+    """Write the audit entries missing for committed alert history and recorded steps. Idempotent.
+    Raises AuditWriteFailed (from modules.audit.contract) when a write fails."""
+    from modules.proc_contracts import service
+    return service.repair_audit_trail()
+
+
 def sync_alerts(as_of: date | None = None) -> AlertSyncReport:
     """Store today's alerts: insert new ones, move levels, resolve the ones no longer active, with
     history. Idempotent for a given day. Publishes `proc_contracts.alert_raised` only for new alerts

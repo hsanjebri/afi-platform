@@ -7,9 +7,11 @@ from kernel.events import Event, bus
 from kernel.health import ModuleHealth
 from modules.proc_contracts.contract import (
     EVENT_ORDER, SCHEMA, SEVERITY, STEPS, Alert, AlertHistoryEntry, AlertLevel, AlertNotFound, AlertRejected, AlertStatus,
-    AlertSyncReport, EventRejected, LegalReference, LifecycleEvent, PlanItem, RecordedEvent, ReplaceReport,
+    AlertSyncReport, AuditRepairReport, EventRejected, LegalReference, LifecycleEvent, PlanItem, RecordedEvent, ReplaceReport,
     StepConflict, StoredAlert, TenderLot, TenderStatus,
 )
+from modules.audit import contract as audit
+from modules.proc_contracts import audit_trail
 from modules.proc_rules import contract as rules
 
 
@@ -22,6 +24,9 @@ class Repository(Protocol):
     def list_stored_alerts(self) -> list[StoredAlert]: ...
     def get_alert(self, alert_id: int) -> StoredAlert | None: ...
     def save_alerts(self, changes: list[tuple[StoredAlert, list[AlertHistoryEntry]]]) -> list[StoredAlert]: ...
+    def save_alerts_with_history(
+        self, changes: list[tuple[StoredAlert, list[AlertHistoryEntry]]],
+    ) -> list[tuple[StoredAlert, list[AlertHistoryEntry]]]: ...
     def alert_history(self, alert_id: int) -> list[AlertHistoryEntry]: ...
 
 
@@ -214,6 +219,7 @@ def record_event(event: LifecycleEvent, as_of: date | None = None,
     new, record = apply_event(lot, event, as_of, datetime.now(UTC))
     saved = repo.apply_event(new, record)       # ReadOnlyStore on the JSON store
     bus.publish(Event("proc_contracts.step_recorded", saved.model_dump(mode="json"), "proc_contracts"))
+    repair_audit_trail(repo, alert_ids=[], event_ids=[saved.id])
     return saved
 
 
@@ -395,13 +401,16 @@ def sync_alerts(as_of: date | None = None, repo: Repository | None = None) -> Al
                             [entry("resolved", _resolution_note(old, lots.get(old.lot_id)))]))
             counts["resolved"] += 1
 
-    saved = repo.save_alerts(changes) if changes else []
+    result = repo.save_alerts_with_history(changes) if changes else []
+    saved = [a for a, _ in result]
+    fresh = frozenset(r.id for _, rows in result for r in rows)
     published = 0
     for s in saved:
         if s.alert_key in publish:
             bus.publish(Event("proc_contracts.alert_raised",
                               s.model_dump(mode="json") | {"change": publish[s.alert_key]}, "proc_contracts"))
             published += 1
+    repair_audit_trail(repo, fresh_history_ids=fresh)
     by_level: dict[str, int] = {}
     for a in active:
         by_level[a.level] = by_level.get(a.level, 0) + 1
@@ -439,7 +448,39 @@ def acknowledge_alert(alert_id: int, by: str, note: str | None = None, repo: Rep
         raise AlertRejected(f"l'alerte {alert_id} est déjà prise en compte")
     entry = AlertHistoryEntry(at=now or datetime.now(UTC), action="acknowledged", by=who,
                               note=(note or "").strip() or None)
-    return repo.save_alerts([(alert.model_copy(update={"status": "acknowledged"}), [entry])])[0]
+    [(saved, rows)] = repo.save_alerts_with_history([(alert.model_copy(update={"status": "acknowledged"}), [entry])])
+    repair_audit_trail(repo, alert_ids=[saved.id], event_ids=[], fresh_history_ids=frozenset(r.id for r in rows))
+    return saved
+
+
+# ---- audit trail ----------------------------------------------------------------------
+def repair_audit_trail(repo: Repository | None = None, *, alert_ids: list[int] | None = None,
+                       event_ids: list[int] | None = None,
+                       fresh_history_ids: frozenset[int] | set[int] = frozenset()) -> AuditRepairReport:
+    """Write the audit entries missing for committed history rows and recorded steps (None = all).
+
+    A history row is `repaired: false` only when its id is in `fresh_history_ids`, i.e. written by the call that
+    inserted it; every other row is read from the alert as it is now."""
+    repo = repo or repository()
+    candidates: list[tuple[str, object]] = []        # (dedupe key, builder)
+    for alert in repo.list_stored_alerts():
+        if alert_ids is not None and alert.id not in alert_ids:
+            continue
+        for row in sorted(repo.alert_history(alert.id), key=lambda r: r.id):
+            candidates.append((audit_trail.alert_history_key(row.id),
+                               lambda alert=alert, row=row: audit_trail.alert_history_event(
+                                   alert, row, repaired=row.id not in fresh_history_ids)))
+    for rec in sorted(repo.list_events(), key=lambda r: r.id or 0):
+        if rec.id is None or (event_ids is not None and rec.id not in event_ids):
+            continue
+        candidates.append((audit_trail.step_key(rec.id), lambda rec=rec: audit_trail.step_event(rec)))
+    existing = audit.existing_keys([k for k, _ in candidates]) if candidates else set()
+    written = 0
+    for key, build in candidates:
+        if key not in existing:
+            audit_trail.write(build())
+            written += 1
+    return AuditRepairReport(checked=len(candidates), written=written)
 
 
 # ---- health -----------------------------------------------------------------------
