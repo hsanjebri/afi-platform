@@ -181,7 +181,13 @@ class SqlRepository:
         return StoredAlert(**row) if row else None
 
     def save_alerts(self, changes: list[tuple[StoredAlert, list[AlertHistoryEntry]]]) -> list[StoredAlert]:
-        """Insert (id None) or update each alert and append its history, all in one transaction."""
+        return [a for a, _ in self.save_alerts_with_history(changes)]
+
+    def save_alerts_with_history(
+        self, changes: list[tuple[StoredAlert, list[AlertHistoryEntry]]],
+    ) -> list[tuple[StoredAlert, list[AlertHistoryEntry]]]:
+        """Insert (id None) or update each alert and append its history, all in one transaction.
+        Returns each alert with the history rows inserted by this call (ids set)."""
         saved = []
         with _migrated(), self.engine.begin() as conn:
             for alert, entries in changes:
@@ -195,10 +201,13 @@ class SqlRepository:
                     res = conn.execute(update(alerts).where(alerts.c.id == alert.id).values(**row))
                     if res.rowcount != 1:
                         raise LookupError(f"stored alert {alert.id} vanished")
-                if entries:
-                    conn.execute(insert(alert_history), [
-                        e.model_dump(exclude={"id"}) | {"alert_id": alert.id} for e in entries])
-                saved.append(alert)
+                inserted = []
+                for e in entries:
+                    values = e.model_dump(exclude={"id"}) | {"alert_id": alert.id}
+                    new_hid = conn.execute(
+                        insert(alert_history).values(**values).returning(alert_history.c.id)).scalar_one()
+                    inserted.append(e.model_copy(update={"id": new_hid, "alert_id": alert.id}))
+                saved.append((alert, inserted))
         return saved
 
     def alert_history(self, alert_id: int) -> list[AlertHistoryEntry]:

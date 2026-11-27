@@ -40,5 +40,11 @@ class JsonRepository:
         raise ReadOnlyStore("RASSED_TENDER_SOURCE=json est en lecture seule : "
                             "les alertes ne sont enregistrées qu'avec la base (RASSED_TENDER_SOURCE=db)")
 
+    def save_alerts_with_history(
+        self, changes: list[tuple[StoredAlert, list[AlertHistoryEntry]]],
+    ) -> list[tuple[StoredAlert, list[AlertHistoryEntry]]]:
+        raise ReadOnlyStore("RASSED_TENDER_SOURCE=json est en lecture seule : "
+                            "les alertes ne sont enregistrées qu'avec la base (RASSED_TENDER_SOURCE=db)")
+
     def alert_history(self, alert_id: int) -> list[AlertHistoryEntry]:
         return []
