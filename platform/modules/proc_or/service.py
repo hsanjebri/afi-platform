@@ -15,7 +15,7 @@ from modules.proc_or.contract import (
     RunInfo, ScheduleRequest, ScheduleResult, Session, SessionLoad, TenderRisk, WhatIfRequest,
     WhatIfResult,
 )
-from modules.proc_or.durations import observed_durations
+from modules.proc_or.durations import observed_durations, thin_steps
 from modules.proc_or.risk import critical_path, lot_risk
 from modules.proc_or.simulate import Calendars, day_of, simulate_lot, N_STEPS
 
@@ -37,6 +37,7 @@ class Context:
         return RunInfo(as_of=self.as_of, n_runs=self.settings.n_runs, seed=self.settings.seed,
                        assumptions=assumptions(self), data_anomalies=self.anomalies,
                        observed_samples={k: len(v) for k, v in self.samples.items()},
+                       thin_steps=thin_steps(self.samples),
                        settings=self.settings)
 
 
@@ -80,7 +81,7 @@ def build_context(s: ORSettings, lots: list[TenderLot] | None = None, plan: list
             defaults["board"] = (f"tous les {s.board_every_days} j, ancré sur la dernière séance observée "
                                  f"({anchor})" if anchor else f"tous les {s.board_every_days} j")
     resolved = s.model_copy(update=upd)
-    samples, anomalies = observed_durations(lots)
+    samples, anomalies = observed_durations(lots, as_of)
     return Context(lots, plan, as_of, resolved, samples, anomalies,
                    Calendars.from_settings(resolved, as_of), defaults)
 

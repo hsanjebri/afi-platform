@@ -130,6 +130,7 @@ class RunInfo(BaseModel):
     assumptions: list[str]
     data_anomalies: list[DataAnomaly]
     observed_samples: dict[str, int]   # step -> number of observed durations
+    thin_steps: list[str] = []         # steps with fewer than 5 observed durations
     settings: ORSettings               # resolved (calendars explicit)
 
 
