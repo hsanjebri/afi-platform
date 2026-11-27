@@ -193,6 +193,7 @@ class Fact(_AgentModel):
     path: str | None = None
     value: Any = Field(default=None, repr=False)
     required: bool = False
+    sign_ambiguous: bool = False
 
 
 def _bindable(annotation: Any) -> bool:

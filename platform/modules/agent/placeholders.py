@@ -119,6 +119,16 @@ def find_spans(text: str) -> list[Span]:
 # ---------------------------------------------------------------------------------------------- facts
 
 
+@dataclass(frozen=True)
+class Occurrence:
+    """One call of `FactTable.issue`: the origin of a display, whether it made a new token or reused one."""
+    token: str
+    source: str
+    tool: str | None
+    path: str | None
+    required: bool
+
+
 class FactTable:
     """The facts of one run: one token per distinct display, numbered in order of first appearance."""
 
@@ -126,7 +136,7 @@ class FactTable:
         self._facts: list[Fact] = []
         self._by_display: dict[str, Fact] = {}
         self._by_token: dict[str, Fact] = {}
-        self._ambiguous: set[str] = set()
+        self._occurrences: list[Occurrence] = []
 
     @property
     def facts(self) -> list[Fact]:
@@ -141,9 +151,10 @@ class FactTable:
     def get(self, token: str) -> Fact | None:
         return self._by_token.get(token)
 
-    def is_sign_ambiguous(self, token: str) -> bool:
-        """True when a user span of this token had a sign-like neighbour that is not carried (never a number candidate)."""
-        return token in self._ambiguous
+    @property
+    def occurrences(self) -> list[Occurrence]:
+        """Every origin of every token, in order of issue (a shared token keeps the origin of each call)."""
+        return list(self._occurrences)
 
     def issue(self, display: str, *, kind: str, source: str, tool: str | None = None, path: str | None = None,
               value: Any = None, required: bool = False, sign_ambiguous: bool = False) -> Fact:
@@ -158,8 +169,9 @@ class FactTable:
             self._by_token[fact.token] = fact
         elif required and not fact.required:
             fact.required = True
-        if sign_ambiguous:
-            self._ambiguous.add(fact.token)
+        if sign_ambiguous and not fact.sign_ambiguous:
+            fact.sign_ambiguous = True
+        self._occurrences.append(Occurrence(fact.token, source, tool, path, required))
         return fact
 
 
@@ -320,11 +332,11 @@ def _standin(text: str, spans: list[tuple[int, int, str]]) -> str:
 def validate(draft: str, table: FactTable, required_tokens: Iterable[str] = ()) -> Validation:
     """V1 to V8 on the normalised draft; accepted only when no problem is found."""
     text = normalise_draft(draft)
-    if not text.strip():
+    spans = [(m.start(), m.end(), m.group(0)) for m in _TOKEN_RE.finditer(text)]
+    if not spans and not any(_is_letter(ch) for ch in text):
         return Validation(False, [Problem("blank")])
     if len(text) > MAX_DRAFT_CHARS:
         return Validation(False, [Problem("too_long")])
-    spans = [(m.start(), m.end(), m.group(0)) for m in _TOKEN_RE.finditer(text)]
     problems = [Problem(kind) for kind in alphabet_problems(_standin(text, spans))]
     for token in dict.fromkeys(t for _, _, t in spans):
         if token not in table:

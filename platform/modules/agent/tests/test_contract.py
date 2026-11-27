@@ -433,3 +433,9 @@ def test_constants_and_outcomes():
 def test_run_is_a_stub_until_the_graph_exists():
     with pytest.raises(NotImplementedError):
         c.run(spec(), AgentRequest(question="q"))
+
+
+def test_fact_sign_ambiguous_defaults_false():
+    fact = c.Fact(token="⟦F1⟧", display="7", kind="span", source="user")
+    assert fact.sign_ambiguous is False
+    assert c.Fact(token="⟦F1⟧", display="7", kind="span", source="user", sign_ambiguous=True).sign_ambiguous

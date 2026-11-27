@@ -137,7 +137,35 @@ def test_ambiguity_is_recorded_on_the_table():
     table = FactTable()
     masked = mask_text("- 7 et 9", table, "user")
     assert masked == "- ⟦F1⟧ et ⟦F2⟧"
-    assert table.is_sign_ambiguous("⟦F1⟧") and not table.is_sign_ambiguous("⟦F2⟧")
+    assert table.get("⟦F1⟧").sign_ambiguous and not table.get("⟦F2⟧").sign_ambiguous
+
+
+def test_sign_ambiguous_is_on_the_fact():
+    table = FactTable()
+    mask_text("- 7", table, "user")
+    assert table.get("⟦F1⟧").sign_ambiguous
+    table = FactTable()
+    assert mask_text("7 puis - 7", table, "user") == "⟦F1⟧ puis - ⟦F1⟧"
+    assert table.get("⟦F1⟧").sign_ambiguous
+    table = FactTable()
+    mask_text("- 7 puis 7", table, "user")
+    assert table.get("⟦F1⟧").sign_ambiguous
+    table = FactTable()
+    assert mask_text("-7", table, "user") == "⟦F1⟧"
+    assert not table.get("⟦F1⟧").sign_ambiguous
+
+
+def test_occurrences_keep_every_origin():
+    table = FactTable()
+    assert mask_text("délai 15", table, "user") == "délai ⟦F1⟧"
+    fact = table.issue("15", kind="number", source="tool", tool="lookup", path="days", value=15, required=True)
+    assert fact.token == "⟦F1⟧" and len(table) == 1
+    assert fact.source == "user" and fact.required
+    occurrences = table.occurrences
+    assert [(o.token, o.source, o.tool, o.path, o.required) for o in occurrences] == [
+        ("⟦F1⟧", "user", None, None, False), ("⟦F1⟧", "tool", "lookup", "days", True)]
+    occurrences.clear()
+    assert len(table.occurrences) == 2
 
 
 # ---- formatting
