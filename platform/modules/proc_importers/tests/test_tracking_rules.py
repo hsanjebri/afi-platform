@@ -158,3 +158,58 @@ def test_afi_failure_output_is_redacted(monkeypatch):
 
     monkeypatch.setattr(t, "compare_with_afi_sheet", known)
     assert t.afi_mismatch_keys("x") == (None, "AFI J120 column not found")
+
+
+ALL_HEADERS = {"R7": "J60", "S7": "J90", "P7": "J120", "T7": "J120 − 45"}
+AFI_OURS = {"R": datetime(2026, 10, 4), "S": datetime(2026, 11, 3),
+            "P": datetime(2026, 12, 3), "T": datetime(2026, 10, 19)}
+
+
+def build_all_columns(tmp_path, overrides=None):
+    """One tender, AFI J60/J90/J120/J120-45 columns filled with the expected dates."""
+    build(tmp_path, [tender()], headers=ALL_HEADERS)
+    path = tmp_path / "suivi_ao_2026.xlsx"
+    wb = openpyxl.load_workbook(path)
+    for letter, value in {**AFI_OURS, **(overrides or {})}.items():
+        wb[t.SHEET][f"{letter}{t.FIRST_ROW}"] = value
+    wb.save(path)
+    return tmp_path
+
+
+def test_compare_all_four_columns_agree(tmp_path):
+    assert t.compare_with_afi_sheet(build_all_columns(tmp_path)) == []
+
+
+@pytest.mark.parametrize("letter,milestone,afi_value", [
+    ("R", "j60", datetime(2026, 10, 5)),
+    ("S", "j90", datetime(2026, 11, 2)),
+    ("T", "j120_minus_45", datetime(2026, 10, 20)),
+])
+def test_compare_checks_other_milestone_columns(tmp_path, letter, milestone, afi_value):
+    res = t.compare_with_afi_sheet(build_all_columns(tmp_path, {letter: afi_value}))
+    assert [(m["row"], m["milestone"]) for m in res] == [(t.FIRST_ROW, milestone)]
+    assert res[0]["afi"] == afi_value.date()
+
+
+def test_importer_row_without_opening_has_no_j_dates(tmp_path):
+    raw = build(tmp_path, [tender(), {"n": 2, "ref": "AO 2/2026", "obj": "x"}])
+    rows = t.main(raw, tmp_path / "out", today=datetime(2026, 9, 1))
+    assert rows[1]["opening"] is None
+    for key in ("j60", "j90", "j120", "j120_minus_45"):
+        assert rows[1][key] is None
+    assert rows[1]["days_left_to_j120"] is None
+
+
+@pytest.mark.parametrize("header", [
+    "J120-45", "J120 - 45", "J120 − 45", "J120 – 45", "J120 — 45",
+    "J120–45", "j120—45"])
+def test_header_accepts_dash_variants(tmp_path, header):
+    wb = build(tmp_path, [tender()], headers={"P7": "J120", "R7": header})
+    ws = openpyxl.load_workbook(wb / "suivi_ao_2026.xlsx")[t.SHEET]
+    assert t.find_afi_j_columns(ws) == {"j120": "P", "j120_minus_45": "R"}
+
+
+def test_compare_flags_numeric_afi_cell_as_unparseable(tmp_path):
+    res = t.compare_with_afi_sheet(build(tmp_path, [tender(), tender(afi=46000, n=2)]))
+    assert [(m["row"], m["milestone"], m["afi"]) for m in res] == [
+        (t.FIRST_ROW + 1, "j120", "unparseable")]
