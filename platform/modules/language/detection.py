@@ -4,6 +4,7 @@ The script comes from letter counts. Candidates are scored by DISTINCT cue words
 asked only when the code is not confident; the code's caps (short text, mixed) bind every path, and strong code
 evidence is never overturned. Linear on long input: only the first MAX_DETECT_CHARS characters are read.
 """
+import unicodedata
 from collections import Counter
 
 from kernel.data_levels import DataLevel
@@ -52,13 +53,37 @@ _DE_CHARS = frozenset("äß")
 
 
 def _char_cues(word: str) -> dict[str, int]:
+    """Character cues of a word read before case folding ("ß" would become "ss", "İ" i plus a dot)."""
     out: dict[str, int] = {}
-    if any(c in _TR_CHARS for c in word) or "i̇" in word:  # "İ" casefolds to i + combining dot
+    low = word.lower()
+    if any(c in _TR_CHARS for c in low) or "İ" in word:
         out["tr"] = 2
-    if any(c in _DE_CHARS for c in word):
+    if any(c in _DE_CHARS for c in low):
         out["de"] = 2
-    if any(c in _FR_CHARS for c in word):
+    if any(c in _FR_CHARS for c in low):
         out["fr"] = 1
+    return out
+
+
+def _raw_char_cues(text: str, spans: list[tuple[int, int]]) -> dict[str, dict[str, int]]:
+    """Character cues by case-folded word, read from the original letters outside the protected spans."""
+    chars = list(text)
+    for start, end in spans:
+        for i in range(start, min(end, len(chars))):
+            chars[i] = " "
+    out: dict[str, dict[str, int]] = {}
+    run: list[str] = []
+    for c in chars + [" "]:
+        if c.isalpha() or unicodedata.category(c).startswith("M"):
+            run.append(c)
+            continue
+        if run:
+            word = "".join(run)
+            if not word.isascii():
+                cues = _char_cues(word)
+                if cues:
+                    out[word.casefold()] = cues
+            run = []
     return out
 
 
@@ -69,7 +94,7 @@ def _empty() -> Detection:
 
 def detect(text: str, *, level: DataLevel | None = None, use_model: bool = True) -> Detection:
     text = text[:MAX_DETECT_CHARS]
-    words = tokens.word_tokens(text, lexicon.ARABIZI_WORDS)
+    _facts, words, spans = tokens._scan(text, lexicon.ARABIZI_WORDS)
     arabic_letters, latin_letters = tokens.letter_counts(" ".join(words))
     if arabic_letters == 0 and latin_letters == 0:
         return _empty()
@@ -77,6 +102,7 @@ def detect(text: str, *, level: DataLevel | None = None, use_model: bool = True)
     candidates = CANDIDATES[script]
 
     occurrences = Counter(words)
+    raw_cues = _raw_char_cues(text, spans) if script == "Latn" else {}
     scores: dict[str, float] = {c: 0.0 for c in candidates}
     types: dict[str, int] = {c: 0 for c in candidates}  # distinct cue word types per candidate
     type_count: dict[str, dict[str, int]] = {c: {} for c in candidates}
@@ -87,7 +113,7 @@ def detect(text: str, *, level: DataLevel | None = None, use_model: bool = True)
             cue = {lang: table[key] for lang, table in _ARAB.items() if key in table}
         else:
             cue = {lang: table[word] for lang, table in _LATN.items() if word in table}
-            for lang, wt in _char_cues(word).items():
+            for lang, wt in raw_cues.get(word, {}).items():
                 cue[lang] = cue.get(lang, 0) + wt
         if not cue:
             continue
@@ -154,6 +180,11 @@ def detect(text: str, *, level: DataLevel | None = None, use_model: bool = True)
     if choice not in options:
         return result(top, code_conf, "code", "rejected")
     probability = float(decision.probabilities.get(choice, 0.0))
+    if choice != top and top_score > 0:
+        # a model that disagrees with evidence is itself evidence of uncertainty, adopted or not;
+        # with no evidence at all the code's top is only a tie-break and there is nothing to disagree with
+        cap = min(cap, MIXED_CAP)
+        code_conf = min(code_conf, cap)
     if probability < MODEL_ACCEPT_AT:
         return result(top, code_conf, "code", "rejected", choice)
     if choice != top and strong:
