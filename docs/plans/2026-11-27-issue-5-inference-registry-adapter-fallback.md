@@ -330,7 +330,7 @@ for confidential calls and adds no safety).
   `::test_full_queue_drops_and_counts`, `::test_failing_sink_counts_lost_and_logs`,
   `tests/test_service.py::test_slow_meter_store_does_not_delay_the_call`,
   `::test_meter_failure_does_not_reach_the_caller`,
-  `tests/test_guarantees_sql.py::test_database_down_does_not_delay_or_fail_calls`.
+  `tests/test_guarantees.py::test_database_down_does_not_delay_or_fail_calls`.
 - **G11 A task changes model by configuration only** (Done when).
   Test: `tests/test_guarantees.py::test_task_changes_model_by_configuration_only`.
 - **G12 Stream errors on the call itself.** `stream()` raises `UnknownTask`,
@@ -848,10 +848,10 @@ Every unit's Done when includes `lint-imports` green.
   and model, a `cached` row. Routing via `run_chain(..., started_at=started_at)` with
   `policy_for(task.priority)`; `ChatCall`/`EmbedCall` carry `require_local` from the gate;
   `usage.fallback_used = served_by != task.model`; cost from the serving model's prices;
-  one row per attempt plus `no_model`; `uuid4().hex` trace id. `decide`: instruction first,
-  then the caller's messages; `top_logprobs=20, max_tokens=1, temperature=0` or
-  `max_tokens=200, temperature=0`; `InvalidDecision` becomes
-  `ProviderError("invalid_response")`; `Decision(..., method=decide_mode)`. `embed`:
+  one row per attempt plus `no_model`; `uuid4().hex` trace id. `decide`: the caller's
+  messages, then the code-owned `instruction(...)` as the **last** message (role `user`), as
+  amended under "Build amendments" (A1 to A3); `InvalidDecision` becomes
+  `ProviderError("invalid_response")`; `Decision(..., method=<mode used for this call>)`. `embed`:
   `dimensions` from the chain. `stream`: not a generator function; gates, then `run_chain`
   with a per-model call that opens `chat_stream(..., stream_deadline=started_at + call_s)`
   and pulls the first event within the attempt budget; returns a generator of
@@ -942,15 +942,61 @@ Every unit's Done when includes `lint-imports` green.
     no sentinel in any captured record's message, args or `exc_text`, nor in `str()` or the
     formatted traceback of any exception raised to the test.
   - `test_stream_over_http_with_fallback_before_first_chunk`.
+  - `test_database_down_does_not_delay_or_fail_calls` (G10; no service needed, so it runs
+    in CI): `SqlSink` at `postgresql+psycopg://x:y@127.0.0.1:1/z`; ten calls return within
+    their bound; after `flush()`, `lost >= 10` and a `WARNING` was logged.
   `test_guarantees_sql.py` (`integration`):
   `test_blocked_call_is_recorded_by_the_writer_thread` (real `SqlSink` on a temporary
   migrated database with a `do_connect` listener recording the thread: after `flush()` one
-  `blocked` row exists, and no connect happened on the calling thread),
-  `test_database_down_does_not_delay_or_fail_calls` (`SqlSink` at
-  `postgresql+psycopg://x:y@127.0.0.1:1/z`: ten calls return within their bound; after
-  `flush()`, `lost >= 10` and a `WARNING` was logged).
+  `blocked` row exists, and no connect happened on the calling thread).
 - **Done when:** `cd platform && pytest modules/inference -rs` green with PostgreSQL and Redis
   up; `test_guarantees.py` under 60 s.
+
+## Build amendments (after waves 1 and 2)
+
+Decided by the planner from the implementers' reports; no audit round follows. They bind U12
+and U13 and override earlier wording where they differ.
+
+- **A1 Decisions over more than 20 options.** OpenAI-compatible APIs cap `top_logprobs` at
+  20. The service asks for `top_logprobs = min(20, number of options)`, and a call with
+  more than 20 options on a `logprobs` model uses the **verbalized** path for that call
+  (`max_tokens=200, temperature=0`); `Decision.method` reports the path actually used.
+  Tests (U12, `test_service.py`): `test_decide_with_20_options_uses_logprobs`,
+  `test_decide_over_20_options_uses_verbalized_on_a_logprobs_model`.
+- **A2 Which token position.** `ChatReply.top_logprobs` is one `dict[str, float]` per
+  generated token. The service passes to `from_logprobs` the **first position whose dict
+  holds at least one label** (tokens compared after `strip()` and upper-casing); if no
+  position holds one, the answer is invalid (`invalid_response`, fallback). The request
+  still uses `max_tokens=1`. Tests: `test_decide_uses_the_first_position_with_a_label`,
+  `test_decide_without_a_label_at_any_position_falls_back`.
+- **A3 Instruction placement.** The `decisions.instruction(...)` text is the **last**
+  message, role `user`, after the caller's messages (the fake adapter reads the options
+  from the last message). Test: `test_decide_puts_the_instruction_last`.
+- **A4 `run_chain` never raises.** When `value` is `None` (every attempt failed, budget spent,
+  or empty chain), the service raises the contract's `NoModelAvailable` with the task name,
+  the number of attempts and the error kinds only, and records the `no_model` row. Covered
+  by `test_all_models_fail_raises_no_model_available_with_no_payload_in_text`.
+- **A5 Cache calls.** `BoundedCache.get/set` always receive `limit_s=min(cache_timeout_s,
+  time left in the call)`; if that is `<= 0` the cache is skipped. `cacheable(...)` gets the
+  request's `temperature` for `generate` and `None` for `decide` and `embed`. Values are
+  JSON strings (`{"provider", "model", "payload"}`), parsed back on a hit; an unparsable
+  value is a miss.
+- **A6 Meter.** `error_kind` is `ProviderError.kind`, or `unexpected`, never exception text.
+  Every test that builds an `AsyncMeter` calls `close()` in a `finally` or fixture.
+- **A7 Registry and gate.** The single registry instance lives in `runtime()` (U11). Chains
+  include disabled models; the gate filters them.
+- **A8 HTTP facts the service and tests rely on.** No `Retry-After` reaches adapters
+  (backoff comes from settings). Silence may surface as `timeout` or `deadline`; tests
+  accept either. A missing usage counts 0 tokens; a stream ending without `[DONE]` is
+  `invalid_response` (before the first chunk: fallback; after it: `StreamInterrupted`).
+  Test (U12, `test_stream.py`): `test_stream_ending_without_done_after_first_chunk_is_interrupted`.
+- **A9 Image-test stage.** Nothing new is needed beyond the `openssl` command inside the
+  platform image (shipped by `python:3.12-slim` through `ca-certificates`); the stage should
+  confirm it once with `docker run --rm afi-platform:dev openssl version`.
+- **A10 CI coverage of U13.** `test_guarantees.py` needs neither PostgreSQL nor Redis (fake
+  servers, `MemoryCache`, `MemorySink`, and an unreachable database URL for the
+  database-down test), so it runs in today's CI; only `test_guarantees_sql.py` is
+  `integration`.
 
 ## Dispatch waves
 
