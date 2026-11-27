@@ -1,7 +1,7 @@
 # Retrieval module: BGE-M3 embeddings, pgvector, hybrid search with sources
 
 - **Issue:** #10 (kata `3hec`)
-- **Status:** Draft, revised after audit round 1 (rulings of the decision-maker on #10 applied)
+- **Status:** Ready for build after two audit rounds (the cap); rulings A1-A7 and B1-B5 of the decision-maker on #10 applied
 - **Kind / product:** foundations · platform
 - **Modules touched:** `platform/modules/retrieval`, `platform/modules/inference/registry.yaml` (append only) and the registry-pinning assertions of two inference tests (ruling A1), `platform/kernel/tests/test_migrations_all.py`, `platform/app/tests/`, `README.md`
 - **Plan item:** S1-09 (phase 1, wave 1)
@@ -162,6 +162,20 @@ Posted on #10 under "Ruling after audit round 1":
   read-only `REPEATABLE READ` snapshot, re-reads the profile, refuses unless its full model
   reference equals the query vector's, and selects and fetches as A2 says.
 
+Posted on #10 under "Ruling after audit round 2":
+
+- **B1** Validation refuses any string field, dict key or string value that does not encode as
+  UTF-8 (lone surrogates), besides NUL. The store wraps **every** exception raised during a
+  database operation into `StoreFailure(operation, error_class)`, nothing chained.
+- **B2 Stale level.** Inside the snapshot, refuse unless the collection's highest level is not
+  above the level the query was embedded at.
+- **B3 SQL parameter logging.** The retrieval SQL adapter uses its own engine, created with
+  `hide_parameters=True` from the configured database URL and injectable in tests;
+  `kernel/db.py` is not changed.
+- **B4 Error rebuild** with `PydanticCustomError`: original type, fixed message, top-level
+  `loc` only, input hidden.
+- **B5** U5 depends on U1; waves unchanged.
+
 ### Shape
 
 ```
@@ -181,6 +195,7 @@ contract.search(query, collection, k, filters, level) ─▶ service.Retrieval.s
    ─▶ with store.snapshot(collection) as snap:            (one read-only REPEATABLE READ transaction)
         snap.profile() again ─▶ refuse unless it holds exactly one reference, equal to the query's
         (an empty profile now gives [])
+        ─▶ refuse (CollectionChanged) if its highest level is above the level the query was embedded at (B2)
         ─▶ snap.vector_candidates + snap.text_candidates ─▶ fusion.rrf ─▶ snap.fetch(keys, same conditions)
    ─▶ Hits
 ```
@@ -286,8 +301,9 @@ class Document(_PrivateModel):            # validation errors: top-level field a
     citation: dict[str, CitationValue] = {}   # article, version, page...: copied verbatim
     metadata: dict[str, CitationValue] = {}   # filterable by exact match
     def data_level(self) -> DataLevel     # effective_level(self.level)
-    # NUL ("\x00") refused in id, source, title, text, and in every key and string value of
-    # citation and metadata (PostgreSQL text cannot hold it)
+    # Refused in id, source, title, text, and in every key and string value of citation and
+    # metadata: NUL ("\x00", PostgreSQL text cannot hold it) and any string that does not
+    # encode as UTF-8 (`s.encode("utf-8")` raises, e.g. a lone surrogate "\ud800") (B1)
 
 class ModelRef(BaseModel):
     model_id: str; model_name: str; dimensions: int
@@ -308,6 +324,7 @@ class DocumentRefused(RetrievalError)          # carries the document id or batc
 class EmbeddingModelMismatch(RetrievalError)   # carries `expected` and `got` ModelRef(s)
 class StoreError(RetrievalError)               # carries only `operation` and `error_class`
 class StoreNotMigrated(StoreError)
+class CollectionChanged(RetrievalError)        # carries `embedded_level` and `current_level` only (B2)
 
 def index(documents: list[Document]) -> IndexReport
 def search(query: str, collection: str, k: int = 5,
@@ -319,11 +336,16 @@ def health() -> ModuleHealth
 
 `_PrivateModel` is retrieval's own base (not imported from inference). On a
 `ValidationError` it builds a new one, outside the `except` block (so no `__context__`
-reaches it), whose every line is `{"type": <original type>, "loc": (<top-level field
-name>,) or (), "msg": <the type again>, "input": "<hidden>"}`: no value, no nested key, no
-custom validator message. `search` validates its arguments through a private
-`_SearchArgs(_PrivateModel)` (query, collection, k, filters, level) so a filter key gets the
-same treatment; argument errors are therefore `ValidationError`s with the same redaction.
+reaches it), with `ValidationError.from_exception_data(<model name>, lines, hide_input=True)`
+where every line is `{"type": PydanticCustomError(<original type string>, "invalid value"),
+"loc": (<top-level field name>,) or (), "input": "<hidden>"}` (B4). Built-in error types are
+never re-used directly (they need their context, e.g. `value_error` needs `error` and
+`greater_than_equal` needs `ge`, and rebuilding them without it raises `TypeError`); the
+custom error keeps the original type string, a fixed message, no context, no value, no nested
+key. `search` validates its arguments through a private `_SearchArgs(_PrivateModel)` (query,
+collection, `k` with `ge=1, le=MAX_K`, filters, level), with the same NUL and UTF-8 refusals
+on the query and on filter keys and string values, so a filter key gets the same treatment;
+argument errors are therefore `ValidationError`s with the same redaction.
 
 `DataLevel` and `effective_level` come from `kernel.data_levels`; `EmbedRequest`,
 `EmbedResult`, `embed`, `list_models`, `list_tasks` from `modules.inference.contract` only.
@@ -382,7 +404,7 @@ searched again.
   `stream` or `decide` of the inference contract. `test_service.py::test_retrieval_never_calls_generation`
   (AST scan of the package sources).
 - **R11 No text in errors or logs.** Every error raised by retrieval (`DocumentRefused`,
-  `EmbeddingModelMismatch`, `StoreError`, `RetrievalError`, `ValueError`) carries ids, model
+  `EmbeddingModelMismatch`, `CollectionChanged`, `StoreError`, `RetrievalError`, `ValueError`) carries ids, model
   references, positions, counts, operation names and exception class names only: never
   document text, titles, sources, citation or metadata keys or values, excerpts, the query
   or filter keys. Retrieval logs nothing about content. `test_service.py::test_errors_never_carry_text`.
@@ -401,7 +423,14 @@ searched again.
   `test_hybrid_sql.py::test_reindex_committed_between_embedding_and_snapshot_is_refused` (named
   by ruling A7: the fake embedder, before returning, re-indexes every document of the
   collection on another connection under a different model reference and commits; `search`
-  raises `EmbeddingModelMismatch` and returns no hit). The
+  raises `EmbeddingModelMismatch` and returns no hit). Inside the same snapshot, `search` also
+  refuses with `CollectionChanged` unless the re-read profile's highest level is not above the
+  level the query was embedded at (B2), so a query is never run against a collection more
+  sensitive than its embedding call was cleared for:
+  `test_hybrid_sql.py::test_confidential_reindex_between_profile_and_snapshot_is_refused`
+  (named by ruling B2: public collection; the fake embedder, before returning, re-indexes one
+  document as `confidential` under the same model reference and commits; `search` raises
+  `CollectionChanged` and returns no hit) and `test_service.py::test_stale_level_refused`. The
   fetch re-applies `collection`, the full model reference and the filters, so a returned
   passage always meets the conditions it was ranked under; a key the fetch does not return is
   dropped, never replaced. `test_store_sql.py::test_snapshot_ignores_commit_between_candidates_and_fetch`,
@@ -410,15 +439,26 @@ searched again.
   document on another connection with another model and with metadata that fails the
   filters, and commits; the returned hits equal those of the same search without the hook, and
   none carries another model reference or fails the filters).
-- **R14 SQL errors leak nothing (A3).** Every SQLAlchemy error (`sqlalchemy.exc.SQLAlchemyError`,
-  which includes `DBAPIError` and `StatementError`) inside `SqlStore` is caught, reduced to
-  `(operation, class name of the driver exception, else of the SQLAlchemy exception)`, and
-  re-raised as `StoreFailure` **after** leaving the `except` block, so the new exception has
-  neither `__cause__` nor `__context__`; nothing is logged. `UndefinedTable` becomes
-  `TablesMissing`. The service maps them to `StoreError` / `StoreNotMigrated` the same way.
-  `test_store_sql.py::test_sql_error_carries_no_parameter` (an excerpt with a NUL and a marker
-  inserted directly through the store: the error's `str`, `repr`, `args`, `__cause__`,
-  `__context__` and the captured logs at DEBUG for every logger contain no marker),
+- **R14 Store errors and SQL logs leak nothing (A3, B1, B3).** **Every** exception
+  (`Exception`, not only `SQLAlchemyError`: psycopg's parameter encoding raises a bare
+  `UnicodeEncodeError` carrying the text) raised during a database operation inside
+  `SqlStore` (and its `Snapshot`) is caught, reduced to `(operation, class name of the driver
+  exception when there is one, else of the exception)`, and re-raised as `StoreFailure`
+  **after** leaving the `except` block, so the new exception has neither `__cause__` nor
+  `__context__`; nothing is logged. `UndefinedTable` becomes `TablesMissing`; `ModelConflict`
+  (raised by the store itself) passes through unchanged. The service maps them to `StoreError`
+  / `StoreNotMigrated` the same way. The store's default engine is its own, created with
+  `hide_parameters=True` (B3), so SQLAlchemy's own statement logging never prints parameters.
+  Tests: `test_store_sql.py::test_sql_error_carries_no_parameter` (an excerpt with a NUL and a
+  marker inserted directly through the store: the error's `str`, `repr`, `args`, `__cause__`,
+  `__context__` contain no marker), `test_store_sql.py::test_unicode_encode_error_carries_no_marker_or_cause`
+  (named by ruling B1: a record whose source holds `"\ud800"` and a marker, inserted directly
+  through the store, forces a `UnicodeEncodeError`; the `StoreFailure` has no marker in `str`,
+  `repr` or `args` and `__cause__`/`__context__` are `None`),
+  `test_store_sql.py::test_sql_parameters_never_logged` (named by ruling B3: with
+  `caplog.set_level(logging.INFO, logger="sqlalchemy.engine")`, an insert and a search through
+  a store on `make_engine(url)` leave no marker in the captured logs; a control engine built
+  without `hide_parameters` on the same calls does show the marker, proving the capture works),
   `test_hybrid_sql.py::test_marker_never_reaches_error_or_logs` (named by ruling A3, through
   `Retrieval.index` with a store whose engine is pointed at a database without the table, and
   with a NUL-bearing document refused at validation: the marker is in no error and no log).
@@ -427,7 +467,14 @@ searched again.
   `test_contract.py::test_citation_key_marker_never_in_validation_error` (named by ruling A5:
   a citation `{marker: []}` is refused and the marker appears neither in `str(error)`, nor in
   `repr(error)`, nor in `error.errors()`, nor in `error.json()`), plus the same for a
-  metadata key, a filter key and a text value.
+  metadata key, a filter key and a text value. The rebuild itself (B4):
+  `test_contract.py::test_sanitized_errors_keep_type_and_drop_everything_else` (named by ruling
+  B4: a blank `source` gives type `value_error`, `k=0` gives `greater_than_equal`, a citation
+  `{marker: []}` gives the nested-key case; each rebuilt error constructs without `TypeError`,
+  keeps its original type, has `loc` of exactly one top-level field, the fixed message, no
+  `ctx`, and input hidden). `test_contract.py::test_lone_surrogate_in_source_is_refused` (named
+  by ruling B1: a `source` of a marker plus `"\ud800"` is refused at validation, and the marker
+  is in neither the error's `str` nor `errors()`).
 
 ### Chunking (`chunking.py`, pure)
 
@@ -467,7 +514,13 @@ first rank. Sorted by `(-score, key)`. `search` fetches the first `k` keys.
 
 ### Store API (`adapters/sql.py`)
 
-- `SqlStore(engine: Engine | None = None)`; engine defaults to `kernel.db.get_engine()`.
+- `make_engine(url: str) -> Engine`: `create_engine(url, pool_pre_ping=True,
+  connect_args={"connect_timeout": 3}, hide_parameters=True)` (B3). `default_engine()`
+  returns `make_engine(get_settings().database_url)`, cached per URL (an `lru_cache` keyed on
+  the URL string), so `kernel.testing.configured_database` repoints it. `kernel/db.py` is not
+  changed.
+- `SqlStore(engine: Engine | None = None)`; engine defaults to `default_engine()`; tests
+  inject theirs.
 - `replace(collection, document_ids, records, ref) -> tuple[int, int]` (replaced, inserted):
   one `engine.begin()`; `SELECT pg_advisory_xact_lock(hashtext('retrieval:' ||
   :collection))`; delete chunks of `(collection, document_id IN ids)`; if any remaining chunk
@@ -503,7 +556,7 @@ exists; `degraded` with `embed_task_registered: False` when it does not; `down` 
 
 - **Retrieval's own seam**, used by the module's tests: `service.Retrieval(store=None,
   embed=None, list_models=None, list_tasks=None, _after_candidates=None)`; `None` means
-  `SqlStore()` built from `kernel.db.get_engine()` at call time, and the functions of
+  `SqlStore()` on `adapters/sql.default_engine()` at call time, and the functions of
   `modules.inference.contract`. The injected `embed` has exactly the inference contract's
   signature (`EmbedRequest -> EmbedResult`) and `list_models` returns inference `ModelSpec`s,
   so fakes are typed against the inference contract. The contract functions use `Retrieval()`
@@ -560,10 +613,11 @@ Paths are relative to `platform/` unless they start with `README.md`.
   only), `modules/retrieval/tests/test_contract.py`.
 - **Change:** write the contract exactly as in Approach > Contract: constants,
   `CitationValue`, retrieval's own `_PrivateModel` with the R15 redaction, `_SearchArgs`,
-  `Document` with its validators (including NUL refusal in every string field, key and string
-  value), `ModelRef`, `IndexReport`, `Hit`, the five exceptions (`StoreError` with
-  `operation` and `error_class` attributes, `EmbeddingModelMismatch` with `expected` and
-  `got`), and `index`, `search`, `delete_documents` delegating lazily to `service`
+  `Document` with its validators (refusing NUL and any non-UTF-8-encodable string in every
+  string field, key and string value, B1), `ModelRef`, `IndexReport`, `Hit`, the six
+  exceptions (`StoreError` with `operation` and `error_class` attributes,
+  `EmbeddingModelMismatch` with `expected` and `got`, `CollectionChanged` with
+  `embedded_level` and `current_level`), and `index`, `search`, `delete_documents` delegating lazily to `service`
   (`service.index(documents)`, `service.search(query, collection, k, filters, level)`,
   `service.delete_documents(collection, document_ids)`). `search` validates through
   `_SearchArgs` before delegating. Leave `health()` returning `stub_health(...)` with
@@ -583,6 +637,10 @@ Paths are relative to `platform/` unless they start with `README.md`.
   `test_text_marker_never_in_validation_error`, `test_filter_key_marker_never_in_search_error`
   (`contract.search` with a filter `{marker: []}` raises before reaching the service; marker
   absent), `test_validation_error_has_no_context` (`__cause__` and `__context__` are `None`),
+  `test_lone_surrogate_in_source_is_refused` (B1, as described in R15),
+  `test_non_utf8_refused_everywhere` (a lone surrogate in each string field, a citation key and
+  value, a metadata key and value, the query and a filter key),
+  `test_sanitized_errors_keep_type_and_drop_everything_else` (B4, as described in R15),
   `test_search_argument_bounds` (`k` 0 and 51 refused, 1 and 50 pass validation; a query of
   2000 characters passes, 2001 refused; blank query refused), `test_hit_carries_level_citation_and_model`.
   Tests that must reach the service patch it; the stub raises `NotImplementedError` after
@@ -627,10 +685,11 @@ Paths are relative to `platform/` unless they start with `README.md`.
   - `adapters/sql.py`: `metadata = MetaData(schema="retrieval")`, the `chunks` `Table`
     (matching the migration), the `Vector` `UserDefinedType`, frozen dataclasses
     `ChunkRecord` (all table columns except `tsv`), `CollectionProfile`, `Candidate`, and
-    `SqlStore` with `replace`, `delete`, `snapshot` and the `Snapshot` methods, exactly as in
-    Approach > Store API, Full-text, R13 and R14. Every public method wraps its SQL in the R14
-    pattern (one helper, for example a context manager that records the failure and a
-    `raise` after the `with` block).
+    `make_engine`, `default_engine`, and `SqlStore` with `replace`, `delete`, `profile`,
+    `snapshot` and the `Snapshot` methods, exactly as in Approach > Store API, Full-text, R13
+    and R14. Every public method wraps its database work in the R14 pattern, catching
+    `Exception` (B1), through one helper (for example a context manager that records the
+    failure and a `raise` after the `with` block); `ModelConflict` is re-raised as is.
   - `kernel/tests/test_migrations_all.py`: add `"retrieval": {"alembic_version", "chunks"}` to
     `EXPECTED_RELATIONS`. No other change.
 - **Tests (`test_store_sql.py`, `integration` marker, `skipif(not db_available())`, a
@@ -654,14 +713,18 @@ Paths are relative to `platform/` unless they start with `README.md`.
   replaces a candidate document on another connection and commits; `fetch` returns the
   pre-commit rows), `test_missing_table_raises_tables_missing` (a temporary database not
   upgraded), `test_sql_error_carries_no_parameter` (R14: a record whose excerpt holds a NUL and
-  a marker; `caplog` at DEBUG on the root logger).
+  a marker), `test_unicode_encode_error_carries_no_marker_or_cause` (B1, as described in R14),
+  `test_sql_parameters_never_logged` (B3, as described in R14, with its control engine),
+  `test_default_engine_hides_parameters` (`default_engine().hide_parameters is True`, and it
+  follows the URL set by `configured_database`).
 - **Done when:** with `DATABASE_URL` set: `cd platform && pytest modules/retrieval
   kernel/tests/test_migrations_all.py -rs` is green with no skip.
 
 ### U5: retrieval service and health
 
 - **Module:** `modules/retrieval`
-- **Depends on:** U2 (contract), U3 (chunking, fusion), U4 (store)
+- **Depends on:** U1 (its health test needs `retrieval.embed` registered, B5), U2 (contract),
+  U3 (chunking, fusion), U4 (store)
 - **Files:** `modules/retrieval/service.py`, `modules/retrieval/contract.py` (only `health()`
   and the removal of `PLANNED`), `modules/retrieval/tests/test_contract.py` (only the removal
   of the two stub tests), `modules/retrieval/tests/fakes.py`,
@@ -673,7 +736,8 @@ Paths are relative to `platform/` unless they start with `README.md`.
   model reference is resolved with the injected `list_models` after the embed calls. `search`
   follows the A7 order of Approach > Shape: `store.profile`, the embed call outside any
   transaction, then `store.snapshot(collection, after_candidates=self._after_candidates)` for
-  the second profile read, the reference check, the candidates and the fetch.
+  the second profile read, the reference check, the level check (B2), the candidates and the
+  fetch.
   Map `ModelConflict` to `EmbeddingModelMismatch`, `TablesMissing` to `StoreNotMigrated` and
   `StoreFailure` to `StoreError`, each raised outside the `except` block (no chained context);
   let inference errors (`PolicyBlocked`, `NoModelAvailable`, `UnknownTask`) propagate
@@ -696,7 +760,9 @@ Paths are relative to `platform/` unless they start with `README.md`.
   `test_search_refused_when_collection_holds_two_models`,
   `test_search_reads_inside_one_snapshot` (the stub store records that profile, candidates and
   fetch were called on one snapshot object), `test_no_transaction_open_during_query_embedding`
-  (R12, A7), `test_policy_blocked_propagates_and_nothing_stored`,
+  (R12, A7), `test_stale_level_refused` (B2: the first profile is public, the snapshot profile
+  holds a confidential chunk under the same reference; `CollectionChanged`, no candidate
+  query), `test_policy_blocked_propagates_and_nothing_stored`,
   `test_store_failure_becomes_store_error_without_context` (the stub raises
   `StoreFailure("replace", "DataError")`; the contract error carries exactly those two
   strings, `__cause__` and `__context__` are `None`), `test_errors_never_carry_text` (a marker
@@ -706,7 +772,7 @@ Paths are relative to `platform/` unless they start with `README.md`.
   except `tests/`: no name or attribute `generate`, `stream`, `decide` imported from or
   accessed on the inference contract), `test_health_ok_when_task_registered`,
   `test_health_degraded_when_task_missing`, `test_health_down_when_registry_fails`,
-  `test_health_opens_no_database_connection` (stub store and `get_engine` patched to raise).
+  `test_health_opens_no_database_connection` (stub store, and `default_engine` and `get_engine` patched to raise).
 - **Done when:** `cd platform && pytest modules/retrieval app/tests/test_api.py -rs &&
   lint-imports` is green.
 
@@ -735,7 +801,8 @@ Paths are relative to `platform/` unless they start with `README.md`.
   `test_reindexing_every_document_switches_model`, `test_delete_documents_then_new_model`,
   `test_reindex_committed_between_candidates_and_fetch_changes_nothing` (A2, as described in
   R13), `test_reindex_committed_between_embedding_and_snapshot_is_refused` (A7, as described
-  in R13), `test_marker_never_reaches_error_or_logs` (A3, as described in R14),
+  in R13), `test_confidential_reindex_between_profile_and_snapshot_is_refused` (B2, as
+  described in R13), `test_marker_never_reaches_error_or_logs` (A3, as described in R14),
   `test_search_is_deterministic` (three runs identical; two identical texts under different
   ids ordered by id), `test_filters_exact_match`, `test_hit_level_is_document_level`,
   `test_same_id_in_two_collections_is_two_documents`,
@@ -793,7 +860,7 @@ Paths are relative to `platform/` unless they start with `README.md`.
 | Wave | Units | Why these can run together |
 | --- | --- | --- |
 | 1 | U1, U2, U3, U4 | No dependency between them; disjoint files (U1 inference files; U2 `contract.py`, `service.py`, `test_contract.py`; U3 `chunking.py`, `fusion.py` and their tests; U4 migration, `adapters/`, `test_store_sql.py`, `kernel/tests/test_migrations_all.py`) |
-| 2 | U5 | Needs U2's contract, U3's functions and U4's store; edits `service.py`, `contract.py` and `test_contract.py` after U2 |
+| 2 | U5 | Needs U1's registered task (health test), U2's contract, U3's functions and U4's store; edits `service.py`, `contract.py` and `test_contract.py` after U2 |
 | 3 | U6, U7 | U6 needs U5; U7 needs U1 and U5; disjoint files |
 
 ## Test strategy
@@ -818,7 +885,8 @@ Paths are relative to `platform/` unless they start with `README.md`.
 
 - Empty index list; a single document; a document of exactly 1200 characters, and 1201.
 - A text with no whitespace; a text that is only punctuation (embedded, stored, full-text
-  gives no lexeme); Arabic text; mixed French and Arabic; a NUL anywhere (refused).
+  gives no lexeme); Arabic text; mixed French and Arabic; a NUL or a lone surrogate anywhere
+  (refused at validation).
 - A query with tsquery operators or quotes; a query of only punctuation; a query of exactly
   2000 and 2001 characters; `k` = 0, 1, 50, 51.
 - An empty collection (no model call); a collection with one public and one confidential
@@ -873,8 +941,9 @@ Paths are relative to `platform/` unless they start with `README.md`.
   `kernel/tests/test_migrations_all.py`. Uses the `vector` extension from `kernel_0001`; the
   kernel downgrade drops the extension without `CASCADE`, after the module downgrade has
   dropped the table (reverse owner order), so the round trip holds.
-- **Shared engine:** retrieval uses `kernel.db.get_engine()` unchanged; the R14 wrapping makes
-  `hide_parameters` unnecessary for retrieval, and the kernel engine is not modified.
+- **Engine:** retrieval uses its own engine (`adapters/sql.default_engine()`, built from the
+  configured database URL with `hide_parameters=True`, B3); `kernel/db.py` and its shared
+  engine are not modified. One more connection pool per process, small.
 - **Import-linter:** `pyproject.toml:58-83` unchanged; retrieval's new imports are all through
   `modules.inference.contract` or `kernel`.
 - **Roles, events, jobs, screens:** none. No HTTP route is added (a search route belongs with
@@ -976,3 +1045,44 @@ decision-maker's "Ruling after audit round 1" on #10.
   implementation exists yet). The snapshot guarantee, the `vector_dims` `CHECK`, Arabic
   tokenisation and the error sanitising are each pinned by a named SQL test that runs in CI
   with `AFI_TESTS_FORBID_SKIPS=1`.
+
+### Round 2 (final)
+
+Codex round 2 (`gpt-6.1-sol`, effort `max`, read-only), then the decision-maker's amendment A7
+(before round 2) and "Ruling after audit round 2" (B1-B5). No round 3.
+
+- **Audit verdict:** SOUND WITH FIXES.
+- **Red team verdict:** DO NOT IMPLEMENT.
+- **Raised and fixed:**
+  - *Malformed Unicode escapes redaction* (red team blocker). A lone surrogate passed
+    validation and psycopg's encoder raised a bare `UnicodeEncodeError` carrying the text,
+    outside the `SQLAlchemyError` catch. Now validation refuses any non-UTF-8-encodable string
+    (fields, keys, values, query, filter keys), and the store wraps every `Exception` of a
+    database operation (B1, R14, R15). Tests: `test_lone_surrogate_in_source_is_refused`,
+    `test_non_utf8_refused_everywhere`, `test_unicode_encode_error_carries_no_marker_or_cause`.
+  - *Query classification can become stale* (red team). Between the short profile read and
+    the snapshot, a confidential re-index under the same reference passed the reference check.
+    Now the snapshot also refuses with `CollectionChanged` when the collection's highest level
+    is above the level the query was embedded at (B2, R13, Shape). Tests:
+    `test_confidential_reindex_between_profile_and_snapshot_is_refused`,
+    `test_stale_level_refused`.
+  - *Exception wrapping does not prevent SQL parameter logging* (audit). The shared engine
+    logs parameters when the `sqlalchemy.engine` logger is at INFO, and the planned root-logger
+    capture could not see it. Now the store has its own `hide_parameters=True` engine
+    (`make_engine`, `default_engine`), `kernel/db.py` untouched (B3, R14). Tests:
+    `test_sql_parameters_never_logged` (with a control engine proving the capture),
+    `test_default_engine_hides_parameters`.
+  - *Pydantic error reconstruction fails* (audit). Rebuilding built-in types without their
+    context raises `TypeError`. Now every line is a `PydanticCustomError` with the original
+    type string and a fixed message, top-level `loc`, input hidden (B4). Test:
+    `test_sanitized_errors_keep_type_and_drop_everything_else` (`value_error`,
+    `greater_than_equal`, nested dict key).
+  - *Missing U5 dependency on U1* (audit). Added (B5); waves unchanged, since U1 was already in
+    wave 1.
+  - *A7, from the decision-maker before round 2*: no transaction is held across the query
+    embedding (recorded in round 1's list above).
+- **Raised and rejected:** none.
+- **File lists:** unchanged; no new file. `CollectionChanged` lives in U2's `contract.py`;
+  `make_engine`/`default_engine` in U4's `adapters/sql.py`.
+- **Could not be checked:** PostgreSQL behaviour (the reviewers' database probe failed again);
+  covered by the named SQL tests above, which CI runs without skips.
