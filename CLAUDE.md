@@ -26,20 +26,21 @@ the Director General what to do first. It runs on the shared platform defined by
 - Docker Compose locally; Railway for hosting
 
 ## Modules for Rassed
-- `proc_importers`: AFI Excel files (start from `afi_data/scripts/import_tracking.py` and `import_plan.py`)
-- `proc_rules`: rule catalogue in YAML (start from `afi_data/rules/rules_draft.yaml`)
+- `proc_importers`: AFI Excel files (start from `data/rassed/scripts/import_tracking.py` and `import_plan.py`)
+- `proc_rules`: rule catalogue in YAML (start from `data/rassed/rules/rules_draft.yaml`)
 - `proc_legal`: decree and guides indexed by article and version, search with citations
 - `proc_contracts`: tenders, lots, life-cycle events, alerts
 - `proc_or`: critical path, offer-expiry risk (Monte Carlo), commission scheduler (CP-SAT),
   what-if simulator, "what would save this tender"
 - `insights`: dashboard views (expiry watchlist, portfolio status, bottleneck by step, plan vs reality)
-- Each module exposes `contract.py` (typed functions + Pydantic models); no cross-module imports otherwise.
+- Each module exposes `contract.py` (typed functions + Pydantic models); no cross-module imports otherwise
+  (enforced by import-linter: `lint-imports` in `platform/`, also run by pytest and CI).
 
 ## Data
-- `afi_data/raw/`: AFI originals (never modify)
-- `afi_data/clean/tenders_2026.json`: one row per tender lot, ISO dates, status, j60/j90/j120, evaluation_days
-- `afi_data/clean/plan_2026.json`: annual plan, planned months as YYYY-MM
-- `afi_data/DATA_NOTES.md`: column meanings, findings, missing data
+- `data/rassed/raw/`: AFI originals (never modify)
+- `data/rassed/clean/tenders_2026.json`: one row per tender lot, ISO dates, status, j60/j90/j120, evaluation_days
+- `data/rassed/clean/plan_2026.json`: annual plan, planned months as YYYY-MM
+- `data/rassed/DATA_NOTES.md`: column meanings, findings, missing data
 - AFI's internal rules found in their formulas: J120 = opening + 121 days; evaluation target 15 days
   (internal, inactive until AFI's note).
 - Labelled sample data only for what AFI did not provide (execution, payments, penalty rates).

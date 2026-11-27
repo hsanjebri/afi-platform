@@ -17,3 +17,7 @@ data/rassed/DATA_NOTES.md
 # IDE
 .idea/
 .vscode/
+
+# Dalila data: shared outside git (only the README is tracked)
+data/dalila/*
+!data/dalila/README.md
