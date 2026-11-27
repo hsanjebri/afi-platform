@@ -1,13 +1,59 @@
 # web — écrans Next.js
 
-Interface web commune (Next.js + TypeScript, next-intl pour le français et l'arabe RTL, Recharts).
+Interface web commune (Next.js 16 + TypeScript, next-intl pour le français et l'arabe RTL).
 Elle ne calcule rien : elle affiche ce que renvoie l'API de `platform/`.
 
 ```
-web/app/
-  (rassed)/   écrans Rassed : veille J120, fiche AO (risque, chemin critique), planning des séances, « et si »
-  (dalila)/   espace réservé (Dalila)
-  (admin)/    espace réservé (administration)
+web/
+  app/[locale]/
+    sign-in/      connexion (formulaire, actions serveur signIn / signOut)
+    (rassed)/     écrans Rassed : veille J120, fiche AO, planning des séances, « et si »
+    (dalila)/     espace Dalila
+    (admin)/      administration (comptes, invitations, rôles)
+  components/     console partagée (navigation des espaces, utilisateur, langue, déconnexion)
+  i18n/           routage fr/ar (fr par défaut, préfixe toujours présent : /fr/..., /ar/...)
+  lib/            règles pures testées : accès aux espaces, redirections sûres, sessions
+  messages/       textes fr.json et ar.json (mêmes clés, vérifié par les tests)
+  proxy.ts        redirige vers la connexion une page de console sans cookie de session
+  tests/          tests unitaires (vitest)
 ```
 
-État : dossiers réservés. L'ossature Next.js arrive dans la branche `feat/frontend`.
+## Lancer
+
+```bash
+cd web
+npm ci                      # .npmrc active legacy-peer-deps (bogue npm 9/10 sur cet arbre)
+cp .env.example .env.local
+npm run dev                 # http://localhost:3000
+npm test                    # tests unitaires
+npm run typecheck && npm run build
+```
+
+## Connexion
+
+- `AUTH_MODE=api` (défaut) : le serveur Next.js appelle l'API d'identité (#7) :
+  `POST /auth/login` `{email, password}` → cookie de session (nom : `API_SESSION_COOKIE`, défaut `afi_session`) ;
+  `GET /auth/me` → l'utilisateur (`id`, `display_name`, `email`, `roles`) ou 401 ; `POST /auth/logout`.
+  Ces routes suivent le plan de #7 ; à aligner quand #7 est fusionné.
+- `AUTH_MODE=dev` : comptes de test locaux (`lib/auth/dev.ts`, mot de passe `dev`) tant que #7 n'est pas
+  fusionné. Refusé quand `NODE_ENV=production` (donc jamais avec `next start`).
+
+Le jeton reste dans un cookie HttpOnly posé par le serveur Next.js (`afi_web_session`) ; le navigateur ne le lit
+jamais. Chaque rendu de console revérifie la session auprès de l'API ; `proxy.ts` ne fait qu'un contrôle
+optimiste (présence du cookie).
+
+## Accès aux espaces
+
+`lib/access.ts` : `rassed` pour les rôles métier des marchés, `dalila` pour `dalila_admin` et `afi_agent`,
+`admin` pour `super_admin` seul (le super admin ne voit aucune donnée métier). C'est un réglage d'écran : l'API
+reste l'autorité et refuse elle-même chaque route métier. Défaut à confirmer par l'équipe, comme la table des
+permissions de #7. La liste des rôles est copiée de `platform/modules/identity/contract.py` ; un test échoue si
+elles divergent.
+
+## Thème
+
+Direction : les plans de lotissement de l’AFI. La page de connexion est un plan de zone industrielle (lots, voies),
+le formulaire est un lot tracé à l’encre ; une seule parcelle porte la limite rouge, couleur réservée aux délais
+(J120) et aux erreurs. Police unique Readex Pro (arabe et latin dessinés ensemble). Jetons en tête de
+`app/globals.css` ; la charte graphique de l’AFI, si elle arrive, les remplace là. Propriétés logiques CSS
+(`inline-start`/`inline-end`) : l’arabe s’affiche en miroir sans règle supplémentaire.
