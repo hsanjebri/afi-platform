@@ -282,6 +282,61 @@ def test_blocking_cache_does_not_extend_the_call_beyond_its_bound(harness):
     assert inner.calls == calls == 1  # the breaker kept the inner cache out of the second call
 
 
+def test_cache_time_counts_against_the_call_deadline(harness):
+    release = harness.release()
+
+    class BlockingInner:
+        def get(self, key):
+            release.wait(5)
+
+        def set(self, key, value, ttl_s):
+            release.wait(5)
+
+    rt = harness.build(cache=BoundedCache(BlockingInner(), breaker_s=30), cache_timeout_s=2.0,
+                       live_call_s=0.5, live_attempt_s=0.5)
+    timer = threading.Timer(0.3, release.set)  # the cache answers late, but inside the call budget
+    with use_runtime(rt):
+        started = time.monotonic()
+        timer.start()
+        try:
+            result = generate(gen())
+        finally:
+            timer.cancel()
+        elapsed = time.monotonic() - started
+    assert result.text.startswith("fake-")
+    assert elapsed < 1.0
+    (call,) = rt.test_adapter.calls
+    # the chain's clock starts with the call, not after the cache step: ~0.3 s were already spent
+    assert call[2].deadline <= started + 0.5 + 0.1
+
+
+def test_meter_whose_record_raises_does_not_fail_the_call(harness):
+    class RaisingMeter:
+        def __init__(self):
+            self.attempts = 0
+
+        def record(self, row):
+            self.attempts += 1
+            raise RuntimeError("meter is broken")
+
+        def flush(self, timeout_s=2.0):
+            pass
+
+        def close(self, timeout_s=2.0):
+            pass
+
+        def stats(self):
+            return {}
+
+    meter = RaisingMeter()
+    rt = harness.build(meter=meter)
+    with use_runtime(rt):
+        assert generate(gen()).text.startswith("fake-")
+        with pytest.raises(PolicyBlocked):
+            generate(gen("proc.low", CONFIDENTIAL))
+    assert meter.attempts >= 2  # the success and the refusal were both handed over, and both raised
+
+
 def test_decide_keys_equal_the_options(harness):
     rt = harness.build()
     with use_runtime(rt):

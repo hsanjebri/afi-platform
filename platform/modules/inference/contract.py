@@ -1,4 +1,4 @@
-"""inference: every AI model call goes through here, by task name (stub).
+"""inference: every AI model call goes through here, by task name.
 
 Callers name a task (`dalila.route`, `proc.legal_qa`), never a model. Every call crosses five
 stages: a policy gate, a cache, a router reading a registry, resilience (retry and fallback) and a

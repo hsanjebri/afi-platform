@@ -1,4 +1,6 @@
 """Stream tests over the in-process FakeAdapter and scripted providers. Fake values only."""
+import itertools
+
 import pytest
 
 from kernel.config import InferenceSettings, Settings
@@ -170,3 +172,59 @@ def test_stream_gets_the_whole_call_deadline(make):
         list(stream(req()))
     attempt_deadline, stream_deadline = provider.deadlines[0]
     assert abs((stream_deadline - attempt_deadline) - 35.0) < 0.5
+
+
+class ClosableStream:
+    """A provider stream that is not a generator: `closed` is set only by an explicit `close()` call."""
+
+    def __init__(self, events):
+        self._events = iter(events)
+        self.closed = False
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        return next(self._events)
+
+    def close(self):
+        self.closed = True
+
+
+class ClosableProvider(FakeAdapter):
+    def __init__(self, events):
+        super().__init__()
+        self.source = ClosableStream(events)
+
+    def chat_stream(self, call, budget, *, stream_deadline):
+        return self.source
+
+
+def test_stream_past_the_deadline_is_interrupted_by_the_iterator(make):
+    provider = ClosableProvider(StreamEvent(text="more") for _ in itertools.count())  # never ends by itself
+    rt = make(adapter=provider, live_call_s=5, live_attempt_s=5)
+    offset = [0.0]
+    base = rt.clock
+    rt.clock = lambda: base() + offset[0]
+    with use_runtime(rt):
+        it = stream(req())
+        assert next(it).text == "more"
+        offset[0] = 100.0  # past the whole-call deadline; the provider could still deliver
+        with pytest.raises(StreamInterrupted) as caught:
+            next(it)
+        assert "deadline" in str(caught.value)
+        assert list(it) == []
+    rt.meter.flush(2.0)
+    assert [(r.outcome, r.error_kind) for r in rt.test_sink.rows] == [("interrupted", "deadline")]
+
+
+def test_stream_closes_the_provider_stream_on_interrupt(make):
+    provider = ClosableProvider([StreamEvent(text="first part")])  # ends without done: an interruption
+    rt = make(adapter=provider)
+    with use_runtime(rt):
+        it = stream(req())
+        assert next(it).text == "first part"
+        assert provider.source.closed is False
+        with pytest.raises(StreamInterrupted):
+            next(it)
+    assert provider.source.closed is True
