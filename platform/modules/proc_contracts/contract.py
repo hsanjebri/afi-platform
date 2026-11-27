@@ -18,6 +18,9 @@ STEPS = (
     "tuneps_insertion", "opening", "sent_for_evaluation", "evaluation_report",
     "commission_submission", "board_date", "signature_date",
 )
+# Every date a person can record, in order. Beyond STEPS (the chain proc_or simulates) it holds the
+# commission's "complete file received" date, which starts the art. 72 opinion deadline (#69).
+EVENT_ORDER = (*STEPS[:5], "commission_file_complete", *STEPS[5:])
 
 
 class TenderLot(BaseModel):
@@ -37,6 +40,7 @@ class TenderLot(BaseModel):
     sent_for_evaluation: datetime | None = None
     evaluation_report: datetime | None = None
     commission_submission: datetime | None = None
+    commission_file_complete: datetime | None = None   # complete file received, validated by a person (#69)
     board_date: datetime | None = None
     signature_date: datetime | None = None
     registration_date: datetime | None = None
@@ -138,7 +142,7 @@ def replace_all(lots: list[TenderLot], plan: list[PlanItem]) -> ReplaceReport:
 
 # ---- life-cycle events (a human confirms every recorded step, BF18) ----------
 Step = Literal["tuneps_insertion", "opening", "sent_for_evaluation", "evaluation_report",
-               "commission_submission", "board_date", "signature_date"]
+               "commission_submission", "commission_file_complete", "board_date", "signature_date"]
 
 
 class EventRejected(ValueError):
