@@ -1,5 +1,5 @@
 """proc_contracts implementation: store choice, life-cycle events, alerts."""
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time
 from typing import Protocol
 
 from kernel.config import get_settings
@@ -291,7 +291,7 @@ def lot_alerts(lot: TenderLot, as_of: date, policy: rules.AlertPolicy | None = N
     filed = lot.commission_file_complete or lot.commission_submission
     if filed and not lot.commission_opinion and not lot.board_date:
         rule = rules.get_deadline("control_commission_opinion")
-        due = filed.date() + timedelta(days=rule.days)
+        due = rules.deadline_for(rule.id, filed).value  # complete file (#69), rule's day type (#79)
         r = rules.alert_level(due, as_of, policy=policy)
         if r.value:
             if lot.commission_file_complete:
