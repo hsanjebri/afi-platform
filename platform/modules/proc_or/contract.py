@@ -272,7 +272,72 @@ class BacktestResult(BaseModel):
     run: RunInfo
 
 
+# ---- "what would save this tender": smallest set of actions under the threshold ----
+Lever = Literal["sign_within", "report_by", "commission_session", "board_session"]
+LEVER_EFFORT: dict[str, int] = {"sign_within": 1, "report_by": 2, "commission_session": 3, "board_session": 4}
+SaveStatus = Literal["already_safe", "saved", "cannot_save", "expired", "not_open"]
+
+
+class SaveAction(BaseModel):
+    lever: Lever
+    on: date | None = None             # report_by, commission_session, board_session
+    days: int | None = None            # sign_within: days after the board
+    description: str                   # French
+
+
+class SaveOption(BaseModel):
+    actions: list[SaveAction]
+    effort: int                        # sum of LEVER_EFFORT
+    risk: float                        # confirmed with settings.n_runs draws
+    signature_p50: date | None = None
+
+    @computed_field
+    @property
+    def risk_display(self) -> str:
+        return format_risk(self.risk, True)
+
+
+class SaveResult(BaseModel):
+    lot_id: str
+    n: int
+    status: SaveStatus
+    threshold: float
+    current_risk: float | None
+    current_simulated: bool
+    options: list[SaveOption] = []     # saved: up to 3; cannot_save: the best attempt
+    alternatives: list[str] = []       # French recommendations when nothing in the model saves the lot
+    alternatives_kind: Literal["recommendation"] = "recommendation"
+    alternatives_status: Literal["to_confirm"] = "to_confirm"
+    evaluated_scenarios: int = 0
+    label: str = SIMULATED
+    assumptions: list[str] = []
+
+    @computed_field
+    @property
+    def current_display(self) -> str:
+        return format_risk(self.current_risk, self.current_simulated)
+
+
+def _check_threshold(threshold: float) -> None:
+    if not 0 < threshold <= 1:
+        raise ValueError("threshold must be in (0, 1]")
+
+
 # ---- public functions (data from proc_contracts, date from kernel settings) ----
+def save_tender(n: int, threshold: float = 0.5, settings: ORSettings | None = None) -> list[SaveResult]:
+    """One result per lot of tender n (empty list if unknown). Proposals only (BF18)."""
+    _check_threshold(threshold)
+    from modules.proc_or import service
+    return service.save_tender(n, threshold, settings or ORSettings())
+
+
+def save_all(threshold: float = 0.5, settings: ORSettings | None = None) -> list[SaveResult]:
+    """Every open lot whose risk is at or above the threshold (expired lots included)."""
+    _check_threshold(threshold)
+    from modules.proc_or import service
+    return service.save_all(threshold, settings or ORSettings())
+
+
 def backtest(ns: list[int], as_of: date, truth_date: date | None = None,
              settings: ORSettings | None = None) -> BacktestResult:
     """Replay tenders `ns` as known on `as_of` (no look-ahead) and compare with the outcome known

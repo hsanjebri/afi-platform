@@ -12,7 +12,7 @@ from modules.proc_contracts.contract import PlanItem, TenderLot
 from modules.proc_or import scheduler
 from modules.proc_or.contract import (
     NEEDS_BOARD, OPEN_STATUSES, Assignment, DataAnomaly, LotDelta, LotRisk, ORSettings,
-    RunInfo, ScheduleRequest, ScheduleResult, Session, SessionLoad, TenderRisk, WhatIfRequest,
+    RunInfo, SaveResult, ScheduleRequest, ScheduleResult, Session, SessionLoad, TenderRisk, WhatIfRequest,
     WhatIfResult,
 )
 from modules.proc_or.durations import observed_durations, thin_steps
@@ -278,3 +278,25 @@ def what_if(req: WhatIfRequest, lots: list[TenderLot] | None = None, plan: list[
         saved_by_risk=[d.lot_id for d in deltas if d.saved],
         saved_by_schedule=[a.lot_id for a in s_old.assignments if a.expired and exp_new.get(a.lot_id) is False],
         old_schedule=s_old, new_schedule=s_new)
+
+
+# ---- what would save this tender ------------------------------------------------
+def save_tender(n: int, threshold: float, s: ORSettings, ctx: Context | None = None) -> list[SaveResult]:
+    from modules.proc_or.save import save_lot
+    ctx = ctx or build_context(s)
+    return [save_lot(t, ctx.as_of, ctx.settings, ctx.samples, ctx.cal, threshold, assumptions(ctx))
+            for t in ctx.lots if t.n == n]
+
+
+def save_all(threshold: float, s: ORSettings, ctx: Context | None = None) -> list[SaveResult]:
+    """Every open lot at or above the threshold (expired lots included: nothing left to save)."""
+    from modules.proc_or.save import save_lot
+    ctx = ctx or build_context(s)
+    out = []
+    for t in ctx.lots:
+        if t.status not in OPEN_STATUSES:
+            continue
+        r = lot_risk(t, ctx.as_of, ctx.settings, ctx.samples, ctx.cal)
+        if r.risk is not None and r.risk >= threshold:
+            out.append(save_lot(t, ctx.as_of, ctx.settings, ctx.samples, ctx.cal, threshold, assumptions(ctx)))
+    return out
