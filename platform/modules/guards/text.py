@@ -3,9 +3,11 @@
 Everything here is a single linear pass over the text. No function raises with a text in its message.
 """
 
+import re
 import unicodedata
 from dataclasses import dataclass
 from functools import lru_cache
+from itertools import chain, repeat
 
 _LOWER_CONFUSABLES = {
     # Cyrillic
@@ -39,8 +41,6 @@ _ARABIC_FOLD = {
 
 _TATWEEL = "ـ"
 _MINUS = "−"
-_JOINERS = frozenset(" -./_()")
-_MAX_SEPARATORS = 3
 _PLUS_WINDOW = 3
 
 
@@ -127,16 +127,17 @@ def normalise(
     original: str, *, casefold: bool = True, confusables: bool = True, max_chars: int | None = None
 ) -> Normalised:
     """Normalised view with an origin per character; raises TextTooLong as soon as it holds more than `max_chars`."""
-    chars: list[str] = []
-    origin: list[int] = []
-    for index, ch in enumerate(original):
-        mapped = _map_char(ch, casefold, confusables)
-        for m in mapped:
-            chars.append(m)
-            origin.append(index)
-        if max_chars is not None and len(chars) > max_chars:
-            raise TextTooLong
-    return Normalised("".join(chars), tuple(origin))
+    mapped = [_map_char(ch, casefold, confusables) for ch in original]
+    lengths = list(map(len, mapped))
+    total = sum(lengths)
+    if max_chars is not None and total > max_chars:
+        raise TextTooLong
+    if total == len(original):  # one character each, the usual case
+        origin = tuple(range(total))
+    else:
+        origin = tuple(chain.from_iterable(map(repeat, range(len(original)), lengths)))
+    return Normalised("".join(mapped), origin)
+
 
 
 def to_original(n: Normalised, start: int, end: int) -> tuple[int, int]:
@@ -153,50 +154,35 @@ def to_original(n: Normalised, start: int, end: int) -> tuple[int, int]:
     return n.origin[start], n.origin[end - 1] + 1
 
 
+_GROUP = re.compile(r"[0-9]+")
+# one to three separators; a run of spaces of any length is one (possessive, so no backtracking)
+_GAP = re.compile(r"(?: ++|[-./_()]){1,3}")
+
+
 def digit_runs(n: Normalised) -> list[DigitRun]:
     text = n.text
-    size = len(text)
     runs: list[DigitRun] = []
-    i = 0
-    while i < size:
-        if not _is_ascii_digit(text[i]):
-            i += 1
-            continue
-        first = i
-        last = i
-        groups: list[int] = []
-        group_start = i
-        j = i
-        while True:
-            # j is a digit; extend the current group
-            while j + 1 < size and _is_ascii_digit(text[j + 1]):
-                j += 1
-            groups.append(j - group_start + 1)
-            last = j
-            k = j + 1
-            count = 0
-            while k < size and count < _MAX_SEPARATORS and text[k] in _JOINERS:
-                if text[k] == " ":  # a run of whitespace of any length is one separator
-                    while k < size and text[k] == " ":
-                        k += 1
-                else:
-                    k += 1
-                count += 1
-            if k < size and _is_ascii_digit(text[k]):
-                group_start = k
-                j = k
-                continue
-            break
-        start, end = to_original(n, first, last + 1)
+    spans: list[tuple[int, int]] = []
+
+    def emit() -> None:
+        first, last = spans[0][0], spans[-1][1]
+        start, end = to_original(n, first, last)
         plus = "+" in text[max(0, first - _PLUS_WINDOW) : first]
-        digits = "".join(c for c in text[first : last + 1] if _is_ascii_digit(c))
-        runs.append(DigitRun(digits, tuple(groups), plus, text[first : last + 1], start, end))
-        i = last + 1
+        digits = "".join(text[a:b] for a, b in spans)
+        groups = tuple(b - a for a, b in spans)
+        runs.append(DigitRun(digits, groups, plus, text[first:last], start, end))
+
+    for m in _GROUP.finditer(text):
+        a, b = m.span()
+        if spans and _GAP.fullmatch(text, spans[-1][1], a):
+            spans.append((a, b))
+            continue
+        if spans:
+            emit()
+        spans = [(a, b)]
+    if spans:
+        emit()
     return runs
-
-
-def _is_ascii_digit(c: str) -> bool:
-    return "0" <= c <= "9"
 
 
 def skeleton(original: str) -> Skeleton:

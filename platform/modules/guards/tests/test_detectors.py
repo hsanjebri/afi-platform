@@ -16,6 +16,11 @@ from modules.guards.detectors import (
 )
 
 
+# processor time of the calling thread, so machine load does not decide; HARD_LIMIT_S is the plan's bound
+HARD_LIMIT_S = 5
+CPU_LIMIT_S = 2
+
+
 def found(text, **kw):
     return [(d.kind, text[d.start : d.end]) for d in detect(text, **kw)]
 
@@ -362,15 +367,19 @@ def test_worst_case_inputs_are_bounded():
         "arabic_honorific": ("السيد " * (size // 6), None),
         "known_prefix": ("".join(rng.choice(letters) for _ in range(size)), many_known),
         "known_prefix_a": ("a" * size, many_known),
+        "dense_amounts": ("5 DT " * (size // 5), None),
+        "dense_grouped_amounts": ("1,000 DT " * (size // 9), None),
+        "dense_grouped_before": ("DT 1,000 " * (size // 9), None),
     }
     for name, (text, known) in cases.items():
         assert len(text) <= size
-        began = time.perf_counter()
+        began = time.thread_time()
         try:
             detect(text, known=known)
         except TooComplex:
             pass
-        assert time.perf_counter() - began < 5, name
+        cpu = time.thread_time() - began
+        assert cpu < CPU_LIMIT_S and cpu < HARD_LIMIT_S, (name, cpu)
 
 
 # grouped amounts
@@ -413,9 +422,10 @@ def test_grouped_amount_stops_at_other_text():
 
 def test_grouped_amount_scan_is_linear():
     text = "1," * 99_000 + "1 DT"
-    began = time.perf_counter()
+    began = time.thread_time()
     result = detect(text)
-    assert time.perf_counter() - began < 5
+    cpu = time.thread_time() - began
+    assert cpu < CPU_LIMIT_S and cpu < HARD_LIMIT_S, cpu
     assert [d.kind for d in result] == ["amount"]
 
 
@@ -497,12 +507,13 @@ def test_arabic_al_proclitic_before_known_value():
 def test_nfkc_expanding_input_is_bounded(char):
     text = char * 200_000
     known = known_bidder("Fakename Alpha")
-    began = time.perf_counter()
+    began = time.thread_time()
     try:
         detect(text, known=known)
     except TooComplex:
         pass
-    assert time.perf_counter() - began < 2, hex(ord(char))
+    cpu = time.thread_time() - began
+    assert cpu < CPU_LIMIT_S and cpu < HARD_LIMIT_S, (hex(ord(char)), cpu)
 
 
 def test_normalised_length_over_the_cap_is_too_complex():

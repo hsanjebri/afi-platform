@@ -179,13 +179,14 @@ def test_everything_is_linear_on_adversarial_input():
     size = 200_000
     texts = ["0 " * (size // 2), "0" * size, "a-" * (size // 2), "​" * size, "+0 " * (size // 3),
              "ﬁ" * (size // 4)]
-    start = time.monotonic()
     for t in texts:
+        start = time.thread_time()
         n = normalise(t)
         digit_runs(n)
         skeleton(t)
         exact_key(t)
-    assert time.monotonic() - start < 10
+        cpu = time.thread_time() - start
+        assert cpu < 2 and cpu < 10, (t[:4], cpu)  # tight limit, then a loose hard limit
 
 
 @pytest.mark.parametrize("filler", ["\u3164", "\u2800", "\uffa0", "\u115f", "\u1160", "\u17b4", "\u17b5"])

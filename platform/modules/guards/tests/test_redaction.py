@@ -165,9 +165,10 @@ def test_name_after_every_long_honorific_is_redacted(honorific):
 def test_nfkc_expanding_input_is_refused_or_fast(char):
     import time
 
-    began = time.perf_counter()
+    began = time.thread_time()
     try:
         scanner.redact(char * 200_000, known_names=["Fakename Alpha"])
     except GuardsRefused:
         pass
-    assert time.perf_counter() - began < 2, hex(ord(char))
+    cpu = time.thread_time() - began
+    assert cpu < 2 and cpu < 5, (hex(ord(char)), cpu)  # tight limit, then the plan's hard limit
