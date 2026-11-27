@@ -193,9 +193,11 @@ dropping the forwarding properties is a follow-up once PR #80 has merged (see op
   run, for every method including `list_lots` and `list_plan`.
 
 **PostGIS.** The compose image `pgvector/pgvector:pg16` has no PostGIS. A small image at
-`docker/postgres/Dockerfile` builds `FROM postgis/postgis:16-3.5` (Debian, PostgreSQL 16, PGDG apt
-repository already configured) and installs `postgresql-16-pgvector`. Compose builds it as
-`afi-postgres:dev`. Same PostgreSQL major version as today, so an existing data volume stays readable.
+`docker/postgres/Dockerfile` builds `FROM postgis/postgis:16-3.6` (Debian 13 trixie, PostgreSQL 16,
+PGDG apt repository configured) and installs `postgresql-16-pgvector`. Compose builds it as
+`afi-postgres:dev`. Same PostgreSQL major version as today, so an existing data volume is readable,
+but the C library differs from the old image (trixie, not bookworm), so text indexes on an existing
+volume must be rebuilt once (README note, U3; see Build amendments).
 The `postgis/postgis` image ships an init script (`/docker-entrypoint-initdb.d/10_postgis.sh`) that, on
 a fresh volume, creates `template_postgis` and installs `postgis`, `postgis_topology`, `fuzzystrmatch`
 and `postgis_tiger_geocoder` (schemas `topology`, `tiger`, `tiger_data`) in the configured database,
@@ -430,7 +432,7 @@ the dispatching session provides; no unit installs anything.
 - **Change:**
   - `docker/postgres/Dockerfile`:
     ```dockerfile
-    FROM postgis/postgis:16-3.5
+    FROM postgis/postgis:16-3.6
     RUN apt-get update \
      && apt-get install -y --no-install-recommends postgresql-16-pgvector \
      && rm -rf /var/lib/apt/lists/* \
@@ -477,7 +479,9 @@ the dispatching session provides; no unit installs anything.
       setting `POSTGRES_DB=rassed`, `POSTGRES_USER=rassed`, `POSTGRES_PASSWORD=rassed_local` in `.env`
       (a `.env` copied from the old `.env.example` already has them). The new image reads the same
       PostgreSQL 16 volume, its init scripts do not run on a non-empty volume, and the baseline migration
-      adopts the tables created by the old code. Warn explicitly: **do not delete the volume**
+      adopts the tables created by the old code. Collation note (Build amendments): the new image is
+      Debian trixie, the old one bookworm, so the glibc collation version changes; after the first start
+      on the new image, run the reindex and collation refresh given in Build amendments, verbatim. Warn explicitly: **do not delete the volume**
       (`docker compose down -v`) to switch names: `proc_contracts.lifecycle_events` holds the steps people
       recorded and confirmed, which exist only in the database; `rassed import-afi` restores lots and plan
       items, not those events. `down -v` appears in the README only inside this warning, never as a
@@ -1083,7 +1087,7 @@ Round 1, Codex `gpt-6.1-sol` at effort `max`, plus two rulings by the decision-m
 **Raised and rejected:** none. Every finding was either fixed or resolved by a ruling.
 
 **Could not be checked:** whether the init-script path and `postgresql-16-pgvector` package hold for
-the `postgis/postgis:16-3.5` tag at build time. Both are checked by the image build and by
+the `postgis/postgis:16-3.5` tag at build time (it did not hold: see Build amendments). Both are checked by the image build and by
 `test_configured_database_matches_migrations` in the image test.
 
 ### Round 2
@@ -1201,3 +1205,55 @@ Codex `gpt-6.1-sol` at effort `max`, plus the decision-maker's ordered fix for t
 `afi_data` test in a file open PR #80 edits, still imports lots and plan items into the configured
 database. It never deletes `lifecycle_events`. It is a follow-up after PR #80 merges unless the
 decision-maker rules otherwise.
+
+### Build amendments
+
+Wave 1, reported by the U3 implementer and judged by the planner. No audit round follows.
+
+- **Base image `16-3.5` replaced by `postgis/postgis:16-3.6`. Accepted.** `16-3.5` is Debian bullseye;
+  its PGDG apt repository returns 404, so `apt-get update` fails, and no `16-3.5-bookworm` tag exists.
+  The implementer verified `16-3.6` (Debian 13 trixie):
+  - it ships the same `10_postgis.sh`, which the Dockerfile still deletes;
+  - `postgresql-16-pgvector` installs;
+  - a fresh volume holds only `plpgsql` and the `public` schema before migrations;
+  - `CREATE EXTENSION vector` and `CREATE EXTENSION postgis` both succeed (postgis 3.6.4, vector 0.8.7).
+
+  Nothing in the tests depends on the PostGIS minor version.
+- **Collation on existing volumes. Accepted; the README needs the note (U3's file, to be amended before
+  wave 2 commits).** The old image (`pgvector/pgvector:pg16`) was Debian bookworm and the new one is
+  trixie, so glibc differs. PostgreSQL 16 records the collation version per database and warns
+  ("collation version mismatch") when it changes. B-tree indexes on text built under the old glibc
+  (`tender_lots.id`, `lifecycle_events.lot_id`, the varchar primary keys) can then be silently
+  misordered. A fresh volume is not affected. Add this paragraph to the README's upgrade note for
+  existing volumes, right after the "do not delete the volume" warning, verbatim:
+
+  > **Volume existant : reconstruire les index après le changement d'image.** L'image PostgreSQL passe
+  > de Debian bookworm à Debian trixie ; la bibliothèque C, et donc l'ordre de tri du texte, change.
+  > Après le premier `docker compose up` avec la nouvelle image, lancez une fois :
+  >
+  > ```bash
+  > docker compose exec postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "REINDEX DATABASE;" -c "ALTER DATABASE \"$POSTGRES_DB\" REFRESH COLLATION VERSION;"'
+  > ```
+  >
+  > Les données ne bougent pas ; seuls les index sont reconstruits. Un volume neuf n'est pas concerné.
+  > Si PostgreSQL signale aussi « collation version mismatch » pour les bases `postgres` ou
+  > `template1`, lancez `ALTER DATABASE postgres REFRESH COLLATION VERSION;` et
+  > `ALTER DATABASE template1 REFRESH COLLATION VERSION;`.
+
+  `REINDEX DATABASE` without a name is valid from PostgreSQL 16 and targets the database the session is
+  connected to. Each `-c` runs outside a transaction block, which `REINDEX DATABASE` requires. Single
+  quotes around the `sh -c` script keep `$POSTGRES_USER` and `$POSTGRES_DB` for the container's shell,
+  where the old volume's values (for example `rassed`) are set through `.env`.
+- **Waves 2 and 3: no change.**
+  - No unit in those waves reads the image tag or the glibc version.
+  - The image test builds the PostgreSQL image from this checkout, now `16-3.6`, on a fresh volume, so
+    the collation note does not apply there.
+  - `test_configured_database_matches_migrations` checks the extension set, not versions.
+- **U2 observations. Noted, no change.**
+  - `db_available()` uses the cached engine while `temporary_database()` reads settings at entry. Both
+    come from the same `get_settings()`, so they agree unless settings change mid-session, which no
+    test does.
+  - When PostgreSQL is unreachable, each integration test's skip costs about 3 seconds (the
+    `connect_timeout`). That is a local-run cost only, and the image test has a database. Caching the
+    availability probe would change `kernel/db.py`, which is outside every unit; it can be a follow-up
+    if the cost bothers anyone.
