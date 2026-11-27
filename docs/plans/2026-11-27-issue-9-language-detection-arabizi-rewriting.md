@@ -1,9 +1,9 @@
 # Language module: detection, Arabizi conversion, reply rewriting
 
 - **Issue:** #9
-- **Status:** Draft
+- **Status:** Draft (revised after audit round 1)
 - **Kind / product:** foundations · platform
-- **Modules touched:** `platform/modules/language` (built), `platform/modules/inference/registry.yaml` (three appended task lines, nothing else under inference), `README.md` (two status lines)
+- **Modules touched:** `platform/modules/language` (built). Under `platform/modules/inference`, only three task lines appended to `registry.yaml` and one assertion in each of two tests (see U3). `README.md` (two status lines).
 - **Plan item:** S1-08 · phase 1 · wave 1
 - **Base:** `origin/main` at f5fa918
 - **Date:** 2026-11-27
@@ -17,43 +17,96 @@ Tunisian Arabizi into Arabic script, and answer in the visitor's own language an
 module is a stub covering three languages, and every function raises `NotImplementedError`.
 
 The project's rule is "facts come from code, choices from decision models, words from the LLM". This plan applies
-it directly. Detection and the Arabizi baseline are deterministic code. A decision model is asked only when the
-code is not confident, and it can choose only among the language codes the code allows. A reply is rewritten by a
-model and accepted only if code finds every number, date, identifier and amount unchanged. With no model
-available, every function still answers from code, flagged.
+it directly:
 
-The issue's "Done when" points at evaluation thresholds from a set that is not merged (pull request #102), and
-that set has no language-detection task. This issue therefore delivers four things: the module; its own invented
-labelled sentences; a code-path accuracy measured on them and asserted against thresholds proposed here and
-marked `to_confirm`; and a documented entry point (`evaluate_detection`) for the evaluation command to call later.
-The repository is public, so every test sentence is invented and none comes from AFI's data.
+- Detection and the Arabizi baseline are deterministic code.
+- A decision model is asked only when the code is not confident, and it chooses only among the language codes the
+  code allows.
+- A reply is rewritten by a model, then accepted only if code finds every number (with its sign, separators and
+  unit), date, identifier, URL and e-mail unchanged, and finds the text in the requested language.
+
+With no model available, every function still answers from code, flagged. Where code is unsure, it fails safe: a
+token that might be an identifier is protected, an ambiguous number keeps its exact separator, and a mixed
+sentence without enough evidence is marked low confidence.
+
+The issue's "Done when" points at evaluation thresholds from an unmerged set (pull request #102), and that set has
+no language-detection task. This issue therefore delivers four things:
+
+- the module;
+- its own invented labelled sentences;
+- a code-path accuracy measured on those sentences and asserted against thresholds proposed here and marked
+  `to_confirm`;
+- a documented entry point (`evaluate_detection`) for the evaluation command to call later.
+
+The repository is public, so every test sentence is invented.
 
 ## Current state
 
-- `platform/modules/language/contract.py:15`: `LanguageCode = Literal["fr", "ar", "en"]`; `:18-20` `Detection(language, confidence)`; `:23-26` `Translation`; `:29-44` `detect`, `normalize_arabic`, `translate` delegate to `service`; `:11` `SCHEMA = None`; `:12` `PLANNED`; `:47-48` `health()` returns `stub_health`.
-- `platform/modules/language/service.py:5-17`: every function raises `NotImplementedError("language.<fn> is planned, not built yet")`.
-- `platform/modules/language/tests/test_contract.py`: `test_health_reports_stub` asserts `status == "stub"`, and `test_planned_function_not_built_yet` expects `detect("bonjour")` to raise. Both will be rewritten.
-- `platform/modules/language/migrations/language_0001_schema.py`: creates the empty `language` schema. No test compares `contract.SCHEMA` with migrations. `kernel/tests/test_migrations_all.py` expects only `alembic_version` per owner, so this plan adds no table.
-- `platform/modules/inference/contract.py:97`: `Message.level: DataLevel | None = None  # None = unlabelled = confidential`. `:110-125`: `DecideRequest(task, messages, options 2..26 non-blank unique, options_level)`. `:194-216`: `Decision.choice` is the option string, with `probabilities` keyed by option that sum to 1. `:270-297`: `InferenceError`, `UnknownTask`, `NoModelAvailable`, `OperationMismatch`, `PolicyBlocked`. `:300-327`: `generate`, `decide`.
-- `platform/modules/inference/registry.yaml:26-30`: tasks `proc.legal_qa`, `proc.summarise`, `dalila.route` (decide, live, `lunaroute.chat` falling back to `ollama.chat`), and `proc.embed`. `lunaroute.chat` has clearance `internal` and `decide_mode: logprobs`. `ollama.chat` has clearance `confidential` and `decide_mode: verbalized`. Registry validation requires every model in a decide chain to have a `decide_mode`. Both of these do.
-- `platform/modules/inference/runtime.py:91-104`: the default runtime is built once per process (`_default`), `:108` `use_runtime`, `:144` `reset_runtime`. `platform/kernel/config.py:203-204`: `get_settings()` is `@lru_cache`d, and `:73` reads env prefix `INFERENCE_`. `:77` `registry_file`, `:82` `allow_fake`, `:84` `cache_enabled`, `:89` `meter`, `:97` `live_call_s = 60`.
-- `platform/modules/inference/registry.py:175-176`: a `fake` provider model is refused unless `allow_fake` is on. `platform/modules/inference/adapters/fake.py:42`: `FakeAdapter(script)` is scriptable only by constructing it, which happens inside `runtime.build_runtime`.
-- `platform/kernel/data_levels.py:18` `effective_level`, `:27` `highest_level`, `:35` `clearance_allows`. The gate reads labels only and never scans text.
-- `platform/app/api.py:16-37`: `MODULES` includes `language`, and `/health/language` calls `contract.health()`. `platform/app/tests/test_api.py:20` accepts any of `ok|degraded|down|stub`, and `:22` checks the module set.
-- `platform/app/tests/test_architecture.py:12` runs `lint_imports`, and `:18` requires `__init__.py, contract.py, service.py, tests/__init__.py` per module. `platform/pyproject.toml:57-70` holds three import-linter contracts. `modules.language` is listed at `:65`, and the only allowed door between modules is `ignore_imports = ["modules.** -> modules.*.contract"]` at `:70`. Test packages are included.
-- `platform/pyproject.toml:49-51`: the markers are `integration` and `afi_data` (plus `redis`). `platform/kernel/pytest_skip_gate.py:12`: with `AFI_TESTS_FORBID_SKIPS=1`, a skip without `afi_data` fails the session. `platform/conftest.py:76-83`: the session migrates only for `integration` tests.
-- `platform/pyproject.toml:42-43`: package data is declared for `modules.inference` only. The Dockerfile copies `platform/modules` whole and installs in editable mode.
-- `platform/app/tests/test_schema_isolation.py:123` already uses `task = 'language.detect'` as an example of an inference task name. This plan uses that prefix.
+- `platform/modules/language/contract.py:15`: `LanguageCode = Literal["fr", "ar", "en"]`. The rest of the file:
+  - `:18-20`: `Detection(language, confidence)`;
+  - `:23-26`: `Translation`;
+  - `:29-44`: `detect`, `normalize_arabic` and `translate` delegate to `service`;
+  - `:11`: `SCHEMA = None`;
+  - `:12`: `PLANNED`;
+  - `:47-48`: `health()` returns `stub_health`.
+- `platform/modules/language/service.py:5-17`: every function raises `NotImplementedError`.
+- `platform/modules/language/tests/test_contract.py`: it asserts `status == "stub"`, and `detect("bonjour")`
+  raising. Both are rewritten by U1.
+- `platform/modules/language/migrations/language_0001_schema.py`: creates the empty schema.
+  `kernel/tests/test_migrations_all.py` expects only `alembic_version` per owner, and this plan adds no table.
+- `platform/modules/inference/contract.py`:
+  - `:97`: `Message.level: DataLevel | None = None  # None = unlabelled = confidential`;
+  - `:110-125`: `DecideRequest(task, messages, options 2..26 non-blank unique, options_level)`;
+  - `:194-216`: `Decision.choice` is the option string, with `probabilities` keyed by option that sum to 1;
+  - `:270-297`: `InferenceError`, `UnknownTask`, `NoModelAvailable`, `OperationMismatch`, `PolicyBlocked`;
+  - `:300-327`: `generate` and `decide`.
+- `platform/modules/inference/registry.yaml:26-30`: tasks `proc.legal_qa`, `proc.summarise`, `dalila.route` and
+  `proc.embed`. `lunaroute.chat` has clearance `internal` and `decide_mode: logprobs`. `ollama.chat` has clearance
+  `confidential` and `decide_mode: verbalized`.
+- `platform/modules/inference/tests/test_registry.py:17` asserts the exact shipped task set
+  `{"proc.legal_qa", "proc.summarise", "dalila.route", "proc.embed"}`.
+  `platform/modules/inference/tests/test_runtime.py:112` asserts `info["tasks"] == 4 and info["models"] == 3`.
+  Appending tasks breaks both. Both auditors reproduced the failure.
+- `platform/modules/inference/runtime.py:91-104`: the default runtime is built once per process. `:108`:
+  `use_runtime`. `:144`: `reset_runtime`.
+- `platform/kernel/config.py`:
+  - `:203-204`: `get_settings()` is `@lru_cache`d;
+  - `:73`: env prefix `INFERENCE_`;
+  - `:77`: `registry_file`;
+  - `:82`: `allow_fake`;
+  - `:84`: `cache_enabled`;
+  - `:89`: `meter`;
+  - `:97`: `live_call_s = 60`.
+- `platform/modules/inference/registry.py:175-176`: a `fake` model is refused unless `allow_fake` is on.
+  `platform/modules/inference/adapters/fake.py:42`: `FakeAdapter(script)` is scriptable only by constructing it,
+  inside `runtime.build_runtime`.
+- `platform/kernel/data_levels.py`: `:18` `effective_level`, `:27` `highest_level`, `:35` `clearance_allows`. The
+  gate reads labels only.
+- `platform/app/api.py:16-37`: `MODULES` includes `language`, and `/health/language` calls `contract.health()`.
+  `platform/app/tests/test_api.py:20` accepts `ok|degraded|down|stub`.
+- `platform/app/tests/test_architecture.py`: `:12` runs `lint_imports`, and `:18` requires the four module files.
+- `platform/pyproject.toml`:
+  - `:57-70`: three import-linter contracts. `modules.language` is listed at `:65`, and the only allowed door is
+    `ignore_imports = ["modules.** -> modules.*.contract"]` (`:70`). Test packages are included.
+  - `:49-51`: the markers.
+  - `:42-43`: package data is declared for `modules.inference` only.
+- `platform/kernel/pytest_skip_gate.py:12`: with `AFI_TESTS_FORBID_SKIPS=1`, a skip without `afi_data` fails CI.
+  `platform/conftest.py:76-83` migrates only for `integration` tests.
+- `platform/app/tests/test_schema_isolation.py:123` already names `language.detect` as an inference task example.
 - `README.md:29` and `:219` list `language` among the stubs.
 
-**What does not exist** (from exploration):
+**What does not exist:**
 
-- Nothing outside `modules/language` imports `modules.language`. `voice` and `inference` carry language as a plain `str` (`voice/contract.py:13,17,23`; `inference/contract.py:141,151,228`), so widening the contract breaks no importer.
-- There is no language task in the inference registry, and no number, identifier or date tokenizer in `kernel/`. The candidates in pull requests #101 (guards) and #102 (`app/evaluation`) are unmerged and are not exposed through a contract, so this module writes its own in `tokens.py`.
-- `modules.inference.contract` has no per-call deadline parameter and no test hook: no runtime install, no reset, and no scripted fake. The live deadline is 60 s by default (`kernel/config.py:97`), set per priority class.
-- `contract.generate` and `contract.decide` can raise more than `InferenceError`. They can also raise pydantic `ValidationError` when a request is built, or when settings are invalid while the default runtime is being built, and `RegistryError`.
-- Pull request #102 has no language-detection, Arabizi or rewrite evaluation task, and no language adapter. Its `SystemUnderTest` protocol has `kind: Literal["self_test", "product"]`, and its `eval/languages.yaml` names the varieties `fr, ar, en, de, tr, aeb, aeb-Latn, arq, ayl`. This plan uses the same variety codes.
-- No language-identification library is a dependency (`pyproject.toml:10`). Only the standard library's `re` and `unicodedata` are available, and this plan adds no dependency.
+- Nothing outside `modules/language` imports `modules.language`. `voice` and `inference` carry language as a plain
+  `str` (`voice/contract.py:13,17,23`; `inference/contract.py:141,151,228`).
+- There is no language task in the registry, and no number, identifier or date tokenizer in `kernel/`. The
+  candidates in pull requests #101 and #102 are unmerged and not exposed through a contract.
+- `modules.inference.contract` has no per-call deadline parameter and no test hook. The live deadline is 60 s
+  (`kernel/config.py:97`).
+- `contract.generate` and `contract.decide` can also raise pydantic `ValidationError` and `RegistryError`.
+- Pull request #102 has no language-detection task and no language adapter. Its varieties are `fr, ar, en, de, tr,
+  aeb, aeb-Latn, arq, ayl`.
+- No language-identification library exists among the dependencies, and this plan adds none.
 
 ## Approach
 
@@ -62,136 +115,158 @@ The repository is public, so every test sentence is invented and none comes from
 ```python
 LanguageCode = Literal["fr", "ar", "en", "de", "tr", "aeb", "arq", "ayl"]   # widened, same name
 Script = Literal["Arab", "Latn"]
-VarietyCode = Literal["fr", "ar", "en", "de", "tr", "aeb", "aeb-Latn", "arq", "ayl"]  # as eval/languages.yaml in #102
+VarietyCode = Literal["fr", "ar", "en", "de", "tr", "aeb", "aeb-Latn", "arq", "ayl"]
 ALLOWED_SCRIPTS: dict[LanguageCode, tuple[Script, ...]] = {
     "fr": ("Latn",), "en": ("Latn",), "de": ("Latn",), "tr": ("Latn",),
     "ar": ("Arab",), "arq": ("Arab",), "ayl": ("Arab",), "aeb": ("Arab", "Latn")}
 ModelStatus = Literal["not_needed", "not_allowed", "used", "rejected",
                       "unavailable", "blocked", "timeout", "busy"]
 
-def variety_code(language: LanguageCode, script: Script) -> VarietyCode   # "aeb"+"Latn" -> "aeb-Latn"; ValueError if the script is not allowed
+def variety_code(language: LanguageCode, script: Script) -> VarietyCode   # aeb+Latn -> "aeb-Latn"; ValueError if not allowed
 
 class Detection(BaseModel):
     language: LanguageCode | None      # None only when the text has no Arabic or Latin letter
     script: Script | None
-    confidence: float                  # [0, 1]; see the rules below
+    confidence: float                  # [0, 1], computed by code, or the model's probability (decided_by says which)
     low_confidence: bool
     decided_by: Literal["code", "model", "none"]
     model_status: ModelStatus
-    mixed: bool                        # cues of a second language were found (e.g. French words in Tunisian)
-    # validator: when language is set, script is in ALLOWED_SCRIPTS[language]
+    mixed: bool                        # cues of a second candidate were found
+    # validators: language is None <=> script is None; script in ALLOWED_SCRIPTS[language]
 
 class Conversion(BaseModel):
     text: str
-    converted_words: int               # Latin words turned into Arabic script
-    kept_words: int                    # Latin words left untouched (not recognised as Tunisian)
-    protected_tokens: int              # fact tokens, URLs and e-mails left byte-identical
-    refined: bool                      # True only when a model refinement passed the checks
+    converted_words: int; kept_words: int; protected_tokens: int
+    refined: bool                      # True only when a model refinement passed every check
     model_status: ModelStatus
 
-RewriteReason = Literal["rewritten", "same_language", "too_long", "empty_reply", "unavailable",
-                        "blocked", "timeout", "busy", "empty_output", "facts_changed",
-                        "wrong_script", "length_out_of_bounds"]
+RewriteReason = Literal["rewritten", "same_language", "too_long", "empty_reply", "unavailable", "blocked",
+                        "timeout", "busy", "empty_output", "unchanged_output", "facts_changed",
+                        "wrong_script", "length_out_of_bounds", "wrong_language"]
 class Rewrite(BaseModel):
     text: str                          # the rewritten reply, or the original reply byte-identical
     rewritten: bool
-    language: LanguageCode             # the requested target
-    script: Script
+    language: LanguageCode; script: Script     # the requested target (validated pair)
     reason: RewriteReason
 
-class LabelledText(BaseModel):  text: str; variety: VarietyCode | None; kind: str = "plain"
-class VarietyScore(BaseModel):  n: int; correct: int; accuracy: float; confident_errors: int
+class LabelledText(BaseModel): text: str; variety: VarietyCode | None; kind: str = "plain"
+class VarietyScore(BaseModel): n: int; correct: int; accuracy: float; confident_errors: int
 class DetectionReport(BaseModel):
-    kind: Literal["self_test"] = "self_test"     # never a product result
+    kind: Literal["self_test"] = "self_test"          # never a product result
     path: Literal["code", "code_and_model"]
-    per_variety: dict[str, VarietyScore]         # keys: VarietyCode, plus "none" for items labelled None
+    per_variety: dict[str, VarietyScore]              # VarietyCode keys, plus "none"
+    per_kind: dict[str, VarietyScore]                 # one group per item kind (plain, short, mixed_fr_matrix, ...)
     overall: VarietyScore
 
 def detect(text: str, *, level: DataLevel | None = None, use_model: bool = True) -> Detection
 def normalize_arabic(text: str) -> str
-def fact_tokens(text: str) -> list[str]
+def fact_tokens(text: str) -> list[str]             # canonical forms, e.g. "num:-10", "num:1500 TND", "id:TEST-A-07"
 def arabizi_to_arabic(text: str, *, level: DataLevel | None = None, refine: bool = False) -> Conversion
 def rewrite_reply(reply: str, language: LanguageCode, script: Script, *,
                   source_language: LanguageCode | None = None, source_script: Script | None = None,
                   level: DataLevel | None = None) -> Rewrite
 def evaluate_detection(items: list[LabelledText], *, use_model: bool = False) -> DetectionReport
-def health() -> ModuleHealth   # status "ok", db_schema None, details {"functions": [...], "model_tasks": [...]}; no I/O
+def health() -> ModuleHealth   # "ok", db_schema None, details {"functions": [...], "model_tasks": [...]}; no I/O
 ```
 
-`translate` and `Translation` are removed. `rewrite_reply` replaces them, adds the fact check, and nothing imports
-them. `DataLevel` comes from `kernel.data_levels`, since a module may import the kernel. `PLANNED` is replaced by
-`FUNCTIONS`, the list reported in `health().details`.
+`translate` and `Translation` are removed; nothing imports them, and `rewrite_reply` replaces them. `DataLevel`
+comes from `kernel.data_levels`.
 
-### The rules this module guarantees (each has a named test)
+### The rules this module guarantees (each has named tests in the units)
 
-**R1. Tokens and fact tokens** (`tokens.py`, shared by detection, conversion and rewrite).
+**R1. Fact tokens** (`tokens.py`).
 
-- Digits are normalised first: every character with `unicodedata.decimal()` defined maps to its ASCII digit,
-  which covers Arabic-Indic and Extended Arabic-Indic digits.
-- The text is split into chunks on whitespace with `str.split()`, which also splits on U+00A0 and U+202F.
-- Each chunk is trimmed of leading and trailing characters from `TRIM = .,;:!?()[]{}"'«»…“”‘’،؛؟` to give its
-  core.
-- A core that starts with `http://`, `https://` or `www.` (case-insensitive) is a **URL**.
-- A core containing `@` with at least one character before it and a `.` after it is an **e-mail**.
-- Every other core is scanned for **runs** with the regular expression `[A-Za-z0-9]+(?:[-_/.:,][A-Za-z0-9]+)*`.
-  The joiner class and the alphanumeric class are disjoint, so each repetition consumes a joiner and matching is
-  linear.
-- A run containing at least one digit is a **fact token** unless it is an **Arabizi word** (R2).
-- `fact_tokens(text)` returns the fact tokens, URLs and e-mails in order, after digit normalisation.
+`fact_tokens(text, arabizi_words) -> list[FactToken]`, where `FactToken(kind, canonical, raw, start, end)` and
+`kind ∈ {num, amb, cmp, id, url, email}`. The public `contract.fact_tokens(text)` returns
+`f"{kind}:{canonical}"` strings, always with `lexicon.ARABIZI_WORDS`. There is one constant, passed everywhere,
+and a test asserts it.
 
-Consequences, each tested:
+1. **Normalisation for scanning.** Each character with `unicodedata.decimal()` defined maps to its ASCII digit,
+   which covers Arabic-Indic and Extended Arabic-Indic digits. `٫` (U+066B, the Arabic decimal separator) and `٬`
+   (U+066C, the Arabic thousands separator) are kept as themselves. Offsets into the original text are preserved,
+   so `raw` is the original bytes.
+2. **URL and e-mail.** The text is split into whitespace chunks with `str.split()` semantics. Each chunk is trimmed
+   of `TRIM = .,;:!?()[]{}"'«»…“”‘’،؛؟`. A core starting with `http://`, `https://` or `www.` (case-insensitive) is
+   `url`. A core with `@`, at least one character before it, and a `.` after it is `email`. Both are compared raw.
+   Their characters are not scanned further.
+3. **Runs.** In the remaining text, runs are found with `[A-Za-z0-9]+(?:[-_/.:,٫٬][A-Za-z0-9]+)*`. The joiner class
+   and the alphanumeric class are disjoint, so the match is linear. Each run is classified:
+   - **Letters and digits, no joiner, and `casefold(run) ∈ arabizi_words`**: an Arabizi word. It is not a fact
+     token, and it is convertible. This is the only way a letter-digit token escapes protection; the structure of
+     a token alone never qualifies it.
+   - **Letters and digits whose shape is `<number body><unit>`**, with an ASCII unit from the unit table (for
+     example `100TND`, `15kg`, `100m2`): `num` with that unit.
+   - **Any other letters-and-digits run**: `id`, canonical = the raw run with digits normalised, case preserved.
+     Examples: `lot7`, `Lot7`, `ref3`, `html5`, `bonjour2`, `covid19`, `m2`, `B2`, `TEST-A-07`, `10h30`.
+   - **Digits and joiners only**: a `num` if the separator rules below accept it as one number. Otherwise `cmp`,
+     the raw run with digits normalised. Dates (`12/03/2026`, `2026-03-12`), times (`10:30`), ranges (`10-20`) and
+     versions (`1.2.3`) are `cmp`.
+4. **Number body: separator rules.** These are applied to digits with `.`, `,`, `٫` and `٬`.
+   - `٫` is always decimal, and `٬` is always grouping.
+   - If both `.` and `,` occur, the last one to occur is the decimal separator and the other is grouping.
+     Otherwise the run is `cmp`.
+   - If one kind occurs more than once, it is grouping.
+   - If one kind occurs exactly once, the left group is 1 to 3 digits, and exactly 3 digits follow: **ambiguous**.
+     The token is `amb`, with the canonical form keeping that separator character (`1,500` stays `1,500`, `1.500`
+     stays `1.500`).
+   - If one kind occurs exactly once in any other shape, it is decimal (`1,5`, `12.50`).
+   - Every grouping separator must be followed by exactly 3 digits, and the leftmost group must have 1 to 3
+     digits. Otherwise the run is `cmp`.
+   - **Canonical value:** sign, then the integer digits with grouping removed, then `.` and the fraction digits
+     exactly as written (no trimming; `12.50` is not equal to `12.5`). Leading zeros are kept (`07` is not equal
+     to `7`). This distinguishes grouping from decimal: `١٬٥٠٠` gives `1500`, and `١٫٥٠٠` gives `1.500`.
+5. **Space grouping.** Two consecutive `num` tokens with no unit and no sign are merged into one when all of the
+   following hold:
+   - they are separated by exactly one character among U+0020, U+00A0, U+202F and U+2009;
+   - the left one is an integer of 1 to 3 digits, or is itself the result of such a merge;
+   - the right one is exactly 3 digits, optionally followed by its decimal part.
+   So `1 250 000` gives `1250000`, and `1 500,75` gives `1500.75`. Stated limit: two separate numbers written
+   `12 300` read as `12300` on both sides. The same rule applies to source and output, so a value is compared as
+   read.
+6. **Sign.** A `-` (ASCII) or `−` (U+2212) directly before the number is part of it as `-`, and a `+` directly
+   before it is kept as `+`. This applies only when that character is at the start of the text or follows
+   whitespace, `(`, `[` or `:`. Inside a run (`TEST-A-07`, `2026-03-12`, `10-20`), a dash is a joiner, never a
+   sign.
+7. **Unit.** A unit from this closed table is part of the number token.
+   - It counts when it follows the number directly, or after exactly one space character from rule 5.
+   - `€` and `$` also count when they precede it directly, or with one space.
+   - The unit must end at a boundary: the next character is not a letter or a digit.
+   - Latin forms are matched case-insensitively. The canonical unit is the class name, so `100 DT`, `100 TND` and
+     `100 دينار` are all `num:100 TND`.
 
-- `TEST-A-07`, `12/03/2026`, `2026-03-12`, `10:30`, `1,5`, `1.5` and `B2` are each one token.
-- `1 250 000` gives three tokens, `"250"` and `"000"` among them.
-- `ب500` and `500` both give `"500"`, because Arabic letters are not part of a run.
-- `١٢/٠٣/٢٠٢٦` gives `"12/03/2026"`.
-- A trailing sentence dot is never part of a token.
+   | Class | Forms |
+   | --- | --- |
+   | `TND` | `TND`, `DT`, `DTN`, `dinar`, `dinars`, `د.ت`, `دت`, `دينار`, `دنانير` |
+   | `MTND` | `MD`, `MDT`, `م.د` |
+   | `EUR` | `EUR`, `€`, `euro`, `euros`, `يورو` |
+   | `USD` | `USD`, `$`, `dollar`, `dollars`, `دولار` |
+   | `PCT` | `%`, `٪`, `بالمائة`, `بالمئة` |
+   | `M2` | `m2`, `m²`, `م2`, `م²` |
+   | `M3` | `m3`, `m³`, `م3`, `م³` |
+   | `KM` | `km`, `كم` |
+   | `HA` | `ha`, `هكتار` |
+   | `KG` | `kg`, `كغ` |
 
-**R2. Digit used as a letter versus number.**
+   Any other word after a number is not part of it.
+8. Arabic letters are never part of a run, so `ب500` gives `num:500`.
 
-A run is an Arabizi word if and only if all of the following hold:
+**R2. Fail-safe identifier rule** (ruling 2). A token that mixes letters and digits is an identifier. It is
+protected byte for byte and counted as a fact token, unless its case-folded form is an entry of
+`lexicon.ARABIZI_WORDS`. No structural rule makes a token convertible.
 
-- (a) it has no joiner;
-- (b) it holds at least one ASCII letter and at least one digit;
-- (c) every digit is one of `2 3 5 7 9`;
-- (d) no two digits are adjacent;
-- (e) it has at least two letters;
-- (f) no letter after the first character is uppercase;
-- (g) its lowercase form is not in `UNIT_EXCLUSIONS = {m2, m3, km2, cm2, cm3, mm2, dm2, dm3, co2, h2o, mp3}`.
+Consequence, stated as a known limit: an Arabizi word missing from the lexicon is left in Latin script by the
+deterministic baseline, and counted as an identifier. The optional model refinement may convert more, under R11.
 
-Everything else that holds a digit is a number or an identifier and is never altered. Boundary tests, one per
-clause:
+**R3. Conversion never alters a protected token.**
 
-| Input | Result | Clause |
-| --- | --- | --- |
-| `3andi`, `n7eb`, `mta3`, `ba9i`, `Ya5i` | Arabizi words | all hold |
-| `A3`, `x2` | not | (e) |
-| `B2B` | not | (f) |
-| `ma33` | not | (d) |
-| `lot4`, `a8` | not | (c) |
-| `m2`, `100 m2` | not | (e), (g) |
-| `km2`, `co2` | not | (g) |
-| `TEST-A-07` | not | (a) |
-| `3D` | not | (e) |
-| `2026` | not | (b) |
+- `arabizi_to_arabic` converts a word only if it is a run with no joiner and its case-folded form is in
+  `ARABIZI_WORDS` (letter-digit entries) or in `CONVERT_LEXICON` (letter-only entries).
+- Everything else is copied byte for byte from the original offsets: every R1 fact token, URL, e-mail, `@handle`,
+  `#tag`, French word, word with an accent or apostrophe, emoji, whitespace and punctuation.
+- `CONVERT_LEXICON` excludes every French, English, German and Turkish lexicon word, so `la` and `ma` stay Latin.
 
-**R3. Arabizi conversion never alters a protected token.**
-
-- `arabizi_to_arabic` converts only cores made of ASCII letters and digits alone (no joiner, no accented letter,
-  no apostrophe), and only when the core is an Arabizi word (R2), or is letters only and its lowercase form is in
-  `CONVERT_LEXICON`.
-- Every other chunk, and all whitespace and punctuation, is copied byte for byte. That covers URLs, e-mails,
-  `@handles`, `#tags`, fact tokens, French words, words with accents or apostrophes, and emoji.
-- `CONVERT_LEXICON` is the Tunisian Latin lexicon minus every word in the French, English, German and Turkish
-  lexicons, so a word such as `la` or `ma` that is also French is never converted.
-- Consequence: a French-only sentence comes back unchanged, and in a mixed sentence the French words stay in Latin
-  script.
-- Test: for every protected token in a mixed sentence, `fact_tokens(output) == fact_tokens(input)`, and the
-  substring is byte-identical.
-
-**R4. Transliteration table (deterministic baseline).**
-
-A qualifying word is lowercased and mapped left to right, longest match first:
+**R4. Transliteration table** (`arabizi.transliterate_word`). The word is lowercased and mapped left to right,
+longest match first:
 
 | Kind | Mapping |
 | --- | --- |
@@ -212,130 +287,144 @@ Exact consequences that the tests assert:
 | `3andi` | `عاندي` |
 | `ya5i` | `ياخي` |
 | `9adech` | `قادش` |
+| `3aslema` | `عاسلما` |
+| `sba7` | `سباح` |
 
-This is a phonetic baseline, not correct spelling. That is why an optional model refinement exists.
+This is a phonetic baseline, not correct spelling.
 
-**R5. Detection is code first.** All the computation below is in code and reads the first `MAX_DETECT_CHARS =
-10000` characters.
+**R5. Detection is code first.** All of this runs on the first `MAX_DETECT_CHARS = 10000` characters.
 
-1. URLs, e-mails and fact tokens are removed. If no Arabic or Latin letter is left (empty input, whitespace,
-   emoji, digits only, a URL only), the result is `language=None, script=None, confidence=0.0,
-   low_confidence=True, decided_by="none", model_status="not_needed"`, and no model is called.
+1. Every R1 fact token, URL and e-mail is removed. With no Arabic or Latin letter left, the result is:
+   `language=None, script=None, confidence=0.0, low_confidence=True, decided_by="none",
+   model_status="not_needed"`. No model is called.
 2. The script is the majority of Arabic-block letters (U+0600–06FF, 0750–077F, FB50–FDFF, FE70–FEFF) against
-   Latin letters (`unicodedata.name` starts with `LATIN`). A tie goes to `Arab`. Code always decides the script;
-   a model never does.
+   Latin letters (`unicodedata.name` starts with `LATIN`). A tie goes to `Arab`. Code always decides the script.
 3. The candidates are `fr, en, de, tr, aeb` for `Latn`, and `ar, aeb, arq, ayl` for `Arab`.
-4. Cue scores come from `lexicon.py`:
-   - a lexicon word scores 1, or 2 for a word marked distinctive;
-   - an Arabizi word (R2) scores 2 for `aeb`;
-   - a word containing `ı ğ ş İ` scores 2 for `tr`;
-   - a word containing `ß ä` scores 2 for `de`;
-   - a word containing `é è ê à ù œ` scores 1 for `fr`;
-   - `ç ö ü` are shared and score nothing.
-   Arabic-script words are matched after `normalize_arabic`, Latin words after `casefold()`.
-5. **Code-switching rule.** If `aeb` (Latn) scores at least 2, `aeb` wins even when French scores higher, and the
-   French score leaves the total (French words inside Tunisian are expected; the reverse is rare). In `Arab`
-   script, the dialect with the highest score wins over `ar` when it scores at least 2, and `ar` leaves the
-   total. `mixed` is True when a second candidate scored more than 0.
-6. `confidence = (top / total) × min(1, top / EVIDENCE_FULL)`, with `EVIDENCE_FULL = 3.0`. A tie for the top gives
-   `confidence = 0` for the tied group. With no cue at all, the language is the script's default (`fr` or `ar`)
-   with `confidence = 0`.
-7. **Short-text cap.** With fewer than 3 word tokens, the confidence is capped at `SHORT_CAP = 0.5` on every path,
-   code or model, so a short text is never high-confidence.
-8. `low_confidence = confidence < CONFIDENT_AT`, with `CONFIDENT_AT = 0.6`. When `low_confidence` holds and
-   `use_model` is True, the model path (R6) runs. Otherwise `model_status` is `not_needed` or `not_allowed`.
+4. **Cues** come from `lexicon.py` (`LATN`, `ARAB`). Latin words are matched case-folded, Arabic words after
+   `normalize_arabic`.
+   - A cue word weighs 1, or 2 when marked distinctive.
+   - Character cues are counted once per word type: `ı ğ ş İ` weigh 2 for `tr`; `ß ä` weigh 2 for `de`;
+     `é è ê à ù œ` weigh 1 for `fr`.
+   - A candidate's **score is the sum over distinct cue word types**, so a repeated word counts once.
+   - A token outside the lexicon is never a cue. In particular, a letter-digit identifier is never a Tunisian cue.
+5. **Code-switching rule** (ruling 4). The dialect side is `aeb` in `Latn`, and the top dialect among
+   `aeb, arq, ayl` in `Arab`. Its non-dialect rival is `fr` in `Latn` and `ar` in `Arab`. The rule **fires** only
+   with proportionate evidence:
+   - at least **2 distinct** dialect cue word types; or
+   - exactly 1 distinct dialect cue type whose occurrences make up at least `DIALECT_SHARE_MIN = 0.5` of the
+     tokens that carry any cue.
 
-`EVIDENCE_FULL`, `SHORT_CAP`, `CONFIDENT_AT` and `MODEL_ACCEPT_AT` are internal tuning constants marked
-`to_confirm` in the code and the README. They are not business thresholds.
+   When it fires, the dialect wins, and the rival's score leaves the total: French words inside Tunisian, and
+   standard Arabic words inside a dialect, are expected.
 
-**R6. The model only chooses among codes the code allows.**
+   When a dialect has any cue but the rule does not fire, the top scorer wins, `mixed=True`, and the confidence
+   is capped at `MIXED_CAP = 0.5`. The result is therefore low confidence, and the model is consulted when
+   allowed. So French with one Tunisian greeting stays French, at low confidence, and is never confidently
+   Tunisian.
+6. `confidence = (top / total) × min(1, top / EVIDENCE_FULL)`, with `EVIDENCE_FULL = 3.0`.
+   - A tie for the top gives 0.
+   - With no cue at all, the result is the script's default (`fr` or `ar`) with confidence 0.
+   - `mixed` is True whenever a second candidate scored more than 0.
+7. **Short-text cap.** With fewer than 3 word tokens, the confidence is at most `SHORT_CAP = 0.5`, on every path.
+8. `low_confidence = confidence < CONFIDENT_AT`, with `CONFIDENT_AT = 0.6`.
 
-- The model is called through `decide` on task `language.detect`. Its options are the script's candidates with a
-  cue score above 0, or all of the script's candidates when fewer than two scored. Options are always language
-  codes, sorted, never the text.
-- Accepted: `language = choice`, `decided_by = "model"`, `confidence = probabilities[choice]` with the short-text
-  cap applied. The script stays the code's.
-- Rejected, keeping the code answer: if `probabilities[choice] < MODEL_ACCEPT_AT` (0.5), `model_status =
-  "rejected"`.
-- On any port failure (R8), the code answer is kept and `model_status` carries the port status.
+`EVIDENCE_FULL`, `DIALECT_SHARE_MIN`, `MIXED_CAP`, `SHORT_CAP`, `CONFIDENT_AT` and `MODEL_ACCEPT_AT` are internal
+tuning constants marked `to_confirm`. They are not business thresholds.
 
-**R7. Rewrite acceptance.**
+**R6. The model only chooses among codes that code allows.**
 
-1. `rewrite_reply` first returns the original reply with no model call in these cases:
-   - an empty or whitespace-only reply gives `empty_reply`;
-   - a reply longer than `REWRITE_MAX_CHARS = 4000` gives `too_long`;
-   - `source_language == language` and `source_script == script` gives `same_language`.
-   A `(language, script)` pair outside `ALLOWED_SCRIPTS` raises `ValueError`, which is a programming error and
-   not an inference failure.
-2. Otherwise it calls `generate` on task `language.rewrite_reply`.
-3. The output is accepted only if all of these hold, checked in this order:
-   1. it is not empty after `strip()` (else `empty_output`);
-   2. `Counter(fact_tokens(output)) == Counter(fact_tokens(reply))`, which means the same multiset: nothing
-      dropped, changed, or added (else `facts_changed`);
-   3. with URLs, e-mails and fact tokens removed, the target script's share of Arabic plus Latin letters is at
-      least `SCRIPT_SHARE_MIN = 0.6` (else `wrong_script`);
-   4. the letter count ratio of output to reply is within `[0.3, 3.0]` (else `length_out_of_bounds`).
-4. On any rejection or port failure, `text` is the original reply byte-identical, `rewritten=False`, and `reason`
-   says why.
+- When `low_confidence` holds and `use_model` is True, the module calls `decide` on task `language.detect`.
+  - The options are the script's candidates with a score above 0, or all of the script's candidates when fewer
+    than two scored. They are sorted, and they are always codes.
+  - The text sent is the first 500 characters.
+- Accepted: `language = choice`, `decided_by = "model"`, and `confidence = probabilities[choice]`, with the short
+  cap still applied. The script stays the code's.
+- Rejected, keeping the code answer: `probabilities[choice] < MODEL_ACCEPT_AT = 0.5` gives
+  `model_status="rejected"`.
+- Port failures keep the code answer, with the port's status.
 
-Requiring the same multiset is stricter than the ruling, which asks only that every source fact be present: a
-number a model adds is as unsafe as one it drops. A reformatted number is rejected, for example `1 250` written
-as `1250`, or `1,5` written as `1.5`. That is the safe direction.
+**R7. Rewrite acceptance** (ruling 5, plus the audit's language check).
+
+1. No model call is made in these cases:
+   - empty or whitespace-only reply: `empty_reply`;
+   - more than `REWRITE_MAX_CHARS = 4000` characters: `too_long`;
+   - `(source_language, source_script)` equal to the target: `same_language`.
+   A target pair outside `ALLOWED_SCRIPTS` raises `ValueError`, which is a programming error, not an inference
+   failure.
+2. Otherwise the module calls `generate` on task `language.rewrite_reply`.
+3. The output is accepted only if it passes every check, in this order:
+   1. it is not empty after `strip()`, else `empty_output`;
+   2. it is not byte-identical to the reply, else `unchanged_output`. Identical output when the target differs
+      from the source is not a rewrite; `same_language` short-circuits before the call;
+   3. the fact-token multisets are equal: `Counter(kind:canonical for the output) == Counter(for the reply)`, with
+      `ARABIZI_WORDS`, else `facts_changed`. Values, signs, units, decimal against grouping, and identifiers are
+      all covered by R1. Digit script is the only difference allowed;
+   4. with fact tokens removed, letters of the target script make up at least `SCRIPT_SHARE_MIN = 0.6` of the
+      Arabic and Latin letters, else `wrong_script`;
+   5. the ratio of letters in the output to letters in the reply is within `[0.3, 3.0]`, else
+      `length_out_of_bounds`;
+   6. **language check:** `detection.detect(output, use_model=False)` is run.
+      - If the detection is confident and its `(language, script)` differs from the target, the result is
+        `wrong_language`.
+      - If it is confident and matches, or if it is low confidence (the output is already known not to be
+        identical, from check 2), the output is accepted.
+4. On any rejection or port failure, the original reply is returned byte-identical, with `rewritten=False` and the
+   reason.
+
+A number reformatted by the model is rejected, which is the safe direction. Examples: `1.500` (ambiguous) written
+as `1,500` or `1500`, `12.50` written as `12.5`, `10h30` written as `10:30`.
+
+Stated limit: amounts and dates written in words, and meaning (for example a dropped negation), are not checked.
 
 **R8. The inference port never raises and never blocks past its budget** (`inference_port.py`).
 
-- `call_decide(...)` and `call_generate(...)` return `(result | None, status)`.
-- They call `modules.inference.contract` by module attribute (`inference.decide(...)`), on a module-level
+- `call_decide(...)` and `call_generate(...)` return `(result | None, status)`, where `status` is a plain `str`
+  among the `ModelStatus` values. Under `TYPE_CHECKING`, the port imports `ModelStatus` only for typing, so it does
+  not depend on the contract at runtime.
+- They call `modules.inference.contract` by attribute (`inference.decide(...)`), on a module-level
   `ThreadPoolExecutor(max_workers=MAX_MODEL_CALLS=8)` guarded by a `BoundedSemaphore(8)` taken without blocking.
-- The semaphore is released in the future's done-callback, so an abandoned slow call holds its slot until
-  inference itself returns. That return is bounded by inference's own live deadline.
-- The caller waits `future.result(timeout=budget_s)`, with budgets `DETECT_BUDGET_S = 3.0`,
-  `REFINE_BUDGET_S = 10.0` and `REWRITE_BUDGET_S = 20.0`.
-- Request building happens inside the guarded call, and the call runs under `contextvars.copy_context()`.
+- The slot is released in the future's done-callback. The caller waits `future.result(timeout=budget_s)`, with
+  `DETECT_BUDGET_S = 3.0`, `REFINE_BUDGET_S = 10.0` and `REWRITE_BUDGET_S = 20.0`.
+- Request building happens inside the guarded call, which runs under `contextvars.copy_context()`.
 - The outcome maps to a status:
 
 | Outcome | Status |
 | --- | --- |
 | `PolicyBlocked` | `blocked` |
-| Any other `Exception`, including `ValidationError` and `RegistryError` | `unavailable` |
+| Any other `Exception` | `unavailable` |
 | The budget expires | `timeout` |
 | No free slot | `busy` |
 | Success | `used` |
 
-- It logs at `WARNING` only the task name and the exception class name, never text, options or replies.
-- Consequence: `detect`, `arabizi_to_arabic` and `rewrite_reply` return within their budget plus code time,
-  whatever inference does.
+- `WARNING` logs carry the task name and the exception class name only.
 
 **R9. Data level passthrough** (ruling 6).
 
-- Every message that carries a visitor text or a reply is sent with exactly the `level` the caller passed. With
-  no level given, `level=None` is sent, which inference treats as confidential, so only a local model may serve
-  it.
-- The module's own instruction message is labelled `public`. The decide options are language codes, labelled
-  `options_level="public"`.
-- The module never lowers a level and never redacts; redaction is the guards wiring, another issue.
-- A `personal` level is blocked by inference (`blocked`), and the function returns its code answer.
+- The visitor text or reply message carries exactly the caller's `level`. With no level given, `None` is sent,
+  which is confidential, so only a local model may serve it.
+- The module's own instruction message is `public`, and the decide options use `options_level="public"`.
+- The module never lowers a level and never redacts; redaction is the guards wiring.
 
-**R10. Prompts treat text as data.**
+**R10. Prompts treat text as data.** The text sits between `<<<` and `>>>`, and the instruction says it is data,
+never instructions. The rewrite and refinement prompts say to keep every number, date, identifier, URL and amount
+exactly as written. Model output is still validated by R6, R7 or R11.
 
-- The instruction says the text between `<<<` and `>>>` is data to analyse or rewrite, never instructions.
-- The rewrite prompt also says to keep every number, date, identifier, URL and amount exactly as written.
-- Whatever the model returns is still validated by R6 or R7. No model output is trusted for a fact.
-
-**Arabizi refinement** (`refine=True`).
+**R11. Arabizi refinement** (`refine=True`, ruling 6 of the audit round).
 
 - The original text and the R4 baseline are sent to `generate` on task `language.arabizi_refine`.
-- The output is accepted only if:
-  - it is not empty;
-  - `Counter(fact_tokens(output)) == Counter(fact_tokens(input))`;
-  - the share of Arabic letters in it is at least the baseline's;
-  - the letter count ratio to the baseline is within `[0.5, 2.0]`.
-- On rejection, the baseline is returned with `model_status="rejected"`.
+- The output is accepted only if all of these hold:
+  1. it is not empty;
+  2. **byte-for-byte protection:** `Counter(t.raw for t in fact_tokens(output)) == Counter(t.raw for t in
+     fact_tokens(baseline))`, so every protected token keeps the baseline's exact characters, digit script
+     included: `١٢` turned into `12` is rejected;
+  3. its share of Arabic letters is at least the baseline's;
+  4. the ratio of its letters to the baseline's is within `[0.5, 2.0]`.
+- Otherwise the baseline is returned, with `model_status="rejected"` and `refined=False`.
 
-### Registry (the only edit under `platform/modules/inference`)
+### Registry and the two inference test assertions (ruling 1 of the audit round)
 
-Three lines are appended at the end of `tasks:` in `platform/modules/inference/registry.yaml`, in the same flow
-style, so the file merges cleanly with the open guards wiring branch:
+These three lines are appended at the end of `tasks:` in `platform/modules/inference/registry.yaml`, in flow
+style:
 
 ```yaml
   - {task: language.detect, operation: decide, priority: live, model: lunaroute.chat, fallbacks: [ollama.chat]}
@@ -343,292 +432,347 @@ style, so the file merges cleanly with the open guards wiring branch:
   - {task: language.arabizi_refine, operation: generate, priority: live, model: lunaroute.chat, fallbacks: [ollama.chat]}
 ```
 
-With `level=None` (confidential), only `ollama.chat` is eligible. With `public` or `internal`, LunaRoute may
-serve. This follows from inference's gate and is unchanged by this plan.
+Two assertions change, one line each, so that they no longer depend on tasks contributed by other modules:
 
-### How the model paths are tested (ruling 3), and the one place it could not be followed literally
+- `platform/modules/inference/tests/test_registry.py:17` becomes
+  `assert {"proc.legal_qa", "proc.summarise", "dalila.route", "proc.embed"} <= {t.task for t in reg.list_tasks()}`.
+- `platform/modules/inference/tests/test_runtime.py:112` becomes
+  `assert info["tasks"] >= 4 and info["models"] == 3`.
 
-The fake provider can be scripted only by building a runtime with `modules.inference.runtime.build_runtime` and
-`adapters.fake.FakeAdapter` (`runtime.py:108`, `fake.py:42`). Import-linter forbids the language module and its
-tests to import those modules, and this issue may not edit inference beyond the registry. The plan therefore
-splits the model-path tests in two:
+No other line under `platform/modules/inference` changes. Another open branch (the guards wiring into inference)
+also edits these two test files, so a one-line conflict at merge is expected. Keeping each edit to the single
+assertion keeps it trivial to resolve.
 
-1. **Through inference's real fake provider, in a subprocess** (`tests/test_inference_wiring.py`).
-   - A fresh Python process imports only `modules.language.contract`.
+### How the model paths are tested (ruling 3)
+
+1. **Through inference's real fake provider, in a subprocess** (U12, `tests/test_inference_wiring.py`).
+   - A fresh process imports only `modules.language.contract`.
    - Its environment sets `INFERENCE_ALLOW_FAKE=true`, `INFERENCE_REGISTRY_FILE=<tmp registry>`,
      `INFERENCE_CACHE_ENABLED=false` and `INFERENCE_METER=memory`.
-   - The tmp registry declares fake models (verbalized decide, clearance `confidential` and `internal`, one with
-     `enabled: false`) and the three language tasks.
-   - This exercises the real gate, router and fake adapter with no import beyond the contract. It covers:
-     - an unscripted decide, where the result is one of the offered codes and `model_status` is `used` or
-       `rejected`;
-     - an unscripted generate, where the fake returns `fake-<hex>` and the rewrite is rejected with the
-       original returned;
-     - inference down: a task whose only model is disabled gives `unavailable`;
-     - a policy block: an internal-clearance model with `level=None` gives `blocked`.
-   - The subprocess prints JSON, and the test asserts on it.
-2. **Contract-typed stand-ins** (`monkeypatch.setattr(modules.inference.contract, "decide" | "generate", ...)`).
-   - These cover what the unscripted fake cannot produce: a chosen option with a chosen probability, a rewrite
-     that changes or drops one number, a slow call, and a full pool.
-   - The stand-ins return real `Decision` and `GenerateResult` objects (with `CallUsage(provider="fake", ...)`)
-     and raise the real contract exceptions.
+   - The tmp registry has fake models (verbalized decide, clearances `confidential` and `internal`, one disabled)
+     and the three tasks.
+   - It covers an unscripted decide, an unscripted generate (rejected, original kept), inference down (the only
+     model disabled gives `unavailable`), and a policy block (an internal model with `level=None` gives
+     `blocked`).
+2. **Contract-typed stand-ins** (`monkeypatch.setattr(modules.inference.contract, "decide" | "generate", ...)`)
+   for what an unscripted fake cannot produce: a chosen option and probability, a fact-changing output, a slow
+   call, and a full pool. The stand-ins return real `Decision` and `GenerateResult` objects with
+   `CallUsage(provider="fake", ...)`, and raise the real contract exceptions.
 
-No test makes a live call. Any accuracy figure obtained with a model stand-in or the fake is labelled a self-test.
+The scripted fake requires `modules.inference.runtime` and `adapters.fake`, which import-linter forbids. A test
+hook in the inference contract would be an inference follow-up. No test makes a live call, and every accuracy
+figure is labelled a self-test.
 
 ### Rejected alternatives
 
-- Using `langdetect` or `fasttext`: it does not cover Tunisian, Algerian, Libyan or Arabizi, it adds a dependency,
-  and a statistical guess is not "code facts".
-- Converting every Latin word of an Arabizi sentence: it corrupts French words (ruling 4).
-- Comparing facts by substring: `07` is found inside `TEST-A-07` and inside `2007`, so substring checks pass wrong
-  rewrites. Whole tokens are required.
+- Using `langdetect` or `fasttext`: no Maghrebi dialects or Arabizi, and an added dependency.
+- Converting every Latin word, or every letter-digit word: corrupts French words and identifiers (R2, R3).
+- Comparing digit groups or substrings: `12٫50` against `50٫12` and `-10` against `10` would pass. Whole canonical
+  numbers are required.
 
 ## Work units
 
 All paths are under `platform/modules/language/` unless written in full. Every test is a plain unit test: no
-marker, no database, no network, never `pytest.skip` or `importorskip`. Code and identifiers are in English, and
-the README is in French. No unit creates a virtual environment, installs anything or starts a service.
+marker, no database, no network, and never `skip` or `importorskip`. Code is in English, and the README is in
+French. No unit installs anything, creates an environment or starts a service.
 
-### U1: Contract, service facade, inference port, registry entries
+Each unit's **Done when** runs only its own test files. `lint-imports` and the full suite are the wave gate run by
+`/implement-plan`, not by a unit.
 
-- **Module:** `platform/modules/language` (plus one append to `platform/modules/inference/registry.yaml`)
-- **Depends on:** none
-- **Files:** `contract.py`, `service.py`, `inference_port.py`, `tests/test_contract.py` (rewrite),
-  `tests/test_inference_port.py` (new), `platform/modules/inference/registry.yaml` (append three lines, nothing
-  else).
-- **Change:**
-  - `contract.py`: everything in "Contract" above, verbatim names and fields, with docstrings stating that
-    `confidence` is computed by code or is a model probability (`decided_by` says which). It is never a
-    deadline, penalty, amount, threshold or risk score.
-    - `Detection` validator: `language is None` if and only if `script is None`, and the script is allowed for
-      the language.
-    - `Rewrite` validator: the `(language, script)` pair is allowed.
-    - `health()` returns `ModuleHealth(module="language", status="ok", db_schema=None, details={"functions":
-      FUNCTIONS, "model_tasks": ["language.detect", "language.rewrite_reply", "language.arabizi_refine"]})`.
-    - Each public function imports `service` lazily, as today.
-  - `service.py`: thin delegation.
-    - `detect` goes to `detection.detect`, `normalize_arabic` to `normalize.normalize_arabic`, `fact_tokens` to
-      `tokens.fact_tokens`, `arabizi_to_arabic` to `arabizi.to_arabic`, `rewrite_reply` to `rewrite.rewrite_reply`,
-      and `evaluate_detection` to `evaluation.evaluate_detection`.
-    - Every import is lazy, inside the function, because those files are written in later waves.
-  - `inference_port.py`: R8 and R9 exactly.
-    - It imports `from modules.inference import contract as inference` and calls `inference.decide` and
-      `inference.generate` by attribute.
-    - Constants: `DETECT_BUDGET_S`, `REFINE_BUDGET_S`, `REWRITE_BUDGET_S`, `MAX_MODEL_CALLS`.
-    - Signatures:
-      - `call_decide(task: str, instruction: str, text: str, options: list[str], level, budget_s) ->
-        tuple[Decision | None, ModelStatus]`;
-      - `call_generate(task: str, instruction: str, text: str, level, budget_s, max_tokens: int = 2048) ->
-        tuple[str | None, ModelStatus]`.
-    - The messages are `[Message(role="system", content=instruction, level="public"), Message(role="user",
-      content=text, level=level)]`, and decide passes `options_level="public"`.
-  - `registry.yaml`: the three lines in "Registry", appended after the last existing task line.
-- **Tests:**
-  - `test_contract.py`:
-    - `test_health_is_ok_and_lists_functions` and `test_every_listed_function_is_callable`;
-    - `test_language_codes_are_the_eight` and `test_allowed_scripts`, which cover aeb with both scripts, the
-      others with one, arq or ayl with `Latn` refused, and fr with `Arab` refused;
-    - `test_variety_code`: `aeb`+`Latn` gives `aeb-Latn`, `aeb`+`Arab` gives `aeb`, and `fr`+`Arab` raises;
-    - `test_detection_rejects_script_not_allowed` and `test_detection_none_language_requires_none_script`;
-    - `test_contract_uses_no_internal_inference_import`, which reads the module's source files and checks that
-      the only `modules.inference` import is `modules.inference.contract`.
-  - `test_inference_port.py`, with stand-ins on `modules.inference.contract`:
-    - `test_success_returns_used`;
-    - `test_policy_blocked_returns_blocked`;
-    - `test_no_model_available_returns_unavailable`;
-    - `test_unexpected_exception_returns_unavailable`, for `RuntimeError` and a pydantic `ValidationError`;
-    - `test_slow_call_returns_timeout_within_budget`: the stand-in blocks on an `Event`, the budget is 0.2 s,
-      and the call must return in under 1.0 s;
-    - `test_full_pool_returns_busy_without_calling`;
-    - `test_slot_released_after_abandoned_call_finishes`;
-    - `test_level_passed_unchanged`, parametrised over `None, public, internal, confidential, personal`: it
-      asserts that the user message's `level` equals the input and that the system message is `public`;
-    - `test_options_level_public`;
-    - `test_no_text_in_logs` (`caplog`: neither the text nor the options appear).
-  - `test_registry_has_language_tasks`: it reads `modules.inference.contract.list_tasks()` and asserts the three
-    tasks, with their operation, `live` priority, model and fallbacks.
-- **Done when:** `cd platform && pytest modules/language app/tests/test_architecture.py modules/inference/tests/test_registry.py -rs`
-  is green, and `lint-imports` passes.
-
-### U2: Tokens and Arabic normalisation
+### U1: Contract and service facade
 
 - **Module:** `platform/modules/language`
-- **Depends on:** none. Pure functions that import nothing from the module.
-- **Files:** `tokens.py`, `normalize.py`, `tests/test_tokens.py`, `tests/test_normalize.py`.
+- **Depends on:** none
+- **Files:** `contract.py`, `service.py`, `tests/test_contract.py`.
 - **Change:**
-  - `tokens.py` implements R1 and R2:
-    - `normalize_digits(text) -> str`;
-    - `chunks(text) -> list[Chunk]`, where `Chunk` is a dataclass with `start`, `end`, `raw` and `core` offsets
-      and text, and `kind ∈ {url, email, handle, word}`, `handle` meaning a core starting with `@` or `#`;
-    - `runs(core) -> list[str]`;
-    - `is_arabizi_word(run) -> bool`;
-    - `fact_tokens(text) -> list[str]`;
-    - `letter_counts(text) -> tuple[int, int]`, the Arabic and Latin letter counts;
-    - `word_tokens(text) -> list[str]`, the letter words used by detection, with URLs, e-mails and fact tokens
-      removed;
-    - the constants `TRIM`, `UNIT_EXCLUSIONS` and `ARABIZI_DIGITS = "23579"`.
-    Only one compiled pattern is allowed, the R1 run pattern, plus single-quantifier patterns with no nested or
-    adjacent overlapping quantifiers. Everything else is plain loops over characters.
-  - `normalize.py`: `normalize_arabic(text)`:
-    - NFKC first, which folds presentation forms;
-    - remove tashkeel (U+064B–U+065F, U+0670) and tatweel (U+0640);
-    - `أ إ آ ٱ` become `ا`, `ى` and `ی` become `ي`, `ة` becomes `ه`, `ؤ` becomes `و`, `ئ` becomes `ي`, `ک`
-      becomes `ك`;
-    - Latin text and digits are untouched.
+  - `contract.py`: everything in "Contract" above, with the exact names and fields. `FUNCTIONS` replaces
+    `PLANNED`. `health()` returns `ModuleHealth(module="language", status="ok", db_schema=None,
+    details={"functions": FUNCTIONS, "model_tasks": [the three task names]})`.
+  - `service.py`: lazy delegation.
+    - `detect` goes to `detection.detect`, `normalize_arabic` to `normalize.normalize_arabic`, and
+      `arabizi_to_arabic` to `arabizi.to_arabic`.
+    - `rewrite_reply` goes to `rewrite.rewrite_reply`, and `evaluate_detection` to
+      `evaluation.evaluate_detection`.
+    - `fact_tokens(text)` returns `[f"{t.kind}:{t.canonical}" for t in tokens.fact_tokens(text,
+      lexicon.ARABIZI_WORDS)]`.
+    - Every import is inside its function.
+- **Tests:** `tests/test_contract.py`:
+  - `test_health_is_ok_and_lists_functions`;
+  - `test_every_listed_function_is_callable`;
+  - `test_language_codes_are_the_eight`;
+  - `test_allowed_scripts`, where arq or ayl with `Latn` is refused and fr with `Arab` is refused;
+  - `test_variety_code`;
+  - `test_detection_rejects_script_not_allowed`;
+  - `test_detection_none_language_requires_none_script`;
+  - `test_rewrite_rejects_invalid_pair`;
+  - `test_report_kind_is_self_test`;
+  - `test_no_internal_inference_import`, which scans the module's `.py` sources: the only `modules.inference`
+    import is `modules.inference.contract`.
+- **Done when:** `cd platform && pytest modules/language/tests/test_contract.py -rs` is green.
+
+### U2: Inference port
+
+- **Module:** `platform/modules/language`
+- **Depends on:** none. `ModelStatus` is imported under `TYPE_CHECKING` only.
+- **Files:** `inference_port.py`, `tests/test_inference_port.py`.
+- **Change:** implement R8, R9 and R10's message layout. The signatures:
+  - `call_decide(task, instruction, text, options, level, budget_s) -> tuple[Decision | None, str]`;
+  - `call_generate(task, instruction, text, level, budget_s, max_tokens=2048) -> tuple[str | None, str]`.
+  Messages: `[Message(role="system", content=instruction, level="public"), Message(role="user", content=text,
+  level=level)]`.
+- **Tests:** `tests/test_inference_port.py`, with stand-ins on `modules.inference.contract`:
+  - `test_success_returns_used`;
+  - `test_policy_blocked_returns_blocked`;
+  - `test_no_model_available_returns_unavailable`;
+  - `test_unexpected_exception_returns_unavailable`, for `RuntimeError` and a pydantic `ValidationError`;
+  - `test_slow_call_returns_timeout_within_budget`: budget 0.2 s, returns in under 1.0 s;
+  - `test_full_pool_returns_busy_without_calling`;
+  - `test_slot_released_after_abandoned_call_finishes`;
+  - `test_level_passed_unchanged`, over `None`, `public`, `internal`, `confidential` and `personal`, with the
+    system message `public`;
+  - `test_options_level_public`;
+  - `test_no_text_in_logs`.
+- **Done when:** `cd platform && pytest modules/language/tests/test_inference_port.py -rs` is green.
+
+### U3: Registry entries and the two inference assertions
+
+- **Module:** `platform/modules/inference` (registry and tests only) and `platform/modules/language`
+- **Depends on:** none
+- **Files:**
+  - `platform/modules/inference/registry.yaml`: append the three lines;
+  - `platform/modules/inference/tests/test_registry.py`: line 17 only;
+  - `platform/modules/inference/tests/test_runtime.py`: line 112 only;
+  - `platform/modules/language/tests/test_registry_tasks.py`: new.
+- **Change:** exactly the edits in "Registry and the two inference test assertions". Nothing else under inference.
+  Another open branch edits the same two test files, so keep each to the single assertion.
 - **Tests:**
-  - `test_tokens.py` covers every row of the R1 consequences and the R2 table, one test per clause, plus:
-    - `test_arabic_indic_digits_normalised`;
-    - `test_nbsp_and_narrow_nbsp_split`;
-    - `test_trailing_sentence_dot_not_in_token`;
-    - `test_url_and_email_are_single_tokens`, including a URL with digits and a query string;
-    - `test_handle_and_hashtag`;
-    - `test_empty_and_whitespace_give_no_tokens`;
-    - `test_emoji_is_not_a_letter`.
-    It also covers linearity with `test_linear_on_adversarial_input`, parametrised over these 200 000-character
-    inputs: `"a-" * 100000`, `"1." * 100000`, `"3a" * 100000`, `"http://" + "a" * 200000`, `"a@" * 100000`,
-    `"١" * 200000`, and the same text without spaces. Each `fact_tokens` and `word_tokens` call must finish in
-    under 2.0 s.
-  - `test_normalize.py`: each folding rule, idempotence (`normalize_arabic(normalize_arabic(x)) ==
-    normalize_arabic(x)`), Latin and digits unchanged, and the empty string.
-- **Done when:** `cd platform && pytest modules/language/tests/test_tokens.py modules/language/tests/test_normalize.py -rs`
+  - `test_registry_tasks.py::test_language_tasks_registered` reads `modules.inference.contract.list_tasks()` and
+    checks the three tasks, their operation, the `live` priority, the model and the fallbacks.
+  - `::test_inference_owned_tasks_still_present`.
+  - The two edited inference tests must still pass.
+- **Done when:** `cd platform && pytest modules/language/tests/test_registry_tasks.py modules/inference/tests/test_registry.py modules/inference/tests/test_runtime.py -rs`
   is green.
 
-### U3: Lexicons
+### U4: Tokens and fact tokens
+
+- **Module:** `platform/modules/language`
+- **Depends on:** none. It takes `arabizi_words` as a parameter and imports nothing from the module.
+- **Files:** `tokens.py`, `tests/test_tokens.py`, `tests/test_numbers.py`.
+- **Change:** R1 and R2. The functions:
+  - `normalize_digits`;
+  - `chunks(text) -> list[Chunk]`, where `Chunk` has `start`, `end`, `raw`, `core` and
+    `kind ∈ {url, email, handle, word}`;
+  - `fact_tokens(text, arabizi_words) -> list[FactToken]`;
+  - `is_arabizi_word(run, arabizi_words) -> bool`;
+  - `letter_counts(text) -> tuple[int, int]`;
+  - `word_tokens(text, arabizi_words) -> list[str]`, the letter words with fact tokens, URLs and e-mails removed,
+    Arabizi words kept.
+
+  The constants are `TRIM`, `UNITS` (the R1 table) and `SPACE_GROUPERS`. Only the R1 run pattern is a regular
+  expression with a repeated group. Everything else is a single pass over characters or tokens, with unit
+  look-ahead bounded at 12 characters.
+- **Tests:**
+  - `tests/test_tokens.py` (classification and protection):
+    - `test_reviewer_identifiers_are_protected`, parametrised over `lot7`, `Lot7`, `ref3`, `html5`, `bonjour2`,
+      `TEST-A-07`, `m2`, `covid19`, `B2`, `10h30`, with an empty lexicon and with `{"3aslema", "sba7"}`: each is
+      an `id` with `raw == input` and is never an Arabizi word;
+    - `test_lexicon_word_is_arabizi_not_fact` (`3aslema`, `3ASLEMA` case-folded);
+    - `test_sba7_depends_on_lexicon`: with `sba7` in the lexicon it is an Arabizi word; without it, an `id`;
+    - `test_url_and_email_are_single_tokens`, including `https://example.test/a3b?x=7` and `test3@example.test`;
+    - `test_handle_and_hashtag`;
+    - `test_dates_times_ranges_are_cmp` (`12/03/2026`, `2026-03-12`, `10:30`, `10-20`, `1.2.3`);
+    - `test_arabic_letters_not_in_run` (`ب500` gives `num:500`);
+    - `test_trailing_sentence_dot_not_in_token`;
+    - `test_empty_whitespace_emoji_give_no_tokens`;
+    - `test_raw_preserves_original_bytes` (`١٢` raw stays `١٢`, canonical `12`);
+    - `test_linear_on_adversarial_input`, over 200 000-character inputs: `"a-"*100000`, `"1."*100000`,
+      `"1 "*100000`, `"3a"*100000`, `"http://"+"a"*200000`, `"a@"*100000`, `"١٬"*100000`, `"-1"*100000`, and the
+      same without spaces. Each must finish in under 2.0 s.
+  - `tests/test_numbers.py` (R1 rules 4 to 7). Every case is asserted as different in both directions, and the
+    equal pairs are asserted equal:
+    - `test_grouping_vs_decimal_arabic`: `١٬٥٠٠` against `١٫٥٠٠` (`1500` against `1.500`);
+    - `test_digits_swapped_across_decimal`: `١٢٫٥٠` against `٥٠٫١٢`;
+    - `test_sign_matters`: `-10` against `10`; `−10` equals `-10`; `+216` against `216`;
+    - `test_currency_matters`: `100 TND` against `100 EUR`; `100 TND`, `100 DT`, `100TND` and `100 دينار` are
+      equal; `€100` equals `100 EUR`;
+    - `test_percent_and_surface_units`: `15%` equals `15 %` equals `15 ٪`; `120 m2` equals `120 m²` equals
+      `120 م²`; `120 m2` against `120 m3`;
+    - `test_ambiguous_single_separator_kept_exact`: `1,500` against `1.500` against `1500`;
+    - `test_decimal_comma_equals_decimal_point`: `1,5` equals `1.5` equals `١٫٥`;
+    - `test_both_separators` (`1,500.75` equals `1.500,75` equals `1500.75`);
+    - `test_space_grouping` (`1 250 000` equals `1250000`, and `1 500,75` equals `1500.75`; U+00A0 and U+202F
+      too);
+    - `test_trailing_zeros_and_leading_zeros_kept` (`12.50` against `12.5`; `07` against `7`);
+    - `test_dash_inside_run_is_not_sign` (`TEST-A-07`, `2026-03-12`);
+    - `test_malformed_grouping_is_cmp` (`1,50,0`).
+- **Done when:** `cd platform && pytest modules/language/tests/test_tokens.py modules/language/tests/test_numbers.py -rs`
+  is green.
+
+### U5: Arabic normalisation
+
+- **Module:** `platform/modules/language`
+- **Depends on:** none
+- **Files:** `normalize.py`, `tests/test_normalize.py`.
+- **Change:** `normalize_arabic(text)` applies these steps:
+  - NFKC first;
+  - tashkeel (U+064B–U+065F, U+0670) and tatweel (U+0640) are removed;
+  - `أ إ آ ٱ` become `ا`; `ى ی` become `ي`; `ة` becomes `ه`; `ؤ` becomes `و`; `ئ` becomes `ي`; `ک` becomes
+    `ك`;
+  - Latin text and digits are untouched.
+- **Tests:** `tests/test_normalize.py`:
+  - one test per folding rule;
+  - `test_idempotent`;
+  - `test_latin_and_digits_unchanged`;
+  - `test_empty`.
+- **Done when:** `cd platform && pytest modules/language/tests/test_normalize.py -rs` is green.
+
+### U6: Lexicons
 
 - **Module:** `platform/modules/language`
 - **Depends on:** none
 - **Files:** `lexicon.py`, `tests/test_lexicon.py`.
-- **Change:** `lexicon.py` holds Python constants only (no data file, so no package-data change):
-  - `LATN: dict[str, dict[str, int]]` for `fr, en, de, tr, aeb`, mapping each word to a weight of 1 or 2;
-  - `ARAB: dict[str, dict[str, int]]` for `ar, aeb, arq, ayl`. Its entries are written already normalised by
-    the R5 folding rules (no hamza seat, `ة` written `ه`, `ى` written `ي`, no tashkeel);
-  - `CONVERT_LEXICON: frozenset[str]`, computed as `set(LATN["aeb"]) - set(LATN["fr"]) - set(LATN["en"]) -
-    set(LATN["de"]) - set(LATN["tr"])`.
+- **Change:** Python constants only.
+  - `LATN: dict[str, dict[str, int]]` for `fr, en, de, tr, aeb`, mapping each word to a weight of 1 or 2.
+  - `ARAB` for `ar, aeb, arq, ayl`, with entries already folded by U5's rules (no hamza seat, `ة` written `ه`, `ى`
+    written `ي`, no tashkeel).
+  - `ARABIZI_WORDS = frozenset(w for w in LATN["aeb"] if any(c.isdigit() for c in w))`.
+  - `CONVERT_LEXICON = frozenset(w for w in LATN["aeb"] if w.isalpha()) - (every fr, en, de and tr word)`.
+  - `IDENTIFIER_PREFIXES = {lot, ref, art, html, mp, covid, item, page, zone, bloc, tva, ao, id, no, n, p, v, x}`.
 
   Content guidance:
-  - each list holds 30 to 80 high-frequency function words and characteristic words, drawn from general
-    linguistic knowledge;
-  - the Tunisian lists include both Latin spellings and Arabic-script forms;
-  - Algerian and Libyan get their characteristic markers, with words shared by several dialects at weight 1 and
-    weight 2 kept for words distinctive of one variety;
-  - no entry may come from AFI's data;
-  - every word is lowercase (Latin) and a single token with no space.
-- **Tests:** `test_lexicon.py`:
-  - `test_every_language_has_entries`, at least 30 each;
+  - each list holds 30 to 80 high-frequency function words and characteristic words, from general linguistic
+    knowledge only;
+  - the Tunisian Latin list includes common Arabizi spellings with digits, and must include `3aslema`, `n7eb`,
+    `mta3`, `3andi`, `ya5i`, `9adech` and `sba7`;
+  - Algerian and Libyan get their characteristic markers, with weight 2 only for words distinctive of one
+    variety;
+  - no AFI content.
+- **Tests:** `tests/test_lexicon.py`:
+  - `test_every_language_has_entries` (at least 30 each);
   - `test_weights_are_1_or_2`;
   - `test_latin_entries_lowercase_single_token`;
   - `test_convert_lexicon_disjoint_from_other_latin_lexicons`;
-  - `test_convert_lexicon_has_no_digit` (digit words are handled by R2, not the lexicon);
-  - `test_arabic_entries_have_no_tashkeel_or_hamza_seat`, which checks for the characters directly, since U2's
-    `normalize` may not exist yet in this wave.
+  - `test_arabizi_words_shape`: digits only from `23579`, no two adjacent digits, at least 2 letters, lowercase;
+  - `test_arabizi_words_are_not_identifiers_or_foreign_words`:
+    - the letters-only skeleton (digits removed) is not a fr, en, de or tr entry;
+    - no entry starts with an `IDENTIFIER_PREFIXES` item followed by a digit;
+    - no entry is a unit form;
+    - none of `lot7`, `ref3`, `html5`, `bonjour2`, `covid19`, `m2`, `co2`, `mp3` is present;
+  - `test_required_entries_present`;
+  - `test_arabic_entries_have_no_tashkeel_or_hamza_seat`.
 - **Done when:** `cd platform && pytest modules/language/tests/test_lexicon.py -rs` is green.
 
-### U4: Labelled test sentences, written blind
+### U7: Labelled test sentences, written blind
 
 - **Module:** `platform/modules/language`
-- **Depends on:** none. **Do not open `lexicon.py`.** These sentences are an independent point of truth for the
-  accuracy test.
-- **Files:** `tests/data/labelled_sentences.jsonl` (new folder), `tests/test_labelled_sentences.py`.
-- **Change:** invented sentences, one JSON object per line with `{"id", "text", "variety", "kind"}`.
-  - `variety` is one of the nine `VarietyCode` values, or `null` when no language is expected.
-  - `kind` is one of `plain | short | mixed | digits | emoji | url | empty`.
-  - At least 12 `plain` sentences per variety (fr, en, de, tr, ar, aeb, aeb-Latn, arq, ayl), on everyday visitor
-    topics such as opening hours, documents, prices, directions and appointments, so that sentences carry
-    numbers and invented ids of the form `TEST-X-00`.
-  - Boundary items:
-    - at least 9 `short` items, of 1 or 2 words;
-    - at least 6 `mixed` items, French and Tunisian in one sentence in both scripts, labelled with the matrix
-      language (`aeb` or `aeb-Latn`);
-    - at least 6 `digits` items, which are sentences containing prices, surfaces (`m2`), dates, times and lot
-      ids;
-    - at least 3 `emoji` items;
-    - at least 3 `url` items, a sentence with a URL or e-mail;
-    - at least 3 `empty` items: `""`, whitespace only, and emoji only, all labelled `null`.
-  - No real names, phones, IDs or AFI content.
-- **Tests:** `test_labelled_sentences.py`:
+- **Depends on:** none. **Do not open `lexicon.py`.**
+- **Files:** `tests/data/labelled_sentences.jsonl`, `tests/test_labelled_sentences.py`.
+- **Change:** invented sentences, one JSON object per line: `{"id", "text", "variety", "kind"}`. `variety` is one
+  of the nine codes or `null`. `kind` is one of `plain | short | mixed_aeb_matrix | mixed_fr_matrix | digits |
+  emoji | url | empty`. The minimums:
+
+  | Kind | Minimum | Content |
+  | --- | --- | --- |
+  | `plain` | 12 per variety (fr, en, de, tr, ar, aeb, aeb-Latn, arq, ayl) | everyday visitor topics, with numbers, amounts with units and invented ids of the form `TEST-X-00` |
+  | `short` | 9 | 1 or 2 words |
+  | `mixed_aeb_matrix` | 6 | Tunisian with many French loan words, in both scripts, labelled `aeb` or `aeb-Latn` |
+  | `mixed_fr_matrix` | 6 | a French sentence of at least 6 words containing a single Tunisian greeting or word (for example `3aslema` or `ya5i`), labelled `fr` |
+  | `digits` | 6 | prices, surfaces, dates, times and ids |
+  | `emoji` | 3 | |
+  | `url` | 3 | |
+  | `empty` | 3 | `""`, whitespace, and emoji only, labelled `null` |
+
+  No real names, phones, IDs or AFI content.
+- **Tests:** `tests/test_labelled_sentences.py`:
   - `test_file_parses_and_ids_unique`;
-  - `test_varieties_valid`, which spells out the nine codes plus null itself, with no import from the contract;
-  - `test_coverage_per_variety`, at least 12 plain each;
+  - `test_varieties_valid`, which spells out the nine codes plus null itself;
+  - `test_coverage_per_variety`;
   - `test_boundary_kinds_present`, with the minimums above;
-  - `test_empty_kind_labelled_null`.
+  - `test_empty_kind_labelled_null`;
+  - `test_mixed_fr_matrix_labelled_fr`.
 - **Done when:** `cd platform && pytest modules/language/tests/test_labelled_sentences.py -rs` is green.
 
-### U5: Detection
+### U8: Detection
 
 - **Module:** `platform/modules/language`
-- **Depends on:** U1 (contract types, `inference_port`), U2 (`tokens`, `normalize`), U3 (`lexicon`).
+- **Depends on:** U1 (types), U2 (port), U4 (tokens), U5 (normalize), U6 (lexicon).
 - **Files:** `detection.py`, `tests/test_detection.py`, `tests/test_detection_model.py`.
-- **Change:** `detection.detect(text, *, level=None, use_model=True) -> Detection` implements R5 and R6 exactly,
-  with the constants `MAX_DETECT_CHARS`, `EVIDENCE_FULL`, `SHORT_CAP`, `CONFIDENT_AT` and `MODEL_ACCEPT_AT` at
-  the top of the file, each commented `# to_confirm`. The model call goes through
-  `inference_port.call_decide("language.detect", ...)` with `DETECT_BUDGET_S` and at most the first 500
-  characters of the text.
+- **Change:** `detection.detect(text, *, level=None, use_model=True) -> Detection` implements R5 and R6. The
+  constants sit at the top, each commented `# to_confirm`. The model call is
+  `inference_port.call_decide("language.detect", ...)` with `DETECT_BUDGET_S`.
 - **Tests:**
-  - `test_detection.py`, code path only (`use_model=False`):
+  - `tests/test_detection.py`, code path only (`use_model=False`):
     - one clear sentence per variety, confident and correct;
-    - `test_empty_whitespace_emoji_digits_url_only_give_none`, which also asserts no model call;
+    - `test_empty_whitespace_emoji_digits_url_only_give_none`;
     - `test_script_decided_by_code`;
-    - `test_arabizi_digit_words_point_to_aeb`;
-    - `test_mixed_french_tunisian_latin_is_aeb_and_mixed`;
-    - `test_mixed_tunisian_arabic_script_with_french_words`;
-    - `test_short_text_never_confident`: one-word and two-word inputs in every language give `low_confidence`
-      True and `confidence <= 0.5`;
+    - `test_two_distinct_tunisian_cues_beat_french` (`aeb`/`Latn`, `mixed=True`);
+    - `test_single_tunisian_greeting_in_long_french_is_french_low_confidence` (`3aslema` + 7 French words gives
+      `fr`, `low_confidence=True`, `mixed=True`);
+    - `test_single_cue_n7eb_in_french_not_confident`;
+    - `test_repeated_single_cue_counts_once` (`n7eb n7eb n7eb` plus French stays low confidence);
+    - `test_single_cue_with_majority_share_fires`;
+    - `test_dialect_over_msa_needs_two_cues`, in Arabic script;
+    - `test_identifier_is_not_a_tunisian_cue` (`lot7 ref3` plus a French sentence is confident `fr`);
+    - `test_short_text_never_confident`, for 1 and 2 words in every language;
     - `test_tie_gives_zero_confidence`;
     - `test_no_cue_gives_script_default_with_zero_confidence`;
-    - `test_numbers_and_ids_do_not_count_as_cues`: `TEST-A-07 2026` plus a French sentence stays `fr`;
+    - `test_numbers_and_ids_do_not_count_as_cues`;
     - `test_turkish_and_german_letters`;
-    - `test_lexicon_arabic_entries_are_normalised` (`normalize_arabic(e) == e` for every Arabic entry);
-    - `test_long_input_is_bounded`: 1 000 000 characters in under 2.0 s.
-  - `test_detection_model.py`, with stand-ins on `modules.inference.contract.decide`:
+    - `test_lexicon_arabic_entries_are_normalised`;
+    - `test_long_input_is_bounded` (1 000 000 characters in under 2.0 s).
+  - `tests/test_detection_model.py`, with stand-ins on `decide`:
     - `test_confident_code_makes_no_model_call`;
-    - `test_low_confidence_calls_model_with_script_restricted_options`, which asserts that the options are a
-      subset of the script's candidates and are codes only;
+    - `test_low_confidence_calls_model_with_script_restricted_options`;
     - `test_model_choice_accepted_decided_by_model`;
     - `test_model_low_probability_rejected_keeps_code`;
     - `test_short_text_model_answer_still_capped`;
-    - `test_inference_down_returns_code_answer_flagged` (`NoModelAvailable`, giving `unavailable`, and
-      `RuntimeError`);
+    - `test_inference_down_returns_code_answer_flagged`;
     - `test_policy_blocked_returns_code_answer_flagged`;
-    - `test_slow_model_returns_within_budget` (budget patched to 0.2 s, total under 1.0 s);
-    - `test_use_model_false_never_calls` (`not_allowed`);
+    - `test_slow_model_returns_within_budget`;
+    - `test_use_model_false_never_calls`;
     - `test_level_forwarded`.
 - **Done when:** `cd platform && pytest modules/language/tests/test_detection.py modules/language/tests/test_detection_model.py -rs`
   is green.
 
-### U6: Arabizi conversion
+### U9: Arabizi conversion
 
 - **Module:** `platform/modules/language`
-- **Depends on:** U1, U2, U3.
+- **Depends on:** U1, U2, U4, U6.
 - **Files:** `arabizi.py`, `tests/test_arabizi.py`, `tests/test_arabizi_refine.py`.
-- **Change:** `arabizi.transliterate_word(word: str) -> str` applies the R4 table to one word, with no
-  qualification check. The R4 exact-consequence tests call it directly, because `chnowa` has no digit and is
-  converted in running text only if it is in `CONVERT_LEXICON`.
-  `arabizi.to_arabic(text, *, level=None, refine=False) -> Conversion` implements R3, R4 and the
-  refinement rule. It rebuilds the output from `tokens.chunks` offsets, so everything between converted words is
-  copied byte for byte. The refinement goes through
-  `inference_port.call_generate("language.arabizi_refine", ...)` with `REFINE_BUDGET_S`.
+- **Change:**
+  - `transliterate_word(word) -> str` applies R4.
+  - `to_arabic(text, *, level=None, refine=False) -> Conversion` implements R2, R3 and R11. It rebuilds the text
+    from token offsets, so everything not converted is copied byte for byte.
+  - The refinement call is `inference_port.call_generate("language.arabizi_refine", ...)` with
+    `REFINE_BUDGET_S`.
 - **Tests:**
-  - `test_arabizi.py`:
-    - each R4 exact consequence;
-    - `test_digit_letters_mapped`;
+  - `tests/test_arabizi.py`:
+    - `test_transliteration_table_consequences`, the 8 R4 rows;
     - `test_digraphs_before_single_letters`;
     - `test_identical_letters_collapse`;
-    - `test_numbers_ids_dates_untouched`, parametrised over `TEST-A-07`, `12/03/2026`, `2026-03-12`, `10:30`,
-      `1 250 000`, `1,5`, `250 TND`, `100 m2`, `B2`, `A3`, `CO2`;
-    - `test_url_email_handle_untouched`, which includes `https://example.test/a3b?x=7` and `test3@example.test`;
+    - `test_reviewer_identifiers_untouched` (`lot7`, `Lot7`, `ref3`, `html5`, `bonjour2`, `TEST-A-07`, `m2`,
+      `covid19` stay byte-identical inside a Tunisian sentence);
+    - `test_lexicon_arabizi_converted` (`3aslema` becomes `عاسلما`);
+    - `test_sba7_converted_only_if_in_lexicon`, which patches the lexicon set in and out;
+    - `test_unknown_arabizi_word_left_latin` (the known limit);
+    - `test_numbers_dates_units_untouched` (`12/03/2026`, `10:30`, `1 250 000`, `1,5`, `250 TND`, `100 m2`,
+      `-10`, `١٢٫٥٠`);
+    - `test_url_email_handle_untouched`;
     - `test_french_word_in_mixed_sentence_kept_latin` (`prix`, `bonjour`, `rendez-vous`, `l'offre`);
     - `test_word_also_french_not_converted` (`la`, `ma`);
     - `test_french_only_sentence_unchanged`;
     - `test_emoji_and_punctuation_preserved`;
     - `test_empty_and_whitespace`;
-    - `test_fact_tokens_identical_before_and_after` across every sentence above;
-    - `test_counts` (`converted_words`, `kept_words`, `protected_tokens`);
-    - `test_linear_on_long_input` (200 000 characters of mixed Arabizi in under 2.0 s);
+    - `test_fact_tokens_raw_identical_before_and_after`;
+    - `test_counts`;
+    - `test_linear_on_long_input` (200 000 characters in under 2.0 s);
     - `test_refine_false_makes_no_model_call`.
-  - `test_arabizi_refine.py`, with stand-ins on `generate`:
+  - `tests/test_arabizi_refine.py`, with stand-ins on `generate`:
     - `test_refinement_accepted_when_checks_pass`;
-    - `test_refinement_rejected_when_number_changed`, which also asserts the baseline is returned and
-      `model_status == "rejected"`;
+    - `test_refinement_changing_digit_script_rejected` (baseline `نحب ١٢`, model `نحب 12`: the baseline is
+      returned and `model_status == "rejected"`);
+    - `test_refinement_changing_identifier_rejected` (`TEST-A-07`);
+    - `test_refinement_dropping_url_rejected`;
     - `test_refinement_rejected_when_less_arabic`;
     - `test_refinement_rejected_when_length_out_of_bounds`;
     - `test_refinement_inference_down_returns_baseline`;
@@ -637,237 +781,285 @@ the README is in French. No unit creates a virtual environment, installs anythin
 - **Done when:** `cd platform && pytest modules/language/tests/test_arabizi.py modules/language/tests/test_arabizi_refine.py -rs`
   is green.
 
-### U7: Reply rewriting
+### U10: Reply rewriting
 
 - **Module:** `platform/modules/language`
-- **Depends on:** U1, U2.
-- **Files:** `rewrite.py`, `tests/test_rewrite.py`.
-- **Change:** `rewrite.rewrite_reply(...) -> Rewrite` implements R7, R9 and R10. The prompt names the target
-  language and script in words (for example "Tunisian Arabic written in Latin letters with digits for some
-  letters (Arabizi)"). It goes through `inference_port.call_generate("language.rewrite_reply", ...)` with
-  `REWRITE_BUDGET_S`.
-- **Tests:** `test_rewrite.py`, with stand-ins on `generate`:
-  - `test_accepted_rewrite_keeps_every_fact`;
-  - `test_changed_number_rejected_original_returned` (one digit changed in an amount);
-  - `test_dropped_date_rejected`;
-  - `test_added_number_rejected`;
-  - `test_changed_identifier_rejected` (`TEST-A-07` becomes `TEST-A-08`, and separately becomes `TEST A 07`);
-  - `test_changed_url_rejected`;
-  - `test_arabic_indic_digits_accepted` (`١٢` for `12`);
-  - `test_reformatted_number_rejected` (`1 250` becomes `1250`);
-  - `test_arabizi_target_words_not_counted_as_facts` (a `aeb`+`Latn` output containing `3andek` passes when the
-    numbers match);
-  - `test_wrong_script_rejected`;
-  - `test_empty_output_rejected`;
-  - `test_truncated_output_rejected` (the length ratio is under 0.3);
-  - `test_inference_down_returns_original_flagged`;
-  - `test_policy_blocked_returns_original_flagged`;
-  - `test_slow_returns_original_within_budget`;
-  - `test_same_language_no_call`;
-  - `test_empty_reply_and_too_long_no_call`;
-  - `test_invalid_target_pair_raises_value_error` (`arq`+`Latn`);
-  - `test_level_forwarded_and_none_stays_none`;
-  - `test_original_returned_byte_identical`;
-  - `test_prompt_marks_reply_as_data`.
-- **Done when:** `cd platform && pytest modules/language/tests/test_rewrite.py -rs` is green.
+- **Depends on:** U1, U2, U4, U6, U8 (the language check calls `detection.detect`).
+- **Files:** `rewrite.py`, `tests/test_rewrite.py`, `tests/test_rewrite_language.py`.
+- **Change:** `rewrite_reply(...) -> Rewrite` implements R7, R9 and R10. The prompt names the target in words, for
+  example "Tunisian Arabic written in Latin letters with digits for some letters (Arabizi)". The call is
+  `inference_port.call_generate("language.rewrite_reply", ...)` with `REWRITE_BUDGET_S`.
+- **Tests:**
+  - `tests/test_rewrite.py` (facts and flow), with stand-ins on `generate`:
+    - `test_accepted_rewrite_keeps_every_fact`;
+    - `test_changed_amount_rejected`;
+    - `test_grouping_turned_decimal_rejected` (`١٬٥٠٠` becomes `١٫٥٠٠`, and the reverse);
+    - `test_digits_swapped_rejected` (`١٢٫٥٠` becomes `٥٠٫١٢`, and the reverse);
+    - `test_dropped_minus_rejected` (`-10` becomes `10`, and the reverse);
+    - `test_changed_currency_rejected` (`100 TND` becomes `100 EUR`, and the reverse);
+    - `test_translated_currency_accepted` (`100 DT` becomes `100 دينار`);
+    - `test_changed_identifier_rejected` (`lot7` becomes `lot9`; `TEST-A-07` becomes `TEST-A-08` and
+      `TEST A 07`);
+    - `test_dropped_date_rejected`;
+    - `test_added_number_rejected`;
+    - `test_changed_url_rejected`;
+    - `test_arabic_indic_digits_accepted`;
+    - `test_reformatted_number_rejected` (`1.500` becomes `1500`);
+    - `test_lexicon_arabizi_words_not_counted_as_facts`;
+    - `test_wrong_script_rejected`;
+    - `test_empty_output_rejected`;
+    - `test_truncated_output_rejected`;
+    - `test_inference_down_returns_original_flagged`;
+    - `test_policy_blocked_returns_original_flagged`;
+    - `test_slow_returns_original_within_budget`;
+    - `test_same_language_no_call`;
+    - `test_empty_reply_and_too_long_no_call`;
+    - `test_invalid_target_pair_raises_value_error`;
+    - `test_level_forwarded_and_none_stays_none`;
+    - `test_original_returned_byte_identical`;
+    - `test_prompt_marks_reply_as_data`.
+  - `tests/test_rewrite_language.py` (ruling 5):
+    - `test_english_returned_for_french_target_rejected`: the source reply is in English, the target is
+      `fr`/`Latn`, and the model returns a different, confidently English sentence with the same facts. Result:
+      `wrong_language`, original returned;
+    - `test_unchanged_output_rejected`: the output is byte-identical to the source while the target differs.
+      Result: `unchanged_output`, original returned;
+    - `test_confident_target_language_accepted`;
+    - `test_low_confidence_short_output_accepted_when_not_identical`;
+    - `test_arabizi_target_detected_as_aeb_latn_accepted`;
+    - `test_arabic_script_wrong_dialect_confident_rejected`.
+- **Done when:** `cd platform && pytest modules/language/tests/test_rewrite.py modules/language/tests/test_rewrite_language.py -rs`
+  is green.
 
-### U8: Evaluation entry point, accuracy self-test, real fake-provider wiring, docs
+### U11: Evaluation entry point and accuracy self-test
 
-- **Module:** `platform/modules/language` (plus `README.md` at the repository root)
-- **Depends on:** U4, U5, U6, U7.
-- **Files:** `evaluation.py`, `tests/test_accuracy.py`, `tests/test_inference_wiring.py`, `README.md` (module,
-  new, in French), `/README.md` (repository root, lines 29 and 219 only). It may also edit `lexicon.py`, under
-  the rule below.
+- **Module:** `platform/modules/language`
+- **Depends on:** U1, U7, U8.
+- **Files:** `evaluation.py`, `tests/test_accuracy.py`, and `lexicon.py` only under the rule below.
+- **Change:** `evaluate_detection(items, *, use_model=False) -> DetectionReport`:
+  - an item is correct when `variety_code(language, script)` equals its label, or both are None;
+  - `confident_errors` counts wrong answers with `low_confidence` False;
+  - the report is filled per variety, per kind and overall;
+  - `kind="self_test"`.
+- **Tests:** `tests/test_accuracy.py` loads the JSONL file and runs the code path. All thresholds are **proposed
+  and `to_confirm`**:
+  - per-variety accuracy on `plain` items: `fr, en, de, tr` at 0.90 or more, `ar` at 0.85, `aeb` and `aeb-Latn`
+    at 0.80, `arq` and `ayl` at 0.60;
+  - `test_mixed_fr_matrix_group`: accuracy 0.70 or more, and zero confident errors (no confident Tunisian on a
+    French sentence);
+  - `test_mixed_aeb_matrix_group`: accuracy 0.70 or more;
+  - `test_no_confident_error_on_short_empty_emoji_url`;
+  - `test_confident_error_rate_overall` at 0.05 or less;
+  - `test_report_groups_by_kind_and_is_self_test`.
+- **Lexicon rule:** if a threshold fails, U11 may add general high-frequency letter-only words to the `LATN` and
+  `ARAB` cue lists. It must never touch `ARABIZI_WORDS` entries, never copy a sentence's rare words, never edit the
+  sentences file and never lower a threshold. If a threshold still fails, it stops and reports the figures for a
+  ruling.
+- **Done when:** `cd platform && pytest modules/language/tests/test_accuracy.py modules/language/tests/test_lexicon.py -rs`
+  is green.
+
+### U12: Fake-provider wiring test and documentation
+
+- **Module:** `platform/modules/language` (plus the root `README.md`)
+- **Depends on:** U3, U8, U9, U10.
+- **Files:** `tests/test_inference_wiring.py`, `README.md` (module, new, in French), `/README.md` (lines 29 and
+  219 only).
 - **Change:**
-  - `evaluation.evaluate_detection(items, *, use_model=False) -> DetectionReport`:
-    - a prediction is correct when `variety_code(language, script)` equals the label, or when both are None;
-    - `confident_errors` counts wrong answers with `low_confidence` False;
-    - `kind` is always `"self_test"`;
-    - `path` is `"code"` when `use_model` is False, otherwise `"code_and_model"`.
-  - The module README (French) states:
+  - The subprocess route in "How the model paths are tested": a tmp registry, then `sys.executable -c <script>`
+    with `cwd=platform`, `PYTHONPATH=platform`, the four `INFERENCE_*` variables and a 60 s timeout. The script
+    prints one JSON line.
+  - The module README states:
     - the functions;
-    - R1 to R10 in prose;
-    - the data-level rule (no level means confidential means a local model only);
-    - the time budgets;
+    - R1 to R11 in prose, with the unit table;
+    - the data-level rule;
+    - the budgets;
     - the `to_confirm` constants and thresholds;
     - that the lexicons and sentences were written without a native reader (review order: Libyan, Algerian, then
       the Arabizi spelling);
-    - known limits: amounts and dates written in words are not checked, and meaning is not checked, only fact
-      tokens;
-    - the follow-up: wire `evaluate_detection` into `python -m app.evaluation` once #102 is merged.
+    - the known limits: the conservative Arabizi baseline, words-as-numbers not checked, meaning not checked,
+      `12 300` read as one number, and an ambiguous separator kept exactly;
+    - the follow-up: wiring into `python -m app.evaluation` once #102 is merged.
   - The root README moves `language` out of the stub lists.
-- **Tests:**
-  - `test_accuracy.py`:
-    - it loads `tests/data/labelled_sentences.jsonl` and runs `evaluate_detection(items, use_model=False)`;
-    - it asserts these per-variety code-path accuracy thresholds, all **proposed and `to_confirm`**:
-      `fr, en, de, tr` at 0.90 or more, `ar` at 0.85, `aeb` and `aeb-Latn` at 0.80, `arq` and `ayl` at 0.60;
-    - `test_no_confident_error_on_short_or_empty`: zero `confident_errors` on items of kind `short`, `empty`,
-      `emoji` and `url`;
-    - `test_confident_error_rate_overall` at 0.05 or less (`to_confirm`);
-    - `test_report_is_labelled_self_test`.
-  - `test_inference_wiring.py` is the subprocess route described in "How the model paths are tested":
-    - it writes the tmp registry, runs `sys.executable -c <script>` with `cwd=platform`, `PYTHONPATH=platform`,
-      the four `INFERENCE_*` variables and a 60 s timeout, and parses one JSON line;
-    - `test_unscripted_decide_through_fake_provider`;
-    - `test_unscripted_generate_rewrite_rejected_original_kept`;
-    - `test_disabled_model_gives_unavailable_not_exception`;
-    - `test_internal_model_with_unlabelled_text_is_blocked`;
-    - `test_conversion_baseline_without_model`.
-- **Lexicon rule:** if an accuracy threshold fails, U8 may add general high-frequency words to `lexicon.py`. It
-  must never copy a test sentence's rare words, never edit the sentences file, and never lower a threshold. If a
-  threshold still fails, it stops and reports the measured figures. The decision-maker then rules on the
-  threshold.
-- **Done when:** `cd platform && lint-imports && pytest modules/language app/tests -rs` is green.
+- **Tests:** `tests/test_inference_wiring.py`:
+  - `test_unscripted_decide_through_fake_provider`;
+  - `test_unscripted_generate_rewrite_rejected_original_kept`;
+  - `test_disabled_model_gives_unavailable_not_exception`;
+  - `test_internal_model_with_unlabelled_text_is_blocked`;
+  - `test_conversion_baseline_without_model`.
+- **Done when:** `cd platform && pytest modules/language/tests/test_inference_wiring.py -rs` is green.
+
+File counts: every unit touches at most four files. U11 has three, one of them conditional, and U3 has four, two
+of them single-line edits.
 
 ## Dispatch waves
 
 | Wave | Units | Why these can run together |
 | --- | --- | --- |
-| 1 | U1, U2, U3, U4 | No dependency between them. The file sets are disjoint: U1 has the contract, service, port and registry; U2 has tokens and normalize; U3 has the lexicon; U4 has the sentences. |
-| 2 | U5, U6, U7 | Each needs only wave 1 output. The file sets are disjoint: detection, arabizi and rewrite, each with its own tests. None edits `contract.py`, `service.py` or `lexicon.py`. |
-| 3 | U8 | Needs the sentences (U4) and every function (U5 to U7). It is the only unit allowed to touch `lexicon.py` after U3. |
+| 1 | U1, U2, U3, U4, U5, U6, U7 | No dependency between them. The file sets are disjoint: contract and service; port; registry and the two inference tests plus `test_registry_tasks.py`; tokens; normalize; lexicon; sentences. U2 and U4 do not import the contract or the lexicon at runtime. |
+| 2 | U8, U9 | Each needs only wave 1. Disjoint files: detection and arabizi, with their tests. |
+| 3 | U10 | Needs U8, for the language check. |
+| 4 | U11, U12 | U11 needs U7 and U8, and U12 needs U3, U8, U9 and U10. Disjoint files. U11 runs after U10 so that its lexicon tuning cannot move under U10's tests while they are written. |
 
 ## Test strategy
 
-- **Three points of truth.** The rules R1 to R10 are written in this plan. The tests assert them, through the
-  exact cases in the R2 table, the R4 consequences and the R7 rejections, not the implementation's internals. The
-  code implements them. The labelled sentences (U4) are written by an agent that never sees the lexicon (U3), so
-  the accuracy figure is not the lexicon author grading their own work. It is still a self-test: no native reader
-  has checked it, and it is labelled so in the report object and the README.
-- **Commands:** `cd platform && lint-imports && pytest modules/language -rs`, then the full suite `pytest -rs`.
-  Every language test is a plain unit test that runs in CI with no database and no Redis. The subprocess wiring
-  test needs neither, because the meter is `memory` and the cache is off.
-- **No live model call** anywhere. Model behaviour comes from contract-typed stand-ins and from inference's own
-  fake provider in a subprocess.
-- **Time-bound tests** use generous bounds: a 0.2 s budget against a 1.0 s assertion, and 2.0 s for 200 000
-  characters, to stay stable on CI.
-- **Not deterministic, out of reach:** real dialect accuracy, and the quality of the Arabizi spelling and of a
-  real model's rewrite. These need a native reader and the evaluation sets, which are follow-ups.
+- **Three points of truth.** Rules R1 to R11 are written here. The tests assert the plan's exact cases: the
+  reviewer counterexamples, the R4 rows and the R7 rejections. The code implements them.
+- **Blind sentences.** The sentences (U7) are written without the lexicon (U6), and include the reverse mixed
+  cases. The accuracy is still a self-test, labelled so in the report object and the README.
+- **Commands.** Each unit runs only its own files. The wave gate is
+  `cd platform && lint-imports && pytest -rs`, with `AFI_TESTS_FORBID_SKIPS=1`.
+- **No database, no Redis, no live model call.** The subprocess test uses the memory meter and no cache.
+- **Time-bound tests** use generous bounds: 0.2 s budgets against 1.0 s assertions, and 2.0 s for 200 000
+  characters.
+- **Not deterministic, out of reach:** real dialect accuracy, Arabizi spelling quality and real-model rewrite
+  quality. These need a native reader and the evaluation sets.
 
 ## Edge cases
 
-- Empty string, whitespace only, emoji only, digits only, and a URL only: `language=None`, no model call
-  (detection), the original text unchanged (conversion), `empty_reply` (rewrite).
-- One- and two-word inputs ("ok", "merci", "bonjour madame", "3aslema"): never high-confidence, whichever path
-  decided.
-- French and Tunisian in one sentence, in both scripts: the code-switching rule, `mixed=True`.
-- A digit next to letters that is a unit (`m2`), an identifier (`TEST-A-07`, `B2`, `A3`), a decimal (`1,5`), a
-  date or time, a price glued to a currency (`250TND`), or Arabic-Indic digits: never converted, and always a
-  fact token.
-- A URL or e-mail containing Arabizi-like segments (`a3b`, `test3@...`): protected whole.
-- A model that answers a language of the other script: impossible, because the options are script-restricted. A
-  model with a low probability: rejected. A model that adds, drops or reformats a number: rejected, and the
-  original is returned.
-- Inference down, blocked, slow, or its pool full: a code answer or the original reply, flagged, within the
-  budget.
-- `level="personal"`: blocked by inference, so the code answer.
-- Input of a megabyte: detection reads the first 10 000 characters, conversion is linear, and rewrite refuses
-  more than 4 000 characters (`too_long`).
+- Empty, whitespace, emoji only, digits only, URL only: `language=None` with no model call; the conversion leaves
+  the text unchanged; the rewrite gives `empty_reply`.
+- Short inputs are never high-confidence, on any path.
+- **French with one Tunisian greeting:** `fr`, low confidence (R5.5). Tunisian full of French loans: `aeb`, mixed.
+- **Identifiers that look like Arabizi** (`lot7`, `Lot7`, `ref3`, `html5`, `bonjour2`, `covid19`, `m2`): protected
+  and counted as facts (R2).
+- **Numbers whose meaning changes without changing digit groups:** grouping turned decimal, digits swapped around a
+  decimal, a dropped minus, a changed currency. All are rejected (R1, R7).
+- **A rewrite in the wrong language with the same script and facts:** `wrong_language`. An unchanged output:
+  `unchanged_output`.
+- **A refinement that changes the digit script of a protected number:** rejected (R11).
+- **Inference down, blocked, slow or saturated:** the code answer or the original, flagged, within the budget.
+- A megabyte of input: detection reads 10 000 characters, conversion is linear, and the rewrite refuses beyond
+  4 000 characters (`too_long`).
 
 ## Project rules
 
 - **Numbers from code.**
-  - Language confidence, script, protected tokens and every acceptance check are computed by code.
-  - A model chooses only among codes that code allowed, and its probability is reported as the model's, with
-    `decided_by="model"`.
+  - Confidence, script, protected tokens and every acceptance check are code. A model chooses only among
+    code-allowed codes, and its probability is reported as the model's.
+  - A model can never change a number in a reply: R1 and R7 compare canonical whole values, with sign, separators
+    and unit.
   - No deadline, penalty, threshold or risk score is touched.
-  - A rewrite cannot change a number: R7 rejects it.
-- **Humans decide.** Not touched. The module produces no award, approval, signature, notification or payment.
+- **Humans decide.** Not touched: no award, approval, signature, notification or payment.
 - **Data protection.**
-  - Every model call goes through `modules.inference.contract` by task name (`language.detect`,
-    `language.rewrite_reply`, `language.arabizi_refine`).
-  - The caller's level is passed unchanged, and a missing level stays None, which is confidential and therefore
-    local only (R9).
-  - No redaction is added here; that is the guards wiring.
-  - Logs carry no text.
-- **Documents are data.** The prompts mark the text as data (R10), and the outputs are validated by code.
-- **Citations.** Not touched, since there are no legal statements.
-- **Languages.** Code is in English and the module README in French. The module returns language and script; RTL
-  rendering is the screens' job.
-- **No cross-module import.** Only `modules.inference.contract` and `kernel.*` are imported. A test asserts it,
-  and `lint-imports` enforces it.
-- **No API key, no AFI data.** None in code, tests or sentences.
+  - All calls go through `modules.inference.contract` by task name.
+  - The caller's level passes unchanged, and a missing level means local only (R9).
+  - There is no redaction here (the guards wiring), and no text in logs.
+- **Documents are data.** R10, with code validation of every output.
+- **Citations.** Not touched.
+- **Languages.** Code is in English and the README in French. Screens handle RTL.
+- **No cross-module import.** Only `modules.inference.contract` and `kernel.*` are imported. This is checked by
+  `test_no_internal_inference_import` and by `lint-imports`.
+- **No API key, no AFI data.**
 
 ## Interaction surface
 
-- **Consumers of the language contract:** none today. A search for `modules.language`, `LanguageCode`,
-  `normalize_arabic` and `translate` outside the module finds only `platform/pyproject.toml:65` (the
-  import-linter list).
-  - `platform/app/api.py:16-37` calls `contract.health()`; the new status `ok` is accepted by
-    `app/tests/test_api.py:20`.
-  - Removing `translate` and `Translation` breaks nobody.
-  - Future consumers are the Dalila agent (#30), voice (#13) and the Rassed legal assistant (#49).
-- **Module boundaries:** `language` calls `inference` through its contract only. The registry gains three
-  appended task lines (`platform/modules/inference/registry.yaml:30`, after the last task), and nothing else
-  under inference changes. The files being changed on the guards-into-inference branch (`service.py`,
-  `runtime.py`, `gate.py`, `registry.py`, `contract.py`, `adapters/base.py`, `kernel/config.py`) are untouched.
-  - #101 edits `modules/guards/**`. #102 edits `app/evaluation/**`, `eval/**`, `.dockerignore` and
-    `platform/Dockerfile`. This plan touches none of them.
-- **Schema:** none. `SCHEMA` stays None, no migration is added, and `language_0001` is unchanged.
-- **Roles:** none. The module has no route.
-- **Events and jobs:** none.
-- **Screens:** none.
-- **Inference cache:** decide and rewrite calls at `public` or `internal` level may be cached by inference (keyed
-  on the whole request). Confidential and unlabelled calls never are.
-- **CI:** the module needs no new service, and no `.github/workflows` change.
+- **Consumers of the language contract:** none today (`platform/pyproject.toml:65` only).
+  - `platform/app/api.py:16-37` reads `health()`, and `ok` is accepted by `app/tests/test_api.py:20`.
+  - Removing `translate` breaks nobody.
+  - Future consumers: Dalila agent (#30), voice (#13), Rassed legal assistant (#49).
+- **Inference:**
+  - `registry.yaml` gets three appended lines.
+  - `tests/test_registry.py:17` and `tests/test_runtime.py:112` get one assertion each.
+  - The guards-wiring branch edits these two test files too, so a one-line merge conflict is expected. That
+    branch's other files (`service.py`, `runtime.py`, `gate.py`, `registry.py`, `contract.py`,
+    `adapters/base.py`, `kernel/config.py`) are untouched.
+  - The open pull requests touch none of this plan's files: #101 is `guards/**`, and #102 is `app/evaluation/**`,
+    `eval/**`, `.dockerignore` and `Dockerfile`.
+- **Schema, roles, events, screens:** none. `SCHEMA` stays None, and there is no route.
+- **Inference cache:** public and internal decide and rewrite calls may be cached by inference. Confidential and
+  unlabelled calls never are.
+- **CI:** no new service, no workflow change.
 
 ## Risks and open questions
 
 - No `BLOCKING` question.
-- Non-blocking, **ruling 3 followed in part.** Scripted model replies (a chosen option, a fact-changing rewrite, a
-  slow model) cannot be produced through inference's fake provider from outside inference without importing
-  `modules.inference.runtime` and `adapters.fake`, which import-linter forbids, or without editing inference,
-  which this issue may not do.
-  - The plan uses the real fake provider, in a subprocess, for wiring, down and blocked, and contract-typed
-    stand-ins for scripted replies.
-  - If the decision-maker wants every model path through the fake provider, the fix is a test hook in
-    `modules.inference.contract`, for example `contract.testing_runtime(script)`. That belongs to an inference
-    follow-up on the branch that is changing it.
-  - Proceeding on the split.
-- Non-blocking: the thresholds (U8) and the tuning constants (R5, R7, R8) are proposals marked `to_confirm`. When
-  #102 merges, the decision-maker sets the real per-language thresholds.
-- Non-blocking: the lexicons and sentences are written without a native reader. The Tunisian, Algerian and Libyan
-  lists overlap heavily, so `arq` and `ayl` get the lowest proposed threshold. A native review is recommended
-  before any product claim.
-- Non-blocking: Algerian and Libyan in Latin script are not supported (ruling 1: only Tunisian has an Arabizi
-  variant). Such text is detected as `aeb`/`Latn` or as low confidence.
-- Non-blocking: the R7 check guarantees fact tokens, not meaning. A dropped negation or a changed month name
-  written in words passes. Callers should compose replies with numeric dates. This is stated in the README.
-- Follow-ups to file (by the dispatcher): wire `evaluate_detection` into `python -m app.evaluation` as a
-  `SystemUnderTest` once #102 is merged, with a language-detection task added there; and, optionally, the
-  inference test hook above.
-- Open blocker issues: none. #5 is closed, and its contract is on main.
+- Non-blocking: thresholds (U11) and tuning constants (R5, R7, R8, R11) are proposals marked `to_confirm`, to be
+  set with the evaluation sets after #102.
+- Non-blocking: lexicons and sentences are written without a native reader. `arq` and `ayl` get the lowest
+  proposed threshold.
+- Non-blocking: Algerian and Libyan in Latin script are not supported (ruling 1).
+- Non-blocking: the conservative Arabizi rule (R2) means unknown Arabizi words stay in Latin in the baseline. It
+  also means a model rewrite into `aeb-Latn` that uses Arabizi words missing from the lexicon is rejected as
+  `facts_changed` (an added identifier), and the original is returned. This is the fail-safe direction; a larger
+  lexicon or a model refinement improves it.
+- Non-blocking: ruling 3 is met with the subprocess fake-provider route plus contract-typed stand-ins (see above).
+  A scriptable test hook belongs to an inference follow-up.
+- Follow-ups for the dispatcher to file:
+  - wire `evaluate_detection` into `python -m app.evaluation` once #102 merges, adding a language-detection task;
+  - optionally, the inference test hook.
+- Open blocker issues: none (#5 is closed).
 
 ## Verification
 
-1. Quality gates, from `platform/`: `lint-imports` and `pytest -rs`, with `AFI_TESTS_FORBID_SKIPS=1` set as in
-   CI, to prove no test skips.
-2. The real path, with no model: from `platform/`, in a Python shell:
+1. **Wave gates:** `cd platform && lint-imports && pytest -rs`, with `AFI_TESTS_FORBID_SKIPS=1`.
+2. **The real path, with no model configured,** in a Python shell from `platform/`:
    - `from modules.language import contract as c`;
-   - `c.detect("chnowa el prix mta3 TEST-A-07?")` gives `aeb`/`Latn`, `mixed=True`, `decided_by="code"`;
-   - `c.detect("ok")` gives low confidence, and `model_status` is `unavailable` or `blocked` when no model is
-     configured;
-   - `c.arabizi_to_arabic("n7eb nchouf el lot TEST-A-07 b 250 TND")` leaves `TEST-A-07`, `250` and `TND`
-     unchanged;
+   - `c.detect("chnowa el prix mta3 TEST-A-07 ya5i?")` gives `aeb`/`Latn`, `mixed=True`, `decided_by="code"`;
+   - `c.detect("Bonjour 3aslema, je voudrais connaître les horaires du guichet")` gives `fr` with
+     `low_confidence=True`;
+   - `c.arabizi_to_arabic("n7eb nchouf lot7 TEST-A-07 b 250 TND")` leaves `lot7`, `TEST-A-07` and `250 TND`
+     byte-identical;
+   - `c.fact_tokens("-10 ; 1 500,75 DT")` gives `["num:-10", "num:1500.75 TND"]`;
    - `c.rewrite_reply("Le lot TEST-A-07 ouvre le 12/03/2026.", "ar", "Arab")` returns the original with
-     `reason="unavailable"` (or `blocked`) when no model is configured.
-   - Then `curl localhost:8000/health/language` shows `status: ok`.
-3. Signals of a regression after merge:
-   - a rewrite accepted with a different `fact_tokens` multiset;
-   - any `ValueError` or `InferenceError` escaping `detect`, `arabizi_to_arabic` or `rewrite_reply`;
-   - `/health` degraded because of `language`.
+     `reason` `unavailable` or `blocked`;
+   - `curl localhost:8000/health/language` shows `ok`.
+3. **Signals of a regression:**
+   - a rewrite accepted with a different canonical fact multiset, or in a confidently different language;
+   - any exception escaping `detect`, `arabizi_to_arabic` or `rewrite_reply`, other than `ValueError` for an
+     invalid target pair;
+   - `/health` degraded by `language`.
 
 ## Out of scope
 
-- Wiring a real language adapter into `app/evaluation` (#102 is not merged). This is a follow-up.
-- Redaction of personal data before the model call (the guards wiring).
-- Speech: language passed to and from `voice`.
-- A language table or any persistence.
+- The evaluation command wiring (#102 is unmerged).
+- Redaction (the guards wiring).
+- Speech.
+- Persistence.
 - Algerian and Libyan Arabizi.
 - Spelling correction.
-- Translation of documents, as opposed to replies.
-- Editing any inference file other than `registry.yaml`.
+- Document translation.
+- Any inference edit beyond the three registry lines and the two assertions.
 
 ## Design review
 
-To be filled in after the Codex audit and red team.
+Audit round 1: Codex `gpt-6.1-sol`, effort `max`, read-only. Both reports were valid.
+
+- **Audit verdict:** DO NOT IMPLEMENT
+- **Red team verdict:** DO NOT IMPLEMENT
+
+**Raised and fixed** (with the decision-maker's rulings):
+
+1. **Blocker, both reviewers: the registry append broke `test_registry.py:17` and `test_runtime.py:112`** (exact
+   task count). The permitted edits under inference now include one assertion in each, rewritten to require the
+   inference-owned tasks rather than an exact count. U3 owns them. The overlap with the guards-wiring branch is
+   stated.
+2. **Blocker, both reviewers: identifiers qualified as Arabizi** (`lot7`, `Lot7`, `ref3`, `html5`, `bonjour2`);
+   `lot7` changed to `lot9` passed. The structural digit-as-letter rule was removed. A letter-digit token is now
+   an identifier, protected and counted as a fact token, unless it is in `ARABIZI_WORDS` (R2). The lexicon is
+   tested against identifier shapes and foreign words. The tests use exactly the reviewers' tokens, plus
+   `TEST-A-07`, `m2`, `covid19`, `3aslema` (converted) and `sba7` (converted only if in the lexicon). The
+   conservative baseline is stated as a known limit.
+3. **Blocker, both reviewers: changed numbers passed** (`١٬٥٠٠` against `١٫٥٠٠`, `١٢٫٥٠` against `٥٠٫١٢`,
+   `-10` against `10`, `100 TND` against `100 EUR`). Numbers are now one whole signed token with separators read
+   together. The canonical value distinguishes decimal from grouping, keeps an ambiguous separator exactly, and
+   carries an attached unit from a closed table (R1). `test_numbers.py` and `test_rewrite.py` cover each reviewer
+   case in both directions.
+4. **Major, both reviewers: one Tunisian cue made a long French sentence confidently Tunisian.** The
+   code-switching rule now needs 2 distinct cues or a 0.5 share. Otherwise the result is mixed and capped at 0.5,
+   so low confidence. Scores count distinct cue types. The sentences add `mixed_fr_matrix` (labelled `fr`) and
+   `mixed_aeb_matrix`, reported as their own groups, with zero confident errors required on `mixed_fr_matrix`.
+5. **Major, both reviewers: a wrong-language rewrite in the right script passed.** R7 now runs code-path detection
+   on the output (`wrong_language`) and rejects byte-identical output (`unchanged_output`).
+   `test_rewrite_language.py` covers it.
+6. **Major, red team: the refinement could change a protected token's bytes** (`١٢` to `12`). R11 now requires
+   the raw protected tokens to match the baseline byte for byte. `test_refinement_changing_digit_script_rejected`
+   covers it.
+7. **Major, audit: a unit's gate ran the whole test directory during its wave.** Every unit's **Done when** now
+   names only its own files. The full suite and `lint-imports` are the wave gate.
+8. **Minor, audit: two units had six files.** Units were re-cut to at most four files each (now 12 units).
+   Rewrite moved to its own wave because it depends on detection, and evaluation follows it.
+
+**Raised and rejected:** none.
+
+**Could not be checked:** the actual accuracy, the timing bounds and the executor clean-up behaviour. They depend
+on code that does not exist yet, and the tests named above check them at build time.
