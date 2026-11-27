@@ -144,3 +144,18 @@ def test_gate_does_no_io(tmp_path):
             gate(rt, gen("public", task="proc.nope"), "generate")
     audit.assert_no_network()
     shutdown(rt)
+
+
+def test_stream_on_pseudonymising_task_is_refused(tmp_path):
+    rt = make_rt(tmp_path, [fake_model("m1", clearance="public")], [{**task(), "pseudonymise": True}])
+    with NetworkAudit() as audit:
+        with pytest.raises(OperationMismatch, match="pseudonymises its text and cannot stream") as info:
+            gate(rt, gen("personal"), "stream")  # refused before the level is looked at
+        assert "'proc.t'" in str(info.value)
+        assert gate(rt, gen("public"), "generate").task == "proc.t"
+    audit.assert_no_network()
+    (tmp_path / "p").mkdir()
+    plain = make_rt(tmp_path / "p", [fake_model("m1")], [task()])
+    assert gate(plain, gen("public"), "stream").task == "proc.t"
+    shutdown(rt)
+    shutdown(plain)
