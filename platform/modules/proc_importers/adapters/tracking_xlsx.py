@@ -30,7 +30,6 @@ COLS = {
 
 NATURE = {"عادية": "ordinary", "وفق الإجراءات المبسطة": "simplified", "إطارية": "framework"}
 UNSUCCESSFUL = "غير مثمر"
-J_HEADERS = {"J60": "j60", "J90": "j90", "J120": "j120", "J120-45": "j120_minus_45"}
 J_KEYS = ("j60", "j90", "j120", "j120_minus_45")
 SHARED_DATES = ("plan_month", "tuneps_insertion", "opening", "sent_for_evaluation")
 
@@ -202,21 +201,48 @@ def _normalise_header(v):
     return re.sub(r" ?- ?", "-", s)
 
 
+# Header grammar, on the normalised text. The checkpoint is tried before J120, and J120 only accepts a
+# description that starts with a letter, so "J120-45" or "J120 (-45j)" is never read as J120.
+# AFI's real headers: "J60", "J90", "J120 Date limite de validité de l’offre", "J120 (-45j)".
+_J_PATTERNS = (
+    ("j60", re.compile(r"J ?60")),
+    ("j90", re.compile(r"J ?90")),
+    ("j120_minus_45", re.compile(r"J ?120-45(?: ?J)?|J ?120 ?\(-45(?: ?J)?\)")),
+    ("j120", re.compile(r"J ?120(?: [^\d(\-].*)?")),
+)
+
+
+def header_key(text: str) -> str | None:
+    """j60 / j90 / j120 / j120_minus_45 for a J-column header, else None."""
+    s = _normalise_header(text)
+    return next((key for key, pattern in _J_PATTERNS if pattern.fullmatch(s)), None)
+
+
+def _is_text_column(ws, letter: str) -> bool:
+    """Every filled data cell is text that is not a date: AFI's column E repeats the J120 header
+    above a formula's text output ("17/09/2026 / remaining days"), not above dates."""
+    filled = [v for v in (ws[f"{letter}{i}"].value for i in range(FIRST_ROW, LAST_ROW + 1))
+              if not (v is None or (isinstance(v, str) and not v.strip()))]
+    return bool(filled) and all(isinstance(v, str) and parse_date(v) is None for v in filled)
+
+
 def find_afi_j_columns(ws) -> dict[str, str]:
-    """Column letter of AFI's own J60/J90/J120/J120-45 columns, by exact header match."""
-    found: dict[str, str] = {}
+    """Column letter of AFI's own J60/J90/J120/J120-45 columns, by header (see _J_PATTERNS).
+    When a header appears over several columns, the ones holding only non-date text are set aside;
+    if more than one column is still left, the header is ambiguous and the comparison stops."""
+    candidates: dict[str, list[str]] = {}
     for row in ws.iter_rows(min_row=1, max_row=FIRST_ROW - 1):
         for c in row:
-            if not isinstance(c.value, str):
-                continue
-            m = re.fullmatch(r"J ?(60|90|120|120-45)", _normalise_header(c.value))
-            if not m:
-                continue
-            key = J_HEADERS["J" + m.group(1)]
-            if key in found and found[key] != c.column_letter:
-                raise AfiComparisonError(
-                    f"ambiguous AFI header for {key}: columns {found[key]} and {c.column_letter}")
-            found[key] = c.column_letter
+            if isinstance(c.value, str) and (key := header_key(c.value)):
+                if c.column_letter not in candidates.setdefault(key, []):
+                    candidates[key].append(c.column_letter)
+    found: dict[str, str] = {}
+    for key, letters in candidates.items():
+        kept = [x for x in letters if not _is_text_column(ws, x)] if len(letters) > 1 else letters
+        if len(kept) != 1:
+            raise AfiComparisonError(
+                f"ambiguous AFI header for {key}: columns {' and '.join(letters)}")
+        found[key] = kept[0]
     return found
 
 
@@ -240,8 +266,13 @@ def compare_with_afi_sheet(raw_dir, today=None) -> list[dict]:
         raise AfiComparisonError("AFI J120 column not found")
     parsed = {r["row"]: r for r in _parse_rows(ws)}
     out, compared_j120 = [], 0
+    tender_afi: dict[str, object] = {}   # AFI's J-values on the current tender's first row
     for i in range(FIRST_ROW, LAST_ROW + 1):
         r = parsed.get(i)
+        n_cell = ws[f"{COLS['n']}{i}"].value
+        lot_row = r is not None and (n_cell is None or (isinstance(n_cell, str) and not n_cell.strip()))
+        if r is not None and not lot_row:
+            tender_afi = {}
         ms, ours_state = None, "empty"
         if r is not None and r["opening"]:
             try:
@@ -257,6 +288,12 @@ def compare_with_afi_sheet(raw_dir, today=None) -> list[dict]:
         for k, letter in letters.items():
             ours = ms[k] if ms is not None else ours_state
             afi = _afi_side(ws[f"{letter}{i}"].value)
+            # AFI leaves shared cells blank on lot rows (DATA_NOTES): an empty J-cell there inherits
+            # the tender row's value, exactly as our side inherits the opening date
+            if lot_row and afi == "empty" and k in tender_afi:
+                afi = tender_afi[k]
+            elif r is not None and not lot_row:
+                tender_afi[k] = afi
             if ours == "empty" and afi == "empty":
                 continue
             if k == "j120":
