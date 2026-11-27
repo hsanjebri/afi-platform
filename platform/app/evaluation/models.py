@@ -43,6 +43,7 @@ VERSION_PATTERN = re.compile(r"^\d+\.\d+\.\d+$")
 DATE_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 DECIMAL_PATTERN = re.compile(r"^-?\d+(\.\d+)?$")
 DECIMAL3_PATTERN = re.compile(r"^-?\d+\.\d{3}$")
+ABSENT_TOPIC_PATTERN = re.compile(r"^[a-z0-9]+(_[a-z0-9]+)*$")
 RATE_PATTERN = re.compile(r"^\d+(/\d+)?$")
 
 _STRICT = ConfigDict(extra="forbid", frozen=True)
@@ -180,6 +181,16 @@ class NoAnswerItem(_Item):
     question: StrictStr
     context_ref: StrictStr
     reason: StrictStr
+    absent_topic: StrictStr  # short key of what is asked for and absent from the context
+
+    @model_validator(mode="after")
+    def _check_topic(self) -> NoAnswerItem:
+        if not ABSENT_TOPIC_PATTERN.match(self.absent_topic):
+            raise ValueError(
+                "absent_topic doit être une clé courte (minuscules, chiffres, « _ ») : "
+                f"{self.absent_topic!r}"
+            )
+        return self
 
 
 class LegalItem(_Item):
@@ -343,6 +354,7 @@ class CalcItem(_Item):
     inputs: dict[StrictStr, Any]
     note: StrictStr
     expected: CalcExpected
+    expectation_status: Literal["verified", "to_confirm"] = "verified"
 
     @model_validator(mode="after")
     def _check_calculation(self) -> CalcItem:

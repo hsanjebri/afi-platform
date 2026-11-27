@@ -34,6 +34,8 @@ HEADER = "en-tête"
 
 _EMAIL = re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+")
 _DIGIT_RUN = re.compile(r"\d{8,}")
+_ISO_DATE = re.compile(r"(?<!\d)\d{4}-\d{2}-\d{2}(?!\d)")
+_DIGIT_GROUPS = re.compile(r"\d+(?:[ .\-]+\d+)+")
 _DIGITS = str.maketrans(
     {chr(0x0660 + i): str(i) for i in range(10)} | {chr(0x06F0 + i): str(i) for i in range(10)}
 )
@@ -98,8 +100,12 @@ def _personal_data_reason(value: Any) -> str | None:
             return "donnée personnelle : adresse e-mail"
         if "+216" in text:
             return "donnée personnelle : numéro de téléphone (+216)"
-        if _DIGIT_RUN.search(text.translate(_DIGITS)):
+        digits = text.translate(_DIGITS)
+        if _DIGIT_RUN.search(digits):
             return "donnée personnelle : suite de 8 chiffres ou plus"
+        for group in _DIGIT_GROUPS.findall(_ISO_DATE.sub(" ", digits)):
+            if len(re.sub(r"\D", "", group)) >= 8:
+                return "donnée personnelle : numéro groupé de 8 chiffres ou plus"
     return None
 
 
@@ -161,6 +167,7 @@ def _check_item(
     path: Path,
     root: Path | None,
     language_codes: set[str],
+    set_id: str,
     world: Mapping[str, Context],
     repo_root: Path,
 ) -> None:
@@ -170,6 +177,12 @@ def _check_item(
     language = getattr(item, "language", None)
     if language is not None and language not in language_codes:
         raise refuse(f"langue inconnue du registre : {language!r}")
+    file_language = set_id.rsplit(".", 1)[-1]
+    if language is not None and file_language.lower() != language.lower():
+        raise refuse(
+            f"langue {language!r} différente de celle du fichier {path.name!r} "
+            f"({file_language!r}) : une question doit être écrite dans la langue de son jeu"
+        )
     if isinstance(item, (FactItem, NoAnswerItem)) and item.context_ref not in world:
         raise refuse(f"context_ref inconnu du monde fictif : {item.context_ref!r}")
     if isinstance(item, FactItem):
@@ -245,6 +258,7 @@ def load_set(
             path=path,
             root=root,
             language_codes=language_codes,
+            set_id=str(data["set_id"]),
             world=world,
             repo_root=repo_root,
         )
