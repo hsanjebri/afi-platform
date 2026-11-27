@@ -87,6 +87,10 @@ def upgrade() -> None:
         "CREATE TRIGGER egress_log_append_only BEFORE UPDATE OR DELETE ON guards.egress_log "
         "FOR EACH ROW EXECUTE FUNCTION guards.egress_log_append_only()"
     )
+    op.execute(
+        "CREATE TRIGGER egress_log_no_truncate BEFORE TRUNCATE ON guards.egress_log "
+        "FOR EACH STATEMENT EXECUTE FUNCTION guards.egress_log_append_only()"
+    )
     op.create_table(
         "digest_key",
         sa.Column("id", sa.SmallInteger, primary_key=True, autoincrement=False),
@@ -103,6 +107,7 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.drop_table("digest_key", schema=SCHEMA)
+    op.execute("DROP TRIGGER egress_log_no_truncate ON guards.egress_log")
     op.execute("DROP TRIGGER egress_log_append_only ON guards.egress_log")
     op.execute("DROP FUNCTION guards.egress_log_append_only()")
     op.drop_index("ix_guards_egress_log_at", table_name="egress_log", schema=SCHEMA)
