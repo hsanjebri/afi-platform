@@ -47,7 +47,7 @@ def test_default_database_is_neutral(isolated):
 def test_shared_settings_have_no_product_prefix(isolated):
     assert not Settings.model_config.get("env_prefix")
     assert set(Settings.model_fields) == {
-        "database_url", "redis_url", "events_transport", "events_stream", "events_maxlen", "as_of", "rassed"
+        "database_url", "redis_url", "events_transport", "events_stream", "events_maxlen", "as_of", "rassed", "inference"
     }
 
 
