@@ -1,4 +1,5 @@
 """proc_rules models (re-exported by contract.py)."""
+from datetime import date
 from typing import Literal
 
 from pydantic import BaseModel
@@ -27,3 +28,21 @@ class DeadlineRule(BaseModel):
     days: int | None = None
     day_type: str | None = None
     rule: str | None = None
+
+
+DayType = Literal["calendar", "working"]
+
+
+class Suspension(BaseModel):
+    """A period during which a deadline stops running. It counts only with a dated document and the
+    person who validated it (#46); otherwise it is ignored and the result says so."""
+    start: date
+    end: date
+    document: str | None = None      # reference of the dated document (decision, letter...)
+    validated_by: str | None = None
+    reason: str | None = None
+
+    @property
+    def counts(self) -> bool:
+        return bool((self.document or "").strip() and (self.validated_by or "").strip()
+                    and self.start <= self.end)
