@@ -46,6 +46,7 @@ def ctx():
     return service.build_context(ORSettings())
 
 
+@pytest.mark.afi_data
 def test_real_data_risks(ctx):
     risks = {r.lot_id: r for r in service.open_lot_risks(ORSettings(), ctx)[0]}
     for lid in ("1", "2", "3", "5", "6", "7", "8", "4.1"):
@@ -56,6 +57,7 @@ def test_real_data_risks(ctx):
     assert risks["15.1"].risk == 0.0
 
 
+@pytest.mark.afi_data
 def test_real_data_tender_risk_aggregates_lots(ctx):
     tr = service.tender_risk(11, ORSettings(), ctx)
     assert len(tr.lots) == 3 and tr.risk == max(r.risk for r in tr.lots)
@@ -65,6 +67,7 @@ def test_real_data_tender_risk_aggregates_lots(ctx):
     assert service.tender_risk(999, ORSettings(), ctx) is None
 
 
+@pytest.mark.afi_data
 def test_real_data_schedule(ctx):
     res = service.schedule(ScheduleRequest(), ctx)
     assert res.solver_status == "OPTIMAL"
@@ -74,6 +77,7 @@ def test_real_data_schedule(ctx):
         assert load.used <= load.capacity
 
 
+@pytest.mark.afi_data
 def test_what_if_identical_settings_changes_nothing():
     res = service.what_if(WhatIfRequest())
     assert all(d.delta in (0, None) for d in res.lots)
@@ -81,6 +85,7 @@ def test_what_if_identical_settings_changes_nothing():
     assert res.expected_expirations_old == res.expected_expirations_new
 
 
+@pytest.mark.afi_data
 def test_what_if_extra_board_and_capped_evaluation_saves_12():
     req = WhatIfRequest(changes=ORSettingsChanges(
         evaluation_max_days=30, extra_board_sessions=[Session(date=date(2026, 12, 11), capacity=10)]))

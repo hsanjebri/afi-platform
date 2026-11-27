@@ -8,3 +8,12 @@ build/
 dist/
 .claude/settings.local.json
 ~$*
+
+# AFI data: confidential, shared outside git
+afi_data/raw/
+afi_data/clean/
+afi_data/DATA_NOTES.md
+
+# IDE
+.idea/
+.vscode/

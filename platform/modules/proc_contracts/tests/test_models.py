@@ -1,8 +1,10 @@
+import pytest
 from datetime import datetime
 
 from modules.proc_contracts.contract import PlanItem, TenderLot, get_tender, list_plan, list_tenders
 
 
+@pytest.mark.afi_data
 def test_lot_ids_and_counts():
     lots = list_tenders()
     assert len(lots) == 51
@@ -11,6 +13,7 @@ def test_lot_ids_and_counts():
     assert get_tender(10)[0].id == "10" and get_tender(10)[0].lot_index is None
 
 
+@pytest.mark.afi_data
 def test_dates_parsed():
     t10 = get_tender(10)[0]
     assert t10.opening == datetime(2026, 8, 4, 9, 30)
@@ -18,6 +21,7 @@ def test_dates_parsed():
     assert t10.status == "approved_waiting_signature"
 
 
+@pytest.mark.afi_data
 def test_status_filter_and_plan():
     assert len(list_tenders(status="under_evaluation")) == 4
     plan = list_plan()

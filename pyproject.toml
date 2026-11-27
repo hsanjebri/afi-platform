@@ -6,6 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "rassed"
 version = "0.1.0"
 description = "Rassed - AFI procurement co-pilot (modular monolith)"
+readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "fastapi>=0.115",
@@ -38,5 +39,8 @@ include = ["app*", "kernel*", "modules*"]
 [tool.pytest.ini_options]
 pythonpath = ["platform"]
 testpaths = ["platform"]
-markers = ["integration: needs a running PostgreSQL (docker compose up)"]
+markers = [
+    "integration: needs a running PostgreSQL (docker compose up)",
+    "afi_data: needs AFI's data files in afi_data/ (not in git)",
+]
 addopts = "-q"

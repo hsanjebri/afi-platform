@@ -9,6 +9,7 @@ def client():
     return TestClient(app)
 
 
+@pytest.mark.afi_data
 def test_tenders_list_and_filter(client):
     r = client.get("/tenders")
     assert r.status_code == 200 and len(r.json()) == 51
@@ -17,6 +18,7 @@ def test_tenders_list_and_filter(client):
     assert client.get("/tenders", params={"status": "bogus"}).status_code == 422
 
 
+@pytest.mark.afi_data
 def test_tender_risk(client):
     r = client.get("/tenders/10/risk")
     assert r.status_code == 200
@@ -28,6 +30,7 @@ def test_tender_risk(client):
     assert client.get("/tenders/10/risk", params={"n_runs": 5}).status_code == 422
 
 
+@pytest.mark.afi_data
 def test_schedule(client):
     r = client.post("/or/schedule", json={})
     assert r.status_code == 200
@@ -39,6 +42,7 @@ def test_schedule(client):
     assert [(x["lot_id"], x["board_session"], x["expired"]) for x in a] == [("14.2", "2026-12-10", False)]
 
 
+@pytest.mark.afi_data
 def test_what_if(client):
     r = client.post("/or/what-if", json={"changes": {
         "evaluation_max_days": 30, "extra_board_sessions": [{"date": "2026-12-11", "capacity": 10}]}})

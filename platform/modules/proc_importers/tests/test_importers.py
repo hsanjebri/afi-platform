@@ -8,8 +8,11 @@ from kernel.db import db_available
 from modules.proc_importers import plan, tracking
 
 
+@pytest.mark.afi_data
 def test_raw_reimport_matches_committed_clean(tmp_path):
     s = get_settings()
+    if not (s.raw_dir / "suivi_ao_2026.xlsx").exists():
+        pytest.skip("AFI raw files absent (afi_data/raw is shared outside git)")
     tracking.main(s.raw_dir, tmp_path, today=datetime(2026, 11, 27))
     plan.main(s.raw_dir, tmp_path)
     for f in ("tenders_2026.json", "plan_2026.json"):
@@ -18,6 +21,7 @@ def test_raw_reimport_matches_committed_clean(tmp_path):
         assert new == old, f
 
 
+@pytest.mark.afi_data
 @pytest.mark.integration
 def test_db_round_trip():
     from modules.proc_contracts.service import JsonRepository, SqlRepository
