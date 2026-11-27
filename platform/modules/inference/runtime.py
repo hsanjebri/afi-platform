@@ -1,0 +1,176 @@
+"""Runtime wiring: one registry, one set of adapters, one cache and one meter per process.
+
+`runtime()` builds the default lazily and without I/O: no name is resolved, no socket opened, no
+Redis or database connection made (the cache and the meter connect on first use, on their own
+threads). A provider with no URL, or no key where one is required, is not an error here: its
+adapter answers `not_configured` when called. Tests build an isolated runtime with
+`build_runtime` and install it with `use_runtime`; `shutdown` stops the meter's writer thread.
+Nothing here logs or stores a prompt, an option, a reply or a key.
+"""
+import threading
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+
+from kernel.config import InferenceSettings, Settings, get_settings
+from modules.inference.adapters.base import Adapter
+from modules.inference.adapters.fake import FakeAdapter
+from modules.inference.adapters.http_client import GuardedHttpClient
+from modules.inference.adapters.openai_compat import OpenAICompatAdapter
+from modules.inference.cache import BoundedCache, NullCache, RedisCache
+from modules.inference.locality import addresses_are_local, effective_clearance
+from modules.inference.meter import AsyncMeter, MemorySink, NullMeter, SqlSink
+from modules.inference.registry import Registry, load_registry
+
+NOT_BUILT = ["transcribe", "speak"]
+
+
+@dataclass
+class Runtime:
+    registry: Registry
+    adapters: dict[str, Adapter]
+    cache: BoundedCache | NullCache
+    meter: AsyncMeter | NullMeter
+    settings: InferenceSettings
+    base_urls: dict[str, str | None]
+    clock: Callable[[], float] = time.monotonic
+    sleep: Callable[[float], None] = time.sleep
+    _closed: bool = field(default=False, repr=False)
+
+
+def build_runtime(
+    settings: Settings | None = None,
+    *,
+    adapters: dict[str, Adapter] | None = None,
+    cache: BoundedCache | NullCache | None = None,
+    meter: AsyncMeter | NullMeter | None = None,
+    clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+) -> Runtime:
+    """Build an isolated runtime from settings. Any part can be replaced (tests); no I/O is done."""
+    settings = settings or get_settings()
+    inf = settings.inference
+    registry = load_registry(inf.registry_path, allow_fake=inf.allow_fake)
+    base_urls: dict[str, str | None] = {"lunaroute": inf.lunaroute_base_url, "ollama": inf.ollama_base_url}
+
+    if adapters is None:
+        local_hosts = inf.local_host_names
+        http = GuardedHttpClient(is_local=lambda host, addrs: addresses_are_local(host, addrs, local_hosts))
+        adapters = {
+            "lunaroute": OpenAICompatAdapter(
+                "lunaroute", inf.lunaroute_base_url, http, inf.lunaroute_api_key, require_key=True
+            ),
+            "ollama": OpenAICompatAdapter("ollama", inf.ollama_base_url, http, None, require_key=False),
+        }
+        if inf.allow_fake:
+            adapters["fake"] = FakeAdapter()
+
+    if cache is None:
+        if inf.cache_enabled:
+            cache = BoundedCache(
+                RedisCache(settings.redis_url, socket_timeout_s=inf.cache_timeout_s), breaker_s=inf.cache_breaker_s
+            )
+        else:
+            cache = NullCache()
+
+    if meter is None:
+        if inf.meter == "sql":
+            sink = SqlSink(statement_timeout_ms=inf.meter_statement_timeout_ms, database_url=settings.database_url)
+            meter = AsyncMeter(sink, queue_max=inf.meter_queue_max, flush_interval_s=inf.meter_flush_interval_s)
+        elif inf.meter == "memory":
+            meter = AsyncMeter(MemorySink(), queue_max=inf.meter_queue_max, flush_interval_s=inf.meter_flush_interval_s)
+        else:
+            meter = NullMeter()
+
+    return Runtime(registry=registry, adapters=adapters, cache=cache, meter=meter, settings=inf,
+                   base_urls=base_urls, clock=clock, sleep=sleep)
+
+
+_lock = threading.Lock()
+_default: Runtime | None = None
+_override: Runtime | None = None
+
+
+def runtime() -> Runtime:
+    """The runtime in use: the one installed by `use_runtime`, else the process default (built once)."""
+    global _default
+    current = _override
+    if current is not None:
+        return current
+    with _lock:
+        if _default is None:
+            _default = build_runtime()
+        return _default
+
+
+@contextmanager
+def use_runtime(rt: Runtime) -> Iterator[Runtime]:
+    """Install `rt` for the block and restore the previous one after. The caller owns `rt`'s shutdown."""
+    global _override
+    with _lock:
+        previous, _override = _override, rt
+    try:
+        yield rt
+    finally:
+        with _lock:
+            _override = previous
+
+
+def shutdown(rt: Runtime, timeout_s: float = 2.0) -> None:
+    """Flush and stop the meter's writer thread and close the adapters. Never raises."""
+    if rt._closed:
+        return
+    rt._closed = True
+    try:
+        rt.meter.close(timeout_s)
+    except Exception:  # noqa: BLE001 - shutdown must not fail
+        pass
+    for adapter in rt.adapters.values():
+        try:
+            adapter.close()
+        except Exception:  # noqa: BLE001
+            pass
+    sink = getattr(rt.meter, "_sink", None)
+    engine = getattr(sink, "engine", None)
+    if engine is not None:
+        try:
+            engine.dispose()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def reset_runtime() -> None:
+    """Shut down and forget the process default (the next `runtime()` builds a fresh one)."""
+    global _default
+    with _lock:
+        rt, _default = _default, None
+    if rt is not None:
+        shutdown(rt)
+
+
+def describe(rt: Runtime) -> dict:
+    """Facts for `health()`: counts, flags and statuses. Never a URL, a host or a key."""
+    s = rt.settings
+    local = {
+        provider: effective_clearance("confidential", provider, rt.base_urls.get(provider), s.local_host_names)
+        == "confidential"
+        for provider in ("ollama",)
+    }
+    if "fake" in rt.adapters:
+        local["fake"] = True
+    return {
+        "tasks": len(rt.registry.list_tasks()),
+        "models": len(rt.registry.list_models()),
+        "providers_configured": {
+            "lunaroute": bool(rt.base_urls.get("lunaroute") and s.lunaroute_api_key
+                              and s.lunaroute_api_key.get_secret_value().strip()),
+            "ollama": bool(rt.base_urls.get("ollama")),
+            "fake": "fake" in rt.adapters,
+        },
+        "local_destinations": local,
+        "cache": type(rt.cache).__name__,
+        "meter": type(rt.meter).__name__,
+        "meter_stats": rt.meter.stats(),
+        "not_built": list(NOT_BUILT),
+    }
