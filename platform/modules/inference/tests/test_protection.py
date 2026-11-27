@@ -161,6 +161,17 @@ def refused_kind(env_, request, operation="generate", model="ext1", **kw):
     return info.value.kind
 
 
+def refused_kind_or_none(env_, request, operation="generate", model="ext1"):
+    cp = env_.cp(request, operation)
+    build = builder(request, operation)
+    pf = cp.preflight([env_.model(model)], build)
+    try:
+        cp.prepare(env_.model(model), env_.budget(), build)
+    except ProviderError as exc:
+        return exc.kind
+    return pf.failed_kind
+
+
 def clean(text, **known):
     result = scan_outbound(OutboundScanRequest(text=text, task="proc.t", model="m1", clearance="internal",
                                                level="public", **known))
@@ -187,6 +198,11 @@ def test_scan_set_contains_each_string_and_both_joins():
     assert scan_set(("a", "b"), (), ("a", "b")) == ("a", "b", "a b", "ab")
     assert scan_set(("x", "y", "z"), ("[A] p",), ("s",)) == ("x", "y", "z", "[A] p", "s", "x y z", "xyz")
     assert scan_set((), (), ()) == ("", )  # empty request: the empty join, once
+    # decide: the options as sent, with no label, joined with a space and joined with nothing
+    assert scan_set(("q", "[A] 00\n[B] 00"), ("[A] 00", "[B] 00"), ("q", "00", "00"), ("00", "00")) == (
+        "q", "[A] 00\n[B] 00", "[A] 00", "[B] 00", "00", "q [A] 00\n[B] 00", "q[A] 00\n[B] 00", "00 00", "0000")
+    assert scan_set(("a",), (), ("a",), ("a",)) == ("a",)  # an option equal to a wire string is not repeated
+    assert scan_set(("a",), (), ("a",), None) == scan_set(("a",), (), ("a",), ())
 
 
 def test_failure_codes_are_not_findings():
@@ -264,6 +280,38 @@ def test_split_values_are_refused(env, kind, value):
     for text in build(env().model("ext1"), request_sources(request)).wire:
         assert clean(text, **known)  # and so is each string sent
     assert refused_kind(env(), request, operation) == "scan_refused"
+
+
+SPLIT_OPTIONS = {
+    "digits": (["0000", "0000x"], {}),
+    "amount": (["9999", "DT"], {}),
+    "known-name": (["Societe Fictive", "Omega"], {"known_bidders": [BIDDER]}),
+}
+
+
+@pytest.mark.parametrize("model", ["ext1", "ext2"])
+@pytest.mark.parametrize("value", list(SPLIT_OPTIONS))
+def test_value_split_across_options_is_refused(env, value, model):
+    options, known = SPLIT_OPTIONS[value]
+    kv = KnownValues(bidders=[BIDDER]) if known else None
+    request = dec(["Quel choix?"], options, known=kv)
+    for text in request_sources(request):
+        assert clean(text, **known)  # each caller string alone is clean
+    for text in builder(request, "decide")(env().model(model), request_sources(request)).wire:
+        assert clean(text, **known)  # and so is each string sent: the labels break the pattern
+    assert refused_kind(env(), request, "decide", model) == "scan_refused"
+    e = env(SpyGuards())  # the pre-flight sees the same thing, so the destination is dropped at once
+    cp = e.cp(request, "decide")
+    pf = cp.preflight([e.model(model)], builder(request, "decide"))
+    assert pf.failed_kind is None and pf.screen_level != "public"
+
+
+@pytest.mark.parametrize("options", [
+    ["oui", "non"], ["1", "2", "3"], ["10", "20"], ["Oui", "Non"],
+    ["Option A", "Option B", "Option C"], ["lot 1", "lot 2"], ["Tunis", "Sfax", "Sousse"],
+], ids=lambda o: "-".join(o))
+def test_ordinary_options_are_not_refused_by_the_join(env, options):
+    assert not refused_kind_or_none(env(), dec(["Quel choix?"], options), "decide")
 
 
 @pytest.mark.parametrize("case", ["decide-logprobs", "decide-verbalized", "generate-system"])
@@ -381,6 +429,28 @@ def test_preflight_failure_kinds(env, case):
         assert e.guards.calls["redact"] == before  # guards was not called
 
 
+@pytest.mark.parametrize("error", [RuntimeError, ValueError, KeyError, ProviderError])
+def test_preflight_fails_closed_when_the_builder_raises(env, error):
+    e = env(SpyGuards())
+    request = gen("hello")
+    good = builder(request, "generate")
+
+    def broken(entry, sources):
+        if sources != request_sources(request):
+            return good(entry, sources)
+        raise error("boom") if error is not ProviderError else ProviderError("guard_unavailable")
+
+    cp = e.cp(request)
+    chain = [e.model("ext1"), e.model("loc")]
+    pf = cp.preflight(chain, broken)
+    assert isinstance(pf, Preflight) and pf.failed_kind in ("guard_refused", "guard_unavailable")
+    assert [m.id for m in cp.eligible_after(pf, chain)] == ["loc"]
+    assert not cp.cache_allowed(pf, "generate", 0.0)
+    with pytest.raises(ProviderError):  # and nothing can then be prepared for a non-local model
+        cp.prepare(e.model("ext1"), e.budget(), good)
+    assert e.guards.scanned == [] and e.guards.records == []
+
+
 def test_eligible_after_drops_external_models_on_failure(env):
     e = env()
     cp = e.cp(gen("x"))
@@ -481,6 +551,39 @@ def test_prepare_is_memoised_per_model(env):
     scans = e.guards.calls["scan"]
     assert cp.prepare(e.model("ext1"), e.budget(), build) is first
     assert e.guards.calls["scan"] == scans
+
+
+def test_refused_model_is_memoised_and_not_prepared_again(env):
+    e = env(SpyGuards())
+    request = gen(f"total {AMOUNT}")
+    build = builder(request, "generate")
+    built = []
+
+    def counting(entry, sources):
+        built.append(entry.id)
+        return build(entry, sources)
+
+    cp = e.cp(request)
+    cp.preflight([e.model("ext1")], counting)
+    after_preflight = len(built)
+    for _ in range(2):
+        with pytest.raises(ProviderError) as info:
+            cp.prepare(e.model("ext1"), e.budget(), counting)
+        assert info.value.kind == "scan_refused"
+    assert len(built) == after_preflight + 1  # built once for the first refusal, not again on the retry
+    scans = e.guards.calls["scan"]
+    with pytest.raises(ProviderError):
+        cp.prepare(e.model("ext1"), e.budget(), counting)
+    assert e.guards.calls["scan"] == scans and len(built) == after_preflight + 1
+
+
+def test_replaced_count_of_a_pseudonymising_task_includes_redactions(env):
+    e = env(SpyGuards())
+    request = gen(f"client {CIN} chez {BIDDER}", known=KnownValues(bidders=[BIDDER]))
+    cp, p = prepared(e, request, pseudonymise=True)
+    assert p.replaced == 2  # one redaction (the identifier) and one pseudonym (the bidder)
+    plain_cp, plain = prepared(env(SpyGuards()), gen(f"client {CIN}"))
+    assert plain.replaced == 1
 
 
 def test_in_chain_failure_code_skips_later_external_models(env):

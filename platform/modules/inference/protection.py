@@ -224,10 +224,14 @@ def is_local_destination(rt: Any, entry: ModelEntry) -> bool:
                                rt.settings.local_host_names) == "confidential"
 
 
-def scan_set(wire: Sequence[str], option_lines: Sequence[str], sources: Sequence[str]) -> tuple[str, ...]:
+def scan_set(wire: Sequence[str], option_lines: Sequence[str], sources: Sequence[str],
+             sent_options: Sequence[str] | None = None) -> tuple[str, ...]:
     """Every string to scan for one request: each wire string, option line and caller source alone, then
-    the wire strings joined with a space and joined with nothing; deduplicated, in that order."""
+    the wire strings joined with a space and joined with nothing, then (decide) the options as sent, with no
+    label, joined with a space and joined with nothing; deduplicated, in that order."""
     parts = [*wire, *option_lines, *sources, " ".join(wire), "".join(wire)]
+    if sent_options:
+        parts += [" ".join(sent_options), "".join(sent_options)]
     return tuple(dict.fromkeys(parts))
 
 
@@ -400,7 +404,7 @@ class CallProtection:
             removed = sum(sum(r.removed.values()) for r in redactions)
             results: list[OutboundScan] = []
             for model_id, built in screens.values():
-                for text in scan_set(built.wire, built.option_lines, sources):
+                for text in scan_set(built.wire, built.option_lines, sources, built.sent_options):
                     results.append(self._guards.scan(
                         self._scan_request(text, model_id, SCREEN_CLEARANCE, gate_level)))
             return tuple(r.text for r in redactions), removed, _summarise(results)
@@ -482,7 +486,7 @@ class CallProtection:
         transformed = self._transform(budget.deadline)
         built = build(entry, transformed.texts)
         wire = tuple(built.wire)
-        scanned = scan_set(wire, built.option_lines, transformed.texts)
+        scanned = scan_set(wire, built.option_lines, transformed.texts, built.sent_options)
         declared = declared_level(self._gate_level, self._spec.pseudonymise)
         clearance = self._clearance(entry)
         model_id = entry.id

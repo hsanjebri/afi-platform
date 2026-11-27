@@ -141,8 +141,9 @@ contient de texte.
 ### Limites connues de la garde
 
 - Un nom de soumissionnaire n'est reconnu que si l'appelant le passe (`known.bidders`).
-- Une valeur coupée entre **deux options de `decide`** sur des lignes séparées n'est pas traitée comme une
-  fuite (les options sont séparées par `\n[B] `). Coupée entre deux messages ou deux entrées d'`embed`, elle l'est.
+- Une valeur coupée entre **deux options de `decide`** est attrapée : les options telles qu'envoyées (sans
+  étiquette) sont aussi scannées, jointes par une espace et jointes sans rien, et un résultat refuse la
+  destination. Coupée entre deux messages ou deux entrées d'`embed`, elle l'est aussi (jointures du jeu scanné).
 - Le journal des sorties peut **sur-déclarer** après un délai dépassé (l'enregistrement a pu aboutir sans
   que l'envoi ait lieu), **jamais sous-déclarer** : il est écrit avant l'envoi.
 - La règle « suite de chiffres » des identifiants de modèle (5 chiffres ou plus refusés dans un id de

@@ -118,7 +118,7 @@ def _url(server) -> str | None:
 
 def build_runtime(registry_path, servers: Mapping[str, object], *, local_hosts: str = "", meter=None, cache=None,
                   resolver=None, budgets: Mapping[str, float] | None = None, api_key: str | None = FAKE_KEY,
-                  guards=None) -> Runtime:
+                  guards=None, guards_timeout_s: float | None = None) -> Runtime:
     """An isolated runtime: real adapters and client over `servers` (provider -> fake server or URL).
 
     The caller installs it with `use_runtime` and shuts it down with `shutdown`. With no `meter`, an
@@ -131,7 +131,7 @@ def build_runtime(registry_path, servers: Mapping[str, object], *, local_hosts: 
     settings = Settings(_env_file=None, inference=InferenceSettings(
         _env_file=None, registry_file=registry_path, lunaroute_base_url=lunaroute, lunaroute_api_key=api_key,
         ollama_base_url=ollama, local_hosts=local_hosts, allow_fake=False, meter="memory", cache_enabled=False,
-        **timing))
+        **timing, **({} if guards_timeout_s is None else {"guards_timeout_s": guards_timeout_s})))
     names = settings.inference.local_host_names
     http = GuardedHttpClient(is_local=lambda host, addresses: addresses_are_local(host, addresses, names),
                              resolver=resolver or socket.getaddrinfo)

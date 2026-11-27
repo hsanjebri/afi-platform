@@ -36,6 +36,7 @@ from modules.inference.contract import (
 )
 from modules.inference.locality import addresses_are_local
 from modules.inference.protection import GuardRunner
+from modules.inference import service
 from modules.inference.runtime import shutdown, use_runtime
 from modules.inference.tests.fake_http_server import FakeHTTPServer, Respond
 from modules.inference.tests.guards_double import MemoryGuards, SpyGuards
@@ -394,6 +395,37 @@ def test_split_values_never_reach_the_provider(world, shape):
     assert luna.request_count() == 1
 
 
+SPLIT_OPTIONS = {"digits": ["0000", "0000x"], "amount": ["9999", "DT"], "bidder": ["Societe Fictive", "Omega"]}
+DECIDE_TASKS = {"logprobs": "proc.pick_luna", "verbalized": "proc.pick_verb_luna"}
+
+
+@pytest.mark.parametrize("mode", list(DECIDE_TASKS))
+def test_value_split_across_options_never_reaches_the_provider(world, mode):
+    task = DECIDE_TASKS[mode]
+    for kind, options in SPLIT_OPTIONS.items():
+        luna = world.server()
+        rt = world.runtime({"lunaroute": luna})
+        known = KnownValues(bidders=[BIDDER]) if kind == "bidder" else None
+        with use_runtime(rt):
+            with pytest.raises(PolicyBlocked):
+                decide(DecideRequest(task=task, messages=[msg("user", "Quel choix?")], options=options,
+                                     options_level="internal", known=known))
+        assert luna.requests == [] and haystack(luna) == [], (mode, kind)
+        assert leaks([luna]) == [], (mode, kind)
+
+
+@pytest.mark.parametrize("mode", list(DECIDE_TASKS))
+@pytest.mark.parametrize("options", [["oui", "non"], ["1", "2", "3"], ["10", "20"], ["Oui", "Non"],
+                                     ["alpha-option", "beta-option"]], ids=lambda o: "-".join(o))
+def test_ordinary_short_options_are_served(world, mode, options):
+    luna = world.server()
+    rt = world.runtime({"lunaroute": luna})
+    with use_runtime(rt):
+        result = decide(DecideRequest(task=DECIDE_TASKS[mode], messages=[msg("user", "Quel choix?")],
+                                      options=options, options_level="internal"))
+    assert result.choice in options and luna.request_count() == 1
+
+
 SPANNING = {
     "decide-logprobs": "proc.pick_luna",
     "decide-verbalized": "proc.pick_verb_luna",
@@ -525,7 +557,10 @@ def test_request_over_the_size_limit_is_f1_even_if_redaction_shrinks_it(world):
     assert shrunk < 200_000  # redaction alone would have brought the request under the limit
     luna, olla = world.server(), world.server()
     guards, cache = SpyGuards(), RecordingCache()
-    rt = world.runtime({"lunaroute": luna, "ollama": olla}, guards=guards, cache=cache)
+    # scanning 270,000 characters takes real time on a loaded machine: this test is about the size rule, so
+    # the guards wait and the call time are generous enough for the scan to finish and report its code
+    rt = world.runtime({"lunaroute": luna, "ollama": olla}, guards=guards, cache=cache, guards_timeout_s=20.0,
+                       budgets={"call_s": 60.0, "attempt_s": 30.0, "read_s": 5.0})
     request = GenerateRequest(task="proc.gen", messages=[msg("user", t) for t in texts])
     with use_runtime(rt):
         result = generate(request)
@@ -647,19 +682,40 @@ def _spying(inner, guards, seen):
     return handle
 
 
+def _decide(task, text, level="internal"):
+    return pick(task, messages=[msg("user", text, level)], level=level)
+
+
+# operation -> (task, model id recorded, request factory, call); every one sends once to lunaroute
+OPERATIONS_SENT = {
+    "generate": ("proc.only_luna", "lunaroute.chat",
+                 lambda text: gen("proc.only_luna", text=text, level="internal"), run),
+    "decide-logprobs": ("proc.pick_luna", "lunaroute.chat",
+                        lambda text: _decide("proc.pick_luna", text), run),
+    "decide-verbalized": ("proc.pick_verb_luna", "lunaroute.verb",
+                          lambda text: _decide("proc.pick_verb_luna", text), run),
+    "embed": ("proc.emb_luna", "lunaroute.embed",
+              lambda text: embedding("proc.emb_luna", texts=[text], level="internal"), run),
+    "stream": ("proc.stream_luna", "lunaroute.chat",
+               lambda text: gen("proc.stream_luna", text=text, level="internal"), lambda r: list(stream(r))),
+}
+
+
 @pytest.mark.parametrize("text", ["texte propre", f"client {CIN}"], ids=["clean", "redacted"])
-def test_one_record_per_send(world, text):
+@pytest.mark.parametrize("name", list(OPERATIONS_SENT))
+def test_one_record_per_send(world, name, text):
+    _task, model, make, invoke = OPERATIONS_SENT[name]
     seen: list[int] = []
     guards = SpyGuards()
     luna = world.server(_spying(OK, guards, seen))
     rt = world.runtime({"lunaroute": luna}, guards=guards)
     with use_runtime(rt):
-        generate(gen("proc.only_luna", text=text, level="internal"))
+        invoke(make(text))
     assert luna.request_count() == 1 and len(guards.records) == 1
     assert seen == [1]  # the record was complete before the request reached the server
     assert guards.events.index("record") < guards.events.index("request")
     record = guards.records[0]
-    assert record.provider == "lunaroute" and record.model == "lunaroute.chat" and record.level == "internal"
+    assert record.provider == "lunaroute" and record.model == model and record.level == "internal"
     assert record.replaced == (1 if CIN in text else 0) and record.blocked is False
     assert re.fullmatch(r"[0-9a-f]{64}", record.payload_digest)
     dumped = record.model_dump_json()
@@ -667,7 +723,9 @@ def test_one_record_per_send(world, text):
     assert leaks([luna]) == []
 
 
-def test_retry_writes_one_record_per_send(world):
+@pytest.mark.parametrize("name", list(OPERATIONS_SENT))
+def test_retry_writes_one_record_per_send(world, name):
+    _task, _model, make, invoke = OPERATIONS_SENT[name]
     seen: list[int] = []
     guards = SpyGuards()
     attempts: list[int] = []
@@ -679,12 +737,37 @@ def test_retry_writes_one_record_per_send(world):
     luna = world.server(_spying(flaky, guards, seen))
     rt = world.runtime({"lunaroute": luna}, guards=guards, budgets={"max_attempts": 2})
     with use_runtime(rt):
-        generate(gen("proc.only_luna", text=f"client {CIN}", level="internal"))
+        invoke(make(f"client {CIN}"))
     assert luna.request_count() == 2 and len(guards.records) == 2
     assert seen == [1, 2]  # one record per send, each written before its request
     assert guards.events[-4:] == ["record", "request", "record", "request"]
     assert leaks([luna]) == []
     assert all(r.replaced == 1 for r in guards.records)
+
+
+def _canonical_sent(request) -> str:
+    """The canonical form of what one request carried: chat messages as [role, content] pairs, or the texts."""
+    body = request.json
+    items = [[m["role"], m["content"]] for m in body["messages"]] if "messages" in body else list(body["input"])
+    return json.dumps(items, ensure_ascii=False, separators=(",", ":"))
+
+
+@pytest.mark.parametrize("name", list(OPERATIONS_SENT))
+def test_payload_digest_is_tied_to_the_payload(world, name):
+    _task, _model, make, invoke = OPERATIONS_SENT[name]
+    reference = MemoryGuards()
+    digests = []
+    for text in ("premier texte propre", "deuxieme texte propre"):
+        guards = SpyGuards()
+        luna = world.server()
+        rt = world.runtime({"lunaroute": luna}, guards=guards)
+        with use_runtime(rt):
+            invoke(make(text))
+        assert len(luna.requests) == 1 and len(guards.records) == 1
+        recorded = guards.records[0].payload_digest
+        assert recorded == reference.digest(_canonical_sent(luna.requests[0]))  # tied to what was sent
+        digests.append(recorded)
+    assert digests[0] != digests[1]  # a different payload, a different digest
 
 
 def test_fallback_to_second_external_model_is_rescanned(world):
@@ -887,6 +970,68 @@ def test_preflight_failure_without_local_model_is_refused_without_io(world):
         assert time.monotonic() - started < BOUND, cause
         assert luna.request_count() == 0 and cache.calls == [] and connects(audit) == [], cause
         assert guards.calls["record"] == 0, cause
+
+
+def _raising_for_lunaroute(monkeypatch):
+    """Make the builder raise for a non-local model (the pre-flight builds with the untransformed request)."""
+    real = service._builder
+
+    def wrapped(request, operation):
+        inner = real(request, operation)
+
+        def build(model, sources):
+            if model.provider == "lunaroute":
+                raise RuntimeError("builder failure")
+            return inner(model, sources)
+
+        return build
+
+    monkeypatch.setattr(service, "_builder", wrapped)
+
+
+def test_preflight_fails_closed_when_a_builder_raises(world, monkeypatch):
+    _raising_for_lunaroute(monkeypatch)
+    luna, olla = world.server(), world.server()
+    guards, cache = SpyGuards(), RecordingCache()
+    rt = world.runtime({"lunaroute": luna, "ollama": olla}, guards=guards, cache=cache)
+    with use_runtime(rt):
+        result = generate(gen("proc.gen"))
+    assert result.usage.model == "ollama.chat" and olla.request_count() == 1
+    assert luna.request_count() == 0 and cache.calls == [] and guards.records == []
+    f1 = f1_rows(world.rows(rt))
+    assert len(f1) == 1 and f1[0].error_kind == "guard_refused" and f1[0].provider is None and f1[0].model is None
+    luna = world.server()
+    rt = world.runtime({"lunaroute": luna}, guards=SpyGuards(), cache=cache)
+    with use_runtime(rt), pytest.raises(NoModelAvailable):
+        generate(gen("proc.only_luna"))
+    assert luna.request_count() == 0 and cache.calls == []
+
+
+def test_cache_key_ignores_known_values_on_an_all_local_chain(world):
+    olla = world.server()
+    cache = RecordingCache()
+    rt = world.runtime({"ollama": olla}, cache=cache)
+    with use_runtime(rt):
+        first = generate(gen("proc.only_ollama", known=KnownValues(bidders=["Societe Fictive Alpha"])))
+        second = generate(gen("proc.only_ollama", known=KnownValues(bidders=["Societe Fictive Beta"])))
+    assert first.usage.cached is False and second.usage.cached is True
+    assert olla.request_count() == 1 and cache.calls == ["get", "set", "get"]
+
+
+def test_guard_skipped_attempts_write_no_meter_row(world):
+    luna, olla = world.server(), world.server()
+    guards = FailsOnNthScan(1, "input_too_complex")
+    rt = world.runtime({"lunaroute": luna, "ollama": olla}, guards=guards)
+    with use_runtime(rt):
+        generate(gen("proc.gen2"))  # lunaroute.chat fails with a code, lunaroute.chat2 is skipped, ollama serves
+    rows = sorted((r.model, r.outcome, r.error_kind) for r in world.rows(rt))
+    assert rows == [("lunaroute.chat", "failed", "guard_refused"), ("ollama.chat", "ok", None)]
+
+
+def test_outbound_holder_hides_its_payload_from_repr():
+    holder = service._Outbound(outbound=["secret-payload-text"], sent_options=("secret-option",), prepared=None,
+                               require_local=False)
+    assert "secret" not in repr(holder) and "secret" not in str(holder)
 
 
 # -- R1: restoration only for the reply of a send ---------------------------------------------------------

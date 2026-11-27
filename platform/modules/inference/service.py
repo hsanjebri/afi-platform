@@ -22,7 +22,7 @@ error message or meter row carries a prompt, an option, a reply or a key.
 import itertools
 import json
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 from uuid import uuid4
 
@@ -216,9 +216,9 @@ class _Outbound:
     """What one attempt sends: the object for the adapter, the options as sent, the preparation (None
     for a local destination) and the per-attempt locality flag."""
 
-    outbound: Any
-    sent_options: tuple[str, ...] | None
-    prepared: Prepared | None
+    outbound: Any = field(repr=False)
+    sent_options: tuple[str, ...] | None = field(repr=False)
+    prepared: Prepared | None = field(repr=False)
     require_local: bool
 
 
