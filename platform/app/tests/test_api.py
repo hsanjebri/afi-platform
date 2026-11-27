@@ -1,0 +1,66 @@
+import pytest
+from fastapi.testclient import TestClient
+
+from app.api.main import app
+
+
+@pytest.fixture(scope="module")
+def client():
+    return TestClient(app)
+
+
+def test_tenders_list_and_filter(client):
+    r = client.get("/tenders")
+    assert r.status_code == 200 and len(r.json()) == 51
+    r = client.get("/tenders", params={"status": "under_evaluation"})
+    assert {t["id"] for t in r.json()} == {"11.1", "11.2", "11.3", "12"}
+    assert client.get("/tenders", params={"status": "bogus"}).status_code == 422
+
+
+def test_tender_risk(client):
+    r = client.get("/tenders/10/risk")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["n"] == 10 and abs(body["risk"] - 9 / 13) < 0.015
+    assert body["run"]["label"] == "simulé" and body["run"]["seed"] == 42
+    assert body["critical_paths"][0]["steps"][-1]["step"] == "signature_date"
+    assert client.get("/tenders/999/risk").status_code == 404
+    assert client.get("/tenders/10/risk", params={"n_runs": 5}).status_code == 422
+
+
+def test_schedule(client):
+    r = client.post("/or/schedule", json={})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["solver_status"] == "OPTIMAL" and body["label"] == "simulé"
+    r = client.post("/or/schedule", json={"lot_ids": ["14.2"], "settings": {
+        "board_sessions": [{"date": "2026-12-10", "capacity": 1}]}})
+    a = r.json()["assignments"]
+    assert [(x["lot_id"], x["board_session"], x["expired"]) for x in a] == [("14.2", "2026-12-10", False)]
+
+
+def test_what_if(client):
+    r = client.post("/or/what-if", json={"changes": {
+        "evaluation_max_days": 30, "extra_board_sessions": [{"date": "2026-12-11", "capacity": 10}]}})
+    assert r.status_code == 200
+    body = r.json()
+    assert "12" in body["saved_by_risk"]
+    assert body["expected_expirations_new"] < body["expected_expirations_old"]
+    bad = client.post("/or/what-if", json={"base": {"signature_delay_days": [9, 2]}})
+    assert bad.status_code == 422
+
+
+def test_penalty(client):
+    r = client.get("/rules/penalty", params={"amount_excl_vat": 100000, "daily_rate": "1/600", "days_late": 31})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["value"] == "5000.000" and body["details"]["capped"] is True
+    assert "human_validation_required" in body["flags"] and body["source"]
+    r = client.get("/rules/penalty", params={"amount_excl_vat": 100000, "daily_rate": "1/600", "days_late": 30})
+    assert r.json()["details"]["capped"] is False and r.json()["value"] == "5000.000"
+    assert client.get("/rules/penalty", params={"amount_excl_vat": 1, "daily_rate": "1/0",
+                                                "days_late": 1}).status_code == 422
+    assert client.get("/rules/penalty", params={"amount_excl_vat": 1, "daily_rate": "abc",
+                                                "days_late": 1}).status_code == 422
+    assert client.get("/rules/penalty", params={"amount_excl_vat": 1, "daily_rate": "1/600",
+                                                "days_late": -1}).status_code == 422

@@ -1,7 +1,15 @@
-"""FastAPI entry point. Module routers are mounted here; no business logic."""
+"""FastAPI entry point: `uvicorn app.api.main:app --app-dir platform`. Routers come from modules."""
 from fastapi import FastAPI
 
-app = FastAPI(title="Rassed API", version="0.1.0")
+from modules.proc_contracts.api import router as contracts_router
+from modules.proc_or.api import router as or_router
+from modules.proc_rules.api import router as rules_router
+
+app = FastAPI(title="Rassed API", version="0.1.0",
+              description="AFI procurement co-pilot. Computations only: humans decide (BF18).")
+app.include_router(contracts_router)
+app.include_router(or_router)
+app.include_router(rules_router)
 
 
 @app.get("/health")

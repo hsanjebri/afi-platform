@@ -42,12 +42,10 @@ def days_left(deadline: date | datetime, as_of: date, rule_id: str = "offer_vali
 
 
 def parse_rate(rate: str | float | Fraction) -> Fraction:
-    if isinstance(rate, Fraction):
-        r = rate
-    elif isinstance(rate, str):
-        r = Fraction(rate.strip())
-    else:
-        r = Fraction(str(rate))
+    try:
+        r = rate if isinstance(rate, Fraction) else Fraction(str(rate).strip())
+    except (ValueError, ZeroDivisionError) as e:
+        raise ValueError(f"invalid daily_rate {rate!r}; expected e.g. '1/600'") from e
     if not 0 < r <= 1:
         raise ValueError("daily_rate must be in (0, 1], e.g. '1/600'")
     return r
