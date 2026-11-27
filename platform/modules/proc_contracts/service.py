@@ -6,8 +6,9 @@ from kernel.config import get_settings
 from kernel.events import Event, bus
 from kernel.health import ModuleHealth
 from modules.proc_contracts.contract import (
-    SCHEMA, SEVERITY, STEPS, Alert, AlertLevel, EventRejected, LegalReference, LifecycleEvent, PlanItem,
-    RecordedEvent, TenderLot, TenderStatus,
+    SCHEMA, SEVERITY, STEPS, Alert, AlertHistoryEntry, AlertLevel, AlertNotFound, AlertRejected, AlertStatus,
+    AlertSyncReport, EventRejected, LegalReference, LifecycleEvent, PlanItem, RecordedEvent, StoredAlert,
+    TenderLot, TenderStatus,
 )
 from modules.proc_rules import contract as rules
 
@@ -17,6 +18,10 @@ class Repository(Protocol):
     def list_plan(self) -> list[PlanItem]: ...
     def apply_event(self, lot: TenderLot, record: RecordedEvent) -> RecordedEvent: ...
     def list_events(self, lot_id: str | None = None) -> list[RecordedEvent]: ...
+    def list_stored_alerts(self) -> list[StoredAlert]: ...
+    def get_alert(self, alert_id: int) -> StoredAlert | None: ...
+    def save_alerts(self, changes: list[tuple[StoredAlert, list[AlertHistoryEntry]]]) -> list[StoredAlert]: ...
+    def alert_history(self, alert_id: int) -> list[AlertHistoryEntry]: ...
 
 
 def repository() -> Repository:
@@ -255,6 +260,136 @@ def list_alerts(as_of: date | None = None, levels: list[AlertLevel] | None = Non
     alerts = [a for t in (repo or repository()).list_lots() if n is None or t.n == n
               for a in lot_alerts(t, as_of, policy) if levels is None or a.level in levels]
     return sorted(alerts, key=lambda a: (SEVERITY[a.level], a.days_left, a.n, a.lot_id))
+
+
+# ---- stored alerts (#47, #66) ---------------------------------------------------------
+LEVEL_FR = {"reminder": "rappel", "due": "échéance", "overdue": "retard", "escalation": "escalade"}
+STATUS_ORDER = {"new": 0, "acknowledged": 1, "resolved": 2}
+_ALERT_FIELDS = ("lot_id", "n", "milestone", "level", "due", "days_left", "rule_id", "kind", "rule_status",
+                 "source", "message", "audience", "flags", "legal_reference")
+
+
+def alert_key(alert: Alert) -> str:
+    """Stable identity of an alert: the lot and the milestone (the level moves inside the row)."""
+    return f"{alert.lot_id}:{alert.milestone}"
+
+
+def _day_stamp(as_of: date) -> datetime:
+    """System history is stamped with the day the sync describes, so a rerun that day is a no-op."""
+    return datetime.combine(as_of, time.min, tzinfo=UTC)
+
+
+def _resolution_note(alert: StoredAlert, lot: TenderLot | None) -> str:
+    if lot is None:
+        return "Lot absent des données : alerte close."
+    if lot.status == "signed":
+        return "Contrat signé : alerte close."
+    if lot.status == "unsuccessful":
+        return "Lot infructueux : alerte close."
+    if alert.milestone == "control_commission_opinion":
+        return "Avis de la commission ou séance du CA enregistré : alerte close."
+    if alert.milestone != "j120":
+        return f"Jalon {WHAT.get(alert.milestone, alert.milestone)} passé : alerte close."
+    return "Alerte plus active : close."
+
+
+def sync_alerts(as_of: date | None = None, repo: Repository | None = None) -> AlertSyncReport:
+    as_of = as_of or get_settings().today()
+    repo = repo or repository()
+    stored = {s.alert_key: s for s in repo.list_stored_alerts()}
+    last = max((s.last_seen_at.date() for s in stored.values()), default=None)
+    if last is not None and as_of < last:
+        raise ValueError(f"alertes déjà synchronisées au {last} : une synchronisation au {as_of} "
+                         "réécrirait l'historique à l'envers")
+    lots = {t.id: t for t in repo.list_lots()}
+    policy = rules.alert_policy()
+    active = [a for t in lots.values() for a in lot_alerts(t, as_of, policy)]
+    stamp = _day_stamp(as_of)
+    entry = lambda action, note: AlertHistoryEntry(at=stamp, action=action, by=None, note=note)
+
+    changes: list[tuple[StoredAlert, list[AlertHistoryEntry]]] = []
+    publish: dict[str, str] = {}            # alert_key -> change published on the bus
+    counts = {"raised": 0, "level_changed": 0, "seen_again": 0, "resolved": 0, "unchanged": 0}
+    for a in active:
+        key = alert_key(a)
+        fields = {f: getattr(a, f) for f in _ALERT_FIELDS}
+        old = stored.get(key)
+        if old is None:
+            changes.append((StoredAlert(alert_key=key, **fields, status="new", first_raised_at=stamp,
+                                        last_seen_at=stamp),
+                            [entry("raised", f"Alerte levée au niveau {LEVEL_FR[a.level]}.")]))
+            publish[key], counts["raised"] = "raised", counts["raised"] + 1
+        elif old.status == "resolved":
+            changes.append((old.model_copy(update=fields | {"status": "new", "resolved_at": None,
+                                                            "last_seen_at": stamp}),
+                            [entry("seen_again", f"Alerte de nouveau active au niveau {LEVEL_FR[a.level]}.")]))
+            publish[key], counts["seen_again"] = "seen_again", counts["seen_again"] + 1
+        else:
+            new = old.model_copy(update=fields | {"last_seen_at": stamp})
+            entries = []
+            if old.level != a.level:
+                note = f"Niveau {LEVEL_FR[old.level]} → {LEVEL_FR[a.level]}."
+                if old.status == "acknowledged":  # a new level needs fresh attention
+                    new = new.model_copy(update={"status": "new"})
+                    note += " L'alerte avait été prise en compte : elle redevient nouvelle."
+                entries.append(entry("level_changed", note))
+                publish[key], counts["level_changed"] = "level_changed", counts["level_changed"] + 1
+            else:
+                counts["unchanged"] += 1
+            if new != old:
+                changes.append((new, entries))
+    active_keys = {alert_key(a) for a in active}
+    for key, old in stored.items():
+        if key not in active_keys and old.status != "resolved":
+            changes.append((old.model_copy(update={"status": "resolved", "resolved_at": stamp}),
+                            [entry("resolved", _resolution_note(old, lots.get(old.lot_id)))]))
+            counts["resolved"] += 1
+
+    saved = repo.save_alerts(changes) if changes else []
+    published = 0
+    for s in saved:
+        if s.alert_key in publish:
+            bus.publish(Event("proc_contracts.alert_raised",
+                              s.model_dump(mode="json") | {"change": publish[s.alert_key]}, "proc_contracts"))
+            published += 1
+    by_level: dict[str, int] = {}
+    for a in active:
+        by_level[a.level] = by_level.get(a.level, 0) + 1
+    return AlertSyncReport(as_of=as_of, active=len(active), published=published, by_level=by_level, **counts)
+
+
+def list_stored_alerts(status: AlertStatus | None = None, level: AlertLevel | None = None,
+                       n: int | None = None, repo: Repository | None = None) -> list[StoredAlert]:
+    found = [a for a in (repo or repository()).list_stored_alerts()
+             if (status is None or a.status == status) and (level is None or a.level == level)
+             and (n is None or a.n == n)]
+    return sorted(found, key=lambda a: (STATUS_ORDER[a.status], SEVERITY[a.level], a.days_left, a.n, a.lot_id))
+
+
+def get_alert_history(alert_id: int, repo: Repository | None = None) -> list[AlertHistoryEntry]:
+    repo = repo or repository()
+    if repo.get_alert(alert_id) is None:
+        raise AlertNotFound(f"alerte inconnue : {alert_id}")
+    return repo.alert_history(alert_id)
+
+
+def acknowledge_alert(alert_id: int, by: str, note: str | None = None, repo: Repository | None = None,
+                      now: datetime | None = None) -> StoredAlert:
+    """Human action: status and history only. Nothing is sent, notified or approved (BF18)."""
+    who = (by or "").strip()
+    if not who:
+        raise AlertRejected("by est obligatoire : qui prend en compte cette alerte ?")
+    repo = repo or repository()
+    alert = repo.get_alert(alert_id)
+    if alert is None:
+        raise AlertNotFound(f"alerte inconnue : {alert_id}")
+    if alert.status == "resolved":
+        raise AlertRejected(f"l'alerte {alert_id} est close : rien à prendre en compte")
+    if alert.status == "acknowledged":
+        raise AlertRejected(f"l'alerte {alert_id} est déjà prise en compte")
+    entry = AlertHistoryEntry(at=now or datetime.now(UTC), action="acknowledged", by=who,
+                              note=(note or "").strip() or None)
+    return repo.save_alerts([(alert.model_copy(update={"status": "acknowledged"}), [entry])])[0]
 
 
 # ---- health -----------------------------------------------------------------------
