@@ -19,5 +19,6 @@ jobs:
           cache: pip
           cache-dependency-path: platform/pyproject.toml
       - run: pip install -e ".[dev]"
+      - run: lint-imports
       # AFI data is not in git: tests marked afi_data are skipped here
       - run: pytest -rs
