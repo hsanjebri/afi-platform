@@ -23,8 +23,7 @@ def test_milestones_offsets_from_opening():
     assert "121" in r.formula and r.source.startswith("Tracking sheet")
 
 
-@pytest.mark.afi_data
-def test_milestones_match_afi_sheet_for_all_lots():
+def test_milestones_match_sheet_for_all_lots():
     from modules.proc_contracts.contract import list_tenders
     for t in list_tenders():
         if t.opening:

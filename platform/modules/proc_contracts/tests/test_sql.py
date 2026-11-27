@@ -7,7 +7,6 @@ from modules.proc_contracts.adapters.json_files import JsonRepository
 from modules.proc_contracts.adapters.sql import SqlRepository
 
 
-@pytest.mark.afi_data
 @pytest.mark.integration
 def test_sql_round_trip_matches_json():
     if not db_available():
@@ -19,15 +18,14 @@ def test_sql_round_trip_matches_json():
         try:
             migrations.upgrade(engine=engine)
             sql = SqlRepository(engine)
-            assert sql.replace_all(lots, items) == {"tender_lots": 51, "plan_items": 31}
+            assert sql.replace_all(lots, items) == {"tender_lots": 21, "plan_items": 11}
             assert sql.list_lots() == lots
-            assert sql.replace_all(lots, items) == {"tender_lots": 51, "plan_items": 31}  # idempotent
+            assert sql.replace_all(lots, items) == {"tender_lots": 21, "plan_items": 11}  # idempotent
             assert sql.list_plan() == sorted(items, key=lambda p: p.id)
         finally:
             engine.dispose()
 
 
-@pytest.mark.afi_data
 @pytest.mark.integration
 def test_sql_record_event_round_trip():
     from datetime import date
@@ -48,13 +46,13 @@ def test_sql_record_event_round_trip():
             sql = SqlRepository(engine)
             sql.replace_all(js.list_lots(), js.list_plan())
             try:
-                rec = record_event(LifecycleEvent(lot_id="12", step="evaluation_report",
+                rec = record_event(LifecycleEvent(lot_id="104.1", step="evaluation_report",
                                                   on=date(2026, 11, 27), recorded_by="pytest",
                                                   confirmed=True),
                                    as_of=date(2026, 11, 27), repo=sql)
-                assert rec.id is not None and rec.status_after == "evaluated"
-                assert next(t for t in sql.list_lots() if t.id == "12").status == "evaluated"
-                assert sql.list_events("12")[-1] == rec
+                assert rec.id is not None and rec.status_after == "evaluated"  # 104.1 is under evaluation; a report today closes it
+                assert next(t for t in sql.list_lots() if t.id == "104.1").status == "evaluated"
+                assert sql.list_events("104.1")[-1] == rec
             finally:  # redundant (the database is dropped), kept as the trace cleanup
                 with sql.engine.begin() as conn:
                     conn.execute(delete(lifecycle_events)

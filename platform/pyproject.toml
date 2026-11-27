@@ -44,7 +44,7 @@ testpaths = ["."]
 norecursedirs = ["scripts", ".*", "*.egg-info"]
 markers = [
     "integration: needs a running PostgreSQL (docker compose up)",
-    "afi_data: needs AFI's data files in data/rassed/ (not in git)",
+    "afi_data: real-data-only check, needs AFI's own files in data/rassed/ (not in git); everything else runs on the generated synthetic set",
     "redis: needs a running Redis (docker compose up -d redis)",
 ]
 addopts = "-q"

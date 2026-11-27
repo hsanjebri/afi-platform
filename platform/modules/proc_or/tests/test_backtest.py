@@ -59,27 +59,55 @@ def test_no_scored_rows_gives_no_brier():
     assert bt.score([])[0] is None
 
 
-# ---- real AFI data: tenders 1-5 replayed on 2026-07-15 -------------------------
-@pytest.mark.afi_data
-def test_real_data_backtest_rows_and_outcomes():
+# ---- synthetic portfolio: tenders 101-118 replayed on 2026-10-01 (offset -57), truth 2026-11-27 -----------
+SYN_NS = list(range(101, 119))
+SYN_AS_OF = date(2026, 10, 1)
+
+
+def test_synthetic_backtest_rows_and_outcomes():
     from modules.proc_or.contract import backtest
-    res = backtest([1, 2, 3, 4, 5], date(2026, 7, 15), date(2026, 11, 27))
+    res = backtest(SYN_NS, SYN_AS_OF, date(2026, 11, 27))
+    # Known on 2026-10-01 (-57): a lot is launched when tuneps (opening - 20) <= -57, i.e. opening <= -37, which
+    # drops 101, 102, 103 (not launched). Status from the dated steps known by then:
+    #   104 sent at -50 (unknown) -> opened; 105/107/118/117 report known, submission not -> evaluated;
+    #   111.2 report -100 known -> evaluated; 106/109/110 submission (-60/-70/-60) known, board not -> at_commission;
+    #   108, 111.1, 114 sent known, report not -> under_evaluation.
+    # Closed by then: 112, 115, 116 (signed at -110/-150/-120) and 113 (submission -100 -> unsuccessful).
+    assert sorted(r.lot_id for r in res.rows) == sorted(
+        ["104.1", "104.2", "104.3", "105", "106", "107", "108", "109", "110", "111.1", "111.2", "114", "117", "118"])
+    assert len(res.rows) == 14
+    assert sorted(res.not_open) == ["101", "102", "103", "112", "113", "115", "116"]
+    status = {r.lot_id: r.status_at_as_of for r in res.rows}
+    assert {s for lid, s in status.items() if lid.startswith("104.")} == {"opened"}
+    assert {r.status_at_as_of for r in res.rows if r.n == 104} == {"opened"}
+    assert {k for k, v in status.items() if v == "evaluated"} == {"105", "107", "111.2", "117", "118"}
+    assert {k for k, v in status.items() if v == "at_commission"} == {"106", "109", "110"}
+    assert {k for k, v in status.items() if v == "under_evaluation"} == {"108", "111.1", "114"}
+    # Outcome on the truth day (offset 0): J120 = opening + 121 is -3 (108), -5 (109), -6 (110), -39 (111.x):
+    # unsigned and before the truth date -> expired. Others (107 has J120 on the truth date itself: 0 is
+    # not < 0) stay open. No lot was decided unsuccessful among the open ones.
     outcomes = {r.lot_id: r.outcome for r in res.rows}
-    assert len(res.rows) == 14 and res.not_open == []
-    assert [k for k, v in outcomes.items() if v == "unsuccessful"] == ["4.3", "4.5", "4.6", "4.7", "4.9"]
-    assert sum(v == "expired" for v in outcomes.values()) == 9
-    assert {r.status_at_as_of for r in res.rows if r.n == 4} == {"under_evaluation"}
+    assert sorted(k for k, v in outcomes.items() if v == "expired") == ["108", "109", "110", "111.1", "111.2"]
+    assert all(v == "open" for k, v in outcomes.items() if v != "expired")
+    assert "unsuccessful" not in outcomes.values()
+    # Boards held by 2026-10-01: 112 (-130), 115 (-160), 116 (-130) -> 3 samples (< 5): thin.
+    assert res.run.observed_samples["board_date"] == 3
     assert "board_date" in res.run.thin_steps and res.label == "simulé"
-    assert backtest([1, 2, 3, 4, 5], date(2026, 7, 15), date(2026, 11, 27)) == res   # deterministic
+    assert backtest(SYN_NS, SYN_AS_OF, date(2026, 11, 27)) == res   # deterministic
 
 
-@pytest.mark.afi_data
-def test_real_data_calendar_assumption_decides_the_backtest():
-    """Documented finding: the default 28-day board calendar misses every expiry in July;
-    the real board date (2026-09-24) catches every one."""
+def test_synthetic_calendar_assumption_decides_the_backtest():
+    """The default calendar lets some simulated paths sign in time; a board calendar with nothing before 2027
+    makes every expiry certain."""
     from modules.proc_or.contract import backtest
-    default = backtest([1, 2, 3, 4, 5], date(2026, 7, 15), date(2026, 11, 27))
-    assert default.confusion.missed_expired == 9 and default.brier_score > 0.9
-    real = backtest([1, 2, 3, 4, 5], date(2026, 7, 15), date(2026, 11, 27),
-                    ORSettings(board_sessions=[Session(date=date(2026, 9, 24), capacity=20)]))
-    assert real.confusion.warned_expired == 9 and real.brier_score < 0.01
+    default = backtest(SYN_NS, SYN_AS_OF, date(2026, 11, 27))
+    # Default calendar: boards anchored on the last board held by 2026-10-01 (07-20), every 28 days: sessions on
+    # 10-12 and 11-09 fall before the J120 of 108/109/110 (11-24, 11-22, 11-21), so some paths sign in time.
+    # Only the relation is asserted.
+    assert default.brier_score > 0.0 and default.confusion.warned_expired < 5
+    # Only board session on 2027-01-15: no board can sit before any scored lot's J120, so the five expired
+    # lots have risk 1.0 (the scored rows are the 5 expired ones; the open rows are not scored).
+    late = backtest(SYN_NS, SYN_AS_OF, date(2026, 11, 27),
+                    ORSettings(board_sessions=[Session(date=date(2027, 1, 15), capacity=20)]))
+    assert late.confusion.warned_expired == 5 and late.confusion.missed_expired == 0
+    assert late.brier_score == 0.0

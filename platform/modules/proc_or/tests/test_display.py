@@ -59,9 +59,14 @@ def test_delta_displays():
     assert expired.new_display == "100 % (constaté)"
 
 
-@pytest.mark.afi_data
-def test_real_data_labels():
+def test_synthetic_labels():
     from modules.proc_or.contract import ORSettings, tender_risk
-    t1, t12 = tender_risk(1, ORSettings()), tender_risk(12, ORSettings())
-    assert (t1.lots[0].label, t1.lots[0].risk_display) == ("constaté", "100 % (constaté)")
-    assert (t12.lots[0].label, t12.risk_display) == ("simulé", "> 99 % (simulé)")
+    t108, t118 = tender_risk(108, ORSettings()), tender_risk(118, ORSettings())
+    # 108: opening -124, J120 = -3, passed and unsigned: a fact, 100 %.
+    assert (t108.lots[0].label, t108.lots[0].risk_display) == ("constaté", "100 % (constaté)")
+    # 118: simulated, every path signs after J120 (+26): a simulation never shows 100 %.
+    assert (t118.lots[0].label, t118.risk_display) == ("simulé", "> 99 % (simulé)")
+    assert t118.lots[0].risk_display == "> 99 % (simulé)"
+    # 106: risk 10/13 = 76.9 %, simulated (J120 at +5, signature delay 3..15 from today): half-up rounding, 77 %.
+    t106 = tender_risk(106, ORSettings())
+    assert t106.lots[0].label == "simulé" and t106.lots[0].risk_display == "77 % (simulé)"
