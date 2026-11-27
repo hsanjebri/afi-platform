@@ -123,3 +123,7 @@ tourne en CI. `test_guarantees_sql.py` est marqué `integration`. La suite compl
 - Les textes générés et les probabilités d'une décision sont des sorties de modèle : jamais une
   échéance, une pénalité, un montant, un seuil ni un score de risque, et un choix ne remplace jamais la
   confirmation d'une personne.
+- **Une future route HTTP ne doit jamais renvoyer le corps de la requête dans une réponse d'erreur de
+  validation (422).** Les modèles de requête masquent leur entrée pour cette raison (une erreur de
+  validation ne contient ni le message, ni les options, ni le texte soumis) ; un gestionnaire d'erreur
+  qui réinjecterait le corps reçu défairait cette protection.

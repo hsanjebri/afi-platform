@@ -80,6 +80,24 @@ def test_full_queue_drops_and_counts(caplog):
         meter.close(1.0)
 
 
+def test_full_queue_record_returns_at_once():
+    sink = SleepingSink()
+    meter = AsyncMeter(sink, queue_max=1, flush_interval_s=0.01)
+    try:
+        for _ in range(3):  # fill the queue; the writer is stuck in the sink
+            meter.record(row())
+        slowest = 0.0
+        for _ in range(20):
+            start = time.monotonic()
+            meter.record(row())
+            slowest = max(slowest, time.monotonic() - start)
+        assert slowest < 0.1
+        assert meter.stats()["dropped"] >= 15
+    finally:
+        sink.release.set()
+        meter.close(1.0)
+
+
 class FailingSink(MemorySink):
     def write(self, rows):
         raise RuntimeError("secret prompt text must not be logged")
