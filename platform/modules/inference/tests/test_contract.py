@@ -30,17 +30,25 @@ def _model(provider, clearance, operations=("generate",)):
     return ModelSpec(id="m", provider=provider, name="n", clearance=clearance, operations=list(operations))  # noqa: F405
 
 
-def test_health_reports_stub():
-    h = contract.health()
-    assert h.module == "inference" and h.status == "stub" and h.db_schema == 'inference'
-    assert h.details["planned"] == contract.PLANNED
+def test_health_is_ok_and_lists_not_built():
+    from kernel.config import InferenceSettings, Settings
+    from modules.inference.runtime import build_runtime, shutdown, use_runtime
+
+    rt = build_runtime(Settings(_env_file=None, inference=InferenceSettings(_env_file=None, meter="memory",
+                                                                             cache_enabled=False)))
+    try:
+        with use_runtime(rt):
+            h = contract.health()
+    finally:
+        shutdown(rt)
+    assert h.module == "inference" and h.status == "ok" and h.db_schema == 'inference'
+    assert h.details["not_built"] == ["transcribe", "speak"]
     for fn in contract.PLANNED:
         assert callable(getattr(contract, fn))
 
 
-@pytest.mark.parametrize("fn", contract.PLANNED)
-def test_every_planned_function_is_a_stub(fn):
-    assert set(ARGS) == set(contract.PLANNED)
+@pytest.mark.parametrize("fn", ["transcribe", "speak"])
+def test_transcribe_and_speak_are_not_built(fn):
     with pytest.raises(NotImplementedError):
         getattr(contract, fn)(*ARGS[fn]())
 

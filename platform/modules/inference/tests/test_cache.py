@@ -109,6 +109,18 @@ def test_bounded_cache_round_trip():
     assert (bounded.timeouts, bounded.errors, bounded.bypassed) == (0, 0, 0)
 
 
+def test_bounded_cache_close_stops_the_worker_and_is_idempotent():
+    bounded = BoundedCache(_Inner(), breaker_s=10)
+    bounded.set("k", "v", 5, limit_s=1)
+    thread = bounded._thread
+    assert thread is not None and thread.is_alive()
+    bounded.close()
+    bounded.close()
+    thread.join(1)
+    assert not thread.is_alive()
+    assert bounded.get("k", limit_s=1) is None  # closed: bypassed, no error
+
+
 def test_bounded_cache_blocking_get_returns_miss_within_limit():
     bounded = BoundedCache(_Inner(sleep_s=5), breaker_s=10)
     started = time.monotonic()

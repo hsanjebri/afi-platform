@@ -124,6 +124,7 @@ def shutdown(rt: Runtime, timeout_s: float = 2.0) -> None:
     rt._closed = True
     try:
         rt.meter.close(timeout_s)
+        getattr(rt.cache, "close", lambda: None)()
     except Exception:  # noqa: BLE001 - shutdown must not fail
         pass
     for adapter in rt.adapters.values():
