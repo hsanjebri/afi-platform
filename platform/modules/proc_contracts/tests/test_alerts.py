@@ -4,6 +4,7 @@ import pytest
 
 from modules.proc_contracts.adapters.memory import InMemoryRepository
 from modules.proc_contracts.contract import list_alerts as list_alerts_public
+from kernel.results import RuleResult
 from modules.proc_contracts.service import list_alerts, lot_alerts
 from modules.proc_contracts.tests.helpers import AS_OF, lot
 
@@ -67,6 +68,63 @@ def test_list_alerts_sorted_and_filtered():
     assert [(a.n, a.level) for a in got] == [(2, "escalation"), (3, "due"), (1, "reminder")]
     assert [a.n for a in list_alerts(AS_OF, levels=["reminder"], repo=repo)] == [1]
     assert [a.n for a in list_alerts(AS_OF, n=3, repo=repo)] == [3]
+
+
+# ---- legal 120 days beside J120, gated on citation -------------------------------
+def open_gate(monkeypatch, flags=("stub_flag",)):
+    def stub(opening, cat=None):
+        return RuleResult(
+            rule_id="offer_validity_legal_120", value=opening.date() + timedelta(days=120), unit="date",
+            formula="opening + 120 days (calendar)", source="synthetic", kind="legal", status="active",
+            flags=list(flags), details={"article": "X", "version": "v-test", "citable": True})
+    monkeypatch.setattr("modules.proc_contracts.service.rules.legal_offer_validity", stub)
+
+
+def test_gate_closed_by_default():
+    t = lot(12, "under_evaluation", opening=1 - 121, sent_for_evaluation=-90)
+    (a,) = lot_alerts(t, AS_OF)
+    assert a.legal_reference is None
+    assert a.message == "AO 12 : J120 dans 1 jour (28/11/2026), fin de validité des offres."
+
+
+@pytest.mark.parametrize("label,offset,expected,level", [
+    (12, 1 - 121, "AO 12 : J120 dans 1 jour (28/11/2026 ; 120 jours légaux, art. X, v-test : 27/11/2026), "
+                  "fin de validité des offres.", "reminder"),
+    (13, -121, "AO 13 : J120 aujourd'hui (27/11/2026 ; 120 jours légaux, art. X, v-test : 26/11/2026), "
+               "fin de validité des offres.", "due"),
+    (11, -130, "AO 11, lot 2 : validité des offres expirée depuis 9 jours (J120 le 18/11/2026 ; "
+               "120 jours légaux, art. X, v-test : 17/11/2026), contrat non signé — "
+               "à remonter à la Direction générale.", "escalation"),
+    (14, -122, "AO 14 : validité des offres expirée depuis 1 jour (J120 le 26/11/2026 ; "
+               "120 jours légaux, art. X, v-test : 25/11/2026), contrat non signé.", "overdue"),
+], ids=["before_due", "due_today", "expired_escalation", "expired_overdue"])
+def test_gate_open_messages(monkeypatch, label, offset, expected, level):
+    open_gate(monkeypatch)
+    t = lot(label, "under_evaluation", lot_index=2 if label == 11 else None, opening=offset,
+            sent_for_evaluation=-100)
+    (a,) = lot_alerts(t, AS_OF)
+    assert a.message == expected and a.level == level
+    assert a.kind == "contractual"
+    ref = a.legal_reference
+    assert ref.kind == "legal" and ref.due == a.due - timedelta(days=1)
+    assert ref.flags == ["stub_flag"] and ref.article == "X" and ref.version == "v-test"
+
+
+def test_only_j120_alert_carries_legal_reference(monkeypatch):
+    open_gate(monkeypatch)
+    j60 = lot_alerts(lot(1, "opened", opening=-58), AS_OF)
+    assert [a.milestone for a in j60] == ["j60"] and j60[0].legal_reference is None
+    assert "légaux" not in j60[0].message
+    t = lot(2, "at_commission", opening=-60, sent_for_evaluation=-55, evaluation_report=-30,
+            commission_submission=-23)
+    (a72,) = [a for a in lot_alerts(t, AS_OF) if a.milestone == "control_commission_opinion"]
+    assert a72.legal_reference is None and "légaux" not in a72.message
+
+
+def test_legal_date_raises_no_alert(monkeypatch):
+    open_gate(monkeypatch)
+    t = lot(1, "under_evaluation", opening=1 - 121, sent_for_evaluation=-90)  # legal today, J120 tomorrow
+    assert levels(lot_alerts(t, AS_OF)) == [("j120", "reminder", 1)]
 
 
 # ---- real AFI data (JSON source) ---------------------------------------------

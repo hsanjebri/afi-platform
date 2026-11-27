@@ -173,6 +173,18 @@ AlertLevel = Literal["reminder", "due", "overdue", "escalation"]   # catalogue a
 SEVERITY: dict[str, int] = {"escalation": 0, "overdue": 1, "due": 2, "reminder": 3}
 
 
+class LegalReference(BaseModel):
+    """The legal 120 days beside the contractual J120; present only once the rule is cited."""
+    rule_id: str
+    due: date
+    kind: Literal["legal", "contractual", "internal", "recommendation"]
+    rule_status: Literal["active", "to_confirm", "inactive"]
+    source: str
+    article: str
+    version: str
+    flags: list[str] = []
+
+
 class Alert(BaseModel):
     lot_id: str
     n: int
@@ -188,6 +200,7 @@ class Alert(BaseModel):
     audience: list[str]              # roles to inform (identity roles)
     message: str                     # French, for the screens
     flags: list[str] = []
+    legal_reference: LegalReference | None = None   # J120 alert only, and only when cited
 
 
 def list_alerts(as_of: date | None = None, levels: list[AlertLevel] | None = None,
