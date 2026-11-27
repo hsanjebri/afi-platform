@@ -13,14 +13,18 @@ def _load(tmp_path, models, tasks, allow_fake=True, **kw):
 
 def test_shipped_registry_loads_and_every_model_is_to_confirm():
     reg = load_registry(REGISTRY_FILE, allow_fake=False)
-    assert [m.id for m in reg.list_models()] == ["lunaroute.chat", "lunaroute.embed", "ollama.chat"]
-    assert {t.task for t in reg.list_tasks()} == {"proc.legal_qa", "proc.summarise", "dalila.route", "proc.embed"}
+    assert [m.id for m in reg.list_models()] == ["lunaroute.chat", "lunaroute.embed", "ollama.bge-m3", "ollama.chat"]
+    assert {t.task for t in reg.list_tasks()} == {"proc.legal_qa", "proc.summarise", "dalila.route", "proc.embed",
+                                                  "retrieval.embed"}
     assert all(reg.chain(t.task) for t in reg.list_tasks())
     for t in reg.list_tasks():
         assert all(m.to_confirm for m in reg.chain(t.task))
     assert [m.id for m in reg.chain("dalila.route")] == ["lunaroute.chat", "ollama.chat"]
     assert {m.id: m.clearance for m in map(reg._models.get, ["lunaroute.chat", "ollama.chat"])} == {
         "lunaroute.chat": "internal", "ollama.chat": "confidential"}
+    assert [m.id for m in reg.chain("retrieval.embed")] == ["ollama.bge-m3"]
+    bge = reg._models["ollama.bge-m3"]
+    assert (bge.dimensions, bge.clearance, bge.name) == (1024, "confidential", "bge-m3")
 
 
 def test_shipped_registry_has_no_fake_model():
