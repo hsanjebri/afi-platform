@@ -167,3 +167,16 @@ def test_repair_backfills_history_written_before_audit_existed(monkeypatch):
     assert (report.checked, report.written) == (expected, expected)
     assert all(e.details["repaired"] is True for e in entries() if "history_id" in e.details)
     assert service.repair_audit_trail(repo).written == 0
+
+
+def test_audit_rejected_passes_through_the_writer(monkeypatch):
+    repo = InMemoryRepository([j120_in(3)])
+    sync_alerts(day(0), repo)
+
+    def rejected(event):
+        raise audit.AuditRejected("x")
+
+    monkeypatch.setattr(audit, "record", rejected)
+    with pytest.raises(audit.AuditRejected) as info:
+        acknowledge_alert(1, "X", "n", repo)
+    assert not isinstance(info.value, audit.AuditWriteFailed)
