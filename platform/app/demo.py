@@ -10,10 +10,6 @@ STEP_FR = {"tuneps_insertion": "Insertion TUNEPS", "opening": "Ouverture", "sent
            "board_date": "Conseil d'administration", "signature_date": "Signature"}
 
 
-def pct(x: float | None) -> str:
-    return "—" if x is None else f"{x * 100:.1f} %"
-
-
 def run(tenders: list[int], extra_board: list[date], eval_max: int | None) -> None:
     s = ORSettings()
     sched = schedule(ScheduleRequest(settings=s))
@@ -25,9 +21,9 @@ def run(tenders: list[int], extra_board: list[date], eval_max: int | None) -> No
             print(f"\nAO {n} : introuvable")
             continue
         run_info = tr.run
-        print(f"\n=== AO n° {n} — risque d'expiration des offres (max des lots) : {pct(tr.risk)} [simulé] ===")
+        print(f"\n=== AO n° {n} — risque d'expiration des offres (max des lots) : {tr.risk_display} ===")
         for r in tr.lots:
-            print(f"  lot {r.lot_id:<5} {r.status:<27} J120 {r.j120}  J-{r.days_left:<4} risque {pct(r.risk):>8}"
+            print(f"  lot {r.lot_id:<5} {r.status:<27} J120 {r.j120}  J-{r.days_left:<4} risque {r.risk_display:>17}"
                   f"  signature p10/p50/p90 {r.signature_p10} / {r.signature_p50} / {r.signature_p90}"
                   + (f"  [{', '.join(r.flags)}]" if r.flags else ""))
         for cp in tr.critical_paths[:1]:
@@ -55,7 +51,7 @@ def run(tenders: list[int], extra_board: list[date], eval_max: int | None) -> No
     print(f"\n=== Et si : {desc or 'aucun changement'} [simulé] ===")
     for d in wi.lots:
         if d.n in tenders or d.saved:
-            print(f"  lot {d.lot_id:<5} {pct(d.old_risk):>8} -> {pct(d.new_risk):>8}" + ("  SAUVÉ" if d.saved else ""))
+            print(f"  lot {d.lot_id:<5} {d.old_display:>17} -> {d.new_display:>17}" + ("  SAUVÉ" if d.saved else ""))
     print(f"  Expirations attendues (lots ouverts) : {wi.expected_expirations_old} -> {wi.expected_expirations_new}")
     print(f"  Sauvés (risque < {wi.risk_threshold:.0%}) : {wi.saved_by_risk or 'aucun'} ; "
           f"sauvés par l'ordonnanceur : {wi.saved_by_schedule or 'aucun'}")

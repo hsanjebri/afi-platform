@@ -266,7 +266,8 @@ def what_if(req: WhatIfRequest, lots: list[TenderLot] | None = None, plan: list[
     for a, b in zip(r_old, r_new):
         delta = None if a.risk is None or b.risk is None else round(b.risk - a.risk, 4)
         saved = a.risk is not None and b.risk is not None and a.risk >= th and b.risk < th
-        deltas.append(LotDelta(lot_id=a.lot_id, n=a.n, old_risk=a.risk, new_risk=b.risk, delta=delta, saved=saved))
+        deltas.append(LotDelta(lot_id=a.lot_id, n=a.n, old_risk=a.risk, new_risk=b.risk, delta=delta,
+                               saved=saved, old_simulated=a.simulated, new_simulated=b.simulated))
     s_old, s_new = _schedule(old), _schedule(new)
     exp_new = {a.lot_id: a.expired for a in s_new.assignments}
     return WhatIfResult(

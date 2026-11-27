@@ -6,10 +6,11 @@ thin data carry label "simulé".
 from datetime import date
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, computed_field, model_validator
 
 from kernel.health import ModuleHealth
 from kernel.results import SIMULATED
+from modules.proc_or.display import format_risk, result_label
 
 SCHEMA = "proc_or"  # reserved: results are computed on demand
 
@@ -107,13 +108,18 @@ class LotRisk(BaseModel):
     days_left: int | None
     risk: float | None                 # P(signature after J120)
     simulated: bool
-    label: str = SIMULATED
+    label: str = SIMULATED             # "simulé" when simulated, "constaté" for facts
     current_step: str | None
     elapsed_days: int | None
     signature_p10: date | None = None
     signature_p50: date | None = None
     signature_p90: date | None = None
     flags: list[str] = []
+
+    @computed_field
+    @property
+    def risk_display(self) -> str:
+        return format_risk(self.risk, self.simulated)
 
 
 class RunInfo(BaseModel):
@@ -133,6 +139,15 @@ class TenderRisk(BaseModel):
     lots: list[LotRisk]
     critical_paths: list[CriticalPathResult]
     run: RunInfo
+
+    @computed_field
+    @property
+    def risk_display(self) -> str:
+        """Display of the riskiest lot (a fact wins over a simulation at equal risk)."""
+        scored = [x for x in self.lots if x.risk is not None]
+        if not scored:
+            return format_risk(None, False)
+        return max(scored, key=lambda x: (x.risk, not x.simulated)).risk_display
 
 
 class ScheduleRequest(BaseModel):
@@ -188,6 +203,18 @@ class LotDelta(BaseModel):
     new_risk: float | None
     delta: float | None
     saved: bool                        # old >= threshold and new < threshold
+    old_simulated: bool = True
+    new_simulated: bool = True
+
+    @computed_field
+    @property
+    def old_display(self) -> str:
+        return format_risk(self.old_risk, self.old_simulated)
+
+    @computed_field
+    @property
+    def new_display(self) -> str:
+        return format_risk(self.new_risk, self.new_simulated)
 
 
 class WhatIfResult(BaseModel):
