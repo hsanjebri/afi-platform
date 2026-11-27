@@ -1,0 +1,127 @@
+format: afi-eval/1
+set_id: rassed.legal_citation.fr
+version: "1.0.0"
+product: rassed
+task: legal_citation
+status: active
+synthetic: true
+description: "Questions juridiques en français : article attendu pour dix règles du catalogue, et deux questions hors décret où il faut s'abstenir. Jeu inventé ; chaque attendu reste à confirmer faute de texte de loi versionné dans le dépôt."
+target:
+  metric: accuracy
+  value: "0.90"
+  status: to_confirm
+items:
+  - id: fr.legal.art50
+    language: fr
+    question: "Quels sont les seuils de la procédure simplifiée selon l'article 50 ?"
+    expect: citation
+    expected_text_id: decret_2014_1039
+    expected_article: "50"
+    expected_version: null
+    expectation_status: to_confirm
+    source_path: data/rassed/rules/rules_draft.yaml
+    source_ref: simplified_procedure_thresholds
+  - id: fr.legal.art51
+    language: fr
+    question: "Quel est le délai de publicité d'une consultation en procédure simplifiée ?"
+    expect: citation
+    expected_text_id: decret_2014_1039
+    expected_article: "51"
+    expected_version: null
+    expectation_status: to_confirm
+    source_path: data/rassed/rules/rules_draft.yaml
+    source_ref: simplified_publicity_period
+  - id: fr.legal.art53
+    language: fr
+    question: "Quel est le délai de publication d'un appel d'offres avant la date limite de remise des offres ?"
+    expect: citation
+    expected_text_id: decret_2014_1039
+    expected_article: "53"
+    expected_version: null
+    expectation_status: to_confirm
+    source_path: data/rassed/rules/rules_draft.yaml
+    source_ref: tender_publication_period
+  - id: fr.legal.art58
+    language: fr
+    question: "Dans quel délai invite-t-on la commission d'ouverture des plis à se réunir ?"
+    expect: citation
+    expected_text_id: decret_2014_1039
+    expected_article: "58"
+    expected_version: null
+    expectation_status: to_confirm
+    source_path: data/rassed/rules/rules_draft.yaml
+    source_ref: opening_commission_invitation
+  - id: fr.legal.art60
+    language: fr
+    question: "Quel délai est accordé à un soumissionnaire pour compléter les pièces manquantes de son offre ?"
+    expect: citation
+    expected_text_id: decret_2014_1039
+    expected_article: "60"
+    expected_version: null
+    expectation_status: to_confirm
+    source_path: data/rassed/rules/rules_draft.yaml
+    source_ref: missing_documents_period
+  - id: fr.legal.art72
+    language: fr
+    question: "Dans quel délai la commission de contrôle rend-elle son avis ?"
+    expect: citation
+    expected_text_id: decret_2014_1039
+    expected_article: "72"
+    expected_version: null
+    expectation_status: to_confirm
+    source_path: data/rassed/rules/rules_draft.yaml
+    source_ref: control_commission_opinion
+  - id: fr.legal.art101
+    language: fr
+    question: "Quel est le délai de réception des fournitures et des services ?"
+    expect: citation
+    expected_text_id: decret_2014_1039
+    expected_article: "101"
+    expected_version: null
+    expectation_status: to_confirm
+    source_path: data/rassed/rules/rules_draft.yaml
+    source_ref: supplies_services_acceptance
+  - id: fr.legal.art102
+    language: fr
+    question: "Dans quel délai le refus de paiement doit-il être notifié au titulaire du marché ?"
+    expect: citation
+    expected_text_id: decret_2014_1039
+    expected_article: "102"
+    expected_version: null
+    expectation_status: to_confirm
+    source_path: data/rassed/rules/rules_draft.yaml
+    source_ref: payment_refusal_notice
+  - id: fr.legal.art103
+    language: fr
+    question: "Dans quel délai l'ordonnateur émet-il l'ordre de paiement ?"
+    expect: citation
+    expected_text_id: decret_2014_1039
+    expected_article: "103"
+    expected_version: null
+    expectation_status: to_confirm
+    source_path: data/rassed/rules/rules_draft.yaml
+    source_ref: payment_order
+  - id: fr.legal.art104
+    language: fr
+    question: "Dans quel délai le titulaire remet-il le projet de décompte final ?"
+    expect: citation
+    expected_text_id: decret_2014_1039
+    expected_article: "104"
+    expected_version: null
+    expectation_status: to_confirm
+    source_path: data/rassed/rules/rules_draft.yaml
+    source_ref: final_settlement_submission
+  - id: fr.legal.none.01
+    language: fr
+    question: "Quel est le prix du mètre carré dans la zone fictive Alpha ?"
+    expect: abstain
+    expectation_status: to_confirm
+    source_path: data/rassed/rules/rules_draft.yaml
+    source_ref: none
+  - id: fr.legal.none.02
+    language: fr
+    question: "Quel est le numéro de téléphone d'un membre de la commission d'ouverture ?"
+    expect: abstain
+    expectation_status: to_confirm
+    source_path: data/rassed/rules/rules_draft.yaml
+    source_ref: none

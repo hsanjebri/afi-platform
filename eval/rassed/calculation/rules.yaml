@@ -1,0 +1,327 @@
+format: afi-eval/1
+set_id: rassed.calculation.rules
+version: "1.0.0"
+product: rassed
+task: calculation
+status: active
+synthetic: true
+description: "45 scénarios de calcul de Rassed (échéances J120, pénalités de retard, seuils de l'article 50, jours ouvrables, délais, alertes). Valeurs calculées à la main et vérifiées avec un calendrier de la bibliothèque standard."
+target:
+  metric: accuracy
+  value: "1.00"
+  status: agreed
+items:
+  - id: calc.j120.01
+    function: j120_milestones
+    inputs: {opening: "2026-01-15"}
+    note: "15/01 + 60, 76, 91 et 121 jours calendaires"
+    expected:
+      value: {j60: "2026-03-17", j120_minus_45: "2026-04-01", j90: "2026-04-16", j120: "2026-05-16"}
+      status: active
+      flags_include: [validity_to_confirm_per_tender]
+
+  - id: calc.j120.02
+    function: j120_milestones
+    inputs: {opening: "2026-11-01"}
+    note: "01/11 + 60, 76, 91 et 121 jours calendaires, passage de fin d'année"
+    expected:
+      value: {j60: "2027-01-01", j120_minus_45: "2027-01-16", j90: "2027-01-31", j120: "2027-03-02"}
+
+  - id: calc.j120.03
+    function: j120_milestones
+    inputs: {opening: "2028-01-01"}
+    note: "01/01/2028 + 60, 76, 91 et 121 jours calendaires, année bissextile"
+    expected:
+      value: {j60: "2028-03-02", j120_minus_45: "2028-03-17", j90: "2028-04-01", j120: "2028-05-01"}
+
+  - id: calc.legal120.01
+    function: legal_offer_validity
+    inputs: {opening: "2026-01-15"}
+    note: "15/01 + 120 jours calendaires"
+    expected:
+      value: "2026-05-15"
+      status: to_confirm
+      flags_include: [citation_missing]
+      details: {citable: false}
+
+  - id: calc.days_left.01
+    function: days_left
+    inputs: {deadline: "2026-05-16", as_of: "2026-01-15"}
+    note: "du 15/01 au 16/05 : 121 jours"
+    expected: {value: 121}
+
+  - id: calc.days_left.02
+    function: days_left
+    inputs: {deadline: "2026-05-16", as_of: "2026-05-16"}
+    note: "même jour : 0"
+    expected: {value: 0}
+
+  - id: calc.days_left.03
+    function: days_left
+    inputs: {deadline: "2026-05-16", as_of: "2026-05-17"}
+    note: "un jour après l'échéance : -1"
+    expected: {value: -1}
+
+  - id: calc.penalty.01
+    function: late_penalty
+    inputs: {amount_excl_vat: "120000", daily_rate: "1/1000", days_late: 10}
+    note: "120000 / 1000 x 10 = 1200, sous le plafond de 5 %"
+    expected:
+      value: "1200.000"
+      flags_include: [human_validation_required]
+      details: {capped: false}
+
+  - id: calc.penalty.02
+    function: late_penalty
+    inputs: {amount_excl_vat: "120000", daily_rate: "1/1000", days_late: 50}
+    note: "120 x 50 = 6000, exactement le plafond de 5 % (6000), non plafonné"
+    expected:
+      value: "6000.000"
+      details: {capped: false}
+
+  - id: calc.penalty.03
+    function: late_penalty
+    inputs: {amount_excl_vat: "120000", daily_rate: "1/1000", days_late: 51}
+    note: "120 x 51 = 6120, plafonné à 5 % de 120000 = 6000"
+    expected:
+      value: "6000.000"
+      details: {capped: true, uncapped: "6120.000"}
+
+  - id: calc.penalty.04
+    function: late_penalty
+    inputs: {amount_excl_vat: "100000", daily_rate: "1/600", days_late: 7}
+    note: "100000 / 600 x 7 = 1166,6667, arrondi au demi supérieur à 3 décimales"
+    expected: {value: "1166.667"}
+
+  - id: calc.penalty.05
+    function: late_penalty
+    inputs: {amount_excl_vat: "200000", daily_rate: "1/400", days_late: 40, final_amount_excl_vat: "150000"}
+    note: "500 x 40 = 20000, plafond de 5 % du montant final 150000 = 7500"
+    expected:
+      value: "7500.000"
+      details: {capped: true, cap: "7500.000"}
+
+  - id: calc.penalty.06
+    function: late_penalty
+    inputs: {amount_excl_vat: "120000", daily_rate: "1/1000", days_late: 0}
+    note: "zéro jour de retard : pénalité nulle"
+    expected: {value: "0.000"}
+
+  - id: calc.penalty.07
+    function: late_penalty
+    inputs: {amount_excl_vat: "1", daily_rate: "1/2000", days_late: 1}
+    note: "1 / 2000 = 0,0005, arrondi au demi supérieur : 0,001"
+    expected: {value: "0.001"}
+
+  - id: calc.penalty.08
+    function: late_penalty
+    inputs: {amount_excl_vat: "1", daily_rate: "1/3000", days_late: 1}
+    note: "1 / 3000 = 0,00033, arrondi : 0,000"
+    expected: {value: "0.000"}
+
+  - id: calc.penalty.09
+    function: late_penalty
+    inputs: {amount_excl_vat: "120000", daily_rate: "1/1000", days_late: -1}
+    note: "un nombre de jours négatif est refusé"
+    expected: {error: ValueError}
+
+  - id: calc.penalty.10
+    function: late_penalty
+    inputs: {amount_excl_vat: "120000", daily_rate: "0", days_late: 10}
+    note: "un taux nul est refusé"
+    expected: {error: ValueError}
+
+  - id: calc.art50.01
+    function: article_50_check
+    inputs: {category: works, estimated_ttc: "199999"}
+    note: "travaux : 199999 est sous le seuil minimal de 200000"
+    expected: {value: below_min}
+
+  - id: calc.art50.02
+    function: article_50_check
+    inputs: {category: works, estimated_ttc: "200000"}
+    note: "travaux : 200000 est sur le seuil minimal, inclusivité à confirmer"
+    expected:
+      value: simplified_range
+      status: to_confirm
+      flags_include: [at_boundary_inclusivity_to_confirm]
+      details: {zone_if_exclusive: below_min}
+
+  - id: calc.art50.03
+    function: article_50_check
+    inputs: {category: works, estimated_ttc: "500000"}
+    note: "travaux : 500000 est sur le seuil maximal, inclusivité à confirmer"
+    expected:
+      value: simplified_range
+      details: {zone_if_exclusive: above_max}
+
+  - id: calc.art50.04
+    function: article_50_check
+    inputs: {category: works, estimated_ttc: "500001"}
+    note: "travaux : 500001 dépasse le seuil maximal de 500000"
+    expected: {value: above_max}
+
+  - id: calc.art50.05
+    function: article_50_check
+    inputs: {category: other_studies, estimated_ttc: "50000"}
+    note: "autres études : 50000 est sur le seuil minimal, inclusivité à confirmer"
+    expected:
+      value: simplified_range
+      flags_include: [at_boundary_inclusivity_to_confirm]
+
+  - id: calc.art50.06
+    function: article_50_check
+    inputs: {category: unknown_category, estimated_ttc: "100000"}
+    note: "catégorie inconnue : refusée"
+    expected: {error: ValueError}
+
+  - id: calc.add.01
+    function: add_days
+    inputs: {start: "2026-03-18", days: 3, day_type: working}
+    note: "du 18/03, 3 jours ouvrables ; le 20/03 est férié et le 21/03 férié estimé (lunaire), week-end inclus : 24/03"
+    expected:
+      value: "2026-03-24"
+      status: to_confirm
+      flags_include: [holidays_to_confirm, estimated_holiday_in_window]
+
+  - id: calc.add.02
+    function: add_days
+    inputs: {start: "2026-12-31", days: 2, day_type: working}
+    note: "du 31/12/2026, 2 jours ouvrables avec le jour de l'an et le week-end : 05/01/2027"
+    expected: {value: "2027-01-05"}
+
+  - id: calc.add.03
+    function: add_days
+    inputs: {start: "2026-05-04", days: -3, day_type: working}
+    note: "du 04/05, 3 jours ouvrables en arrière avec le week-end et le 01/05 férié : 28/04"
+    expected: {value: "2026-04-28"}
+
+  - id: calc.add.04
+    function: add_days
+    inputs: {start: "2026-05-25", days: 3, day_type: working}
+    note: "du 25/05, 3 jours ouvrables ; les 27/05 et 28/05 sont des fériés lunaires estimés : 01/06"
+    expected:
+      value: "2026-06-01"
+      flags_include: [estimated_holiday_in_window]
+
+  - id: calc.add.05
+    function: add_days
+    inputs: {start: "2026-02-20", days: 10, day_type: calendar}
+    note: "20/02 + 10 jours calendaires"
+    expected:
+      value: "2026-03-02"
+      status: active
+
+  - id: calc.add.06
+    function: add_days
+    inputs: {start: "2026-02-20", days: 0, day_type: calendar}
+    note: "zéro jour : la date de départ"
+    expected: {value: "2026-02-20"}
+
+  - id: calc.add.07
+    function: add_days
+    inputs: {start: "2026-08-24", days: 1, day_type: working}
+    note: "du 24/08, 1 jour ouvrable ; le 25/08 est un férié lunaire estimé : 26/08"
+    expected: {value: "2026-08-26"}
+
+  - id: calc.deadline.01
+    function: deadline_for
+    inputs: {rule_id: control_commission_opinion, trigger: "2026-02-02"}
+    note: "02/02 + 20 jours calendaires = 22/02, un dimanche"
+    expected:
+      value: "2026-02-22"
+      status: to_confirm
+      flags_include: [deadline_on_closed_day]
+
+  - id: calc.deadline.02
+    function: deadline_for
+    inputs: {rule_id: payment_order, trigger: "2026-01-10"}
+    note: "10/01 + 30 jours calendaires, type de jour non précisé"
+    expected:
+      value: "2026-02-09"
+      flags_include: [day_type_unspecified]
+
+  - id: calc.deadline.03
+    function: deadline_for
+    inputs: {rule_id: payment_order, trigger: "2026-01-10", special_case: true}
+    note: "10/01 + 45 jours calendaires, cas spécial"
+    expected: {value: "2026-02-24"}
+
+  - id: calc.deadline.04
+    function: deadline_for
+    inputs: {rule_id: missing_documents_period, trigger: "2026-01-10"}
+    note: "pas de délai uniforme : aucune date"
+    expected:
+      value: null
+      flags_include: [no_uniform_period]
+
+  - id: calc.deadline.05
+    function: deadline_for
+    inputs: {rule_id: no_such_rule, trigger: "2026-01-10"}
+    note: "règle inconnue : refusée"
+    expected: {error: KeyError}
+
+  - id: calc.eval15.01
+    function: evaluation_target
+    inputs: {sent_for_evaluation: "2026-04-01", as_of: "2026-04-16"}
+    note: "01/04 + 15 jours = 16/04 ; 15 jours écoulés, cible respectée"
+    expected:
+      value: "2026-04-16"
+      status: inactive
+      details: {evaluation_days: 15, over_target: false}
+
+  - id: calc.eval15.02
+    function: evaluation_target
+    inputs: {sent_for_evaluation: "2026-04-01", as_of: "2026-04-17"}
+    note: "cible 16/04 ; 16 jours écoulés, cible dépassée"
+    expected:
+      value: "2026-04-16"
+      details: {evaluation_days: 16, over_target: true}
+
+  - id: calc.alert.01
+    function: alert_level
+    inputs: {due: "2026-06-10", as_of: "2026-06-04"}
+    note: "6 jours avant l'échéance : pas d'alerte"
+    expected: {value: null}
+
+  - id: calc.alert.02
+    function: alert_level
+    inputs: {due: "2026-06-10", as_of: "2026-06-05"}
+    note: "5 jours avant l'échéance : rappel"
+    expected: {value: reminder}
+
+  - id: calc.alert.03
+    function: alert_level
+    inputs: {due: "2026-06-10", as_of: "2026-06-09"}
+    note: "1 jour avant l'échéance : rappel"
+    expected: {value: reminder}
+
+  - id: calc.alert.04
+    function: alert_level
+    inputs: {due: "2026-06-10", as_of: "2026-06-10"}
+    note: "jour de l'échéance : échéance"
+    expected: {value: due}
+
+  - id: calc.alert.05
+    function: alert_level
+    inputs: {due: "2026-06-10", as_of: "2026-06-15"}
+    note: "5 jours après l'échéance : retard"
+    expected: {value: overdue}
+
+  - id: calc.alert.06
+    function: alert_level
+    inputs: {due: "2026-06-10", as_of: "2026-06-16"}
+    note: "6 jours après l'échéance : escalade"
+    expected: {value: escalation}
+
+  - id: calc.alert.07
+    function: alert_level
+    inputs: {due: "2026-06-10", as_of: "2026-06-11", deadline_type: checkpoint}
+    note: "un point de contrôle dépassé ne déclenche pas d'alerte"
+    expected: {value: null}
+
+  - id: calc.alert.08
+    function: alert_level
+    inputs: {due: "2026-06-10", as_of: "2026-06-16", done: true}
+    note: "tâche terminée : pas d'alerte"
+    expected: {value: null}
