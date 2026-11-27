@@ -13,8 +13,9 @@ from datetime import date
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
-from pydantic import AliasChoices, Field, field_validator
+from pydantic import AliasChoices, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 REPO_ROOT = Path(__file__).resolve().parents[2]  # platform/kernel/config.py -> repo root
@@ -61,6 +62,95 @@ class RassedSettings(BaseSettings):
         return resolve(self.rules_file)
 
 
+def _blank_as_none(v):
+    return None if v is None or (isinstance(v, str) and not v.strip()) else v
+
+
+class InferenceSettings(BaseSettings):
+    """Inference gateway settings. The key is a secret; errors never echo the input values."""
+
+    model_config = SettingsConfigDict(
+        env_prefix="INFERENCE_", env_file=REPO_ROOT / ".env", extra="ignore", populate_by_name=True,
+        hide_input_in_errors=True,
+    )
+
+    registry_file: Path | None = None  # None = the registry.yaml shipped with the module
+    lunaroute_base_url: str | None = Field(None, validation_alias=AliasChoices("LUNAROUTE_BASE_URL", "lunaroute_base_url"))
+    lunaroute_api_key: SecretStr | None = Field(None, validation_alias=AliasChoices("LUNAROUTE_API_KEY", "lunaroute_api_key"))
+    ollama_base_url: str | None = Field(None, validation_alias=AliasChoices("OLLAMA_BASE_URL", "ollama_base_url"))
+    local_hosts: str = ""  # comma-separated host names; read through local_host_names
+    allow_fake: bool = False
+
+    cache_enabled: bool = True
+    cache_ttl_s: float = Field(86400, gt=0)
+    cache_timeout_s: float = Field(0.2, gt=0)
+    cache_breaker_s: float = Field(30.0, gt=0)
+
+    guards_timeout_s: float = Field(2.0, gt=0)
+    guards_breaker_s: float = Field(30.0, ge=0)
+    guards_workers: int = Field(4, ge=1, le=32)
+
+    meter: Literal["sql", "memory", "off"] = "sql"
+    meter_queue_max: int = Field(10_000, ge=1)
+    meter_flush_interval_s: float = Field(1.0, gt=0)
+    meter_statement_timeout_ms: int = Field(2000, ge=1)
+
+    live_connect_s: float = Field(3, gt=0)
+    live_read_s: float = Field(20, gt=0)
+    live_attempt_s: float = Field(25, gt=0)
+    live_call_s: float = Field(60, gt=0)
+    live_max_attempts: int = Field(2, ge=1)
+    live_backoff_s: float = Field(0.25, gt=0)
+
+    background_connect_s: float = Field(5, gt=0)
+    background_read_s: float = Field(90, gt=0)
+    background_attempt_s: float = Field(120, gt=0)
+    background_call_s: float = Field(600, gt=0)
+    background_max_attempts: int = Field(3, ge=1)
+    background_backoff_s: float = Field(2.0, gt=0)
+
+    @field_validator("registry_file", "lunaroute_base_url", "lunaroute_api_key", "ollama_base_url", mode="before")
+    @classmethod
+    def _empty_as_none(cls, v):
+        return _blank_as_none(v)
+
+    @field_validator("lunaroute_base_url", "ollama_base_url")
+    @classmethod
+    def _plain_http_url(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        # scheme and host are not coupled here: that check runs on the resolved address at call time
+        try:
+            parts = urlsplit(v.strip())
+            host, _ = parts.hostname, parts.port
+        except ValueError:
+            raise ValueError("not a valid URL") from None
+        if parts.scheme not in ("http", "https") or not host:
+            raise ValueError("a base URL must be http or https and have a host")
+        if parts.username is not None or parts.password is not None or "@" in parts.netloc:
+            raise ValueError("a base URL must not carry user info")
+        if parts.query or parts.fragment or "?" in v or "#" in v:
+            raise ValueError("a base URL must not carry a query or a fragment")
+        return v.strip()
+
+    @model_validator(mode="after")
+    def _attempt_within_call(self):
+        for lane in ("live", "background"):
+            if getattr(self, f"{lane}_attempt_s") > getattr(self, f"{lane}_call_s"):
+                raise ValueError(f"{lane}_attempt_s must not exceed {lane}_call_s")
+        return self
+
+    @property
+    def local_host_names(self) -> tuple[str, ...]:
+        names = (h.strip().lower().rstrip(".") for h in self.local_hosts.split(","))
+        return tuple(h for h in names if h)
+
+    @property
+    def registry_path(self) -> Path:
+        if self.registry_file is None:
+            return REPO_ROOT / "platform/modules/inference/registry.yaml"
+        return resolve(self.registry_file)
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=REPO_ROOT / ".env", extra="ignore", populate_by_name=True)
@@ -72,8 +162,10 @@ class Settings(BaseSettings):
     events_transport: Literal["memory", "redis"] = Field("redis", validation_alias="EVENTS_TRANSPORT")
     events_stream: str = Field("afi:events", min_length=1, validation_alias="EVENTS_STREAM")
     events_maxlen: int = Field(10_000, ge=1, validation_alias="EVENTS_MAXLEN")
+    audit_store: Literal["db", "memory"] = Field("db", validation_alias="AUDIT_STORE")
     as_of: date | None = Field(None, validation_alias=AliasChoices("AS_OF", "RASSED_AS_OF"))  # None = today
     rassed: RassedSettings = Field(default_factory=RassedSettings)
+    inference: InferenceSettings = Field(default_factory=InferenceSettings)
 
     @field_validator("database_url")
     @classmethod

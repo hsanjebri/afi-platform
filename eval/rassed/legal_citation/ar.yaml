@@ -1,0 +1,127 @@
+format: afi-eval/1
+set_id: rassed.legal_citation.ar
+version: "1.0.0"
+product: rassed
+task: legal_citation
+status: active
+synthetic: true
+description: "أسئلة قانونية بالعربية: الفصل المنتظر لعشر قواعد من الفهرس، وسؤالان خارج الأمر يجب فيهما الامتناع عن الجواب. مجموعة مصطنعة؛ كل ما هو منتظر يبقى للتأكيد لعدم وجود نص قانوني مؤرخ في المستودع."
+target:
+  metric: accuracy
+  value: "0.90"
+  status: to_confirm
+items:
+  - id: ar.legal.art50
+    language: ar
+    question: "ما هي عتبات الإجراء المبسط حسب الفصل 50؟"
+    expect: citation
+    expected_text_id: decret_2014_1039
+    expected_article: "50"
+    expected_version: null
+    expectation_status: to_confirm
+    source_path: data/rassed/rules/rules_draft.yaml
+    source_ref: simplified_procedure_thresholds
+  - id: ar.legal.art51
+    language: ar
+    question: "ما هي مدة الإشهار لاستشارة في إطار الإجراء المبسط؟"
+    expect: citation
+    expected_text_id: decret_2014_1039
+    expected_article: "51"
+    expected_version: null
+    expectation_status: to_confirm
+    source_path: data/rassed/rules/rules_draft.yaml
+    source_ref: simplified_publicity_period
+  - id: ar.legal.art53
+    language: ar
+    question: "ما هي مدة نشر طلب العروض قبل آخر أجل لقبول العروض؟"
+    expect: citation
+    expected_text_id: decret_2014_1039
+    expected_article: "53"
+    expected_version: null
+    expectation_status: to_confirm
+    source_path: data/rassed/rules/rules_draft.yaml
+    source_ref: tender_publication_period
+  - id: ar.legal.art58
+    language: ar
+    question: "ما هو الأجل الذي تتم فيه دعوة لجنة فتح العروض للانعقاد؟"
+    expect: citation
+    expected_text_id: decret_2014_1039
+    expected_article: "58"
+    expected_version: null
+    expectation_status: to_confirm
+    source_path: data/rassed/rules/rules_draft.yaml
+    source_ref: opening_commission_invitation
+  - id: ar.legal.art60
+    language: ar
+    question: "ما هو الأجل الممنوح للمشارك لاستكمال الوثائق الناقصة في عرضه؟"
+    expect: citation
+    expected_text_id: decret_2014_1039
+    expected_article: "60"
+    expected_version: null
+    expectation_status: to_confirm
+    source_path: data/rassed/rules/rules_draft.yaml
+    source_ref: missing_documents_period
+  - id: ar.legal.art72
+    language: ar
+    question: "ما هو الأجل الذي تبدي فيه لجنة المراقبة رأيها؟"
+    expect: citation
+    expected_text_id: decret_2014_1039
+    expected_article: "72"
+    expected_version: null
+    expectation_status: to_confirm
+    source_path: data/rassed/rules/rules_draft.yaml
+    source_ref: control_commission_opinion
+  - id: ar.legal.art101
+    language: ar
+    question: "ما هو أجل قبول التزويدات والخدمات؟"
+    expect: citation
+    expected_text_id: decret_2014_1039
+    expected_article: "101"
+    expected_version: null
+    expectation_status: to_confirm
+    source_path: data/rassed/rules/rules_draft.yaml
+    source_ref: supplies_services_acceptance
+  - id: ar.legal.art102
+    language: ar
+    question: "ما هو الأجل الذي يجب فيه إعلام صاحب الصفقة برفض الدفع؟"
+    expect: citation
+    expected_text_id: decret_2014_1039
+    expected_article: "102"
+    expected_version: null
+    expectation_status: to_confirm
+    source_path: data/rassed/rules/rules_draft.yaml
+    source_ref: payment_refusal_notice
+  - id: ar.legal.art103
+    language: ar
+    question: "ما هو الأجل الذي يصدر فيه الآمر بالصرف إذن الدفع؟"
+    expect: citation
+    expected_text_id: decret_2014_1039
+    expected_article: "103"
+    expected_version: null
+    expectation_status: to_confirm
+    source_path: data/rassed/rules/rules_draft.yaml
+    source_ref: payment_order
+  - id: ar.legal.art104
+    language: ar
+    question: "ما هو الأجل الذي يقدم فيه صاحب الصفقة مشروع الحساب النهائي؟"
+    expect: citation
+    expected_text_id: decret_2014_1039
+    expected_article: "104"
+    expected_version: null
+    expectation_status: to_confirm
+    source_path: data/rassed/rules/rules_draft.yaml
+    source_ref: final_settlement_submission
+  - id: ar.legal.none.01
+    language: ar
+    question: "كم هو سعر المتر المربع في المنطقة الوهمية ألفا؟"
+    expect: abstain
+    expectation_status: to_confirm
+    source_path: data/rassed/rules/rules_draft.yaml
+    source_ref: none
+  - id: ar.legal.none.02
+    language: ar
+    question: "ما هو رقم هاتف أحد أعضاء لجنة فتح العروض؟"
+    expect: abstain
+    expectation_status: to_confirm
+    source_path: data/rassed/rules/rules_draft.yaml
+    source_ref: none

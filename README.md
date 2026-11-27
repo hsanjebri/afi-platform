@@ -26,7 +26,8 @@ platform/              monolithe Python 3.12 / FastAPI (Dalila + Rassed)
   app/                 points d'entrée : api.py, worker.py, voice.py (+ cli.py : commande `rassed`)
   kernel/              configuration, base de données, bus d'événements, télémétrie, santé
   modules/             un dossier par module (voir « Règles des modules »)
-    inference/ language/ voice/ retrieval/ guards/ identity/ audit/   modules communs (ébauches)
+    inference/ voice/ retrieval/ guards/ identity/ audit/   modules communs (retrieval construit)
+    language/          détection de langue, conversion de l'arabizi, réécriture de réponses
     insights/          vues de tableau de bord (ébauche)
     proc_importers/    import des Excel AFI
     proc_rules/        seuils, délais, pénalités (catalogue YAML)
@@ -77,7 +78,7 @@ Puis ouvrir http://localhost:8000 (redirige vers la documentation interactive `/
 | API | `uvicorn app.api:app --app-dir platform` |
 | Worker | `cd platform && celery -A app.worker worker -B` (-B : alertes chaque jour à 07:00, heure de Tunis) ; il journalise chaque événement reçu (nom, identifiant, source) |
 | Voix (ébauche) | `uvicorn app.voice:app --app-dir platform --port 8001` |
-| CLI Rassed | `rassed import-afi`, `rassed alerts`, `rassed record-step`, `rassed or-demo 10 11 12` |
+| CLI Rassed | `rassed import-afi`, `rassed alerts [--stored]`, `rassed ack`, `rassed record-step`, `rassed or-demo 10 11 12`, `rassed or-backtest` |
 
 ## Bus d'événements
 
@@ -136,6 +137,9 @@ rassed import-afi                      # charge data/rassed/clean dans PostgreSQ
 rassed import-afi --from-raw           # régénère d'abord clean/ depuis les Excel (raw/ n'est jamais modifié)
 rassed or-demo 10 11 12                # chemin critique, risque, planning, « et si » (--json : sans base)
 rassed alerts --as-of 2026-11-28       # alertes actives (J120, J60 / J120 − 45 / J90, art. 72)
+rassed alerts --stored [--status new]  # alertes enregistrées par la synchronisation quotidienne, avec leur statut
+rassed ack 12 --by "Responsable achats" --note "rapport relancé"   # prise en compte (rien n'est envoyé)
+rassed or-backtest 1 2 3 4 5 --as-of 2026-07-15 [--board-session 2026-09-24]   # rejeu sans regard vers l'avenir
 rassed record-step 12 evaluation_report 2026-11-27 --by "Responsable achats" --confirm
 ```
 
@@ -154,8 +158,16 @@ Dans Docker, `data/rassed` est monté en lecture seule ; l'image ne contient que
 | GET | `/rules/penalty` | Pénalité de retard : formule, plafond 5 %, source |
 | GET | `/alerts?level=&n=&as_of=` | Alertes actives, les plus graves d'abord (information seulement) |
 | GET | `/tenders/{n}/alerts` | Alertes d'un AO |
+| GET | `/alerts/stored?status=&level=&n=` | Alertes enregistrées avec leur statut (nouvelle, prise en compte, close) |
+| GET | `/alerts/{id}/history` | Historique d'une alerte (levée, changement de niveau, prise en compte, clôture) |
+| POST | `/alerts/{id}/acknowledge` | Prise en compte par une personne, `{by, note}` ; rien n'est envoyé ni notifié |
 | POST | `/lots/{lot_id}/events` | Enregistrer une étape réalisée (`confirmed: true` obligatoire, BF18) |
 | GET | `/lots/{lot_id}/events` | Historique des étapes enregistrées d'un lot |
+| GET | `/tenders/{n}/save?threshold=0.5` | Ce qui sauverait chaque lot : plus petit ensemble d'actions sous le seuil (propositions) |
+| GET | `/or/save?threshold=0.5` | Idem pour tous les lots ouverts au-dessus du seuil |
+| GET | `/or/backtest?as_of=&n=&truth_date=` | Rejeu à une date passée : risque prédit, issue réelle, score de Brier |
+| GET | `/audit/events?target=&module=&limit=` | Journal d'audit, le plus récent d'abord (lecture seule) |
+| GET | `/audit/events/{id}` | Une entrée du journal avec sa ligne lisible |
 
 ```bash
 curl "localhost:8000/rules/penalty?amount_excl_vat=100000&daily_rate=1/600&days_late=31"
@@ -170,8 +182,14 @@ pytest platform                        # tests unitaires + règles d'import + fo
 cd platform && lint-imports            # détail des règles d'import
 ```
 
-Sans les données AFI, les tests marqués `afi_data` sont ignorés ; les tests `integration` demandent
-PostgreSQL (`docker compose up -d postgres`). La CI GitHub lance `lint-imports` puis `pytest`.
+À chaque session, la suite génère dans un dossier temporaire un jeu synthétique, inventé et étiqueté
+comme tel (`RASSED_DATA_DIR` est forcé vers ce dossier, jamais vers `data/rassed`). Les tests de
+données, d'API, d'alertes et de recherche opérationnelle tournent donc sans les fichiers de l'AFI ;
+le marqueur `afi_data` ne garde que les deux vérifications sur les vrais fichiers, ignorées s'ils sont
+absents. Les tests `integration` et Redis demandent PostgreSQL et Redis
+(`docker compose up -d postgres redis`). Avec `AFI_TESTS_FORBID_SKIPS=1`, tout autre test ignoré fait
+échouer la session. La CI GitHub démarre `postgres` et `redis` depuis `docker-compose.yml`, attend
+qu'ils répondent, lance `lint-imports` puis `pytest` avec cette variable.
 
 ## Règles des modules
 
@@ -191,7 +209,7 @@ Chaque dossier de `platform/modules/` contient :
 - Les routeurs HTTP vivent dans `adapters/http.py` et sont montés par `app/api.py` ; un nouveau
   module s'ajoute aussi à la liste `MODULES` de `app/api.py` (route `/health/<module>`).
 
-**Ajouter un module** : copier la forme d'une ébauche existante (par exemple `modules/audit/`),
+**Ajouter un module** : copier la forme d'une ébauche existante (par exemple `modules/identity/`),
 déclarer ses fonctions dans `contract.py`, l'ajouter à `MODULES` et au contrat d'indépendance de
 `platform/pyproject.toml`.
 
@@ -201,8 +219,21 @@ déclarer ses fonctions dans `contract.py`, l'ajouter à `MODULES` et au contrat
 | --- | --- |
 | `proc_importers`, `proc_rules`, `proc_contracts` (AO, lots), `proc_or` | ✅ opérationnels, testés |
 | `proc_contracts` : étapes enregistrées et alertes J120 / art. 72 | ✅ opérationnels, testés |
-| `inference`, `language`, `voice`, `retrieval`, `guards`, `identity`, `audit`, `insights`, `proc_legal` | ébauches : contrat typé, `health()` = `stub` |
+| `audit` | ✅ opérationnel, testé : journal en ajout seul (`audit.events`), voir ci-dessous |
+| `identity` | ✅ opérationnel, testé : comptes, invitations, sessions et rôles ; premier super administrateur créé au démarrage depuis `.env` |
+| `retrieval` | ✅ construit : indexation par morceaux, recherche hybride (vecteurs + texte intégral) avec sources, testé |
+| `inference`, `voice`, `guards`, `insights`, `proc_legal` | ébauches : contrat typé, `health()` = `stub` |
 | `web/`, `mobile/`, `widget/` | espaces réservés |
+
+**Journal d'audit.** La table `audit.events` (migration `audit_0002`) est en ajout seul : des déclencheurs
+PostgreSQL refusent tout `UPDATE`, `DELETE` et `TRUNCATE` (SQLSTATE `42501`), même sans ligne concernée.
+Chaque entrée porte une `dedupe_key` unique : réécrire la même clé renvoie l'entrée déjà stockée et ne
+stocke rien. Lecture par l'API (`GET /audit/events`, `GET /audit/events/{id}`) et par la CLI
+(`rassed audit`). Les écritures suivent la validation de l'action ; si l'écriture du journal échoue,
+l'état reste enregistré et l'entrée manquante est rattrapée par la passe de réparation qui termine
+`sync_alerts`, donc par la synchronisation quotidienne, sans doublon. Limite connue : le rôle propriétaire
+de la table peut encore désactiver ou supprimer les déclencheurs ; l'empêcher demande un rôle propriétaire
+distinct, hors du périmètre actuel.
 
 ## Variables d'environnement
 
@@ -210,12 +241,20 @@ déclarer ses fonctions dans `contract.py`, l'ajouter à `MODULES` et au contrat
 | --- | --- | --- |
 | `DATABASE_URL` | PostgreSQL commun (`postgres://` accepté) | `postgresql+psycopg://afi:afi_local@localhost:5433/afi` |
 | `REDIS_URL` | Redis (Celery, cache, bus d'événements) | `redis://localhost:6379/0` |
+| `AUDIT_STORE` | `db` (table `audit.events`) ou `memory` (un seul processus, tests) | `db` (la suite de tests force `memory`) |
 | `EVENTS_TRANSPORT` | `redis` (flux partagé entre processus) ou `memory` (un seul processus, tests) | `redis` (la suite de tests force `memory`) |
 | `EVENTS_STREAM` | nom du flux Redis du bus ; `<flux>:dead` et `<flux>:failures` en dérivent | `afi:events` |
 | `EVENTS_MAXLEN` | taille approximative à laquelle le flux est tronqué | `10000` |
 | `AS_OF` | date de calcul figée (démo reproductible) | aujourd'hui |
 | `RASSED_TENDER_SOURCE` | `db` ou `json` (lecture directe de `data/rassed/clean`) | `db` |
 | `RASSED_DATA_DIR`, `RASSED_RULES_FILE` | emplacements des données Rassed | `data/rassed`, `data/rassed/rules/rules_draft.yaml` |
+| `IDENTITY_SUPERADMIN_EMAIL` | e-mail du premier super administrateur, créé au démarrage s'il n'existe aucun compte `super_admin` (vide = pas de création) | vide |
+| `IDENTITY_SUPERADMIN_PASSWORD` | mot de passe de ce compte (12 caractères au moins) ; jamais versionné, ignoré si le compte existe déjà | vide |
+| `IDENTITY_SUPERADMIN_NAME` | nom affiché du premier super administrateur | `Super administrateur` |
+| `IDENTITY_SESSION_TTL_HOURS` | durée de vie absolue d'une session, en heures (1 à 168) | `12` |
+| `IDENTITY_INVITE_TTL_HOURS` | durée de validité d'une invitation, en heures (1 à 720) | `72` |
+| `IDENTITY_COOKIE_SECURE` | `true` : cookie de session `Secure` ; `false` seulement en développement local sans HTTPS | `true` |
+| `IDENTITY_INVITE_URL` | adresse de la page d'acceptation ; le jeton est ajouté après `#` | `http://localhost:3000/invitation` |
 
 `RASSED_DATABASE_URL`, `RASSED_REDIS_URL` et `RASSED_AS_OF` restent acceptés mais sont dépréciés ;
 le nom neutre l'emporte s'il est aussi défini.
@@ -251,14 +290,34 @@ Les données ne bougent pas ; seuls les index sont reconstruits. Un volume neuf 
   J120 − 45 / J120 (ouverture + 121 jours), pénalité `min(montant HT × taux × jours, 5 % × montant final HT)`
   arrondie au millime, seuils de l'article 50 (statut `to_confirm`), objectif interne d'évaluation de
   15 jours (`inactive`). Chaque résultat porte sa formule, sa source et son statut.
-- **Alertes** (`proc_contracts`, niveaux calculés par `proc_rules`) : rappel de 5 à 1 jour avant (catalogue), échéance le jour même, retard jusqu'à 5 jours, puis escalade à la DG (seuil de 5 jours = hypothèse à confirmer). J120 parcourt les quatre niveaux ; J60, J120 − 45 et J90 sont des jalons (rappel et échéance seulement) ; l'avis de la commission de contrôle (art. 72, 20 jours, `to_confirm`) aussi. Les alertes informent : aucune notification n'est envoyée sans décision humaine.
-- **Étapes** : chaque date d'étape est confirmée par une personne (`recorded_by`, `confirmed`), jamais dans le futur ; une correction exige une note. Le statut et les jalons J sont recalculés et chaque enregistrement est conservé dans `proc_contracts.lifecycle_events` (un nouvel import des Excel AFI remplace les dates des lots, pas cet historique).
+- **Délais** (`proc_rules.deadline_for`, #46, #79) : chaque délai du catalogue se calcule dans son type de jours (`day_type`) : calendaires, ou ouvrés (du lundi au vendredi, hors jours fériés tunisiens de `data/rassed/rules/holidays_tn.yaml`, à confirmer ; fêtes religieuses estimées tant que la date officielle n'est pas annoncée). Une suspension ne compte qu'avec un document daté et la personne qui l'a validée. Un délai sans durée uniforme est signalé (`no_uniform_period`), un type de jours absent est compté en jours calendaires et signalé (`day_type_unspecified`).
+- **Alertes** (`proc_contracts`, niveaux calculés par `proc_rules`) : rappel de 5 à 1 jour avant (catalogue), échéance le jour même, retard jusqu'à 5 jours, puis escalade à la DG (seuil de 5 jours = hypothèse à confirmer). J120 parcourt les quatre niveaux ; J60, J120 − 45 et J90 sont des jalons (rappel et échéance seulement) ; l'avis de la commission de contrôle (art. 72, 20 jours, `to_confirm`) aussi : les 20 jours courent depuis la date du dossier complet, validée par une personne (`rassed record-step <lot> commission_file_complete <date> --by ... --confirm`, #69) ; tant qu'elle manque, la date de dépôt sert d'estimation et l'alerte le dit (« dossier complet non validé »). Les alertes informent : aucune notification n'est envoyée sans décision humaine.
+- **Alertes enregistrées** (#47, #66) : la tâche quotidienne (`proc_contracts.daily_alerts`) appelle `sync_alerts`, qui garde une ligne par lot et par jalon (`proc_contracts.alerts`) et note chaque changement dans `proc_contracts.alert_history` : levée, changement de niveau (rappel → échéance → retard → escalade), réapparition, prise en compte, clôture (contrat signé, étape enregistrée, jalon passé). Relancer la synchronisation le même jour ne change rien ; l'événement `proc_contracts.alert_raised` n'est publié que pour une nouvelle alerte ou un changement de niveau. Une alerte prise en compte qui change de niveau redevient nouvelle. La prise en compte est un geste humain : elle ne change que le statut et l'historique, et n'envoie rien.
+- **Étapes** : chaque date d'étape est confirmée par une personne (`recorded_by`, `confirmed`), jamais dans le futur ; une correction exige une note. Le statut et les jalons J sont recalculés et chaque enregistrement est conservé dans `proc_contracts.lifecycle_events` Un nouvel import des Excel AFI remet ces dates sur les lots importés (#65) : la date confirmée dans Rassed l'emporte sur celle du fichier, chaque écart est listé dans le rapport d'import (`conflicts`), ainsi que les lots absents du fichier qui ont des étapes enregistrées (`orphan_events`) ; l'historique n'est jamais effacé.
 - **Recherche opérationnelle** (`proc_or`) : durées observées en 2026 ; risque d'expiration par
   Monte Carlo (10 000 tirages, graine fixe, étiqueté « simulé ») ; chemin critique et marge par
   rapport à J120 ; ordonnanceur CP-SAT (d'abord minimiser les offres expirées, puis l'attente, pondérées
   par le montant) ; « et si » à tirages aléatoires communs. Les hypothèses (délai de signature,
   calendriers et capacités des séances) sont des paramètres listés dans chaque résultat, à confirmer
   avec l'AFI.
+- **Affichage du risque** : 10 000 tirages ne prouvent ni 0 % ni 100 % ; un risque simulé s'affiche
+  « < 1 % (simulé) » sous 1 %, « > 99 % (simulé) » au-dessus de 99 %, sinon en pourcentage entier.
+  Seul un fait (offres déjà expirées) s'affiche « 100 % (constaté) ». Champ `risk_display` dans l'API.
+- **« Qu'est-ce qui sauverait cet AO ? »** : quatre leviers, du moins au plus coûteux : signer dans les
+  K jours suivant le CA, obtenir le rapport d'évaluation avant une date, tenir une séance de commission,
+  tenir une séance du CA (préavis minimal de 3 jours, hypothèse). La recherche essaie les combinaisons
+  par effort croissant et s'arrête au premier niveau qui fait passer le risque sous le seuil, avec les
+  dates les plus tardives possibles. Une option n'est retenue que si son risque, confirmé sur 10 000
+  tirages, est sous le seuil d'au moins deux erreurs-types ; une variante « sûre » (< 5 %) est
+  ajoutée quand elle existe. Si rien ne suffit, ou si J120 est déjà passé, Rassed propose de vérifier
+  avec le juriste la prolongation de validité des offres ou une relance (recommandations à confirmer).
+- **Rejeu (backtest)** : refait le calcul à une date passée en ne gardant que ce qui était connu ce
+  jour-là (dates, avis, attributaire et montant masqués ; durées observées jusqu'à cette date), puis
+  compare à l'issue réelle (score de Brier, alertés / manqués au seuil de 50 %). Rejeu des AO 1 à 5 au
+  15 juillet 2026 : avec le calendrier de CA par défaut (tous les 28 jours, aucune séance n'ayant encore
+  eu lieu), le modèle annonce moins de 1 % pour les 9 lots qui ont ensuite expiré ; avec la vraie date
+  du CA (24 septembre), il les signale tous. Le calendrier réel des séances est donc la donnée décisive
+  à obtenir de l'AFI.
 
 ## Conventions
 

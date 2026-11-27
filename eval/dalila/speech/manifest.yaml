@@ -1,0 +1,13 @@
+format: afi-eval/1
+set_id: dalila.speech_transcription.pending
+version: "1.0.0"
+product: dalila
+task: speech_transcription
+status: pending
+synthetic: true
+description: "Jeu de transcription vocale en attente : aucun enregistrement audio n'est réalisé ni versionné dans cette version, le jeu ne contient aucun élément et n'est pas évalué."
+target:
+  metric: wer
+  value: "0.25"
+  status: to_confirm
+items: []

@@ -6,6 +6,7 @@ import numpy as np
 
 from modules.proc_contracts.contract import STEPS, TenderLot
 from modules.proc_or.contract import OPEN_STATUSES, CriticalPathResult, LotRisk, ORSettings, StepPoint
+from modules.proc_or.display import result_label
 from modules.proc_or.simulate import N_STEPS, Calendars, day_of, lot_state, lot_uniforms, simulate_lot
 
 
@@ -82,9 +83,9 @@ def lot_risk(lot: TenderLot, as_of: date, s: ORSettings, samples: dict[str, np.n
     base = dict(lot_id=lot.id, n=lot.n, lot=lot.lot, status=lot.status,
                 j120=_to_date(as_of, j120), days_left=j120, current_step=None, elapsed_days=None)
     if lot.status not in OPEN_STATUSES:
-        return LotRisk(**base, risk=None, simulated=False, flags=["not_open"])
+        return LotRisk(**base, risk=None, simulated=False, label=result_label(False), flags=["not_open"])
     if j120 is not None and j120 < 0:
-        return LotRisk(**base, risk=1.0, simulated=False, flags=["expired"])
+        return LotRisk(**base, risk=1.0, simulated=False, label=result_label(False), flags=["expired"])
     sim = simulate_lot(lot, as_of, s, samples, cal, lot_uniforms(lot, s.seed, s.n_runs))
     sig = sim.days["signature_date"]
     p10, p50, p90 = (int(x) for x in np.quantile(sig, [0.1, 0.5, 0.9], method="lower"))

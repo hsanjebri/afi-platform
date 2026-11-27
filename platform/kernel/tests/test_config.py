@@ -9,7 +9,7 @@ from kernel.config import REPO_ROOT, RassedSettings, Settings, get_settings, leg
 
 
 def _isolate(monkeypatch):
-    for name in ("DATABASE_URL", "REDIS_URL", "AS_OF", "EVENTS_TRANSPORT", "EVENTS_STREAM", "EVENTS_MAXLEN", *[k for k in os.environ if k.startswith("RASSED_")]):
+    for name in ("DATABASE_URL", "REDIS_URL", "AS_OF", "EVENTS_TRANSPORT", "EVENTS_STREAM", "EVENTS_MAXLEN", "AUDIT_STORE", *[k for k in os.environ if k.startswith("RASSED_")]):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setitem(Settings.model_config, "env_file", None)
     monkeypatch.setitem(RassedSettings.model_config, "env_file", None)
@@ -47,7 +47,8 @@ def test_default_database_is_neutral(isolated):
 def test_shared_settings_have_no_product_prefix(isolated):
     assert not Settings.model_config.get("env_prefix")
     assert set(Settings.model_fields) == {
-        "database_url", "redis_url", "events_transport", "events_stream", "events_maxlen", "as_of", "rassed"
+        "database_url", "redis_url", "events_transport", "events_stream", "events_maxlen", "audit_store", "as_of",
+        "rassed", "inference",
     }
 
 
@@ -88,6 +89,17 @@ def test_event_maxlen_bounds(isolated):
             Settings(_env_file=None)
     isolated.setenv("EVENTS_MAXLEN", "1")
     assert Settings(_env_file=None).events_maxlen == 1
+
+
+def test_audit_store_default_env_and_invalid(monkeypatch):
+    monkeypatch.setenv("AUDIT_STORE", "memory")
+    _isolate(monkeypatch)
+    assert Settings(_env_file=None).audit_store == "db"
+    monkeypatch.setenv("AUDIT_STORE", "memory")
+    assert Settings(_env_file=None).audit_store == "memory"
+    monkeypatch.setenv("AUDIT_STORE", "file")
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None)
 
 
 def test_as_of_reads_the_neutral_name(isolated):

@@ -12,10 +12,10 @@ from modules.proc_contracts.contract import PlanItem, TenderLot
 from modules.proc_or import scheduler
 from modules.proc_or.contract import (
     NEEDS_BOARD, OPEN_STATUSES, Assignment, DataAnomaly, LotDelta, LotRisk, ORSettings,
-    RunInfo, ScheduleRequest, ScheduleResult, Session, SessionLoad, TenderRisk, WhatIfRequest,
+    RunInfo, SaveResult, ScheduleRequest, ScheduleResult, Session, SessionLoad, TenderRisk, WhatIfRequest,
     WhatIfResult,
 )
-from modules.proc_or.durations import observed_durations
+from modules.proc_or.durations import observed_durations, thin_steps
 from modules.proc_or.risk import critical_path, lot_risk
 from modules.proc_or.simulate import Calendars, day_of, simulate_lot, N_STEPS
 
@@ -37,6 +37,7 @@ class Context:
         return RunInfo(as_of=self.as_of, n_runs=self.settings.n_runs, seed=self.settings.seed,
                        assumptions=assumptions(self), data_anomalies=self.anomalies,
                        observed_samples={k: len(v) for k, v in self.samples.items()},
+                       thin_steps=thin_steps(self.samples),
                        settings=self.settings)
 
 
@@ -80,7 +81,7 @@ def build_context(s: ORSettings, lots: list[TenderLot] | None = None, plan: list
             defaults["board"] = (f"tous les {s.board_every_days} j, ancré sur la dernière séance observée "
                                  f"({anchor})" if anchor else f"tous les {s.board_every_days} j")
     resolved = s.model_copy(update=upd)
-    samples, anomalies = observed_durations(lots)
+    samples, anomalies = observed_durations(lots, as_of)
     return Context(lots, plan, as_of, resolved, samples, anomalies,
                    Calendars.from_settings(resolved, as_of), defaults)
 
@@ -266,7 +267,8 @@ def what_if(req: WhatIfRequest, lots: list[TenderLot] | None = None, plan: list[
     for a, b in zip(r_old, r_new):
         delta = None if a.risk is None or b.risk is None else round(b.risk - a.risk, 4)
         saved = a.risk is not None and b.risk is not None and a.risk >= th and b.risk < th
-        deltas.append(LotDelta(lot_id=a.lot_id, n=a.n, old_risk=a.risk, new_risk=b.risk, delta=delta, saved=saved))
+        deltas.append(LotDelta(lot_id=a.lot_id, n=a.n, old_risk=a.risk, new_risk=b.risk, delta=delta,
+                               saved=saved, old_simulated=a.simulated, new_simulated=b.simulated))
     s_old, s_new = _schedule(old), _schedule(new)
     exp_new = {a.lot_id: a.expired for a in s_new.assignments}
     return WhatIfResult(
@@ -276,3 +278,25 @@ def what_if(req: WhatIfRequest, lots: list[TenderLot] | None = None, plan: list[
         saved_by_risk=[d.lot_id for d in deltas if d.saved],
         saved_by_schedule=[a.lot_id for a in s_old.assignments if a.expired and exp_new.get(a.lot_id) is False],
         old_schedule=s_old, new_schedule=s_new)
+
+
+# ---- what would save this tender ------------------------------------------------
+def save_tender(n: int, threshold: float, s: ORSettings, ctx: Context | None = None) -> list[SaveResult]:
+    from modules.proc_or.save import save_lot
+    ctx = ctx or build_context(s)
+    return [save_lot(t, ctx.as_of, ctx.settings, ctx.samples, ctx.cal, threshold, assumptions(ctx))
+            for t in ctx.lots if t.n == n]
+
+
+def save_all(threshold: float, s: ORSettings, ctx: Context | None = None) -> list[SaveResult]:
+    """Every open lot at or above the threshold (expired lots included: nothing left to save)."""
+    from modules.proc_or.save import save_lot
+    ctx = ctx or build_context(s)
+    out = []
+    for t in ctx.lots:
+        if t.status not in OPEN_STATUSES:
+            continue
+        r = lot_risk(t, ctx.as_of, ctx.settings, ctx.samples, ctx.cal)
+        if r.risk is not None and r.risk >= threshold:
+            out.append(save_lot(t, ctx.as_of, ctx.settings, ctx.samples, ctx.cal, threshold, assumptions(ctx)))
+    return out

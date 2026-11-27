@@ -1,0 +1,252 @@
+import logging
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from fastapi import Depends, FastAPI
+from fastapi.routing import APIRoute
+from fastapi.testclient import TestClient
+
+from app.access import ANY_SESSION, POLICY, PUBLIC, _inner_routes, api_routes, enforce_access
+from app.api import MODULES, app
+from modules.identity import contract
+from modules.identity.contract import ROLES, SESSION_COOKIE, SeedRefused
+from modules.identity.settings import get_identity_settings
+from modules.identity.testing import DEFAULT_PASSWORD, add_account, sign_in, signed_in_client, use_memory_identity
+
+BUSINESS_ROUTES = [
+    ("GET", "/tenders"), ("GET", "/alerts"), ("GET", "/tenders/{n}/alerts"), ("GET", "/alerts/stored"),
+    ("GET", "/alerts/{alert_id}/history"), ("POST", "/lots/{lot_id}/events"), ("GET", "/lots/{lot_id}/events"),
+    ("POST", "/alerts/{alert_id}/acknowledge"), ("GET", "/tenders/{n}/risk"), ("POST", "/or/schedule"),
+    ("POST", "/or/what-if"), ("GET", "/or/backtest"), ("GET", "/tenders/{n}/save"), ("GET", "/or/save"),
+    ("GET", "/rules/penalty"),
+]
+IDENTITY_ROUTES = [
+    ("POST", "/auth/login"), ("POST", "/auth/logout"), ("GET", "/auth/me"), ("POST", "/auth/invitations/accept"),
+    ("POST", "/admin/invitations"),
+]
+AUDIT_ROUTES = [("GET", "/audit/events"), ("GET", "/audit/events/{event_id}")]
+SAMPLE_PARAMS = {"n": "1", "lot_id": "1.1", "alert_id": "abc", "event_id": "abc"}
+GUARDED = sorted(key for key, rule in POLICY.items() if rule != PUBLIC)
+NON_PUBLIC_NON_ADMIN = [key for key in GUARDED if key[1] not in ("/auth/me", "/auth/logout")]
+
+
+def call(client, method, template):
+    path = template.format(**SAMPLE_PARAMS)
+    return client.request(method, path, json={}) if method == "POST" else client.request(method, path)
+
+
+def test_policy_covers_every_route_exactly():
+    found = api_routes(app.routes)
+    assert set(found) == set(POLICY) and len(found) == len(set(found))
+    assert set(BUSINESS_ROUTES + IDENTITY_ROUTES + AUDIT_ROUTES) <= set(found)
+    assert {k for k in POLICY if k[1].startswith("/health/")} == {("GET", f"/health/{m}") for m in MODULES}
+    assert _leaves(app.routes) <= {"/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc"}
+
+
+def _leaves(routes) -> set[str]:
+    """Paths of the entries that are neither an APIRoute nor a holder of routes."""
+    out: set[str] = set()
+    for entry in routes:
+        if inner := _inner_routes(entry):
+            out |= _leaves(inner)
+        elif not isinstance(entry, APIRoute):
+            out.add(entry.path)
+    return out
+
+
+def test_unlisted_route_is_refused(monkeypatch):
+    other = FastAPI(dependencies=[Depends(enforce_access)])
+
+    @other.get("/not-in-policy")
+    def not_in_policy() -> dict:
+        return {"secret": 1}
+
+    assert TestClient(other).get("/not-in-policy").status_code == 401
+    for roles in (["procurement_officer"], ["super_admin"]):
+        client, _ = signed_in_client(other, monkeypatch, roles)
+        assert client.get("/not-in-policy").status_code == 403
+
+
+@pytest.mark.parametrize(("method", "template"), GUARDED)
+def test_business_routes_refuse_without_session(monkeypatch, method, template):
+    repo = use_memory_identity(monkeypatch)
+    user, password = add_account(repo, ["procurement_officer"])
+    live = contract.login(user.email, password)
+    contract.logout(live.token)
+    expired = contract.login(user.email, password, now=datetime.now(UTC) - timedelta(hours=100))
+    for token in (None, "forged-token", live.token, expired.token):
+        client = TestClient(app, base_url="https://testserver")
+        if token:
+            client.cookies.set(SESSION_COOKIE, token)
+        assert call(client, method, template).status_code == 401, token
+
+
+@pytest.mark.parametrize(("method", "template"), BUSINESS_ROUTES + AUDIT_ROUTES)
+def test_super_admin_sees_no_business_data(monkeypatch, method, template):
+    client, _ = signed_in_client(app, monkeypatch, ["super_admin"])
+    assert call(client, method, template).status_code == 403
+
+
+@pytest.mark.parametrize("role", ROLES)
+@pytest.mark.parametrize(("method", "template"), NON_PUBLIC_NON_ADMIN)
+def test_matrix_refuses_and_allows(monkeypatch, method, template, role):
+    client, _ = signed_in_client(app, monkeypatch, [role])
+    status = call(client, method, template).status_code
+    rule = POLICY[(method, template)]
+    if rule == ANY_SESSION or role in rule:
+        assert status not in (401, 403)
+    else:
+        assert status == 403
+
+
+def test_validation_errors_are_redacted_on_the_app():
+    client = TestClient(app)
+    r = client.post("/auth/login", json={"password": "very-secret-pass-123"})
+    assert r.status_code == 422 and "very-secret-pass-123" not in r.text and "input" not in r.text
+    r = client.post("/auth/login", content="password=very-secret-pass-123", headers={"content-type": "text/plain"})
+    assert r.status_code == 422 and "very-secret-pass-123" not in r.text and "input" not in r.text
+
+
+def test_public_routes_answer_anonymously():
+    client = TestClient(app)
+    for path in ("/health", "/health/identity", "/docs"):
+        assert client.get(path).status_code == 200
+    assert client.get("/", follow_redirects=False).status_code == 307
+
+
+def test_startup_seeds_super_admin(monkeypatch):
+    repo = use_memory_identity(monkeypatch)
+    monkeypatch.setenv("IDENTITY_SUPERADMIN_EMAIL", "root@example.test")
+    monkeypatch.setenv("IDENTITY_SUPERADMIN_PASSWORD", DEFAULT_PASSWORD)
+    get_identity_settings.cache_clear()
+    for _ in range(2):
+        with TestClient(app, base_url="https://testserver") as client:
+            sign_in(client, "root@example.test", DEFAULT_PASSWORD)
+            assert client.get("/auth/me").json()["roles"] == ["super_admin"]
+    assert sum("super_admin" in rec.user.roles for rec in repo._users.values()) == 1
+
+
+def test_startup_without_configuration_starts(monkeypatch, caplog):
+    def boom(*a, **k):
+        raise AssertionError("repository touched")
+
+    monkeypatch.setattr("modules.identity.service.repository", boom)
+    with caplog.at_level(logging.WARNING):
+        with TestClient(app) as client:
+            assert client.get("/health").status_code == 200
+    assert "non configuré" in caplog.text
+
+
+def test_startup_refuses_half_configuration(monkeypatch):
+    use_memory_identity(monkeypatch)
+    monkeypatch.setenv("IDENTITY_SUPERADMIN_EMAIL", "root@example.test")
+    get_identity_settings.cache_clear()
+    with pytest.raises(SeedRefused) as exc:
+        with TestClient(app):
+            pass
+    assert DEFAULT_PASSWORD not in str(exc.value)
+
+
+# The permission matrix transcribed by hand from the plan, independent of app.access.
+_ALL_BUSINESS = frozenset({
+    "procurement_officer", "committee_secretariat", "evaluation_member", "technical", "finance", "director_general",
+    "legal_admin", "dalila_admin", "afi_agent",
+})
+_READ = frozenset({
+    "procurement_officer", "committee_secretariat", "evaluation_member", "technical", "finance", "director_general",
+})
+_PLAN = frozenset({"procurement_officer", "committee_secretariat", "director_general"})
+_HEALTH = ("inference", "language", "voice", "retrieval", "guards", "identity", "audit", "insights",
+           "proc_importers", "proc_rules", "proc_legal", "proc_contracts", "proc_or")
+LITERAL_MATRIX: dict[tuple[str, str], object] = {
+    ("GET", "/"): "public",
+    ("GET", "/health"): "public",
+    **{("GET", f"/health/{m}"): "public" for m in _HEALTH},
+    ("POST", "/auth/login"): "public",
+    ("POST", "/auth/invitations/accept"): "public",
+    ("GET", "/auth/me"): "any_session",
+    ("POST", "/auth/logout"): "any_session",
+    ("POST", "/admin/invitations"): frozenset({"super_admin"}),
+    ("GET", "/tenders"): _READ,
+    ("GET", "/alerts"): _READ,
+    ("GET", "/tenders/{n}/alerts"): _READ,
+    ("GET", "/alerts/stored"): _READ,
+    ("GET", "/alerts/{alert_id}/history"): _READ,
+    ("GET", "/lots/{lot_id}/events"): _READ,
+    ("POST", "/lots/{lot_id}/events"): frozenset({"procurement_officer", "committee_secretariat"}),
+    ("POST", "/alerts/{alert_id}/acknowledge"): frozenset({"procurement_officer", "director_general"}),
+    ("GET", "/tenders/{n}/risk"): _PLAN,
+    ("POST", "/or/schedule"): _PLAN,
+    ("POST", "/or/what-if"): _PLAN,
+    ("GET", "/or/backtest"): _PLAN,
+    ("GET", "/tenders/{n}/save"): _PLAN,
+    ("GET", "/or/save"): _PLAN,
+    ("GET", "/rules/penalty"): _READ | {"legal_admin"},
+    ("GET", "/audit/events"): frozenset({"director_general"}),
+    ("GET", "/audit/events/{event_id}"): frozenset({"director_general"}),
+}
+LITERAL_ROLE_ROUTES = [
+    key for key, rule in sorted(LITERAL_MATRIX.items()) if isinstance(rule, frozenset) and key[1] != "/admin/invitations"
+]
+
+
+def test_literal_matrix_equals_policy():
+    assert set(ROLES) == _ALL_BUSINESS | {"super_admin"}
+    assert len(LITERAL_MATRIX) == 15 + 2 + 2 + 1 + 6 + 2 + 6 + 1 + 2  # 15 public: "/", "/health", 13 modules
+    assert set(LITERAL_MATRIX) == set(POLICY)
+    for key, expected in LITERAL_MATRIX.items():
+        assert POLICY[key] == expected, key
+
+
+@pytest.mark.parametrize(("method", "template"), LITERAL_ROLE_ROUTES)
+def test_literal_matrix_through_the_app(monkeypatch, method, template):
+    allowed = LITERAL_MATRIX[(method, template)]
+    refused_role = sorted(set(ROLES) - allowed)[0]
+    allowed_role = sorted(allowed)[0]
+    client, _ = signed_in_client(app, monkeypatch, [refused_role])
+    assert call(client, method, template).status_code == 403
+    client, _ = signed_in_client(app, monkeypatch, [allowed_role])
+    assert call(client, method, template).status_code not in (401, 403)
+
+
+@pytest.mark.parametrize(("method", "template"), LITERAL_ROLE_ROUTES)
+def test_literal_matrix_every_role(monkeypatch, method, template):
+    allowed = LITERAL_MATRIX[(method, template)]
+    for role in ROLES:
+        client, _ = signed_in_client(app, monkeypatch, [role])
+        status = call(client, method, template).status_code
+        assert (status not in (401, 403)) == (role in allowed), role
+
+
+def test_unknown_path_without_session_is_404():
+    r = TestClient(app).get("/definitely-not-a-route")
+    assert r.status_code == 404 and r.status_code != 200
+
+
+@pytest.mark.parametrize("template", sorted({t for m, t in BUSINESS_ROUTES if m == "GET"}))
+def test_head_on_business_get_route_is_405(monkeypatch, template):
+    client, _ = signed_in_client(app, monkeypatch, ["procurement_officer"])
+    assert client.head(template.format(**SAMPLE_PARAMS)).status_code == 405
+
+
+def test_deactivated_user_with_live_session_gets_401(monkeypatch):
+    repo = use_memory_identity(monkeypatch)
+    user, password = add_account(repo, ["procurement_officer"])
+    grant = contract.login(user.email, password)
+    client = TestClient(app, base_url="https://testserver")
+    client.cookies.set(SESSION_COOKIE, grant.token)
+    assert client.get("/tenders").status_code not in (401, 403)
+    rec = repo._users[user.id]
+    repo._users[user.id] = rec.model_copy(update={"user": user.model_copy(update={"active": False})})
+    assert client.get("/tenders").status_code == 401
+
+
+@pytest.mark.parametrize("path", ["/openapi.json", "/redoc", "/docs"])
+def test_schema_and_docs_are_public(path):
+    assert TestClient(app).get(path).status_code == 200
+
+
+def test_super_admin_can_reach_invitation_creation(monkeypatch):
+    client, _ = signed_in_client(app, monkeypatch, ["super_admin"])
+    r = client.post("/admin/invitations", json={"email": "new@example.test", "roles": ["finance"]})
+    assert r.status_code not in (401, 403) and r.status_code == 201

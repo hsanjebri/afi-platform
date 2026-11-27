@@ -1,16 +1,24 @@
-"""identity: invite-only staff accounts and roles (stub).
+"""identity: invite-only staff accounts, sessions and roles. API keys for integrators are still planned.
 
 Staff accounts are created by invitation only. Integrators authenticate with API keys and have no
 account and no role. The super admin manages accounts only and sees no business data.
 """
+from datetime import datetime
 from typing import Literal, get_args
 
+from fastapi import Request
 from pydantic import AwareDatetime, BaseModel, Field, field_validator
 
-from kernel.health import ModuleHealth, stub_health
+from kernel.health import ModuleHealth
 
 SCHEMA = 'identity'  # PostgreSQL schema owned by this module
-PLANNED = ['authenticate', 'authenticate_api_key', 'get_user', 'has_role', 'invite', 'accept_invitation']
+PLANNED = ["authenticate_api_key"]
+
+MIN_PASSWORD_LENGTH = 12  # inclusive, counted in characters
+MAX_PASSWORD_LENGTH = 256  # inclusive
+MAX_EMAIL_LENGTH = 254
+MAX_DISPLAY_NAME_LENGTH = 120
+SESSION_COOKIE = "afi_session"
 
 
 # "director_general" and "procurement_officer" are used as strings by the alert audiences in proc_contracts.
@@ -64,10 +72,65 @@ class ApiClient(BaseModel):
     active: bool = True
 
 
-def authenticate(token: str) -> User:
-    """Resolve a session token to a user."""
+class IdentityError(Exception):
+    """Base of the identity errors. Messages are French and never contain a secret."""
+
+
+class NotAuthenticated(IdentityError):
+    """Bad credentials, unknown, expired or revoked session, inactive user."""
+
+
+class NotAllowed(IdentityError):
+    """Authenticated, but the role does not permit the action."""
+
+
+class InvitationRejected(IdentityError):
+    """Unknown, used or expired invitation token."""
+
+
+class InvalidInput(IdentityError):
+    """E-mail, display name, roles or password policy."""
+
+
+class AccountConflict(IdentityError):
+    """The e-mail already has an account."""
+
+
+class SeedRefused(IdentityError):
+    """Bad super-admin configuration at startup."""
+
+
+class SessionGrant(BaseModel):
+    token: str
+    user: User
+    expires_at: AwareDatetime
+
+
+class IssuedInvitation(BaseModel):
+    invitation: Invitation
+    token: str
+    link: str
+
+
+SeedOutcome = Literal["created", "exists", "not_configured"]
+
+
+def login(email: str, password: str, *, now: datetime | None = None) -> SessionGrant:
+    """Check the credentials and open a session."""
     from modules.identity import service
-    return service.authenticate(token)
+    return service.login(email, password, now=now)
+
+
+def authenticate(token: str, *, now: datetime | None = None) -> User:
+    """Resolve a session token to a user; raises NotAuthenticated."""
+    from modules.identity import service
+    return service.authenticate(token, now=now)
+
+
+def logout(token: str) -> None:
+    """Close a session. Idempotent: an unknown token is not an error."""
+    from modules.identity import service
+    return service.logout(token)
 
 
 def authenticate_api_key(key: str) -> ApiClient:
@@ -83,22 +146,45 @@ def get_user(user_id: str) -> User | None:
 
 
 def has_role(user: User, role: Role) -> bool:
-    """Role check used by every protected action."""
+    """Role check used by every protected action: active and holding the role."""
     from modules.identity import service
     return service.has_role(user, role)
 
 
-def invite(email: str, roles: list[Role], invited_by: str) -> Invitation:
+def has_any_role(user: User, roles: frozenset[Role]) -> bool:
+    """True when the user is active and holds at least one of the roles."""
+    from modules.identity import service
+    return service.has_any_role(user, roles)
+
+
+def invite(email: str, roles: list[Role], invited_by: str, *, now: datetime | None = None) -> IssuedInvitation:
     """Create an invitation; accounts exist only through invitations."""
     from modules.identity import service
-    return service.invite(email, roles, invited_by)
+    return service.invite(email, roles, invited_by, now=now)
 
 
-def accept_invitation(token: str, display_name: str, password: str) -> User:
+def accept_invitation(token: str, display_name: str, password: str, *, now: datetime | None = None) -> User:
     """Turn a valid invitation into a staff account."""
     from modules.identity import service
-    return service.accept_invitation(token, display_name, password)
+    return service.accept_invitation(token, display_name, password, now=now)
+
+
+def ensure_super_admin(*, now: datetime | None = None) -> SeedOutcome:
+    """First launch: create the super admin from the settings when none exists."""
+    from modules.identity import service
+    return service.ensure_super_admin(now=now)
+
+
+def current_user(request: Request) -> User:
+    """FastAPI dependency for other modules' routers: the signed-in user, or 401."""
+    from modules.identity.adapters.http import require_user
+    return require_user(request)
 
 
 def health() -> ModuleHealth:
-    return stub_health(__name__.split('.')[1], SCHEMA, PLANNED)
+    """Configuration only: no database probe, so /health does not degrade without Postgres."""
+    from modules.identity.settings import get_identity_settings
+    return ModuleHealth(
+        module=__name__.split('.')[1], status="ok", db_schema=SCHEMA,
+        details={"super_admin_configured": get_identity_settings().superadmin_configured, "planned": PLANNED},
+    )

@@ -1,13 +1,20 @@
 """FastAPI entry point: `uvicorn app.api:app --app-dir platform`. Routers come from modules."""
 import importlib
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import RedirectResponse
 
+from app.access import enforce_access
 from app.bus import connected
 from kernel.health import ModuleHealth
+from modules.audit.adapters.http import router as audit_router
+from modules.identity import contract as identity
+from modules.identity.adapters.http import redacted_validation_error
+from modules.identity.adapters.http import router as identity_router
 from modules.proc_contracts.adapters.http import router as contracts_router
 from modules.proc_or.adapters.http import router as or_router
 from modules.proc_rules.adapters.http import router as rules_router
@@ -20,17 +27,23 @@ MODULES = [
     "proc_importers", "proc_rules", "proc_legal", "proc_contracts", "proc_or",
 ]
 
+log = logging.getLogger(__name__)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    log.info("Super administrateur: %s", identity.ensure_super_admin())  # SeedRefused stops the start
     with connected("api", consume=True):
         yield
 
 
 app = FastAPI(title="AFI platform API", version="0.1.0", lifespan=lifespan,
-              description="Dalila and Rassed. Computations only: humans decide (BF18).")
-app.include_router(contracts_router)
-app.include_router(or_router)
-app.include_router(rules_router)
+              description="Dalila and Rassed. Computations only: humans decide (BF18).",
+              dependencies=[Depends(enforce_access)])
+app.add_exception_handler(RequestValidationError, redacted_validation_error)
+# the guard is attached again on each router: it runs once per request whatever FastAPI does with app-level dependencies
+for _router in (identity_router, contracts_router, or_router, rules_router, audit_router):
+    app.include_router(_router, dependencies=[Depends(enforce_access)])
 
 
 def module_health(name: str) -> ModuleHealth:
