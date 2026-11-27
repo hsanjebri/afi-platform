@@ -7,6 +7,7 @@ from kernel.config import get_settings
 from kernel.health import ModuleHealth
 from kernel.results import RuleResult
 from modules.proc_rules.adapters.yaml_catalogue import Catalogue, get_catalogue, normalize_status, status_flags
+from modules.proc_rules.models import AlertPolicy, DeadlineRule, DeadlineType
 
 PENALTY_CAP = Fraction(5, 100)  # "5% of the final contract amount excluding VAT" (AFI note)
 MILLIME = Decimal("0.001")
@@ -128,6 +129,53 @@ def evaluation_target(sent_for_evaluation: date | datetime, as_of: date,
         inputs={"sent_for_evaluation": sent, "evaluation_report": evaluation_report, "as_of": as_of},
         source=rule["source"], kind=rule["kind"], status=status, flags=status_flags(status),
         details={"evaluation_days": elapsed, "over_target": elapsed > rule["days"]},
+    )
+
+
+ESCALATION_AFTER_DAYS = 5  # not in the catalogue: assumption, to confirm with AFI (spec section VI)
+
+
+def alert_policy(cat: Catalogue | None = None) -> AlertPolicy:
+    raw = (cat or get_catalogue()).alert_levels
+    return AlertPolicy(reminder_days_before=raw["reminder_days_before"],
+                       escalation_after_days=ESCALATION_AFTER_DAYS, levels=raw["levels"],
+                       source="Catalogue alert_levels (spec section VI, internal parameters)")
+
+
+def get_deadline(rule_id: str, cat: Catalogue | None = None) -> DeadlineRule:
+    raw = (cat or get_catalogue()).deadline(rule_id)  # KeyError if unknown
+    return DeadlineRule(id=raw["id"], kind=raw["kind"], source=raw["source"],
+                        status=normalize_status(raw.get("status")), trigger=raw.get("trigger"),
+                        days=raw.get("days"), day_type=raw.get("day_type"), rule=raw.get("rule"))
+
+
+def alert_level(due: date | datetime, as_of: date, done: bool = False,
+                deadline_type: DeadlineType = "deadline", policy: AlertPolicy | None = None) -> RuleResult:
+    """Alert level for one deadline (internal parameters, not a legal deadline).
+    d = due - as_of: reminder if 1 <= d <= R, due if d = 0, overdue if -E <= d < 0, escalation if d < -E.
+    A checkpoint only gets reminder / due. A completed deadline gets no alert."""
+    p = policy or alert_policy()
+    d = (_as_date(due) - as_of).days
+    if done or d > p.reminder_days_before:
+        level = None
+    elif d > 0:
+        level = "reminder"
+    elif d == 0:
+        level = "due"
+    elif deadline_type == "checkpoint":
+        level = None
+    elif d >= -p.escalation_after_days:
+        level = "overdue"
+    else:
+        level = "escalation"
+    return RuleResult(
+        rule_id="alert_levels", value=level, unit="level",
+        formula=(f"d = due - as_of; reminder 1 <= d <= {p.reminder_days_before}; due d = 0; "
+                 f"overdue -{p.escalation_after_days} <= d < 0; escalation d < -{p.escalation_after_days}"
+                 + ("; checkpoint: reminder/due only" if deadline_type == "checkpoint" else "")),
+        inputs={"due": _as_date(due), "as_of": as_of, "done": done, "deadline_type": deadline_type},
+        source=p.source, kind=p.kind, status=p.status,
+        flags=["to_confirm", "escalation_after_days_assumed"], details={"days_left": d},
     )
 
 
