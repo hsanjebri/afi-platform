@@ -1,36 +1,54 @@
 # Audit module: append-only trail of who, what, sources, calculation and validation
 
 - **Issue:** #8 (kata `65z1`)
-- **Status:** Draft
+- **Status:** Draft, revised after Codex round 1 (see Design review)
 - **Kind / product:** foundations · platform
-- **Modules touched:** `platform/modules/audit` (built from the stub), `platform/modules/proc_contracts` (writes
-  entries), `platform/modules/proc_importers` (writes entries), `platform/app` (route, CLI), `platform/kernel`
-  (one setting, one test inventory line), `platform/conftest.py`, `README.md`, `.env.example`
+- **Modules touched:**
+  - `platform/modules/audit`: built from the stub;
+  - `platform/modules/proc_contracts`: writes entries and owns the repair pass;
+  - `platform/modules/proc_importers`: writes entries;
+  - `platform/app`: route and CLI;
+  - `platform/kernel`: one setting, its test, and one inventory line;
+  - `platform/conftest.py`, `README.md`, `.env.example`.
 - **Plan item:** S1-07 · phase 1 · wave 1
 - **Date:** 2026-11-27
 - **Base:** `origin/main` at `141f033`. Branch `issue-8-audit-module-append-only`, worktree
   `AFI-wt/issue-8-audit-module-append-only`.
-- **Scope ruling:** issue comment 7219601337 (decision-maker, posted before planning). Summarized in Context.
+- **Scope rulings:** issue comment 7219601337 (before planning) and comment 7220013386 (after audit round 1).
+  Both are summarized in Context.
 
 ## Context
 
-Every rule in `CLAUDE.md` that protects AFI ("facts from code", "humans decide", "cite the article and version")
-needs a trail somebody can read after the fact: who did what, on which record, from which sources, with which
-calculation and which code or rule version, and which person confirmed it. The `audit` module was declared for
-that purpose by #2, but only its contract exists. Its service raises `NotImplementedError`, and its schema holds
-nothing but the Alembic version table.
+Every rule in `CLAUDE.md` that protects AFI depends on a trail somebody can read after the fact: "facts from
+code", "humans decide", and "cite the article and version". The trail must show who did what, on which record,
+from which sources, with which calculation and which code or rule version, and which person confirmed it. The
+`audit` module was declared for this purpose by #2, but only its contract exists. Its service raises
+`NotImplementedError`, and its schema holds nothing but the Alembic version table.
 
-The scope ruling fixes the boundaries. Identity (#7, still open) is not a prerequisite: `actor` stays an opaque id
-string with `actor_kind`, with no foreign key to identity tables. #8 delivers the module itself: an append-only
-table in schema `audit` (migration `audit_0002`) on which UPDATE, DELETE and TRUNCATE are refused **by the
-database**, the three contract functions, a read-only API route, and health reporting a real status. Each entry
-renders as one readable line. A human-confirmed (BF18) action recorded without a `validation` block is refused.
-"Demo scenarios" means the actions that exist on `main` today; modules not yet built write their own entries in
-their own issues. Personal data is never copied into `details`: entries reference records by id.
+The first ruling (comment 7219601337) fixes the boundaries:
 
-The outcome: every state-changing action that exists today leaves an entry: acknowledging an alert, the daily
-alert sync, recording a confirmed life-cycle step, and the AFI import. Anyone can list those entries over the API
-or the CLI, one line each, and nobody can rewrite them through SQL.
+- Identity (#7, still open) is not a prerequisite. `actor` stays an opaque id string with `actor_kind`.
+- #8 delivers an append-only table in schema `audit` (migration `audit_0002`), on which UPDATE, DELETE and
+  TRUNCATE are refused by the database. It also delivers the three contract functions, a read-only API route,
+  and real health.
+- Each entry renders as one readable line.
+- A human-confirmed (BF18) action recorded without a `validation` block is refused.
+- "Demo scenarios" are the actions that exist on `main` today.
+- Personal data is never copied into `details`.
+
+The second ruling (comment 7220013386, after the red team) answers a question this plan had left open: an
+action commits before its audit entry is written, so what happens if the audit write fails? Audit writes become
+**idempotent and repairable from committed state**, not atomic:
+
+- `record` takes a deterministic `dedupe_key`. The key is unique in the store, and a second `record` with the
+  same key returns the existing entry.
+- Writers derive both the key and the entry from data they have already committed.
+- proc_contracts runs a repair pass from `sync_alerts`, and therefore from the daily worker. The pass re-emits any
+  missing entries for its committed history, so a gap left by a failed audit write closes on the next run.
+
+The outcome: every state-changing action that exists today leaves exactly one entry. Those actions are the alert
+history the daily sync commits, alert acknowledgement, a confirmed life-cycle step, and the AFI import. Entries
+can be listed over the API or the CLI, one line each, and nobody can rewrite them through SQL.
 
 ## Current state
 
@@ -39,224 +57,215 @@ All paths are relative to `platform/` in the worktree (`origin/main` at `141f033
 **The audit module (stub):**
 
 - `modules/audit/contract.py:13-14`: `SCHEMA = 'audit'`, `PLANNED = ['record', 'get_event', 'list_events']`.
-- `modules/audit/contract.py:16-17`: `ActorKind = Literal["user", "agent", "api_client", "system"]`,
-  `SourceKind = Literal["article", "rule", "document", "record", "web", "model"]`.
+- `modules/audit/contract.py:16-17`: `ActorKind` is user, agent, api_client or system. `SourceKind` is article,
+  rule, document, record, web or model.
 - `modules/audit/contract.py:20-31`: `SourceRef(kind, ref, version)`. An article must carry a version, and a
   version must not be blank.
-- `modules/audit/contract.py:34-38`: `Calculation(name, version, inputs, output)`.
-- `modules/audit/contract.py:41-45`: `Validation(by, at: AwareDatetime, decision: confirmed|rejected, comment)`.
-- `modules/audit/contract.py:48-63`: `AuditEvent(id: str|None, at, actor, actor_kind, module, action, target: str,
-  sources, calculation, validation, details)`. `target` has no `min_length` (:55). The `human_confirmed` property
-  (:61-63) is true only when a validation with `decision == "confirmed"` exists.
-- Nothing in the model or the service refuses a BF18 action that has no validation. As defined, the
-  `human_confirmed` property cannot even be true without one, so the rule must hinge on the action, not on that
-  property.
+- `modules/audit/contract.py:34-45`: `Calculation(name, version, inputs, output)` and
+  `Validation(by, at: AwareDatetime, decision: confirmed|rejected, comment)`.
+- `modules/audit/contract.py:48-63`: `AuditEvent(id, at, actor, actor_kind, module, action, target: str, sources,
+  calculation, validation, details)`.
+  - `target` has no `min_length` (:55).
+  - `human_confirmed` (:61-63) is derived from `validation`, so it cannot express "this action needed a
+    validation". The BF18 rule must hinge on the action instead.
 - `modules/audit/contract.py:66-82`: `record`, `get_event` and `list_events(target=None, *, module=None,
-  limit=100)` lazily import `modules.audit.service`.
-- `modules/audit/contract.py:85-86`: `health()` returns `stub_health(...)`.
-- `modules/audit/service.py:1-17`: every function calls `_planned()`, which raises `NotImplementedError`.
+  limit=100)` lazily import the service. `:85-86`: `health()` returns `stub_health(...)`.
+- `modules/audit/service.py:1-17`: every function raises `NotImplementedError`.
 - `modules/audit/migrations/audit_0001_schema.py`: the root revision only creates the schema. Its docstring says
-  the tables come "as `audit_0002` and later".
-- `modules/audit/tests/test_contract.py:18` (`test_health_reports_stub`) and `:31`
-  (`test_every_planned_function_is_a_stub`) assert the stub. Both break once the module is built. The model tests
-  at `:36-71` stay valid.
+  tables come "as `audit_0002` and later".
+- `modules/audit/tests/test_contract.py:18,31`: two tests assert the stub. The model tests at `:36-71` stay valid.
 
 **Platform conventions to follow:**
 
-- `kernel/health.py:6`: `HealthStatus = Literal["ok", "degraded", "down", "stub"]`. There is no `up`; the
-  ruling's "health `up`" means `ok`, as the built modules report it.
-- `modules/proc_contracts/service.py:446-454`: real health tries the store. It returns `ok` with counts, or
-  `down` with `details={"error": type(e).__name__}` ("error type only: messages can carry connection strings").
-- `modules/proc_contracts/service.py:28-33`: `repository()` picks the JSON or SQL adapter from settings. The
-  service functions take an injectable `repo`.
+- `kernel/health.py:6`: `HealthStatus` is ok, degraded, down or stub. There is no `up`, so the ruling's "`up`"
+  is `ok`.
+- `modules/proc_contracts/service.py:446-454`: real health tries the store. It returns `ok`, or `down` with
+  `details={"error": type(e).__name__}` only.
+- `modules/proc_contracts/service.py:28-33`: `repository()` picks the adapter from settings, and the service
+  functions take an injectable `repo`.
 - `modules/proc_contracts/adapters/sql.py`: SQLAlchemy Core `Table`s on `MetaData(schema=SCHEMA)`.
-  `SqlRepository(engine=None)` falls back to `kernel.db.get_engine()` (`kernel/db.py:9-13`). Writes go through
-  `with self.engine.begin()`.
+  `SqlRepository(engine=None)` falls back to `kernel.db.get_engine()` (`kernel/db.py:9-13`).
 - `modules/proc_contracts/migrations/proc_contracts_0002_alerts.py`: the pattern for a table migration.
-  `op.create_table(..., schema=SCHEMA)`, `_JSON = sa.JSON().with_variant(JSONB(), "postgresql")`,
-  `sa.DateTime(timezone=True)`, named indexes, and a downgrade that drops in reverse order.
-- `kernel/migrations` (`owners()`, shared `env.py`): one Alembic history per module, one head each,
-  `transactional_ddl=True`.
-- There is no trigger, RULE, function, GRANT or REVOKE in any migration today. This plan sets the first
-  append-only precedent.
-- `kernel/tests/test_migrations_all.py:33-38`: the per-schema `EXPECTED_RELATIONS`, which today maps `audit` to
-  `{"alembic_version"}`.
-  - `:70-73`: only relkinds `r, p, v, m, f` are inventoried. Sequences, functions and triggers are not, so the
-    trigger function adds no inventory entry. The new table must be added.
-- `app/tests/test_schema_isolation.py:27`: SQL-looking literals (starting with CREATE, SELECT and the like) in
-  module code must not name another module's schema. Literals that name `audit.` inside `modules/audit` are
-  fine.
-- `kernel/config.py:65-76`: `Settings`, with flat fields read by `validation_alias` (for example
-  `events_transport` at :72). `get_settings()` is cached with `@lru_cache` (:116-117).
-- `conftest.py:20-24`: the suite forces `AS_OF`, `RASSED_TENDER_SOURCE=json` and `EVENTS_TRANSPORT=memory` so a
-  developer `.env` cannot change test behaviour.
-- `modules/proc_contracts/tests/test_stored_alerts_sql.py:17-30`: the DB test pattern.
-  - `pytestmark = [pytest.mark.integration, skipif(not db_available())]`.
-  - The fixture runs `temporary_database()`, then `guarded_engine(url)`, then `migrations.upgrade(engine=eng)`.
-  - `kernel/testing.py:117,160` hold these helpers.
-- CI (`.github/workflows/tests.yml`) starts PostgreSQL and Redis with `docker compose up -d --wait`, sets
-  `AFI_TESTS_FORBID_SKIPS=1` and runs `lint-imports` then `pytest -rs`. DB tests run in CI, and a skip there
-  fails the job.
-- `pyproject.toml` `[tool.importlinter]`: an independence contract over all modules, with
-  `ignore_imports = ["modules.** -> modules.*.contract"]`. `proc_contracts` and `proc_importers` may import
-  `modules.audit.contract` and nothing else of audit. Their tests live inside their modules, so they cannot import
-  `modules.audit.service` either.
+  `op.create_table(..., schema=SCHEMA)`, a JSON/JSONB variant, `DateTime(timezone=True)`, named indexes, and a
+  downgrade in reverse order.
+- There is no trigger, RULE, function, GRANT or REVOKE in any migration today.
+- `kernel/tests/test_migrations_all.py:33-38`: `EXPECTED_RELATIONS` per schema; `audit` is
+  `{"alembic_version"}`. `:70-73` inventories only relkinds `r, p, v, m, f`, so functions, triggers and sequences
+  are not listed, but a new table must be.
+- `app/tests/test_schema_isolation.py:27`: an SQL-looking literal in module code must not name another module's
+  schema.
+- `kernel/config.py:65-76`: `Settings` has flat fields with `validation_alias` (`events_transport` at :72), and
+  `get_settings()` is `@lru_cache`d (:116-117).
+- `kernel/tests/test_config.py:49-51` asserts the **exact** set of `Settings` fields, so adding a field must
+  update this test.
+- `conftest.py:20-24`: the suite forces `AS_OF`, `RASSED_TENDER_SOURCE=json` and `EVENTS_TRANSPORT=memory`.
+- `modules/proc_contracts/tests/test_stored_alerts_sql.py:17-30`: the database test pattern. It uses
+  `pytestmark` (integration, skip without a database) and builds its engine with `temporary_database()`, then
+  `guarded_engine(url)`, then `migrations.upgrade(engine=eng)`.
+- CI runs PostgreSQL and Redis with `AFI_TESTS_FORBID_SKIPS=1`, so integration tests run there, and a skip fails
+  the job.
+- `pyproject.toml` `[tool.importlinter]`: modules are independent except
+  `modules.** -> modules.*.contract`.
+  - proc_contracts and proc_importers, **including their tests**, may import only `modules.audit.contract`.
+  - The root `conftest.py` is outside the linted packages.
 
-**The actions that exist on `main` today (the "demo scenarios"):**
+**The committed history these entries derive from:**
 
-- `modules/proc_contracts/service.py:426-442` `acknowledge_alert(alert_id, by, note, repo, now)`.
-  - It refuses a blank `by` and an unknown, resolved or already acknowledged alert before any write.
-  - It writes status and history with `repo.save_alerts(...)` at :442.
-  - It publishes no bus event.
-  - Callers: API `POST /alerts/{alert_id}/acknowledge` (`modules/proc_contracts/adapters/http.py:76-88`, actor
-    `body.by`, client-supplied) and CLI `rassed ack --by` (`app/cli.py:62-70`).
-- `modules/proc_contracts/service.py:346-408` `sync_alerts(as_of, repo)`.
-  - It refuses a day earlier than the last sync (:350-353).
-  - It saves the changes at :398 (`saved = repo.save_alerts(changes)`) and publishes `alert_raised` only for
-    raised, seen-again and level-changed alerts (:400-405).
-  - Resolutions are counted but not published.
-  - History entries are stamped `_day_stamp(as_of)`, an aware UTC midnight (:327-329), and carry `by=None`.
-  - Caller: the worker task `proc_contracts.daily_alerts` (`app/worker.py:66-72`), with no actor.
-- `modules/proc_contracts/service.py:206-217` `record_event(event, as_of, repo)`.
-  - This is the human step confirmation (BF18).
-  - `check_request` (:110-117) refuses `confirmed=False` and a blank `recorded_by`. It saves at :215 and
-    publishes `proc_contracts.step_recorded` at :216.
-  - Callers: API `POST /lots/{lot_id}/events` (`http.py:44-48`, actor `body.recorded_by`) and CLI
-    `record-step --by --confirm` (`app/cli.py:88-97`).
-- `modules/proc_importers/service.py:25-32` `run_import(from_raw)`.
-  - It reads the clean files and calls `contracts.replace_all` (writes lots and plan items).
-  - It returns an `ImportReport` (`modules/proc_importers/contract.py:13-20`; `conflicts` and `orphan_events` are
-    lists).
-  - Caller: CLI `import-afi` only.
-- Everything else on `main` is a read or a pure computation (lists, risk, schedule, what-if, penalty). Writing an
-  audit entry for reads is not asked for.
-
-**The API and CLI:**
-
-- `app/api.py:11-13,31-33`: module routers are imported from `modules/<m>/adapters/http.py` and mounted with
-  `include_router` and no prefix.
-- `app/api.py:16-20`: `MODULES` already lists `audit`. `:47-49` registers `/health/{name}`.
-- `app/api.py:52-56`: `/health` is `degraded` when any module is `down` or `degraded`.
-- `app/tests/test_api.py:26` asserts `/health` is `ok` under the test settings, so audit health must be `ok`
-  under the test configuration.
-- No route has an auth dependency (identity is a stub). A 404 is `HTTPException(404, ...)`.
-- `app/cli.py:100-151`: argparse subcommands with lazy contract imports, French output, and exit code 2 on
-  refusal.
+- `modules/proc_contracts/contract.py:237`: `AlertAction` is one of `raised`, `level_changed`, `seen_again`,
+  `acknowledged` or `resolved`.
+- `contract.py:270-276`: `AlertHistoryEntry(id, alert_id, at, action, by, note)`.
+- `modules/proc_contracts/adapters/memory.py:47` assigns history ids. `adapters/sql.py:199-207` inserts rows and
+  reads them back with their ids, ordered by id.
+- `RecordedEvent.id` (`contract.py:167`) is assigned by `memory.py:22` and `sql.py:162` (`RETURNING`).
+- Re-import deletes only `tender_lots` and `plan_items` (`sql.py:134-135`), so history and events survive it.
+- `modules/proc_contracts/service.py:426-442` `acknowledge_alert`:
+  - it refuses a blank `by` and an unknown, resolved or already acknowledged alert before any write;
+  - it saves at :442;
+  - **retrying after a success is refused** (:438-439).
+  - Callers: `http.py:76-88`, actor `body.by`, and `app/cli.py:62-70`.
+- `service.py:346-408` `sync_alerts`:
+  - it refuses a backwards day (:350-353);
+  - every history row it writes is stamped `_day_stamp(as_of)`, an aware UTC midnight (:327-329), with
+    `by=None`;
+  - it saves at :398 and publishes for raised, seen-again and level-changed alerts (:400-405).
+  - A same-day rerun is a no-op for unchanged alerts, so **a retry cannot rebuild per-change information from
+    transient state**.
+  - Caller: worker `proc_contracts.daily_alerts` (`app/worker.py:66-72`), which calls `sync_alerts()`.
+- `service.py:206-217` `record_event`:
+  - `check_request` (:110-117) refuses `confirmed=False` and a blank `recorded_by`;
+  - it saves at :215 and publishes at :216.
+  - Callers: `http.py:44-48` and `app/cli.py:88-97`.
+- Alert classification lives on the alert, not on the history row: `StoredAlert.kind`, `rule_status` and `flags`
+  (`contract.py:259-264`).
+  - The control-commission alert can carry `legal` and `to_confirm` with the `complete_file_not_validated` flag
+    and no `legal_reference` (`service.py:293`).
+- `modules/proc_importers/service.py:25-32` `run_import(from_raw)` calls `contracts.replace_all` and returns an
+  `ImportReport` (`proc_importers/contract.py:13-20`).
+  - Neither the report nor the store keeps an import run id.
 
 **What does not exist:**
 
-- No audit table, adapter, store selector or memory store. There is no `audit_0002`.
-- No append-only mechanism anywhere in the database (no trigger, rule or revoke), and no per-module database role.
-  Every module connects as the same user.
-- No enforcement of "BF18 action needs a validation".
-- No one-line renderer for an `AuditEvent`.
-- No audit route, no audit CLI command, and no screen. `web/` is placeholders only.
-- No caller of `modules.audit.contract` anywhere.
-- No transaction that spans two modules. A proc_contracts write and an audit write are two commits.
-- No authenticated actor. `by` and `recorded_by` are free text sent by the client, and the worker and the import
-  have no actor at all.
-- No kernel clock or id helper, and no code or rule-catalogue version other than the package version
-  (`afi-platform 0.1.0`, `pyproject.toml:6-7`).
+- No audit table, adapter, store selector, memory store, dedupe key or renderer, and no BF18 enforcement.
+- No append-only mechanism and no per-module database role anywhere.
+- No audit route or CLI command, and no screen (`web/` is placeholders).
+- No caller of `modules.audit.contract`.
+- No transaction spanning two modules.
+- No authenticated actor: `by` and `recorded_by` are client free text, and the worker and the import have no
+  actor.
+- **No persisted import run id.** An import leaves no row of its own.
+- No version for code or for the rule catalogue other than the package version (`afi-platform 0.1.0`,
+  `pyproject.toml:6-7`).
 
 ## Approach
 
-Build the module along the same lines as `proc_contracts`. The contract carries the models, the pure checks and
-the line renderer. The service picks a store and enforces the rules. There are two adapters: SQL for real runs,
-and memory for the test suite and for running without a database. The table is append-only through database
-triggers. Existing actions call `modules.audit.contract.record` right after their own write commits.
+Build the module along proc_contracts lines. The contract holds the models, the pure checks and the renderer. The
+service picks a store (SQL, or memory for the suite) and enforces the rules. The table is append-only through
+database triggers.
+
+Writers never build an entry from transient state. Each committed history row maps to exactly one entry, through
+one builder, under one deterministic key. The same code path writes entries right after a commit and closes gaps
+later.
 
 **Rules this change guarantees.** Each rule has a named test.
 
-1. **Append-only in the database.** On `audit.events`, any UPDATE, DELETE or TRUNCATE statement fails with
-   SQLSTATE `42501`, whoever issues it through SQL, and the row is unchanged afterwards. The table is protected by
-   statement-level `BEFORE UPDATE OR DELETE` and `BEFORE TRUNCATE` triggers that raise. They fire even when no row
-   matches. Test: `modules/audit/tests/test_store_sql.py::test_update_delete_truncate_are_refused` (U2).
-2. **No mutation path in code.** The store protocol has `append`, `get`, `list` and `ping` only, and the contract
-   exposes `record`, `get_event` and `list_events` only. The memory store hands out copies, so mutating a returned
-   event never changes what is stored. Tests: `test_service.py::test_returned_event_is_a_copy` (U1) and
-   `test_api_audit.py::test_audit_routes_are_read_only` (U3).
-3. **BF18 refusal.** `record` raises `AuditRejected`, and stores nothing, when `requires_validation(event.action)`
-   is true and `event.validation is None`.
-   - `requires_validation(action)` is true when `action` is in `CONFIRMATION_ACTIONS` (exactly
-     `{"proc_contracts.step_recorded", "human.confirmed"}`), or when the last dot-separated segment of `action` is
-     one of `awarded`, `approved`, `signed`, `notified`, `paid` or `confirmed`.
-   - Tests: `test_contract.py::test_requires_validation_boundaries` and
-     `test_service.py::test_bf18_action_without_validation_is_refused_and_not_stored` (U1).
-4. **No personal data in `details`.** `record` raises `AuditRejected` when any key of `details`, at any nesting
-   depth and compared case-insensitively, is in `FORBIDDEN_DETAIL_KEYS`. Exactly:
+1. **Append-only in the database.** On `audit.events`, every UPDATE, DELETE or TRUNCATE statement fails with
+   SQLSTATE `42501`, including one that matches no row, and stored rows are unchanged afterwards.
+   Test: `modules/audit/tests/test_store_sql.py::test_update_delete_truncate_are_refused` (U4).
+2. **No mutation path, no shared aliases.**
+   - The store protocol has only `append`, `get`, `list`, `existing` and `ping`. The contract exposes only
+     `record`, `get_event`, `list_events` and `existing_keys`.
+   - The memory store keeps each event as its JSON string and parses a new object on every read, so no caller
+     ever holds a reference into stored data.
+   - Tests: `test_service.py::test_stored_history_survives_mutation_of_input_and_output` (U3) and
+     `test_api_audit.py::test_audit_routes_are_read_only` (U5).
+3. **Idempotent record.**
+   - `AuditEvent.dedupe_key` is required (1 to 200 characters) and unique in the store.
+   - `record` on a key already stored returns the stored entry unchanged and stores nothing, even when the new
+     event's other fields differ.
+   - Two concurrent records of one key store one row: `ON CONFLICT DO NOTHING`, then a select.
+   - Tests: `test_service.py::test_same_key_returns_existing_entry` (U3), and the same case on SQL in U4.
+4. **BF18 refusal.** `record` raises `AuditRejected`, and stores nothing, when `requires_validation(action)` is true
+   and `validation is None`. The check runs before the key lookup.
+   - `requires_validation(action)` is true when the action is in `CONFIRMATION_ACTIONS` (exactly
+     `{"proc_contracts.step_recorded", "human.confirmed"}`), or when its last dot-separated segment is one of
+     `awarded`, `approved`, `signed`, `notified`, `paid` or `confirmed`.
+   - Tests: `test_contract.py::test_requires_validation_boundaries` (U1) and
+     `test_service.py::test_bf18_action_without_validation_is_refused_and_not_stored` (U3).
+5. **No personal data in `details`.** `record` raises `AuditRejected` when any key of `details`, at any depth
+   (inside dicts and lists) and compared case-insensitively, is one of:
    `{"name", "full_name", "first_name", "last_name", "phone", "telephone", "email", "cin", "rne", "address",
    "awardee", "bidder", "bidders", "note", "comment", "message"}`.
-   - Free-text notes are never copied. Callers record `has_note: bool` instead.
+   - A human free-text note is never copied. Writers record `has_note: bool` instead.
    - Tests: `test_contract.py::test_forbidden_detail_keys_nested_and_case_insensitive` (U1), and one test per
-     caller in U4 and U5 that checks a note is not copied.
-5. **One line per entry.** `render_line(event, lang="fr"|"ar")` returns a string with no control character, a
-   newline included. It contains the time (UTC), actor kind and actor, action, target, sources (with versions),
-   calculation (name and version), and validation (or its absence).
-   - Test: `test_render.py::test_line_is_single_line_even_with_newlines_in_fields` (U1), plus a golden test of the
-     exact French and Arabic lines.
-6. **No action reports success without its audit entry.** In every wired caller the audit write happens after the
-   action's own write has committed. If `record` raises, the exception propagates to the caller after one
-   `logger.exception` line carrying action and target (never details). The action's state change stays committed;
-   the caller does not get a success.
-   - Tests: `test_audit_trail.py::test_acknowledge_fails_loudly_when_audit_fails` (U4) and
-     `test_import_audit.py::test_import_fails_loudly_when_audit_fails` (U5).
-   - Rejected alternative: writing in one transaction. That would need one connection shared across two module
-     schemas, which the module boundary forbids.
-   - Rejected alternative: writing the audit entry first. That would leave entries that claim actions which then
-     failed.
-   - An outbox is the real fix and is recorded as out of scope.
-7. **Ordering and ids.** `id` is the database identity as a decimal string. `list_events` returns the most
-   recently **recorded** first (by id, not by the caller-supplied `at`, which can be a back-dated day stamp).
-   - `get_event` returns `None` for an id that is unknown, not decimal, or beyond bigint.
+     writer that checks a note is not copied (U6, U7).
+6. **One line per entry.** `render_line(event, lang)` returns text with no character of Unicode category `Cc`,
+   `Zl` or `Zp`. That covers `\n`, `\r`, `\t`, U+0085, U+2028 and U+2029.
+   - Tests: `test_render.py::test_line_is_single_line_whatever_the_fields_hold` (U1) and the golden lines in French
+     and Arabic.
+7. **Every committed action eventually has exactly one entry.**
+   - Each wired action writes its entries immediately after its own commit.
+   - If that write fails, the exception reaches the caller after one `logger.exception` line naming the action
+     and the target (never details). The state stays committed.
+   - Gaps in proc_contracts history close on the next `sync_alerts` run, which ends with the repair pass. That
+     includes the daily worker, which calls `sync_alerts`.
+   - A failed import's entry is written when the import is rerun: same committed result, same key.
+   - The dedupe key guarantees that neither path duplicates.
+   - Tests: `test_audit_repair.py::test_failed_acknowledge_audit_is_closed_by_next_sync_without_duplicate`,
+     `::test_sync_failing_midway_is_completed_by_rerun_without_duplicate` and
+     `::test_failed_step_audit_is_closed_by_next_sync` (U6), and
+     `test_import_audit.py::test_failed_import_audit_is_closed_by_rerun_without_duplicate` (U7).
+8. **Ordering, ids and bounds.**
+   - `id` is the database identity as a decimal string.
+   - `list_events` returns the most recently recorded first: by id, not by the caller's `at`, which a repaired
+     entry back-dates.
+   - `get_event` gives `None` for an id that is unknown, not decimal, or beyond bigint.
    - `list_events` raises `ValueError` unless `1 <= limit <= 1000`.
-   - Tests: `test_service.py::test_list_order_filters_and_limit_bounds` and `test_get_event_bad_ids` (U1). U2
-     re-runs the same suite on SQL.
-8. **The test suite never touches a shared database through audit.** `conftest.py` forces `AUDIT_STORE=memory`,
-   the same way it forces `EVENTS_TRANSPORT`. SQL tests build `SqlAuditStore(engine)` on a temporary database.
+   - Tests: `test_service.py::test_list_order_filters_and_limit_bounds` and `::test_get_event_bad_ids` (U3), and on
+     SQL in U4.
+9. **The suite never writes audit entries to a shared database, and every test starts from an empty store.**
+   - `conftest.py` forces `AUDIT_STORE=memory`.
+   - An autouse fixture there resets the memory store before each test. Every new `InMemoryRepository` numbers
+     its history from 1, so without the reset a stale key from an earlier test would mask a missing entry.
+   - Test: `test_audit_trail.py::test_entries_do_not_leak_between_tests` (U6). It runs two tests that each create
+     history id 1, and both see their own entry.
 
-**Contract additions** (`modules/audit/contract.py`), all typed:
+**Contract** (`modules/audit/contract.py`), all typed:
 
-- `AuditEvent.recorded_at: AwareDatetime | None = None`. It is set by the store (database `now()`, or
-  `datetime.now(UTC)` in memory) and kept beside the caller's `at`.
-- `AuditEvent.target` gets `min_length=1`.
+- `AuditEvent` gains:
+  - `dedupe_key: str = Field(min_length=1, max_length=200)`, required;
+  - `recorded_at: AwareDatetime | None = None`, set by the store;
+  - `target` gets `min_length=1`.
 - `class AuditRejected(ValueError)`.
 - `CONFIRMATION_ACTIONS`, `BF18_VERBS`, `FORBIDDEN_DETAIL_KEYS`, `MAX_LIMIT = 1000`.
-- `requires_validation(action: str) -> bool`.
-- `check_event(event: AuditEvent) -> None`: rules 3 and 4, and raises `AuditRejected`.
-- `render_line(event: AuditEvent, lang: Literal["fr", "ar"] = "fr") -> str`.
-- `class AuditEntry(AuditEvent)` with `line: str`: the API response shape.
-- `health()` delegates to `service.health()`. `PLANNED` is removed (only the stub test reads it).
+- `requires_validation(action) -> bool`.
+- `check_event(event) -> None`: rules 4 and 5.
+- `render_line(event, lang: Literal["fr","ar"] = "fr") -> str`.
+- `class AuditEntry(AuditEvent)` with `line: str`.
+- `existing_keys(keys: list[str]) -> set[str]`: which of these keys are already stored. An empty list gives an
+  empty set.
+- `health()` delegates to the service. `PLANNED` is removed.
 
-**Store selection.**
+**Store and setting.**
 
-- New setting `Settings.audit_store: Literal["db", "memory"] = Field("db", validation_alias="AUDIT_STORE")`.
-- `service.store()` returns `SqlAuditStore()` for `db`. For `memory` it returns the process-wide
-  `MemoryAuditStore` singleton, protected by a lock.
-- The service functions take an injectable `store=` argument, like `repo=` in proc_contracts.
-- Production default is `db`. `memory` exists for the suite, and for a developer who runs the API without
-  PostgreSQL.
-
-**Health.**
-
-- `ok` with `details={"store": "db"|"memory"}`, plus `"events": <count>` for memory, when `store.ping()`
-  succeeds.
-- `down` with `details={"store": ..., "error": type(e).__name__}` when it fails.
-- `db_schema="audit"` in both cases.
+- `Settings.audit_store: Literal["db","memory"] = Field("db", validation_alias="AUDIT_STORE")`.
+- `service.store()` returns `SqlAuditStore()`, or the process-wide `MemoryAuditStore` singleton protected by a
+  lock.
+- Every service function takes an injectable `store=`.
+- Health is `ok` with `details={"store": ...}` (plus `"events": n` in memory) when `ping()` succeeds. Otherwise it
+  is `down` with `{"store": ..., "error": type(e).__name__}`. `db_schema="audit"` in both cases.
 
 **Table `audit.events`** (migration `audit_0002_events`, `down_revision="audit_0001"`):
 
 | column | type | null |
 | --- | --- | --- |
 | `id` | `BigInteger`, primary key, `Identity(always=True)` | no |
+| `dedupe_key` | `Text`, unique constraint `uq_audit_events_dedupe_key` | no |
 | `recorded_at` | `DateTime(timezone=True)`, `server_default=sa.text("now()")` | no |
 | `at` | `DateTime(timezone=True)` | no |
-| `actor` | `Text` | no |
+| `actor`, `module`, `action`, `target` | `Text` | no |
 | `actor_kind` | `Text`, CHECK in the four `ActorKind` values | no |
-| `module`, `action`, `target` | `Text` | no |
-| `sources` | JSONB | no |
-| `calculation` | JSONB | yes |
-| `validation` | JSONB | yes |
-| `details` | JSONB | no |
+| `sources`, `details` | JSONB | no |
+| `calculation`, `validation` | JSONB | yes |
 
 Indexes: `ix_audit_events_target_id` on `(target, id)` and `ix_audit_events_module_id` on `(module, id)`.
 
@@ -273,16 +282,15 @@ CREATE TRIGGER events_no_truncate BEFORE TRUNCATE ON audit.events
   FOR EACH STATEMENT EXECUTE FUNCTION audit.refuse_change();
 ```
 
-The downgrade drops the table (which drops its triggers; DROP is not refused), then
-`DROP FUNCTION audit.refuse_change()`.
+`INSERT ... ON CONFLICT (dedupe_key) DO NOTHING` never updates, so the trigger does not fire on a duplicate. The
+downgrade drops the table, which drops its triggers (DROP is not refused), then the function.
 
-Stated limit: a role that owns the table can still `ALTER TABLE ... DISABLE TRIGGER` or drop it. Closing that
-needs a separate owner role, which `docs/plans/2026-11-27-issue-3-*.md` keeps out of scope.
+Stated limit: the role that owns the table can still `DISABLE TRIGGER` or drop it. Closing that needs a separate
+owner role, which #3's plan keeps out of scope.
 
-**Rendering.** The separator is `" · "`. Every field is cleaned: each Unicode control character (category `Cc`)
-becomes a space, and runs of spaces collapse to one. The time is `at` converted to UTC, as
-`YYYY-MM-DD HH:MM UTC`. A source renders as `{kind} {ref}`, plus ` ({version})` when it has a version, and sources
-are joined with `", "`.
+**Rendering.** The separator is `" · "`. In every field, each character of category `Cc`, `Zl` or `Zp` becomes a
+space, and runs of spaces collapse to one. The time is `at` converted to UTC, as `YYYY-MM-DD HH:MM UTC`. A source
+renders as `{kind} {ref}`, plus ` ({version})` when it has a version, and sources are joined with `", "`.
 
 | part | French (`fr`) | Arabic (`ar`) |
 | --- | --- | --- |
@@ -290,419 +298,604 @@ are joined with `", "`.
 | no source | `aucune` | `لا شيء` |
 | calculation | `calcul : {name} {version}` | `الحساب : {name} {version}` |
 | no calculation | `calcul : aucun` | `الحساب : لا يوجد` |
-| confirmed | `validé par {by} le {YYYY-MM-DD HH:MM UTC}` | `صادق عليه {by} في {…}` |
-| rejected | `refusé par {by} le {…}` | `رفضه {by} في {…}` |
+| confirmed | `validé par {by} le {time}` | `صادق عليه {by} في {time}` |
+| rejected | `refusé par {by} le {time}` | `رفضه {by} في {time}` |
 | no validation | `sans validation humaine` | `دون مصادقة بشرية` |
 
 The line is `{time} · {actor_kind}:{actor} · {action} · {target} · {sources} · {calculation} · {validation}`.
 Identifiers and action names stay in English in both languages.
 
-**The entries the existing actions write.** Every entry has `module` set to the writing module.
+**Entries, keys and the repair pass.**
 
-The calculation version is `CODE_VERSION = f"afi-platform {importlib.metadata.version('afi-platform')}"`, falling
-back to `"afi-platform unknown"` when the package metadata is missing. It is defined once per caller module, in
-its audit helper file.
+`CODE_VERSION = f"afi-platform {importlib.metadata.version('afi-platform')}"`, falling back to
+`"afi-platform unknown"`.
 
-| action (`action`) | actor / actor_kind | target | sources | calculation | validation | details (exact keys) |
-| --- | --- | --- | --- | --- | --- | --- |
-| `proc_contracts.alert_acknowledged` | `by.strip()` / `user` | `alert:{id}` | `record alert:{id}`, `record lot:{lot_id}`, `rule {rule_id}` | none | none: acknowledging is not a BF18 decision, nothing is sent | `alert_key`, `milestone`, `level`, `status_before`, `status_after`, `has_note` |
-| `proc_contracts.alert_raised` / `_level_changed` / `_seen_again` / `_resolved` (one per saved change) | `system` / `system` | `alert:{id}` | `record lot:{lot_id}`, `rule {rule_id}`, plus `article {legal_reference.article}` with `version=legal_reference.version` when the alert has a legal reference | `proc_contracts.lot_alerts`, `CODE_VERSION`, inputs `{as_of, milestone, due}`, output `{level, days_left}` (resolved: `{status: "resolved"}`) | none | `alert_key`, `milestone`, `level`, `previous_level` (level change only), `status` |
-| `proc_contracts.alerts_synced` (one per run, after the per-alert entries) | `system` / `system` | `alerts:{as_of}` | `rule alert_policy` | `proc_contracts.sync_alerts`, `CODE_VERSION`, inputs `{as_of}`, output = the report's counts | none | the `AlertSyncReport` counts (`active`, `raised`, `level_changed`, `seen_again`, `resolved`, `unchanged`, `published`) |
-| `proc_contracts.step_recorded` | `recorded_by` / `user` | `lot:{lot_id}` | `record lot:{lot_id}` | `proc_contracts.derive_status`, `CODE_VERSION`, inputs `{step, on, previous}`, output `{status_before, status_after}` | `Validation(by=recorded_by, at=recorded_at as UTC, decision="confirmed")` | `event_id`, `step`, `on`, `previous`, `correction`, `flags`, `has_note` |
-| `proc_importers.import_run` | `system` / `system` | `import:{as_of}` | `document tenders_2026.json`, `document plan_2026.json` | none | none | `regenerated_from_raw`, `tender_lots`, `plan_items`, `reapplied_steps`, `conflicts` (count), `orphan_events` (count) |
+*Alert history row → entry* (`proc_contracts/audit_trail.py`, `alert_history_event(alert, row, repaired)`):
 
-Per-alert sync entries use `at = _day_stamp(as_of)`; the others use `datetime.now(UTC)`. Free-text `note`, the
-alert `message` and any lot label are never copied.
+- **Key:** `proc_contracts.alert_history:{row.id}`. History ids are unique and never reused, because history is
+  append-only by convention and re-import does not touch it.
+- **action:** `proc_contracts.alert_{row.action}`, one of `alert_raised`, `alert_level_changed`,
+  `alert_seen_again`, `alert_resolved` or `alert_acknowledged`. None of them is a BF18 name.
+- **actor / actor_kind:** `row.by` / `user` when `row.by` is set. Otherwise `system` / `system`.
+- **at:** `row.at`, made UTC when naive.
+- **target:** `alert:{alert.id}`.
+- **sources:**
+  - `record alert:{alert.id}`;
+  - `record lot:{alert.lot_id}`;
+  - `rule {alert.rule_id}`;
+  - plus `article {legal_reference.article}`, with `version=legal_reference.version`, when the alert has a legal
+    reference.
+- **calculation:** none for an acknowledged row. For any other row:
+  `Calculation(name="proc_contracts.sync_alerts", version=CODE_VERSION,
+  inputs={"as_of": row.at.date().isoformat(), "alert_key": alert.alert_key}, output={"action": row.action})`.
+- **details**, exactly these keys:
 
-Not chosen: subscribing audit to the event bus. Acknowledge, resolution and import publish no event
-(`service.py:216,400-405`), the events carry no actor, and handler failures are swallowed (`kernel/events.py`), so
-the trail would have silent holes.
+  | key | value |
+  | --- | --- |
+  | `history_id` | the row id |
+  | `alert_key` | `alert.alert_key` |
+  | `milestone` | `alert.milestone` |
+  | `kind` | `alert.kind` |
+  | `rule_status` | `alert.rule_status` |
+  | `flags` | `alert.flags` |
+  | `system_note` | the row note, only when `row.by is None`: text generated by code, never typed by a person |
+  | `has_note` | only when `row.by` is set |
+  | `repaired` | the flag described below |
+
+- **What the details are, and when they were read:**
+  - `system_note` carries level information such as "Niveau X → Y". It comes from the committed row, not from
+    transient state.
+  - `kind`, `rule_status` and `flags` are read from the stored alert **when the entry is written**.
+  - `repaired` is false when the row was committed in the same call that writes the entry. Then the classification
+    is exactly the one committed with the row.
+  - `repaired` is true when a later pass closed a gap. The classification is then the alert's current one, and the
+    flag says so.
+  - Human free text (an acknowledgement note), the alert `message` and lot labels are never copied.
+
+*Recorded step → entry* (`step_event(rec)`):
+
+- **Key:** `proc_contracts.step_recorded:{rec.id}`.
+- **action:** `proc_contracts.step_recorded`. This is a BF18 action.
+- **actor / actor_kind:** `rec.recorded_by` / `user`.
+- **at:** `rec.recorded_at`, as UTC.
+- **target:** `lot:{rec.lot_id}`.
+- **sources:** `record lot:{rec.lot_id}`.
+- **calculation:** `Calculation(name="proc_contracts.derive_status", version=CODE_VERSION,
+  inputs={step, on, previous}, output={status_before, status_after})`.
+- **validation:** `Validation(by=rec.recorded_by, at=rec.recorded_at as UTC, decision="confirmed")`. Every stored
+  step passed `check_request`, so it was confirmed.
+- **details:** `event_id`, `step`, `on`, `previous`, `correction`, `flags`, `has_note`.
+- The entry is derived entirely from the immutable row, so a repaired entry is identical to an immediate one.
+
+*The pass* (`proc_contracts.service.repair_audit_trail(repo=None, *, alert_ids=None, event_ids=None,
+fresh_history_ids=frozenset())`):
+
+1. Collect the candidates. For alerts: each stored alert (or the ones in `alert_ids`), each of its rows in
+   `repo.alert_history(id)`, in alert-id then row-id order. Then each recorded step in `repo.list_events()` (or
+   the ones in `event_ids`), in id order.
+2. Ask `audit.existing_keys(all candidate keys)`.
+3. Build and `audit.record` only the missing entries, in candidate order, through one `write()` that logs and then
+   re-raises.
+4. Return `AuditRepairReport(checked, written)`.
+
+The proc_contracts contract exposes `repair_audit_trail() -> AuditRepairReport`.
+
+*Who calls the pass:*
+
+- **`acknowledge_alert`:** after its save, `repair_audit_trail(repo, alert_ids=[alert_id], event_ids=[],
+  fresh_history_ids={id of that alert's newest row})`.
+- **`record_event`:** after its save and publish, `repair_audit_trail(repo, alert_ids=[], event_ids=[saved.id])`.
+- **`sync_alerts`:** after its save and publish, the full pass with
+  `fresh_history_ids = {ids of rows with at == stamp belonging to the alerts in saved}`, before returning the
+  report. The worker's `daily_alerts` calls `sync_alerts()` (`app/worker.py:72`), so the daily job runs the pass
+  with no change to `worker.py`.
+- A sync that raises `ValueError` (backwards day) runs no pass and writes nothing.
+- On a database that predates this change, the first sync back-fills entries for all existing history and steps,
+  with `repaired: true` on alert entries. That is the intended effect.
+- A sync that commits no history row (nothing changed) writes no entry: the sync is audited through the history
+  it commits. No per-run summary is written, because a summary would be built from the transient report, which
+  the ruling excludes.
+
+*Import → entry* (`proc_importers/service.py`):
+
+- **Run id:** `sha256` of the canonical JSON (`sort_keys=True`) of `{as_of, from_raw, lots, plan, replace_report}`,
+  computed from what `replace_all` committed and returned, truncated to 32 hex characters. No run id is persisted
+  anywhere, so this digest is the run id the ruling asks for.
+- **Key:** `proc_importers.import_run:{run_id}`.
+- **action:** `proc_importers.import_run`.
+- **actor / actor_kind:** `system` / `system`.
+- **target:** `import:{as_of}:{run_id[:12]}`.
+- **sources:** `document tenders_2026.json` and `document plan_2026.json`.
+- **calculation:** none.
+- **details:** `run_id`, `regenerated_from_raw`, `tender_lots`, `plan_items`, `reapplied_steps`, `conflicts`
+  (count) and `orphan_events` (count).
+- A rerun that commits the same result returns the existing entry. That is how a failed import audit is repaired,
+  and why two identical imports show as one entry.
+
+Not chosen:
+
+- **Subscribing audit to the event bus.** Acknowledge, resolution and import publish no event, and bus handler
+  failures are swallowed.
+- **A transaction across modules.** The module boundary forbids it.
+- **Writing the audit entry before the action.** That leaves entries that claim actions which then failed.
 
 ## Work units
 
-Every unit runs from `platform/`. No unit installs packages or starts services: the dispatching session provides
-the environment (PostgreSQL reachable at `DATABASE_URL` for integration tests).
+Every unit runs from `platform/`. No unit installs packages or starts services. Each unit's **Done when** collects
+only its own tests, its dependencies' tests, and pre-existing tests it can affect, never a sibling's new tests.
+`lint-imports` is part of every gate.
 
-### U1: audit contract, service, memory store, setting
-
-- **Module:** `platform/modules/audit` (plus one setting in `kernel/config.py` and one line in `conftest.py`)
-- **Depends on:** none
-- **Files:** `modules/audit/contract.py`, `modules/audit/service.py`, `modules/audit/adapters/__init__.py` (new,
-  empty), `modules/audit/adapters/memory.py` (new), `kernel/config.py`, `conftest.py`,
-  `modules/audit/tests/test_contract.py`, `modules/audit/tests/test_service.py` (new),
-  `modules/audit/tests/test_render.py` (new).
-  - This is more than five files, but every one is small and in, or next to, a module that has no code today.
-  - The unit's reading set is these files plus `kernel/health.py` and `modules/proc_contracts/service.py:28-33,446-454`
-    as the pattern.
-- **Change:**
-  - **contract.py:** make every contract addition listed under Approach.
-    - `check_event` implements rules 3 and 4.
-    - `render_line` implements the Rendering section exactly.
-    - `health()` becomes `from modules.audit import service; return service.health()`.
-    - Remove `PLANNED` and the `stub_health` import.
-    - Keep the lazy `service` imports in `record`, `get_event` and `list_events`.
-  - **service.py:**
-    - `class AuditStore(Protocol)` with:
-      - `append(event: AuditEvent) -> AuditEvent` (returns a copy with `id` and `recorded_at` set);
-      - `get(event_id: int) -> AuditEvent | None`;
-      - `list(target: str | None, module: str | None, limit: int) -> list[AuditEvent]`;
-      - `ping() -> dict`.
-    - `store() -> AuditStore`, chosen from `get_settings().audit_store`. For `db`,
-      `from modules.audit.adapters.sql import SqlAuditStore; return SqlAuditStore()` is imported lazily, because
-      that file arrives in U2.
-    - `record(event, store=None)`: `check_event(event)`, then `store.append(event)`.
-    - `get_event(event_id, store=None)`: parse `event_id`. Return `None` unless it matches `^[1-9][0-9]{0,18}$`
-      and is at most `2**63 - 1`.
-    - `list_events(target, *, module, limit, store=None)`: `ValueError` unless `1 <= limit <= MAX_LIMIT`.
-    - `health()` as described under Approach.
-    - `_reset_memory_store()` for audit's own tests only.
-  - **adapters/memory.py:** `MemoryAuditStore`.
-    - Events are kept as `model_dump(mode="json")` dicts in a list under a `threading.Lock`.
-    - Ids count up from 1.
-    - `append`, `get` and `list` re-validate on the way out, so the memory store returns exactly what the SQL
-      store would, with dates as JSON values in `details`.
-  - **kernel/config.py:** add `audit_store` to `Settings`, next to `events_transport`.
-  - **conftest.py:** add `os.environ["AUDIT_STORE"] = "memory"`, with a one-line comment, next to
-    `EVENTS_TRANSPORT`.
-- **Tests:**
-  - **test_contract.py:** delete the two stub tests (`:18`, `:31`) and keep the four model tests. Add:
-    - `test_target_must_not_be_empty`.
-    - `test_requires_validation_boundaries`:
-      - `proc_contracts.step_recorded` → true; `human.confirmed` → true; `x.approved` → true;
-        `x.paid` → true;
-      - `x.approval_prepared` → false; `proc_contracts.alert_acknowledged` → false; `x.confirmed_draft` → false;
-        `approved` with no dot → true (the single segment is the last segment).
-    - `test_check_event_refuses_bf18_without_validation_and_accepts_rejected_validation`. A validation with
-      `decision="rejected"` satisfies the rule: the block is present.
-    - `test_forbidden_detail_keys_nested_and_case_insensitive`: `{"Name": ...}` is refused;
-      `{"x": {"phone": ...}}` is refused; `{"items": [{"cin": ...}]}` is refused; `{"lot_id": ...}` is accepted.
-  - **test_render.py:**
-    - golden French and Arabic lines for a full event (two sources, one with a version, a calculation, and a
-      confirmed validation);
-    - the variants with no source, no calculation, no validation, and a rejected validation;
-    - `test_line_is_single_line_even_with_newlines_in_fields` (`\n`, `\r`, `\t` in actor and target);
-    - a non-UTC `at` (`+01:00`) rendered in UTC.
-  - **test_service.py:** use a fresh `MemoryAuditStore()` passed as `store=`.
-    - `record` returns ids `"1"` then `"2"` with `recorded_at` set;
-    - `test_bf18_action_without_validation_is_refused_and_not_stored` (the store is empty afterwards);
-    - `test_list_order_filters_and_limit_bounds`: most recent first; filter by target, by module, and by both;
-      `limit` 0 and 1001 raise, 1 and 1000 pass; at most `limit` items come back;
-    - `test_get_event_bad_ids`: `"abc"`, `"0"`, `"-1"`, `""`, `"9223372036854775808"` give `None`;
-      `"9223372036854775807"` gives `None` without raising;
-    - `test_returned_event_is_a_copy`;
-    - `test_health_ok_in_memory` (status `ok`, `db_schema` `audit`, details `store` `memory`);
-    - `test_health_down_reports_error_type_only` (a store whose `ping` raises with a message containing a URL:
-      the details hold only the exception type name);
-    - `test_contract_functions_use_configured_store` (through `modules.audit.contract`, with `AUDIT_STORE=memory`
-      from conftest, after `_reset_memory_store()`).
-- **Done when:** `pytest modules/audit app/tests/test_api.py kernel -rs` and `lint-imports` are green.
-
-### U2: SQL store, migration `audit_0002`, append-only triggers, docs
+### U1: audit contract (models, checks, renderer)
 
 - **Module:** `platform/modules/audit`
-- **Depends on:** U1 (models, `AuditStore` protocol, `check_event`)
-- **Files:** `modules/audit/adapters/sql.py` (new), `modules/audit/migrations/audit_0002_events.py` (new),
-  `modules/audit/tests/test_store_sql.py` (new), `kernel/tests/test_migrations_all.py`, `README.md`,
-  `.env.example`.
+- **Depends on:** none
+- **Files:**
+  - `modules/audit/contract.py`;
+  - `modules/audit/tests/test_contract.py`;
+  - `modules/audit/tests/test_render.py` (new).
+- **Change:** every contract item listed under Approach, except the `health()` delegation and the removal of
+  `PLANNED`, which stay as they are for U3.
+  - `existing_keys` lazily calls `service.existing_keys(keys)`, like the other three functions.
+- **Tests:**
+  - **In `test_contract.py`:**
+    - delete the two stub tests (`:18`, `:31`), because U3 replaces the stub;
+    - add `dedupe_key` to the `_event()` helper, and keep the four model tests;
+    - add `test_dedupe_key_required_and_bounded`: missing, `""` and 201 characters are refused; 200 characters are
+      accepted;
+    - add `test_target_must_not_be_empty`;
+    - add `test_requires_validation_boundaries`:
+
+      | action | expected |
+      | --- | --- |
+      | `proc_contracts.step_recorded`, `human.confirmed`, `x.approved`, `x.paid`, `approved` | true |
+      | `x.approval_prepared`, `proc_contracts.alert_acknowledged`, `x.confirmed_draft`, `proc_importers.import_run` | false |
+
+    - add `test_check_event_refuses_bf18_without_validation_and_accepts_rejected_validation`;
+    - add `test_forbidden_detail_keys_nested_and_case_insensitive`: `{"Name": ...}`, `{"x": {"phone": ...}}` and
+      `{"items": [{"cin": ...}]}` are refused; `{"lot_id": ...}` and `{"system_note": ...}` are accepted.
+  - **In `test_render.py`:**
+    - golden French and Arabic lines for a full event;
+    - the variants with no source, no calculation, no validation, and a rejected validation;
+    - `test_line_is_single_line_whatever_the_fields_hold`: `\n`, `\r`, `\t`, U+0085, U+2028 and U+2029 in actor,
+      target and a source ref; none of the six survives;
+    - `+01:00` input is rendered in UTC.
+- **Done when:** `pytest modules/audit/tests/test_contract.py modules/audit/tests/test_render.py -rs` and
+  `lint-imports` are green.
+
+### U2: the `AUDIT_STORE` setting
+
+- **Module:** `platform/kernel`
+- **Depends on:** none
+- **Files:** `kernel/config.py`, `kernel/tests/test_config.py`, `.env.example`.
 - **Change:**
-  - **adapters/sql.py:** `SqlAuditStore(engine=None)`, defaulting to `kernel.db.get_engine()`, with a Core
-    `Table("events", MetaData(schema=SCHEMA), ...)` matching the migration.
-    - `append` does `insert(...).returning(id, recorded_at)` in `engine.begin()` and returns a copy with
-      `id=str(id)` and `recorded_at` set.
-    - `get` and `list` are `SELECT`s ordered by `id DESC`.
-    - `ping` runs `SELECT 1 FROM audit.events LIMIT 1` and returns `{}`.
-    - JSON columns hold `model_dump(mode="json")` of `sources`, `calculation`, `validation` and `details`.
-    - The class issues no UPDATE or DELETE.
-    - Turn `psycopg.errors.UndefinedTable` into a clear `RuntimeError` ("run python -m kernel.migrations
-      upgrade"), as `proc_contracts/adapters/sql.py` `_migrated()` does.
-  - **audit_0002_events.py:** the table, indexes, CHECK, function and triggers exactly as under Approach. It holds
-    a frozen copy of the column definitions; it does not import the adapter. The downgrade order is given under
-    Approach.
-  - **test_migrations_all.py:** add `"audit": {"alembic_version", "events"}` to `EXPECTED_RELATIONS`.
-  - **README.md:**
-    - The "État des modules" table moves `audit` out of the stubs (`:219`) and describes it: the append-only
-      table, its routes and the CLI.
-    - "Ajouter un module" (`:209`) names another stub (`modules/identity/`) as the example.
-    - The environment variable table (`:222`) gains `AUDIT_STORE` (`db` by default, `memory` for tests).
-    - The API section (`:147`) lists `GET /audit/events` and `GET /audit/events/{id}`.
-    - In French.
-  - **.env.example:** add `AUDIT_STORE=db`, with a comment.
-- **Tests** (`test_store_sql.py`): `pytestmark` integration plus a skip without the DB, and a module fixture
-  `temporary_database()` → `guarded_engine` → `migrations.upgrade(engine=eng)` → `SqlAuditStore(eng)`.
-  - The same behaviour cases as U1's `test_service.py`, run against the SQL store: ids, order, filters, limit,
-    bad ids, BF18 refusal (nothing inserted), the JSON round trip of `details` with a date value, and aware
-    `recorded_at`.
-  - `test_update_delete_truncate_are_refused`: insert one event, then run each statement through `text()` in its
-    own transaction:
+  - add `audit_store` to `Settings`, next to `events_transport`;
+  - add `"audit_store"` to the exact field set at `test_config.py:49-51`;
+  - `.env.example` gains `AUDIT_STORE=db`, with a one-line French comment.
+- **Tests:** in `test_config.py`, `test_audit_store_default_env_and_invalid`:
+  - the default is `db`;
+  - `AUDIT_STORE=memory` gives `memory`;
+  - `AUDIT_STORE=file` is refused by validation.
+
+  These use the existing `isolated` fixture.
+- **Done when:** `pytest kernel/tests/test_config.py -rs` and `lint-imports` are green.
+
+### U3: service, memory store, health, test isolation
+
+- **Module:** `platform/modules/audit`, plus the root `conftest.py`
+- **Depends on:** U1 (models, checks) and U2 (setting)
+- **Files:**
+  - `modules/audit/service.py`;
+  - `modules/audit/adapters/__init__.py` (new, empty);
+  - `modules/audit/adapters/memory.py` (new);
+  - `modules/audit/contract.py`;
+  - `modules/audit/tests/test_service.py` (new);
+  - `conftest.py`.
+- **Change:**
+  - **`service.py`:**
+    - `class AuditStore(Protocol)` with:
+      - `append(event) -> AuditEvent`, which returns the stored entry, or the existing one when the key is taken;
+      - `get(event_id: int) -> AuditEvent | None`;
+      - `list(target, module, limit) -> list[AuditEvent]`;
+      - `existing(keys: list[str]) -> set[str]`;
+      - `ping() -> dict`.
+    - `store()` returns the SQL store from a lazy import (`modules.audit.adapters.sql.SqlAuditStore`, which arrives
+      in U4), or the memory singleton.
+    - `record(event, store=None)`: `check_event`, then `append`.
+    - `get_event`: parse against `^[1-9][0-9]{0,18}$` and `<= 2**63 - 1`, otherwise return `None`.
+    - `list_events`: the bounds of rule 8.
+    - `existing_keys(keys, store=None)`.
+    - `health()`.
+    - `_reset_memory_store()`.
+  - **`adapters/memory.py`:**
+    - `MemoryAuditStore` keeps a list of `(id, dedupe_key, json_str)` and a `dict[dedupe_key, id]` under a
+      `threading.Lock`.
+    - `append` stores `event.model_copy(update={"id": None, "recorded_at": now}).model_dump_json()`.
+    - Every read returns `AuditEvent.model_validate_json(json_str)` with `id` set.
+  - **`contract.py`:** `health()` returns `service.health()`. Remove `PLANNED` and the `stub_health` import.
+  - **`conftest.py`:**
+    - add `os.environ["AUDIT_STORE"] = "memory"` next to `EVENTS_TRANSPORT`, with a comment;
+    - add an autouse function-scoped fixture `_fresh_audit_store` that imports `modules.audit.service` and calls
+      `_reset_memory_store()`.
+- **Tests** (`test_service.py`), on a fresh `MemoryAuditStore()` passed as `store=` unless stated:
+  - ids `"1"` then `"2"`, and `recorded_at` set and aware;
+  - `test_same_key_returns_existing_entry`: a second record with different details returns the first entry, the
+    count stays 1, and `existing_keys` lists the key;
+  - `test_bf18_action_without_validation_is_refused_and_not_stored`;
+  - `test_stored_history_survives_mutation_of_input_and_output`:
+    - mutate the input event's nested `details` after `record`;
+    - mutate a returned event's `details`, `calculation.inputs` and `sources[0]`;
+    - after each, `get` and `list` give the original values;
+  - `test_list_order_filters_and_limit_bounds`: newest first; filter by target, by module, and by both; `limit` 0
+    and 1001 raise; 1 and 1000 pass;
+  - `test_get_event_bad_ids`: `"abc"`, `"0"`, `"-1"`, `""` and `"9223372036854775808"` give `None`;
+    `"9223372036854775807"` gives `None` without raising;
+  - `test_existing_keys_empty_and_partial`;
+  - `test_health_ok_in_memory`;
+  - `test_health_down_reports_error_type_only`: the ping raises with a URL in its message, and the details hold
+    only the exception type name;
+  - `test_contract_goes_through_the_configured_store`: the contract functions with conftest's `AUDIT_STORE=memory`.
+- **Done when:** `pytest modules/audit/tests/test_contract.py modules/audit/tests/test_render.py
+  modules/audit/tests/test_service.py kernel/tests/test_config.py app/tests/test_api.py -rs` and `lint-imports`
+  are green.
+  - `app/tests/test_api.py` is pre-existing. It proves `/health` is still `ok`.
+
+### U4: SQL store, migration `audit_0002`, append-only triggers, README
+
+- **Module:** `platform/modules/audit`
+- **Depends on:** U3 (store protocol and behaviour cases)
+- **Files:**
+  - `modules/audit/adapters/sql.py` (new);
+  - `modules/audit/migrations/audit_0002_events.py` (new);
+  - `modules/audit/tests/test_store_sql.py` (new);
+  - `kernel/tests/test_migrations_all.py`;
+  - `README.md`.
+- **Change:**
+  - **`adapters/sql.py`:** `SqlAuditStore(engine=None)` with a Core table matching the migration.
+    - `append`: inside `engine.begin()`, `pg_insert(...).on_conflict_do_nothing(index_elements=["dedupe_key"])
+      .returning(id, recorded_at)`. When no row comes back, select the existing row by `dedupe_key`.
+    - `get` and `list` select ordered by `id DESC`.
+    - `existing` runs `SELECT dedupe_key ... WHERE dedupe_key IN (...)` in chunks of 1000.
+    - `ping` runs `SELECT 1 FROM audit.events LIMIT 1`.
+    - JSON columns hold `model_dump(mode="json")` values.
+    - It issues no UPDATE or DELETE.
+    - `psycopg.errors.UndefinedTable` becomes a `RuntimeError` that says to run
+      `python -m kernel.migrations upgrade`.
+  - **`audit_0002_events.py`:** exactly as under Approach. It keeps a frozen copy of the columns and does not
+    import the adapter.
+  - **`test_migrations_all.py`:** add `"audit": {"alembic_version", "events"}` to `EXPECTED_RELATIONS`.
+  - **`README.md`**, in French:
+    - "État des modules" (`:219`): `audit` leaves the stub row and is described: the table, triggers,
+      `dedupe_key`, routes, CLI, and the repair pass run by the daily sync;
+    - "Ajouter un module" (`:209`): name `modules/identity/` as the stub example;
+    - the variables table (`:222`) gains `AUDIT_STORE`;
+    - the API section (`:147`) lists `GET /audit/events` and `GET /audit/events/{id}`;
+    - state the trigger limit (the owner role).
+- **Tests** (`test_store_sql.py`): integration, skipped without a database, using the U3 fixture pattern
+  (`temporary_database()`, then `guarded_engine`, then `upgrade`, then `SqlAuditStore(eng)`).
+  - The U3 behaviour cases against SQL: ids, the dedupe return, BF18, order, filters, limits, bad ids,
+    `existing`, a `date` in `details` round-tripping as an ISO string, and an aware `recorded_at`.
+  - `test_concurrent_same_key_stores_one_row`: two threads record one key on two connections.
+  - `test_update_delete_truncate_are_refused`: one row inserted, then each statement in its own transaction:
     - `UPDATE audit.events SET actor = 'x'`;
     - `DELETE FROM audit.events`;
     - `TRUNCATE audit.events`;
-    - `UPDATE audit.events SET actor = 'x' WHERE id = -1` (no matching row; still refused).
+    - `UPDATE audit.events SET actor = 'x' WHERE id = -1`.
 
-    Each raises `sqlalchemy.exc.DBAPIError` whose `orig.sqlstate == "42501"`, and the stored row reads back
-    unchanged afterwards.
-  - `test_downgrade_then_upgrade_round_trip`: `migrations.downgrade` then `upgrade` on a temporary database; the
-    table and the function are recreated, and the refusal still holds.
-  - `test_ping_on_unmigrated_database_raises_clear_error`: an upgrade limited to the kernel owner, or a fresh
-    temporary database without the audit migrations.
+    Each raises `DBAPIError` with `orig.sqlstate == "42501"`, and the row reads back unchanged.
+  - `test_downgrade_then_upgrade_round_trip`: the refusal still holds afterwards.
+  - `test_unmigrated_database_gives_clear_error`.
 - **Done when:** `pytest modules/audit kernel/tests/test_migrations_all.py app/tests/test_schema_isolation.py -rs`
-  is green with PostgreSQL reachable, with no skip; and `lint-imports` is green.
+  is green with PostgreSQL reachable and no skip, and `lint-imports` is green.
+  - `modules/audit` holds only U1, U3 and U4 tests.
 
-### U3: read-only API route and CLI command
+### U5: read-only API route and CLI command
 
 - **Module:** `platform/modules/audit/adapters` and `platform/app`
-- **Depends on:** U1 (`list_events`, `get_event`, `render_line`, `AuditEntry`)
-- **Files:** `modules/audit/adapters/http.py` (new), `app/api.py`, `app/cli.py`, `app/tests/test_api_audit.py`
-  (new), `app/tests/test_cli_audit.py` (new).
+- **Depends on:** U3
+- **Files:**
+  - `modules/audit/adapters/http.py` (new);
+  - `app/api.py`;
+  - `app/cli.py`;
+  - `app/tests/test_api_audit.py` (new);
+  - `app/tests/test_cli_audit.py` (new).
 - **Change:**
-  - **adapters/http.py:** `router = APIRouter(tags=["audit"])`.
-    - `GET /audit/events` takes query `target: str | None`, `module: str | None`,
-      `limit: int = Query(100, ge=1, le=1000)` and `lang: Literal["fr","ar"] = "fr"`. It returns
-      `list[AuditEntry]`, each entry being the event plus `line=render_line(event, lang)`.
-    - `GET /audit/events/{event_id}` takes `lang` and returns `AuditEntry`, or `HTTPException(404, ...)`.
-    - It calls `modules.audit.contract` only. There is no POST, PUT, PATCH or DELETE.
-  - **app/api.py:** import the router and `app.include_router(audit_router)` next to the others (`:11-13,31-33`).
-  - **app/cli.py:** a new subcommand, `rassed audit [--target T] [--module M] [--limit N] [--lang fr|ar]`.
-    - It prints `#{id} {line}` per entry, most recent first, or `Aucune entrée d'audit.` when there is none.
-    - A `ValueError` from the limit prints `Refusé : …` to stderr and returns 2.
-    - It is registered after `record-step` and follows the `_stored_alerts` pattern (`app/cli.py:46-60`).
-- **Tests:** these use `TestClient(app)`. The suite's memory store is reset in the fixture through
-  `modules.audit.service._reset_memory_store()`; `app` may import a module service, as `test_api_stored_alerts.py`
-  already does. Entries are seeded through `modules.audit.contract.record`.
-  - `test_list_returns_entries_with_one_line_each`: a newest-first order; each `line` has no newline.
-  - `test_list_filters_by_target_and_module`.
-  - `test_limit_bounds`: 0 and 1001 give 422; 1 gives one entry.
-  - `test_get_one_and_404`: also `/audit/events/abc` gives 404, not 500.
-  - `test_lang_ar_returns_arabic_labels`.
-  - `test_audit_routes_are_read_only`: POST, PUT, PATCH and DELETE on both paths give 405.
-  - `test_health_audit_is_ok`: `/health/audit` gives `ok`, and `/health` is still `ok`.
-  - `test_cli_audit_lists_lines_and_empty_message` (capsys, `main(["audit", ...])`).
-  - `test_cli_audit_refuses_bad_limit` (exit code 2).
-- **Done when:** `pytest app modules/audit -rs` and `lint-imports` are green.
+  - **`adapters/http.py`:** `router = APIRouter(tags=["audit"])`.
+    - `GET /audit/events`: query `target`, `module`, `limit: int = Query(100, ge=1, le=1000)` and
+      `lang: Literal["fr","ar"] = "fr"`. It returns `list[AuditEntry]`.
+    - `GET /audit/events/{event_id}?lang=`: an `AuditEntry`, or 404.
+    - It goes through `modules.audit.contract` only. There is no write method.
+  - **`app/api.py`:** import the router and `include_router` it next to the others (`:11-13,31-33`).
+  - **`app/cli.py`:** `rassed audit [--target] [--module] [--limit] [--lang]`.
+    - It prints `#{id} {line}` per entry, newest first, or `Aucune entrée d'audit.` when there is none.
+    - A `ValueError` prints `Refusé : …` to stderr and exits 2.
+    - It follows `_stored_alerts` (`app/cli.py:46-60`).
+- **Tests:** `TestClient(app)`. Entries are seeded with `modules.audit.contract.record`, and conftest's autouse
+  fixture gives an empty store.
+  - `test_list_returns_entries_with_one_line_each`;
+  - `test_list_filters_by_target_and_module`;
+  - `test_limit_bounds`: 0 and 1001 give 422;
+  - `test_get_one_and_404`: also `/audit/events/abc` gives 404;
+  - `test_lang_ar_returns_arabic_labels`;
+  - `test_audit_routes_are_read_only`: POST, PUT, PATCH and DELETE give 405 on both paths;
+  - `test_health_audit_is_ok`;
+  - `test_cli_audit_lists_lines_and_empty_message`;
+  - `test_cli_audit_refuses_bad_limit`.
+- **Done when:** `pytest app/tests/test_api_audit.py app/tests/test_cli_audit.py app/tests/test_api.py
+  app/tests/test_entry_points.py modules/audit/tests/test_service.py -rs` and `lint-imports` are green.
 
-### U4: proc_contracts writes its audit entries
+### U6: proc_contracts writes its entries and owns the repair pass
 
 - **Module:** `platform/modules/proc_contracts`
-- **Depends on:** U1 (`modules.audit.contract.record`, the models, and the memory store under tests)
-- **Files:** `modules/proc_contracts/audit_trail.py` (new), `modules/proc_contracts/service.py`,
-  `modules/proc_contracts/tests/test_audit_trail.py` (new).
+- **Depends on:** U3
+- **Files:**
+  - `modules/proc_contracts/audit_trail.py` (new);
+  - `modules/proc_contracts/service.py`;
+  - `modules/proc_contracts/contract.py`;
+  - `modules/proc_contracts/tests/test_audit_trail.py` (new);
+  - `modules/proc_contracts/tests/test_audit_repair.py` (new).
 - **Change:**
-  - **audit_trail.py:** it imports `from modules.audit import contract as audit` and nothing else from audit.
-    - It defines `CODE_VERSION` and a module logger.
-    - It builds the event for each proc_contracts row of the entries table under Approach, exactly as specified:
-      `acknowledged(stored_before, stored_after, by, has_note)`, `sync_change(saved_alert, change, as_of,
-      previous_level)`, `synced(report)`, `step_recorded(saved: RecordedEvent)`.
-    - It defines `write(event)`, which calls `audit.record(event)`. On any exception, `write` logs
-      `logger.exception("audit write failed: %s %s", event.action, event.target)` and re-raises.
-    - Times are made aware UTC when naive (`recorded_at` read back from a store may be naive).
-  - **service.py:**
-    - **`acknowledge_alert`:** after `repo.save_alerts(...)[0]` (`:442`), write the entry, then return the saved
-      alert.
-    - **`sync_alerts`:** keep a local `change_of: dict[str, tuple[str, str | None]]` for each key, holding the
-      change type (`raised`, `level_changed`, `seen_again` or `resolved`) and the previous level. Fill it in the
-      same branches that fill `counts`. The `publish` dict and its behaviour stay unchanged.
-      - After the publish loop (`:400-405`), write one per-alert entry for every saved alert whose key is in
-        `change_of`, in the order `saved` returns them.
-      - Build the `AlertSyncReport`, write the `alerts_synced` entry, then return the report.
-      - A sync that raises `ValueError` (`:350-353`) writes nothing.
-    - **`record_event`:** after `bus.publish` (`:216`), write the `step_recorded` entry with its `Validation`.
-- **Tests** (`test_audit_trail.py`): these use the existing `InMemoryRepository` (`adapters/memory.py`) and the
-  helpers in `tests/helpers.py`. Entries are read only through `modules.audit.contract.list_events(target=...,
-  module="proc_contracts")`, newest first; the suite store is shared, so assert on the newest entries and on
-  counts before and after.
-  - `test_acknowledge_writes_one_entry_without_the_note`: the actor and target are as specified;
-    `details["has_note"] is True`; the note text appears nowhere in `model_dump_json()` of the entry;
-    `render_line` contains `alert:{id}`.
-  - `test_refused_acknowledge_writes_nothing`: blank `by`, unknown, already acknowledged and resolved alerts each
-    add no entry.
-  - `test_sync_writes_one_entry_per_change_and_one_summary`: the first sync on a lot with two active milestones
-    gives two `alert_raised` entries and one `alerts_synced` entry. The summary's calculation output equals the
-    report's counts.
-  - `test_resync_same_day_writes_only_the_summary`.
-  - `test_level_change_and_resolution_entries`: carry `previous_level` and `status: resolved`, and an `article`
-    source with a version when the alert has a legal reference.
-  - `test_backwards_sync_writes_nothing`.
-  - `test_record_event_entry_carries_confirmed_validation`: `validation.by == recorded_by`, `decision ==
-    "confirmed"`, `calculation.name == "proc_contracts.derive_status"`, and the note is not copied.
-  - `test_refused_step_writes_nothing`: `confirmed=False`.
-  - `test_acknowledge_fails_loudly_when_audit_fails`: monkeypatch `modules.audit.contract.record` to raise. The
-    call raises; the alert is nevertheless stored as acknowledged in the repo (state committed); and a log record
-    names the action and the target.
-  - `test_no_personal_or_free_text_keys_in_any_entry`: every entry written by the tests above passes
-    `audit.check_event` and has only the keys listed in the table.
-- **Done when:** `pytest modules/proc_contracts app/tests -rs` and `lint-imports` are green. The existing alert and
-  step tests pass unchanged.
+  - **`audit_trail.py`:**
+    - it imports `from modules.audit import contract as audit` only;
+    - `CODE_VERSION` and a logger;
+    - `alert_history_key`, `step_key`, `alert_history_event(alert, row, repaired)` and `step_event(rec)`, exactly
+      as under Approach;
+    - `write(event)`, which records and, on any exception, logs `audit write failed: %s %s` (action, target) and
+      re-raises.
+  - **`service.py`:**
+    - `repair_audit_trail(...)` as under Approach;
+    - calls from `acknowledge_alert` (after `:442`, keep the saved alert and return it), `record_event` (after
+      `:216`) and `sync_alerts` (after the publish loop `:400-405`, before building and returning the report);
+    - the existing behaviour, return values and bus events stay unchanged.
+  - **`contract.py`:** add `class AuditRepairReport(BaseModel)` with `checked: int` and `written: int`, and
+    `def repair_audit_trail() -> AuditRepairReport`, which delegates to the service.
+- **Tests:** `InMemoryRepository` and `tests/helpers.py`. Entries are read only through
+  `modules.audit.contract.list_events`; the store is empty at each test start (conftest).
+  - **In `test_audit_trail.py`:**
+    - `test_acknowledge_writes_one_entry_without_the_note`: actor, target, `has_note` true, the note text absent
+      from `model_dump_json()`, `repaired` false;
+    - `test_refused_acknowledge_writes_nothing`: blank `by`, unknown, already acknowledged and resolved alerts;
+    - `test_sync_writes_one_entry_per_history_row`: the first sync on a lot with two active milestones gives two
+      `alert_raised` entries with `system_note`, `kind`, `rule_status`, `flags` and `repaired` false;
+    - `test_level_change_entry_carries_the_level_note`;
+    - `test_seen_again_entry`: replay `test_resolved_alert_that_comes_back_is_seen_again`
+      (`test_stored_alerts.py:160`). The entries for that alert are `alert_raised`, `alert_resolved` and
+      `alert_seen_again`, in recorded order, one each;
+    - `test_resolution_entry_and_article_source`: an alert with a legal reference gets an `article` source with its
+      version;
+    - `test_control_commission_alert_keeps_classification_and_caveat`: `kind == "legal"`,
+      `rule_status == "to_confirm"`, `"complete_file_not_validated" in details["flags"]`;
+    - `test_resync_same_day_writes_nothing_new`;
+    - `test_backwards_sync_writes_nothing`;
+    - `test_record_event_entry_carries_confirmed_validation`: `validation.by == recorded_by`, `decision`
+      confirmed, the derive-status calculation, no note;
+    - `test_refused_step_writes_nothing`;
+    - `test_entries_do_not_leak_between_tests`: two tests, each asserting the entry for history id 1 of its own
+      repository;
+    - `test_every_entry_passes_check_event_and_has_only_the_listed_keys`.
+  - **In `test_audit_repair.py`:** monkeypatch `modules.audit.contract.record` to raise on its first call only.
+    - `test_failed_acknowledge_audit_is_closed_by_next_sync_without_duplicate`:
+      - the acknowledge raises;
+      - the alert is stored as acknowledged;
+      - there is no entry for its history row;
+      - the log names the action and the target;
+      - the next `sync_alerts` writes it exactly once, with `repaired: true`;
+      - a further sync and `repair_audit_trail()` write nothing.
+    - `test_sync_failing_midway_is_completed_by_rerun_without_duplicate`: it fails on the second record; the rerun
+      on the same day leaves exactly one entry per history row.
+    - `test_failed_step_audit_is_closed_by_next_sync`: the step entry is identical in content to an immediate one.
+    - `test_repair_backfills_history_written_before_audit_existed`: history and steps created with `record`
+      patched to a no-op; `repair_audit_trail()` reports and writes all of them.
+- **Done when:** `pytest modules/proc_contracts modules/audit/tests/test_service.py -rs` and `lint-imports` are
+  green. The existing proc_contracts tests pass unchanged.
 
-### U5: proc_importers writes its audit entry
+### U7: proc_importers writes its entry
 
 - **Module:** `platform/modules/proc_importers`
-- **Depends on:** U1
+- **Depends on:** U3
 - **Files:** `modules/proc_importers/service.py`, `modules/proc_importers/tests/test_import_audit.py` (new).
-- **Change:** in `run_import` (`service.py:25-32`), after `contracts.replace_all` returns and the `ImportReport` is
-  built, record the `proc_importers.import_run` entry exactly as in the Approach table, then return the report.
-  - It imports `from modules.audit import contract as audit` only.
-  - The same log-then-re-raise behaviour as U4's `write`, implemented locally: one small function, because
-    proc_importers cannot import proc_contracts' `audit_trail.py`.
-  - `CODE_VERSION` is not needed (no calculation).
+- **Change:** in `run_import` (`service.py:25-32`), after `replace_all` returns and the report is built, compute
+  the run id and record the entry exactly as under Approach, then return the report.
+  - It imports `modules.audit.contract` only.
+  - It uses a local log-then-re-raise helper.
 - **Tests:** monkeypatch `modules.proc_contracts.contract.replace_all` to return a `ReplaceReport` with two
-  conflicts and one orphan event, so no database is needed; conftest's synthetic clean files are read for real.
-  - `test_import_writes_one_entry_with_counts_only`: `details["conflicts"] == 2`, `details["orphan_events"] == 1`,
-    the sources are the two clean file names, and there is no lot id or date list in the entry.
-  - `test_failed_import_writes_nothing`: `replace_all` raises.
-  - `test_import_fails_loudly_when_audit_fails`.
-- **Done when:** `pytest modules/proc_importers -rs` and `lint-imports` are green.
+  conflicts and one orphan. The conftest synthetic clean files are read for real.
+  - `test_import_writes_one_entry_with_counts_only`: counts only, the two document sources, no lot id in the
+    entry;
+  - `test_failed_import_writes_nothing`;
+  - `test_failed_import_audit_is_closed_by_rerun_without_duplicate`: `record` raises once; the rerun writes one
+    entry, and a third run returns it;
+  - `test_different_result_gives_a_different_run`: a different `ReplaceReport` gives a second entry.
+- **Done when:** `pytest modules/proc_importers modules/audit/tests/test_service.py -rs` and `lint-imports` are
+  green.
 
 ## Dispatch waves
 
 | Wave | Units | Why these can run together |
 | --- | --- | --- |
-| 1 | U1 | The contract, service and setting that every other unit calls |
-| 2 | U2, U3, U4, U5 | Each needs only U1. Their files are disjoint: U2 has the audit SQL adapter, migration, `kernel/tests/test_migrations_all.py`, README and `.env.example`; U3 has `modules/audit/adapters/http.py`, `app/api.py`, `app/cli.py` and two new `app/tests` files; U4 has proc_contracts; U5 has proc_importers |
+| 1 | U1, U2 | No dependency. U1 touches `modules/audit` contract files; U2 touches `kernel/config.py`, its test and `.env.example` |
+| 2 | U3 | Needs U1 and U2. It is the only unit that touches `service.py`, `adapters/memory.py` and `conftest.py`. `contract.py` passes from U1 to U3 along that edge |
+| 3 | U4, U5, U6, U7 | Each needs U3 only, and their files are disjoint. U4 has `adapters/sql.py`, the migration, its test, `test_migrations_all.py` and `README.md`. U5 has `adapters/http.py`, `app/api.py`, `app/cli.py` and two app tests. U6 has proc_contracts. U7 has proc_importers |
 
-U2 and U3 both create files under `modules/audit/adapters/`, but different ones. `adapters/__init__.py` belongs to
-U1. U3 and U4 do not depend on U2, because the suite runs on the memory store; the SQL path is proved by U2's
-integration tests.
+U5, U6 and U7 do not need U4, because the suite runs on the memory store and the SQL path is proved by U4.
 
 ## Test strategy
 
-- The spec is the Approach rules 1 to 8 and the entries table. Each rule names its test above. Those tests assert
-  observable behaviour, not the implementation:
+- The spec is rules 1 to 9 and the entry definitions. Each rule names its test, and the tests assert observable
+  behaviour:
   - the refused statement and its SQLSTATE;
+  - the dedupe return;
   - nothing stored after a refusal;
   - the exact rendered line;
-  - the absence of the note text in the serialized entry.
-- The U1 behaviour cases are written once against the `AuditStore` protocol. U2 runs them against SQL, so the two
-  adapters cannot drift. The implementer of U2 may factor the shared cases into a helper inside
-  `modules/audit/tests/`.
-- Commands, from `platform/`: `lint-imports`, then `pytest -rs`. CI runs the same with PostgreSQL and
-  `AFI_TESTS_FORBID_SKIPS=1`, so the U2 integration tests must run there, not skip.
-- No test needs AFI's files. The importer test uses the conftest synthetic set.
-- Not covered deterministically: concurrent appends from the API and the worker at the same instant. The identity
-  column makes the ids unique; order is the commit order of the inserts. No ordering is promised between two
-  processes.
+  - the absence of note text;
+  - a gap closed with no duplicate.
+- The memory and SQL stores share the behaviour cases (U3 written, U4 re-run on SQL).
+- Commands, from `platform/`: `lint-imports`, then `pytest -rs`. CI has PostgreSQL and
+  `AFI_TESTS_FORBID_SKIPS=1`, so U4's integration tests must run there.
+- No test needs AFI's files.
+- Not deterministic: ordering between two processes that write at the same instant. The identity column keeps ids
+  unique, and no cross-process order is promised.
 
 ## Edge cases
 
-- **Empty store:** `list_events` gives `[]`, the CLI prints the empty message, and `get_event("1")` gives `None`.
-- **Limit:** exactly 1 and exactly 1000 pass; 0 and 1001 are refused, in the service (`ValueError`) and in the API
-  (422).
-- **An id that is not a decimal or overflows bigint:** `None` and a 404, never a 500 or a database error.
-- **A BF18 action with `decision="rejected"`:** stored. A refusal by a human is itself a validation.
-- **An action named `x.approval_prepared`:** not BF18. The agent prepared it; nobody decided.
-- **A same-day re-sync:** one summary entry and no per-alert entries.
-- **A backwards sync:** no entry at all.
-- **An acknowledge with a note made only of spaces:** `has_note` is false (the service already strips the note,
-  `service.py:441`).
-- **A naive datetime from a store** (`recorded_at`): treated as UTC before building `Validation.at`, which
-  requires an aware datetime.
-- **`details` holding a `date`:** stored and returned as an ISO string in both stores.
-- **Newline or tab characters in a client-supplied `by`:** the rendered line stays one line. The stored `actor`
-  keeps the original text.
-- **The JSON read-only store** (`RASSED_TENDER_SOURCE=json`): acknowledge, sync and record raise `ReadOnlyStore`
-  before any audit write, so no entry claims an action that did not happen.
-- **An UPDATE matching no row:** still refused (statement-level trigger).
+- **Empty store:** `[]`, the CLI's empty message, and `None` from `get_event`.
+- **Limit:** exactly 1 and 1000 pass; 0 and 1001 are refused, with `ValueError` in the service and 422 in the API.
+- **A non-decimal or overflowing id:** `None` and 404, never a 500.
+- **The same key with different content:** the first entry wins and is returned.
+- **A BF18 action with `decision="rejected"`:** stored, because a human refusal is a validation.
+- **`x.approval_prepared`:** not BF18.
+- **A same-day re-sync:** no new entry.
+- **A backwards sync:** no entry and no pass.
+- **A sync that changes nothing:** no entry. Nothing in the history was committed.
+- **An acknowledgement whose retry is refused** (the action is already committed): the next sync closes the gap.
+- **An acknowledge note made only of spaces:** `has_note` false.
+- **A naive `at` or `recorded_at` from a store:** treated as UTC.
+- **`details` with a `date`:** an ISO string in both stores.
+- **U+2028 in a client-supplied `by`:** one line on screen; the stored `actor` keeps the original text.
+- **The JSON read-only store:** the actions raise `ReadOnlyStore` before any audit write.
+- **An UPDATE matching no row:** still refused.
+- **The first sync on an existing database:** back-fills every past history row and step, once.
+- **Two identical imports:** one entry. A different committed result gives a new entry.
 
 ## Project rules
 
-- **Numbers from code.** The audit records numbers that code already produced (report counts, levels, days left,
-  statuses) and computes none itself. No model is called anywhere in this change.
-- **Humans decide (BF18).** The trail makes confirmations checkable:
-  - `step_recorded`, the one confirmed human decision on `main`, carries a `Validation` naming who confirmed it;
-  - `record` refuses any BF18-named action that has none (rule 3).
-  - Acknowledging an alert sends, approves and notifies nothing, so it is recorded as a user action without a
-    validation block.
-  - Nothing in this change awards, approves, signs, notifies or pays.
-- **Data protection.** No model call, so nothing leaves AFI. `details` holds ids, codes, counts and dates only:
-  - rule 4 refuses the usual personal and free-text keys;
-  - the callers never copy notes, alert messages or lot labels;
-  - the import entry holds counts, not lot lists.
-  - The `actor` field holds whatever the client sends as `by` or `recorded_by` today. That is the identity the
-    ruling keeps opaque until #7.
-- **Citations.** An alert with a legal reference gets an `article` source with its version (`SourceRef` already
-  refuses an article without a version, `contract.py:29-30`). The rule id is recorded as a `rule` source.
-- **Languages.** The rendered line exists in French and Arabic (labels above). Code identifiers stay in English.
-  README text is in French.
-- **Module boundaries.** proc_contracts and proc_importers import `modules.audit.contract` only. `audit` imports no
-  other module. `app` mounts the audit router as it does the others. `lint-imports` is a gate in every unit.
-- **No secret in the repo.** `.env.example` gains `AUDIT_STORE=db`, which is not a secret.
+- **Numbers from code.** The audit stores what code computed and computes nothing itself. No model is called.
+- **Humans decide (BF18).**
+  - `step_recorded`, the one confirmed human decision on `main`, carries a `Validation` naming who confirmed it.
+  - `record` refuses BF18-named actions that have none.
+  - Acknowledging an alert sends, approves and notifies nothing, so it carries no validation.
+  - Nothing here awards, approves, signs, notifies or pays.
+- **Data protection.** No model call. `details` holds ids, codes, counts, dates and code-generated system notes.
+  - Rule 5 refuses the usual personal and free-text keys.
+  - Human notes, alert messages and lot labels are never copied.
+  - The import entry holds counts and a digest, not data.
+  - `actor` carries the client's `by` / `recorded_by` until #7, as the ruling decided.
+- **Citations.** An alert's article source carries its version, and its rule id and `kind` / `rule_status` labels
+  (legal, contractual, internal or recommendation; active, to_confirm or inactive) are kept on every alert entry.
+- **Languages.** The line exists in French and Arabic. The README is in French. Identifiers stay in English.
+- **Module boundaries.**
+  - proc_contracts and proc_importers import `modules.audit.contract` only.
+  - audit imports no module.
+  - `app` mounts the router.
+  - The root `conftest.py` resets the audit store from outside the linted packages.
+- **No secret.** `AUDIT_STORE=db` in `.env.example` is not a secret.
 
 ## Interaction surface
 
-- **`modules.audit.contract` consumers.** None today (repository-wide grep). After this change: proc_contracts
-  (`audit_trail.py`), proc_importers (`service.py`), `modules/audit/adapters/http.py`, `app/cli.py`, and `app/api.py`
-  (`/health/audit` through `module_health`, `app/api.py:36-37`).
-- **The `AuditEvent` model change** (`recorded_at` added, `target` non-empty). The only existing constructor is
-  `modules/audit/tests/test_contract.py`, which uses a non-empty target.
-- **`PLANNED` removal.** The only reader is the stub test, which is deleted. `kernel/health.stub_health` stays,
-  because other stubs use it.
-- **proc_contracts actions.** The API routes `http.py:44-48,76-88`, the CLI `app/cli.py:62-70,88-97` and the
-  worker `app/worker.py:66-72` keep their signatures and responses.
-  - New failure mode: an audit store failure now surfaces as an error (500 on the API, an exception in the CLI and
-    the worker) after the state change. This is rule 6, by design.
-  - The bus events (`step_recorded`, `alert_raised`) are unchanged.
-- **`/health`.** It gains a real `audit` status. In production it is `down`, so `/health` reports `degraded`,
-  when the `audit.events` table is missing or the database is unreachable. Under tests it is `ok` (memory), which
-  keeps `app/tests/test_api.py:26` green.
-- **Schema.** New table `audit.events`, function `audit.refuse_change()` and two triggers.
-  - `kernel/tests/test_migrations_all.py` gains the table in the inventory. Functions and triggers are not
-    inventoried (`:70-73`).
-  - `app/tests/test_schema_isolation.py` must stay green: the migration's SQL names only `audit.`.
-  - `test_full_round_trip` and `test_upgrade_twice_is_a_no_op` in `test_migrations_all.py` exercise the downgrade
-    and the idempotence.
-- **Roles.** There is no auth on any route today (identity, #7, is open). The audit routes are as open as every
-  other route. That is acceptable only because `details` holds no personal data (rule 4). Protecting the routes
-  belongs to #7.
-- **Events and jobs.** The daily job now writes audit entries. A failure in the audit store fails the Celery task
-  after the alerts are saved; the next day's sync proceeds normally. No new bus event.
-- **Screens.** None: `web/` has no screen yet. The API returns `line` in French or Arabic for the screen that
-  comes later.
+- **`modules.audit.contract`:** no consumer today. After this change, proc_contracts (`audit_trail.py`,
+  `service.py`), proc_importers (`service.py`), `modules/audit/adapters/http.py`, `app/cli.py`, `app/api.py`
+  (`/health/audit`, `app/api.py:36-37`), and the root `conftest.py`.
+- **`AuditEvent`:** the required `dedupe_key` breaks every construction without it. The only existing one is
+  `modules/audit/tests/test_contract.py`, updated in U1.
+- **The proc_contracts contract:** it gains `repair_audit_trail` and `AuditRepairReport`. Nothing else changes in
+  its public surface. The routes `http.py:44-48,76-88`, the CLI `app/cli.py:62-70,88-97` and the worker
+  `app/worker.py:66-72` keep their signatures.
+  - New failure mode, by design (rule 7): an audit write failure surfaces as an error after the state change, and
+    the next sync repairs it.
+- **Sync cost:** each sync now reads every alert's history and every step, plus one `existing_keys` query. With
+  the current data that is a few hundred alerts. It scales linearly. Non-blocking; see the risks.
+- **`/health`:** a real `audit` status. In production, a missing table or an unreachable database gives `down`, so
+  `/health` reports `degraded`. Under tests it is `ok` (memory).
+- **Schema:** `audit.events`, `audit.refuse_change()` and two triggers.
+  - The inventory test gains the table.
+  - Schema isolation stays green, because the migration names only `audit.`.
+  - The round-trip and no-op upgrade tests exercise the downgrade.
+- **Roles:** no auth on any route until #7. The audit routes are open like the others, which is acceptable only
+  because `details` holds no personal data.
+- **Events and jobs:** the daily job now runs the repair pass through `sync_alerts`. No new bus event.
+- **Screens:** none yet. The API returns `line` in French or Arabic.
 
 ## Risks and open questions
 
-- No `BLOCKING` question. The scope ruling settled identity, scope and data protection.
-- Non-blocking: `CODE_VERSION` is the package version, never bumped so far (`0.1.0`), so it cannot tell two
-  builds apart. Assumption: acceptable for phase 1. A build-time git SHA is a follow-up (ops).
-- Non-blocking: the owner role can disable the triggers. Assumption: acceptable until per-module roles exist (kept
-  out of scope by #3's plan). The README states it.
-- Non-blocking: the two writes are not atomic (rule 6). Assumption: a loud failure is enough for phase 1. A
-  transactional outbox is the follow-up if the trail must be gap-free.
-- Non-blocking: the Arabic labels should be checked by an Arabic-speaking team member. The keys and structure do
-  not change if the wording does.
-- Open blocker issues: #2 and #3 are closed. #7 (identity) is open but, per the ruling, not a prerequisite. This
-  plan assumes nothing from it: `actor` is an opaque string.
+- No `BLOCKING` question. Both rulings settled scope, identity, data protection and the failure policy.
+- **Deviation recorded for the decision-maker:** no import run id exists on `main`, so the run id is a digest of
+  what the import committed (see Approach). Persisting an import-run row would add a proc_contracts table, which is
+  out of this scope.
+- Non-blocking: `CODE_VERSION` is the package version, which has never been bumped, so it cannot tell two builds
+  apart. A build-time git SHA is a follow-up.
+- Non-blocking: `kind`, `rule_status` and `flags` on a repaired alert entry reflect the alert when the gap was
+  closed. `repaired: true` says so. Storing them on the history row would need a proc_contracts migration.
+- Non-blocking: the repair pass is linear in history size. A high-water mark per writer is the follow-up if
+  history grows past a few thousand rows.
+- Non-blocking: the owner role can disable the triggers until per-module roles exist.
+- Non-blocking: the Arabic labels should be checked by an Arabic speaker.
+- Open blocker issues: #2 and #3 are closed. #7 is open and is not a prerequisite, by ruling.
 
 ## Verification
 
-1. Quality gates, from `platform/`: `lint-imports`, then `pytest -rs` with PostgreSQL reachable
-   (`docker compose up -d --wait postgres redis`) and `AFI_TESTS_FORBID_SKIPS=1`. There must be no skip other than
-   `afi_data`.
-2. The real path, on the stack:
+1. Quality gates, from `platform/`: `lint-imports`, then `pytest -rs` with PostgreSQL and Redis up and
+   `AFI_TESTS_FORBID_SKIPS=1`.
+2. The real path:
    1. `python -m kernel.migrations upgrade`.
    2. `rassed import-afi`.
-   3. `celery -A app.worker call proc_contracts.daily_alerts`, or call `sync_alerts` from a shell.
+   3. `celery -A app.worker call proc_contracts.daily_alerts`.
    4. `rassed ack <id> --by <opaque-id> --note "..."`.
-   5. `rassed record-step <lot> <step> <date> --by <opaque-id> --confirm`.
-   6. `rassed audit --limit 20`. The import, the sync summary and per-alert entries, the acknowledgement and the
-      confirmed step each show as one line; the step line says `validé par`.
-   7. `curl /audit/events?lang=ar` returns the same entries with Arabic labels.
-   8. In `psql`, `DELETE FROM audit.events;` fails with `audit.events is append-only: DELETE refused`.
+   5. `rassed record-step ... --by <opaque-id> --confirm`.
+   6. `rassed audit --limit 30`. Expect one line each for the import, every raised alert, the acknowledgement,
+      and the step with `validé par`.
+   7. Run the job again: no new line.
+   8. `curl /audit/events?lang=ar`: Arabic labels.
+   9. In `psql`, `DELETE FROM audit.events;` fails with `append-only`.
 3. A regression after merge would show as:
-   - `/health` reporting `degraded` with `audit: down` (migration not applied);
-   - an acknowledge or a step recorded with no matching line in `rassed audit`;
-   - an entry whose `details` holds a note or a name.
+   - `/health` degraded with `audit: down`;
+   - a committed acknowledgement with no line after the next daily job;
+   - two lines for one history row;
+   - a note or name in `details`.
 
 ## Out of scope
 
-- Authenticated actors, role checks on the audit routes, and an `api_client` actor: #7.
-- Audit entries for modules that are not built yet (proc_or decisions, proc_legal answers, guards egress, the
-  inference calls): each writes its own entries in its own issue through `modules.audit.contract.record`.
-- An audit screen in `web/`.
-- Database role separation (an owner distinct from the app user), so that the triggers cannot be disabled by the
-  app's own role.
-- A transactional outbox for gap-free auditing across modules.
-- Retention and archiving of audit entries, and export.
-- Hash-chaining entries for tamper evidence.
+- Authenticated actors and roles on the audit routes: #7.
+- Entries for modules not built yet: each writes its own in its own issue, with its own committed-state key.
+- An audit screen.
+- Database role separation.
+- A persisted import-run table.
+- Classification columns on alert history rows.
+- A transactional outbox.
+- Retention, export and hash chaining.
 
 ## Design review
 
-To be filled in by the planner after the Codex audit and red team (`gpt-6.1-sol`, effort `max`).
+Codex round 1 (`gpt-6.1-sol`, effort `max`), both runs read-only on plan commit `b4e3af5`. The decision-maker
+ruled on the red-team blocker in issue comment 7220013386.
+
+- **Audit verdict:** SOUND WITH FIXES.
+- **Red team verdict:** DO NOT IMPLEMENT.
+
+**Raised and fixed:**
+
+- **Red team, blocker (permanent audit gaps).** The old rule 6 committed the action and then failed loudly when the
+  audit write failed. Nothing could repair the gap: a retried acknowledgement is refused (`service.py:438-439`), and
+  a rerun sync sees committed changes as unchanged.
+  - Reworked per the ruling. `dedupe_key` is required and unique, and `record` is idempotent (rule 3).
+  - Every proc_contracts entry derives from a committed row: the alert history id or the recorded step id.
+  - One `repair_audit_trail` pass both writes entries after a commit and closes gaps, and `sync_alerts`, and
+    therefore the daily worker, ends with it (rule 7).
+  - The import key is a digest of the committed result.
+  - The transient per-sync summary entry (`alerts_synced`) is dropped, because it could not be rebuilt from
+    committed state.
+  - New tests: `test_audit_repair.py` (four cases) and the U7 rerun case.
+- **Red team, major (aliasing in the memory store).** The memory store now keeps JSON strings and parses on every
+  read. Test: `test_stored_history_survives_mutation_of_input_and_output`.
+- **Red team, major (classification and caveats dropped).** Alert entries keep `kind`, `rule_status` and `flags`.
+  The control-commission case, with no legal reference, is tested. `repaired` says when the classification was read
+  after the fact.
+- **Audit and red team, minor (Unicode separators).** Rendering strips `Cc`, `Zl` and `Zp`, with U+0085, U+2028 and
+  U+2029 in the test.
+- **Audit, major (`kernel/tests/test_config.py:49` asserts the exact settings fields).** Added to U2, with a
+  test of the new setting.
+- **Audit, major (no `seen_again` audit test).** `test_seen_again_entry` was added in U6.
+- **Audit, major (units too large).** Split into seven units of at most six files: the contract, the setting and
+  the service are separate units, and the README moved to U4. The waves were re-derived.
+- **Audit, minor (gates that collect a sibling's tests).** Every **Done when** now names only the unit's own tests,
+  its dependencies' tests, and pre-existing tests it can affect.
+
+**Found while reworking:** the suite's shared memory store would have let a key from an earlier test (history ids
+restart at 1 in each `InMemoryRepository`) hide a missing entry. Rule 9 adds an autouse reset in the root
+conftest, with a test.
+
+**Raised and rejected:** none.
+
+**Deviation from the ruling's wording:** "the import run id" does not exist on `main`. The digest of the committed
+import result is used as the run id, and this is listed under Risks for the decision-maker.
+
+**Could not be checked:** the SQL triggers and the runtime behaviour, which are not built yet. Round 2 is the final
+round.
