@@ -7,15 +7,18 @@ meter (trace, tokens, cost, latency per task and model).
 Data has four levels (public, internal, confidential, personal). Unlabelled data counts as
 confidential, and the gate blocks a call whose highest level exceeds the model's clearance; it
 fails closed. Personal data is removed by `guards` before any call. LunaRoute models start at
-clearance "internal", and no external provider is ever cleared above "internal": confidential data
-never goes to an external model. Audio cannot be text-scanned, so a transcription call is governed
+clearance "internal". A provider in `LOCAL_PROVIDERS` may be declared above "internal", but the
+declared clearance is granted only when the address it actually connects to is local (loopback or an
+allow-listed host); any other destination is capped at "internal", and no external provider is ever
+cleared above it: confidential data never goes to an external model. Audio cannot be text-scanned, so a transcription call is governed
 by the level its caller declares and the model's clearance (unlabelled audio is confidential and
 therefore blocked at every external engine). Anthropic and OpenAI adapters are planned and off.
 """
 from collections.abc import Iterator
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic_core import InitErrorDetails, PydanticCustomError
 
 from kernel.data_levels import (  # noqa: F401  (re-exported for callers)
     DATA_LEVELS,
@@ -33,22 +36,68 @@ PLANNED = ['generate', 'stream', 'decide', 'embed', 'transcribe', 'speak', 'list
 Operation = Literal["generate", "stream", "decide", "embed", "transcribe", "speak"]
 Priority = Literal["live", "background"]
 # Azure Speech and Cohere Transcribe are the planned speech-to-text engines.
-Provider = Literal["lunaroute", "ollama", "anthropic", "openai", "azure", "cohere"]
+Provider = Literal["lunaroute", "ollama", "anthropic", "openai", "azure", "cohere", "fake"]
 
-LOCAL_PROVIDERS: frozenset[Provider] = frozenset({"ollama"})  # runs inside AFI; every other provider is external
+# Providers that may be declared above "internal" (ollama runs inside AFI; fake is the in-process test
+# provider). The declared clearance is granted only for a local destination; every other provider is
+# external and capped at "internal".
+LOCAL_PROVIDERS: frozenset[Provider] = frozenset({"ollama", "fake"})
 EXTERNAL_MAX_CLEARANCE: ModelClearance = "internal"
 
 TASK_NAME_PATTERN = r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$"
 TaskName = Annotated[str, Field(pattern=TASK_NAME_PATTERN)]  # <product>.<task>, e.g. proc.legal_qa
 
 
-class Message(BaseModel):
+def _hide_input(exc: ValidationError, title: str) -> ValidationError:
+    """The same validation error with every input replaced: prompts and options never reach a message."""
+    lines: list[InitErrorDetails] = [
+        {"type": PydanticCustomError(str(e["type"]), str(e["msg"])), "loc": tuple(e["loc"]), "input": "<hidden>"}
+        for e in exc.errors(include_url=False, include_context=False, include_input=False)
+    ]
+    return ValidationError.from_exception_data(title, lines, hide_input=True)
+
+
+class _PrivateModel(BaseModel):
+    """Base of every model that can carry a prompt, an option or a reply: its validation errors never
+    carry the input, in the string form, the repr, the JSON form or `errors()`."""
+
+    model_config = ConfigDict(hide_input_in_errors=True)
+
+    def __init__(self, /, **data):
+        hidden = None
+        try:
+            super().__init__(**data)
+        except ValidationError as exc:
+            hidden = _hide_input(exc, type(self).__name__)
+        if hidden is not None:
+            raise hidden from None
+
+    @classmethod
+    def model_validate(cls, *args, **kwargs):
+        hidden = None
+        try:
+            return super().model_validate(*args, **kwargs)
+        except ValidationError as exc:
+            hidden = _hide_input(exc, cls.__name__)
+        raise hidden from None
+
+    @classmethod
+    def model_validate_json(cls, *args, **kwargs):
+        hidden = None
+        try:
+            return super().model_validate_json(*args, **kwargs)
+        except ValidationError as exc:
+            hidden = _hide_input(exc, cls.__name__)
+        raise hidden from None
+
+
+class Message(_PrivateModel):
     role: Literal["system", "user", "assistant"]
     content: str
     level: DataLevel | None = None  # None = unlabelled = confidential
 
 
-class GenerateRequest(BaseModel):
+class GenerateRequest(_PrivateModel):
     task: TaskName
     messages: list[Message] = Field(min_length=1)
     max_tokens: int = Field(1024, ge=1)
@@ -58,10 +107,11 @@ class GenerateRequest(BaseModel):
         return highest_level(m.level for m in self.messages)
 
 
-class DecideRequest(BaseModel):
+class DecideRequest(_PrivateModel):
     task: TaskName
     messages: list[Message] = Field(min_length=1)
-    options: list[str] = Field(min_length=2)
+    options: list[str] = Field(min_length=2, max_length=26)  # labelled A..Z
+    options_level: DataLevel | None = None  # None = unlabelled = confidential
 
     @model_validator(mode="after")
     def _options_rules(self):
@@ -72,10 +122,10 @@ class DecideRequest(BaseModel):
         return self
 
     def data_level(self) -> DataLevel:
-        return highest_level(m.level for m in self.messages)
+        return highest_level([*(m.level for m in self.messages), self.options_level])
 
 
-class EmbedRequest(BaseModel):
+class EmbedRequest(_PrivateModel):
     task: TaskName
     texts: list[str] = Field(min_length=1)
     level: DataLevel | None = None
@@ -84,7 +134,7 @@ class EmbedRequest(BaseModel):
         return effective_level(self.level)
 
 
-class TranscribeRequest(BaseModel):
+class TranscribeRequest(_PrivateModel):
     task: TaskName
     audio: bytes = Field(min_length=1)
     mime_type: str
@@ -95,7 +145,7 @@ class TranscribeRequest(BaseModel):
         return effective_level(self.level)
 
 
-class SpeakRequest(BaseModel):
+class SpeakRequest(_PrivateModel):
     task: TaskName
     text: str = Field(min_length=1)
     language: str
@@ -118,13 +168,16 @@ class CallUsage(BaseModel):
     trace_id: str
 
 
-class GenerateResult(BaseModel):
+class GenerateResult(_PrivateModel):
+    """Generated text is model output, never a deadline, a penalty, an amount, a threshold or a risk
+    score, and never a stand-in for a person's decision."""
+
     task: TaskName
     text: str
     usage: CallUsage
 
 
-class StreamChunk(BaseModel):
+class StreamChunk(_PrivateModel):
     task: TaskName
     index: int = Field(ge=0)
     text: str
@@ -138,10 +191,18 @@ class StreamChunk(BaseModel):
         return self
 
 
-class Decision(BaseModel):
+class Decision(_PrivateModel):
+    """One of the allowed options with a probability per option.
+
+    The probabilities are model output, never a computed fact: they are not a deadline, a penalty,
+    an amount, a threshold or a risk score. `choice` is the arg max computed by code and never stands
+    in for a person's confirmation: a human still decides.
+    """
+
     task: TaskName
     choice: str
     probabilities: dict[str, float]  # that the keys equal the request's options is the service's job
+    method: Literal["logprobs", "verbalized"] = "verbalized"
     usage: CallUsage
 
     @model_validator(mode="after")
@@ -155,20 +216,20 @@ class Decision(BaseModel):
         return self
 
 
-class EmbedResult(BaseModel):
+class EmbedResult(_PrivateModel):
     task: TaskName
     vectors: list[list[float]]
     usage: CallUsage
 
 
-class Transcription(BaseModel):
+class Transcription(_PrivateModel):
     task: TaskName
     text: str
     language: str | None
     usage: CallUsage
 
 
-class Speech(BaseModel):
+class Speech(_PrivateModel):
     task: TaskName
     audio: bytes
     mime_type: str
@@ -218,6 +279,14 @@ class NoModelAvailable(InferenceError):
     """No enabled model, primary or fallback, can serve the task."""
 
 
+class OperationMismatch(InferenceError):
+    """The task exists but its registered operation is not the one called."""
+
+
+class StreamInterrupted(InferenceError):
+    """A stream failed after its first chunk was delivered."""
+
+
 class PolicyBlocked(InferenceError):
     """The call's data level exceeds the clearance of the model that would serve it."""
 
@@ -229,13 +298,21 @@ class PolicyBlocked(InferenceError):
 
 
 def generate(request: GenerateRequest) -> GenerateResult:
-    """Generate text for a task. Raises UnknownTask, PolicyBlocked, NoModelAvailable."""
+    """Generate text for a task (registered operation `generate` or `stream`).
+
+    The text is model output, never a deadline, penalty, amount, threshold or risk score.
+    Raises UnknownTask, OperationMismatch, PolicyBlocked, NoModelAvailable.
+    """
     from modules.inference import service
     return service.generate(request)
 
 
 def stream(request: GenerateRequest) -> Iterator[StreamChunk]:
-    """Stream text for a task. Raises UnknownTask, PolicyBlocked, NoModelAvailable on the call itself."""
+    """Stream text for a task (registered operation `generate` or `stream`).
+
+    Raises UnknownTask, OperationMismatch, PolicyBlocked, NoModelAvailable on the call itself, and
+    StreamInterrupted during iteration when the stream fails after its first chunk.
+    """
     from modules.inference import service
     return service.stream(request)
 
@@ -243,7 +320,8 @@ def stream(request: GenerateRequest) -> Iterator[StreamChunk]:
 def decide(request: DecideRequest) -> Decision:
     """Pick one of the allowed options, with a probability per option.
 
-    Raises UnknownTask, PolicyBlocked, NoModelAvailable.
+    Probabilities are model output, never a computed fact, and the choice never stands in for a
+    person's confirmation. Raises UnknownTask, OperationMismatch, PolicyBlocked, NoModelAvailable.
     """
     from modules.inference import service
     return service.decide(request)
