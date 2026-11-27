@@ -1,7 +1,7 @@
 # Synthetic AFI-shaped data set so data-dependent tests run in CI
 
 - **Issue:** #72 (kata `wavn`)
-- **Status:** Draft
+- **Status:** Approved
 - **Kind / product:** ops · platform (bug)
 - **Modules touched:** `platform/conftest.py`, `platform/kernel` (testing helpers), `platform/modules/proc_importers`,
   tests of `proc_contracts`, `proc_or`, `proc_rules`, `app`; `.github/workflows/tests.yml`; `README.md`
@@ -151,8 +151,9 @@ columns) and `test_raw_reimport_matches_committed_clean` (AFI's raw files regene
 5. **CI gets the real services, and a skip gate.** The job starts `postgres` and `redis` from the repository's
    own `docker-compose.yml` (`docker compose up -d --wait postgres redis`), which builds `docker/postgres` so
    CI runs exactly the PostGIS + pgvector image Compose uses, waits until both answer from the runner, and
-   runs `pytest -rs` with `AFI_TESTS_FORBID_SKIPS=1`. In that mode the conftest fails the session if any test
-   is skipped without the `afi_data` keyword. That gate is what makes `Done when` observable in CI: a service
+   runs `pytest -rs` with `AFI_TESTS_FORBID_SKIPS=1`. In that mode a small pytest plugin, `kernel/pytest_skip_gate.py`,
+   loaded by the root conftest, fails the session if any test or collected module is skipped without the
+   `afi_data` keyword. That gate is what makes `Done when` observable in CI: a service
    that fails to come up turns red instead of silently skipping.
 6. `AS_OF` and `RASSED_TENDER_SOURCE` become forced (not `setdefault`), like `EVENTS_TRANSPORT`, because the
    synthetic expectations depend on them and a developer `.env` or the compose `env_file` could otherwise set
@@ -319,38 +320,70 @@ Common to every unit:
 - **Done when:** `python -m pytest modules/proc_importers/tests/test_synthetic.py -rs` is green and
   `lint-imports` passes.
 
-### U2: kernel test helpers (configured database redirect, skip policy)
+### U2: kernel test helpers (configured database redirect, skip-gate plugin)
 
 - **Module:** `platform/kernel`
 - **Depends on:** none
-- **Files:** `platform/kernel/testing.py`, `platform/kernel/tests/test_testing_policy.py` (new).
-- **Change:**
-  - Extract the identity check that `guarded_engine` (`kernel/testing.py:94`) attaches on "connect" into a
+- **Files:** `platform/kernel/testing.py`, `platform/kernel/pytest_skip_gate.py` (new),
+  `platform/kernel/tests/test_testing_policy.py` (new), `platform/kernel/tests/test_skip_gate.py` (new).
+- **Change** (`testing.py`):
+  - Extract the identity check that `guarded_engine` (`kernel/testing.py:94-113`) attaches on "connect" into a
     private `_attach_guard(engine)`; `guarded_engine` keeps its behaviour.
-  - `configured_database(url: str)` context manager: raise `NotATemporaryDatabase` unless
-    `effective_database_name(url)` is in `registered()`; save `os.environ.get("DATABASE_URL")`; set it to
-    `url`; `get_settings.cache_clear()`, `get_engine.cache_clear()`; `_attach_guard(get_engine())`; yield;
-    finally dispose the engine, restore (or delete) the variable, clear both caches again.
-  - `unexpected_skips(records: Iterable[tuple[str, str, Collection[str]]], allowed_keyword: str = "afi_data")
-    -> list[tuple[str, str]]`: from `(nodeid, reason, keywords)` triples, return `(nodeid, reason)` for every
-    record whose keywords lack `allowed_keyword`. `skip_reason(longrepr) -> str`: from a pytest skip
-    `longrepr` (a `(path, line, "Skipped: reason")` tuple or a string) return the bare reason.
+  - `configured_database(url: str)` context manager. It **connects** to check identity, like the rest of the
+    guard (`effective_database_name`, `kernel/testing.py:48-55`, reads the name from the connection, never
+    from the URL), so it needs a reachable server: raise `NotATemporaryDatabase` unless
+    `effective_database_name(url)` is in `registered()`, before touching anything; then save
+    `os.environ.get("DATABASE_URL")`, set it to `url`, `get_settings.cache_clear()`, `get_engine.cache_clear()`,
+    `_attach_guard(get_engine())`; yield; finally dispose the engine, restore (or delete) the variable, clear
+    both caches again.
+- **Change** (`pytest_skip_gate.py`, a pytest plugin; importing `pytest` from kernel is allowed, the linter
+  ignores external packages):
+  - Pure helpers: `skip_reason(longrepr) -> str` (from a `(path, line, "Skipped: reason")` tuple or a string,
+    the bare reason) and `unexpected_skips(records: Iterable[tuple[str, str, Collection[str]]],
+    allowed_keyword: str = "afi_data") -> list[tuple[str, str]]` (the `(nodeid, reason)` of every record whose
+    keywords lack `allowed_keyword`).
+  - `ENV = "AFI_TESTS_FORBID_SKIPS"`. A `SkipGate` class registered by the module-level `pytest_configure`
+    under the name `afi-skip-gate`, with three hooks: `pytest_runtest_logreport` records every skipped test
+    report (setup, call or teardown) with `set(report.keywords)`; `pytest_collectreport` records every skipped
+    **collection** report (module-level `pytest.skip(..., allow_module_level=True)`, `pytest.importorskip`)
+    with an empty keyword set, so it always counts as unexpected; `pytest_sessionfinish(session, exitstatus)`:
+    when `os.environ.get(ENV) == "1"` and `unexpected_skips(...)` is non-empty, write a header line and one
+    `nodeid: reason` line per skip through the terminal reporter and set
+    `session.exitstatus = pytest.ExitCode.TESTS_FAILED`; an exit status that is already a failure is left as is.
+    Any other value of the variable, or none, means the gate is off.
 - **Tests** (`test_testing_policy.py`):
   - `test_unexpected_skips_allows_only_the_marker` (afi_data skip kept out, a plain skip reported, empty input
     gives `[]`), `test_skip_reason_strips_prefix` (tuple and string forms).
-  - `test_configured_database_refuses_an_unregistered_name` (no service needed: a URL naming a database this
-    process did not create raises, and `DATABASE_URL` is unchanged).
+  - `@pytest.mark.integration test_configured_database_refuses_an_unregistered_database`: skip if
+    `db_available()` is false; inside `unregistered_database()` (`kernel/testing.py:144`), `configured_database(url)`
+    raises `NotATemporaryDatabase`, and `DATABASE_URL` and `get_settings().database_url` are unchanged.
   - `@pytest.mark.integration test_configured_database_points_settings_and_engine_at_the_temporary_database`:
     skip if `db_available()` is false; inside `temporary_database()` and `configured_database(url)`,
     `get_settings().database_url == url` and `SELECT current_database()` through `get_engine()` returns the
     temporary name; after exit, `get_settings().database_url` equals the value before.
+- **Tests** (`test_skip_gate.py`, the regression test for the gate itself; each would pass vacuously if the
+  hooks were missing, so each runs a real inner pytest session): write test files and a `pytest.ini`
+  (registering `afi_data`) into `tmp_path`, then `subprocess.run([sys.executable, "-m", "pytest", "-p",
+  "kernel.pytest_skip_gate", "-p", "no:cacheprovider", "-q", "-rs", <file>], cwd=tmp_path, env=...)` with
+  `PYTHONPATH` set to the `platform/` folder (`Path(kernel.__file__).parents[1]`) and the variable set or
+  removed explicitly (CI sets it in the outer environment). Because the inner rootdir is `tmp_path`, the
+  platform `conftest.py` is not loaded.
+  - `test_gate_fails_on_an_unmarked_skip`: one passing test, one `pytest.skip` in a test; variable `1` → exit 1,
+    output names the skipped node id.
+  - `test_gate_fails_on_a_collection_skip`: a passing test file plus a file with a module-level
+    `pytest.skip(..., allow_module_level=True)`; variable `1` → exit 1.
+  - `test_gate_allows_afi_data_skips`: a passing test and an `@pytest.mark.afi_data` test that skips;
+    variable `1` → exit 0.
+  - `test_gate_is_off_without_the_variable`: the unmarked skip with the variable removed → exit 0, and with
+    `0` → exit 0.
+  - `test_gate_keeps_a_failure_failing`: a failing test and an unmarked skip, variable `1` → exit 1.
 - **Done when:** `DATABASE_URL=… REDIS_URL=… python -m pytest kernel -rs` is green (the throwaway services above)
   and `lint-imports` passes.
 
 ### U3: session conftest: synthetic set, real-data fixture, skip gate; regression test
 
 - **Module:** `platform/` root (test configuration)
-- **Depends on:** U1 (`write_synthetic_dataset`), U2 (`unexpected_skips`, `skip_reason`)
+- **Depends on:** U1 (`write_synthetic_dataset`), U2 (`kernel.pytest_skip_gate`)
 - **Files:** `platform/conftest.py`, `platform/pyproject.toml`, `platform/kernel/tests/test_session_data.py` (new).
 - **Change** (`conftest.py`):
   - Force `os.environ["AS_OF"] = "2026-11-27"` and `os.environ["RASSED_TENDER_SOURCE"] = "json"` (comment
@@ -364,10 +397,8 @@ Common to every unit:
     keeps the same reason string.
   - Session fixture `afi_real_data` returning the stashed real `RassedSettings` (its `raw_dir`, `clean_dir`).
   - `pytest_report_header`: one line naming the synthetic directory and whether real AFI data is present.
-  - Skip gate: `pytest_runtest_logreport` records `(nodeid, skip_reason(report.longrepr), set(report.keywords))`
-    for every skipped report; `pytest_sessionfinish(session, exitstatus)`: when
-    `os.environ.get("AFI_TESTS_FORBID_SKIPS") == "1"` and `unexpected_skips(...)` is non-empty, write each
-    `nodeid: reason` through the terminal reporter and set `session.exitstatus = pytest.ExitCode.TESTS_FAILED`.
+  - Skip gate: load U2's plugin with `pytest_plugins = ["kernel.pytest_skip_gate"]` at the top of the root
+    conftest (allowed there). No gate logic lives in the conftest.
   - Update the module docstring: the synthetic set, `afi_data` now meaning real-data-only checks, the gate.
 - **Change** (`pyproject.toml`): the `afi_data` marker text becomes
   `afi_data: real-data-only check, needs AFI's own files in data/rassed/ (not in git); everything else runs on the generated synthetic set`.
@@ -379,8 +410,11 @@ Common to every unit:
   - `test_session_data_set_is_the_labelled_synthetic_one`: the data dir (parent of `clean_dir`) holds
     `SYNTHETIC.md` and is not `REPO_ROOT / "data/rassed"`.
 - **Done when:** with the throwaway services, `python -m pytest -rs` collects, the two new tests pass, and the
-  report header names the synthetic directory. Tests of U4 to U7 may still fail at this point (they still hold
-  the real values); list them in the report, do not touch them.
+  report header names the synthetic directory. The gate is wired into the real session: running
+  `AFI_TESTS_FORBID_SKIPS=1 REDIS_URL=redis://localhost:1/0 python -m pytest kernel -rs` (Redis deliberately
+  unreachable) exits 1 and lists the Redis skips, while the same command without the variable exits 0. Tests of
+  U4 to U7 may still fail at this point (they still hold the real values); list them in the report, do not
+  touch them.
 
 ### U4: proc_contracts tests against the synthetic set
 
@@ -497,8 +531,9 @@ Common to every unit:
   `AFI_TESTS_FORBID_SKIPS=1` turns any other skip into a failure; CI starts `postgres` and `redis` from
   `docker-compose.yml`.
 - **Tests:** none in Python. Verify locally that the YAML parses
-  (`python -c "import yaml,sys; yaml.safe_load(open('.github/workflows/tests.yml'))"`) and that
-  `docker compose config --services` still lists `postgres` and `redis`. The real proof is the CI run of the
+  from the **worktree root**, not `platform/`
+  (`cd /mnt/c/Users/yager/Desktop/projects/hackathons/AFI-wt/issue-72-data-dependent-tests-ci && python -c "import yaml; yaml.safe_load(open('.github/workflows/tests.yml'))"`),
+  and that `docker compose config --services`, run from the same folder, still lists `postgres` and `redis`. The real proof is the CI run of the
   pull request.
 - **Done when:** both checks above pass; CI on the pull request runs green with only `afi_data` skips.
 
@@ -506,8 +541,8 @@ Common to every unit:
 
 | Wave | Units | Why these can run together |
 | --- | --- | --- |
-| 1 | U1, U2, U8 | No dependency; files disjoint (`proc_importers` new files and contract; `kernel/testing.py` and a new kernel test; CI and README) |
-| 2 | U3 | Needs U1's contract function and U2's skip helpers; only unit touching `conftest.py` and `pyproject.toml` |
+| 1 | U1, U2, U8 | No dependency; files disjoint (`proc_importers` new files and contract; `kernel/testing.py`, the new `kernel/pytest_skip_gate.py` and two new kernel tests; CI and README) |
+| 2 | U3 | Needs U1's contract function and U2's skip-gate plugin; only unit touching `conftest.py` and `pyproject.toml` |
 | 3 | U4, U5, U6, U7 | All need U3's session set (U7 also U2); each owns distinct test files |
 
 U5 and U6 both derive the lot 106 fraction and the 118 what-if outcome from the same model; the gate after
@@ -575,14 +610,16 @@ wave 3 (full suite) catches a disagreement.
   No test asserts that data is absent or that a health is degraded (checked: `grep degraded` in tests finds only
   `app/tests/test_api.py:20`, which accepts any status).
 - **`proc_importers` contract** gains `write_synthetic_dataset` and `SyntheticDataset`; only the conftest calls it.
-- **`kernel.testing`** gains `configured_database`, `unexpected_skips`, `skip_reason`; `guarded_engine` keeps
-  its behaviour (its tests in `kernel/tests/test_testing.py` must still pass).
+- **`kernel.testing`** gains `configured_database` (connects to check identity); `guarded_engine` keeps its
+  behaviour (its tests in `kernel/tests/test_testing.py` must still pass). New `kernel.pytest_skip_gate`
+  plugin, loaded by the root conftest and by `-p kernel.pytest_skip_gate` in its own tests.
 - **Schema**: none. **Routes, events, jobs, screens**: none changed; tests of them change.
 - **CI**: one job, now with Compose services; runs on every pull request, including into `integration/open-prs`.
 - **Docker**: `platform/Dockerfile`, `.dockerignore`, `.gitignore` unchanged; the generator ships in the image
   under `modules/`.
 - **Image-test stage** (`.claude/commands/dockerize-local.md`, `.claude/skills/implement-plan/image-tests.sh`,
-  untracked): unchanged by this plan; it may add `-e AFI_TESTS_FORBID_SKIPS=1` later.
+  untracked): not edited by this plan; the pipeline will pass `AFI_TESTS_FORBID_SKIPS=1` into the container
+  once this lands (semantics in Verification).
 
 ## Risks and open questions
 
@@ -611,6 +648,14 @@ wave 3 (full suite) catches a disagreement.
 4. Regression signal after merge: any skip outside `afi_data` fails CI; a red "Wait for PostgreSQL and Redis"
    step means a service did not come up.
 
+**`AFI_TESTS_FORBID_SKIPS`**, exact semantics (for CI and the image-test stage): the environment variable
+`AFI_TESTS_FORBID_SKIPS`, read by `kernel/pytest_skip_gate.py` at the end of the session. Value `1` turns the
+gate on; unset or any other value leaves it off. When on, every skipped test (setup, call or teardown) and every
+skipped collection report (module-level `pytest.skip`, `pytest.importorskip`) that does not carry the `afi_data`
+keyword is listed as `nodeid: reason` under a header line, and pytest exits with code 1 even if every test passed.
+Skips of tests marked `afi_data` (the two real-data-only checks) are always allowed. A session that already
+failed keeps its failure code. The gate never deselects or changes any test.
+
 ## Out of scope
 
 - Changing the importers, the rules, the alert policy or the operations-research model.
@@ -622,4 +667,32 @@ wave 3 (full suite) catches a disagreement.
 
 ## Design review
 
-To be filled in by the planner after the Codex audit and red team (`gpt-6.1-sol`, effort `max`).
+Codex audit and red team, both on `gpt-6.1-sol` at effort `max`, read-only, one round.
+
+- **Audit verdict:** SOUND WITH FIXES (no blocker)
+- **Red team verdict:** SOUND WITH FIXES (no blocker)
+- **Raised and fixed:**
+  - Audit (major): the skip gate had no test that would fail if its hooks were missing or the variable ignored.
+    Fixed: the gate moved out of the conftest into a plugin, `kernel/pytest_skip_gate.py` (U2), and
+    `kernel/tests/test_skip_gate.py` runs real inner pytest sessions in subprocesses with and without
+    `AFI_TESTS_FORBID_SKIPS`, checking exit codes: an unmarked skip fails, a collection skip fails, an `afi_data`
+    skip passes, the gate is off without the variable, a failure stays a failure. U3 only loads the plugin,
+    and its Done-when checks the wiring in the real session (Redis deliberately unreachable gives exit 1).
+  - Red team (major): `pytest_runtest_logreport` never sees collection skips (module-level `pytest.skip`,
+    `importorskip`), so they bypassed the gate (reproduced by the red team). Fixed: the plugin also implements
+    `pytest_collectreport` and counts every skipped collection report as unexpected; covered by
+    `test_gate_fails_on_a_collection_skip`.
+  - Audit and red team (major, same finding): the refusal test of `configured_database` was described as
+    service-free, but the identity check `effective_database_name` (`kernel/testing.py:48-55`) connects, so an
+    unreachable server raises before `NotATemporaryDatabase`. Fixed by keeping the connection-based identity
+    check (reading the name from the URL would weaken the guard) and making the refusal test
+    `integration`, using `unregistered_database()`; it runs in CI, where services are up and the gate forbids
+    the skip.
+  - Audit (minor): the YAML check of U8 used a path relative to the worktree root while units run from
+    `platform/`. Fixed: U8 now runs both checks from the worktree root, by absolute path.
+  - Pipeline note from the coordinator: the image-test stage will pass `AFI_TESTS_FORBID_SKIPS=1`; the exact
+    variable and its semantics are now stated in Verification.
+- **Raised and rejected:** none.
+- **Could not be checked:** the CI run itself (GitHub-hosted Compose build and service start) can only be
+  observed on the pull request; the lot 106 numerator and the lot 118 saved list remain for U5 and U6 to derive
+  from `simulate.py`, as the plan already says.
