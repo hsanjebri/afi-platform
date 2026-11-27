@@ -10,7 +10,12 @@ from modules.proc_or.adapters.http import router as or_router
 from modules.proc_rules.adapters.http import router as rules_router
 
 # every module of the monolith; each exposes contract.health()
-MODULES = ["proc_importers", "proc_rules", "proc_contracts", "proc_or"]
+MODULES = [
+    # shared platform
+    "inference", "language", "voice", "retrieval", "guards", "identity", "audit", "insights",
+    # Rassed (procurement)
+    "proc_importers", "proc_rules", "proc_legal", "proc_contracts", "proc_or",
+]
 
 app = FastAPI(title="AFI platform API", version="0.1.0",
               description="Dalila and Rassed. Computations only: humans decide (BF18).")
