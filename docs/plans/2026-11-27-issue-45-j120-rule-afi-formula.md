@@ -1,7 +1,7 @@
 # Rassed: J120 rule aligned with AFI's formula
 
 - **Issue:** #45 (kata `4y6f`)
-- **Status:** Draft
+- **Status:** Approved
 - **Kind / product:** features · rassed
 - **Modules touched:** `platform/modules/proc_rules`, `platform/modules/proc_importers`,
   `platform/modules/proc_contracts`, `data/rassed/rules/rules_draft.yaml`
@@ -183,8 +183,11 @@ a virtualenv.
      reads `offer_validity_legal_120`; `value = _as_date(opening) + timedelta(days=rule["days"])`;
      `unit="date"`; `formula=f"opening + {days} days (calendar)"` built from the catalogue;
      `inputs={"opening": op}`; `source`, `kind`, `status` from the rule;
-     `flags = status_flags(status) + (["citation_missing"] if not (article and version) else [])`;
-     `details = {"article": article, "version": version, "citable": status == "active" and bool(article) and bool(version), "contractual_rule_id": "offer_validity_j120"}`.
+     normalise `article` and `version` with `str(x).strip()` when not `None`, and treat an empty
+     result as missing (`None`);
+     `cited = article is not None and version is not None`;
+     `flags = status_flags(status) + ([] if cited else ["citation_missing"])`;
+     `details = {"article": article, "version": version, "citable": status == "active" and cited, "contractual_rule_id": "offer_validity_j120"}`.
   3. In `j120_milestones`, build the `formula` string from the actual `offsets`, sorted the same way
      as `value`, so today it still reads exactly
      `"opening + {j60: 61, j120_minus_45: 76, j90: 91, j120: 121} days (calendar)"`. Add
@@ -204,15 +207,21 @@ a virtualenv.
     2028-03-01. Opening 2026-11-01 gives legal 2027-03-01 and J120 2027-03-02.
   - `test_opening_time_of_day_is_ignored`: openings at 00:00 and at 23:59 on the same day give the
     same dates from both functions.
-  - `test_citable_only_when_active_with_article_and_version`, parametrized over the four cases:
-    (to_confirm, filled), (active, article missing), (active, version missing) are not citable and
-    carry `citation_missing` when a field is missing; (active, both filled) is citable with no
-    `citation_missing` flag, and `details["article"]` and `details["version"]` echo the catalogue.
+  - `test_citable_only_when_active_with_article_and_version`, parametrized over these cases:
+    - not citable: (to_confirm, both filled), (active, article missing), (active, version
+      missing), (active, article `"   "`), (active, version `""`). Each case with a missing or
+      blank field carries `citation_missing`, and a blank field comes back as `None` in `details`;
+    - citable: (active, both filled), with no `citation_missing` flag. `details["article"]` and
+      `details["version"]` echo the catalogue values, stripped (`" X "` gives `"X"`).
+
     Use a `Catalogue` built from a temporary YAML, the way `adapters/yaml_catalogue.py` loads one.
+  - `test_j120_formula_text_is_exact`: with the real catalogue,
+    `j120_milestones(date(2026, 8, 4)).formula == "opening + {j60: 61, j120_minus_45: 76, j90: 91, j120: 121} days (calendar)"`,
+    the full string, including its order. The existing test (test_rules.py:21) only checks that the
+    formula contains "121".
   - `test_formula_follows_catalogue`: a temporary catalogue with `days: 122` for J120 and
     `days: 119` for the legal rule gives formulas containing 122 and 119, and the matching dates.
-  - Every existing test stays green unchanged, including `test_milestones_offsets_from_opening`,
-    which asserts the formula text.
+  - Every existing test stays green unchanged, including `test_milestones_offsets_from_opening`.
 - **Done when:** `$VENV/bin/pytest modules/proc_rules -rs` and `$VENV/bin/lint-imports` (from
   `platform/`) are green.
 
@@ -244,23 +253,33 @@ a virtualenv.
      `{"J60": "j60", "J90": "j90", "J120": "j120", "J120-45": "j120_minus_45"}`, also accepting a
      space between `J` and the digits (`"J 120"`). A cell that only contains one of these as a
      substring, such as `J120-45` for `j120` or a longer sentence, does **not** match. If a key
-     matches two different columns, raise `ValueError` naming the key and the column letters,
-     never the cell text. Unmatched keys are absent.
+     matches two different columns, raise `AfiComparisonError` naming the key and the column
+     letters, never the cell text. Unmatched keys are absent. `AfiComparisonError(ValueError)` is
+     a new exception class in this file. Its messages are built only from fixed text, keys, column
+     letters, row numbers and counts, so they are safe to print.
   4. Add `compare_with_afi_sheet(raw_dir, today=None) -> list[dict]`. Open the workbook the way
      `main` does (`data_only=True`) and call `find_afi_j_columns`. If `j120` is not found, raise
-     `ValueError("AFI J120 column not found")`. Then, for **every** sheet row `FIRST_ROW` to
-     `LAST_ROW` and every key found:
-     - `afi` = `parse_date(AFI cell)` as a date, or `None`;
-     - `ours` = our computed date as a date for a row the helper produces, or `None` when that row
-       has no opening (missing, unparseable, nothing to inherit) or when the helper skips the row;
-     - if both are `None`, the pair is not compared. Otherwise it is compared, and `afi != ours`
-       is a disagreement. So an AFI date with no opening on our side, and an opening on our side
-       with an empty or unparseable AFI cell, are both disagreements.
+     `AfiComparisonError("AFI J120 column not found")`. Then, for **every** sheet row `FIRST_ROW`
+     to `LAST_ROW` and every key found, classify each side as a date, `"empty"` or
+     `"unparseable"`:
+     - `afi`: a raw cell that is `None` or blank text is `"empty"`. A cell that `parse_date` turns
+       into a date of year 2000 or later is that date. A datetime before 2000 is `"empty"`; this is
+       the existing placeholder rule (`parse_date`, tracking_xlsx.py:35-39), and AFI's formula
+       yields a 1900 date when the opening is blank. **Anything else is `"unparseable"`**: error
+       strings such as `#VALUE!`, free text, numbers.
+     - `ours`: for a row the helper produces with an opening (its own or inherited), the computed
+       date. For a row whose own opening cell is non-empty but unparseable and that has nothing to
+       inherit, `"unparseable"`. If `j120_milestones` raises `OverflowError` (an opening near
+       `date.max`), also `"unparseable"`; catch it per row, inside the comparator only. Otherwise,
+       including rows the helper skips, `"empty"`.
+     - A pair is skipped **only** when both sides are `"empty"`. It agrees only when both are equal
+       dates. Every other pair is a disagreement, so `"unparseable"` on either side always is.
 
-     Return one dict per disagreement: `{"row": i, "milestone": k, "ours": date | None,
-     "afi": date | None}`. If no `j120` pair was compared at all, raise
-     `ValueError("no AFI J120 values compared")` so the check cannot pass on an empty sheet.
-     Exception messages carry counts, keys and column letters only.
+     Return one dict per disagreement: `{"row": i, "milestone": k, "ours": date | str,
+     "afi": date | str}`. If no `j120` pair was compared at all, raise
+     `AfiComparisonError("no AFI J120 values compared")` so the check cannot pass on an empty
+     sheet. Any other exception escaping the comparator is a bug; the `afi_data` test redacts it
+     (see Tests).
   5. The comparison only reads. It writes nothing, and neither `main` nor the service calls it.
 - **Tests:** `tests/test_tracking_rules.py` is new and needs no AFI data. Build tiny workbooks
   with openpyxl in `tmp_path` and save them as `suivi_ao_2026.xlsx`. Use sheet name
@@ -277,38 +296,67 @@ a virtualenv.
   - `test_compare_flags_off_by_one`: the AFI cell holds 2026-12-02. Exactly one disagreement, for
     that row and `j120`.
   - `test_compare_flags_missing_afi_date`: an empty AFI cell with an opening present gives one
-    disagreement with `afi is None`.
+    disagreement with `afi == "empty"`.
+  - `test_compare_flags_spreadsheet_error_cells`: one row that matches, plus a tender row whose
+    opening cell is unparseable text and whose AFI J120 cell holds the string `#VALUE!`. That row
+    is reported, with `ours == "unparseable"` and `afi == "unparseable"`. A third case: a valid
+    opening with `#VALUE!` in AFI's cell is also reported.
+  - `test_compare_treats_1900_placeholder_as_empty`: a row with no opening and a 1900 datetime in
+    AFI's J120 cell is not reported, alongside one matching row.
+  - `test_compare_survives_overflowing_opening`: one matching row, plus a row whose opening is
+    9999-12-01. The comparator does not raise, and that row is reported with
+    `ours == "unparseable"`.
   - `test_compare_checks_inherited_lot_rows`: a tender row (`n` set, opening 2026-08-04) followed
     by a lot row (`n` empty, opening empty, so it inherits). The tender row's AFI J120 is correct
     (2026-12-03) and the lot row's is wrong (2026-12-02). Exactly one disagreement, on the lot row's
     sheet row number. A second case with both correct returns `[]`.
   - `test_compare_flags_afi_date_without_our_opening`: one row that matches, plus a tender row
     whose opening cell is unparseable text, with a populated AFI J120. Exactly one disagreement on
-    the second row, with `ours is None`. The non-empty guard does not hide it.
+    the second row, with `ours == "unparseable"`. The non-empty guard does not hide it.
   - `test_compare_flags_afi_date_on_skipped_row`: one row that matches, plus a row inside
     `FIRST_ROW..LAST_ROW` that `main` skips (no `n`, reference or object) but whose AFI J120 holds
-    a date. That row is reported with `ours is None`.
+    a date. That row is reported with `ours == "empty"`.
   - `test_headers_distinguish_j120_and_checkpoint`: headers `J120` in one column and `J120 − 45`
     (with U+2212) in another map to `j120` and `j120_minus_45` respectively, with no error.
   - `test_checkpoint_header_alone_is_not_j120`: with only `J120 − 45` present,
     `compare_with_afi_sheet` raises "J120 column not found".
   - `test_compare_rejects_ambiguous_header`: two `J120` headers in different columns raise
-    `ValueError`.
+    `AfiComparisonError`.
   - `test_compare_refuses_vacuous_pass`: a J120 header with no row holding an opening raises
-    `ValueError`.
+    `AfiComparisonError`.
   - `test_errors_do_not_leak_cell_text`: for the ambiguous case, the exception text contains the
     column letters and no date.
   - In `test_importers.py`, add `@pytest.mark.afi_data` `test_our_j_dates_equal_afi_tracking_table`.
     Use the same `raw_dir` resolution and the same skip when `suivi_ao_2026.xlsx` is absent as
     `test_raw_reimport_matches_committed_clean` (test_importers.py:12-15). **Do not** assert on the
-    returned list. Reduce it first, then fail outside pytest's assertion rewriting:
+    returned list, and do not let any exception escape with its traceback. In `tracking_xlsx.py`,
+    add a redacting wrapper that does the call and the reduction, so no frame pytest might display
+    holds data:
     ```python
-    keys = sorted((m["row"], m["milestone"]) for m in tracking_xlsx.compare_with_afi_sheet(s.raw_dir))
+    def afi_mismatch_keys(raw_dir) -> tuple[list[tuple[int, str]] | None, str | None]:
+        try:
+            return sorted((m["row"], m["milestone"]) for m in compare_with_afi_sheet(raw_dir)), None
+        except AfiComparisonError as e:   # message is safe by construction
+            return None, str(e)
+        except Exception as e:            # anything else: type name only
+            return None, f"comparison crashed: {type(e).__name__}"
+    ```
+    The test is then:
+    ```python
+    keys, error = tracking_xlsx.afi_mismatch_keys(s.raw_dir)
+    if error:
+        pytest.fail(error, pytrace=False)
     if keys:
         pytest.fail(f"{len(keys)} J-dates differ from AFI's table at (row, milestone) {keys}", pytrace=False)
     ```
-    No local variable in that test may hold dates (`--showlocals` safety): the mismatch list is
-    consumed inside the comprehension.
+    The caught exception is never re-raised or chained, so neither its traceback nor its frames'
+    locals (`--showlocals`) are printed. Only row numbers, milestone keys and safe messages leave
+    the test.
+  - `test_afi_failure_output_is_redacted` (in `test_tracking_rules.py`, no AFI data): monkeypatch
+    `tracking_xlsx.compare_with_afi_sheet` to raise `OverflowError` with a message containing a
+    synthetic date. `afi_mismatch_keys` returns `(None, "comparison crashed: OverflowError")`, and
+    the date appears nowhere in the result. A second case raises `AfiComparisonError("AFI J120
+    column not found")`, and that message is returned as is.
   - Existing `test_raw_reimport_matches_committed_clean` must stay green on the data machine. That
     proves the refactor did not change the clean JSON.
 - **Done when:** `$VENV/bin/pytest modules/proc_importers -rs` and `$VENV/bin/lint-imports`
@@ -353,7 +401,7 @@ a virtualenv.
      - before (lot 12, level reminder): `"AO 12 : J120 dans 1 jour (28/11/2026 ; 120 jours légaux, art. X, v-test : 27/11/2026), fin de validité des offres."`
      - due today (a lot opened 121 days before `AS_OF`, label `AO 13`, level due): `"AO 13 : J120 aujourd'hui (27/11/2026 ; 120 jours légaux, art. X, v-test : 26/11/2026), fin de validité des offres."`
      - expired by 9 days (lot 11, lot 2, level escalation): `"AO 11, lot 2 : validité des offres expirée depuis 9 jours (J120 le 18/11/2026 ; 120 jours légaux, art. X, v-test : 17/11/2026), contrat non signé — à remonter à la Direction générale."`
-     - expired by 1 day (level overdue, no suffix): `"... expirée depuis 1 jour (J120 le 26/11/2026 ; 120 jours légaux, art. X, v-test : 25/11/2026), contrat non signé."`
+     - expired by 1 day (a lot opened 122 days before `AS_OF`, label `AO 14`, level overdue, no suffix): `"AO 14 : validité des offres expirée depuis 1 jour (J120 le 26/11/2026 ; 120 jours légaux, art. X, v-test : 25/11/2026), contrat non signé."`
 
      `AS_OF` in `test_alerts.py` is 2026-11-27. The implementer derives each lot's `opening` offset
      from it, as the existing fixtures do. When `legal` is `None`, every message is byte-identical
@@ -427,11 +475,14 @@ a virtualenv.
 - A sheet row that `main` skips but where AFI has a J-date is reported as a disagreement.
 - Lot rows that inherit the tender's opening (`SHARED_DATES`) are compared with that inherited
   opening, exactly as `main` computes them.
-- An AFI cell that is empty, a 1900 placeholder or text: `parse_date` yields `None`, which is
-  reported as a disagreement and never silently passed.
+- An AFI cell that is empty or a 1900 placeholder counts as `"empty"`. It is a disagreement
+  wherever we have a date, and silent only where we have none either.
+- An AFI cell with a spreadsheet error (`#VALUE!`), text or a number counts as `"unparseable"`,
+  and so does our own unparseable or overflowing opening. Either is always reported, even when the
+  other side is empty.
 - AFI's sheet saved without cached formula values (`data_only=True` returns `None`): every row
   disagrees, so the test fails loudly.
-- A header present twice, absent, or present only as `J120 − 45`: a `ValueError` naming letters
+- A header present twice, absent, or present only as `J120 − 45`: an `AfiComparisonError` naming letters
   only, never a guess.
 - Legal rule with `status: active` but no article or version: not citable, nothing is shown, and
   the `citation_missing` flag is set.
@@ -442,10 +493,11 @@ a virtualenv.
   values. No model is involved anywhere in this change.
 - **Humans decide.** Alerts inform only. No notification, approval or other action is added.
 - **Data protection.** No model call is added. Tests use synthetic dates and workbooks. The
-  `afi_data` test reduces mismatches to (row, milestone) pairs before failing, through
-  `pytest.fail(..., pytrace=False)`, so neither assertion rewriting nor `--showlocals` prints AFI
-  dates. Exception messages carry column letters and counts only. Nothing from `data/` enters the
-  repository.
+  `afi_data` test goes through `afi_mismatch_keys`. That function reduces the mismatches to
+  (row, milestone) pairs and turns every exception into a safe message: an `AfiComparisonError`'s
+  own text, or just the type name for any other exception. The test fails through
+  `pytest.fail(..., pytrace=False)`, so neither assertion rewriting, a traceback nor
+  `--showlocals` prints AFI dates or cell text. Nothing from `data/` enters the repository.
 - **Citations and labels.** J120 stays `contractual`, with AFI's tracking-sheet formula as its
   source. The 120 days is `legal`. It can reach a user only with its article and version, behind
   the `citable` gate, and in #45 the gate stays closed. Its `to_confirm` status and
@@ -607,3 +659,34 @@ once from the red team.
   - AFI's actual headers, cached formula values and date agreement: the data is not on this
     machine, and the data owner's `afi_data` run covers it.
   - The legal article and version: they are not in the repository and are now in #73's scope.
+
+### Round 3 (final)
+
+Codex (`gpt-6.1-sol`, effort `max`) ran a final audit and red team. Both returned
+**SOUND WITH FIXES**, with no blocker. The plan is now **Approved**.
+
+- **Audit verdict:** SOUND WITH FIXES
+- **Red team verdict:** SOUND WITH FIXES
+- **Raised and fixed:**
+  - *Minor (audit): exact formula preservation had no assertion.* `test_rules.py:21` only checks
+    that the formula contains "121". Accepted. New `test_j120_formula_text_is_exact` asserts the
+    full string, including its order.
+  - *Minor (audit): the overdue expected string was incomplete ("...").* Accepted. It is now a
+    complete literal for a lot `AO 14` opened 122 days before `AS_OF`.
+  - *Major (red team): malformed rows could pass falsely.* An unparseable opening next to `#VALUE!`
+    became (None, None) and was skipped. Accepted. The comparator now classifies each side as a
+    date, `"empty"` or `"unparseable"`. A pair is skipped only when both are `"empty"`, and a 1900
+    placeholder counts as `"empty"`, as `parse_date` already treats it. `"unparseable"` on either
+    side is always reported. New tests: `test_compare_flags_spreadsheet_error_cells` and
+    `test_compare_treats_1900_placeholder_as_empty`.
+  - *Major (red team): exceptions bypassed redaction.* The reduction protected only a successful
+    return. Accepted. A new `AfiComparisonError` class carries only safe messages, and
+    `afi_mismatch_keys` in `tracking_xlsx.py` catches every exception. It returns either that safe
+    message or the type name, and never re-raises or chains. The comparator also catches
+    `OverflowError` per row and treats it as `"unparseable"`. New tests:
+    `test_compare_survives_overflowing_opening` and `test_afi_failure_output_is_redacted`.
+  - *Minor (red team): blank citations opened the gate.* Accepted. `article` and `version` are
+    stripped, and blank counts as missing. The citable test now covers `"   "` and `""`.
+- **Raised and rejected:** none.
+- **File lists and waves:** unchanged. `AfiComparisonError` and `afi_mismatch_keys` live in
+  `tracking_xlsx.py`, already U2's file.
