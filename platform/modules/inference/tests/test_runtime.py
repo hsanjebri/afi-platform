@@ -8,7 +8,9 @@ from modules.inference import runtime as rtmod
 from modules.inference.adapters.fake import FakeAdapter
 from modules.inference.cache import NullCache
 from modules.inference.meter import AsyncMeter, NullMeter
+from modules.inference.protection import ContractGuards, GuardRunner
 from modules.inference.runtime import build_runtime, describe, runtime, shutdown, use_runtime
+from modules.inference.tests.guards_double import MemoryGuards
 from modules.inference.tests.netaudit import NetworkAudit
 
 FAKE_KEY = "fake-key-not-real-1234"
@@ -112,3 +114,49 @@ def test_describe_never_contains_url_or_key():
     assert info["tasks"] == 4 and info["models"] == 3
     assert info["local_destinations"] == {"ollama": True}
     shutdown(rt)
+
+
+def test_build_runtime_defaults_to_contract_guards_without_io():
+    with NetworkAudit() as audit:
+        rt = build_runtime(settings(guards_workers=3, guards_timeout_s=1.5, guards_breaker_s=7.0))
+    audit.assert_no_network()
+    assert isinstance(rt.guards, ContractGuards)
+    assert isinstance(rt.guard_runner, GuardRunner)
+    stats = rt.guard_runner.stats()
+    assert stats["workers"] == 3 and stats["idle"] == 3
+    double = MemoryGuards()
+    other = build_runtime(settings(), guards=double)
+    assert other.guards is double
+    shutdown(rt)
+    shutdown(other)
+
+
+def test_describe_reports_guards_stats_without_text():
+    rt = build_runtime(settings(guards_workers=2), guards=MemoryGuards())
+    info = describe(rt)
+    assert set(info["guards"]) == {"workers", "idle", "breaker_open", "completed", "timeouts", "busy",
+                                   "breaker_rejected", "refused"}
+    assert info["guards"]["workers"] == 2 and info["guards"]["breaker_open"] is False
+    assert all(isinstance(v, (int, bool)) for v in info["guards"].values())
+    rt.guard_runner.run(lambda: "marker-value-not-real", call_deadline=rt.clock() + 5)
+    after = describe(rt)
+    assert after["guards"]["completed"] == 1
+    assert "marker-value-not-real" not in json.dumps(after)
+    shutdown(rt)
+
+
+def test_shutdown_closes_the_guards_runner():
+    import threading
+    before = set(threading.enumerate())
+    rt = build_runtime(settings(guards_workers=2))
+    mine = [t for t in threading.enumerate() if t not in before and t.name.startswith("inference-guards-")]
+    assert len(mine) == 2 and all(t.is_alive() for t in mine)
+    shutdown(rt)
+    for t in mine:
+        t.join(2)
+    assert not any(t.is_alive() for t in mine)
+    from modules.inference.adapters.base import ProviderError
+    with pytest.raises(ProviderError) as err:
+        rt.guard_runner.run(lambda: 1, call_deadline=rt.clock() + 5)
+    assert err.value.kind == "guard_unavailable"  # a closed runner refuses at once
+    shutdown(rt)  # twice is harmless
