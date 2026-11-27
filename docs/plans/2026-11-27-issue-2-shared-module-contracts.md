@@ -1,7 +1,7 @@
 # Rewrite the shared module contracts (inference, guards, identity, audit)
 
 - **Issue:** #2
-- **Status:** Draft
+- **Status:** Approved
 - **Kind / product:** foundations · platform
 - **Modules touched:** `platform/kernel` (one new file), `platform/modules/inference`, `platform/modules/guards`, `platform/modules/identity`, `platform/modules/audit`
 - **Plan item:** S1-01 (phase 1, wave 0)
@@ -165,7 +165,11 @@ Each service function is a plain function (never a generator) whose body is
   here by task name; the five stages (policy gate, cache, router reading a registry, resilience with
   retry and fallback, meter); unlabelled data counts as confidential and the gate fails closed;
   personal data is removed by `guards` before any call; LunaRoute models start at clearance
-  "internal"; Anthropic and OpenAI adapters are planned and off. Remove `Message`'s old shape,
+  "internal" and no external provider is ever cleared above "internal" (confidential data never
+  goes to an external model); audio cannot be text-scanned, so a transcription call is governed by
+  the level its caller declares and the model's clearance (unlabelled audio is confidential and
+  therefore blocked at every external engine); Anthropic and OpenAI adapters are planned and off.
+  Remove `Message`'s old shape,
   `CompletionRequest`, `CompletionResult`, `EmbeddingRequest`, `EmbeddingResult`, `TaskRoute` and
   `complete`. Define:
   - Re-exports: `from kernel.data_levels import DataLevel, ModelClearance, DATA_LEVELS, highest_level, effective_level`.
@@ -173,7 +177,11 @@ Each service function is a plain function (never a generator) whose body is
     `PLANNED = ['generate', 'stream', 'decide', 'embed', 'transcribe', 'speak', 'list_tasks', 'list_models']`.
   - `Operation = Literal["generate", "stream", "decide", "embed", "transcribe", "speak"]`;
     `Priority = Literal["live", "background"]`;
-    `Provider = Literal["lunaroute", "ollama", "anthropic", "openai"]`.
+    `Provider = Literal["lunaroute", "ollama", "anthropic", "openai", "azure", "cohere"]` (Azure
+    Speech and Cohere Transcribe are the planned speech-to-text engines);
+    `LOCAL_PROVIDERS: frozenset[Provider] = frozenset({"ollama"})` (runs inside AFI; every other
+    provider is external);
+    `EXTERNAL_MAX_CLEARANCE: ModelClearance = "internal"`.
   - `TASK_NAME_PATTERN = r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$"` and
     `TaskName = Annotated[str, Field(pattern=TASK_NAME_PATTERN)]` (`<product>.<task>`, e.g.
     `dalila.route`, `proc.legal_qa`).
@@ -199,7 +207,11 @@ Each service function is a plain function (never a generator) whose body is
     `Speech(task, audio: bytes, mime_type: str, usage)`. `task` is `TaskName` in all of them.
   - `TaskSpec(task: TaskName, operation: Operation, priority: Priority, model: str, fallbacks: list[str] = [])`
     with a validator: `model` not in `fallbacks`, no duplicate fallbacks.
-  - `ModelSpec(id: str, provider: Provider, name: str, clearance: ModelClearance, operations: list[Operation] = Field(min_length=1), enabled: bool = True)`.
+  - `ModelSpec(id: str, provider: Provider, name: str, clearance: ModelClearance, operations: list[Operation] = Field(min_length=1), enabled: bool = True)`
+    with an after-validator: a provider outside `LOCAL_PROVIDERS` may not have a clearance above
+    `EXTERNAL_MAX_CLEARANCE` (use `clearance_allows(EXTERNAL_MAX_CLEARANCE, clearance)` from
+    `kernel.data_levels` to compare, so the order lives in one place). Only a local model can be
+    cleared for confidential data.
   - Exceptions: `InferenceError(RuntimeError)`; `UnknownTask(InferenceError)`;
     `NoModelAvailable(InferenceError)`; `PolicyBlocked(InferenceError)` whose `__init__(self, task: str, level: DataLevel, clearance: ModelClearance)` stores the three as attributes.
   - Functions (each lazy-imports `service` and delegates): `generate(request: GenerateRequest) -> GenerateResult`;
@@ -208,6 +220,10 @@ Each service function is a plain function (never a generator) whose body is
     `transcribe(request: TranscribeRequest) -> Transcription`; `speak(request: SpeakRequest) -> Speech`;
     `list_tasks() -> list[TaskSpec]`; `list_models() -> list[ModelSpec]`; `health()` unchanged.
     Docstrings say what each raises (`UnknownTask`, `PolicyBlocked`, `NoModelAvailable`).
+    `transcribe`'s docstring states that audio is not scanned, that the gate uses the request's
+    declared `level` against the model's clearance, and that callers label audio by channel
+    (consented public visitor voice may be `public`; staff voice that can name a tender is at least
+    `internal`).
   - `service.py`: one stub per planned name; remove `complete`.
 - **Tests** (`modules/inference/tests/test_contract.py`, replace the file):
   - `test_health_reports_stub` (kept, same assertions).
@@ -219,18 +235,26 @@ Each service function is a plain function (never a generator) whose body is
   - `test_requests_name_no_model`: `"model"` and `"provider"` are not in `model_fields` of any of the
     five request models.
   - `test_unlabelled_message_makes_the_call_confidential`: all-public messages give `public`; one
-    unlabelled among public gives `confidential`; one `personal` gives `personal`; single-payload
-    requests with `level=None` give `confidential`.
+    unlabelled among public gives `confidential`; one `personal` gives `personal`; `EmbedRequest`,
+    `TranscribeRequest` and `SpeakRequest` with `level=None` each give `confidential`, and with
+    `level="public"` give `public`.
+  - `test_payloads_cannot_be_empty`: `EmbedRequest(texts=[])`, `TranscribeRequest(audio=b"")` and
+    `SpeakRequest(text="")` each rejected; one text, one byte and one character each accepted.
+  - `test_usage_counters_are_non_negative`: `input_tokens=-1`, `output_tokens=-1`, `cost_usd=-0.01`
+    and `latency_ms=-1` each rejected; all four at 0 accepted.
   - `test_decide_needs_two_distinct_options`: one option rejected, two accepted, duplicates
     rejected, a blank option rejected.
-  - `test_decision_probabilities`: sum exactly 1 accepted; sum `1 + 5e-7` accepted; sum `1.01`
-    rejected; a negative value rejected; a value above 1 rejected; `choice` not among the keys rejected.
+  - `test_decision_probabilities`: sum exactly 1 accepted; sums `1 + 5e-7` and `1 - 5e-7`
+    accepted; sums `1.01` and `0.99` rejected; a negative value rejected; a value above 1 rejected; `choice` not among the keys rejected.
   - `test_generation_bounds`: `max_tokens` 0 rejected and 1 accepted; `temperature` 0 and 2
     accepted, -0.01 and 2.01 rejected; empty `messages` rejected.
   - `test_stream_usage_only_on_last_chunk`: `done=False` with usage rejected; `done=True` with usage
     accepted.
   - `test_model_clearance_cannot_be_personal`: `ModelSpec(..., clearance="personal")` rejected;
     `"internal"` accepted; empty `operations` rejected.
+  - `test_external_models_never_cleared_for_confidential`: parametrised over every provider in
+    `get_args(Provider)` except `ollama`: clearance `"confidential"` rejected, `"internal"` and
+    `"public"` accepted; `ollama` with `"confidential"` accepted; `LOCAL_PROVIDERS == {"ollama"}`.
   - `test_task_spec_fallbacks`: primary model in fallbacks rejected; duplicate fallbacks rejected.
   - `test_data_levels_exposed`: `get_args(contract.DataLevel) == ("public", "internal", "confidential", "personal")`.
   - `test_policy_blocked_carries_its_reason`: attributes `task`, `level`, `clearance` round-trip and
@@ -245,7 +269,8 @@ Each service function is a plain function (never a generator) whose body is
   `platform/modules/guards/tests/test_contract.py`.
 - **Change:** rewrite the contract. Keep the module docstring's three rules and add: pseudonyms
   replace names and references (e.g. "Bidder A") and amounts (placeholders), with the mapping stored
-  by guards and never returned; the outbound scanner runs on every outgoing payload; the egress log
+  by guards and never returned; the outbound scanner runs on every outgoing text payload (audio
+  is not scanned: inference gates it by its declared level and the model's clearance); the egress log
   records what left AFI as a hash, never the payload. Define:
   - Re-exports: `from kernel.data_levels import DataLevel, ModelClearance`.
   - `SCHEMA = 'guards'` (it will own the mapping and the egress log);
@@ -339,7 +364,9 @@ Each service function is a plain function (never a generator) whose body is
   validation (every award, approval, signature, notification or payment needs one). Define:
   - `ActorKind = Literal["user", "agent", "api_client", "system"]`.
   - `SourceKind = Literal["article", "rule", "document", "record", "web", "model"]`;
-    `SourceRef(kind: SourceKind, ref: str = Field(min_length=1), version: str | None = None)`.
+    `SourceRef(kind: SourceKind, ref: str = Field(min_length=1), version: str | None = Field(None, min_length=1))`
+    with an after-validator: when `kind == "article"`, `version` is required (every legal statement
+    cites the article and its version). An empty or whitespace-only version is rejected for every kind.
   - `Calculation(name: str = Field(min_length=1), version: str = Field(min_length=1), inputs: dict[str, Any] = Field(default_factory=dict), output: Any = None)`.
   - `Validation(by: str = Field(min_length=1), at: AwareDatetime, decision: Literal["confirmed", "rejected"], comment: str | None = None)`.
   - `AuditEvent(id: str | None = None, at: AwareDatetime, actor: str = Field(min_length=1), actor_kind: ActorKind, module: str = Field(min_length=1), action: str = Field(min_length=1), target: str, sources: list[SourceRef] = Field(default_factory=list), calculation: Calculation | None = None, validation: Validation | None = None, details: dict[str, Any] = Field(default_factory=dict))`
@@ -357,6 +384,10 @@ Each service function is a plain function (never a generator) whose body is
     `"rejected"` gives `False`; decision `"approved"` rejected.
   - `test_event_records_sources_and_calculation`: an event with an `article` source with version and
     a calculation round-trips through `model_dump`/`model_validate` unchanged.
+  - `test_article_sources_carry_a_version`: `SourceRef(kind="article", ref="art. 1")` without
+    version rejected; with `version=None` rejected; with `version=""` and `version="  "` rejected;
+    with a version accepted; `SourceRef(kind="document", ref="d1")` without version accepted, with
+    `version=""` rejected.
   - `test_event_required_fields`: empty `actor`, empty `action`, unknown `actor_kind`, naive `at`
     each rejected; empty `Calculation.version` rejected.
 - **Done when:** `pytest modules/audit -rs` and `lint-imports` are green.
@@ -375,7 +406,9 @@ is confidential, no clearance for personal data, callers name tasks not models, 
 business role, integrators have no account, human confirmation is an explicit validation), and the
 code is the models that enforce them. Each boundary is tested on both sides.
 
-Commands, from `platform/` with the provided environment: `lint-imports`, then `pytest -rs`. A pass
+Commands, from `platform/` with the provided environment
+(`/home/yager/.cache/afi-venvs/issue-2-shared-module-contracts/bin/lint-imports` and `.../bin/pytest`;
+baseline on this worktree: 3 contracts kept, 125 passed, 24 skipped): `lint-imports`, then `pytest -rs`. A pass
 proves the contracts import, the stubs raise on call, the validators hold at their edges, the
 `/health/<module>` routes still answer `stub`, and the alert audiences are unchanged. No test here
 needs AFI's data files. Nothing needs browser QA: no screen changes.
@@ -388,6 +421,12 @@ needs AFI's data files. Nothing needs browser QA: no screen changes.
 - `Decision` probability sum within floating tolerance; choice outside the distribution.
 - Super admin combined with a business role, on both `User` and `Invitation`.
 - Naive datetimes in audit, invitation and egress records.
+- An external provider (LunaRoute, Anthropic, OpenAI, Azure, Cohere) configured with clearance
+  `confidential`: rejected by `ModelSpec`, so the gate can never admit confidential data to it.
+- Audio sent for transcription with no label: confidential, so blocked at every external engine.
+- An article source with a missing, empty or blank version.
+- Empty embedding texts, empty audio, empty speech text; negative usage counters; a probability
+  distribution summing just below one.
 
 ## Project rules
 
@@ -397,9 +436,11 @@ needs AFI's data files. Nothing needs browser QA: no screen changes.
 - **Humans decide.** `Validation` and `AuditEvent.human_confirmed` make confirmation an explicit,
   attributable record; no function here awards, approves, signs, notifies or pays.
 - **Data protection.** The data levels, the fail-closed helpers, a clearance type without
-  `personal`, pseudonyms and findings that never carry originals, and an egress log that stores a
+  `personal`, external providers capped at `internal` clearance by `ModelSpec` (so confidential
+  data can only reach a local model), audio governed by its declared level since it cannot be scanned, pseudonyms and findings that never carry originals, and an egress log that stores a
   hash only. Every model call goes through `inference` by task name: requests have no model field.
-- **Citations.** `SourceRef` with `kind="article"` carries the article reference and version; the
+- **Citations.** `SourceRef` with `kind="article"` must carry a non-empty version (validator and
+  test); the
   label vocabulary (legal/contractual/internal/recommendation) stays in `kernel/results.py`, not touched.
 - **Languages.** Not touched: no user-facing text.
 - **Module boundaries.** Contracts import only `kernel.*`; no cross-module import is added.
@@ -462,3 +503,38 @@ needs AFI's data files. Nothing needs browser QA: no screen changes.
 - Typing `Alert.audience` as `Role`, and any `proc_*` change.
 - The `language`, `voice` and `retrieval` stub contracts.
 - Evaluation sets (tracked under ops).
+
+## Design review
+
+Codex `gpt-6.1-sol`, effort `max`, read-only, one round each on commit `70308ff`.
+
+- **Audit verdict:** SOUND WITH FIXES (no blocker).
+- **Red team verdict:** SOUND WITH FIXES (no blocker).
+- **Raised and fixed:**
+  - Both: an external model could be registered with clearance `confidential`, and the gate helper
+    would then admit confidential and unlabelled data to it ("starts at internal" was prose only).
+    U2 now defines `LOCAL_PROVIDERS = {"ollama"}` and `EXTERNAL_MAX_CLEARANCE = "internal"`, and
+    `ModelSpec` rejects any external provider above `internal`. A parametrised test over every
+    external provider pins it.
+  - Both: article citations could omit their version. U5's `SourceRef` now requires a non-empty
+    version when `kind == "article"` and rejects empty or blank versions for every kind. A test
+    covers missing, `None`, empty and blank.
+  - Audit: some boundaries had no failing test. U2 adds `test_payloads_cannot_be_empty` (texts,
+    audio, speech text), `test_usage_counters_are_non_negative`, and sums `0.99` (rejected) and
+    `1 - 5e-7` (accepted) in `test_decision_probabilities`, so a one-sided sum check fails.
+  - Red team: transcription has no outbound-scanning path. Accepted in substance, with a different
+    fix. Audio cannot be text-scanned before transcription, and the planned engines (Azure Speech,
+    Cohere Transcribe, LunaRoute) are external. So the contract-level control is the declared level
+    against the model's clearance, not a scan:
+    - unlabelled audio counts as confidential and is refused by every external engine;
+    - the cap above stops any external engine from being cleared for confidential;
+    - `transcribe`'s docstring tells callers to label by channel: consented public visitor voice can
+      be `public`, and staff voice that can name a tender is at least `internal`, so it stays blocked
+      until an engine is cleared for internal;
+    - guards' docstring now says the scanner covers text payloads and audio is gated by level;
+    - `azure` and `cohere` were added to `Provider` so the registry can name those engines.
+- **Raised and rejected:** none.
+- **Could not be checked:** fidelity to the architecture document itself, including the ten roles,
+  because the document is not in the repository. The plan follows the team's recorded summary
+  (Context); see the first non-blocking question.
+
