@@ -219,7 +219,8 @@ déclarer ses fonctions dans `contract.py`, l'ajouter à `MODULES` et au contrat
 | `proc_importers`, `proc_rules`, `proc_contracts` (AO, lots), `proc_or` | ✅ opérationnels, testés |
 | `proc_contracts` : étapes enregistrées et alertes J120 / art. 72 | ✅ opérationnels, testés |
 | `audit` | ✅ opérationnel, testé : journal en ajout seul (`audit.events`), voir ci-dessous |
-| `inference`, `language`, `voice`, `retrieval`, `guards`, `identity`, `insights`, `proc_legal` | ébauches : contrat typé, `health()` = `stub` |
+| `identity` | ✅ opérationnel, testé : comptes, invitations, sessions et rôles ; premier super administrateur créé au démarrage depuis `.env` |
+| `inference`, `language`, `voice`, `retrieval`, `guards`, `insights`, `proc_legal` | ébauches : contrat typé, `health()` = `stub` |
 | `web/`, `mobile/`, `widget/` | espaces réservés |
 
 **Journal d'audit.** La table `audit.events` (migration `audit_0002`) est en ajout seul : des déclencheurs
@@ -245,6 +246,13 @@ distinct, hors du périmètre actuel.
 | `AS_OF` | date de calcul figée (démo reproductible) | aujourd'hui |
 | `RASSED_TENDER_SOURCE` | `db` ou `json` (lecture directe de `data/rassed/clean`) | `db` |
 | `RASSED_DATA_DIR`, `RASSED_RULES_FILE` | emplacements des données Rassed | `data/rassed`, `data/rassed/rules/rules_draft.yaml` |
+| `IDENTITY_SUPERADMIN_EMAIL` | e-mail du premier super administrateur, créé au démarrage s'il n'existe aucun compte `super_admin` (vide = pas de création) | vide |
+| `IDENTITY_SUPERADMIN_PASSWORD` | mot de passe de ce compte (12 caractères au moins) ; jamais versionné, ignoré si le compte existe déjà | vide |
+| `IDENTITY_SUPERADMIN_NAME` | nom affiché du premier super administrateur | `Super administrateur` |
+| `IDENTITY_SESSION_TTL_HOURS` | durée de vie absolue d'une session, en heures (1 à 168) | `12` |
+| `IDENTITY_INVITE_TTL_HOURS` | durée de validité d'une invitation, en heures (1 à 720) | `72` |
+| `IDENTITY_COOKIE_SECURE` | `true` : cookie de session `Secure` ; `false` seulement en développement local sans HTTPS | `true` |
+| `IDENTITY_INVITE_URL` | adresse de la page d'acceptation ; le jeton est ajouté après `#` | `http://localhost:3000/invitation` |
 
 `RASSED_DATABASE_URL`, `RASSED_REDIS_URL` et `RASSED_AS_OF` restent acceptés mais sont dépréciés ;
 le nom neutre l'emporte s'il est aussi défini.
