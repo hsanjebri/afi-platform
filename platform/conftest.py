@@ -22,6 +22,8 @@ os.environ["RASSED_TENDER_SOURCE"] = "json"
 # the suite never attaches the global bus to a shared stream; Redis tests build their own transport and pass
 # EVENTS_TRANSPORT=redis to child processes explicitly
 os.environ["EVENTS_TRANSPORT"] = "memory"
+# the suite never writes audit entries to a shared database
+os.environ["AUDIT_STORE"] = "memory"
 
 _REAL_SETTINGS = pytest.StashKey[object]()
 _SYNTHETIC_DIR = pytest.StashKey[Path]()
@@ -86,4 +88,13 @@ def _migrated_database(request):
             from kernel.migrations import upgrade
             upgrade()
             _migrated = True
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _fresh_audit_store():
+    """Every test starts from an empty audit store: repositories number their history from 1 in each test, so a
+    stale dedupe key from an earlier test would otherwise mask a missing entry."""
+    from modules.audit import service
+    service._reset_memory_store()
     yield

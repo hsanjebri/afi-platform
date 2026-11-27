@@ -158,6 +158,7 @@ class Settings(BaseSettings):
     events_transport: Literal["memory", "redis"] = Field("redis", validation_alias="EVENTS_TRANSPORT")
     events_stream: str = Field("afi:events", min_length=1, validation_alias="EVENTS_STREAM")
     events_maxlen: int = Field(10_000, ge=1, validation_alias="EVENTS_MAXLEN")
+    audit_store: Literal["db", "memory"] = Field("db", validation_alias="AUDIT_STORE")
     as_of: date | None = Field(None, validation_alias=AliasChoices("AS_OF", "RASSED_AS_OF"))  # None = today
     rassed: RassedSettings = Field(default_factory=RassedSettings)
     inference: InferenceSettings = Field(default_factory=InferenceSettings)

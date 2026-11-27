@@ -79,3 +79,22 @@ def test_unique_alert_key_is_enforced(engine):
     with pytest.raises(IntegrityError):
         repo.save_alerts([(a.model_copy(update={"id": None}), [])])
     assert len(repo.list_stored_alerts()) == 2                     # the failed transaction wrote nothing
+
+
+def test_save_with_history_returns_inserted_ids(engine):
+    from modules.proc_contracts.tests.test_save_with_history import alert, entry
+    repo = SqlRepository(engine)
+    out = repo.save_alerts_with_history([
+        (alert("1"), [entry("raised")]),
+        (alert("2"), [entry("raised"), entry("level_changed")]),
+        (alert("3"), [])])
+    (a1, r1), (a2, r2), (a3, r3) = out
+    assert a1.id and a2.id and a3.id and r3 == []
+    assert [r.alert_id for r in r1] == [a1.id] and [r.alert_id for r in r2] == [a2.id] * 2
+    ids = [r.id for r in r1 + r2]
+    assert ids == sorted(ids) and len(set(ids)) == 3
+    assert [h.id for h in repo.alert_history(a1.id)] == [r.id for r in r1]
+    assert [h.id for h in repo.alert_history(a2.id)] == [r.id for r in r2]
+    again = repo.save_alerts_with_history([(a1, [])])                 # update without entry
+    assert again[0][1] == []
+    assert [a.id for a in repo.save_alerts([(alert("4"), [])])] != [None]
