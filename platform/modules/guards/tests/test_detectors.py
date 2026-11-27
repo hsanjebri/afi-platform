@@ -229,6 +229,15 @@ def test_honorific_names():
     assert kinds("M Fakename") == []
 
 
+def test_arabic_honorific_with_proclitic():
+    for honorific in ["والسيد", "للسيد", "بالسيدة", "فالسيد", "وبالسيد", "والسَّيِّد"]:
+        text = honorific + " فلان الفلاني"
+        assert found(text) == [("person_name", "فلان الفلاني")], honorific
+    assert kinds("والدكتور فلان") == ["person_name"]
+    assert kinds("وسيد فلان") == []
+    assert kinds("بالسيدة") == []
+
+
 def test_known_name_homoglyphs():
     name = "Zorglub Testeur"
     variants = [

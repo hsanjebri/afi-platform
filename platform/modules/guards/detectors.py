@@ -337,6 +337,18 @@ def _is_arabic_letter(c: str) -> bool:
     return "؀" <= c <= "ۿ" and c.isalpha()
 
 
+def _arabic_honorific(token: str) -> bool:
+    # an honorific with up to two prefixed proclitics; `للسيد` is `ل` + `السيد` with the alif dropped
+    rest = token
+    for _ in range(3):
+        if rest in _ARABIC_HONORIFICS or (rest[:1] == "ل" and "ا" + rest in _ARABIC_HONORIFICS):
+            return True
+        if rest[:1] not in _PROCLITICS[1]:
+            return False
+        rest = rest[1:]
+    return False
+
+
 def _persons(n: Normalised, text: str) -> list[tuple[int, int]]:
     s = n.text
     size = len(s)
@@ -351,7 +363,7 @@ def _persons(n: Normalised, text: str) -> list[tuple[int, int]]:
             j += 1
         if j - i <= 10:
             token = s[i:j]
-            honorific = token in _ARABIC_HONORIFICS or (
+            honorific = _arabic_honorific(token) or (
                 token in _LATIN_HONORIFICS
                 and text[n.origin[i]].isupper()
                 and (token != "m" or s[j : j + 1] == ".")

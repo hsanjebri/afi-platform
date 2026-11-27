@@ -179,7 +179,7 @@ def test_egress_log_is_append_only(migrated_url, sql_store):
     engine = guarded_engine(migrated_url)
     try:
         for statement in ("UPDATE guards.egress_log SET blocked = false",
-                          "DELETE FROM guards.egress_log"):
+                          "DELETE FROM guards.egress_log", "TRUNCATE guards.egress_log"):
             with pytest.raises(DBAPIError):
                 with engine.begin() as conn:
                     conn.execute(text(statement))
