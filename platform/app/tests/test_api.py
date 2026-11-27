@@ -99,6 +99,7 @@ def test_alerts_endpoints(client):
     assert [(a["lot_id"], a["milestone"]) for a in due] == [("15.1", "j90")]
     (a,) = client.get("/tenders/10/alerts", params={"as_of": "2026-11-28"}).json()
     assert a["level"] == "reminder" and a["message"].startswith("AO 10 : J120 dans 5 jours")
+    assert "legal_reference" in a and a["legal_reference"] is None   # catalogue citation still missing
     assert client.get("/alerts", params={"level": ["bogus"]}).status_code == 422
 
 
