@@ -9,6 +9,9 @@ x-platform: &platform
   environment:
     DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-afi}:${POSTGRES_PASSWORD:-afi_local}@postgres:5432/${POSTGRES_DB:-afi}
     REDIS_URL: redis://redis:6379/0
+    EVENTS_TRANSPORT: redis
+    EVENTS_STREAM: ${EVENTS_STREAM:-afi:events}
+    EVENTS_MAXLEN: ${EVENTS_MAXLEN:-10000}
   volumes:
     - ./data/rassed:/srv/data/rassed:ro   # AFI data stays on the host
 
@@ -34,6 +37,10 @@ services:
     image: redis:7-alpine
     ports:
       - "${REDIS_HOST_PORT:-6379}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 10
 
   migrate:
     <<: *platform
@@ -50,7 +57,7 @@ services:
       postgres:
         condition: service_healthy
       redis:
-        condition: service_started
+        condition: service_healthy
       migrate:
         condition: service_completed_successfully
     ports:
@@ -63,7 +70,7 @@ services:
       postgres:
         condition: service_healthy
       redis:
-        condition: service_started
+        condition: service_healthy
       migrate:
         condition: service_completed_successfully
 
