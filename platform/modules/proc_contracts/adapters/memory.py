@@ -35,7 +35,13 @@ class InMemoryRepository:
         return self.alerts.get(alert_id)
 
     def save_alerts(self, changes: list[tuple[StoredAlert, list[AlertHistoryEntry]]]) -> list[StoredAlert]:
-        """Insert (id None) or replace each alert, then append its history entries."""
+        return [a for a, _ in self.save_alerts_with_history(changes)]
+
+    def save_alerts_with_history(
+        self, changes: list[tuple[StoredAlert, list[AlertHistoryEntry]]],
+    ) -> list[tuple[StoredAlert, list[AlertHistoryEntry]]]:
+        """Insert (id None) or replace each alert, then append its history entries.
+        Returns each alert with the history rows inserted by this call."""
         saved = []
         for alert, entries in changes:
             if alert.id is None:
@@ -43,9 +49,12 @@ class InMemoryRepository:
                     raise ValueError(f"duplicate alert_key {alert.alert_key}")  # same rule as the unique index
                 alert = alert.model_copy(update={"id": max(self.alerts, default=0) + 1})
             self.alerts[alert.id] = alert
+            inserted = []
             for e in entries:
-                self.history.append(e.model_copy(update={"id": len(self.history) + 1, "alert_id": alert.id}))
-            saved.append(alert)
+                row = e.model_copy(update={"id": len(self.history) + 1, "alert_id": alert.id})
+                self.history.append(row)
+                inserted.append(row)
+            saved.append((alert, inserted))
         return saved
 
     def alert_history(self, alert_id: int) -> list[AlertHistoryEntry]:
