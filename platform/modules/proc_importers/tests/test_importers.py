@@ -42,3 +42,18 @@ def test_our_j_dates_equal_afi_tracking_table():
         pytest.fail(error, pytrace=False)
     if keys:
         pytest.fail(f"{len(keys)} J-dates differ from AFI's table at (row, milestone) {keys}", pytrace=False)
+
+
+def test_import_report_carries_reapplied_steps(monkeypatch, tmp_path):
+    from modules.proc_contracts.contract import ReplaceReport, StepConflict
+    from modules.proc_importers import service
+
+    report = ReplaceReport(tender_lots=2, plan_items=1, reapplied_steps=1, orphan_events=["9"],
+                           conflicts=[StepConflict(lot_id="12", step="evaluation_report",
+                                                   imported=datetime(2026, 11, 20).date(),
+                                                   recorded=datetime(2026, 11, 26).date())])
+    monkeypatch.setattr(service, "read_clean", lambda clean_dir: ([], []))
+    monkeypatch.setattr(service.contracts, "replace_all", lambda lots, items: report)
+    out = service.run_import()
+    assert (out.tender_lots, out.reapplied_steps, out.orphan_events) == (2, 1, ["9"])
+    assert out.conflicts[0].recorded.isoformat() == "2026-11-26"

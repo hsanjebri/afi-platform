@@ -112,8 +112,26 @@ def list_plan() -> list[PlanItem]:
     return repository().list_plan()
 
 
-def replace_all(lots: list[TenderLot], plan: list[PlanItem]) -> dict[str, int]:
-    """Replace every lot and plan item in the database (one transaction)."""
+class StepConflict(BaseModel):
+    """A step whose date in the imported file differs from the date a person recorded in Rassed."""
+    lot_id: str
+    step: str
+    imported: date                   # what AFI's file says
+    recorded: date                   # what was confirmed in Rassed (kept)
+
+
+class ReplaceReport(BaseModel):
+    tender_lots: int
+    plan_items: int
+    reapplied_steps: int = 0         # recorded step dates put back on the imported lots
+    conflicts: list[StepConflict] = []
+    orphan_events: list[str] = []    # lots with recorded steps that are absent from the import
+
+
+def replace_all(lots: list[TenderLot], plan: list[PlanItem]) -> ReplaceReport:
+    """Replace every lot and plan item in the database. Step dates recorded by people (life-cycle
+    events) are put back on the imported lots first: a recorded date wins over the file, and every
+    difference is reported. The events themselves are never deleted (#65)."""
     from modules.proc_contracts import service
     return service.replace_all(lots, plan)
 
