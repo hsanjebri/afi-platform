@@ -1,7 +1,6 @@
-import time
-
 import pytest
 
+from modules.language.tests.timing import bounded
 from modules.language.tokens import (
     chunks,
     fact_tokens,
@@ -128,6 +127,5 @@ def test_linear_on_adversarial_input(text):
     for variant in (text, text.replace(" ", "")):
         assert len(variant) >= 100000
         for function in (fact_tokens, word_tokens):
-            t0 = time.thread_time()
-            function(variant, frozenset({"sba7"}))
-            assert time.thread_time() - t0 < 2.0
+            with bounded(f"tokens.{function.__name__}.{text[:6]}"):
+                function(variant, frozenset({"sba7"}))

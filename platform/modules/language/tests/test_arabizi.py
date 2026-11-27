@@ -1,8 +1,7 @@
-import time
-
 import pytest
 
 from modules.language import arabizi, lexicon, tokens
+from modules.language.tests.timing import bounded
 
 
 def conv(text, **kw):
@@ -119,14 +118,12 @@ def test_counts():
 def test_linear_on_long_input():
     unit = "3aslema bonjour lot7 1 250 TND a-b x@y.org zz9 "
     text = unit * (200_000 // len(unit))
-    start = time.thread_time()
-    out = conv(text)
-    assert time.thread_time() - start < 2.0
+    with bounded("arabizi.long"):
+        out = conv(text)
     assert out.converted_words == text.count("3aslema")
     worst = "a" * 100_000 + "-1" * 50_000
-    start = time.thread_time()
-    conv(worst)
-    assert time.thread_time() - start < 2.0
+    with bounded("arabizi.worst"):
+        conv(worst)
 
 
 def test_refine_false_makes_no_model_call(monkeypatch):

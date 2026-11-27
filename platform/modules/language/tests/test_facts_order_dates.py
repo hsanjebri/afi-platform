@@ -4,6 +4,7 @@ import pytest
 from modules.inference import contract as inference
 from modules.language import arabizi, detection, inference_port, lexicon, rewrite, tokens
 from modules.language.contract import Rewrite
+from modules.language.tests.timing import bounded
 from modules.language.detection import detect
 
 
@@ -66,12 +67,9 @@ def test_changed_bare_domain_is_rejected(monkeypatch):
 
 
 def test_bare_domain_scan_is_linear():
-    import time
-
     for text in ("a.b." * 100000, ("ab." * 60000) + "tn", "x" * 200000 + ".tn", "http " * 100000, "www." * 100000):
-        start = time.thread_time()
-        tokens.fact_tokens(text, frozenset())
-        assert time.thread_time() - start < 2.0
+        with bounded("bare_domain.%s" % text[:6]):
+            tokens.fact_tokens(text, frozenset())
 
 
 # ------------------------------------------------------------------ B2 order
