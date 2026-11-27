@@ -11,10 +11,9 @@ from typing import Any, Literal
 
 from pydantic import AwareDatetime, BaseModel, Field, model_validator
 
-from kernel.health import ModuleHealth, stub_health
+from kernel.health import ModuleHealth
 
 SCHEMA = 'audit'  # PostgreSQL schema owned by this module
-PLANNED = ['record', 'get_event', 'list_events']
 
 MAX_LIMIT = 1000
 CONFIRMATION_ACTIONS = frozenset({"proc_contracts.step_recorded", "human.confirmed"})
@@ -214,4 +213,5 @@ def existing_keys(keys: list[str]) -> set[str]:
 
 
 def health() -> ModuleHealth:
-    return stub_health(__name__.split('.')[1], SCHEMA, PLANNED)
+    from modules.audit import service
+    return service.health()
