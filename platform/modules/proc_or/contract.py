@@ -1,0 +1,221 @@
+"""proc_or public contract: critical path, offer-expiry risk, commission scheduler, what-if.
+
+All results are computed by code from AFI's 2026 data plus explicit settings; results built on
+thin data carry label "simulé".
+"""
+from datetime import date
+from typing import Literal
+
+from pydantic import BaseModel, Field, model_validator
+
+from kernel.results import SIMULATED
+
+OPEN_STATUSES = ("published", "opened", "under_evaluation", "evaluated", "at_commission",
+                 "approved_waiting_signature")
+NEEDS_BOARD = ("published", "opened", "under_evaluation", "evaluated", "at_commission")
+
+
+class Session(BaseModel):
+    date: date
+    capacity: int = Field(ge=0)
+
+
+class ORSettings(BaseModel):
+    n_runs: int = Field(10_000, ge=100, le=200_000)
+    seed: int = 42
+    # evaluation levers (what-if): total evaluation = min(observed x factor, max_days)
+    evaluation_factor: float = Field(1.0, gt=0)
+    evaluation_max_days: int | None = Field(None, ge=0)
+    # no signature date in AFI data: assumption, uniform whole days after board (or today)
+    signature_delay_days: tuple[int, int] = (3, 15)
+    commission_prep_days: int = Field(3, ge=0)   # report -> earliest commission session
+    board_lead_days: int = Field(7, ge=0)        # commission session -> earliest board session
+    # session calendars; None = default calendar generated from the settings below
+    use_session_calendars: bool = True
+    commission_sessions: list[Session] | None = None
+    board_sessions: list[Session] | None = None
+    commission_every_days: int = Field(14, ge=1)
+    commission_capacity: int = Field(5, ge=0)
+    board_every_days: int = Field(28, ge=1)
+    board_capacity: int = Field(10, ge=0)
+    horizon_days: int = Field(180, ge=7, le=730)
+    solver_time_limit_s: float = Field(10.0, gt=0)
+
+    @model_validator(mode="after")
+    def _check(self) -> "ORSettings":
+        lo, hi = self.signature_delay_days
+        if not 0 <= lo <= hi:
+            raise ValueError("signature_delay_days must be (min, max) with 0 <= min <= max")
+        return self
+
+
+class ORSettingsChanges(BaseModel):
+    """What-if levers: any field left None keeps the base value."""
+    evaluation_factor: float | None = Field(None, gt=0)
+    evaluation_max_days: int | None = Field(None, ge=0)
+    signature_delay_days: tuple[int, int] | None = None
+    commission_prep_days: int | None = Field(None, ge=0)
+    board_lead_days: int | None = Field(None, ge=0)
+    commission_capacity: int | None = Field(None, ge=0)
+    board_capacity: int | None = Field(None, ge=0)
+    commission_sessions: list[Session] | None = None   # replaces the calendar
+    board_sessions: list[Session] | None = None
+    extra_commission_sessions: list[Session] = []      # added to the calendar
+    extra_board_sessions: list[Session] = []
+
+
+class DataAnomaly(BaseModel):
+    n: int
+    step: str
+    days: int
+    note: str
+
+
+class StepPoint(BaseModel):
+    step: str
+    date: date | None
+    days_from_previous: int | None
+    source: Literal["actual", "projected", "missing"]
+    latest_date: date | None = None   # latest date keeping signature <= J120 (CPM backward pass)
+    slack_days: int | None = None
+
+
+class CriticalPathResult(BaseModel):
+    lot_id: str
+    n: int
+    status: str
+    critical_path: list[str]
+    steps: list[StepPoint]
+    projected_signature: date | None
+    j120: date | None
+    slack_days: int | None             # J120 - projected signature
+    bottleneck_step: str | None        # longest step (actual or projected)
+    remaining_bottleneck_step: str | None
+    label: str = SIMULATED
+    flags: list[str] = []
+
+
+class LotRisk(BaseModel):
+    lot_id: str
+    n: int
+    lot: str | None
+    status: str
+    j120: date | None
+    days_left: int | None
+    risk: float | None                 # P(signature after J120)
+    simulated: bool
+    label: str = SIMULATED
+    current_step: str | None
+    elapsed_days: int | None
+    signature_p10: date | None = None
+    signature_p50: date | None = None
+    signature_p90: date | None = None
+    flags: list[str] = []
+
+
+class RunInfo(BaseModel):
+    as_of: date
+    n_runs: int
+    seed: int
+    label: str = SIMULATED
+    assumptions: list[str]
+    data_anomalies: list[DataAnomaly]
+    observed_samples: dict[str, int]   # step -> number of observed durations
+    settings: ORSettings               # resolved (calendars explicit)
+
+
+class TenderRisk(BaseModel):
+    n: int
+    risk: float | None                 # max over open lots
+    lots: list[LotRisk]
+    critical_paths: list[CriticalPathResult]
+    run: RunInfo
+
+
+class ScheduleRequest(BaseModel):
+    settings: ORSettings = ORSettings()
+    lot_ids: list[str] | None = None   # None = every lot still waiting for commission or board
+
+
+class Assignment(BaseModel):
+    lot_id: str
+    n: int
+    j120: date
+    needs_commission: bool
+    release_date: date                 # earliest session date it can go to (projected)
+    commission_session: date | None
+    board_session: date | None
+    projected_signature: date | None
+    expired: bool
+    waiting_days: int | None           # board session - earliest feasible board session
+    weight_kdt: int
+    weight_source: str
+    flags: list[str] = []
+
+
+class SessionLoad(BaseModel):
+    kind: Literal["commission", "board"]
+    date: date
+    capacity: int
+    used: int
+
+
+class ScheduleResult(BaseModel):
+    solver_status: str
+    assignments: list[Assignment]
+    expired_count: int
+    expired_weight_kdt: int
+    total_weighted_waiting: int
+    already_expired: list[str]         # lots past J120 before any session
+    session_load: list[SessionLoad]
+    label: str = SIMULATED
+    run: RunInfo
+
+
+class WhatIfRequest(BaseModel):
+    base: ORSettings = ORSettings()
+    changes: ORSettingsChanges = ORSettingsChanges()
+    risk_threshold: float = Field(0.5, gt=0, le=1)
+
+
+class LotDelta(BaseModel):
+    lot_id: str
+    n: int
+    old_risk: float | None
+    new_risk: float | None
+    delta: float | None
+    saved: bool                        # old >= threshold and new < threshold
+
+
+class WhatIfResult(BaseModel):
+    as_of: date
+    label: str = SIMULATED
+    risk_threshold: float
+    lots: list[LotDelta]
+    expected_expirations_old: float    # sum of probabilities (lots still open)
+    expected_expirations_new: float
+    saved_by_risk: list[str]
+    saved_by_schedule: list[str]       # expired in old schedule, on time in new
+    old_schedule: ScheduleResult
+    new_schedule: ScheduleResult
+
+
+# ---- public functions (data from proc_contracts, date from kernel settings) ----
+def tender_risk(n: int, settings: ORSettings | None = None) -> TenderRisk | None:
+    from modules.proc_or import service
+    return service.tender_risk(n, settings or ORSettings())
+
+
+def open_lot_risks(settings: ORSettings | None = None) -> tuple[list[LotRisk], RunInfo]:
+    from modules.proc_or import service
+    return service.open_lot_risks(settings or ORSettings())
+
+
+def schedule(request: ScheduleRequest) -> ScheduleResult:
+    from modules.proc_or import service
+    return service.schedule(request)
+
+
+def what_if(request: WhatIfRequest) -> WhatIfResult:
+    from modules.proc_or import service
+    return service.what_if(request)
