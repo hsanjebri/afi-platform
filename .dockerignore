@@ -1,0 +1,17 @@
+# never send AFI's confidential data or local state to the Docker build
+data/rassed/raw/
+data/rassed/clean/
+data/rassed/DATA_NOTES.md
+data/dalila/
+.env
+.venv/
+.git/
+.idea/
+.vscode/
+**/__pycache__/
+**/*.egg-info/
+**/.pytest_cache/
+web/
+mobile/
+widget/
+eval/
