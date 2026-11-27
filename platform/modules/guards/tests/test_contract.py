@@ -12,19 +12,6 @@ from modules.guards import contract
 from modules.guards.contract import *  # noqa: F403
 from modules.inference.contract import TASK_NAME_PATTERN
 
-ARGS = {
-    "redact_personal_data": ("x",),
-    "pseudonymise": (None,),
-    "restore": ("x", None),
-    "scan_outbound": (None,),
-    "record_egress": (None,),
-    "list_egress": (),
-    "wrap_untrusted": ("x", "src"),
-    "label_document": ("x",),
-    "label_field": ("x", "y"),
-    "label_fields": ("x", ["y"]),
-    "payload_digest": ("x",),
-}
 NOW = datetime(2030, 1, 1, tzinfo=timezone.utc)
 HASH = "a" * 64
 MARKER = "Fakename Alpha 00000000 person@example.invalid"
@@ -46,20 +33,6 @@ def _scan_request(**kw):
     base = dict(text="x", task="t.x", model="m", clearance="internal")
     return OutboundScanRequest(**{**base, **kw})  # noqa: F405
 
-
-def test_health_reports_stub():
-    h = contract.health()
-    assert h.module == "guards" and h.status == "stub" and h.db_schema == "guards"
-    assert h.details["planned"] == contract.PLANNED
-    for fn in contract.PLANNED:
-        assert callable(getattr(contract, fn))
-
-
-@pytest.mark.parametrize("fn", contract.PLANNED)
-def test_every_planned_function_is_a_stub(fn):
-    assert set(ARGS) == set(contract.PLANNED)
-    with pytest.raises(NotImplementedError):
-        getattr(contract, fn)(*ARGS[fn])
 
 
 def test_pseudonyms_never_carry_the_original():
@@ -279,7 +252,6 @@ def test_no_function_returns_the_mapping():
         name for name in contract.__all__
         if inspect.isfunction(getattr(contract, name))
     }
-    assert public == set(contract.PLANNED) | {"health"}
     expected = {
         "redact_personal_data": RedactionResult,  # noqa: F405
         "pseudonymise": PseudonymisedText,  # noqa: F405
@@ -295,6 +267,7 @@ def test_no_function_returns_the_mapping():
         "health": contract.ModuleHealth,
     }
     assert set(expected) == public
+    assert "PLANNED" not in contract.__all__ and not hasattr(contract, "PLANNED")
     for name, annotation in expected.items():
         assert typing.get_type_hints(getattr(contract, name))["return"] == annotation, name
     # a mapping, an entry list or a key never appears in a public return type
