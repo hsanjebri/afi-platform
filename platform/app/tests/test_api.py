@@ -9,6 +9,12 @@ def client():
     return TestClient(app)
 
 
+def test_root_redirects_to_docs(client):
+    r = client.get("/", follow_redirects=False)
+    assert r.status_code == 307 and r.headers["location"] == "/docs"
+    assert client.get("/health").json() == {"status": "ok"}
+
+
 @pytest.mark.afi_data
 def test_tenders_list_and_filter(client):
     r = client.get("/tenders")
