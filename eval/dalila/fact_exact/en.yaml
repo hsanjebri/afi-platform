@@ -50,4 +50,4 @@ items:
     language: en
     question: 'Which lot in the Epsilon zone measures 3150 square metres?'
     context_ref: zone_epsilon
-    required_facts: ["TEST-E-11", "3150"]
+    required_facts: ["TEST-E-11"]

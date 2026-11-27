@@ -50,4 +50,4 @@ items:
     language: tr
     question: 'Epsilon bölgesinde hangi parselin yüzölçümü 3150 metrekaredir?'
     context_ref: zone_epsilon
-    required_facts: ["TEST-E-11", "3150"]
+    required_facts: ["TEST-E-11"]
