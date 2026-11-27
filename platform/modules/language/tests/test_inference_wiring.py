@@ -33,7 +33,6 @@ _SCRIPT = r"""
 import json
 from modules.language import contract as c
 
-REPLY = "Le lot TEST-A-07 est disponible, prix 1500 TND."
 out = {}
 d = c.detect("ok bon yes", level=LEVEL)
 out["detect"] = {"low": d.low_confidence, "by": d.decided_by, "status": d.model_status,
@@ -46,7 +45,11 @@ print(json.dumps(out))
 """
 
 
-def _run(tmp_path: Path, model: str, level: str | None) -> dict:
+AMOUNT_REPLY = "Le lot TEST-A-07 est disponible, prix 1500 TND."
+NEUTRAL_REPLY = "Le lot est disponible."
+
+
+def _run(tmp_path: Path, model: str, level: str | None, reply: str = AMOUNT_REPLY) -> dict:
     registry = tmp_path / "registry.yaml"
     registry.write_text(_registry(model), encoding="utf-8")
     env = {k: v for k, v in os.environ.items() if k not in ("DATABASE_URL", "REDIS_URL")}
@@ -57,7 +60,7 @@ def _run(tmp_path: Path, model: str, level: str | None) -> dict:
         "INFERENCE_CACHE_ENABLED": "false",
         "INFERENCE_METER": "memory",
     })
-    script = f"LEVEL = {level!r}\n" + _SCRIPT
+    script = f"LEVEL = {level!r}\nREPLY = {reply!r}\n" + _SCRIPT
     proc = subprocess.run([sys.executable, "-c", script], cwd=PLATFORM, env=env, capture_output=True,
                           text=True, timeout=TIMEOUT_S)
     assert proc.returncode == 0, proc.stderr[-500:]
@@ -94,9 +97,16 @@ def test_disabled_model_gives_unavailable_not_exception(tmp_path):
     assert out["rewrite"]["reason"] == "unavailable" and out["rewrite"]["original_kept"] is True
     assert out["refine"] == {"refined": False, "status": "unavailable", "converted": out["refine"]["converted"]}
     # a provider without configuration fails the same way: flagged, never raised
-    out = _run(tmp_path, "luna.chat", "internal")
+    out = _run(tmp_path, "luna.chat", "internal", reply=NEUTRAL_REPLY)
     assert out["detect"]["status"] == "unavailable"
     assert out["rewrite"]["reason"] == "unavailable" and out["rewrite"]["original_kept"] is True
+
+
+def test_amount_bound_for_an_external_model_is_blocked_before_the_provider(tmp_path):
+    # luna.chat is not local, so guards scan what would be sent (#98): the amount is a finding and the call
+    # is refused before the provider is reached, flagged as blocked, never raised, the original kept
+    out = _run(tmp_path, "luna.chat", "internal", reply=AMOUNT_REPLY)
+    assert out["rewrite"]["reason"] == "blocked" and out["rewrite"]["original_kept"] is True
 
 
 def test_internal_model_with_unlabelled_text_is_blocked(tmp_path):
