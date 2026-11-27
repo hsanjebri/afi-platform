@@ -1,4 +1,5 @@
 """Store conformance (memory and PostgreSQL), bounds and failure modes. Every value is invented."""
+import logging
 import threading
 import time
 import uuid
@@ -307,6 +308,16 @@ def test_make_engine_settings(monkeypatch):
     engine = make_engine("postgresql+psycopg://nobody:nopass@127.0.0.1:1/none")
     try:
         assert engine.hide_parameters is True
+        assert seen["logging_name"] == store_module.ENGINE_LOGGING_NAME
+        assert engine.logger.name == "sqlalchemy.engine.Engine.guards"
+        other = make_engine("postgresql+psycopg://x:y@127.0.0.1:1/n")
+        other.dispose()
+        filters = [f for f in engine.logger.filters if isinstance(f, store_module._InfoAndAbove)]
+        assert len(filters) == 1  # building a second engine does not stack filters
+        debug = logging.LogRecord("x", logging.DEBUG, "f", 1, "Row ('original')", None, None)
+        info = logging.LogRecord("x", logging.INFO, "f", 1, "SELECT 1", None, None)
+        assert filters[0].filter(debug) is False and filters[0].filter(info) is True
+        assert engine.logger.filter(debug) is False
         assert engine.pool.size() == 5 and engine.pool._max_overflow == 0 and engine.pool._timeout == 2
         assert engine.pool._pre_ping is True
         assert seen["pool_size"] == 5 and seen["max_overflow"] == 0 and seen["pool_timeout"] == 2
@@ -317,5 +328,25 @@ def test_make_engine_settings(monkeypatch):
         for setting in ("statement_timeout=2000", "lock_timeout=2000", "idle_in_transaction_session_timeout=10000"):
             assert f"-c {setting}" in args["options"]
         assert make_engine("postgresql+psycopg://x:y@127.0.0.1:1/n", pool_size=1).pool.size() == 1
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(not db_available(), reason="PostgreSQL not reachable")
+def test_engine_debug_logs_carry_no_row(migrated_url, caplog):
+    for name in ("", "sqlalchemy.engine"):
+        caplog.set_level(logging.DEBUG, logger=name)
+    engine = make_engine(migrated_url)
+    try:
+        sql = SqlStore(engine)
+        _, issue_id, _ = sql.assign("scope-fake", [("bidder", "societefictiveomega", "Societe Fictive Omega")])
+        key = sql.digest_key()
+        sql.lookup_issue(issue_id)
+        engine_records = [r for r in caplog.records if r.name.startswith("sqlalchemy.engine")]
+        assert any("guards.pseudonym_issue_entries" in r.getMessage() for r in engine_records)
+        assert "Societe Fictive Omega" not in caplog.text
+        assert repr(key) not in caplog.text and key.hex() not in caplog.text
+        assert not [r for r in engine_records if r.levelno < logging.INFO]
     finally:
         engine.dispose()

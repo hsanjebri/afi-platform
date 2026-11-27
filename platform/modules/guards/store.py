@@ -6,6 +6,7 @@ logged, put in an error message or carried by an exception: a failure is a fixed
 outside the `except` block so it has no `__cause__` and no `__context__`.
 """
 import json
+import logging
 import secrets
 import threading
 import uuid
@@ -146,8 +147,27 @@ class MemoryStore:
         return None
 
 
+ENGINE_LOGGING_NAME = "guards"
+
+
+class _InfoAndAbove(logging.Filter):
+    """Drops every record below INFO: DEBUG records of an engine carry result rows (originals, the key)."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        return record.levelno >= logging.INFO
+
+
+def _quiet_engine_logger() -> None:
+    """Filter on the guards engine's own logger, once; applies before propagation, whatever level is set."""
+    engine_logger = logging.getLogger(f"sqlalchemy.engine.Engine.{ENGINE_LOGGING_NAME}")
+    if not any(isinstance(f, _InfoAndAbove) for f in engine_logger.filters):
+        engine_logger.addFilter(_InfoAndAbove())
+
+
 def make_engine(url: str | None = None, *, pool_size: int = POOL_SIZE) -> Engine:
-    """Guards' own engine: bounded pool and checkout, connect and server timeouts, no bound values shown."""
+    """Guards' own engine: bounded pool and checkout, connect and server timeouts, no bound values or
+    result rows ever logged."""
+    _quiet_engine_logger()
     return create_engine(
         url or get_settings().database_url,
         pool_size=pool_size,
@@ -155,6 +175,7 @@ def make_engine(url: str | None = None, *, pool_size: int = POOL_SIZE) -> Engine
         pool_timeout=POOL_TIMEOUT_S,
         pool_pre_ping=True,
         hide_parameters=True,
+        logging_name=ENGINE_LOGGING_NAME,
         connect_args={
             "connect_timeout": CONNECT_TIMEOUT_S,
             "options": (f"-c statement_timeout={DB_TIMEOUT_MS} -c lock_timeout={DB_TIMEOUT_MS} "
