@@ -205,9 +205,95 @@ class Alert(BaseModel):
 
 def list_alerts(as_of: date | None = None, levels: list[AlertLevel] | None = None,
                 n: int | None = None) -> list[Alert]:
-    """Active alerts, most severe first. Informational: nothing is sent to anyone."""
+    """Active alerts, most severe first, computed now and not stored. Informational: nothing is sent."""
     from modules.proc_contracts import service
     return service.list_alerts(as_of, levels, n)
+
+
+# ---- stored alerts: status and history (#47, #66) ---------------------------
+AlertStatus = Literal["new", "acknowledged", "resolved"]
+AlertAction = Literal["raised", "level_changed", "seen_again", "acknowledged", "resolved"]
+
+
+class AlertNotFound(LookupError):
+    """No stored alert with this id."""
+
+
+class AlertRejected(ValueError):
+    """The action breaks a rule (alert resolved or already acknowledged, no author). Nothing was written."""
+
+
+class StoredAlert(BaseModel):
+    """One row per (lot, milestone): the level moves inside the row, every change is in the history."""
+    id: int | None = None
+    alert_key: str                   # "<lot_id>:<milestone>", stable across level changes
+    lot_id: str
+    n: int
+    milestone: str
+    level: AlertLevel
+    due: date
+    days_left: int
+    rule_id: str
+    kind: Literal["legal", "contractual", "internal", "recommendation"]
+    rule_status: Literal["active", "to_confirm", "inactive"]
+    source: str
+    message: str                     # French, as of the last sync
+    audience: list[str]              # identity roles to inform; nothing is sent from here
+    flags: list[str] = []
+    legal_reference: LegalReference | None = None
+    status: AlertStatus
+    first_raised_at: datetime
+    last_seen_at: datetime
+    resolved_at: datetime | None = None
+
+
+class AlertHistoryEntry(BaseModel):
+    id: int | None = None
+    alert_id: int | None = None
+    at: datetime
+    action: AlertAction
+    by: str | None = None            # None for the system (daily sync)
+    note: str | None = None          # French
+
+
+class AlertSyncReport(BaseModel):
+    as_of: date
+    active: int                      # alerts active on as_of
+    raised: int                      # new alerts
+    level_changed: int
+    seen_again: int                  # resolved alerts that became active again
+    resolved: int
+    unchanged: int
+    published: int                   # proc_contracts.alert_raised events sent on the bus
+    by_level: dict[str, int]
+
+
+def sync_alerts(as_of: date | None = None) -> AlertSyncReport:
+    """Store today's alerts: insert new ones, move levels, resolve the ones no longer active, with
+    history. Idempotent for a given day. Publishes `proc_contracts.alert_raised` only for new alerts
+    and level changes. Nothing is sent to people (BF18). Raises ReadOnlyStore on the JSON store."""
+    from modules.proc_contracts import service
+    return service.sync_alerts(as_of)
+
+
+def list_stored_alerts(status: AlertStatus | None = None, level: AlertLevel | None = None,
+                       n: int | None = None) -> list[StoredAlert]:
+    """Stored alerts, unresolved and most severe first."""
+    from modules.proc_contracts import service
+    return service.list_stored_alerts(status, level, n)
+
+
+def get_alert_history(alert_id: int) -> list[AlertHistoryEntry]:
+    """History of one stored alert, oldest first. Raises AlertNotFound."""
+    from modules.proc_contracts import service
+    return service.get_alert_history(alert_id)
+
+
+def acknowledge_alert(alert_id: int, by: str, note: str | None = None) -> StoredAlert:
+    """A person acknowledges an alert: only the status and the history change; nothing is sent,
+    notified or approved. Raises AlertNotFound or AlertRejected."""
+    from modules.proc_contracts import service
+    return service.acknowledge_alert(alert_id, by, note)
 
 
 def health() -> ModuleHealth:
