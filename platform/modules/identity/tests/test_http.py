@@ -161,6 +161,17 @@ def test_invite_existing_account_conflicts(repo, client, admin):
     assert response.status_code == 409
 
 
+def test_accept_after_email_taken_meanwhile_is_409(repo, client, admin):
+    issued = invite(client)
+    add_account(repo, ["technical"], email="new@example.test")
+    users_before = set(repo._users)
+    anonymous = TestClient(build_app(), base_url="https://testserver")
+    response = anonymous.post("/auth/invitations/accept", json={
+        "token": issued["token"], "display_name": "New Person", "password": GOOD_PASSWORD})
+    assert response.status_code == 409
+    assert set(repo._users) == users_before
+
+
 def test_accept_weak_password_rejected(client, admin):
     issued = invite(client)
     anonymous = TestClient(build_app(), base_url="https://testserver")

@@ -326,6 +326,50 @@ def test_seed_refuses_weak_password(repo, monkeypatch):
     assert not repo._users
 
 
+def test_seed_with_weak_password_is_refused_even_when_super_admin_exists(repo, monkeypatch):
+    """Pins today's behaviour: the password policy is checked before the repository is consulted."""
+    use_settings(monkeypatch, superadmin_email="root@example.test", superadmin_password=ADMIN_PASSWORD)
+    assert service.ensure_super_admin(now=NOW, repo=repo) == "created"
+    before = repo.find_user_by_email("root@example.test")
+    use_settings(monkeypatch, superadmin_email="root@example.test", superadmin_password="short")
+    with pytest.raises(SeedRefused) as exc:
+        service.ensure_super_admin(now=NOW, repo=repo)
+    assert "short" not in str(exc.value)
+    assert repo.find_user_by_email("root@example.test") == before and len(repo._users) == 1
+
+
+# tokens are stored as hashes
+
+def test_session_is_stored_under_the_token_hash_only(repo):
+    add_user(repo)
+    grant = service.login("user@example.test", PASSWORD, now=NOW, repo=repo)
+    assert repo.get_session(passwords.hash_token(grant.token)) is not None
+    assert repo.get_session(grant.token) is None
+    assert repo._sessions and grant.token not in repo._sessions
+    for key, record in repo._sessions.items():
+        assert grant.token not in key and grant.token not in record.model_dump_json()
+
+
+def test_invitation_is_stored_under_the_token_hash_only(repo):
+    add_admin(repo)
+    issued = service.invite("new@example.test", ["finance"], "root", now=NOW, repo=repo)
+    assert repo._invitations and issued.token not in repo._invitations
+    for key, record in repo._invitations.items():
+        assert issued.token not in key and issued.token not in record.model_dump_json()
+    assert passwords.hash_token(issued.token) in repo._invitations
+    user = service.accept_invitation(issued.token, "New", PASSWORD, now=NOW, repo=repo)
+    assert user.email == "new@example.test"
+
+
+def test_accept_after_email_taken_meanwhile_conflicts(repo):
+    add_admin(repo)
+    issued = service.invite("new@example.test", ["finance"], "root", now=NOW, repo=repo)
+    add_user(repo, "new@example.test", ("technical",), uid="early")
+    with pytest.raises(AccountConflict):
+        service.accept_invitation(issued.token, "New", PASSWORD, now=NOW, repo=repo)
+    assert {r.user.id for r in repo._users.values()} == {"root", "early"}
+
+
 # secrets
 
 def test_secrets_never_logged(repo, monkeypatch, caplog):
