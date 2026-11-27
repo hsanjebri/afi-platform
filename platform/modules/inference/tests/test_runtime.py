@@ -109,6 +109,6 @@ def test_describe_never_contains_url_or_key():
         assert secret not in text
     info = describe(rt)
     assert info["not_built"] == ["transcribe", "speak"]
-    assert info["tasks"] == 4 and info["models"] == 3
+    assert info["tasks"] == 5 and info["models"] == 4
     assert info["local_destinations"] == {"ollama": True}
     shutdown(rt)
