@@ -1,24 +1,67 @@
-"""Test defaults: pinned date, JSON source (no Docker needed).
-Tests marked `afi_data` need AFI's confidential files (not in git) and are skipped without them."""
+"""Test defaults: pinned date, JSON source (no Docker needed), a generated synthetic data set.
+
+The session generates an invented, AFI-shaped data set in a fresh temporary folder and points RASSED_DATA_DIR at
+it, so every test that reads data through the settings reads the same deterministic set on every machine; nothing
+is written into the repository's own data/rassed. The real settings are captured first and exposed by the
+`afi_real_data` fixture. Tests marked `afi_data` are the real-data-only checks: they need AFI's confidential
+files (not in git) and are skipped without them. The skip gate (kernel.pytest_skip_gate) fails the session on
+any other skip when AFI_TESTS_FORBID_SKIPS=1."""
 import os
+import shutil
+import tempfile
+from datetime import date
+from pathlib import Path
 
 import pytest
 
-os.environ.setdefault("AS_OF", "2026-11-27")
-os.environ.setdefault("RASSED_TENDER_SOURCE", "json")
+pytest_plugins = ["kernel.pytest_skip_gate"]
+
+# the synthetic expectations depend on these two: a developer .env or a compose env_file must not change them
+os.environ["AS_OF"] = "2026-11-27"
+os.environ["RASSED_TENDER_SOURCE"] = "json"
 # the suite never attaches the global bus to a shared stream; Redis tests build their own transport and pass
 # EVENTS_TRANSPORT=redis to child processes explicitly
 os.environ["EVENTS_TRANSPORT"] = "memory"
 
+_REAL_SETTINGS = pytest.StashKey[object]()
+_SYNTHETIC_DIR = pytest.StashKey[Path]()
 
-def afi_data_present() -> bool:
-    from kernel.config import get_settings
-    clean = get_settings().clean_dir
+
+def pytest_configure(config):
+    from kernel.config import RassedSettings, get_settings
+    from modules.proc_importers.contract import write_synthetic_dataset
+    config.stash[_REAL_SETTINGS] = RassedSettings()  # before any override
+    path = Path(tempfile.mkdtemp(prefix="afi-synthetic-"))
+    config.stash[_SYNTHETIC_DIR] = path
+    os.environ["RASSED_DATA_DIR"] = str(path)
+    get_settings.cache_clear()
+    write_synthetic_dataset(path, date(2026, 11, 27))
+
+
+def pytest_unconfigure(config):
+    path = config.stash.get(_SYNTHETIC_DIR, None)
+    if path is not None:
+        shutil.rmtree(path, ignore_errors=True)
+
+
+@pytest.fixture(scope="session")
+def afi_real_data(request):
+    """The RassedSettings captured before the override: `raw_dir` and `clean_dir` of AFI's real folder."""
+    return request.config.stash[_REAL_SETTINGS]
+
+
+def afi_data_present(config) -> bool:
+    clean = config.stash[_REAL_SETTINGS].clean_dir
     return (clean / "tenders_2026.json").exists() and (clean / "plan_2026.json").exists()
 
 
+def pytest_report_header(config):
+    real = "present" if afi_data_present(config) else "absent"
+    return f"synthetic data: {config.stash[_SYNTHETIC_DIR]} (real AFI data {real})"
+
+
 def pytest_collection_modifyitems(config, items):
-    if afi_data_present():
+    if afi_data_present(config):
         return
     skip = pytest.mark.skip(reason="AFI data absent (data/rassed/clean is shared outside git)")
     for item in items:
