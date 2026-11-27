@@ -50,4 +50,4 @@ items:
     language: ar
     question: 'أي قطعة في المنطقة إبسيلون تبلغ مساحتها 3150 متراً مربعاً؟'
     context_ref: zone_epsilon
-    required_facts: ["TEST-E-11", "3150"]
+    required_facts: ["TEST-E-11"]

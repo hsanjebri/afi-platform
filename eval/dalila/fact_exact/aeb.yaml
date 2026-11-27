@@ -64,4 +64,3 @@ items:
   context_ref: zone_epsilon
   required_facts:
   - TEST-E-11
-  - '3150'

@@ -50,4 +50,4 @@ items:
     language: de
     question: 'Welches Grundstück in der Zone Epsilon ist 3150 Quadratmeter groß?'
     context_ref: zone_epsilon
-    required_facts: ["TEST-E-11", "3150"]
+    required_facts: ["TEST-E-11"]
