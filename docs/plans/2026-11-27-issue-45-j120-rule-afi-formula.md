@@ -4,9 +4,17 @@
 - **Status:** Draft
 - **Kind / product:** features · rassed
 - **Modules touched:** `platform/modules/proc_rules`, `platform/modules/proc_importers`,
-  `platform/modules/proc_contracts`, `data/rassed/rules/rules_draft.yaml`, `README.md`
+  `platform/modules/proc_contracts`, `data/rassed/rules/rules_draft.yaml`
 - **Plan item:** R1-02 (phase 1, wave 2)
 - **Date:** 2026-11-27
+- **Scope decision (recorded on #45 and #73 by the decision-maker):** showing the legal 120-day
+  date to users moves to #73 (confirm the rule catalogue against the consolidated decree). #45
+  delivers one source for the J120 offsets, the comparison with AFI's own sheet columns, and a
+  computed legal reference that stays **hidden until cited**. The closed gate is the intended
+  result of #45, not an undelivered behaviour.
+- **Test environment:** `/home/yager/.cache/afi-venvs/issue-45-j120-rule-afi-formula`, provided by
+  the dispatching session outside the worktree. Abbreviated `$VENV` below; all commands run from
+  `platform/` in the worktree.
 
 ## Context
 
@@ -20,6 +28,12 @@ Most of the rule already exists. What is missing is (a) a single source for the 
 recomputes it with hard-coded offsets instead of asking `proc_rules`; (b) any legal 120-day value at
 all; and (c) any check against AFI's own J-columns: today the only "AFI match" tests compare our rule
 with our own importer output, which proves self-consistency, not agreement with AFI.
+
+Scope as ruled: the legal date may reach a user only with its article and version (CLAUDE.md),
+and nobody has read that article yet. So #45 builds the legal reference and its citation gate, and
+leaves the gate closed. #73 reads the consolidated decree, fills the citation, and opens it with a
+catalogue edit, with no code change. Nothing in #45 (code, README, messages) states a legal period
+without its article and version.
 
 The dashboard issue #74 (offer-validity timeline, 120-day dial per row) is blocked by this one and
 will consume what this plan exposes. The repository is public: tests use synthetic dates and
@@ -99,9 +113,9 @@ user-facing display is **gated**: a pure function `legal_offer_validity(opening)
 always computes opening + 120, adds a `citation_missing` flag while `article` or `version` is empty,
 and exposes `citable = (status == "active" and article and version)` in `details`. Consumers attach
 the legal date to anything a user sees only when `citable` is true, and then always with its
-article and version. Today the gate is closed, so the alert output is unchanged. Filling in the two
-fields and setting `status: active` (R1-04, or the requester) turns the display on with no code
-change. This is the part of the issue's scope that waits on a person; see Risks.
+article and version. In #45 the gate stays closed, by the recorded scope decision, so the alert
+output is unchanged. #73 fills in the two fields and sets `status: active`, which turns the display
+on with no code change.
 
 Each fact keeps its own `RuleResult`, so each carries its own kind, source and status; nothing mixes
 a legal date into the contractual result.
@@ -116,7 +130,9 @@ legal date is a pure function of `opening`, so consumers (#74, insights) call
 The importer stops hard-coding 61/76/91/121 and calls `proc_rules.j120_milestones`, keeping the
 opening's time of day so the clean JSON is unchanged. It also gains a read-only comparison,
 `compare_with_afi_sheet(raw_dir)`, that finds AFI's own J-columns by an **exact** match on their
-normalised header text and reports every row where AFI's date differs from ours. An `afi_data` test
+normalised header text. It reports every row of the tender range where AFI's date and ours differ,
+including a row where only one side has a date: a lot whose opening we could not parse or inherit,
+or an AFI date on a row we skip. An `afi_data` test
 asserts zero mismatches, which is the issue's "Done when". Its failure output names only row numbers
 and milestone keys.
 
@@ -130,28 +146,29 @@ Rejected:
 
 ## Work units
 
-Gates are run with the worktree virtualenv. It currently lacks the dev extras, so the first unit
-of each wave that runs gates installs them once:
-`cd platform && ../.venv/bin/pip install -e ".[dev]"`. Then use `../.venv/bin/python -m pytest`
-and `../.venv/bin/lint-imports`.
+Gates use the test environment the dispatching session provides,
+`VENV=/home/yager/.cache/afi-venvs/issue-45-j120-rule-afi-formula`, from `platform/` in the
+worktree: `$VENV/bin/pytest` and `$VENV/bin/lint-imports`. No unit installs anything or creates
+a virtualenv.
 
 ### U1: legal 120-day rule, citation gate, catalogue-derived formula (proc_rules)
 
-- **Module:** `platform/modules/proc_rules` (+ catalogue YAML, README)
+- **Module:** `platform/modules/proc_rules` (+ catalogue YAML)
 - **Depends on:** none
 - **Read first:** `platform/modules/proc_rules/service.py`, `contract.py`, `models.py`,
   `adapters/yaml_catalogue.py`, `tests/test_rules.py`, `platform/kernel/results.py`,
-  `data/rassed/rules/rules_draft.yaml` (8 files with the files below).
+  `data/rassed/rules/rules_draft.yaml` (7 files, the 4 edited ones included).
 - **Files:** `data/rassed/rules/rules_draft.yaml`, `platform/modules/proc_rules/service.py`,
-  `platform/modules/proc_rules/contract.py`, `platform/modules/proc_rules/tests/test_rules.py`,
-  `README.md`. Exhaustive.
+  `platform/modules/proc_rules/contract.py`, `platform/modules/proc_rules/tests/test_rules.py`.
+  Exhaustive. `README.md` is **not** touched: no text in #45 may state a legal period without its
+  article and version.
 - **Change:**
   1. In `rules_draft.yaml`, next to `offer_validity_j120`, add:
      ```yaml
      - id: offer_validity_legal_120
-       kind: legal          # legal offer-validity period; shown beside J120 only once cited
-       source: "Procurement decree: offer validity, 120 days"
-       article: null        # to fill from the consolidated decree text (R1-04)
+       kind: legal          # hidden until article and version are filled and status is active
+       source: "Procurement decree: article and version to confirm"
+       article: null        # to fill from the consolidated decree text
        version: null        # e.g. the consolidated version read, with its date
        trigger: offer_opening_date
        days: 120
@@ -173,10 +190,9 @@ and `../.venv/bin/lint-imports`.
      `"opening + {j60: 61, j120_minus_45: 76, j90: 91, j120: 121} days (calendar)"`. Add
      `details={"legal_rule_id": "offer_validity_legal_120"}`. Do not change `value`, `kind`,
      `status` or `flags`.
-  4. Export `legal_offer_validity` from `contract.py` (import and `__all__`).
-  5. `README.md`, rules paragraph (around line 180): one French sentence. The legal 120 days
-     (opening + 120, rule `offer_validity_legal_120`) is computed, but shown beside J120 only once
-     its article and version are filled in and its status is `active`.
+  4. Export `legal_offer_validity` from `contract.py` (import and `__all__`). Its docstring may say
+     that consumers must show the value only when `details["citable"]` is true; it must not
+     describe the period as legal fact.
 - **Tests** (`proc_rules/tests/test_rules.py`), all fail before and pass after. Expected dates are
   literals computed by hand, not by calling `timedelta` on the input:
   - `test_legal_offer_validity_is_opening_plus_120`: opening 2026-08-04 gives 2026-12-02;
@@ -197,8 +213,8 @@ and `../.venv/bin/lint-imports`.
     `days: 119` for the legal rule gives formulas containing 122 and 119, and the matching dates.
   - Every existing test stays green unchanged, including `test_milestones_offsets_from_opening`,
     which asserts the formula text.
-- **Done when:** `../.venv/bin/python -m pytest modules/proc_rules -rs` and `../.venv/bin/lint-imports`
-  (from `platform/`) are green.
+- **Done when:** `$VENV/bin/pytest modules/proc_rules -rs` and `$VENV/bin/lint-imports` (from
+  `platform/`) are green.
 
 ### U2: importer uses the rule, and compares with AFI's own J-columns (proc_importers)
 
@@ -218,8 +234,10 @@ and `../.venv/bin/lint-imports`.
      stored value and the clean JSON stay identical. Rows without an opening keep `None`. Update the
      comment at 147 to say the offsets come from the `offer_validity_j120` rule. Leave
      `days_left_to_j120` and `board_after_j120` as they are.
-  2. Factor the per-row parsing of `main` into a helper used by both `main` and the comparison, so
-     the comparison sees exactly the rows `main` produces. `main`'s output must not change.
+  2. Factor the per-row parsing of `main` (lines 113-165, including the inheritance of
+     `SHARED_DATES` by lot rows at 133-138) into a helper used by both `main` and the comparison, so
+     the comparison sees exactly the rows `main` produces, with inherited openings. `main`'s output
+     must not change.
   3. Add `find_afi_j_columns(ws) -> dict[str, str]`. Scan every cell of rows 1 to `FIRST_ROW - 1`.
      Normalise each text cell: strip; collapse whitespace to single spaces; uppercase; map `−`
      (U+2212), `–` and `—` to `-`; remove spaces around `-`. Then **full-match** it against
@@ -230,11 +248,18 @@ and `../.venv/bin/lint-imports`.
      never the cell text. Unmatched keys are absent.
   4. Add `compare_with_afi_sheet(raw_dir, today=None) -> list[dict]`. Open the workbook the way
      `main` does (`data_only=True`) and call `find_afi_j_columns`. If `j120` is not found, raise
-     `ValueError("AFI J120 column not found")`. For every row with an opening and every key found,
-     compare `parse_date(AFI cell)` as a date with our computed date as a date. Return one dict per
-     disagreement: `{"row": i, "milestone": k, "ours": date, "afi": date | None}`. An empty or
-     unparseable AFI cell while we have a date counts as a disagreement. If no row was compared,
-     raise `ValueError("no AFI J120 values compared")` so the check cannot pass on an empty sheet.
+     `ValueError("AFI J120 column not found")`. Then, for **every** sheet row `FIRST_ROW` to
+     `LAST_ROW` and every key found:
+     - `afi` = `parse_date(AFI cell)` as a date, or `None`;
+     - `ours` = our computed date as a date for a row the helper produces, or `None` when that row
+       has no opening (missing, unparseable, nothing to inherit) or when the helper skips the row;
+     - if both are `None`, the pair is not compared. Otherwise it is compared, and `afi != ours`
+       is a disagreement. So an AFI date with no opening on our side, and an opening on our side
+       with an empty or unparseable AFI cell, are both disagreements.
+
+     Return one dict per disagreement: `{"row": i, "milestone": k, "ours": date | None,
+     "afi": date | None}`. If no `j120` pair was compared at all, raise
+     `ValueError("no AFI J120 values compared")` so the check cannot pass on an empty sheet.
      Exception messages carry counts, keys and column letters only.
   5. The comparison only reads. It writes nothing, and neither `main` nor the service calls it.
 - **Tests:** `tests/test_tracking_rules.py` is new and needs no AFI data. Build tiny workbooks
@@ -253,6 +278,16 @@ and `../.venv/bin/lint-imports`.
     that row and `j120`.
   - `test_compare_flags_missing_afi_date`: an empty AFI cell with an opening present gives one
     disagreement with `afi is None`.
+  - `test_compare_checks_inherited_lot_rows`: a tender row (`n` set, opening 2026-08-04) followed
+    by a lot row (`n` empty, opening empty, so it inherits). The tender row's AFI J120 is correct
+    (2026-12-03) and the lot row's is wrong (2026-12-02). Exactly one disagreement, on the lot row's
+    sheet row number. A second case with both correct returns `[]`.
+  - `test_compare_flags_afi_date_without_our_opening`: one row that matches, plus a tender row
+    whose opening cell is unparseable text, with a populated AFI J120. Exactly one disagreement on
+    the second row, with `ours is None`. The non-empty guard does not hide it.
+  - `test_compare_flags_afi_date_on_skipped_row`: one row that matches, plus a row inside
+    `FIRST_ROW..LAST_ROW` that `main` skips (no `n`, reference or object) but whose AFI J120 holds
+    a date. That row is reported with `ours is None`.
   - `test_headers_distinguish_j120_and_checkpoint`: headers `J120` in one column and `J120 − 45`
     (with U+2212) in another map to `j120` and `j120_minus_45` respectively, with no error.
   - `test_checkpoint_header_alone_is_not_j120`: with only `J120 − 45` present,
@@ -276,8 +311,8 @@ and `../.venv/bin/lint-imports`.
     consumed inside the comprehension.
   - Existing `test_raw_reimport_matches_committed_clean` must stay green on the data machine. That
     proves the refactor did not change the clean JSON.
-- **Done when:** `../.venv/bin/python -m pytest modules/proc_importers -rs` and
-  `../.venv/bin/lint-imports` (from `platform/`) are green.
+- **Done when:** `$VENV/bin/pytest modules/proc_importers -rs` and `$VENV/bin/lint-imports`
+  (from `platform/`) are green.
 
 ### U3: J120 alerts carry the legal 120 days, gated on citation (proc_contracts)
 
@@ -311,12 +346,18 @@ and `../.venv/bin/lint-imports`.
      `flags=legal.flags`). Otherwise pass `None`. Other milestones and the art. 72 alert always get
      `None`.
   3. Give `_message` an optional `legal: LegalReference | None`. When it is set and the milestone is
-     `j120`, it inserts the cited legal date right after the J120 date, in all three branches:
-     - before: `"AO 12 : J120 dans 1 jour (28/11/2026 ; 120 jours légaux, art. <article>, <version> : 27/11/2026), fin de validité des offres."`
-     - due today: `"... J120 aujourd'hui (28/11/2026 ; 120 jours légaux, art. <article>, <version> : 27/11/2026), fin de validité des offres."`
-     - expired: `"... expirée depuis 9 jours (J120 le 18/11/2026 ; 120 jours légaux, art. <article>, <version> : 17/11/2026), contrat non signé."`
-     When it is `None`, every message is byte-identical to today's. This wording is the spec; the
-     dates are the synthetic ones already in the tests.
+     `j120`, the **only** change is the fragment ` ; 120 jours légaux, art. <article>, <version> : <dd/mm/yyyy>`
+     inserted inside the parenthesis, right after the J120 date. Everything else stays as today,
+     including the escalation suffix ` — à remonter à la Direction générale.` that
+     `service.py:169` appends at level `escalation`. With the fixtures already in `test_alerts.py`:
+     - before (lot 12, level reminder): `"AO 12 : J120 dans 1 jour (28/11/2026 ; 120 jours légaux, art. X, v-test : 27/11/2026), fin de validité des offres."`
+     - due today (a lot opened 121 days before `AS_OF`, label `AO 13`, level due): `"AO 13 : J120 aujourd'hui (27/11/2026 ; 120 jours légaux, art. X, v-test : 26/11/2026), fin de validité des offres."`
+     - expired by 9 days (lot 11, lot 2, level escalation): `"AO 11, lot 2 : validité des offres expirée depuis 9 jours (J120 le 18/11/2026 ; 120 jours légaux, art. X, v-test : 17/11/2026), contrat non signé — à remonter à la Direction générale."`
+     - expired by 1 day (level overdue, no suffix): `"... expirée depuis 1 jour (J120 le 26/11/2026 ; 120 jours légaux, art. X, v-test : 25/11/2026), contrat non signé."`
+
+     `AS_OF` in `test_alerts.py` is 2026-11-27. The implementer derives each lot's `opening` offset
+     from it, as the existing fixtures do. When `legal` is `None`, every message is byte-identical
+     to today's.
   4. Do not change alert levels, deadlines, audiences or ordering. J120 (contractual) stays the
      deadline. The legal date is information only and raises no alert of its own.
 - **Tests** (`test_alerts.py`). To exercise the open gate, monkeypatch
@@ -326,8 +367,8 @@ and `../.venv/bin/lint-imports`.
   - `test_gate_closed_by_default`: with the real catalogue (citation missing), the J120 alert has
     `legal_reference is None`, and the existing exact messages at lines 51 and 57 are unchanged
     (those assertions stay as they are).
-  - `test_gate_open_before_due`, `test_gate_open_due_today` and `test_gate_open_expired`: the
-    messages equal the three strings above with `X` and `v-test`. `legal_reference.kind == "legal"`,
+  - `test_gate_open_before_due`, `test_gate_open_due_today`, `test_gate_open_expired_escalation`
+    and `test_gate_open_expired_overdue`: the messages equal the four literal strings above. `legal_reference.kind == "legal"`,
     `legal_reference.due` is the day before `a.due`, `a.kind == "contractual"` still, and
     `legal_reference.flags` equals the stub's flags.
   - `test_only_j120_alert_carries_legal_reference`: with the gate open, a lot with a J60 checkpoint
@@ -338,25 +379,29 @@ and `../.venv/bin/lint-imports`.
   - `app/tests/test_api.py:101` uses `startswith(...)` and keeps passing. Add an assertion that the
     J120 alert JSON has the key `legal_reference` (null while the catalogue is uncited). This test
     is `afi_data`.
-- **Done when:** `../.venv/bin/python -m pytest modules/proc_contracts app -rs` and
-  `../.venv/bin/lint-imports` (from `platform/`) are green.
+- **Done when:** `$VENV/bin/pytest modules/proc_contracts app -rs` and `$VENV/bin/lint-imports`
+  (from `platform/`) are green.
 
 ## Dispatch waves
 
 | Wave | Units | Why these can run together |
 | --- | --- | --- |
-| 1 | U1, U2 | No dependency between them, and disjoint files (`proc_rules`, YAML and README against `proc_importers`). U2 uses `j120_milestones().value`, which U1 leaves unchanged. Only one of them should run the `pip install` (U1). |
+| 1 | U1, U2 | No dependency between them, and disjoint files (`proc_rules` and the YAML against `proc_importers`). U2 uses `j120_milestones().value`, which U1 leaves unchanged. The test environment is provided outside the worktree and read-only to both. |
 | 2 | U3 | Needs `legal_offer_validity` from U1's contract |
 
 ## Test strategy
 
 - The spec (this plan and the issue), the tests and the code stay independent. Expected dates are
   hand-computed literals (leap day, year end), not re-derived with the implementation's arithmetic.
-- From `platform/`, with the worktree virtualenv: `../.venv/bin/lint-imports` and
-  `../.venv/bin/python -m pytest -rs`.
+- From `platform/`: `$VENV/bin/lint-imports` and `$VENV/bin/pytest -rs`, with
+  `VENV=/home/yager/.cache/afi-venvs/issue-45-j120-rule-afi-formula`. The baseline on this
+  worktree is green, with 3 import contracts kept.
 - Without AFI's data (CI, the implementers' machines), the synthetic-workbook tests in U2 cover the
-  comparison logic. They include the off-by-one that would reveal a 120/121 confusion and the
-  `J120` / `J120 − 45` header collision.
+  comparison logic. They include:
+  - the off-by-one that would reveal a 120/121 confusion;
+  - the `J120` / `J120 − 45` header collision;
+  - inherited lot rows;
+  - AFI dates on rows where we have no opening.
 - With AFI's data (the data owner's machine), three `afi_data` tests close the loop:
   - the new `test_our_j_dates_equal_afi_tracking_table`, which is the issue's "Done when";
   - the existing `test_raw_reimport_matches_committed_clean`, which shows the refactor changed
@@ -365,8 +410,9 @@ and `../.venv/bin/lint-imports`.
 
   CI skips these. Someone holding the data must run them once before the issue is closed. The
   close message records pass or fail without any data values.
-- The open gate is tested with a stubbed rule that carries a synthetic citation. The real
-  citation's correctness belongs to R1-04 and is not tested here.
+- The open gate is tested with a stubbed rule that carries a synthetic citation. Per the scope
+  decision, the closed gate is the delivered behaviour of #45. Opening it with a real citation,
+  and testing that citation, belongs to #73.
 
 ## Edge cases
 
@@ -375,7 +421,10 @@ and `../.venv/bin/lint-imports`.
 - Leap year: opening 2027-11-01 puts the legal date on 29 February 2028 and J120 on 1 March.
 - Year end: opening on 31 December.
 - J120 due today: the message branch for `d == 0` carries the legal date when the gate is open.
-- Lot without an opening: no J-dates, no alert, and the comparison skips it.
+- Lot without an opening (missing, unparseable, nothing to inherit): no J-dates and no alert. In
+  the comparison it is silent only if AFI's J-cells are empty too; an AFI date there is a
+  disagreement.
+- A sheet row that `main` skips but where AFI has a J-date is reported as a disagreement.
 - Lot rows that inherit the tender's opening (`SHARED_DATES`) are compared with that inherited
   opening, exactly as `main` computes them.
 - An AFI cell that is empty, a 1900 placeholder or text: `parse_date` yields `None`, which is
@@ -398,9 +447,10 @@ and `../.venv/bin/lint-imports`.
   dates. Exception messages carry column letters and counts only. Nothing from `data/` enters the
   repository.
 - **Citations and labels.** J120 stays `contractual`, with AFI's tracking-sheet formula as its
-  source. The 120 days is `legal`, and it reaches a user only with its article and version, behind
-  the `citable` gate. Until a person fills those in, it is computed but never shown, and its
-  `to_confirm` status and `citation_missing` flag travel on the `RuleResult`.
+  source. The 120 days is `legal`. It can reach a user only with its article and version, behind
+  the `citable` gate, and in #45 the gate stays closed. Its `to_confirm` status and
+  `citation_missing` flag travel on the `RuleResult`. No README text, catalogue `source` string or
+  message added by #45 states a legal period without its article and version.
 - **Module boundaries.** `proc_importers` and `proc_contracts` reach `proc_rules` only through
   `modules.proc_rules.contract`, which import-linter allows (`platform/pyproject.toml:64`).
 - **Languages.** The alert message is French, as every alert message is today
@@ -429,16 +479,16 @@ and `../.venv/bin/lint-imports`.
 - `insights` (`contract.py:19`, a stub) and the dashboard #74 will call
   `proc_rules.legal_offer_validity` through the contract for the 120-day dial. They must honour
   `details["citable"]` the same way, which should be noted on #74. Nothing to change now.
+- `README.md`: not touched. Its existing J120 text (around line 181, "ouverture + 121 jours")
+  stays accurate.
 - Events and jobs: the daily worker job lists alerts and gets the new field for free.
 - Roles and screens: none added.
 
 ## Risks and open questions
 
-- Required to finish the issue's display scope, not to build: **which decree article and which
-  consolidated version set the 120 days?** A person must read the text (R1-04, or the requester)
-  and fill `article`, `version` and `status: active` in `rules_draft.yaml`. Until then the legal
-  date is computed and tested but not shown. That is the only way to honour "every legal statement
-  cites article and version". This plan builds everything else, and filling the citation is a
+- Resolved by the scope decision: the question of which decree article and which consolidated
+  version set the 120 days, and the showing of the legal date, moved to #73. #45 closes with the
+  gate closed. #73 fills `article`, `version` and `status: active` in `rules_draft.yaml`, a
   catalogue edit with no code change.
 - Non-blocking: **do AFI's J-column headers read exactly `J60`, `J90`, `J120` and `J120 − 45`?**
   The detection assumes so, with an exact match after normalisation. If not, the `afi_data` test
@@ -454,15 +504,15 @@ and `../.venv/bin/lint-imports`.
 
 ## Verification
 
-1. From `platform/`: `../.venv/bin/lint-imports` and `../.venv/bin/python -m pytest -rs`. The CI
-   equivalent is `.github/workflows/tests.yml`.
+1. From `platform/`: `$VENV/bin/lint-imports` and `$VENV/bin/pytest -rs`. The CI equivalent is
+   `.github/workflows/tests.yml`.
 2. On the data machine, run
    `pytest -rs -m afi_data modules/proc_importers modules/proc_rules app`. It must show
    `test_our_j_dates_equal_afi_tracking_table` as passed, not skipped. Then run
    `rassed alerts --as-of <a date near a lot's J120>`. Its output is unchanged while the legal rule
    is uncited.
-3. Once the citation is filled, the same command prints the J120 line with
-   "120 jours légaux, art. …, … : <date>", one day before J120, labelled `contractual`.
+3. (For #73, not this issue.) Once the citation is filled, the same command prints the J120 line
+   with the legal date, its article and its version, one day before J120.
 4. Signs of a regression after merge:
    - `test_raw_reimport_matches_committed_clean` fails: the importer refactor changed stored dates;
    - an alert level test fails: the legal date leaked into the alert ladder;
@@ -470,7 +520,12 @@ and `../.venv/bin/lint-imports`.
 
 ## Out of scope
 
-- Finding and confirming the legal article and version (R1-04).
+- **Showing the legal 120-day date to users, moved to #73 by the decision-maker's ruling**
+  (recorded on #45 and #73). This covers finding and confirming the article and version, filling
+  them in the catalogue, and setting the rule `active`, which opens the gate. #45 ships the
+  computed reference hidden by default; that is a scope decision, not an undelivered behaviour.
+- Any README or documentation text about the legal period. It is written with its citation, in
+  #73.
 - Showing the legal date on screens and in insights (#74, R1-11/R1-17), and Arabic alert text.
 - Storing a legal date on `TenderLot` or in the database.
 - Per-tender offer-validity periods read from each tender's documents. The existing
@@ -508,10 +563,47 @@ The audit and the red team ran on Codex (`gpt-6.1-sol`, effort `max`, read-only)
     are carried over.
   - *Note (audit): read sets were not enumerated.* Accepted. Each unit now has a "Read first" list,
     and every unit stays under the read limit.
-  - *Note (both): pytest and lint-imports were unavailable.* The worktree `.venv` exists but lacks
-    the dev extras. The plan now has U1 install them (`pip install -e ".[dev]"`) and runs every gate
-    through `../.venv/bin`.
+  - *Note (both): pytest and lint-imports were unavailable.* Round 1 had U1 install the dev
+    extras. That was superseded in round 2 (see below).
 - **Raised and rejected:** none.
-- **Could not be checked:** AFI's actual headers, cached formula values and date agreement (the
-  data is not on this machine; the data owner's `afi_data` run covers it). The legal article and
-  version (not in the repository; left to R1-04 behind the citation gate).
+
+### Round 2
+
+Codex (`gpt-6.1-sol`, effort `max`) returned **DO NOT IMPLEMENT** twice: once from the audit and
+once from the red team.
+
+- **Audit verdict:** DO NOT IMPLEMENT
+- **Red team verdict:** DO NOT IMPLEMENT
+- **Resolved by the decision-maker's ruling:**
+  - *Blocker, raised by both: the legal display never ships.* Both reports flagged that no unit
+    obtains the citation, so "legal 120 days shown beside it" stays undelivered. The
+    decision-maker ruled, recorded on #45 and #73, that showing the legal date moves to #73. #45
+    delivers one source for the offsets, the AFI comparison, and the computed reference hidden
+    until cited. The ruling is now stated in the header, Context, Approach, Out of scope and Risks.
+- **Raised and fixed:**
+  - *Major (red team): the README sentence stated a legal period without its article and version.*
+    Accepted. `README.md` is removed from U1's files. The catalogue `source` string no longer names
+    a period, and the plan states that nothing in #45 does.
+  - *Major (audit): a shared setup step sat inside wave 1.* U1 installed into a virtualenv that U2
+    used concurrently. Resolved by the pipeline change: the test environment now lives outside the
+    worktree at `/home/yager/.cache/afi-venvs/issue-45-j120-rule-afi-formula`. Every install step
+    and every `.venv` reference is removed, and all commands use `$VENV/bin/pytest` and
+    `$VENV/bin/lint-imports`.
+  - *Major (audit): no test covered inherited lot rows.* Accepted. The helper explicitly includes
+    the `SHARED_DATES` inheritance (`tracking_xlsx.py:133-138`). New test:
+    `test_compare_checks_inherited_lot_rows` (wrong AFI date on a lot row that inherits its
+    opening gives one disagreement).
+  - *Major (red team): rows without an opening hid discrepancies.* Accepted. The comparison now
+    walks every sheet row from `FIRST_ROW` to `LAST_ROW`. A pair is skipped only when both sides
+    are empty. An AFI date with no opening on our side, or on a row `main` skips, is a
+    disagreement. New tests: `test_compare_flags_afi_date_without_our_opening` and
+    `test_compare_flags_afi_date_on_skipped_row`.
+  - *Minor (audit): the expired-message spec conflicted with the escalation suffix.* Accepted. The
+    spec now says the only change is the inserted fragment, so the escalation suffix stays. It
+    gives four literal strings (before, due today, expired with escalation, expired with overdue)
+    derived from `AS_OF` = 2026-11-27 and the existing fixtures.
+- **Raised and rejected:** none.
+- **Could not be checked:**
+  - AFI's actual headers, cached formula values and date agreement: the data is not on this
+    machine, and the data owner's `afi_data` run covers it.
+  - The legal article and version: they are not in the repository and are now in #73's scope.
