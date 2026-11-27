@@ -213,3 +213,10 @@ def list_alerts(as_of: date | None = None, levels: list[AlertLevel] | None = Non
 def health() -> ModuleHealth:
     from modules.proc_contracts import service
     return service.health()
+
+
+def snapshot_as_of(lots: list[TenderLot], as_of: date) -> list[TenderLot]:
+    """Copies of the lots as known on `as_of`: later step dates and what came with them are hidden,
+    status and derived fields recomputed (backtests without look-ahead). Pure."""
+    from modules.proc_contracts import service
+    return service.snapshot_as_of(lots, as_of)

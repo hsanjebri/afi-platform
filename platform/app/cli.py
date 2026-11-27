@@ -26,6 +26,17 @@ def _or_demo(args: argparse.Namespace) -> int:
     return 0
 
 
+def _or_backtest(args: argparse.Namespace) -> int:
+    _use_json(args)
+    from app.demo import backtest_report
+    try:
+        backtest_report(args.tenders, args.as_of, args.truth_date, args.board_session)
+    except ValueError as e:
+        print(f"Refusé : {e}", file=sys.stderr)
+        return 2
+    return 0
+
+
 LEVEL_FR = {"escalation": "ESCALADE", "overdue": "EN RETARD", "due": "ÉCHÉANCE", "reminder": "RAPPEL"}
 
 
@@ -71,6 +82,15 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--eval-max", type=int, default=30, help="evaluation cap in days for the what-if")
     p.add_argument("--json", action="store_true", help="read tenders from data/rassed/clean instead of the DB")
     p.set_defaults(func=_or_demo)
+
+    p = sub.add_parser("or-backtest", help="replay tenders as known on a past day and compare with what happened")
+    p.add_argument("tenders", nargs="*", type=int, default=[1, 2, 3, 4, 5])
+    p.add_argument("--as-of", type=date.fromisoformat, required=True, help="backtest day (YYYY-MM-DD)")
+    p.add_argument("--truth-date", type=date.fromisoformat, default=None, help="outcome known on (default today)")
+    p.add_argument("--board-session", nargs="*", type=date.fromisoformat, default=None,
+                   help="real board session dates to use instead of the default calendar")
+    p.add_argument("--json", action="store_true", help="read tenders from data/rassed/clean instead of the DB")
+    p.set_defaults(func=_or_backtest)
 
     p = sub.add_parser("alerts", help="list active J120 / checkpoint / art. 72 alerts")
     p.add_argument("--as-of", type=date.fromisoformat, default=None, help="reference date (YYYY-MM-DD)")
