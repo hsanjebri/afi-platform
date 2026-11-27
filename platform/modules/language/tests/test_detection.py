@@ -168,3 +168,29 @@ def test_character_cues_read_before_folding():
     assert detection._char_cues("İyi") == {"tr": 2}
     # an identifier with an accented letter is protected and gives no cue
     assert detect("Zürich2 İzmir34", use_model=False).language is None
+
+
+def test_cue_with_attached_particles_is_recognised():
+    # "وبرشا" is و + برشا (Tunisian), "ونبو" is و + نبو (Libyan): the particle does not hide the cue
+    assert detect("وبرشا", use_model=False).language == "aeb"
+    assert detect("ونبو", use_model=False).language == "ayl"
+    assert detect("وفبرشا", use_model=False).language == "aeb"  # two particles
+
+
+def test_standard_arabic_word_starting_with_waw_is_not_a_false_cue():
+    for word in ("وزير", "ولاية", "النبي"):  # strips to no cue; "النبي" would hit "نبي" if "ال" were stripped
+        result = detect(f"{word} {word} {word}", use_model=False)
+        assert result.language == "ar" and result.confidence == 0.0 and not result.mixed, word
+
+
+def test_particle_strip_is_bounded():
+    # three particles, and a strip leaving fewer than two letters, are not cues
+    assert detect("وفوبرشا", use_model=False).confidence == 0.0
+    assert detect("وبرشا"[:2], use_model=False).mixed is False
+
+
+def test_tie_between_dialects_reports_standard_arabic():
+    for text in ("برشا هكي", "هكي برشا"):  # one Tunisian and one Libyan weight-2 cue
+        result = detect(text, use_model=False)
+        assert (result.language, result.script) == ("ar", "Arab")
+        assert result.confidence == 0.0 and result.low_confidence and result.mixed

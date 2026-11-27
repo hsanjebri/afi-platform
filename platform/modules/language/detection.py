@@ -47,6 +47,27 @@ def _fold_table(table: dict[str, dict[str, int]], arabic: bool) -> dict[str, dic
 _LATN = _fold_table(lexicon.LATN, arabic=False)
 _ARAB = _fold_table(lexicon.ARAB, arabic=True)
 
+_PROCLITICS = frozenset("وفبلك")  # attached particles: and, so, with/in, to/for, as
+_MAX_PROCLITICS = 2
+
+
+def _arab_lookup(key: str) -> dict[str, int]:
+    """Cue weights of an Arabic word; a cue preceded by at most two attached particles is still recognised.
+
+    Bounded and linear: at most two strips, each retried against the lexicon, and never fewer than two letters
+    left. "ال" is not stripped: "النبي" would otherwise read as the cue "نبي".
+    """
+    for strip in range(_MAX_PROCLITICS + 1):
+        if strip:
+            if len(key) < 3 or key[0] not in _PROCLITICS:
+                return {}
+            key = key[1:]
+        cue = {lang: table[key] for lang, table in _ARAB.items() if key in table}
+        if cue:
+            return cue
+    return {}
+
+
 _FR_CHARS = frozenset("éèêàùœ")
 _TR_CHARS = frozenset("ığş")
 _DE_CHARS = frozenset("äß")
@@ -109,8 +130,7 @@ def detect(text: str, *, level: DataLevel | None = None, use_model: bool = True)
     carrying = 0  # tokens that carry any cue
     for word, n in occurrences.items():
         if script == "Arab":
-            key = normalize_arabic(word)
-            cue = {lang: table[key] for lang, table in _ARAB.items() if key in table}
+            cue = _arab_lookup(normalize_arabic(word))
         else:
             cue = {lang: table[word] for lang, table in _LATN.items() if word in table}
             for lang, wt in raw_cues.get(word, {}).items():
@@ -144,6 +164,12 @@ def detect(text: str, *, level: DataLevel | None = None, use_model: bool = True)
     order = sorted(candidates, key=lambda c: (-effective[c], candidates.index(c)))
     top = order[0]
     top_score = effective[top]
+    if top_score > 0:
+        tied_dialects = [c for c in dialects if effective[c] == top_score]
+        if len(tied_dialects) >= 2:
+            # a tie between dialects of one script is not resolved by list order: report the standard
+            # language of the script, with confidence 0 (the tie rule below), because the code does not know
+            top = rival
     total = sum(effective.values())
     tie = top_score > 0 and effective[order[1]] == top_score
     if top_score <= 0 or tie:
