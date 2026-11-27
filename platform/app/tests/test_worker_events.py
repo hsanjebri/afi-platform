@@ -13,7 +13,7 @@ from celery.signals import worker_init, worker_ready, worker_shutdown
 
 import app.worker as worker
 from kernel.config import get_settings
-from kernel.events import Event, EventBus, bus
+from kernel.events import Event, EventBus, bus, encode_event
 from kernel.events_redis import RedisStreamConsumer, RedisStreamTransport
 from kernel.testing import redis_available, temporary_stream
 
@@ -125,6 +125,50 @@ def test_worker_signals_attach_start_and_stop_the_bus(monkeypatch):
         _restore_bus()
         monkeypatch.undo()
         get_settings.cache_clear()
+
+
+@pytest.mark.redis
+def test_worker_consumer_logs_a_real_event(monkeypatch, caplog):
+    _skip_without_redis()
+    marker = "SYNTH-MARKER-4c1e"
+    with temporary_stream() as stream:
+        monkeypatch.setenv("EVENTS_TRANSPORT", "redis")
+        monkeypatch.setenv("EVENTS_STREAM", stream)
+        get_settings.cache_clear()
+        seen = threading.Event()
+        received: list[Event] = []
+        original = worker.log_received_event
+
+        def spy(event: Event) -> None:
+            original(event)
+            received.append(event)
+            seen.set()
+
+        try:
+            worker_init.send(sender=worker.celery)
+            monkeypatch.setattr(worker, "log_received_event", spy)  # subscribed by worker_ready
+            with caplog.at_level(logging.INFO, logger="afi"):
+                worker_ready.send(sender=None)  # the group exists when this returns
+                started = worker._consumer
+                assert started is not None and started.running
+                sender = RedisStreamTransport(get_settings().redis_url, stream)
+                event = Event("proc_contracts.alert_raised", {"note": marker}, "proc_contracts")
+                sender.send(encode_event(event))
+                assert seen.wait(15), "the worker consumer did not deliver the event"
+            assert [e.id for e in received] == [event.id]
+            text = caplog.text
+            assert event.name in text and event.id in text and "proc_contracts" in text
+            assert marker not in text
+
+            worker_shutdown.send(sender=None)
+            assert not started.running
+            assert worker._consumer is None
+            assert spy not in bus._handlers["*"]
+            assert bus.transport is None
+        finally:
+            _restore_bus()
+            monkeypatch.undo()
+            get_settings.cache_clear()
 
 
 def test_worker_signals_in_memory_mode():

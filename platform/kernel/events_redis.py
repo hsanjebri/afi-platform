@@ -94,6 +94,16 @@ end
 return {gone, claimed}
 """
 
+# KEYS: stream, failures. ARGV: group, consumer, min idle ms, start id, count. Returns the XAUTOCLAIM reply
+# {next cursor, claimed entries, deleted ids}; the count fields of the deleted ids are removed in the same script.
+_RECLAIM = """
+local r = redis.call('XAUTOCLAIM', KEYS[1], ARGV[1], ARGV[2], ARGV[3], ARGV[4], 'COUNT', ARGV[5])
+for _, id in ipairs(r[3] or {}) do
+  pcall(redis.call, 'HDEL', KEYS[2], ARGV[1] .. ':' .. id)
+end
+return {r[1], r[2], r[3] or {}}
+"""
+
 
 def _text(value: Any) -> str:
     return value.decode("utf-8", "replace") if isinstance(value, bytes) else str(value)
@@ -149,6 +159,7 @@ class RedisStreamConsumer:
         self._count = self._control.register_script(_COUNT)
         self._dead_script = self._control.register_script(_DEAD)
         self._claim_own = self._control.register_script(_CLAIM_OWN)
+        self._reclaim_script = self._control.register_script(_RECLAIM)
         self._claim_cursor = "0-0"
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -259,17 +270,14 @@ class RedisStreamConsumer:
         return acked
 
     def _reclaim(self) -> int:
-        next_cursor, claimed, deleted = self._control.xautoclaim(
-            self._stream, self._group, self._consumer, self._min_idle_ms,
-            start_id=self._claim_cursor, count=self._batch,
-        )[:3]
+        next_cursor, claimed, deleted = self._reclaim_script(
+            keys=[self._stream, self._failures],
+            args=[self._group, self._consumer, self._min_idle_ms, self._claim_cursor, self._batch],
+        )
         self._claim_cursor = _text(next_cursor)
-        if deleted:
-            ids = [_text(i) for i in deleted]
-            self._control.hdel(self._failures, *[f"{self._group}:{i}" for i in ids])
-            for entry_id in ids:
-                log.warning("event entry lost before acknowledgement (trimmed or deleted): %s", entry_id)
-        return self._process_all(claimed)
+        for entry_id in deleted:
+            log.warning("event entry lost before acknowledgement (trimmed or deleted): %s", _text(entry_id))
+        return self._process_all((entry[0], _fields_to_dict(entry[1])) for entry in claimed)
 
     def _read_new(self, block_ms: int) -> int:
         reply = self._read.xreadgroup(
