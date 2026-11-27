@@ -51,13 +51,21 @@ _TR = _weights(
     çünkü hayır evet günaydın icin cok degil tesekkur tesekkurler lutfen nasil""",
 )
 
+# Words that are ordinary standard Arabic are not dialect cues, even when a dialect also uses them. Removed:
+# ماشي walking (active participle), قاع bottom (of the sea, of a valley), نبي prophet, شن (he) launched (an attack),
+# زي attire, كاين and كاينه being, creature (written كائن), اني "indeed I" (written إني), بكره morning (written بكرة),
+# زين adornment (also a name), عليا upper (feminine of أعلى), فمه his mouth, مالا money (accusative), نحب we love,
+# تنجم it results (as in "تنجم عن"), بربي "by my Lord".
+# In the Latin list, words that are also given names, place-name elements or short function-like strings are
+# weight 1 at most: ena inti hna barra ahla ahlen saha wallah el elli bech tawa kifah behi fama.
+
 # Tunisian in Latin script (Arabizi): digits stand for Arabic letters (3 = ع, 7 = ح, 9 = ق, 5 = خ).
 _AEB_LATN = _weights(
     ones="""ena inti houwa hiya hna e7na bech barra tawa nheb marhbe ahla ahlen saha sahha
     wallah yesser 3ala 3ad 9bal 9olt b3ad 7at 7ata 5ater 7aja 3ayech 3ichek ye3tik 3andek 3andou
-    n7ebek mta3i mta3ek mrigel el elli lazem ba3d tnajem""",
+    n7ebek mta3i mta3ek mrigel el elli lazem ba3d tnajem kifah behi fama""",
     twos="""3aslema n7eb mta3 3andi ya5i 9adech sba7 3lech 5ouya 7abibi 9ahwa ma3andich chnowa chniya
-    barcha behi yezzi famma mouch moush kifech kifah khouya chkoun mte3 fama""",
+    barcha yezzi famma mouch moush kifech khouya chkoun mte3""",
 )
 
 _AR = _weights(
@@ -67,21 +75,21 @@ _AR = _weights(
 )
 
 _AEB_ARAB = _weights(
-    ones="""موش ماهوش ماهيش مانيش ماكش ماناش علخاطر ياخي زادا وقتاه شبيك بربي
-    مالا يزي يزيك باهيه فمه اشنوه نحب تنجم ننجم""",
+    ones="""موش ماهوش ماهيش مانيش ماكش ماناش علخاطر ياخي زادا وقتاه شبيك
+    يزي يزيك باهيه اشنوه ننجم""",
     twos="""برشا برشه باهي شنوا شنيه عسلامه يعيشك عيشك هكاكه شنوه قداش هكا""",
 )
 
 _ARQ_ARAB = _weights(
-    ones="""كاش كاين كاينه ماكاش ماكانش تاعي تاعك تاعنا زعما قاع بلاك مبعد نحوس تحوس حوس كيراك نتي
+    ones="""كاش ماكاش ماكانش تاعي تاعك تاعنا زعما بلاك مبعد نحوس تحوس حوس كيراك نتي
     نتوما هوما راني راك راهو راهي رانا خويا تبغو نبغو""",
-    twos="""واش دروك بزاف ماشي تاع بصح نبغي تبغي يبغي كيفاه علاه شحال هدره نتا""",
+    twos="""واش دروك بزاف تاع بصح نبغي تبغي يبغي كيفاه علاه شحال هدره نتا""",
 )
 
 _AYL_ARAB = _weights(
-    ones="""يبي نبو تبو يبو شنهي اني هني هنيا دوغري ليش مش زي كيفك خوي بوي ايوا احنا انتوما ماني
-    مبارح بكري منهو وينهو عليا بكره امبارح زين""",
-    twos="""نبي تبي شن شنهو هكي توا شلونك هلبه""",
+    ones="""يبي نبو تبو يبو شنهي هني هنيا دوغري ليش مش كيفك خوي بوي ايوا احنا انتوما ماني
+    مبارح بكري منهو وينهو امبارح""",
+    twos="""تبي شنهو هكي توا شلونك هلبه""",
 )
 
 LATN: dict[str, dict[str, int]] = {

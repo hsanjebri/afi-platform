@@ -15,7 +15,6 @@ from modules.language.normalize import normalize_arabic
 MAX_DETECT_CHARS = 10000
 MODEL_TEXT_CHARS = 500
 EVIDENCE_FULL = 3.0  # to_confirm
-DIALECT_SHARE_MIN = 0.5  # to_confirm
 MIXED_CAP = 0.5  # to_confirm
 SHORT_CAP = 0.5  # to_confirm
 SHORT_WORDS = 3  # to_confirm
@@ -23,6 +22,7 @@ CONFIDENT_AT = 0.6  # to_confirm
 MODEL_ACCEPT_AT = 0.5  # to_confirm
 STRONG_SCORE = 3.0  # to_confirm
 STRONG_SHARE = 0.6  # to_confirm
+DIALECT_FIRE_SCORE = 3.0  # to_confirm: combined dialect score needed to switch off the standard language
 
 CANDIDATES: dict[Script, tuple[LanguageCode, ...]] = {
     "Latn": ("fr", "en", "de", "tr", "aeb"),
@@ -115,7 +115,7 @@ def _empty() -> Detection:
 
 def detect(text: str, *, level: DataLevel | None = None, use_model: bool = True) -> Detection:
     text = text[:MAX_DETECT_CHARS]
-    _facts, words, spans = tokens._scan(text, lexicon.ARABIZI_WORDS)
+    _facts, words, spans = tokens.scan(text, lexicon.ARABIZI_WORDS)
     arabic_letters, latin_letters = tokens.letter_counts(" ".join(words))
     if arabic_letters == 0 and latin_letters == 0:
         return _empty()
@@ -125,10 +125,8 @@ def detect(text: str, *, level: DataLevel | None = None, use_model: bool = True)
     occurrences = Counter(words)
     raw_cues = _raw_char_cues(text, spans) if script == "Latn" else {}
     scores: dict[str, float] = {c: 0.0 for c in candidates}
-    types: dict[str, int] = {c: 0 for c in candidates}  # distinct cue word types per candidate
-    type_count: dict[str, dict[str, int]] = {c: {} for c in candidates}
-    carrying = 0  # tokens that carry any cue
-    for word, n in occurrences.items():
+    strong_cue: dict[str, bool] = {c: False for c in candidates}  # a weight-2 cue or an Arabizi digit-letter word
+    for word in occurrences:
         if script == "Arab":
             cue = _arab_lookup(normalize_arabic(word))
         else:
@@ -137,25 +135,21 @@ def detect(text: str, *, level: DataLevel | None = None, use_model: bool = True)
                 cue[lang] = cue.get(lang, 0) + wt
         if not cue:
             continue
-        carrying += n
         for lang, wt in cue.items():
             scores[lang] += wt
-            types[lang] += 1
-            type_count[lang][word] = n
+            if wt >= 2 or (script == "Latn" and lang == "aeb" and word in lexicon.ARABIZI_WORDS):
+                strong_cue[lang] = True
 
     mixed = sum(1 for s in scores.values() if s > 0) >= 2
 
     dialects = DIALECTS[script]
     dialect = max(dialects, key=lambda d: (scores[d], -dialects.index(d)))
     rival = RIVAL[script]
-    fired = False
     dialect_has_cues = scores[dialect] > 0
-    if dialect_has_cues:
-        if types[dialect] >= 2:
-            fired = True
-        else:
-            only = next(iter(type_count[dialect].values()))
-            fired = carrying > 0 and only / carrying >= DIALECT_SHARE_MIN
+    fired = dialect_has_cues and strong_cue[dialect] and scores[dialect] >= DIALECT_FIRE_SCORE
+    # code-switching (the dialect switches off the standard language) needs strong evidence: a weight-2 cue or an
+    # Arabizi digit-letter word, and a combined dialect score of at least DIALECT_FIRE_SCORE. Weight-1 words alone
+    # (names, short function-like strings) never switch the standard language off.
     effective = dict(scores)
     if fired:
         effective[rival] = 0.0
@@ -179,8 +173,8 @@ def detect(text: str, *, level: DataLevel | None = None, use_model: bool = True)
     cap = 1.0
     if len(words) < SHORT_WORDS:
         cap = min(cap, SHORT_CAP)
-    if mixed_cap:
-        cap = min(cap, MIXED_CAP)
+    if mixed_cap or (top in dialects and top_score > 0 and not strong_cue[top]):
+        cap = min(cap, MIXED_CAP)  # weight-1 cues alone never yield a confident dialect answer
     code_conf = min(code_conf, cap)
     share = top_score / total if total > 0 else 0.0
     strong = top_score >= STRONG_SCORE and share >= STRONG_SHARE
@@ -202,6 +196,14 @@ def detect(text: str, *, level: DataLevel | None = None, use_model: bool = True)
         "language.detect", _INSTRUCTION, text[:MODEL_TEXT_CHARS], options, level, inference_port.DETECT_BUDGET_S)
     if status != "used":
         return result(top, code_conf, "code", status)
+    try:
+        return _adopt(decision, options, top, top_score, strong, cap, code_conf, result)
+    except Exception:  # a malformed decision (no probabilities, not a mapping, not a number): the code answer stands
+        return result(top, code_conf, "code", "rejected")
+
+
+def _adopt(decision, options, top, top_score, strong, cap, code_conf, result) -> Detection:
+    """The model's choice against the code's answer; may raise on a malformed decision (the caller catches it)."""
     choice = getattr(decision, "choice", None)
     if choice not in options:
         return result(top, code_conf, "code", "rejected")

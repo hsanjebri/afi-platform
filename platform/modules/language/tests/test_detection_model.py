@@ -178,3 +178,27 @@ def test_model_decides_when_code_has_no_evidence(monkeypatch):
     assert detect("mkdj qsdf").confidence <= detection.SHORT_CAP
     _stand_in(monkeypatch, "de", 0.4)
     assert detect("mkdj qsdf wxcv rtyu").model_status == "rejected"
+
+
+class _Malformed:
+    def __init__(self, choice, probabilities):
+        self.choice = choice
+        self.probabilities = probabilities
+
+
+@pytest.mark.parametrize("probabilities", [None, "fr", 3, ["fr"], {"fr": "not a number"}])
+def test_malformed_decision_returns_the_code_answer_rejected(monkeypatch, probabilities):
+    from modules.language import inference_port
+
+    monkeypatch.setattr(inference_port, "call_decide",
+                        lambda *a, **k: (_Malformed("fr", probabilities), "used"))
+    result = detect("mkdj qsdf wxcv rtyu")
+    assert result.model_status == "rejected" and result.decided_by == "code" and result.low_confidence
+
+
+def test_decision_without_probabilities_attribute_is_rejected(monkeypatch):
+    from modules.language import inference_port
+
+    monkeypatch.setattr(inference_port, "call_decide", lambda *a, **k: (object(), "used"))
+    result = detect("mkdj qsdf wxcv rtyu")
+    assert result.model_status == "rejected" and result.decided_by == "code"

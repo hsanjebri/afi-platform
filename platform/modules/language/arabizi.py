@@ -96,15 +96,15 @@ def _baseline(text: str) -> tuple[str, int, int, int]:
             i = spans[k][1]
             continue
         limit = spans[k][0] if k < len(spans) else size
-        if not tokens._is_run_char(text[i]):
+        if not tokens.is_run_char(text[i]):
             i += 1
             continue
         j = i + 1
         while j < limit:
             c = text[j]
-            if tokens._is_run_char(c):
+            if tokens.is_run_char(c):
                 j += 1
-            elif (c in tokens.JOINERS or c in _APOSTROPHES) and j + 1 < limit and tokens._is_run_char(text[j + 1]):
+            elif (c in tokens.JOINERS or c in _APOSTROPHES) and j + 1 < limit and tokens.is_run_char(text[j + 1]):
                 j += 2
             else:
                 break
