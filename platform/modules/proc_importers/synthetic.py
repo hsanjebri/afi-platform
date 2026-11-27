@@ -38,8 +38,11 @@ COLUMNS = {
     "commission_submission": "AB", "commission_opinion": "AC",
     "awardee": "AD", "board_date": "AF", "signature_date": "AH", "amount": "AJ",
 }
-# AFI-style J columns: written as plain datetimes, in columns the importer does not read
-J_COLUMNS = {"P": ("J120", 121), "R": ("J60", 61), "T": ("J90", 91), "U": ("J120-45", 76)}
+# AFI-style J columns, in the real sheet's layout (letters and header texts), none read by the importer.
+# Dates are written on tender rows only; column E holds invented text under the same long J120 header.
+J120_HEADER = "J120 Date limite de validit\u00e9 de l\u2019offre "
+J_TEXT_COLUMN = "E"
+J_COLUMNS = {"W": ("J60", 61), "X": ("J90", 91), "Y": (J120_HEADER, 121), "Z": ("J120 (-45j)", 76)}
 
 MONTH_NAMES = ["جانفي", "فيفري", "مارس", "أفريل", "ماي", "جوان",
                "جويلية", "أوت", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"]
@@ -85,7 +88,7 @@ PORTFOLIO = [
     SyntheticLot(111, 2, report=-100),
     SyntheticLot(112, opening=-200, sent=-190, report=-170, submission=-150, opinion=True, board=-130,
                  signature=-110, awardee="Entreprise fictive A", amount=120000),
-    SyntheticLot(113, opening=-150, sent=-140, report=-120, awardee=UNSUCCESSFUL, amount=UNSUCCESSFUL),
+    SyntheticLot(113, opening=-150, sent=-140, report=-120, submission=-100, awardee=UNSUCCESSFUL, amount=UNSUCCESSFUL),
     SyntheticLot(114, opening=-70, sent=-60, report=-40, submission=-21),
     SyntheticLot(115, opening=-230, sent=-220, report=-205, submission=-185, opinion=True, board=-160,
                  signature=-150, awardee="Entreprise fictive B", amount="85 500,5"),
@@ -119,6 +122,7 @@ def _write_tracking(path: Path, as_of: date) -> None:
     ws["A1"] = BANNER
     for key, letter in COLUMNS.items():
         ws[f"{letter}{TRACKING_LABEL_ROW}"] = key
+    ws[f"{J_TEXT_COLUMN}{TRACKING_LABEL_ROW}"] = J120_HEADER
     for letter, (header, _) in J_COLUMNS.items():
         ws[f"{letter}{TRACKING_LABEL_ROW}"] = header
 
@@ -155,9 +159,11 @@ def _write_tracking(path: Path, as_of: date) -> None:
             c("awardee").value = lot.awardee
         if lot.amount is not None:
             c("amount").value = lot.amount
-        if opening is not None:
+        if first and opening is not None:  # lot rows leave the J cells blank, as AFI does
             for letter, (_, days) in J_COLUMNS.items():
                 ws[f"{letter}{i}"] = opening + timedelta(days=days)
+            j120 = opening + timedelta(days=121)
+            ws[f"{J_TEXT_COLUMN}{i}"] = f"{j120:%d/%m/%Y} / {(j120.date() - as_of).days} j"
 
     _marker_sheet(wb)
     _properties(wb)
