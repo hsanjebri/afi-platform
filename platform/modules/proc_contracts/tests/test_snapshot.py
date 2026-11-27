@@ -1,7 +1,5 @@
 from datetime import date, timedelta
 
-import pytest
-
 from modules.proc_contracts.contract import snapshot_as_of
 from modules.proc_contracts.tests.helpers import AS_OF, lot
 
@@ -39,19 +37,30 @@ def test_unsuccessful_only_once_decided():
     assert snapshot_as_of([t], AS_OF)[0].status == "unsuccessful"
 
 
-@pytest.mark.afi_data
-def test_real_data_tenders_1_to_5_on_15_july():
+def test_synthetic_snapshot_on_15_july():
     from modules.proc_contracts.contract import list_tenders
-    snap = {t.id: t for t in snapshot_as_of(list_tenders(), date(2026, 7, 15)) if t.n <= 5}
-    assert snap["1"].status == snap["2"].status == "at_commission"
-    assert snap["3"].status == "evaluated"
-    assert snap["5"].status == "under_evaluation"
-    assert {t.status for i, t in snap.items() if i.startswith("4.")} == {"under_evaluation"}
-    assert all(t.board_date is None and t.amount_tnd is None for t in snap.values())
+    # Day offsets from the reference date 2026-11-27: 2026-07-15 is -135. A lot is launched on that day only if its
+    # TUNEPS insertion (opening - 20) is on or before -135, i.e. opening <= -115: lots 106 to 113, 115 and 116.
+    snap = {t.id: t for t in snapshot_as_of(list_tenders(), date(2026, 7, 15))}
+    # 106 to 110: openings (-116 to -127) are after -135, so still announced.
+    for i in ("106", "107", "108", "109", "110"):
+        assert snap[i].status == "published"
+    # 111.x: sent at -150, report at -100 not yet known: still under evaluation.
+    assert snap["111.1"].status == snap["111.2"].status == "under_evaluation"
+    # 113: submission at -100 not yet known, so not yet unsuccessful either.
+    assert snap["113"].status == "under_evaluation"
+    # 112 and 116: boards at -130 are after -135: not yet held, so at the commission.
+    assert snap["112"].status == snap["116"].status == "at_commission"
+    # 115: board at -160 and signature at -150 are both before -135: signed, board and amount kept.
+    assert snap["115"].status == "signed"
+    assert snap["115"].board_date is not None and snap["115"].amount_tnd == 85500.5
+    # Not launched on that day (insertion after -135, or none): 118 (opening -95), 101, 117 (-80).
+    assert snap["118"].status == "not_launched"
+    for i in ("112", "113", "116", "111.1", "111.2"):
+        assert snap[i].board_date is None and snap[i].amount_tnd is None
 
 
-@pytest.mark.afi_data
-def test_real_data_snapshot_today_changes_nothing():
+def test_synthetic_snapshot_today_changes_nothing():
     from modules.proc_contracts.contract import list_tenders
     lots = list_tenders()
     assert snapshot_as_of(lots, AS_OF) == lots
