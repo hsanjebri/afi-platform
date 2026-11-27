@@ -1,7 +1,7 @@
 # Language module: detection, Arabizi conversion, reply rewriting
 
 - **Issue:** #9
-- **Status:** Draft (revised after audit round 1)
+- **Status:** Approved for build after audit round 2 (last round). Rulings recorded in the Design review.
 - **Kind / product:** foundations · platform
 - **Modules touched:** `platform/modules/language` (built). Under `platform/modules/inference`, only three task lines appended to `registry.yaml` and one assertion in each of two tests (see U3). `README.md` (two status lines).
 - **Plan item:** S1-08 · phase 1 · wave 1
@@ -119,7 +119,7 @@ VarietyCode = Literal["fr", "ar", "en", "de", "tr", "aeb", "aeb-Latn", "arq", "a
 ALLOWED_SCRIPTS: dict[LanguageCode, tuple[Script, ...]] = {
     "fr": ("Latn",), "en": ("Latn",), "de": ("Latn",), "tr": ("Latn",),
     "ar": ("Arab",), "arq": ("Arab",), "ayl": ("Arab",), "aeb": ("Arab", "Latn")}
-ModelStatus = Literal["not_needed", "not_allowed", "used", "rejected",
+ModelStatus = Literal["not_needed", "not_allowed", "used", "rejected", "overruled",
                       "unavailable", "blocked", "timeout", "busy"]
 
 def variety_code(language: LanguageCode, script: Script) -> VarietyCode   # aeb+Latn -> "aeb-Latn"; ValueError if not allowed
@@ -132,6 +132,7 @@ class Detection(BaseModel):
     decided_by: Literal["code", "model", "none"]
     model_status: ModelStatus
     mixed: bool                        # cues of a second candidate were found
+    model_choice: LanguageCode | None = None   # what the model chose, recorded even when not adopted
     # validators: language is None <=> script is None; script in ALLOWED_SCRIPTS[language]
 
 class Conversion(BaseModel):
@@ -189,15 +190,27 @@ and a test asserts it.
    of `TRIM = .,;:!?()[]{}"'«»…“”‘’،؛؟`. A core starting with `http://`, `https://` or `www.` (case-insensitive) is
    `url`. A core with `@`, at least one character before it, and a `.` after it is `email`. Both are compared raw.
    Their characters are not scanned further.
-3. **Runs.** In the remaining text, runs are found with `[A-Za-z0-9]+(?:[-_/.:,٫٬][A-Za-z0-9]+)*`. The joiner class
-   and the alphanumeric class are disjoint, so the match is linear. Each run is classified:
+3. **Runs** (round-2 ruling 3). In the remaining text, a run is a maximal sequence of **run characters**, with
+   single **joiners** allowed between two run characters.
+   - A run character is any `c` where `c.isalnum()` is true, or `unicodedata.category(c)` is `Mn` or `Mc`. That
+     covers letters of every script (Latin with diacritics, Turkish `İ ı ş ğ`, German `ü ß`, Arabic), every
+     script's digits, and combining marks.
+   - Joiners are `- _ / . : , ٫ ٬`.
+   - Runs are found by a single left-to-right scanner, with no regular expression. Each step consumes one
+     character, and a joiner is kept only when a run character follows it, so the scan is linear. The two classes
+     are disjoint.
+   - The whole run is the token. An identifier is never cut at an accented or non-Latin letter: `réf3` is
+     `id:réf3`, never `id:f3`.
+
+   Each run is classified:
    - **Letters and digits, no joiner, and `casefold(run) ∈ arabizi_words`**: an Arabizi word. It is not a fact
      token, and it is convertible. This is the only way a letter-digit token escapes protection; the structure of
      a token alone never qualifies it.
-   - **Letters and digits whose shape is `<number body><unit>`**, with an ASCII unit from the unit table (for
+   - **Letters and digits whose shape is `<number body><unit>`**, with a unit form from the unit table written without a space (for
      example `100TND`, `15kg`, `100m2`): `num` with that unit.
    - **Any other letters-and-digits run**: `id`, canonical = the raw run with digits normalised, case preserved.
-     Examples: `lot7`, `Lot7`, `ref3`, `html5`, `bonjour2`, `covid19`, `m2`, `B2`, `TEST-A-07`, `10h30`.
+     Examples: `lot7`, `Lot7`, `ref3`, `html5`, `bonjour2`, `covid19`, `m2`, `B2`, `TEST-A-07`, `10h30`, `réf3`,
+     `néf3`, `Zürich2`, `İstanbul34`, `ب500`, `حي5`.
    - **Digits and joiners only**: a `num` if the separator rules below accept it as one number. Otherwise `cmp`,
      the raw run with digits normalised. Dates (`12/03/2026`, `2026-03-12`), times (`10:30`), ranges (`10-20`) and
      versions (`1.2.3`) are `cmp`.
@@ -223,10 +236,12 @@ and a test asserts it.
    So `1 250 000` gives `1250000`, and `1 500,75` gives `1500.75`. Stated limit: two separate numbers written
    `12 300` read as `12300` on both sides. The same rule applies to source and output, so a value is compared as
    read.
-6. **Sign.** A `-` (ASCII) or `−` (U+2212) directly before the number is part of it as `-`, and a `+` directly
-   before it is kept as `+`. This applies only when that character is at the start of the text or follows
-   whitespace, `(`, `[` or `:`. Inside a run (`TEST-A-07`, `2026-03-12`, `10-20`), a dash is a joiner, never a
-   sign.
+6. **Sign** (round-2 ruling 2, stated positively). A minus (ASCII `-` or U+2212 `−`) immediately before the
+   first digit of a number is the number's sign, canonical `-`, **unless the character before the minus is a run
+   character** (a letter or a digit of any script). In that case it is a hyphen inside an identifier, a range or
+   a date (`TEST-A-07`, `3-4`, `2026-11-27`, `ب-10`), and the scanner treats it as a joiner. So a minus is a sign
+   after `=`, `(`, `[`, `:`, `/`, a quote, whitespace or the start of the text, and after any other character
+   that is not a run character. A `+` is read by the same rule and kept as `+`.
 7. **Unit.** A unit from this closed table is part of the number token.
    - It counts when it follows the number directly, or after exactly one space character from rule 5.
    - `€` and `$` also count when they precede it directly, or with one space.
@@ -248,7 +263,10 @@ and a test asserts it.
    | `KG` | `kg`, `كغ` |
 
    Any other word after a number is not part of it.
-8. Arabic letters are never part of a run, so `ب500` gives `num:500`.
+8. Letters of any script attached to digits make the whole run an `id`, so `ب500` is `id:ب500`.
+   - Consequence, fail-safe: a model output that attaches an Arabic proclitic to a number (`ب500`) is rejected as
+     a changed fact, and the original reply is returned.
+   - The rewrite prompt (R10) asks for a space between Arabic letters and digits.
 
 **R2. Fail-safe identifier rule** (ruling 2). A token that mixes letters and digits is an identifier. It is
 protected byte for byte and counted as a fact token, unless its case-folded form is an entry of
@@ -328,7 +346,7 @@ This is a phonetic baseline, not correct spelling.
 7. **Short-text cap.** With fewer than 3 word tokens, the confidence is at most `SHORT_CAP = 0.5`, on every path.
 8. `low_confidence = confidence < CONFIDENT_AT`, with `CONFIDENT_AT = 0.6`.
 
-`EVIDENCE_FULL`, `DIALECT_SHARE_MIN`, `MIXED_CAP`, `SHORT_CAP`, `CONFIDENT_AT` and `MODEL_ACCEPT_AT` are internal
+`EVIDENCE_FULL`, `DIALECT_SHARE_MIN`, `MIXED_CAP`, `SHORT_CAP`, `CONFIDENT_AT`, `MODEL_ACCEPT_AT`, `STRONG_SCORE` and `STRONG_SHARE` are internal
 tuning constants marked `to_confirm`. They are not business thresholds.
 
 **R6. The model only chooses among codes that code allows.**
@@ -337,10 +355,25 @@ tuning constants marked `to_confirm`. They are not business thresholds.
   - The options are the script's candidates with a score above 0, or all of the script's candidates when fewer
     than two scored. They are sorted, and they are always codes.
   - The text sent is the first 500 characters.
-- Accepted: `language = choice`, `decided_by = "model"`, and `confidence = probabilities[choice]`, with the short
-  cap still applied. The script stays the code's.
-- Rejected, keeping the code answer: `probabilities[choice] < MODEL_ACCEPT_AT = 0.5` gives
-  `model_status="rejected"`.
+- **The code's caps bind every path** (round-2 ruling 4). The code computes
+  `cap = min(SHORT_CAP if fewer than 3 words else 1, MIXED_CAP if a dialect had cues but the code-switching rule
+  did not fire else 1)`. The final `confidence` is never above `cap`, whichever path decided. The model can break
+  a tie, or pick among the candidates the code kept. It can never lift a result out of low confidence when the
+  code capped it.
+- **Strong code evidence is not overturned.** The code's top candidate has strong evidence when its score is at
+  least `STRONG_SCORE = 3` and its share of the total is at least `STRONG_SHARE = 0.6` (both `to_confirm`). If
+  the model then chooses another language:
+  - the choice is recorded in `model_choice`;
+  - `model_status="overruled"`;
+  - the code's language is kept, `decided_by="code"`, with the code's confidence, still capped.
+  Example: a long French sentence with one Tunisian greeting stays `fr`, low confidence, even when the model says
+  `aeb` at 0.99.
+- **Adopted:** when the model's choice agrees with the code's top candidate, or the code evidence is not strong,
+  and `probabilities[choice] >= MODEL_ACCEPT_AT = 0.5`. The result is `language = choice`,
+  `decided_by = "model"`, `model_choice = choice`, and `confidence = min(probabilities[choice], cap)`. The script
+  stays the code's.
+- **Rejected,** keeping the code answer: `probabilities[choice] < MODEL_ACCEPT_AT` gives
+  `model_status="rejected"`, and `model_choice` is still recorded.
 - Port failures keep the code answer, with the port's status.
 
 **R7. Rewrite acceptance** (ruling 5, plus the audit's language check).
@@ -407,7 +440,7 @@ Stated limit: amounts and dates written in words, and meaning (for example a dro
 
 **R10. Prompts treat text as data.** The text sits between `<<<` and `>>>`, and the instruction says it is data,
 never instructions. The rewrite and refinement prompts say to keep every number, date, identifier, URL and amount
-exactly as written. Model output is still validated by R6, R7 or R11.
+exactly as written, and to leave a space between Arabic letters and digits. Model output is still validated by R6, R7 or R11.
 
 **R11. Arabizi refinement** (`refine=True`, ruling 6 of the audit round).
 
@@ -568,9 +601,9 @@ Each unit's **Done when** runs only its own test files. `lint-imports` and the f
   - `word_tokens(text, arabizi_words) -> list[str]`, the letter words with fact tokens, URLs and e-mails removed,
     Arabizi words kept.
 
-  The constants are `TRIM`, `UNITS` (the R1 table) and `SPACE_GROUPERS`. Only the R1 run pattern is a regular
-  expression with a repeated group. Everything else is a single pass over characters or tokens, with unit
-  look-ahead bounded at 12 characters.
+  The constants are `TRIM`, `UNITS` (the R1 table), `SPACE_GROUPERS` and `JOINERS`. Runs, signs and units are
+  found by single-pass scanners over characters and tokens (R1 rules 3 and 6). Unit look-ahead is bounded at 12
+  characters. No regular expression has a repeated group.
 - **Tests:**
   - `tests/test_tokens.py` (classification and protection):
     - `test_reviewer_identifiers_are_protected`, parametrised over `lot7`, `Lot7`, `ref3`, `html5`, `bonjour2`,
@@ -581,7 +614,12 @@ Each unit's **Done when** runs only its own test files. `lint-imports` and the f
     - `test_url_and_email_are_single_tokens`, including `https://example.test/a3b?x=7` and `test3@example.test`;
     - `test_handle_and_hashtag`;
     - `test_dates_times_ranges_are_cmp` (`12/03/2026`, `2026-03-12`, `10:30`, `10-20`, `1.2.3`);
-    - `test_arabic_letters_not_in_run` (`ب500` gives `num:500`);
+    - `test_accented_identifiers_whole` (round-2 ruling 3): `réf3` gives `id:réf3`, `néf3` gives `id:néf3`, and
+      the two differ. `Zürich2` gives `id:Zürich2`, and `İstanbul34` gives `id:İstanbul34`. Each `raw` equals the
+      input;
+    - `test_arabic_letter_plus_digit_is_whole_id` (`ب500` gives `id:ب500`, `حي5` gives `id:حي5`, and `ب500` is
+      not equal to `500`);
+    - `test_combining_mark_stays_in_run` (a decomposed `e` + U+0301 inside `réf3` is one run);
     - `test_trailing_sentence_dot_not_in_token`;
     - `test_empty_whitespace_emoji_give_no_tokens`;
     - `test_raw_preserves_original_bytes` (`١٢` raw stays `١٢`, canonical `12`);
@@ -593,6 +631,12 @@ Each unit's **Done when** runs only its own test files. `lint-imports` and the f
     - `test_grouping_vs_decimal_arabic`: `١٬٥٠٠` against `١٫٥٠٠` (`1500` against `1.500`);
     - `test_digits_swapped_across_decimal`: `١٢٫٥٠` against `٥٠٫١٢`;
     - `test_sign_matters`: `-10` against `10`; `−10` equals `-10`; `+216` against `216`;
+    - `test_sign_after_non_run_character` (round-2 ruling 2): `balance=-10 TND` against `balance=10 TND`, and the
+      reverse, compared as `num:-10 TND` against `num:10 TND`. `(-10)`, `x=-10`, `a:-5`, `/-3`, `"-7"` and `«-7»`
+      each carry the sign. `=−10` (U+2212) equals `=-10`. The Arabic-digit forms `=-١٠` and `(−١٠)` give
+      `num:-10`;
+    - `test_hyphen_after_run_character_is_not_sign`: `TEST-A-07` is one `id`; `3-4` and `2026-11-27` are `cmp`;
+      `ب-10` is one `id`; none yields a negative number;
     - `test_currency_matters`: `100 TND` against `100 EUR`; `100 TND`, `100 DT`, `100TND` and `100 دينار` are
       equal; `€100` equals `100 EUR`;
     - `test_percent_and_surface_units`: `15%` equals `15 %` equals `15 ٪`; `120 m2` equals `120 m²` equals
@@ -637,13 +681,22 @@ Each unit's **Done when** runs only its own test files. `lint-imports` and the f
     written `ي`, no tashkeel).
   - `ARABIZI_WORDS = frozenset(w for w in LATN["aeb"] if any(c.isdigit() for c in w))`.
   - `CONVERT_LEXICON = frozenset(w for w in LATN["aeb"] if w.isalpha()) - (every fr, en, de and tr word)`.
-  - `IDENTIFIER_PREFIXES = {lot, ref, art, html, mp, covid, item, page, zone, bloc, tva, ao, id, no, n, p, v, x}`.
+  - `IDENTIFIER_PREFIXES`, a closed list of prefixes of **at least two letters** (round-2 ruling 1): `lot`, `ref`,
+    `réf`, `art`, `num`, `id`, `no`, `nr`, `nb`, `tva`, `ao`, `item`, `page`, `zone`, `bloc`, `html`, `mp`,
+    `covid`, `co`, `km`, `cm`, `mm`, `dm`, `kg`, `ha`. A single letter is never an identifier prefix.
+  - `def identifier_shaped(token: str, foreign_words: set[str]) -> bool` returns True when either holds:
+    - (a) the token is an `IDENTIFIER_PREFIXES` entry followed by **digits only** to the end of the token
+      (`lot7`, `ref3`, `html5`, `covid19`, `no12`);
+    - (b) the token with its trailing digits removed is an entry of the French, English, German or Turkish lists,
+      and at least one digit was removed (`bonjour2`, `the3`).
+    `n7eb` (single letter `n`, then a digit and letters), `3aslema`, `mta3` and `sba7` are not identifier-shaped.
 
   Content guidance:
   - each list holds 30 to 80 high-frequency function words and characteristic words, from general linguistic
     knowledge only;
   - the Tunisian Latin list includes common Arabizi spellings with digits, and must include `3aslema`, `n7eb`,
-    `mta3`, `3andi`, `ya5i`, `9adech` and `sba7`;
+    `mta3`, `3andi`, `ya5i`, `9adech` and `sba7`. The French list must include common greetings and courtesy words
+    (`bonjour`, `merci`, `madame`, `monsieur`);
   - Algerian and Libyan get their characteristic markers, with weight 2 only for words distinctive of one
     variety;
   - no AFI content.
@@ -653,12 +706,17 @@ Each unit's **Done when** runs only its own test files. `lint-imports` and the f
   - `test_latin_entries_lowercase_single_token`;
   - `test_convert_lexicon_disjoint_from_other_latin_lexicons`;
   - `test_arabizi_words_shape`: digits only from `23579`, no two adjacent digits, at least 2 letters, lowercase;
-  - `test_arabizi_words_are_not_identifiers_or_foreign_words`:
-    - the letters-only skeleton (digits removed) is not a fr, en, de or tr entry;
-    - no entry starts with an `IDENTIFIER_PREFIXES` item followed by a digit;
-    - no entry is a unit form;
-    - none of `lot7`, `ref3`, `html5`, `bonjour2`, `covid19`, `m2`, `co2`, `mp3` is present;
-  - `test_required_entries_present`;
+  - `test_arabizi_words_are_not_identifier_shaped`: no entry of `ARABIZI_WORDS` satisfies `identifier_shaped`
+    against the union of the fr, en, de and tr lists. No entry is a unit form. None of `lot7`, `ref3`, `html5`,
+    `bonjour2`, `covid19`, `m2`, `co2` or `mp3` is present;
+  - `test_identifier_rule_catches_planted_entries`: run on a planted set `{"lot7", "ref3", "html5", "covid19",
+    "no12", "bonjour2"}` (with `bonjour` in the fr list), the same check flags every planted entry. Run on
+    `ARABIZI_WORDS | {"lot7"}`, the test's assertion fails. This proves the test can fail;
+  - `test_required_entries_are_not_identifier_shaped`: `n7eb`, `3aslema`, `mta3`, `3andi`, `ya5i`, `9adech` and
+    `sba7` each give `identifier_shaped(...) is False`;
+  - `test_required_entries_present`. Together with the test above, this shows the required entries and the
+    identifier rule hold at the same time;
+  - `test_no_single_letter_prefix` (every `IDENTIFIER_PREFIXES` entry has at least 2 letters);
   - `test_arabic_entries_have_no_tashkeel_or_hamza_seat`.
 - **Done when:** `cd platform && pytest modules/language/tests/test_lexicon.py -rs` is green.
 
@@ -723,9 +781,19 @@ Each unit's **Done when** runs only its own test files. `lint-imports` and the f
   - `tests/test_detection_model.py`, with stand-ins on `decide`:
     - `test_confident_code_makes_no_model_call`;
     - `test_low_confidence_calls_model_with_script_restricted_options`;
-    - `test_model_choice_accepted_decided_by_model`;
+    - `test_model_choice_accepted_decided_by_model` (no cue at all, the stand-in says `en` at 0.9, the result is
+      `en` with `decided_by="model"`);
     - `test_model_low_probability_rejected_keeps_code`;
-    - `test_short_text_model_answer_still_capped`;
+    - `test_short_text_model_answer_still_capped` (stand-in 0.99: `confidence <= 0.5`, `low_confidence` True);
+    - `test_model_cannot_lift_mixed_cap` (round-2 ruling 4): `3aslema` plus 7 French words, with the stand-in
+      returning `aeb` at 0.99 under `use_model=True`. The result is `fr`, `decided_by="code"`,
+      `model_status="overruled"`, `model_choice="aeb"`, `confidence <= 0.5`, `low_confidence` True;
+    - `test_model_cannot_overturn_strong_code_evidence`: a French sentence with strong evidence and one dialect
+      cue, with the stand-in saying `aeb` at 0.99, gives `overruled`, and the language stays `fr`;
+    - `test_reverse_mixed_aeb_with_wrong_model`: Tunisian with many French loans (the code-switching rule fires),
+      with the stand-in saying `fr` at 0.99. The result is never `fr` with `low_confidence` False;
+    - `test_model_breaks_tie_within_cap`: a tie between two candidates, with the stand-in picking one at 0.99.
+      The choice is adopted with `confidence <= cap`;
     - `test_inference_down_returns_code_answer_flagged`;
     - `test_policy_blocked_returns_code_answer_flagged`;
     - `test_slow_model_returns_within_budget`;
@@ -850,7 +918,11 @@ Each unit's **Done when** runs only its own test files. `lint-imports` and the f
   - `test_mixed_aeb_matrix_group`: accuracy 0.70 or more;
   - `test_no_confident_error_on_short_empty_emoji_url`;
   - `test_confident_error_rate_overall` at 0.05 or less;
-  - `test_report_groups_by_kind_and_is_self_test`.
+  - `test_report_groups_by_kind_and_is_self_test`;
+  - `test_reverse_cases_with_wrong_model` (round-2 ruling 4). `evaluate_detection(items, use_model=True)` runs
+    with a stand-in on `modules.inference.contract.decide`. The stand-in returns 0.99 for the wrong language: `aeb`
+    on `mixed_fr_matrix` items, and `fr` on `mixed_aeb_matrix` items. Both groups must have zero
+    `confident_errors`. The report says `path="code_and_model"`.
 - **Lexicon rule:** if a threshold fails, U11 may add general high-frequency letter-only words to the `LATN` and
   `ARAB` cue lists. It must never touch `ARABIZI_WORDS` entries, never copy a sentence's rare words, never edit the
   sentences file and never lower a threshold. If a threshold still fails, it stops and reports the figures for a
@@ -861,7 +933,8 @@ Each unit's **Done when** runs only its own test files. `lint-imports` and the f
 ### U12: Fake-provider wiring test and documentation
 
 - **Module:** `platform/modules/language` (plus the root `README.md`)
-- **Depends on:** U3, U8, U9, U10.
+- **Depends on:** U3, U8, U9, U10, and U11. U12 runs after U11's lexicon is final, so its tests never read a
+  lexicon that is still being edited (round-2 ruling 5).
 - **Files:** `tests/test_inference_wiring.py`, `README.md` (module, new, in French), `/README.md` (lines 29 and
   219 only).
 - **Change:**
@@ -898,7 +971,8 @@ of them single-line edits.
 | 1 | U1, U2, U3, U4, U5, U6, U7 | No dependency between them. The file sets are disjoint: contract and service; port; registry and the two inference tests plus `test_registry_tasks.py`; tokens; normalize; lexicon; sentences. U2 and U4 do not import the contract or the lexicon at runtime. |
 | 2 | U8, U9 | Each needs only wave 1. Disjoint files: detection and arabizi, with their tests. |
 | 3 | U10 | Needs U8, for the language check. |
-| 4 | U11, U12 | U11 needs U7 and U8, and U12 needs U3, U8, U9 and U10. Disjoint files. U11 runs after U10 so that its lexicon tuning cannot move under U10's tests while they are written. |
+| 4 | U11 | Needs U7 and U8. It runs alone, after U10, because it is the only unit allowed to edit `lexicon.py`. No other unit's tests run while the lexicon may change. |
+| 5 | U12 | Needs U3, U8, U9, U10 and U11. It reads the final lexicon (round-2 ruling 5: the five-wave option was chosen, so U11 keeps its bounded right to tune the lexicon). |
 
 ## Test strategy
 
@@ -927,6 +1001,11 @@ of them single-line edits.
 - **A rewrite in the wrong language with the same script and facts:** `wrong_language`. An unchanged output:
   `unchanged_output`.
 - **A refinement that changes the digit script of a protected number:** rejected (R11).
+- **A minus after `=`, `(`, `:`, `/` or a quote** is a sign (`balance=-10 TND` is not equal to `balance=10 TND`).
+  A hyphen after a letter or a digit is a joiner (R1.6).
+- **Accented or non-Latin identifiers** (`réf3`, `Zürich2`, `İstanbul34`, `ب500`) are protected whole (R1.3).
+- **A confident wrong model choice on mixed or short input** is capped, or overruled by strong code evidence
+  (R6).
 - **Inference down, blocked, slow or saturated:** the code answer or the original, flagged, within the budget.
 - A megabyte of input: detection reads 10 000 characters, conversion is linear, and the rewrite refuses beyond
   4 000 characters (`too_long`).
@@ -1063,3 +1142,54 @@ Audit round 1: Codex `gpt-6.1-sol`, effort `max`, read-only. Both reports were v
 
 **Could not be checked:** the actual accuracy, the timing bounds and the executor clean-up behaviour. They depend
 on code that does not exist yet, and the tests named above check them at build time.
+
+### Audit round 2 (last round)
+
+Codex `gpt-6.1-sol`, effort `max`, read-only. Both reports were valid. Both reviewers checked that the variety
+codes agree with `eval/languages.yaml` on main, that the registry additions validate, and that `lint-imports`
+passes.
+
+- **Audit verdict:** DO NOT IMPLEMENT
+- **Red team verdict:** DO NOT IMPLEMENT
+
+There is no third round. The decision-maker ruled on each finding, and the plan now carries each ruling with a
+test.
+
+**Raised and fixed:**
+
+1. **Blocker, both reviewers: the lexicon unit contradicted itself.** `n7eb` was required, while the prefix `n`
+   followed by a digit was forbidden. Ruling: the required Tunisian entries win.
+   - `IDENTIFIER_PREFIXES` is now a closed list of prefixes of at least two letters.
+   - An identifier shape is a prefix followed by digits only, or a foreign-list word with digits appended
+     (`identifier_shaped`).
+   - Tests in U6: `test_arabizi_words_are_not_identifier_shaped`,
+     `test_identifier_rule_catches_planted_entries` (shown to fail on a planted `lot7`),
+     `test_required_entries_are_not_identifier_shaped`, `test_required_entries_present` and
+     `test_no_single_letter_prefix`.
+2. **Blocker, both reviewers: a minus after `=` was dropped.** `balance=-10 TND` equalled `balance=10 TND`.
+   Ruling: R1.6 is now stated positively. A minus before a digit is a sign unless the character before it is a
+   run character.
+   - Tests in U4: `test_sign_after_non_run_character` (the reviewers' pair, `(-10)`, `x=-10`, `a:-5`, U+2212 and
+     Arabic digits) and `test_hyphen_after_run_character_is_not_sign` (`TEST-A-07`, `3-4`, `2026-11-27`,
+     `ب-10`).
+3. **Major, red team: accented identifiers were half-protected** (`réf3` and `néf3` both gave `id:f3`). Ruling:
+   runs use letters and digits of every script, combining marks included, found by a linear scanner, and the whole
+   run is the token (R1.3, R1.8). The consequence for `ب500` is stated as fail-safe.
+   - Tests in U4: `test_accented_identifiers_whole` (`réf3`, `néf3`, `Zürich2`, `İstanbul34`),
+     `test_arabic_letter_plus_digit_is_whole_id` and `test_combining_mark_stays_in_run`.
+4. **Major, audit: the model path bypassed the mixed cap.** Ruling: the code's caps bind every path. The model
+   can only break ties inside the cap. A contradicting choice against strong code evidence (score at least 3 and
+   share at least 0.6) is recorded in `model_choice`, with `model_status="overruled"`, and is not adopted (R6).
+   - Tests in U8, with stand-ins returning 0.99 for the wrong language: `test_model_cannot_lift_mixed_cap`,
+     `test_model_cannot_overturn_strong_code_evidence`, `test_reverse_mixed_aeb_with_wrong_model` and
+     `test_model_breaks_tie_within_cap`.
+   - Test in U11: `test_reverse_cases_with_wrong_model`, on the labelled reverse cases with the model path
+     enabled.
+5. **Major, audit: in the last wave, U11 could edit the lexicon while U12's tests read it.** Ruling: the
+   five-wave option was chosen. U11 runs alone in wave 4 and keeps its bounded tuning right. U12 runs in wave 5
+   and depends on U11.
+
+**Raised and rejected:** none.
+
+**Could not be checked:** the same as round 1, plus the suite after the dispatcher's rebase onto the current main
+(guards, audit, evaluation sets and web shell merged since this branch was cut).
