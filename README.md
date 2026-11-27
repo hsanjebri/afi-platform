@@ -165,6 +165,8 @@ Dans Docker, `data/rassed` est monté en lecture seule ; l'image ne contient que
 | GET | `/tenders/{n}/save?threshold=0.5` | Ce qui sauverait chaque lot : plus petit ensemble d'actions sous le seuil (propositions) |
 | GET | `/or/save?threshold=0.5` | Idem pour tous les lots ouverts au-dessus du seuil |
 | GET | `/or/backtest?as_of=&n=&truth_date=` | Rejeu à une date passée : risque prédit, issue réelle, score de Brier |
+| GET | `/audit/events?target=&module=&limit=` | Journal d'audit, le plus récent d'abord (lecture seule) |
+| GET | `/audit/events/{id}` | Une entrée du journal avec sa ligne lisible |
 
 ```bash
 curl "localhost:8000/rules/penalty?amount_excl_vat=100000&daily_rate=1/600&days_late=31"
@@ -206,7 +208,7 @@ Chaque dossier de `platform/modules/` contient :
 - Les routeurs HTTP vivent dans `adapters/http.py` et sont montés par `app/api.py` ; un nouveau
   module s'ajoute aussi à la liste `MODULES` de `app/api.py` (route `/health/<module>`).
 
-**Ajouter un module** : copier la forme d'une ébauche existante (par exemple `modules/audit/`),
+**Ajouter un module** : copier la forme d'une ébauche existante (par exemple `modules/identity/`),
 déclarer ses fonctions dans `contract.py`, l'ajouter à `MODULES` et au contrat d'indépendance de
 `platform/pyproject.toml`.
 
@@ -216,8 +218,19 @@ déclarer ses fonctions dans `contract.py`, l'ajouter à `MODULES` et au contrat
 | --- | --- |
 | `proc_importers`, `proc_rules`, `proc_contracts` (AO, lots), `proc_or` | ✅ opérationnels, testés |
 | `proc_contracts` : étapes enregistrées et alertes J120 / art. 72 | ✅ opérationnels, testés |
-| `inference`, `language`, `voice`, `retrieval`, `guards`, `identity`, `audit`, `insights`, `proc_legal` | ébauches : contrat typé, `health()` = `stub` |
+| `audit` | ✅ opérationnel, testé : journal en ajout seul (`audit.events`), voir ci-dessous |
+| `inference`, `language`, `voice`, `retrieval`, `guards`, `identity`, `insights`, `proc_legal` | ébauches : contrat typé, `health()` = `stub` |
 | `web/`, `mobile/`, `widget/` | espaces réservés |
+
+**Journal d'audit.** La table `audit.events` (migration `audit_0002`) est en ajout seul : des déclencheurs
+PostgreSQL refusent tout `UPDATE`, `DELETE` et `TRUNCATE` (SQLSTATE `42501`), même sans ligne concernée.
+Chaque entrée porte une `dedupe_key` unique : réécrire la même clé renvoie l'entrée déjà stockée et ne
+stocke rien. Lecture par l'API (`GET /audit/events`, `GET /audit/events/{id}`) et par la CLI
+(`rassed audit`). Les écritures suivent la validation de l'action ; si l'écriture du journal échoue,
+l'état reste enregistré et l'entrée manquante est rattrapée par la passe de réparation qui termine
+`sync_alerts`, donc par la synchronisation quotidienne, sans doublon. Limite connue : le rôle propriétaire
+de la table peut encore désactiver ou supprimer les déclencheurs ; l'empêcher demande un rôle propriétaire
+distinct, hors du périmètre actuel.
 
 ## Variables d'environnement
 
@@ -225,6 +238,7 @@ déclarer ses fonctions dans `contract.py`, l'ajouter à `MODULES` et au contrat
 | --- | --- | --- |
 | `DATABASE_URL` | PostgreSQL commun (`postgres://` accepté) | `postgresql+psycopg://afi:afi_local@localhost:5433/afi` |
 | `REDIS_URL` | Redis (Celery, cache, bus d'événements) | `redis://localhost:6379/0` |
+| `AUDIT_STORE` | `db` (table `audit.events`) ou `memory` (un seul processus, tests) | `db` (la suite de tests force `memory`) |
 | `EVENTS_TRANSPORT` | `redis` (flux partagé entre processus) ou `memory` (un seul processus, tests) | `redis` (la suite de tests force `memory`) |
 | `EVENTS_STREAM` | nom du flux Redis du bus ; `<flux>:dead` et `<flux>:failures` en dérivent | `afi:events` |
 | `EVENTS_MAXLEN` | taille approximative à laquelle le flux est tronqué | `10000` |
