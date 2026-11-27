@@ -13,6 +13,7 @@ dependencies = [
     "pydantic>=2.7",
     "pydantic-settings>=2.3",
     "sqlalchemy>=2.0",
+    "alembic>=1.16",
     "psycopg[binary]>=3.2",
     "ortools>=9.10",
     "numpy>=1.26",
@@ -44,6 +45,7 @@ norecursedirs = ["scripts", ".*", "*.egg-info"]
 markers = [
     "integration: needs a running PostgreSQL (docker compose up)",
     "afi_data: needs AFI's data files in data/rassed/ (not in git)",
+    "redis: needs a running Redis (docker compose up -d redis)",
 ]
 addopts = "-q"
 

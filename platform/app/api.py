@@ -1,9 +1,12 @@
 """FastAPI entry point: `uvicorn app.api:app --app-dir platform`. Routers come from modules."""
 import importlib
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.responses import RedirectResponse
 
+from app.bus import connected
 from kernel.health import ModuleHealth
 from modules.proc_contracts.adapters.http import router as contracts_router
 from modules.proc_or.adapters.http import router as or_router
@@ -17,7 +20,13 @@ MODULES = [
     "proc_importers", "proc_rules", "proc_legal", "proc_contracts", "proc_or",
 ]
 
-app = FastAPI(title="AFI platform API", version="0.1.0",
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    with connected("api", consume=True):
+        yield
+
+
+app = FastAPI(title="AFI platform API", version="0.1.0", lifespan=lifespan,
               description="Dalila and Rassed. Computations only: humans decide (BF18).")
 app.include_router(contracts_router)
 app.include_router(or_router)
