@@ -1,7 +1,7 @@
 # Audit module: append-only trail of who, what, sources, calculation and validation
 
 - **Issue:** #8 (kata `65z1`)
-- **Status:** Draft, revised after Codex round 1 (see Design review)
+- **Status:** Draft, revised after Codex rounds 1 and 2 (final; see Design review)
 - **Kind / product:** foundations · platform
 - **Modules touched:**
   - `platform/modules/audit`: built from the stub;
@@ -197,22 +197,21 @@ later.
    "awardee", "bidder", "bidders", "note", "comment", "message"}`.
    - A human free-text note is never copied. Writers record `has_note: bool` instead.
    - Tests: `test_contract.py::test_forbidden_detail_keys_nested_and_case_insensitive` (U1), and one test per
-     writer that checks a note is not copied (U6, U7).
+     writer that checks a note is not copied (U6b, U7).
 6. **One line per entry.** `render_line(event, lang)` returns text with no character of Unicode category `Cc`,
    `Zl` or `Zp`. That covers `\n`, `\r`, `\t`, U+0085, U+2028 and U+2029.
    - Tests: `test_render.py::test_line_is_single_line_whatever_the_fields_hold` (U1) and the golden lines in French
      and Arabic.
 7. **Every committed action eventually has exactly one entry.**
    - Each wired action writes its entries immediately after its own commit.
-   - If that write fails, the exception reaches the caller after one `logger.exception` line naming the action
-     and the target (never details). The state stays committed.
+   - If that write fails, the caller gets `AuditWriteFailed` (rule 10). The state stays committed.
    - Gaps in proc_contracts history close on the next `sync_alerts` run, which ends with the repair pass. That
      includes the daily worker, which calls `sync_alerts`.
    - A failed import's entry is written when the import is rerun: same committed result, same key.
    - The dedupe key guarantees that neither path duplicates.
    - Tests: `test_audit_repair.py::test_failed_acknowledge_audit_is_closed_by_next_sync_without_duplicate`,
      `::test_sync_failing_midway_is_completed_by_rerun_without_duplicate` and
-     `::test_failed_step_audit_is_closed_by_next_sync` (U6), and
+     `::test_failed_step_audit_is_closed_by_next_sync` (U6b), and
      `test_import_audit.py::test_failed_import_audit_is_closed_by_rerun_without_duplicate` (U7).
 8. **Ordering, ids and bounds.**
    - `id` is the database identity as a decimal string.
@@ -226,8 +225,24 @@ later.
    - `conftest.py` forces `AUDIT_STORE=memory`.
    - An autouse fixture there resets the memory store before each test. Every new `InMemoryRepository` numbers
      its history from 1, so without the reset a stale key from an earlier test would mask a missing entry.
-   - Test: `test_audit_trail.py::test_entries_do_not_leak_between_tests` (U6). It runs two tests that each create
-     history id 1, and both see their own entry.
+   - Test: `test_audit_trail.py::test_entries_do_not_leak_between_tests` (U6b). It runs two tests that each
+     create history id 1, and both see their own entry.
+10. **An audit-write failure leaks nothing.**
+    - The failure is logged as one `logger.warning` line holding only the action, the target, the `dedupe_key`
+      and `type(exc).__name__`.
+    - Nothing else is logged: never the exception message, `str(exc)`, `repr(exc)`, a traceback (`exc_info`) or a
+      chained exception, and never through `logger.exception`.
+    - The exception that reaches the caller is `AuditWriteFailed`, whose message holds those same four values. It
+      is raised `from None`, so `__cause__` is `None` and `__suppress_context__` is true, and a server traceback
+      cannot print the original exception either. SQLAlchemy errors carry statement parameters (actor and details)
+      in their message.
+    - This applies in `modules.audit.service.record` (any store exception other than `AuditRejected`) and in each
+      writer's own `write()` helper (U6b, U7).
+    - Tests: `test_service.py::test_store_failure_logs_and_raises_without_the_message` (U3),
+      `test_audit_repair.py::test_audit_failure_log_carries_no_exception_text` (U6b) and
+      `test_import_audit.py::test_audit_failure_log_carries_no_exception_text` (U7). Each test raises a synthetic
+      exception whose message holds a marker string, then asserts the marker appears neither in `caplog.text` nor
+      in `str()` of the raised exception.
 
 **Contract** (`modules/audit/contract.py`), all typed:
 
@@ -236,6 +251,9 @@ later.
   - `recorded_at: AwareDatetime | None = None`, set by the store;
   - `target` gets `min_length=1`.
 - `class AuditRejected(ValueError)`.
+- `class AuditWriteFailed(RuntimeError)`, with
+  `__init__(self, action: str, target: str, dedupe_key: str, error_type: str)`. It keeps those four values as
+  attributes, and its message is built from them only.
 - `CONFIRMATION_ACTIONS`, `BF18_VERBS`, `FORBIDDEN_DETAIL_KEYS`, `MAX_LIMIT = 1000`.
 - `requires_validation(action) -> bool`.
 - `check_event(event) -> None`: rules 4 and 5.
@@ -346,10 +364,13 @@ Identifiers and action names stay in English in both languages.
   - `system_note` carries level information such as "Niveau X → Y". It comes from the committed row, not from
     transient state.
   - `kind`, `rule_status` and `flags` are read from the stored alert **when the entry is written**.
-  - `repaired` is false when the row was committed in the same call that writes the entry. Then the classification
-    is exactly the one committed with the row.
-  - `repaired` is true when a later pass closed a gap. The classification is then the alert's current one, and the
-    flag says so.
+  - `repaired` is false **only** when the entry is written in the same call that inserted that history row.
+    - That call knows the row's id: the repository's new `save_alerts_with_history` returns the ids it inserted
+      (U6a).
+    - The classification is then exactly the one committed with the row.
+  - `repaired` is true for every other row the pass writes, whatever its timestamp. Its classification is then the
+    alert's current one, and the flag says so.
+  - No timestamp heuristic is used.
   - Human free text (an acknowledgement note), the alert `message` and lot labels are never copied.
 
 *Recorded step → entry* (`step_event(rec)`):
@@ -382,13 +403,15 @@ The proc_contracts contract exposes `repair_audit_trail() -> AuditRepairReport`.
 
 *Who calls the pass:*
 
-- **`acknowledge_alert`:** after its save, `repair_audit_trail(repo, alert_ids=[alert_id], event_ids=[],
-  fresh_history_ids={id of that alert's newest row})`.
+- **`acknowledge_alert`:** it saves through `repo.save_alerts_with_history(...)`, then calls
+  `repair_audit_trail(repo, alert_ids=[alert_id], event_ids=[], fresh_history_ids={the id of the acknowledged row it
+  just inserted})`.
 - **`record_event`:** after its save and publish, `repair_audit_trail(repo, alert_ids=[], event_ids=[saved.id])`.
-- **`sync_alerts`:** after its save and publish, the full pass with
-  `fresh_history_ids = {ids of rows with at == stamp belonging to the alerts in saved}`, before returning the
-  report. The worker's `daily_alerts` calls `sync_alerts()` (`app/worker.py:72`), so the daily job runs the pass
-  with no change to `worker.py`.
+- **`sync_alerts`:** it saves through `repo.save_alerts_with_history(changes)` and keeps the returned alerts as
+  `saved`, so publishing is unchanged. After the publish loop it runs the full pass with
+  `fresh_history_ids = {the ids of every history row this call inserted}`, then returns the report.
+  - The worker's `daily_alerts` calls `sync_alerts()` (`app/worker.py:72`), so the daily job runs the pass with no
+    change to `worker.py`.
 - A sync that raises `ValueError` (backwards day) runs no pass and writes nothing.
 - On a database that predates this change, the first sync back-fills entries for all existing history and steps,
   with `repaired: true` on alert entries. That is the intended effect.
@@ -398,9 +421,21 @@ The proc_contracts contract exposes `repair_audit_trail() -> AuditRepairReport`.
 
 *Import → entry* (`proc_importers/service.py`):
 
-- **Run id:** `sha256` of the canonical JSON (`sort_keys=True`) of `{as_of, from_raw, lots, plan, replace_report}`,
-  computed from what `replace_all` committed and returned, truncated to 32 hex characters. No run id is persisted
-  anywhere, so this digest is the run id the ruling asks for.
+- **Run id:** computed from **what was committed**, not from the importer's inputs.
+  - `replace_all` merges recorded step dates into the lots before writing them (`proc_contracts/service.py:36-46`).
+    Two same-day imports of the same files can therefore commit different lots.
+  - So, after `replace_all` returns, the importer reads the committed state back through the proc_contracts
+    contract: `contracts.list_tenders()` and `contracts.list_plan()`.
+  - The run id is the `sha256` of the canonical JSON of `{as_of, from_raw, replace_report, committed_lots,
+    committed_plan}`:
+    - `json.dumps(..., sort_keys=True, separators=(",", ":"))`;
+    - each model as `model_dump(mode="json")`;
+    - lots sorted by `id`, plan items in their stored order;
+    - truncated to 32 hex characters.
+  - No run id is persisted anywhere, so this digest is the run id.
+  - Limit: `list_tenders` and `list_plan` read the configured store. Under `RASSED_TENDER_SOURCE=json` (a developer
+    setup) they read the JSON files while `replace_all` writes PostgreSQL, so the digest then covers the files. In
+    production the store is `db`, and the read-back is exactly the committed rows.
 - **Key:** `proc_importers.import_run:{run_id}`.
 - **action:** `proc_importers.import_run`.
 - **actor / actor_kind:** `system` / `system`.
@@ -410,7 +445,8 @@ The proc_contracts contract exposes `repair_audit_trail() -> AuditRepairReport`.
 - **details:** `run_id`, `regenerated_from_raw`, `tender_lots`, `plan_items`, `reapplied_steps`, `conflicts`
   (count) and `orphan_events` (count).
 - A rerun that commits the same result returns the existing entry. That is how a failed import audit is repaired,
-  and why two identical imports show as one entry.
+  and why two imports that commit identical state show as one entry. Two imports that commit different state,
+  including a recorded step date changed between them, give two entries.
 
 Not chosen:
 
@@ -424,6 +460,11 @@ Not chosen:
 Every unit runs from `platform/`. No unit installs packages or starts services. Each unit's **Done when** collects
 only its own tests, its dependencies' tests, and pre-existing tests it can affect, never a sibling's new tests.
 `lint-imports` is part of every gate.
+
+CI forbids skips (`AFI_TESTS_FORBID_SKIPS=1`). Every completion command that collects SQL or Redis tests (U4,
+U6a, U6b, and the full gate between waves) therefore runs with `DATABASE_URL` and `REDIS_URL` set to the services
+the dispatching session provides. Every other completion command sets them too, so that no pre-existing
+integration test it collects can skip.
 
 ### U1: audit contract (models, checks, renderer)
 
@@ -452,7 +493,8 @@ only its own tests, its dependencies' tests, and pre-existing tests it can affec
 
     - add `test_check_event_refuses_bf18_without_validation_and_accepts_rejected_validation`;
     - add `test_forbidden_detail_keys_nested_and_case_insensitive`: `{"Name": ...}`, `{"x": {"phone": ...}}` and
-      `{"items": [{"cin": ...}]}` are refused; `{"lot_id": ...}` and `{"system_note": ...}` are accepted.
+      `{"items": [{"cin": ...}]}` are refused; `{"lot_id": ...}` and `{"system_note": ...}` are accepted;
+    - add `test_audit_write_failed_message_holds_only_its_four_fields`.
   - **In `test_render.py`:**
     - golden French and Arabic lines for a full event;
     - the variants with no source, no calculation, no validation, and a rejected validation;
@@ -470,13 +512,14 @@ only its own tests, its dependencies' tests, and pre-existing tests it can affec
 - **Change:**
   - add `audit_store` to `Settings`, next to `events_transport`;
   - add `"audit_store"` to the exact field set at `test_config.py:49-51`;
+  - add `"AUDIT_STORE"` to the names `_isolate` removes (`test_config.py:12-13`). From U3 on, conftest forces
+    `AUDIT_STORE=memory`, and without this the default assertion would read `memory`;
   - `.env.example` gains `AUDIT_STORE=db`, with a one-line French comment.
-- **Tests:** in `test_config.py`, `test_audit_store_default_env_and_invalid`:
-  - the default is `db`;
-  - `AUDIT_STORE=memory` gives `memory`;
+- **Tests:** in `test_config.py`, `test_audit_store_default_env_and_invalid`, using the `isolated` fixture:
+  - the default is `db`, even with `AUDIT_STORE=memory` set before the fixture runs (`monkeypatch.setenv` first,
+    then `_isolate`);
+  - `AUDIT_STORE=memory` set after isolation gives `memory`;
   - `AUDIT_STORE=file` is refused by validation.
-
-  These use the existing `isolated` fixture.
 - **Done when:** `pytest kernel/tests/test_config.py -rs` and `lint-imports` are green.
 
 ### U3: service, memory store, health, test isolation
@@ -501,6 +544,9 @@ only its own tests, its dependencies' tests, and pre-existing tests it can affec
     - `store()` returns the SQL store from a lazy import (`modules.audit.adapters.sql.SqlAuditStore`, which arrives
       in U4), or the memory singleton.
     - `record(event, store=None)`: `check_event`, then `append`.
+      - Any exception from the store other than `AuditRejected` is handled per rule 10: one `logger.warning`
+        line (action, target, dedupe_key, exception class name), then
+        `raise AuditWriteFailed(...) from None`.
     - `get_event`: parse against `^[1-9][0-9]{0,18}$` and `<= 2**63 - 1`, otherwise return `None`.
     - `list_events`: the bounds of rule 8.
     - `existing_keys(keys, store=None)`.
@@ -530,6 +576,13 @@ only its own tests, its dependencies' tests, and pre-existing tests it can affec
   - `test_get_event_bad_ids`: `"abc"`, `"0"`, `"-1"`, `""` and `"9223372036854775808"` give `None`;
     `"9223372036854775807"` gives `None` without raising;
   - `test_existing_keys_empty_and_partial`;
+  - `test_store_failure_logs_and_raises_without_the_message`. A store's `append` raises
+    `RuntimeError("MARKER-7f3a actor=...")`. Then:
+    - `record` raises `AuditWriteFailed`;
+    - `"MARKER-7f3a"` is absent from `caplog.text` and from `str()` of the exception;
+    - `__cause__ is None` and `__suppress_context__` is true;
+    - no log record has `exc_info`;
+    - the log holds the action, target, key and `RuntimeError`;
   - `test_health_ok_in_memory`;
   - `test_health_down_reports_error_type_only`: the ping raises with a URL in its message, and the details hold
     only the exception type name;
@@ -623,10 +676,43 @@ only its own tests, its dependencies' tests, and pre-existing tests it can affec
 - **Done when:** `pytest app/tests/test_api_audit.py app/tests/test_cli_audit.py app/tests/test_api.py
   app/tests/test_entry_points.py modules/audit/tests/test_service.py -rs` and `lint-imports` are green.
 
-### U6: proc_contracts writes its entries and owns the repair pass
+### U6a: the repository returns the history rows it inserts
+
+- **Module:** `platform/modules/proc_contracts` (adapters only)
+- **Depends on:** none
+- **Files:**
+  - `modules/proc_contracts/adapters/memory.py`;
+  - `modules/proc_contracts/adapters/sql.py`;
+  - `modules/proc_contracts/adapters/json_files.py`;
+  - `modules/proc_contracts/tests/test_save_with_history.py` (new);
+  - `modules/proc_contracts/tests/test_stored_alerts_sql.py`.
+- **Change:** each adapter gains
+  `save_alerts_with_history(changes) -> list[tuple[StoredAlert, list[AlertHistoryEntry]]]`.
+  - It returns, for each saved alert, the alert (with its id) and **the history rows inserted by this call**, with
+    their ids and `alert_id` set.
+  - `save_alerts(changes)` becomes `[a for a, _ in self.save_alerts_with_history(changes)]`, so its behaviour and
+    every existing caller stay unchanged.
+  - **SQL** (`sql.py:183-202`): in the same transaction, insert each entry with
+    `insert(alert_history).values(...).returning(alert_history.c.id)` and `scalar_one()`, one row at a time.
+  - **Memory** (`memory.py:37-49`): return the copies it appends.
+  - **JSON:** raise `ReadOnlyStore`, like `save_alerts` (`json_files.py:39-40`).
+  - `service.py` is not touched here. U6b adds the method to the `Repository` Protocol and calls it.
+- **Tests:**
+  - `test_save_with_history.py` (memory):
+    - a new alert with one entry returns the entry with id 1 and `alert_id` set;
+    - an update with no entry returns `[]`;
+    - two alerts with two entries each return their own rows, with distinct increasing ids;
+    - `save_alerts` still returns the alerts;
+    - JSON raises `ReadOnlyStore`.
+  - `test_stored_alerts_sql.py`: add `test_save_with_history_returns_inserted_ids`, the same cases on SQL. The
+    returned ids equal those `alert_history(id)` reads back.
+- **Done when:** `pytest modules/proc_contracts -rs` (with `DATABASE_URL` and `REDIS_URL` set) and `lint-imports`
+  are green.
+
+### U6b: proc_contracts writes its entries and owns the repair pass
 
 - **Module:** `platform/modules/proc_contracts`
-- **Depends on:** U3
+- **Depends on:** U3 (audit contract and service) and U6a (`save_alerts_with_history`)
 - **Files:**
   - `modules/proc_contracts/audit_trail.py` (new);
   - `modules/proc_contracts/service.py`;
@@ -639,12 +725,20 @@ only its own tests, its dependencies' tests, and pre-existing tests it can affec
     - `CODE_VERSION` and a logger;
     - `alert_history_key`, `step_key`, `alert_history_event(alert, row, repaired)` and `step_event(rec)`, exactly
       as under Approach;
-    - `write(event)`, which records and, on any exception, logs `audit write failed: %s %s` (action, target) and
-      re-raises.
+    - `write(event)`, which calls `audit.record(event)`.
+      - It lets `AuditWriteFailed` pass through unchanged.
+      - On any other exception it logs one `logger.warning` line holding only action, target, dedupe_key and
+        `type(exc).__name__`, then raises `audit.AuditWriteFailed(...) from None` (rule 10).
+      - It never uses `logger.exception` or `exc_info`.
   - **`service.py`:**
+    - add `save_alerts_with_history` to the `Repository` Protocol (`:16-25`);
     - `repair_audit_trail(...)` as under Approach;
-    - calls from `acknowledge_alert` (after `:442`, keep the saved alert and return it), `record_event` (after
-      `:216`) and `sync_alerts` (after the publish loop `:400-405`, before building and returning the report);
+    - **`acknowledge_alert`:** save through `save_alerts_with_history`, take the inserted acknowledged row's id,
+      run the targeted pass, and return the saved alert;
+    - **`record_event`:** after `:216`, run the event-only pass;
+    - **`sync_alerts`:** replace `repo.save_alerts(changes)` at `:398` with `save_alerts_with_history`; `saved` is
+      the list of returned alerts and `fresh` the set of every returned row id. After the publish loop
+      (`:400-405`), run the full pass with `fresh_history_ids=fresh`, then build and return the report;
     - the existing behaviour, return values and bus events stay unchanged.
   - **`contract.py`:** add `class AuditRepairReport(BaseModel)` with `checked: int` and `written: int`, and
     `def repair_audit_trail() -> AuditRepairReport`, which delegates to the service.
@@ -677,34 +771,59 @@ only its own tests, its dependencies' tests, and pre-existing tests it can affec
       - the acknowledge raises;
       - the alert is stored as acknowledged;
       - there is no entry for its history row;
-      - the log names the action and the target;
+      - the log names the action, the target and the key;
       - the next `sync_alerts` writes it exactly once, with `repaired: true`;
       - a further sync and `repair_audit_trail()` write nothing.
+    - `test_old_row_closed_after_complete_file_is_marked_repaired`:
+      1. Sync day 0 on a lot whose control-commission alert carries `complete_file_not_validated`, with `record`
+         failing on its first call, so the raised row has no entry.
+      2. Confirm `commission_file_complete` with `record_event`. Its event-only pass writes the step entry only.
+      3. Sync the same day 0 again. The flag clears, and the alert is saved with no new history row.
+      4. The old raised row's entry is written by this pass with `repaired: true`, and its `flags` reflect the
+         current alert.
+      5. No entry has `repaired: false` unless its `history_id` was returned by `save_alerts_with_history` in the
+         same call.
+    - `test_audit_failure_log_carries_no_exception_text`: `record` raises
+      `RuntimeError("MARKER-91c2 by=...")`. Then:
+      - the acknowledge raises `AuditWriteFailed`;
+      - `"MARKER-91c2"` is absent from `caplog.text` and from `str()` of the exception;
+      - no record has `exc_info`;
+      - `__cause__ is None`.
     - `test_sync_failing_midway_is_completed_by_rerun_without_duplicate`: it fails on the second record; the rerun
       on the same day leaves exactly one entry per history row.
     - `test_failed_step_audit_is_closed_by_next_sync`: the step entry is identical in content to an immediate one.
     - `test_repair_backfills_history_written_before_audit_existed`: history and steps created with `record`
       patched to a no-op; `repair_audit_trail()` reports and writes all of them.
-- **Done when:** `pytest modules/proc_contracts modules/audit/tests/test_service.py -rs` and `lint-imports` are
-  green. The existing proc_contracts tests pass unchanged.
+- **Done when:** `pytest modules/proc_contracts modules/audit/tests/test_service.py -rs` (with `DATABASE_URL` and
+  `REDIS_URL` set) and `lint-imports` are green. The existing proc_contracts tests pass unchanged.
 
 ### U7: proc_importers writes its entry
 
 - **Module:** `platform/modules/proc_importers`
 - **Depends on:** U3
 - **Files:** `modules/proc_importers/service.py`, `modules/proc_importers/tests/test_import_audit.py` (new).
-- **Change:** in `run_import` (`service.py:25-32`), after `replace_all` returns and the report is built, compute
-  the run id and record the entry exactly as under Approach, then return the report.
-  - It imports `modules.audit.contract` only.
-  - It uses a local log-then-re-raise helper.
-- **Tests:** monkeypatch `modules.proc_contracts.contract.replace_all` to return a `ReplaceReport` with two
-  conflicts and one orphan. The conftest synthetic clean files are read for real.
+- **Change:** in `run_import` (`service.py:25-32`), after `replace_all` returns and the report is built:
+  1. read the committed state back with `contracts.list_tenders()` and `contracts.list_plan()`;
+  2. compute the run id exactly as under Approach;
+  3. record the entry;
+  4. return the report.
+  - It imports `modules.audit.contract` (and the proc_contracts contract it already uses) only.
+  - Its local `_write(event)` helper follows rule 10 exactly like U6b's `write`: it lets `AuditWriteFailed` through,
+    otherwise logs one warning and raises `AuditWriteFailed` from None.
+- **Tests:** monkeypatch `modules.proc_contracts.contract.replace_all` (returns a `ReplaceReport` with two
+  conflicts and one orphan), `.list_tenders` and `.list_plan`, so no database is needed. The conftest synthetic
+  clean files are read for real as inputs.
   - `test_import_writes_one_entry_with_counts_only`: counts only, the two document sources, no lot id in the
     entry;
   - `test_failed_import_writes_nothing`;
   - `test_failed_import_audit_is_closed_by_rerun_without_duplicate`: `record` raises once; the rerun writes one
     entry, and a third run returns it;
-  - `test_different_result_gives_a_different_run`: a different `ReplaceReport` gives a second entry.
+  - `test_different_result_gives_a_different_run`: a different `ReplaceReport` gives a second entry;
+  - `test_same_day_imports_with_different_recorded_commission_file_date_give_two_entries`:
+    - both runs have the same `as_of`, the same input files and identical `ReplaceReport`s;
+    - the read-back lots differ only in one lot's `commission_file_complete`;
+    - the result is two entries with different `run_id`s;
+  - `test_audit_failure_log_carries_no_exception_text`: the same assertions as U6b's, with marker `MARKER-5d10`.
 - **Done when:** `pytest modules/proc_importers modules/audit/tests/test_service.py -rs` and `lint-imports` are
   green.
 
@@ -712,11 +831,12 @@ only its own tests, its dependencies' tests, and pre-existing tests it can affec
 
 | Wave | Units | Why these can run together |
 | --- | --- | --- |
-| 1 | U1, U2 | No dependency. U1 touches `modules/audit` contract files; U2 touches `kernel/config.py`, its test and `.env.example` |
-| 2 | U3 | Needs U1 and U2. It is the only unit that touches `service.py`, `adapters/memory.py` and `conftest.py`. `contract.py` passes from U1 to U3 along that edge |
-| 3 | U4, U5, U6, U7 | Each needs U3 only, and their files are disjoint. U4 has `adapters/sql.py`, the migration, its test, `test_migrations_all.py` and `README.md`. U5 has `adapters/http.py`, `app/api.py`, `app/cli.py` and two app tests. U6 has proc_contracts. U7 has proc_importers |
+| 1 | U1, U2, U6a | No dependency. U1 has the `modules/audit` contract and its tests. U2 has `kernel/config.py`, `kernel/tests/test_config.py` and `.env.example`. U6a has the three proc_contracts adapters and two proc_contracts tests. No shared file |
+| 2 | U3 | Needs U1 and U2. It is the only unit that touches `modules/audit/service.py`, `adapters/memory.py` (audit) and `conftest.py`. `modules/audit/contract.py` passes from U1 to U3 along that edge |
+| 3 | U4, U5, U6b, U7 | U4, U5 and U7 need U3; U6b needs U3 and U6a. Their files are disjoint. U4 has the audit SQL adapter, the migration, its test, `test_migrations_all.py` and `README.md`. U5 has `modules/audit/adapters/http.py`, `app/api.py`, `app/cli.py` and two app tests. U6b has `audit_trail.py`, `service.py`, `contract.py` and two tests of proc_contracts. U7 has proc_importers |
 
-U5, U6 and U7 do not need U4, because the suite runs on the memory store and the SQL path is proved by U4.
+U5, U6b and U7 do not need U4, because the suite runs on the memory store and the SQL path is proved by U4. U6a
+touches no file that U6b touches.
 
 ## Test strategy
 
@@ -789,8 +909,10 @@ U5, U6 and U7 do not need U4, because the suite runs on the memory store and the
 - **The proc_contracts contract:** it gains `repair_audit_trail` and `AuditRepairReport`. Nothing else changes in
   its public surface. The routes `http.py:44-48,76-88`, the CLI `app/cli.py:62-70,88-97` and the worker
   `app/worker.py:66-72` keep their signatures.
-  - New failure mode, by design (rule 7): an audit write failure surfaces as an error after the state change, and
-    the next sync repairs it.
+  - New failure mode, by design (rules 7 and 10): an audit write failure surfaces as `AuditWriteFailed` after the
+    state change, and the next sync repairs it.
+- **The proc_contracts repository** (U6a): every adapter gains `save_alerts_with_history`, and `save_alerts` keeps
+  its signature and result. Its callers and the existing tests that call it directly are unaffected.
 - **Sync cost:** each sync now reads every alert's history and every step, plus one `existing_keys` query. With
   the current data that is a few hundred alerts. It scales linearly. Non-blocking; see the risks.
 - **`/health`:** a real `audit` status. In production, a missing table or an unreachable database gives `down`, so
@@ -807,9 +929,10 @@ U5, U6 and U7 do not need U4, because the suite runs on the memory store and the
 ## Risks and open questions
 
 - No `BLOCKING` question. Both rulings settled scope, identity, data protection and the failure policy.
-- **Deviation recorded for the decision-maker:** no import run id exists on `main`, so the run id is a digest of
-  what the import committed (see Approach). Persisting an import-run row would add a proc_contracts table, which is
-  out of this scope.
+- **Import run id:** no import run id exists on `main`. Per the round-2 ruling, the run id is a digest of the state
+  read back after the commit (see Approach).
+  - Under `RASSED_TENDER_SOURCE=json`, a developer-only setup, the read-back sees the JSON files rather than
+    PostgreSQL.
 - Non-blocking: `CODE_VERSION` is the package version, which has never been bumped, so it cannot tell two builds
   apart. A build-time git SHA is a follow-up.
 - Non-blocking: `kind`, `rule_status` and `flags` on a repaired alert entry reflect the alert when the gap was
@@ -840,6 +963,17 @@ U5, U6 and U7 do not need U4, because the suite runs on the memory store and the
    - a committed acknowledgement with no line after the next daily job;
    - two lines for one history row;
    - a note or name in `details`.
+
+## Notes for the pull request
+
+- **Unverified names, until #7 lands.** Entries built from the `by` and `recorded_by` request fields (alert
+  acknowledgements and confirmed steps, `actor_kind` `user`, and `Validation.by` on steps) carry whatever name the
+  client sent. Nothing authenticates them yet. The PR body must say so in plain words.
+- The audit routes have no auth, like every route on `main`.
+- The first daily sync after deploy back-fills entries for all existing alert history and recorded steps, with
+  `repaired: true` on the alert entries.
+- `python -m kernel.migrations upgrade` must run before deploy. Without it, `/health` reports `audit: down` and
+  every audited action raises `AuditWriteFailed` after its commit.
 
 ## Out of scope
 
@@ -882,7 +1016,7 @@ ruled on the red-team blocker in issue comment 7220013386.
   U+2029 in the test.
 - **Audit, major (`kernel/tests/test_config.py:49` asserts the exact settings fields).** Added to U2, with a
   test of the new setting.
-- **Audit, major (no `seen_again` audit test).** `test_seen_again_entry` was added in U6.
+- **Audit, major (no `seen_again` audit test).** `test_seen_again_entry` was added (now in U6b).
 - **Audit, major (units too large).** Split into seven units of at most six files: the contract, the setting and
   the service are separate units, and the README moved to U4. The waves were re-derived.
 - **Audit, minor (gates that collect a sibling's tests).** Every **Done when** now names only the unit's own tests,
@@ -897,5 +1031,52 @@ conftest, with a test.
 **Deviation from the ruling's wording:** "the import run id" does not exist on `main`. The digest of the committed
 import result is used as the run id, and this is listed under Risks for the decision-maker.
 
-**Could not be checked:** the SQL triggers and the runtime behaviour, which are not built yet. Round 2 is the final
-round.
+**Could not be checked (round 1):** the SQL triggers and the runtime behaviour, which are not built yet.
+
+### Round 2 (final)
+
+Codex round 2 (`gpt-6.1-sol`, effort `max`), both runs read-only on plan commit `f7945b5`. The decision-maker
+ruled on the majors. No further audit round runs.
+
+- **Audit verdict:** SOUND WITH FIXES.
+- **Red team verdict:** SOUND WITH FIXES. No blocker.
+
+**Raised and fixed:**
+
+- **Audit and red team, major (the import digest could collapse different committed results).** `replace_all`
+  merges recorded step dates into the lots it commits (`proc_contracts/service.py:36-46`). Inputs plus report
+  could therefore be identical while the committed lots differ.
+  - Per the ruling, the importer now reads the committed lots and plan back through the proc_contracts contract
+    and digests them canonically.
+  - New test: `test_same_day_imports_with_different_recorded_commission_file_date_give_two_entries` (U7).
+- **Audit and red team, major (an old history row marked fresh by the shared midnight timestamp).** The timestamp
+  heuristic is dropped, per the ruling.
+  - New unit U6a: the repository's `save_alerts_with_history` returns the ids it inserted, in memory and in SQL.
+  - `repaired` is false only for those ids, in that same call (U6b).
+  - New test: `test_old_row_closed_after_complete_file_is_marked_repaired` (U6b). It runs the failed audit, the
+    complete-file confirmation, and the same-day sync.
+- **Red team, major (exception logging could leak audit payloads).** SQLAlchemy errors include statement
+  parameters. Per the ruling, rule 10 replaces `logger.exception`:
+  - one warning line holding action, target, `dedupe_key` and the exception class name;
+  - `AuditWriteFailed` raised `from None`;
+  - marker tests in U3, U6b and U7.
+- **Audit major and red-team minor (the `isolated` fixture did not clear `AUDIT_STORE`).** U2 now adds
+  `AUDIT_STORE` to `_isolate`, and its default test sets the variable before isolating.
+
+**Accepted as is (ruling):** U3 has six files, one of them an empty `__init__.py`.
+
+**Added at the dispatcher's request:**
+
+- The env note on completion commands (`DATABASE_URL` and `REDIS_URL` set, because CI forbids skips).
+- The "Notes for the pull request" section, which covers unverified names until #7.
+
+**Waves after round 2:**
+
+1. U1, U2, U6a.
+2. U3.
+3. U4, U5, U6b, U7.
+
+**Raised and rejected:** none.
+
+**Could not be checked (round 2):** the proposed tests, the SQL triggers, the concurrency and the runtime
+behaviour, which are not built yet.
