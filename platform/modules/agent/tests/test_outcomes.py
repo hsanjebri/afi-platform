@@ -7,14 +7,14 @@ from langchain_core.callbacks.manager import CallbackManager
 from pydantic import BaseModel, Field, ValidationError
 
 from modules.agent import graph, prompts
-from modules.agent.contract import MAX_FACTS, MAX_VIEW_CHARS, AgentReply, AgentRequest
+from modules.agent.contract import MAX_FACTS, MAX_QUESTION_CHARS, MAX_VIEW_CHARS, AgentReply, AgentRequest, Route
 from modules.agent.placeholders import Problem
 from modules.guards.contract import GuardsRefused
-from modules.inference.contract import PolicyBlocked
+from modules.inference.contract import InferenceError, PolicyBlocked
 
 from .fakes import FakeModels
 from .test_graph import (  # noqa: F401 - clean_tracing is an autouse fixture
-    GOOD, OTHER_DESCRIPTION, Out, agent, clean_tracing, decision, gen, go, holds_only_displays, tool,
+    BAD, GOOD, OTHER_DESCRIPTION, Out, agent, clean_tracing, decision, gen, go, holds_only_displays, tool,
 )
 
 TWO_LOTS = "Les lots 7 et 9, délai ?"
@@ -47,6 +47,11 @@ def route_raises(exc):
 
 def draft_raises(exc):
     return scenario(models=FakeModels(generate=[exc]))
+
+
+def letterless_replies():
+    other = Route(name="other", description=OTHER_DESCRIPTION, reply={"fr": "."})
+    return agent(routes=[agent().routes[0], other])
 
 
 def with_func(func, **kw):
@@ -137,6 +142,8 @@ CASES: dict[str, Case] = {
     "route_runtime_error": Case("unavailable", "RuntimeError", route_raises(RuntimeError("down"))),
     "bind_decide_raises": Case("unavailable", "RuntimeError",
                                scenario(models=FakeModels(decide=[RuntimeError("down")]), question=TWO_LOTS)),
+    "route_choice_matches_no_route": Case("unavailable", "InvalidChoice", scenario(
+        agent(two_routes=True), FakeModels(decide=[decision("Une rubrique qui n’existe pas.")]))),
     "no_candidate": Case("needs_input", None, scenario(question="Quel est le délai ?")),
     "aucune_chosen": Case("needs_input", None,
                           scenario(models=FakeModels(decide=[decision("aucune")]), question=TWO_LOTS)),
@@ -164,6 +171,16 @@ CASES: dict[str, Case] = {
     "view_over_max_view_chars": Case("fallback", "ViewTooLong", scenario(note_spec(MAX_VIEW_CHARS - len("note: ") + 1))),
     "view_of_exactly_max_view_chars": Case("answered", None, scenario(
         note_spec(MAX_VIEW_CHARS - len("note: ")), FakeModels(generate=[gen("Voici la note demandée.")]))),
+    "redraft_call_fails_after_refused_draft": Case("fallback", "RuntimeError", scenario(
+        models=FakeModels(generate=[gen(BAD), RuntimeError("down")]))),
+    "redraft_inference_error_after_refused_draft": Case("fallback", "InferenceError", scenario(
+        models=FakeModels(generate=[gen(BAD), InferenceError("down")]))),
+    "question_of_exactly_max_chars_of_numbers": Case("answered", None, scenario(
+        question="7" * MAX_QUESTION_CHARS)),
+    "unavailable_text_override_without_letters": Case("unavailable", "RuntimeError", scenario(
+        agent(two_routes=True, texts={"unavailable": {"fr": "."}}), FakeModels(decide=[RuntimeError("down")]))),
+    "reply_only_route_without_letters": Case("out_of_scope", None, scenario(
+        letterless_replies(), FakeModels(decide=[decision(OTHER_DESCRIPTION)]))),
     "wrap_untrusted_raises": Case("fallback", "GuardsRefused", wrap_raises),
     "render_check_fails": Case("fallback", "RenderCheck", render_check_fails),
 }
@@ -192,8 +209,37 @@ def test_every_failure_source_ends_in_documented_outcome(monkeypatch, name):
         assert reply.text == prompts.DEFAULT_TEXTS["unavailable"]["fr"]
     if name == "view_of_exactly_max_view_chars":
         assert reply.text == "Voici la note demandée."
+    if name == "route_choice_matches_no_route":
+        assert models.calls == 1 and [s.node for s in reply.trace] == ["mask_input", "route"]
+        assert reply.route is None and reply.tool_calls == []
+    if name.startswith("redraft_"):
+        assert models.calls == 2 and reply.trace[-1].node == "fallback"
+        assert BAD not in reply.text and "12 jours" not in reply.text
+        assert reply.text == f"{prompts.DEFAULT_TEXTS['fallback_header']['fr']}\n• Valeur : 12\n• Valeur : AFI-ALPHA"
+    if name == "question_of_exactly_max_chars_of_numbers":
+        assert reply.facts[0].display == "7" * MAX_QUESTION_CHARS
+    if name == "reply_only_route_without_letters":
+        assert reply.text == prompts.DEFAULT_TEXTS["refused"]["fr"] != "."
     if name == "render_check_fails":
         assert reply.text == prompts.DEFAULT_TEXTS["fallback_header"]["fr"]
+
+
+def test_unavailable_override_without_letters_is_replaced_by_default(monkeypatch):
+    reply, _ = CASES["unavailable_text_override_without_letters"].run(monkeypatch)
+    assert reply.text == prompts.DEFAULT_TEXTS["unavailable"]["fr"] != "."
+
+
+def test_reply_without_letters_in_request_language_uses_the_fr_reply(monkeypatch):
+    other = Route(name="other", description=OTHER_DESCRIPTION, reply={"fr": "Hors périmètre.", "ar": "."})
+    spec = agent(routes=[agent().routes[0], other])
+    reply = go(monkeypatch, spec, FakeModels(decide=[decision(OTHER_DESCRIPTION)]), language="ar")
+    assert (reply.outcome, reply.text) == ("out_of_scope", "Hors périmètre.")
+
+
+def test_question_past_max_chars_is_refused_by_the_request_model():
+    AgentRequest(question="7" * MAX_QUESTION_CHARS)
+    with pytest.raises(ValidationError):
+        AgentRequest(question="7" * (MAX_QUESTION_CHARS + 1))
 
 
 def test_parametrized_cases_cover_every_outcome():

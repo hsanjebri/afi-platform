@@ -237,3 +237,9 @@ def test_exposure_never_raises(monkeypatch):
 
     monkeypatch.setattr(isolation, "env_var_is_set", boom)
     assert exposure() == "ValueError"
+
+
+def test_graph_config_carries_no_callbacks():
+    # The fresh empty context is what isolates a run; the empty callbacks list is the second barrier,
+    # so that nothing is attached through the configuration either.
+    assert GRAPH_CONFIG["callbacks"] == []

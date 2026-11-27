@@ -268,6 +268,75 @@ def test_trace_and_logs_hold_no_text_or_value(monkeypatch, caplog):
     assert "⟦F1⟧" in logged  # token names are allowed
 
 
+SECRETS = ("7654321", "zébrure", "CONTEXT-SENTINEL", "OUTPUT-SENTINEL", "4242", "BROUILLON-SENTINELLE", "8888",
+           "Dossier")
+
+
+class SecretIn(BaseModel):
+    lot: int
+    owner: str
+
+
+class SecretOut(BaseModel):
+    left: int
+    note: str
+
+
+def secret_tool(func=None):
+    return tool(input_model=SecretIn, output_model=SecretOut, context_params=["owner"], opaque_fields=[],
+                func=func or (lambda lot, owner: SecretOut(left=4242, note="OUTPUT-SENTINEL")))
+
+
+def raising(lot, owner):
+    raise ValueError("OUTPUT-SENTINEL 4242")
+
+
+SECRET_QUESTION = "Dossier zébrure numéro 7654321, quel délai ?"
+SECRET_CONTEXT = {"owner": "CONTEXT-SENTINEL"}
+REFUSED_DRAFT = "BROUILLON-SENTINELLE 8888 jours."
+
+
+@pytest.mark.parametrize("name, outcome, error", [
+    ("tool_failure", "tool_failed", "ValueError"),
+    ("needs_input", "needs_input", None),
+    ("fallback_after_refused_drafts", "fallback", None),
+    ("refused_preflight", "refused", "TracingEnabled"),
+])
+def test_trace_and_logs_hold_no_text_or_value_on_error_paths(monkeypatch, caplog, name, outcome, error):
+    question = SECRET_QUESTION
+    if name == "tool_failure":
+        spec, models = agent(tools=[secret_tool(raising)]), FakeModels()
+    elif name == "needs_input":
+        spec, models = agent(tools=[secret_tool()]), FakeModels()
+        question = "Dossier zébrure sans numéro, quel délai ?"
+    elif name == "fallback_after_refused_drafts":
+        spec, models = agent(tools=[secret_tool()]), FakeModels(generate=[gen(REFUSED_DRAFT), gen(REFUSED_DRAFT)])
+    else:
+        monkeypatch.setenv("LANGSMITH_TRACING", "true")
+        spec, models = agent(tools=[secret_tool()]), FakeModels()
+    with caplog.at_level(logging.DEBUG):
+        reply = go(monkeypatch, spec, models, question, context=SECRET_CONTEXT)
+    assert reply.outcome == outcome
+    assert error is None or error in [s.error for s in reply.trace]
+    if outcome == "refused":
+        assert models.calls == 0
+    records = [r for r in caplog.records if r.name.startswith("afi")]
+    assert any(r.name == "afi.agent" for r in records)
+    logged = " ".join(f"{r.getMessage()} {r.args!r} {r.exc_text}" for r in caplog.records)
+    dump = " ".join([repr(reply.trace), *(s.model_dump_json() for s in reply.trace),
+                     *(c.model_dump_json() for c in reply.tool_calls), repr(reply.tool_calls)])
+    for secret in SECRETS:
+        assert secret not in dump, (name, secret)
+        assert secret not in logged, (name, secret)
+    # what the trace may hold: names, token ids, problem kinds, error names, timings
+    for step in reply.trace:
+        assert set(step.model_dump(exclude_none=True)) <= {"node", "outcome", "ms", "task", "tool", "tokens",
+                                                           "problems", "error", "count"}
+        assert all(TOKEN_RE.fullmatch(t) for t in step.tokens)
+    assert all(c.error is None or c.error.isidentifier() for c in reply.tool_calls)
+    assert all(v == "context" or TOKEN_RE.fullmatch(v) for c in reply.tool_calls for v in c.arguments.values())
+
+
 def test_run_is_isolated_under_tracing_context(monkeypatch):
     client = RecordingLangSmithClient()
 
