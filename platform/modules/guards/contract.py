@@ -1,4 +1,4 @@
-"""guards: Safety checks before any model call (stub).
+"""guards: Safety checks before any model call.
 
 - personal data (names, phones, CIN, RNE) is removed before any model call
 - confidential data (offers, evaluation reports, bidder names, estimates) never goes to an
@@ -29,13 +29,9 @@ from typing import Annotated, Literal
 from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 from kernel.data_levels import DataLevel, ModelClearance
-from kernel.health import ModuleHealth, stub_health
+from kernel.health import ModuleHealth
 
 SCHEMA = 'guards'  # PostgreSQL schema owned by this module (pseudonym mapping, egress log)
-PLANNED = [
-    'redact_personal_data', 'pseudonymise', 'restore', 'scan_outbound', 'record_egress', 'list_egress',
-    'wrap_untrusted', 'label_document', 'label_field', 'label_fields', 'payload_digest',
-]
 
 MAX_TEXT_CHARS = 200_000
 MAX_PAYLOAD_CHARS = 1_000_000  # digest input
@@ -52,7 +48,7 @@ _UUID_PATTERN = r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
 _DIGIT_RUN = re.compile(r"[0-9]{5,}")
 
 __all__ = [
-    "DataLevel", "ModelClearance", "SCHEMA", "PLANNED", "PersonalDataKind", "RedactionResult",
+    "DataLevel", "ModelClearance", "SCHEMA", "PersonalDataKind", "RedactionResult",
     "PseudonymKind", "Pseudonym", "PseudonymiseRequest", "PseudonymisedText", "FindingKind",
     "ScanFinding", "OutboundScanRequest", "OutboundScan", "EgressRecord", "redact_personal_data",
     "pseudonymise", "restore", "scan_outbound", "record_egress", "list_egress", "wrap_untrusted",
@@ -265,4 +261,6 @@ def wrap_untrusted(text: str, source: str) -> str:
 
 
 def health() -> ModuleHealth:
-    return stub_health(__name__.split('.')[1], SCHEMA, PLANNED)
+    """Module status: `ok` when the store answers and holds its key, else `down`; never raises."""
+    from modules.guards import service
+    return service.health()
