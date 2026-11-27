@@ -21,6 +21,7 @@ from sqlalchemy import Engine, create_engine, event, text
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.pool import NullPool
 
+import redis
 from kernel.config import get_settings
 
 _NAME = re.compile(r"^[a-z][a-z0-9_]{0,62}$")
@@ -159,3 +160,39 @@ def unregistered_database(base_url: str | None = None) -> Iterator[str]:
                 conn.execute(text(f'DROP DATABASE "{name}" WITH (FORCE)'))
     finally:
         admin.dispose()
+
+
+def redis_available(url: str | None = None, timeout: float = 0.5) -> bool:
+    """True when a PING to Redis succeeds within `timeout` seconds; False on any failure."""
+    client = None
+    try:
+        client = redis.Redis.from_url(
+            url or get_settings().redis_url, socket_connect_timeout=timeout, socket_timeout=timeout
+        )
+        return bool(client.ping())
+    except Exception:
+        return False
+    finally:
+        if client is not None:
+            try:
+                client.close()
+            except Exception:
+                pass
+
+
+@contextmanager
+def temporary_stream(url: str | None = None) -> Iterator[str]:
+    """Yield a unique stream key; on exit delete exactly that key, its dead-letter key and its failure hash."""
+    name = f"afi_test:events:{uuid.uuid4().hex}"
+    try:
+        yield name
+    finally:
+        client = redis.Redis.from_url(
+            url or get_settings().redis_url, socket_connect_timeout=2, socket_timeout=2
+        )
+        try:
+            client.delete(name, f"{name}:dead", f"{name}:failures")
+        except (redis.exceptions.ConnectionError, redis.exceptions.TimeoutError):
+            pass  # Redis unreachable: the body could not have created the keys either
+        finally:
+            client.close()
