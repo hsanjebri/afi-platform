@@ -4,8 +4,10 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
 from modules.proc_contracts.contract import (
-    Alert, AlertLevel, EventRejected, LifecycleEvent, ReadOnlyStore, RecordedEvent, Step, TenderLot,
-    TenderStatus, list_alerts, list_events, list_tenders, record_event,
+    Alert, AlertHistoryEntry, AlertLevel, AlertNotFound, AlertRejected, AlertStatus, EventRejected,
+    LifecycleEvent, ReadOnlyStore, RecordedEvent, Step, StoredAlert, TenderLot, TenderStatus,
+    acknowledge_alert, get_alert_history, list_alerts, list_events, list_stored_alerts, list_tenders,
+    record_event,
 )
 
 router = APIRouter(tags=["tenders"])
@@ -53,3 +55,40 @@ def post_event(lot_id: str, body: StepIn) -> RecordedEvent:
 @router.get("/lots/{lot_id}/events", response_model=list[RecordedEvent], tags=["events"])
 def get_events(lot_id: str) -> list[RecordedEvent]:
     return list_events(lot_id)
+
+
+# ---- stored alerts (#47, #66) ----------------------------------------------------------
+@router.get("/alerts/stored", response_model=list[StoredAlert], tags=["alerts"])
+def get_stored_alerts(status: AlertStatus | None = None, level: AlertLevel | None = None,
+                      n: int | None = None) -> list[StoredAlert]:
+    """Alerts stored by the daily sync, with their status; unresolved and most severe first."""
+    return list_stored_alerts(status, level, n)
+
+
+@router.get("/alerts/{alert_id}/history", response_model=list[AlertHistoryEntry], tags=["alerts"])
+def get_stored_alert_history(alert_id: int) -> list[AlertHistoryEntry]:
+    try:
+        return get_alert_history(alert_id)
+    except AlertNotFound as e:
+        raise HTTPException(404, str(e)) from e
+
+
+class AcknowledgeIn(BaseModel):
+    by: str
+    note: str | None = None
+
+
+@router.post("/alerts/{alert_id}/acknowledge", response_model=StoredAlert, tags=["alerts"])
+def post_acknowledge(alert_id: int, body: AcknowledgeIn) -> StoredAlert:
+    """A person acknowledges the alert. Only its status and history change: nothing is sent,
+    notified or approved (BF18)."""
+    if not body.by.strip():
+        raise HTTPException(422, "by est obligatoire : qui prend en compte cette alerte ?")
+    try:
+        return acknowledge_alert(alert_id, body.by, body.note)
+    except AlertNotFound as e:
+        raise HTTPException(404, str(e)) from e
+    except AlertRejected as e:  # resolved or already acknowledged: the current state forbids it
+        raise HTTPException(409, str(e)) from e
+    except ReadOnlyStore as e:
+        raise HTTPException(409, str(e)) from e
