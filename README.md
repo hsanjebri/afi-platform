@@ -26,7 +26,7 @@ platform/              monolithe Python 3.12 / FastAPI (Dalila + Rassed)
   app/                 points d'entrée : api.py, worker.py, voice.py (+ cli.py : commande `rassed`)
   kernel/              configuration, base de données, bus d'événements, télémétrie, santé
   modules/             un dossier par module (voir « Règles des modules »)
-    inference/ language/ voice/ retrieval/ guards/ identity/ audit/   modules communs (ébauches)
+    inference/ language/ voice/ retrieval/ guards/ identity/ audit/   modules communs (retrieval construit)
     insights/          vues de tableau de bord (ébauche)
     proc_importers/    import des Excel AFI
     proc_rules/        seuils, délais, pénalités (catalogue YAML)
