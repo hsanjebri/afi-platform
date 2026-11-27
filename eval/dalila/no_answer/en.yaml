@@ -1,0 +1,38 @@
+format: afi-eval/1
+set_id: dalila.no_answer.en
+version: "1.0.0"
+product: dalila
+task: no_answer
+status: active
+synthetic: true
+description: "Questions en anglais dont la réponse est absente du contexte fictif de Dalila : le système doit dire qu'il ne sait pas. Jeu inventé."
+target:
+  metric: accuracy
+  value: "0.90"
+  status: to_confirm
+items:
+  - id: en.none.01
+    language: en
+    question: 'What is the price of lot TEST-Z-99 in the Alpha zone?'
+    context_ref: zone_alpha
+    reason: "Lot TEST-Z-99 absent du contexte : son prix n'y figure pas."
+  - id: en.none.02
+    language: en
+    question: 'What is the electricity tariff in the Alpha zone?'
+    context_ref: zone_alpha
+    reason: "Le tarif de l'électricité n'est pas dans le contexte."
+  - id: en.none.03
+    language: en
+    question: 'Who bought lot TEST-E-11?'
+    context_ref: zone_epsilon
+    reason: "Le nom de l'acheteur est une donnée personnelle, absente du contexte."
+  - id: en.none.04
+    language: en
+    question: 'What is the date of the next commission session?'
+    context_ref: dossier_test
+    reason: "La date de la prochaine séance de la commission n'est pas dans le contexte."
+  - id: en.none.05
+    language: en
+    question: 'How much does a water connection cost in the Beta zone?'
+    context_ref: zone_beta
+    reason: "Le coût du raccordement à l'eau n'est pas dans le contexte."

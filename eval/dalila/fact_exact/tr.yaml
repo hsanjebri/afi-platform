@@ -1,0 +1,53 @@
+format: afi-eval/1
+set_id: dalila.fact_exact.tr
+version: "1.0.0"
+product: dalila
+task: fact_exact
+status: active
+synthetic: true
+description: "Questions de faits exacts en turc sur le monde fictif de Dalila : le texte du contexte contient la réponse, que le système doit restituer à l'identique. Jeu inventé."
+target:
+  metric: accuracy
+  value: "1.00"
+  status: to_confirm
+items:
+  - id: tr.fact.01
+    language: tr
+    question: 'TEST-A-07 numaralı parselin yüzölçümü nedir ve metrekare fiyatı kaçtır?'
+    context_ref: zone_alpha
+    required_facts: ["TEST-A-07", "2400", "85"]
+  - id: tr.fact.02
+    language: tr
+    question: 'TEST-B-15 numaralı parselin yüzölçümü nedir?'
+    context_ref: zone_beta
+    required_facts: ["TEST-B-15", "5600"]
+  - id: tr.fact.03
+    language: tr
+    question: 'Gamma bölgesinde metrekare fiyatı kaçtır?'
+    context_ref: zone_gamma
+    required_facts: ["120"]
+  - id: tr.fact.04
+    language: tr
+    question: 'Gamma bölgesinde kaç parsel hâlâ boş?'
+    context_ref: zone_gamma
+    required_facts: ["6"]
+  - id: tr.fact.05
+    language: tr
+    question: 'Delta bölgesinde yanıt süresi nedir?'
+    context_ref: zone_delta
+    required_facts: ["30"]
+  - id: tr.fact.06
+    language: tr
+    question: 'TEST-D-21 numaralı parselin yüzölçümü nedir ve metrekare fiyatı kaçtır?'
+    context_ref: zone_delta
+    required_facts: ["12500", "45"]
+  - id: tr.fact.07
+    language: tr
+    question: 'Parsel başvuru dosyası için kaç belge gerekiyor ve işlem süresi nedir?'
+    context_ref: dossier_test
+    required_facts: ["5", "15"]
+  - id: tr.fact.08
+    language: tr
+    question: 'Epsilon bölgesinde hangi parselin yüzölçümü 3150 metrekaredir?'
+    context_ref: zone_epsilon
+    required_facts: ["TEST-E-11", "3150"]

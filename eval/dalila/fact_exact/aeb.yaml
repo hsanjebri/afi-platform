@@ -1,0 +1,67 @@
+format: afi-eval/1
+set_id: dalila.fact_exact.aeb
+version: 1.0.0
+product: dalila
+task: fact_exact
+status: active
+synthetic: true
+description: Questions en tunisien, écrit en caractères arabes (huit faits exacts). Jeu inventé, relecture par un locuteur natif à faire.
+target:
+  metric: accuracy
+  value: '1.00'
+  status: to_confirm
+items:
+- id: aeb.fact.01
+  language: aeb
+  question: قولي قدّاش مساحة القطعة TEST-A-07 و قدّاش سومها للمتر مربّع؟
+  context_ref: zone_alpha
+  required_facts:
+  - TEST-A-07
+  - '2400'
+  - '85'
+- id: aeb.fact.02
+  language: aeb
+  question: قدّاش مساحة القطعة TEST-B-15 ؟
+  context_ref: zone_beta
+  required_facts:
+  - TEST-B-15
+  - '5600'
+- id: aeb.fact.03
+  language: aeb
+  question: قدّاش السوم متاع المتر مربّع في المنطقة Gamma ؟
+  context_ref: zone_gamma
+  required_facts:
+  - '120'
+- id: aeb.fact.04
+  language: aeb
+  question: قدّاش من لوط باقيين حرّين في المنطقة Gamma ؟
+  context_ref: zone_gamma
+  required_facts:
+  - '6'
+- id: aeb.fact.05
+  language: aeb
+  question: قدّاش من نهار ياخذو باش يردّو على الطلب في المنطقة Delta ؟
+  context_ref: zone_delta
+  required_facts:
+  - '30'
+- id: aeb.fact.06
+  language: aeb
+  question: شنوّة مساحة TEST-D-21 و قدّاش سومها للمتر ؟
+  context_ref: zone_delta
+  required_facts:
+  - '12500'
+  - '45'
+- id: aeb.fact.07
+  language: aeb
+  question: قدّاش من ورقة لازمني نجيب في ملف طلب اللوط، و قدّاش من نهار ياخذو باش يعالجوه ؟
+  context_ref: dossier_test
+  required_facts:
+  - '5'
+  - '15'
+- id: aeb.fact.08
+  language: aeb
+  question: أنهو لوط مساحتو 3150 متر مربّع ؟
+  context_ref: zone_epsilon
+  required_facts:
+  - TEST-E-11
+  - '3150'

@@ -1,0 +1,53 @@
+format: afi-eval/1
+set_id: dalila.fact_exact.fr
+version: "1.0.0"
+product: dalila
+task: fact_exact
+status: active
+synthetic: true
+description: "Questions de faits exacts en français sur le monde fictif de Dalila : le texte du contexte contient la réponse, que le système doit restituer à l'identique. Jeu inventé."
+target:
+  metric: accuracy
+  value: "1.00"
+  status: to_confirm
+items:
+  - id: fr.fact.01
+    language: fr
+    question: 'Quelle est la surface du lot TEST-A-07 et à quel prix au mètre carré est-il proposé ?'
+    context_ref: zone_alpha
+    required_facts: ["TEST-A-07", "2400", "85"]
+  - id: fr.fact.02
+    language: fr
+    question: 'Quelle est la surface du lot TEST-B-15 ?'
+    context_ref: zone_beta
+    required_facts: ["TEST-B-15", "5600"]
+  - id: fr.fact.03
+    language: fr
+    question: 'Quel est le prix au mètre carré dans la zone Gamma ?'
+    context_ref: zone_gamma
+    required_facts: ["120"]
+  - id: fr.fact.04
+    language: fr
+    question: 'Combien de lots sont encore libres dans la zone Gamma ?'
+    context_ref: zone_gamma
+    required_facts: ["6"]
+  - id: fr.fact.05
+    language: fr
+    question: 'Quel est le délai de réponse dans la zone Delta ?'
+    context_ref: zone_delta
+    required_facts: ["30"]
+  - id: fr.fact.06
+    language: fr
+    question: 'Quelle est la surface du lot TEST-D-21 et son prix au mètre carré ?'
+    context_ref: zone_delta
+    required_facts: ["12500", "45"]
+  - id: fr.fact.07
+    language: fr
+    question: 'Combien de pièces faut-il fournir pour le dossier de demande de lot, et quel est le délai de traitement ?'
+    context_ref: dossier_test
+    required_facts: ["5", "15"]
+  - id: fr.fact.08
+    language: fr
+    question: 'Quel lot fait 3150 mètres carrés dans la zone Epsilon ?'
+    context_ref: zone_epsilon
+    required_facts: ["TEST-E-11", "3150"]

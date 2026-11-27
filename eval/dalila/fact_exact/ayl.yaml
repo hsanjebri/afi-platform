@@ -1,0 +1,67 @@
+format: afi-eval/1
+set_id: dalila.fact_exact.ayl
+version: 1.0.0
+product: dalila
+task: fact_exact
+status: active
+synthetic: true
+description: Questions en libyen, écrit en caractères arabes (huit faits exacts). Jeu inventé, relecture par un locuteur natif à faire.
+target:
+  metric: accuracy
+  value: '1.00'
+  status: to_confirm
+items:
+- id: ayl.fact.01
+  language: ayl
+  question: نبي نعرف قداه مساحة القطعة TEST-A-07 وقداه سعر المتر المربع متاعها ؟
+  context_ref: zone_alpha
+  required_facts:
+  - TEST-A-07
+  - '2400'
+  - '85'
+- id: ayl.fact.02
+  language: ayl
+  question: قداه مساحة القطعة TEST-B-15 ؟
+  context_ref: zone_beta
+  required_facts:
+  - TEST-B-15
+  - '5600'
+- id: ayl.fact.03
+  language: ayl
+  question: قداه سعر المتر المربع في منطقة Gamma ؟
+  context_ref: zone_gamma
+  required_facts:
+  - '120'
+- id: ayl.fact.04
+  language: ayl
+  question: قداه باقي من قطعة فاضية في منطقة Gamma ؟
+  context_ref: zone_gamma
+  required_facts:
+  - '6'
+- id: ayl.fact.05
+  language: ayl
+  question: قداه من يوم ياخذو باش يردو علينا في منطقة Delta ؟
+  context_ref: zone_delta
+  required_facts:
+  - '30'
+- id: ayl.fact.06
+  language: ayl
+  question: شن هي مساحة TEST-D-21 وقداه سعر المتر فيها ؟
+  context_ref: zone_delta
+  required_facts:
+  - '12500'
+  - '45'
+- id: ayl.fact.07
+  language: ayl
+  question: قداه من ورقة لازم نحط في ملف طلب القطعة، وقداه من يوم ياخذ الملف باش يتعالج ؟
+  context_ref: dossier_test
+  required_facts:
+  - '5'
+  - '15'
+- id: ayl.fact.08
+  language: ayl
+  question: شن هي القطعة اللي مساحتها 3150 متر مربع ؟
+  context_ref: zone_epsilon
+  required_facts:
+  - TEST-E-11
+  - '3150'
