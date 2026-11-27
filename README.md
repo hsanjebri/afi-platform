@@ -77,7 +77,7 @@ Puis ouvrir http://localhost:8000 (redirige vers la documentation interactive `/
 | API | `uvicorn app.api:app --app-dir platform` |
 | Worker | `cd platform && celery -A app.worker worker -B` (-B : alertes chaque jour à 07:00, heure de Tunis) ; il journalise chaque événement reçu (nom, identifiant, source) |
 | Voix (ébauche) | `uvicorn app.voice:app --app-dir platform --port 8001` |
-| CLI Rassed | `rassed import-afi`, `rassed alerts`, `rassed record-step`, `rassed or-demo 10 11 12` |
+| CLI Rassed | `rassed import-afi`, `rassed alerts`, `rassed record-step`, `rassed or-demo 10 11 12`, `rassed or-backtest` |
 
 ## Bus d'événements
 
@@ -136,6 +136,7 @@ rassed import-afi                      # charge data/rassed/clean dans PostgreSQ
 rassed import-afi --from-raw           # régénère d'abord clean/ depuis les Excel (raw/ n'est jamais modifié)
 rassed or-demo 10 11 12                # chemin critique, risque, planning, « et si » (--json : sans base)
 rassed alerts --as-of 2026-11-28       # alertes actives (J120, J60 / J120 − 45 / J90, art. 72)
+rassed or-backtest 1 2 3 4 5 --as-of 2026-07-15 [--board-session 2026-09-24]   # rejeu sans regard vers l'avenir
 rassed record-step 12 evaluation_report 2026-11-27 --by "Responsable achats" --confirm
 ```
 
@@ -156,6 +157,9 @@ Dans Docker, `data/rassed` est monté en lecture seule ; l'image ne contient que
 | GET | `/tenders/{n}/alerts` | Alertes d'un AO |
 | POST | `/lots/{lot_id}/events` | Enregistrer une étape réalisée (`confirmed: true` obligatoire, BF18) |
 | GET | `/lots/{lot_id}/events` | Historique des étapes enregistrées d'un lot |
+| GET | `/tenders/{n}/save?threshold=0.5` | Ce qui sauverait chaque lot : plus petit ensemble d'actions sous le seuil (propositions) |
+| GET | `/or/save?threshold=0.5` | Idem pour tous les lots ouverts au-dessus du seuil |
+| GET | `/or/backtest?as_of=&n=&truth_date=` | Rejeu à une date passée : risque prédit, issue réelle, score de Brier |
 
 ```bash
 curl "localhost:8000/rules/penalty?amount_excl_vat=100000&daily_rate=1/600&days_late=31"
@@ -259,6 +263,24 @@ Les données ne bougent pas ; seuls les index sont reconstruits. Un volume neuf 
   par le montant) ; « et si » à tirages aléatoires communs. Les hypothèses (délai de signature,
   calendriers et capacités des séances) sont des paramètres listés dans chaque résultat, à confirmer
   avec l'AFI.
+- **Affichage du risque** : 10 000 tirages ne prouvent ni 0 % ni 100 % ; un risque simulé s'affiche
+  « < 1 % (simulé) » sous 1 %, « > 99 % (simulé) » au-dessus de 99 %, sinon en pourcentage entier.
+  Seul un fait (offres déjà expirées) s'affiche « 100 % (constaté) ». Champ `risk_display` dans l'API.
+- **« Qu'est-ce qui sauverait cet AO ? »** : quatre leviers, du moins au plus coûteux : signer dans les
+  K jours suivant le CA, obtenir le rapport d'évaluation avant une date, tenir une séance de commission,
+  tenir une séance du CA (préavis minimal de 3 jours, hypothèse). La recherche essaie les combinaisons
+  par effort croissant et s'arrête au premier niveau qui fait passer le risque sous le seuil, avec les
+  dates les plus tardives possibles. Une option n'est retenue que si son risque, confirmé sur 10 000
+  tirages, est sous le seuil d'au moins deux erreurs-types ; une variante « sûre » (< 5 %) est
+  ajoutée quand elle existe. Si rien ne suffit, ou si J120 est déjà passé, Rassed propose de vérifier
+  avec le juriste la prolongation de validité des offres ou une relance (recommandations à confirmer).
+- **Rejeu (backtest)** : refait le calcul à une date passée en ne gardant que ce qui était connu ce
+  jour-là (dates, avis, attributaire et montant masqués ; durées observées jusqu'à cette date), puis
+  compare à l'issue réelle (score de Brier, alertés / manqués au seuil de 50 %). Rejeu des AO 1 à 5 au
+  15 juillet 2026 : avec le calendrier de CA par défaut (tous les 28 jours, aucune séance n'ayant encore
+  eu lieu), le modèle annonce moins de 1 % pour les 9 lots qui ont ensuite expiré ; avec la vraie date
+  du CA (24 septembre), il les signale tous. Le calendrier réel des séances est donc la donnée décisive
+  à obtenir de l'AFI.
 
 ## Conventions
 

@@ -6,7 +6,8 @@ from pydantic import BaseModel, Field
 RuleKind = Literal["legal", "contractual", "internal", "recommendation"]
 RuleStatus = Literal["active", "to_confirm", "inactive"]
 
-SIMULATED = "simulé"
+SIMULATED = "simulé"   # result of a simulation on thin data
+OBSERVED = "constaté"   # established fact (e.g. offers already expired)
 
 
 class RuleResult(BaseModel):

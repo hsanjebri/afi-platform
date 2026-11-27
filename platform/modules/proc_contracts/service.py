@@ -101,22 +101,59 @@ def apply_event(lot: TenderLot, event: LifecycleEvent, as_of: date,
     upd = {event.step: _midnight(event.on)}
     if event.step == "opening":  # J-milestones follow the opening date
         upd |= {k: _midnight(v) for k, v in rules.j120_milestones(event.on).value.items()}
-    new = lot.model_copy(update=upd)
-    status = derive_status(new, as_of)
-    se, er = new.sent_for_evaluation, new.evaluation_report
-    eval_days = ((er.date() if er else as_of) - se.date()).days if se else None
-    new = new.model_copy(update={
-        "status": status,
-        "days_left_to_j120": (new.j120.date() - as_of).days
-        if new.j120 and status not in ("signed", "unsuccessful") else None,
-        "evaluation_days": eval_days,
-        "dg_authorization_needed": eval_days > 15 if eval_days is not None else None,
-        "board_after_j120": bool(new.board_date and new.j120 and new.board_date > new.j120),
-    })
+    new = with_derived_fields(lot.model_copy(update=upd), as_of)
     record = RecordedEvent(lot_id=lot.id, step=event.step, on=event.on, previous=prev_date,
                            recorded_by=who, recorded_at=now, correction=event.correction, note=note,
-                           status_before=lot.status, status_after=status, flags=flags)
+                           status_before=lot.status, status_after=new.status, flags=flags)
     return new, record
+
+
+def with_derived_fields(lot: TenderLot, as_of: date) -> TenderLot:
+    """Status and the fields AFI's sheet computes from dates, as of a day."""
+    status = derive_status(lot, as_of)
+    se, er = lot.sent_for_evaluation, lot.evaluation_report
+    eval_days = ((er.date() if er else as_of) - se.date()).days if se else None
+    return lot.model_copy(update={
+        "status": status,
+        "days_left_to_j120": (lot.j120.date() - as_of).days
+        if lot.j120 and status not in ("signed", "unsuccessful") else None,
+        "evaluation_days": eval_days,
+        "dg_authorization_needed": eval_days > 15 if eval_days is not None else None,
+        "board_after_j120": bool(lot.board_date and lot.j120 and lot.board_date > lot.j120),
+    })
+
+
+# ---- snapshot (backtests: only what was known on a past day) -------------------------
+LINKED = {  # fields learnt together with a step
+    "commission_submission": ("commission_number", "commission_opinion"),
+    "board_date": ("board_number", "board_opinion", "awardee", "amount_tnd"),
+    "signature_date": ("registration_date",),
+}
+MILESTONES = ("j60", "j90", "j120", "j120_minus_45")
+
+
+def snapshot_as_of(lots: list[TenderLot], as_of: date) -> list[TenderLot]:
+    """Copies of the lots as they were known on `as_of` (no look-ahead)."""
+    out = []
+    for t in lots:
+        if t.tuneps_insertion is None or t.tuneps_insertion.date() > as_of:
+            blank = {s: None for s in (*STEPS, *MILESTONES, *(f for fs in LINKED.values() for f in fs))}
+            out.append(t.model_copy(update=blank | {
+                "status": "not_launched", "days_left_to_j120": None, "evaluation_days": None,
+                "dg_authorization_needed": None, "board_after_j120": False}))
+            continue
+        upd = {}
+        for step in STEPS:
+            when = getattr(t, step)
+            # the opening date is announced on TUNEPS in advance: known once inserted
+            if when is not None and when.date() > as_of and step != "opening":
+                upd[step] = None
+                upd |= {f: None for f in LINKED.get(step, ())}
+        decided = any(d is not None and d.date() <= as_of for d in (t.board_date, t.commission_submission))
+        # "unsuccessful" is only known once the commission or the board has decided
+        upd["status"] = "unsuccessful" if t.status == "unsuccessful" and decided else "not_launched"
+        out.append(with_derived_fields(t.model_copy(update=upd), as_of))
+    return out
 
 
 def record_event(event: LifecycleEvent, as_of: date | None = None,
