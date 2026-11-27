@@ -1,11 +1,16 @@
 """PostgreSQL storage for proc_contracts (schema proc_contracts)."""
+from collections.abc import Iterator
+from contextlib import contextmanager
+
+import psycopg.errors
 from sqlalchemy import (
     JSON, Boolean, Column, Date, DateTime, Engine, Float, Integer, MetaData, String, Table, Text,
     delete, insert, select, update,
 )
+from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.dialects.postgresql import JSONB
 
-from kernel.db import ensure_schema, get_engine
+from kernel.db import get_engine
 from modules.proc_contracts.contract import SCHEMA, EventRejected, PlanItem, RecordedEvent, TenderLot
 
 metadata = MetaData(schema=SCHEMA)
@@ -65,17 +70,28 @@ lifecycle_events = Table(
 )
 
 
+class SchemaNotMigrated(RuntimeError):
+    """The proc_contracts tables do not exist: the migrations were not run."""
+
+
+@contextmanager
+def _migrated() -> Iterator[None]:
+    try:
+        yield
+    except ProgrammingError as exc:
+        if isinstance(exc.orig, psycopg.errors.UndefinedTable):
+            raise SchemaNotMigrated(
+                f"schema {SCHEMA} is not migrated: run python -m kernel.migrations upgrade"
+            ) from exc
+        raise
+
+
 class SqlRepository:
     def __init__(self, engine: Engine | None = None):
         self.engine = engine or get_engine()
 
-    def create(self) -> None:
-        ensure_schema(self.engine, SCHEMA)
-        metadata.create_all(self.engine)
-
     def replace_all(self, lots: list[TenderLot], plan: list[PlanItem]) -> dict[str, int]:
-        self.create()
-        with self.engine.begin() as conn:
+        with _migrated(), self.engine.begin() as conn:
             conn.execute(delete(tender_lots))
             conn.execute(delete(plan_items))
             if lots:
@@ -85,21 +101,20 @@ class SqlRepository:
         return {"tender_lots": len(lots), "plan_items": len(plan)}
 
     def list_lots(self) -> list[TenderLot]:
-        with self.engine.connect() as conn:
+        with _migrated(), self.engine.connect() as conn:
             rows = conn.execute(select(tender_lots).order_by(tender_lots.c.row)).mappings()
             return [TenderLot(**r) for r in rows]
 
     def list_plan(self) -> list[PlanItem]:
-        with self.engine.connect() as conn:
+        with _migrated(), self.engine.connect() as conn:
             rows = conn.execute(select(plan_items).order_by(plan_items.c.id)).mappings()
             return [PlanItem(**r) for r in rows]
 
     def apply_event(self, lot: TenderLot, record: RecordedEvent) -> RecordedEvent:
         """Update the lot and append the event in one transaction."""
-        self.create()
         row = record.model_dump(exclude={"id"})
         row["on_date"] = row.pop("on")
-        with self.engine.begin() as conn:
+        with _migrated(), self.engine.begin() as conn:
             res = conn.execute(update(tender_lots).where(tender_lots.c.id == lot.id)
                                .values(**lot.model_dump(exclude={"id"})))
             if res.rowcount != 1:
@@ -109,10 +124,9 @@ class SqlRepository:
         return record.model_copy(update={"id": new_id})
 
     def list_events(self, lot_id: str | None = None) -> list[RecordedEvent]:
-        self.create()
         q = select(lifecycle_events).order_by(lifecycle_events.c.id)
         if lot_id is not None:
             q = q.where(lifecycle_events.c.lot_id == lot_id)
-        with self.engine.connect() as conn:
+        with _migrated(), self.engine.connect() as conn:
             return [RecordedEvent(on=r["on_date"], **{k: v for k, v in r.items() if k != "on_date"})
                     for r in conn.execute(q).mappings()]
