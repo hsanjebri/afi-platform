@@ -1,586 +1,776 @@
 # Docker images, full Compose stack and CI image builds
 
 - **Issue:** #17 (kata `d52e`)
-- **Status:** Draft
+- **Status:** Draft, revised after audit round 1
 - **Kind / product:** ops · platform
-- **Modules touched:** `platform/Dockerfile`, `platform/app` (two new entry files), `platform/ops_tests` (new),
-  `docker/postgres`, `docker-compose.yml`, `.dockerignore`, `.env.example`, `web/` (image, health route,
-  widget placeholder, one config line), `scripts/docker/` (new), `README.md` (one new section), `docs/docker.md` (new)
+- **Modules touched:**
+  - `platform/Dockerfile`
+  - `platform/app`: three new files, one route in `api.py`, one policy line in `access.py`
+  - `platform/ops_tests` (new)
+  - `docker/postgres`
+  - `docker-compose.yml`, `.dockerignore`, `.env.example`
+  - `web/`: image, health route, widget placeholder, one config line
+  - `scripts/docker/` (new)
+  - `README.md` (one new section) and `docs/docker.md` (new)
 - **Plan item:** S1-12 (`docs/PLAN.md:92`) · phase 1 · wave 1
-- **Base:** `origin/main` at `5b2872d`
+- **Base:** `origin/main`. The branch was cut at `5b2872d`. Evidence below was re-checked on `origin/main`
+  `26876fe`, after #108 and #109 merged; those merges touch none of this plan's files, and in `README.md` only
+  the heading line numbers moved. The dispatcher rebases before the build.
 - **Date:** 2026-11-27
 
 ## Context
 
-The issue asks for one platform image (entry points `api`, `worker`, `voice`), one `web` image that also
-serves the widget script, a Compose stack with PostgreSQL (PostGIS, pgvector), Redis and Fuseki, images built
-in CI, no data baked into any image, and "`docker compose up` starts both products on a clean machine and one
-command loads the data". The mobile app stays outside any image.
+The issue asks for:
+- one platform image (entry points `api`, `worker`, `voice`);
+- one `web` image that also serves the widget script;
+- a Compose stack with PostgreSQL (PostGIS, pgvector), Redis and Fuseki;
+- images built in CI;
+- no data baked into any image.
+
+It is done when "`docker compose up` starts both products on a clean machine and one command loads the data".
+The mobile app stays outside any image.
 
 Half of this exists: a platform image, a PostgreSQL image and a Compose file with `postgres`, `redis`,
-`migrate`, `api` and `worker`. What is missing is the `web` image, `voice` and `fuseki` services, health
-checks on the application services, a data command, and any image build in CI. Two defects also show up on
-this machine. First, every checkout tags the same `afi-platform:dev`, so a concurrent build from another
-branch overwrote the tag and a test run exercised the wrong code. Second, `api`, `worker` and `migrate` each
-carry the same `build:` section, so one `compose build` builds one image three times at once and races in
-Docker's snapshot store. The dispatcher's `image-tests.sh` works around both: it builds sequentially with a
-retry, and it checksums the source tree inside the container. This plan fixes both at the source.
+`migrate`, `api` and `worker`. Missing are the `web` image, the `voice` and `fuseki` services, application
+health checks, a data command, and any image build in CI.
 
-Rulings by the decision-maker, taken before planning, are binding and referenced below as R1 to R9. The most
-consequential: CI workflow files cannot be pushed from here (R1), so CI image builds are delivered as a
-script plus the exact workflow change for the owner. The pull request is "Part of #17".
+Two defects also show up on this machine:
+- Every checkout tags the same `afi-platform:dev`, so a concurrent build from another branch overwrote the
+  tag and a test run exercised the wrong code.
+- `api`, `worker` and `migrate` each carry the same `build:`, so one `compose build` builds one image three
+  times at once and races in Docker's snapshot store.
+
+The dispatcher's `image-tests.sh` works around both. This plan fixes both at the source.
+
+The decision-maker's rulings are binding. They are referenced as R1 to R9 (before planning) and A1 to A9
+(after audit round 1; see Design review). The most consequential:
+- CI workflow files cannot be pushed from here (R1). CI image builds are delivered as a script plus the exact
+  workflow change for the owner, and the pull request is "Part of #17".
+- The data command's guard must be unforgeable from the connection string (A1).
+- No build context may ever receive a real file it should not, including during its own check (A2).
 
 The repository is treated as public: no AFI data, no personal data, no secret anywhere in this work.
 
 ## Current state
 
-Evidence from a worktree of fresh `origin/main` (`5b2872d`).
+Evidence is from `origin/main` (`26876fe`).
 
 **Compose and images**
 - `docker-compose.yml:1-16`: the `x-platform` anchor carries `build:` (context `.`, `platform/Dockerfile`),
   `image: afi-platform:dev` (`:5`), `env_file` `.env` with `required: false` (`:6-8`), and a mount
-  `./data/rassed:/srv/data/rassed:ro` (`:16`). `migrate` (`:45`), `api` (`:53`) and `worker` (`:66`) all merge
-  it, so all three have a `build:` section for the same image: this is the build race.
-- `docker-compose.yml:22`: `image: afi-postgres:dev`; `:28` and `:39` publish 5433 and 6379 on all host
-  interfaces; `:32` the health check is `pg_isready` over the Unix socket. `:37`: `redis:7-alpine`, unpinned.
+  `./data/rassed:/srv/data/rassed:ro` (`:16`).
+  - `migrate` (`:45`), `api` (`:53`) and `worker` (`:66`) all merge it. That gives three builds of the same
+    image: the race.
+- `docker-compose.yml:22`: `afi-postgres:dev`.
+- `docker-compose.yml:28` and `:39`: ports are published on all host interfaces.
+- `docker-compose.yml:32`: the PostgreSQL health check is `pg_isready` over the Unix socket.
+- `docker-compose.yml:37`: `redis:7-alpine`, unpinned.
 - Health checks exist only on `postgres` and `redis`. There is no `voice`, `web`, `fuseki` or data service.
-- `platform/Dockerfile:5`: `FROM python:3.12-slim` (not pinned by digest). `:10-14` copy `pyproject.toml`,
-  `app`, `kernel`, `modules`, `scripts`. `:16` runs `pip install -e .`, an editable install that keeps
-  `kernel.config.REPO_ROOT` at `/srv` (`platform/kernel/config.py:21`, `parents[2]`). `:18` copies
-  `data/rassed/rules`, `:20` copies `eval`. `:22` runs `chown -R afi /srv`, so the runtime user can rewrite the
-  code. `:23` is `USER afi`. There is no `HEALTHCHECK`.
-- `docker-compose.yml:16`: the mount of `./data/rassed` over `/srv/data/rassed` **shadows the rules the image
-  copied at `platform/Dockerfile:18`**. In Compose the stack therefore runs the host checkout's rule
-  catalogue, not the one that was built and tested into the image.
-- `docker/postgres/Dockerfile:5`: `FROM postgis/postgis:16-3.6` (tag only). `:6-9` install
-  `postgresql-16-pgvector` and remove the base image's PostGIS init script.
-- `.dockerignore:1-16` is a denylist: raw, clean, `DATA_NOTES.md`, `data/dalila/`, `.env`, `.venv/`, `.git/`,
-  caches, `web/`, `mobile/`, `widget/`. Anything new under `data/`, and any `.env.local` or `platform/.env`,
-  would enter the build context.
-- `.gitattributes`: `* text=auto eol=lf`, so every text file, scripts included, is checked out with LF.
+- `platform/Dockerfile`:
+  - `:5`: `FROM python:3.12-slim`, unpinned.
+  - `:10-14`: copies `pyproject.toml`, `app`, `kernel`, `modules`, `scripts`.
+  - `:16`: an editable install, which keeps `kernel.config.REPO_ROOT` at `/srv` (`platform/kernel/config.py:21`).
+  - `:18`: copies `data/rassed/rules`. `:20`: copies `eval`.
+  - `:22`: `chown -R afi /srv`, so the runtime user can rewrite the code. `:23`: `USER afi`.
+  - No `HEALTHCHECK`.
+- The `docker-compose.yml:16` mount **shadows the rules baked in** at `platform/Dockerfile:18`.
+- `docker/postgres/Dockerfile:5`: `FROM postgis/postgis:16-3.6` (tag only). `:6-9`: installs pgvector and
+  removes the base PostGIS init script. The `docker/postgres` context has **no ignore file**.
+- `.dockerignore:1-16` is a denylist, and its `.env` rule covers the context root only.
+- `.gitattributes`: `* text=auto eol=lf`.
 
 **Entry points and health**
-- `platform/app/api.py:63-68`: `GET /health` returns `{"status": "ok"|"degraded", "modules": {...}}`. It
-  **never probes PostgreSQL or Redis** and answers HTTP 200 with the database down. The identity health says
-  so explicitly at `platform/modules/identity/contract.py:184-189`. `platform/app/api.py:55-60`:
-  `GET /health/{module}` for 13 modules. `platform/app/access.py:36-38`: both are public.
-- `platform/app/api.py:30-34`, the lifespan: `identity.ensure_super_admin()` returns `not_configured` when
-  `IDENTITY_SUPERADMIN_EMAIL` and `_PASSWORD` are both empty (`platform/modules/identity/service.py:155-179`),
-  which is the `.env.example` default. A half-set pair raises `SeedRefused`.
-- `platform/modules/inference/runtime.py:40-45`: the runtime is built lazily with "no I/O"; a missing provider
-  key is a call-time failure, not a startup failure. Nothing downloads a model: embeddings go to Ollama over
-  HTTP (`platform/modules/inference/registry.yaml:26-38`).
-- `platform/app/voice.py`: a FastAPI stub on port 8001 (docstring) that serves only `/health`, plus a bus
-  consumer started through `connected("voice", consume=True)`.
-- `platform/app/worker.py:20`: the Celery broker and backend are `REDIS_URL`; `:21-23` hold the beat schedule
-  (daily alerts at 07:00 Tunis); `:57-60` is the task `platform.ping`. Running `-B` writes `celerybeat-schedule`
-  into the working directory, which must be writable.
-- `platform/kernel/db.py:10-12`: `get_engine()` uses `connect_timeout: 3`; `:21` is `db_available()` (`SELECT 1`).
-- `platform/kernel/migrations/__init__.py:120` is `main`; `:81` is `upgrade(database_url=None, owners_=None, *,
-  engine=None)`. `platform/kernel/migrations/env.py:17` takes an advisory lock, so upgrade is idempotent and
-  serialised. `platform/kernel/migrations/versions/kernel_0001_extensions.py:11-12` creates `vector` and `postgis`.
+- `platform/app/api.py:23`: `MODULES` (13). `:49`: `module_health(name)`. `:60`: one `/health/<name>` route
+  per module.
+- `platform/app/api.py:65-70`: `/health` returns `{"status": "ok"|"degraded", "modules": {name: status}}`,
+  HTTP 200 **even when a module is `down`**, and never checks the database or the migrations.
+- `platform/app/access.py:28-32`: `POLICY` maps each route to a rule. `/health` and `/health/<module>` are
+  `PUBLIC`. Every route needs an entry.
+- `platform/kernel/db.py:21`: `db_available()` is `SELECT 1` and passes on an unmigrated database. `:12`:
+  `connect_timeout` 3.
+- `platform/kernel/migrations/__init__.py`:
+  - `:97-107`: `current(database_url=None, owners_=None, *, engine=None) -> dict[str, str | None]`,
+    read-only; `None` when an owner's version table is absent.
+  - `:110-117`: `heads(owners_=None) -> dict[str, str]`, from the scripts; it raises on more than one head
+    per owner.
+  - `:40`: `owners()`.
+- Module health with no provider key and no database, measured on an `origin/main` snapshot:
+  - `ok`: inference, language, retrieval, identity, proc_rules, proc_or.
+  - `stub`: voice, insights, proc_legal.
+  - `degraded`: proc_importers, because there are no clean files (`platform/modules/proc_importers/service.py:83-88`).
+  - `down`: guards, audit, proc_contracts. These need the database. Guards reads a digest key that its
+    migration creates (`platform/modules/guards/migrations/guards_0002_mapping_and_egress.py:95`).
+  - No module needs a provider to be up.
+- `platform/app/worker.py:20`: `celery = Celery("afi_platform", ...)` on `REDIS_URL`, default queue. `:60-62`:
+  the task `platform.ping` returns `"pong"`. `-B` writes `celerybeat-schedule` in the working directory.
+- `platform/app/api.py:30-34`: `identity.ensure_super_admin()` returns `not_configured` when the super-admin
+  email and password are empty (`.env.example:25-26`), and seeds the account when both are set
+  (`platform/modules/identity/service.py:155-179`).
+- Identity over HTTP (`platform/modules/identity/adapters/http.py`):
+  - `:90`: `POST /auth/login` sets the session cookie (`:98`).
+  - `:132`: `POST /admin/invitations` (super_admin) returns the invitation `token` (`:144`).
+  - `:119`: `POST /auth/invitations/accept` takes `token`, `display_name` and `password`.
 
 **Data loading**
 - `platform/modules/proc_importers/contract.py:13-20`: `ImportReport(as_of, regenerated_from_raw,
-  tender_lots, plan_items, reapplied_steps, conflicts, orphan_events)`. `:23`: `import_afi(from_raw=False)`
-  reads `RASSED_DATA_DIR/clean/{tenders_2026,plan_2026}.json`. With `from_raw` it first regenerates `clean/`
-  from `raw/suivi_ao_2026.xlsx` and `raw/plan_previsionnel_2026.xlsx` **by writing into `RASSED_DATA_DIR/clean`**.
-  It then replaces `proc_contracts.tender_lots` and `plan_items` in one transaction
-  (`platform/modules/proc_contracts/adapters/sql.py:132-140`), so it is idempotent. Human-recorded steps are
-  reapplied.
+  tender_lots, plan_items, ...)`.
+- `platform/modules/proc_importers/contract.py:23`: `import_afi(from_raw=False)` reads
+  `RASSED_DATA_DIR/clean/{tenders_2026,plan_2026}.json`.
+  - With `from_raw`, it first regenerates `clean/` from `raw/suivi_ao_2026.xlsx` and
+    `raw/plan_previsionnel_2026.xlsx`, **writing into `RASSED_DATA_DIR/clean`**
+    (`platform/modules/proc_importers/service.py:33`).
+  - It replaces `proc_contracts.tender_lots` and `plan_items` in one transaction
+    (`platform/modules/proc_contracts/adapters/sql.py:132-140`).
 - `platform/modules/proc_importers/contract.py:35`: `write_synthetic_dataset(data_dir, as_of=None)` writes
-  AFI-shaped workbooks, `clean/*.json` produced by the real importer, and `SYNTHETIC.md` into an empty folder.
-  It is deterministic (21 lots and 11 plan items) and refuses the repository's own `data/rassed`.
-- `platform/app/cli.py:16-20` and `:120`: `rassed import-afi [--from-raw]`. There is no command that picks the
-  real or the synthetic set, and nothing wires any import to Compose.
-- `platform/conftest.py:32-41`: the test session generates the synthetic set into a temporary folder, sets
-  `RASSED_DATA_DIR` and calls `get_settings.cache_clear()`. `platform/conftest.py:55` holds
-  `afi_data_present`, which tests for the two clean JSON files.
-- `platform/kernel/testing.py:160`: `temporary_database()`; `:123`: `configured_database(url)`. Both work only
-  on databases this process created.
-- Nothing identifies a database as "the stack's own": there is no marker, no environment name and no host
-  check. `rassed import-afi` will replace the tender tables of whatever `DATABASE_URL` points at.
+  workbooks, clean JSON and `SYNTHETIC.md`. It is deterministic: 21 lots, 11 plan items.
+- `platform/conftest.py:32-41`: points `RASSED_DATA_DIR` at a synthetic folder and clears `get_settings`.
+- `platform/kernel/testing.py:160`: `temporary_database()`. `:123`: `configured_database(url)`.
+  `platform/modules/proc_importers/tests/test_importers.py:24-36` shows the migration pattern on a temporary
+  database.
+- Nothing identifies a database as the stack's own.
 
 **Web and widget**
-- `web/package.json`: Next `^16.4.6` (the lockfile resolves 16.4.6), next-intl, React 19, with
-  `web/package-lock.json` and `web/.npmrc` (`legacy-peer-deps=true`). CI uses Node 22
-  (`.github/workflows/tests.yml:56-64`).
-- `web/next.config.ts`: only `poweredByHeader: false` inside the next-intl plugin. There is no `output: "standalone"`.
-- `web/lib/api.ts:13`: `process.env.API_URL ?? "http://localhost:8000"`, read on the server (`import
-  "server-only"`). There is no `NEXT_PUBLIC_*` variable anywhere, so the API URL is already a run-time setting.
-- `web/proxy.ts:19`, the matcher: `["/", "/(fr|ar)/:path*", "/(rassed|dalila|admin|sign-in)/:path*"]`.
-  `/api/*` and `/widget.js` are not matched, so they need no session.
-- `web/app/[locale]/layout.tsx:4`: `next/font/google`. Fonts are fetched **at build time** and self-hosted
-  afterwards, so the build needs the network and run time does not.
-- There is no web Dockerfile, no web health route (no `route.ts` at all) and nothing in `web/` references the widget.
-- `widget/` and `mobile/` hold only a README placeholder each.
+- `web/`:
+  - `package.json`: Next 16.4.6 (from the lockfile).
+  - Tracked top level: `.env.example`, `.gitignore`, `.npmrc`, `README.md`, `app/`, `components/`, `i18n/`,
+    `lib/`, `messages/`, `next.config.ts`, `package-lock.json`, `package.json`, `proxy.ts`, `public/`,
+    `tests/`, `tsconfig.json`, `vitest.config.ts`.
+  - `next.config.ts`: no `output: "standalone"`.
+  - `lib/api.ts:13`: `API_URL` is read server-side at run time. There is no `NEXT_PUBLIC_*`.
+  - `proxy.ts:19`: the matcher covers `/`, `/(fr|ar)/...` and `/(rassed|dalila|admin|sign-in)/...`. Without a
+    session cookie it redirects **before any page renders**.
+- `web/lib/access.ts:14-24`: area `rassed` is for procurement roles, `dalila` for `dalila_admin`/`afi_agent`,
+  and `admin` only for `super_admin`. **A super admin opens neither product.**
+- `web/app/[locale]/(rassed)/rassed/page.tsx`:
+  - `:23`: loads `/tenders` and `/alerts`.
+  - `:42-44`: renders `dashboard.inProgress` and `dashboard.ofTotal` (total = lot count).
+  - `:28`: renders `dashboard.unavailableTitle` when the API fails.
+- `web/app/[locale]/(dalila)/dalila/page.tsx:4-5`: renders `pages.dalila`.
+- The texts are in `web/messages/fr.json`.
+- `web/app/[locale]/layout.tsx:4`: `next/font/google` fetches fonts at build time.
+- There is no web Dockerfile and no web health route. `widget/` and `mobile/` are README placeholders.
 
 **CI and tests**
-- `.github/workflows/tests.yml:21-23`: `docker compose up -d --wait postgres redis` on the Compose defaults
-  (localhost 5433 and 6379, `:13-14`), then `pytest -rs` with `AFI_TESTS_FORBID_SKIPS=1` (`:15`). Any skip other
-  than `afi_data` fails the job (`platform/kernel/pytest_skip_gate.py`). There is no image job.
-- `platform/pyproject.toml`: `[tool.pytest.ini_options]` sets `testpaths ["."]` and markers `integration`,
-  `afi_data` and `redis`; `norecursedirs` includes `scripts`. Import-linter's root packages are `app`, `kernel`
-  and `modules`; `platform/app/tests/test_architecture.py:10` runs it from pytest. PyYAML is a runtime dependency.
-- No test reads `docker-compose.yml`, a Dockerfile or `.dockerignore`.
+- `.github/workflows/tests.yml:21-23`: `docker compose up -d --wait postgres redis`, on the defaults
+  (`localhost:5433` and `:6379`, `:13-14`).
+- `.github/workflows/tests.yml:15`: `pytest -rs` runs with `AFI_TESTS_FORBID_SKIPS=1`. Any skip other than
+  `afi_data` fails.
+- `platform/pyproject.toml`: `testpaths ["."]`, markers `integration`/`afi_data`/`redis`, import-linter roots
+  `app`/`kernel`/`modules`, PyYAML available.
+- No test reads any Docker file.
 
 **Machine facts verified while planning (Docker Desktop client 29.2.1, Compose v5.0.2)**
-- `secoresearch/fuseki:5.2.0` exists. It is a multi-arch index with digest
-  `sha256:7f0529c7870e2d4119fc3a654ac3df051618fc19b3da72fa8894d3bc6b31dd37` and runs as UID 9008 with
-  `FUSEKI_BASE=/fuseki-base`. `wget` is present and `curl` is not. `GET /$/ping` answered within 10 s of start.
-  Its entrypoint **prints a generated admin password to the log** on first start when `ADMIN_PASSWORD` is empty
-  (`echo "admin=$ADMIN_PASSWORD"`). `od` and `tr` are present. The other candidate, `stain/jena-fuseki:5.1.0`,
-  is single-arch (amd64) and was rejected.
-- Pinned digests read from the registry:
+- `secoresearch/fuseki:5.2.0` exists:
+  - index digest `sha256:7f0529c7870e2d4119fc3a654ac3df051618fc19b3da72fa8894d3bc6b31dd37`;
+  - UID 9008, `FUSEKI_BASE=/fuseki-base`;
+  - `wget` present, `curl` absent;
+  - `/$/ping` answered within 10 s.
+  - Its entrypoint prints a generated admin password when `ADMIN_PASSWORD` is empty.
+- Pinned digests:
   - `python:3.12.16-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64`
   - `node:22.23.5-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb`
   - `redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe`
   - `postgis/postgis:16-3.6@sha256:d07ce3f06f657b6516c7511412232e97174d7e9dcf4c9fe520109b682b44a201`
-- Compose behaviour, from a throwaway project. A service with `image:` only and `pull_policy: never` starts
-  from an image another service of the same `up` builds, even when the image did not exist before. `up -d
-  --wait` reached healthy while a one-shot service exited 0, with no error printed (the exit code itself was
-  not captured). A published host port of `0` gives an ephemeral port bound to the given address.
-- **Environment variables exported in WSL do not reach the Windows `docker.exe`** unless their names are in
-  `WSLENV` (checked with `cmd.exe`: `[%AFI_PROBE_VAR%]` without it, `[seen]` with it). `image-tests.sh` exports
-  `POSTGRES_HOST_PORT`, `REDIS_HOST_PORT` and `API_HOST_PORT` without `WSLENV`, so Compose under `docker.exe`
-  never sees them. Only `-p <project>`, a command-line argument, gets through.
+- Compose:
+  - A service with `image:` only and `pull_policy: never` starts from an image built by another service in
+    the same `up`.
+  - `up -d --wait` reached healthy with a one-shot service exiting 0.
+  - Host port `0` gives an ephemeral port.
+- Variables exported in WSL **do not reach `docker.exe`** unless they are listed in `WSLENV`.
 
 **What does not exist**
-- A `web` image, a `voice` service, a `fuseki` service, or any health check on `api`, `worker`, `voice` or `web`.
-- A readiness signal: the api's `/health` is liveness only.
-- A data command, a choice between real and synthetic data, or a guard against loading into a foreign database.
-- A Dalila loader, Dalila tables or Dalila synthetic data. That work is issue #25 (open) and PLAN D1-01.
-  Dalila "starts" today as screens of the shared web app (`web/app/[locale]/(dalila)`) served by the shared api.
-- A widget build. `widget/` is a placeholder.
-- An image build in CI, a build script, or a test of any Docker file.
-- Locked Python dependencies. `pyproject.toml` uses ranges, so the platform image is not byte-reproducible.
-  See Risks.
+- A `web` image, the `voice`/`fuseki` services, application health checks, or readiness.
+- A data command, a real-versus-synthetic choice, or a database ownership guard.
+- A Dalila loader (#25, open).
+- A widget build.
+- A CI image build, a build script, or tests of Docker files.
+- Locked Python dependencies.
 
 ## Approach
 
-One modular Compose stack, three images that we build (`afi-platform`, `afi-postgres`, `afi-web`) and three
-pinned external images (`redis`, `fuseki`, the bases). Every guarantee below is a rule with a test that fails
-if it is broken.
+Each guarantee is a rule with a named test that fails if it breaks. Test paths are relative to `platform/`
+unless they start with `web/` or `scripts/`.
 
-### Image names, project names, build once (R4)
+### 1. Image names, project names, one builder (R4, A7, A9)
 
-- **One variable names every image we build:** `afi-platform:${AFI_IMAGE_TAG:-dev}`,
-  `afi-postgres:${AFI_IMAGE_TAG:-dev}` and `afi-web:${AFI_IMAGE_TAG:-dev}`. The default `dev` keeps today's
-  names, so nothing changes for a developer. Test: `ops_tests/test_compose.py::test_built_images_use_the_tag_variable`.
-- **Each image has exactly one builder.** `api` carries the platform `build:`. `migrate`, `worker`, `voice` and
-  `load` use `image:` only, with `pull_policy: never`. This removes the triple build and its snapshot race,
-  verified on this machine's Compose. Test: `test_each_image_is_built_by_one_service`.
-- **Per-checkout names.** `scripts/docker/checkout-env.sh [<checkout>]` prints two lines:
-  `AFI_IMAGE_TAG=<slug>` and `COMPOSE_PROJECT_NAME=afi-<slug>`. Here `<slug>` is the checkout folder's basename,
-  lowercased, every character outside `[a-z0-9]` replaced with `-`, cut to 40 characters, plus `-` and the
-  first 8 hex characters of the SHA-256 of the checkout's physical path (`pwd -P`). Two checkouts with the same
-  folder name in different places still differ, and the values are safe for word splitting (`[a-z0-9-]` only).
-  Test: `ops_tests/test_build_files.py::test_checkout_env_is_stable_distinct_and_safe`.
-- **Under WSL with `docker.exe`, the scripts export `WSLENV`** for every variable they pass to Compose, through
-  `scripts/docker/lib.sh`. Without that, the Windows client never sees them (verified).
+- **Image names.** Every image we build is named by one variable: `afi-platform:${AFI_IMAGE_TAG:-dev}`,
+  `afi-postgres:…` and `afi-web:…`. The default stays `dev`.
+  Test: `ops_tests/test_compose.py::test_built_images_use_the_tag_variable`.
+- **One builder per image.** `api` builds the platform image. `migrate`, `worker`, `voice` and `load` use
+  `image:` with `pull_policy: never`. Test: `test_each_image_is_built_by_one_service`.
+- **Per-checkout names.** `scripts/docker/checkout-env.sh [<checkout>]` prints
+  `AFI_IMAGE_TAG=<slug>-<hash8>` and `COMPOSE_PROJECT_NAME=afi-<slug>-<hash8>`.
+  - `<slug>`: the basename, lowercased; each run of characters outside `[a-z0-9]` becomes one `-`; leading and
+    trailing `-` are stripped; the result is cut to 40 characters and stripped again; empty becomes
+    `checkout`.
+  - `<hash8>`: the first 8 hex characters of the SHA-256 of `pwd -P`.
+  - Values match `^[a-z0-9][a-z0-9-]*$`.
+  - Test: `ops_tests/test_build_files.py::test_checkout_env_is_stable_distinct_and_valid`. It covers the same
+    basename in two places, a repeat run, `.hidden`, `---`, a non-ASCII name and a 100-character name.
+- **One tag for build and smoke.** `build-images.sh` and `smoke.sh` both take the tag from `lib.sh`'s
+  `resolve_tag`: `$AFI_IMAGE_TAG`, else `dev`, validated against `^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`.
+  - Both accept `--print-tag`, which prints the tag and exits before any Docker call.
+  - `smoke.sh --no-build` checks that the three images exist. Otherwise it prints
+    `IMAGE ABSENT: <ref>; run build-images.sh first` and exits 1.
+  - Test: `test_build_and_smoke_resolve_the_same_tag`: unset, set, and invalid (both exit 1).
+- **`docker.exe`.** `lib.sh` `pass_env` appends each variable name to `WSLENV` when the client is `docker.exe`.
+- **How `image-tests.sh` should use this** (the dispatcher edits that script):
 
-**How `image-tests.sh` should use it.** The dispatcher edits that script; it is outside this tree.
+  ```bash
+  if [ -x "$CO/scripts/docker/checkout-env.sh" ]; then
+    export $("$CO/scripts/docker/checkout-env.sh" "$CO")      # AFI_IMAGE_TAG, COMPOSE_PROJECT_NAME
+    P="$COMPOSE_PROJECT_NAME"
+  else
+    P="afi-$(basename "$CO" | ...)"                           # branches cut before this change
+  fi
+  export POSTGRES_HOST_PORT=0 REDIS_HOST_PORT=0 API_HOST_PORT=0 WEB_HOST_PORT=0
+  export WSLENV="${WSLENV:+$WSLENV:}AFI_IMAGE_TAG:COMPOSE_PROJECT_NAME:POSTGRES_HOST_PORT:REDIS_HOST_PORT:API_HOST_PORT:WEB_HOST_PORT:AFI_ENV_FILE"
+  ```
 
-```bash
-if [ -x "$CO/scripts/docker/checkout-env.sh" ]; then
-  export $("$CO/scripts/docker/checkout-env.sh" "$CO")      # AFI_IMAGE_TAG, COMPOSE_PROJECT_NAME
-  P="$COMPOSE_PROJECT_NAME"
-else
-  P="afi-$(basename "$CO" | ...)"                           # branches cut before this change: unchanged
-fi
-export POSTGRES_HOST_PORT=0 REDIS_HOST_PORT=0 API_HOST_PORT=0 WEB_HOST_PORT=0   # ephemeral, no probing
-export WSLENV="${WSLENV:+$WSLENV:}AFI_IMAGE_TAG:COMPOSE_PROJECT_NAME:POSTGRES_HOST_PORT:REDIS_HOST_PORT:API_HOST_PORT:WEB_HOST_PORT:AFI_ENV_FILE"
-# the API address is then "$D" compose -p "$P" port api 8000
-```
+  Changes to the script:
+  - Drop `COMPOSE_PARALLEL_LIMIT=1` and the retry.
+  - Keep the tree checksum one more cycle.
+  - Drop the `conftest.py` mount, which is now in the image.
+  - `platform/ops_tests` is not in the image, so the in-image `pytest` neither collects nor skips it.
 
-`COMPOSE_PARALLEL_LIMIT=1` and the retry can go: the race is gone. Keep the tree checksum for one more cycle
-as a cross-check, then drop it. The `-v ./platform/conftest.py` mount can go too, because the image now
-contains `conftest.py`. `platform/ops_tests` is not copied into the image, so the in-image `pytest` neither
-collects nor skips it.
+### 2. Build contexts can never carry a secret or AFI's data (R2, R8, A2)
 
-### Platform image (R2, R8)
+- **Every context has an allowlist ignore file.** The contexts are `.` (platform), `web` and
+  `docker/postgres`. Each ignore file:
+  1. starts with `*`;
+  2. admits named paths with `!`;
+  3. ends with the shared **secret block**, which re-excludes nested secrets everywhere:
 
-- Base `python:3.12.16-slim-bookworm@sha256:44cf…8c64`. The code is root-owned and read-only for the runtime
-  user: drop `chown -R afi /srv` and use `USER 10001` (created with `useradd --uid 10001`). The only runtime
-  write is Celery beat's schedule, moved to `/tmp` with `-s /tmp/celerybeat-schedule`.
-- Copies `platform/conftest.py` too: a test-configuration file with no data. That makes the image test-capable
-  without a mount.
-- **Rule catalogue (`data/rassed/rules`): stays in the image, and the Compose mount that shadows it is removed.**
-  It is code-like configuration, not data. It defines thresholds and deadlines that the `proc_rules` code
-  interprets, is versioned and reviewed with that code, and is covered by unit tests run against that code
-  version. It holds no AFI records. Mounting it would let the running stack interpret a different catalogue
-  from the one the image was tested with, which is the same class of defect as the overwritten tag.
-  A deliberate override remains possible through `RASSED_RULES_FILE`.
-- **Evaluation sets (`eval/`): stay in the image.** They are invented test material (R2). They are read only
-  by `python -m app.evaluation` (`platform/app/evaluation/loader.py:285`) and its tests, and both ship in the
-  image. Mounting them would make the in-image test run depend on the host checkout.
-- **AFI's files never enter a build context.** The root `.dockerignore` becomes an allowlist: `*`, then `!` for
-  exactly `platform/pyproject.toml`, `platform/conftest.py`, `platform/app`, `platform/kernel`,
-  `platform/modules`, `platform/scripts`, `data/rassed/rules` and `eval`. After those, it re-excludes caches
-  and `**/.env` and `**/.env.*`. Anything not named, `data/dalila/afi.sql` included, never reaches the daemon.
-  Tests: `test_dockerignore_is_an_allowlist` (static), plus `scripts/docker/check-contexts.sh` (Docker, with
-  decoy files; see below).
-- **Health without lying.** New `platform/app/healthcheck.py`, run as `python -m app.healthcheck
-  {api|voice|worker} [--url URL]`, exits 0 only when:
-  - `api`: `GET http://127.0.0.1:8000/health` answers 200 within 3 s, **and** `kernel.db.db_available()` is
-    true (3 s connect timeout), **and** Redis answers `PING` within 2 s.
-  - `voice`: `GET http://127.0.0.1:8001/health` answers 200 within 3 s, and Redis answers.
-  - `worker`: a Celery control ping to this container's own node (`celery@<socket.gethostname()>`) answers
-    within 5 s, and the database is reachable.
+  ```
+  **/.env
+  **/.env.*
+  **/*.pem
+  **/*.key
+  **/*.p12
+  **/*.pfx
+  **/id_*
+  **/*.kdbx
+  **/.git
+  **/__pycache__
+  **/*.pyc
+  ```
 
-  It prints one short line, `ok` or `unhealthy: <check name>`, and **never prints a URL, host or credential**.
-  A `degraded` body with HTTP 200 counts as healthy: model providers left unconfigured is a supported state (R8).
-  Tests: `platform/app/tests/test_healthcheck.py`.
-- The Dockerfile declares `HEALTHCHECK … python -m app.healthcheck api` as the image default. Compose
-  overrides it per service.
+  No tracked file in any context matches the block, except `web/.env.example`, which stays out anyway
+  (checked with `git ls-tree`).
+  - **Root admits:** `platform/pyproject.toml`, `platform/conftest.py`, `platform/app`, `platform/kernel`,
+    `platform/modules`, `platform/scripts`, `data/rassed/rules`, `eval`.
+  - **`web/.dockerignore` admits:** `package.json`, `package-lock.json`, `.npmrc`, `next.config.ts`,
+    `tsconfig.json`, `proxy.ts`, `app`, `components`, `i18n`, `lib`, `messages`, `public`.
+  - **`docker/postgres/.dockerignore` admits:** `Dockerfile`, `initdb/20-afi-stack-marker.sh`.
+  - No Dockerfile-specific ignore file may exist, so the context-root file is always the one in force.
+    Test: `test_no_dockerfile_specific_ignore_files`.
+- **Dockerfiles copy named paths only.** No `COPY . .`, no `ADD`, and `COPY --from=` only from a stage of the
+  same file. A layer can therefore only receive what the context admitted.
+  Tests: `test_copy_sources_are_named_paths_or_own_stages`, `test_platform_copies_only_allowed_sources`,
+  `test_web_copies_only_allowed_sources`.
+- **One probe list, two checks.** `scripts/docker/context-probe-paths.txt` lists, per context, the paths that
+  must be excluded (`deny`) and the canaries that must be included (`allow`). Deny paths include:
+  - **Nested secrets the reviewers named (web context):** `app/.env.local`, `lib/.env.local`, `private.pem`,
+    `app/zz/server.key`, `public/id_ed25519`.
+  - **AFI's data (root context):** `data/dalila/afi.sql`, `data/dalila/zz-probe.csv`,
+    `data/rassed/raw/zz-probe.xlsx`, `data/rassed/clean/zz-probe.json`, `data/rassed/DATA_NOTES.md`.
+  - **Secrets at the root and nested (root context):** `.env`, `platform/.env`,
+    `platform/modules/zz/.env.local`, `platform/app/private.pem`, `data/rassed/rules/.env`,
+    `eval/zz/private.pem`.
+  - **PostgreSQL context:** `.env`, `initdb/.env`, `initdb/key.pem`, `zz.sql`.
+  - **Local state:**
+    - web: `node_modules/zz/index.js`, `.next/zz`, `.env.example`, `tests/zz.test.ts`;
+    - root: `.git/config`, `platform/ops_tests/zz.py`, `platform/.venv/zz`, `mobile/zz`, `widget/zz`,
+      `docs/zz.md`.
 
-### Web image (R6)
+  The two checks over this list:
 
-- `web/next.config.ts` gains `output: "standalone"`. `web/Dockerfile` has three stages on
-  `node:22.23.5-bookworm-slim@sha256:be97…ebd6eb`:
-  - `deps`: `npm ci` from `package.json`, `package-lock.json` and `.npmrc`.
-  - `build`: `next build`, with `NEXT_TELEMETRY_DISABLED=1`.
-  - `run`: copies `.next/standalone`, `.next/static` and `public`. Everything is root-owned except a writable
-    `.next/cache` owned by `node`. Runs `USER node`, `ENV NODE_ENV=production HOSTNAME=0.0.0.0 PORT=3000`, and
-    `CMD ["node","server.js"]`.
-- The build context is `web/` itself, with its own `web/.dockerignore`: `node_modules`, `.next`, `.env`,
-  `.env.*`, `AGENTS.md`, `.git`, `*.log`. Nothing outside `web/` can enter.
-- **Configured only at run time.** `API_URL` (already server-side, `web/lib/api.ts:13`), `AUTH_MODE` and
-  `API_SESSION_COOKIE` come from Compose. No `NEXT_PUBLIC_*` variable is added; no build argument exists.
-- **No network at run time.** Fonts are fetched during `next build` and self-hosted; the running server calls
-  only `API_URL`. The build itself needs the network for npm and Google Fonts. That is accepted and stated
-  under Risks.
-- New `web/app/api/health/route.ts` (`dynamic = "force-dynamic"`). `GET` returns 200
-  `{"status":"ok","api":"ok"}` when `GET ${API_URL}/health` answers 200 within 2 s. Otherwise it returns 503
-  `{"status":"degraded","api":"unreachable"}`. The body never contains the API URL. A web container whose API
-  is gone is therefore not reported healthy. `web/Dockerfile` has a `HEALTHCHECK` that runs `node -e` with
-  `fetch` against `http://127.0.0.1:3000/api/health`, and Compose repeats it.
-- **Widget: placeholder.** `widget/` has no code yet, so the image serves `web/public/widget.js` at
-  `/widget.js`: a comment saying the widget is not built yet, and no executable statement. When the widget
-  gets a build, its bundle replaces that file. That is the widget's own work, not this issue's.
+  1. **Docker-free** (`ops_tests/test_contexts.py`, in CI). `ops_tests/dockerignore.py` reimplements Docker's
+     matcher (moby `patternmatcher`) and evaluates each real ignore file against every listed path. Test ids
+     carry the context and the path, for example `test_denied_path_is_excluded[web-app/.env.local]` and
+     `test_denied_path_is_excluded[root-data/dalila/afi.sql]`. Matching follows Docker:
+     - Lines are trimmed. Empty lines and `#` lines are skipped. A leading `!` marks an exception.
+     - Each pattern is cleaned like Go `filepath.Clean`, leading `/` removed.
+     - The pattern compiles to an anchored regex:
+       - `**/` becomes `(.*/)?`, and a trailing `**` becomes `.*`;
+       - `*` becomes `[^/]*`, and `?` becomes `[^/]`;
+       - `[...]` passes through, `\` escapes, and other characters are literal.
+     - A path is excluded when the **last** pattern that matches it **or any of its parent directories** is
+       not an exception (`MatchesOrParentMatches`).
+     - The matcher has its own tests, taken from Docker's documented examples
+       (`ops_tests/test_dockerignore_matcher.py`).
+  2. **With Docker, never on the real checkout** (`scripts/docker/check-contexts.sh`, run by
+     `build-images.sh`). It builds a scratch **skeleton** in a fresh directory beside the checkout, on the
+     same drive for `docker.exe`. Per context:
+     - The skeleton holds the **real** ignore file and Dockerfile, copied, plus one decoy at every listed path,
+       containing `decoy <ctx> <path>`.
+     - From inside the skeleton context it runs
+       `printf 'FROM scratch\nCOPY . /\n' | docker build -f - --output type=tar,dest=- .`.
+     - It lists the tar. The check fails if any `deny` path is present, or any `allow` canary is absent. The
+       canaries prove the check is not vacuous.
+     - An `EXIT` trap removes the skeleton.
+     - No real file can reach BuildKit through this check.
+- **Real images are inspected** (`build-images.sh`):
+  - the run-time user is not root, for platform and web;
+  - `/srv/data` holds only `rassed/rules`;
+  - there is no `.env*`, `*.pem` or `*.key` under `/srv` or `/app`;
+  - `docker history --no-trunc` matches no `password|secret|token|api_key`.
+- **What stays in the platform image** (R2, unchanged):
+  - The rule catalogue: code-like configuration interpreted by `proc_rules`, versioned and tested with it.
+    The shadowing mount is removed.
+  - The invented evaluation sets, read by `python -m app.evaluation` and its tests, which ship in the image.
+  - AFI's files never enter any context or image.
 
-### Compose stack (R5, R8)
+### 3. Health checks that do not lie (R8, A3)
 
-The whole file is specified under U5. Its rules:
-- Long-running services (`postgres`, `redis`, `fuseki`, `api`, `worker`, `voice`, `web`) each have a health
-  check with `test`, `interval`, `timeout`, `retries` and `start_period`. One-shot services (`migrate`, `load`)
-  have `restart: "no"` and publish nothing.
-- Every published port is `${AFI_BIND_ADDRESS:-127.0.0.1}:${X_HOST_PORT:-default}:port`. Loopback is the
-  default, and the defaults stay those of today: `5433`, `6379` and `8000`, plus `3000` for web. CI connects to
-  `localhost:5433` and `localhost:6379`, so it is unaffected. `fuseki`, `voice` and `worker` publish nothing.
-- **PostgreSQL health is checked over TCP** (`pg_isready -h 127.0.0.1`). The image's temporary initdb server
-  listens only on the socket, so a socket check can report ready before the real server accepts TCP. That is
-  exactly when `migrate` would connect and fail.
-- External images are pinned by digest: `redis:7.4.12-alpine@…`, `secoresearch/fuseki:5.2.0@…`.
-- **Fuseki (R5):** pinned image, named volume `fusekidata` at `/fuseki-base`, health check `wget` on `/$/ping`,
-  no host port, no data. The entrypoint is wrapped so the admin password is never printed. It is
-  `FUSEKI_ADMIN_PASSWORD` when set, otherwise 16 random bytes in hex, generated at each start and never
-  written to the log. No module uses Fuseki yet.
-- **Secrets stay out of images and out of `web`.** Platform services read `.env` at run time through
-  `env_file: path: ${AFI_ENV_FILE:-.env}, required: false`; `web` and `fuseki` get no `env_file`. No service
-  has build `args`. No literal secret appears in the file: the only credential default is the local
-  `POSTGRES_PASSWORD` default `afi_local`, already in use today and bound to loopback.
-- Platform services pin `RASSED_TENDER_SOURCE: db`, `RASSED_DATA_DIR: data/rassed` and
-  `RASSED_RULES_FILE: data/rassed/rules/rules_draft.yaml` in `environment:`, which takes precedence over
-  `env_file`. A developer's `.env` holding a host path or `json` therefore cannot break the containers.
-  `api`, `worker` and `voice` mount nothing.
-- `docker compose up` on a clean machine, after `cp .env.example .env` and with no provider key, builds the
-  three images once each and reaches healthy. Superadmin and providers left unconfigured are the
-  `.env.example` defaults, and both are supported states.
+- **API readiness: `GET /ready`.** It is public, has an entry in `POLICY`, and is backed by
+  `platform/app/readiness.py`.
+  - It answers 200 `{"ready": true, "failed": []}` only when all four checks pass. Otherwise it answers 503
+    `{"ready": false, "failed": [...]}`, with names in this order: `database`, `migrations`, `redis`,
+    `modules`.
+  - The body never holds a URL, host, exception text or module detail.
+  - The four checks:
+    1. **database:** `SELECT 1` on `kernel.db.get_engine()` succeeds (3 s connect timeout).
+    2. **migrations:** for every owner, `kernel.migrations.current(engine=...)` equals
+       `kernel.migrations.heads()`. Read-only; `heads()` is cached per process. A missing version table, a
+       different revision, or several heads fail. When `database` fails, `migrations` is reported failed too,
+       without a query.
+    3. **redis:** `PING` with 2 s socket timeouts.
+    4. **modules:** every module's `health().status` is in `{"ok", "stub", "degraded"}`. `down` and any
+       unknown value fail closed. `degraded` is accepted because on an empty database `proc_importers` reports
+       it, and an unconfigured provider is a supported state (R8).
+  - `/health` keeps its meaning: liveness plus details, always 200.
+  - Tests: `app/tests/test_readiness.py` (U1).
+- **The api container** runs `python -m app.healthcheck api`: `GET http://127.0.0.1:8000/ready` must answer
+  200 within 8 s. The Compose `timeout` is 10 s.
+- **Worker:** a task round trip. `python -m app.healthcheck worker` sends `platform.ping` on the worker's own
+  default queue (`celery.conf.task_default_queue`) with `expires=5`, then awaits `"pong"` with
+  `get(timeout=5)`, then calls `forget()`. The database must also be reachable.
+  - A Celery control ping is **not** used: it answers even after task consumption is cancelled.
+  - Test: `app/tests/test_healthcheck.py::test_round_trip_fails_after_consumer_cancelled_while_control_ping_answers`.
+- **Voice:** `GET http://127.0.0.1:8001/health` returns 200, and Redis answers.
+- **Web:** `/api/health` answers 200 only when `GET ${API_URL}/ready` answers 200 within 2 s, and 503
+  otherwise. Tests: `web/tests/health.test.ts`.
+- **PostgreSQL** is checked over TCP (`pg_isready -h 127.0.0.1`). The initdb server listens only on the socket.
+- **One-shot services** (`migrate`, `load`) set `healthcheck: {disable: true}`, so they do not inherit the
+  image's `HEALTHCHECK`. Test: `test_one_shot_services_are_migrate_and_load_only`.
 
-### One command loads the data (R3)
+### 4. One command loads the data (R3, A1, A4, A5)
 
-`docker compose run --rm load`, documented as the single command. The `load` service is in profile `tools`,
-so `up` does not start it. It runs `python -m app.load_data`, depends on `postgres` (healthy) and `migrate`
-(completed), and mounts `${AFI_DATA_DIR:-./data/rassed}` read-only at `/srv/afi-data`
-(`AFI_LOAD_DATA_DIR=/srv/afi-data`). New `platform/app/load_data.py`:
+The documented command is `docker compose run --rm load`, with optional `--json` and `--data-dir`.
+- The `load` service has `entrypoint: ["python", "-m", "app.load_data"]` and `command: []`, so arguments after
+  `load` append to it.
+- It is in profile `tools`, depends on `postgres` (healthy) and `migrate` (completed), and mounts
+  `${AFI_DATA_DIR:-./data/rassed}` read-only at `/srv/afi-data`.
 
-1. **Refuse a database that is not the stack's own.** The stack's PostgreSQL image marks its database at
-   creation: an initdb script runs `ALTER DATABASE <POSTGRES_DB> SET afi.stack = 'compose'`. The loader reads
-   `SELECT current_setting('afi.stack', true)` and continues only when the value is exactly `compose`.
-   Otherwise it prints, in French, that the database is not the stack's, and that nothing was loaded. It exits
-   2 **before any write**, and never prints the URL. A Railway database, a developer's own PostgreSQL, or a
-   second database inside the stack has no marker. The constants (`STACK_SETTING = "afi.stack"`,
-   `STACK_MARKER = "compose"`) live in `app/load_data.py`; an ops test checks that the initdb script uses the
-   same two strings.
-2. **Choose the source, with no silent fallback.** Read the mounted folder `D`:
-   - `D/clean/tenders_2026.json` and `D/clean/plan_2026.json` both present: source `afi_clean`. Load them as
-     they are; nothing is written to `D`.
-   - Otherwise, `D/raw/suivi_ao_2026.xlsx` and `D/raw/plan_previsionnel_2026.xlsx` both present: source
-     `afi_raw`. Copy the two workbooks into a fresh temporary folder, regenerate `clean/` there, load, then
-     delete the temporary folder. `D` is never written.
-   - Exactly one file of a pair present, and no complete pair: **refuse, exit 3**, and name the missing file.
-     A half-copied AFI folder must not silently become a synthetic load.
-   - No file of either pair (empty or absent folder): source `synthetic`. Generate the set with
-     `write_synthetic_dataset(<fresh temp folder>, as_of=get_settings().today())` and load it.
-   - If `D` holds `SYNTHETIC.md` next to a complete pair, the source is reported as `synthetic`, origin
-     `mounted`: a mounted synthetic set is never labelled as AFI data.
-3. **Load** with `modules.proc_importers.contract.import_afi(from_raw=…)` after pointing `RASSED_DATA_DIR` at
-   the chosen folder, the same way `platform/conftest.py:37-39` does. `RASSED_DATA_DIR` and the settings cache
-   are restored in a `finally`. The import replaces the tables in one transaction, so a second run leaves the
-   same rows.
-4. **Report.** Human lines in French: source (`données AFI (fichiers clean)`, `données AFI (classeurs bruts)`
-   or `jeu synthétique (simulé), aucune donnée AFI`), reference date, `lots chargés`, `lignes du plan`. With
-   `--json`, a single JSON object `{"source", "origin", "as_of", "tender_lots", "plan_items"}`. **The output
-   holds counts and labels only, never a row value, an object, a path inside `D`, or a URL.**
-5. Exit codes: 0 loaded, 1 error (database unreachable, schema not migrated; the message names the cause
-   without the URL), 2 not the stack's database, 3 ambiguous data folder.
+The command is `platform/app/load_data.py`. Exit codes:
 
-Existing developer volumes predate the marker, so the loader refuses them. `docs/docker.md` gives the
-one-line adoption command (`docker compose exec postgres psql -U afi -d afi -c "ALTER DATABASE afi SET
-afi.stack = 'compose'"`), as well as `docker compose down -v`.
+| Code | Meaning |
+| --- | --- |
+| 0 | loaded |
+| 1 | error |
+| 2 | not the stack's database (no marker) |
+| 3 | ambiguous data folder |
+| 4 | connection options refused |
 
-**Dalila** has no loader and no tables yet: its import from the dump is #25 (open). Per R3, the one command
-loads what loaders exist, which is Rassed's tender tracking and annual plan. `docs/docker.md` says so, and the
-command prints nothing about Dalila.
+1. **Refuse connection options (A1).** Before connecting, exit 4 when:
+   - the URL's query has an `options` or `service` key, in any case; or
+   - the environment has a non-empty `PGOPTIONS` or `PGSERVICE`.
 
-### Builds for CI, smoke, and the context check (R1, R9)
+   Rule: no session-level setting can be injected into the connection that is checked.
+   Tests: `test_url_with_options_is_refused`, `test_pgoptions_env_is_refused`.
+2. **Read the marker from the catalogue, never from the session (A1).** The stack's PostgreSQL image runs
+   `ALTER DATABASE <POSTGRES_DB> SET afi.stack = 'compose'` once, at volume creation, and PostgreSQL stores it
+   in `pg_db_role_setting`. The command reads:
 
-- `scripts/docker/build-images.sh` builds every image exactly as CI should, in one line:
-  1. Run `check-contexts.sh`.
-  2. Run `compose build` (three distinct images, one builder each).
-  3. Check each built image: the user is not root for platform and web; `/srv/data` holds only
-     `rassed/rules`; there is no `.env` anywhere under `/srv` or `/app`; `docker history --no-trunc` contains
-     no `password|secret|token|api_key`, case-insensitive.
+   ```sql
+   SELECT s.setconfig FROM pg_db_role_setting s JOIN pg_database d ON d.oid = s.setdatabase
+   WHERE d.datname = current_database() AND s.setrole = 0
+   ```
 
-  Exit 0 ok, 1 failure, 4 Docker unavailable.
-- `scripts/docker/check-contexts.sh` creates decoy files that must be excluded, unless a file of that name
-  already exists, and records exactly which ones it created:
-  - `data/rassed/raw/zz-context-probe.xlsx`
-  - `data/rassed/clean/zz-context-probe.json`
-  - `data/dalila/zz-context-probe.sql`
-  - `platform/.env.zz-context-probe`
-  - `.env.zz-context-probe`
-  - `web/.env.zz-context-probe`
+   - It accepts only when one element is exactly `afi.stack=compose`. Otherwise it exits 2 before any write.
+   - `current_setting` is never used: a session option can set it, the catalogue it cannot.
+   - The constants `STACK_SETTING = "afi.stack"` and `STACK_MARKER = "compose"` must match the initdb script
+     (`test_initdb_marker_matches_loader`).
+   - Tests:
+     - `test_forged_session_option_is_not_a_marker`: on an unmarked database, a connection opened with
+       `options=-c afi.stack=compose` sees `current_setting` as `compose`, yet `database_marker(conn)` is false.
+     - `test_database_without_marker_is_refused_and_untouched`.
+     - `test_developer_database_with_module_tables_but_no_marker_is_refused`: migrated, with 21 imported lots;
+       exit 2, rows unchanged.
+     - `test_marked_database_loads`.
+     - `test_marker_parsing_boundaries`: `afi.stack=Compose`, `afi.stack=compose ` and `afi.stack=compose2`
+       are refused; another setting beside the marker is ignored.
+3. **Two independent facts: form and origin (A4).** `D` is the mounted folder.
+   - **Form** depends on files only, checked in this order:
+     1. `D/clean/tenders_2026.json` and `D/clean/plan_2026.json` both present: `clean`.
+     2. Else `D/raw/suivi_ao_2026.xlsx` and `D/raw/plan_previsionnel_2026.xlsx` both present: `raw`.
+     3. Else, any one of these four files present: `AmbiguousData`, exit 3, naming the missing file.
+     4. Else: `generated`.
+   - **Origin** depends on the label only: `synthetic` when `D/SYNTHETIC.md` exists or the set is generated,
+     `afi` otherwise.
+   - **The import path follows form only.**
+     - `clean`: loads `D` as it is.
+     - `raw`: copies the two workbooks into a fresh temporary folder, regenerates `clean/` there and loads it.
+       `D` is never written.
+     - `generated`: `write_synthetic_dataset(<temp>, as_of=get_settings().today())`, then loads it.
+   - **The label follows origin only.**
+   - Tests:
+     - `test_four_combinations_origin_and_form`: afi/clean, afi/raw, synthetic/clean and synthetic/raw, all
+       loading 21 lots.
+     - `test_generated_when_nothing_mounted`.
+     - `test_half_pair_is_ambiguous`: each of the four files alone.
+     - `test_clean_wins_over_raw`.
+     - `test_mounted_folder_never_written`.
+4. **Load.** `import_afi(from_raw=(form == "raw"))` runs after `RASSED_DATA_DIR` is pointed at the chosen
+   folder, as `platform/conftest.py:37-39` does. The previous value and the settings cache are restored in
+   `finally`. The import replaces the tables in one transaction (`test_second_run_is_idempotent`).
+5. **Report.**
+   - Human output, in French:
+     - the origin: `données AFI` or `jeu synthétique (simulé), aucune donnée AFI`;
+     - the form: `fichiers clean` or `classeurs bruts`;
+     - the reference date and both counts.
+   - `--json` prints `{"origin", "form", "provenance", "as_of", "tender_lots", "plan_items"}`, where
+     `provenance` is `mounted` or `generated`.
+   - Rule: the output holds counts and labels only, never a row value, a path inside `D`, or a URL
+     (`test_output_holds_counts_and_labels_only`).
 
-  It then sends each real context to BuildKit with `printf 'FROM scratch\nCOPY . /\n' | docker build -f -
-  --output type=tar,dest=- <ctx> | tar -t`, for `.` (with the root `.dockerignore`) and for `web`. It fails if
-  any listed path is under `data/` other than `data/rassed/rules/`, is named `.env` or `.env.*`, or is under
-  `.git/`, `node_modules/` or `.next/`. The created decoys and directories are removed in an `EXIT` trap. This
-  is the Docker-side truth behind the static `.dockerignore` test. It catches `data/dalila/afi.sql` too, which
-  git tracks.
-- `scripts/docker/smoke.sh` (Docker; the dispatcher runs it on this machine) starts a throwaway stack and
-  checks it end to end. The steps are listed under U8.
+A volume created before this change has no marker, so the command refuses it. `docs/docker.md` gives two ways
+out:
+- the adoption command, run inside the stack's own container:
+  `docker compose exec postgres psql -U afi -d afi -c "ALTER DATABASE afi SET afi.stack = 'compose'"`;
+- or `docker compose down -v`.
 
-**Workflow change for the repository owner (R1).** No commit of this plan touches `.github/workflows/`. The
-pull request description carries this, to append under `jobs:` in `.github/workflows/tests.yml`:
+**Dalila** has no loader and no tables (#25, open). Per R3, the one command loads the loaders that exist:
+Rassed's tender tracking and annual plan. The doc says so.
 
-```yaml
-  images:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Build every image (contexts checked, no data, non-root)
-        run: scripts/docker/build-images.sh
-      - name: Start the stack, load the synthetic set, check it, tear down
-        run: scripts/docker/smoke.sh --no-build
-```
+### 5. Web image (R6)
+
+- `next.config.ts` gets `output: "standalone"`.
+- Three stages on `node:22.23.5-bookworm-slim@sha256:be97…`. The build stage copies **named paths only**: those
+  `web/.dockerignore` admits.
+- The run stage holds the standalone server, `.next/static` and `public`, all root-owned, plus a writable
+  `.next/cache` owned by `node`. It runs as `USER node`, with a `HEALTHCHECK` on `/api/health` and
+  `CMD ["node","server.js"]`.
+- It is configured at run time only: `API_URL`, `AUTH_MODE`, `API_SESSION_COOKIE`, `HOSTNAME`, `PORT`. There
+  is no build argument and no `NEXT_PUBLIC_*`.
+- The build needs the network (npm, Google Fonts). At run time the server calls only `API_URL`.
+- The widget is a placeholder: `web/public/widget.js` is a comment with no statement, served at `/widget.js`.
+  Its real bundle is the widget's own work.
+
+### 6. Compose stack (R5, R8)
+
+The file is specified in U5. Its rules:
+- **Health checks.**
+  - Long-running services (`postgres`, `redis`, `fuseki`, `api`, `worker`, `voice`, `web`) have a full health
+    check: `test`, `interval`, `timeout`, `retries`, `start_period`.
+  - One-shot services (`migrate`, `load`) have the health check disabled, `restart: "no"`, and no ports.
+- **Ports.**
+  - Every published port is `${AFI_BIND_ADDRESS:-127.0.0.1}:${X_HOST_PORT:-default}:port`.
+  - The defaults are 5433, 6379, 8000 and 3000. CI's defaults are kept.
+  - `fuseki`, `voice` and `worker` publish nothing.
+- **Images.** External images are pinned by digest.
+- **Fuseki.**
+  - Named volume `fusekidata` at `/fuseki-base`, health on `/$/ping`, no host port, no data.
+  - Its entrypoint is wrapped so the admin password is `FUSEKI_ADMIN_PASSWORD`, or 16 random hex bytes, and
+    is never printed.
+- **Configuration.**
+  - Platform services read `${AFI_ENV_FILE:-.env}` at run time (`required: false`).
+  - `web` and `fuseki` get no `env_file`.
+  - No build `args`. The only credential default in the file is `afi_local` for the local `POSTGRES_PASSWORD`
+    (as today), bound to loopback.
+  - Platform services pin `RASSED_TENDER_SOURCE: db`, `RASSED_DATA_DIR: data/rassed` and
+    `RASSED_RULES_FILE: data/rassed/rules/rules_draft.yaml`.
+  - Only `load` mounts a host path.
+
+### 7. Build script, smoke, workflow change (R1, R9, A5 to A7)
+
+- **`scripts/docker/build-images.sh`** is the one line for CI: `check-contexts.sh`, then `compose build`, then
+  image inspection. Exit codes: 0 ok, 1 failure, 4 Docker unavailable.
+- **`scripts/docker/smoke.sh`** proves the clean-machine path and that both products render (A6), in two
+  phases.
+  - **Phase A: a clean configuration.** It uses `--env-file .env.example` and `AFI_ENV_FILE=.env.example`, so
+    there is no super admin and no provider. Checks:
+    - `up --wait` reaches healthy;
+    - the in-network health and readiness checks pass;
+    - `/widget.js` is served;
+    - two loads both report `synthetic` and 21 lots;
+    - an unmarked second database gives exit 2;
+    - the forged option gives exit 4.
+  - **Phase B: both products render.**
+    - A temporary env file copies `.env.example` and adds `IDENTITY_SUPERADMIN_EMAIL` and a random
+      32-hex-character password. `api` is recreated with it and seeds the super admin.
+    - A script on stdin, run in the network (credentials never on a command line):
+      1. logs in as the super admin;
+      2. invites `smoke-user@example.com` with roles `procurement_officer` and `dalila_admin`;
+      3. accepts the invitation with another random password and logs in as that user;
+      4. requests `/fr/rassed` with the session cookie. It requires 200 plus the French texts of
+         `dashboard.inProgress` and `dashboard.ofTotal` with total 21. These render only after the page read
+         `/tenders`; the failure branch shows `dashboard.unavailableTitle` instead;
+      5. requests `/fr/dalila` and requires 200 plus the text of `pages.dalila`;
+      6. as a negative control, requests `/fr/rassed` without a cookie, which must redirect.
+    - The texts are read from `web/messages/fr.json` at run time.
+    - The accounts disappear with `down -v`, and the env file is deleted in the trap.
+    - The logs are searched for both passwords.
+- **The workflow change for the repository owner.** No commit touches `.github/workflows/`. The pull request
+  description carries this, to append under `jobs:` in `.github/workflows/tests.yml`:
+
+  ```yaml
+    images:
+      runs-on: ubuntu-latest
+      steps:
+        - uses: actions/checkout@v4
+        - name: Build every image (contexts checked on a decoy skeleton, no data, non-root)
+          run: scripts/docker/build-images.sh
+        - name: Start the stack, load the synthetic set, sign in, check both products, tear down
+          run: scripts/docker/smoke.sh --no-build
+  ```
+
+  Both steps resolve the same tag (`dev`; the variable is unset), so the smoke exercises the images just built
+  and inspected.
 
 ## Work units
 
-Paths are relative to the worktree root. No unit installs anything, builds an image, or starts a service: the
-dispatcher provides the Python and Node environments and Docker. Everything user-facing is in French.
+Paths are relative to the worktree root. No unit installs anything, builds an image or starts a service; the
+dispatcher provides the Python and Node environments and Docker. User-facing text is in French; code,
+identifiers and comments are in English.
 
-### U1: Platform image and its health check
+### U1: API readiness
 
-- **Module:** `platform/` (image) and `platform/app` (new entry file)
+- **Module:** `platform/app`
 - **Depends on:** none
-- **Files:** `platform/Dockerfile`, `platform/app/healthcheck.py` (new), `platform/app/tests/test_healthcheck.py` (new)
+- **Files:** `platform/app/readiness.py` (new), `platform/app/api.py`, `platform/app/access.py`,
+  `platform/app/tests/test_readiness.py` (new)
 - **Change:**
-  - `platform/Dockerfile`:
-    - `FROM python:3.12.16-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64`.
-    - Keep the `ENV` line and add `PIP_DISABLE_PIP_VERSION_CHECK=1`.
-    - Keep the same `COPY`s and add `COPY platform/conftest.py ./conftest.py`; keep `pip install -e .`.
-    - Keep `COPY data/rassed/rules /srv/data/rassed/rules` and `COPY eval /srv/eval`. Replace the two comments
-      with the R2 reasoning from the Approach in one line each.
-    - Replace the `useradd`/`chown` line with `RUN useradd --uid 10001 --create-home --shell /usr/sbin/nologin afi`
-      (no `chown`), then `USER 10001`.
-    - `EXPOSE 8000 8001`.
-    - `HEALTHCHECK --interval=15s --timeout=10s --start-period=30s --retries=5 CMD ["python", "-m",
-      "app.healthcheck", "api"]`.
-    - Keep the `CMD`.
-    - Update the header comment: build from the repo root; no data baked in except the rule catalogue and the
-      invented evaluation sets, with the reason for each.
-  - `platform/app/healthcheck.py`: a module docstring, then:
-    - `check_http(url: str, timeout: float = 3.0) -> bool`: `urllib.request`, true only on status 200.
-    - `check_database() -> bool`: `kernel.db.db_available()`, catching every exception.
-    - `check_redis(timeout: float = 2.0) -> bool`: `redis.Redis.from_url(get_settings().redis_url,
-      socket_timeout=timeout, socket_connect_timeout=timeout).ping()`, catching every exception.
-    - `check_worker(timeout: float = 5.0) -> bool`: `from app.worker import app as celery_app`;
-      `celery_app.control.ping(destination=[f"celery@{socket.gethostname()}"], timeout=timeout)` is non-empty.
-      Use the name Celery actually exposes in `platform/app/worker.py`; read it, do not guess.
-    - `main(argv: list[str] | None = None) -> int`: argparse with a positional `mode` in
-      `{api, voice, worker}` and an optional `--url`. The defaults are `http://127.0.0.1:8000/health` for api
-      and `http://127.0.0.1:8001/health` for voice. Run the checks for the mode in the order the Approach
-      gives, stop at the first failure, print `ok` or `unhealthy: <http|database|redis|worker>`, and return
-      0 or 1. Never print a URL, host or exception text.
-    - `if __name__ == "__main__": sys.exit(main())`.
-    - Imports only stdlib, `kernel`, `redis`, and `app.worker` (lazily, in `check_worker`). No `modules.*` import.
-- **Tests:** `platform/app/tests/test_healthcheck.py`. Use a stdlib `http.server` stub on `127.0.0.1:0` in a
-  thread for HTTP.
-  - `test_http_200_is_healthy`, `test_http_503_is_unhealthy`, `test_closed_port_is_unhealthy`.
-  - `test_http_answer_slower_than_timeout_is_unhealthy_within_bound`: the stub sleeps 5 s; `check_http(...,
-    timeout=1)` returns false and the call takes under 3 s.
-  - `test_degraded_body_with_200_is_healthy`: providers unconfigured is a supported state.
-  - `test_api_mode_fails_when_database_unreachable`: monkeypatch `DATABASE_URL` to a closed local port, clear
-    the `get_settings` and `get_engine` caches, and restore them afterwards. `main(["api", "--url", stub])`
-    returns 1 and prints `unhealthy: database`.
-  - `test_api_mode_passes_with_live_database_and_redis`: marked `integration` and `redis`. CI provides both.
-  - `test_worker_mode_without_a_worker_is_unhealthy`: marked `redis`; no worker is running for this hostname.
-  - `test_output_never_contains_url_or_password`: with a `DATABASE_URL` holding a recognisable password and a
-    closed port, the captured output contains neither the password nor the host.
-  - No test may skip: integration and redis tests rely on CI's services, as existing ones do.
-- **Done when:** `cd platform && lint-imports && pytest app/tests/test_healthcheck.py -rs` is green.
+  - `readiness.py`:
+    - `ACCEPTED_STATUSES = frozenset({"ok", "stub", "degraded"})`.
+    - `check_database() -> bool`.
+    - `check_migrations() -> bool`: `kernel.migrations.current(engine=get_engine()) == _heads()`, where
+      `_heads` is an `lru_cache` wrapper of `kernel.migrations.heads()`. Any exception means false.
+    - `check_redis(timeout=2.0) -> bool`.
+    - `modules_acceptable(statuses: dict[str, str]) -> bool`.
+    - `readiness(statuses: dict[str, str]) -> dict`: returns `{"ready": bool, "failed": [...]}` in the order
+      of Approach §3. When the database fails, `migrations` is added without a query.
+  - `api.py`: add, after the `/health` route (`:65-70`):
+
+    ```python
+    @app.get("/ready", tags=["health"])
+    def ready() -> JSONResponse:
+        result = readiness.readiness({n: module_health(n).status for n in MODULES})
+        return JSONResponse(result, status_code=200 if result["ready"] else 503)
+    ```
+
+    Import `JSONResponse` from `fastapi.responses` and `from app import readiness`. Change nothing else.
+  - `access.py`: add `("GET", "/ready"): PUBLIC,` beside `("GET", "/health")` (`:30`).
+- **Tests** (`app/tests/test_readiness.py`). Integration tests use a temporary database, migrated as in
+  `modules/proc_importers/tests/test_importers.py:24-36`, then `configured_database(url)`.
+  - `test_unmigrated_database_is_not_ready`: `failed == ["migrations"]`.
+  - `test_owner_behind_head_is_not_ready`: migrate, then set one owner's `alembic_version` to another value.
+  - `test_migrated_database_with_redis_is_ready`: through `TestClient`, `/ready` returns 200. This is the CI
+    evidence that no module is `down` on a migrated, empty database with no provider. Mark `integration` and
+    `redis`.
+  - `test_module_down_is_not_ready`, `test_degraded_and_stub_are_accepted`, `test_unknown_status_fails_closed`.
+  - `test_unreachable_database_is_not_ready_within_bound`: closed port; under 6 s;
+    `failed[:2] == ["database", "migrations"]`.
+  - `test_unreachable_redis_is_not_ready`.
+  - `test_ready_route_is_public_and_returns_503_without_detail`: a monkeypatched failing check, no session, no
+    URL and no exception text in the body.
+  - The existing `app/tests/test_access.py`, which checks that every route has a policy, stays green.
+- **Done when:** `cd platform && lint-imports && pytest app/tests/test_readiness.py app/tests/test_access.py
+  app/tests/test_api.py -rs` is green.
 
 ### U2: The data command
 
-- **Module:** `platform/app` (new entry file)
-- **Depends on:** none (uses the existing `modules.proc_importers.contract` and `kernel`)
+- **Module:** `platform/app`
+- **Depends on:** none
 - **Files:** `platform/app/load_data.py` (new), `platform/app/tests/test_load_data.py` (new)
-- **Change:** `platform/app/load_data.py`, as specified in "One command loads the data" in the Approach:
-  - Constants: `STACK_SETTING = "afi.stack"`, `STACK_MARKER = "compose"`, `CLEAN_FILES =
-    ("tenders_2026.json", "plan_2026.json")`, `RAW_FILES = ("suivi_ao_2026.xlsx", "plan_previsionnel_2026.xlsx")`,
-    exit codes `LOADED=0`, `FAILED=1`, `NOT_STACK_DATABASE=2`, `AMBIGUOUS_DATA=3`.
-  - `is_stack_marker(value: str | None) -> bool`: true only for exactly `"compose"`.
-  - `database_marker() -> str | None`: `SELECT current_setting('afi.stack', true)` on `kernel.db.get_engine()`.
-  - `class AmbiguousData(Exception)` carries the missing file name only.
-  - `choose_source(data_dir: Path) -> Source`: `Source` is a small frozen dataclass with
-    `kind: Literal["afi_clean","afi_raw","synthetic"]` and `origin: Literal["mounted","generated"]`. It
-    applies the rules of step 2 in order and raises `AmbiguousData`. A missing `data_dir` counts as empty.
-  - `load(data_dir: Path) -> dict`: the marker check first, then the source, then the import in a temporary
-    folder where needed (`tempfile.TemporaryDirectory`).
-    - Point `RASSED_DATA_DIR` at the folder and call `kernel.config.get_settings.cache_clear()`.
-    - Call `import_afi(from_raw=(kind == "afi_raw"))`.
-    - Restore the previous `RASSED_DATA_DIR` value (or remove it) and clear the cache in `finally`.
-    - Return `{"source", "origin", "as_of", "tender_lots", "plan_items"}`, with values from `ImportReport`.
-  - `main(argv=None) -> int`: `--data-dir` (default: the env var `AFI_LOAD_DATA_DIR`, else `/srv/afi-data`) and
-    `--json`. Map the outcomes to the exit codes. Print the French lines or the JSON. A raised exception whose
-    class name is `SchemaNotMigrated` maps to 1 with "lancez d'abord les migrations"; any other exception
-    prints its class name only.
-  - `if __name__ == "__main__": sys.exit(main())`.
-  - Import only `kernel.*` and `modules.proc_importers.contract`, which import-linter allows.
-- **Tests:** `platform/app/tests/test_load_data.py`.
-  - Unit tests, no database:
-    - `test_choose_source_empty_or_missing_dir_is_synthetic`
-    - `test_choose_source_clean_pair_is_afi_clean`
-    - `test_choose_source_clean_pair_wins_over_raw`
-    - `test_choose_source_raw_pair_without_clean_is_afi_raw`
-    - `test_choose_source_single_clean_file_is_ambiguous` (each of the two files alone)
-    - `test_choose_source_single_raw_file_is_ambiguous`
-    - `test_choose_source_mounted_synthetic_set_is_labelled_synthetic`
-    - `test_marker_accepts_only_exact_value`: `None`, `""`, `"Compose"`, `" compose"`, `"compose "` and
-      `"compose2"` are refused; `"compose"` is accepted.
-
-    Build the folders by calling `write_synthetic_dataset` into `tmp_path` and deleting files, so the files
-    have the real shape.
-  - `integration` tests: `temporary_database()`, then migrate it exactly as
-    `platform/modules/proc_importers/tests/test_importers.py:24-36` does (`upgrade(engine=guarded_engine(url))`), then
-    `ALTER DATABASE <name> SET afi.stack = 'compose'` on an AUTOCOMMIT connection (skipped only in the refusal
-    test), then `configured_database(url)`.
-    - `test_refuses_database_without_marker_and_writes_nothing`: exit 2; `proc_contracts.tender_lots` count
-      is 0; the output contains no part of the URL.
-    - `test_loads_synthetic_when_folder_empty`: exit 0; `source == "synthetic"`; 21 lots and 11 plan items; the
-      human output contains `simulé`.
-    - `test_second_run_is_idempotent`: two runs, the same counts, and the table still holds 21 rows.
-    - `test_mounted_clean_files_load_as_afi_data_and_folder_untouched`: synthetic set minus `SYNTHETIC.md`;
-      `source == "afi_clean"`; the folder's file list and mtimes are unchanged.
-    - `test_raw_only_never_writes_into_mounted_folder`: no `clean/` appears in the folder.
-    - `test_ambiguous_folder_exits_3_and_writes_nothing`.
-    - `test_output_holds_counts_and_labels_only`: the output contains no `Objet fictif` and no lot reference
-      string from the synthetic set.
-    - `test_settings_restored_after_run`: `RASSED_DATA_DIR` equals its value before the run (conftest's
-      synthetic folder).
+- **Change:** as in Approach §4.
+  - Constants:
+    - `STACK_SETTING`, `STACK_MARKER`, `CLEAN_FILES`, `RAW_FILES`;
+    - `LOADED=0`, `FAILED=1`, `NOT_STACK_DATABASE=2`, `AMBIGUOUS_DATA=3`, `CONNECTION_OPTIONS_REFUSED=4`.
+  - Functions:
+    - `refuse_connection_options(url: str, env: Mapping[str, str]) -> None`: raises
+      `ConnectionOptionsRefused`. Parse the URL with `sqlalchemy.engine.make_url`.
+    - `database_marker(conn) -> bool`: the catalogue query.
+    - `marker_in(setconfig: list[str] | None) -> bool`.
+    - `choose_source(data_dir: Path) -> Source`: a frozen dataclass with `origin`, `form` and `provenance`.
+      Raises `AmbiguousData`.
+    - `load(data_dir: Path) -> dict`.
+    - `build_parser() -> argparse.ArgumentParser`: `--data-dir` (default `$AFI_LOAD_DATA_DIR` or
+      `/srv/afi-data`) and `--json`.
+    - `main(argv=None) -> int`.
+  - Errors: a `SchemaNotMigrated` exception, matched by class name, gives exit 1 with "lancez d'abord les
+    migrations". Any other exception prints its class name only.
+  - Imports: `kernel.*`, `sqlalchemy`, `modules.proc_importers.contract`, nothing else.
+- **Tests** (`app/tests/test_load_data.py`):
+  - **Unit.** Folders are built with `write_synthetic_dataset` into `tmp_path`, then files are deleted, so
+    their shape is real.
+    - `test_url_with_options_is_refused`: `options`, `OPTIONS`, `service`, an empty `options=`.
+    - `test_pgoptions_env_is_refused`: `PGOPTIONS` and `PGSERVICE`.
+    - `test_plain_url_is_accepted`.
+    - `test_marker_parsing_boundaries`.
+    - `test_half_pair_is_ambiguous`: parametrised over the four files.
+    - `test_clean_wins_over_raw`.
+    - `test_generated_when_nothing_mounted`: missing folder and empty folder.
+    - `test_origin_follows_synthetic_label_only`.
+  - **Integration.** Temporary database, migrated. The marker is set where needed with an AUTOCOMMIT
+    `ALTER DATABASE <name> SET afi.stack = 'compose'`.
+    - `test_forged_session_option_is_not_a_marker`
+    - `test_database_without_marker_is_refused_and_untouched`
+    - `test_developer_database_with_module_tables_but_no_marker_is_refused`
+    - `test_marked_database_loads`
+    - `test_four_combinations_origin_and_form`
+    - `test_second_run_is_idempotent`: 21 rows after two runs.
+    - `test_mounted_folder_never_written`: the file list and mtimes are unchanged, for clean and for raw.
+    - `test_output_holds_counts_and_labels_only`: no `Objet fictif`, no lot reference, no part of the URL.
+    - `test_settings_restored_after_run`
   - No test may skip.
-- **Done when:** `cd platform && lint-imports && pytest app/tests/test_load_data.py -rs` is green with
-  PostgreSQL up.
+- **Done when:** `cd platform && lint-imports && pytest app/tests/test_load_data.py -rs` is green.
 
-### U3: Web image, health route, widget placeholder
+### U10: Health check command
+
+- **Module:** `platform/app`
+- **Depends on:** none. It calls `/ready` over HTTP, and its tests use a stub server.
+- **Files:** `platform/app/healthcheck.py` (new), `platform/app/tests/test_healthcheck.py` (new)
+- **Change:** `python -m app.healthcheck {api|voice|worker} [--url URL]`.
+  - `check_http(url, timeout) -> bool`: true on 200 only.
+  - `check_redis(timeout=2.0)` and `check_database()`.
+  - `round_trip(celery_app, queue: str, timeout: float = 5.0) -> bool`:
+    `celery_app.send_task("platform.ping", queue=queue, expires=timeout)`, then `.get(timeout=timeout) ==
+    "pong"`, with `forget()` in `finally`. Any exception means false.
+  - `main(argv=None) -> int`, per mode:
+    - `api`: `check_http(url or "http://127.0.0.1:8000/ready", 8.0)`.
+    - `voice`: `check_http(url or "http://127.0.0.1:8001/health", 3.0)` and `check_redis()`.
+    - `worker`: `round_trip(app.worker.celery, app.worker.celery.conf.task_default_queue)` and
+      `check_database()`, with `app.worker` imported lazily in this branch.
+  - It prints `ok` or `unhealthy: <http|redis|database|worker>`, never a URL, host or exception text.
+- **Tests** (`app/tests/test_healthcheck.py`):
+  - `test_http_200_is_healthy`, `test_http_503_is_unhealthy`, `test_closed_port_is_unhealthy`.
+  - `test_slow_answer_is_unhealthy_within_bound`: a stub that waits 5 s, a 1 s timeout; false in under 3 s.
+  - `test_round_trip_passes_with_live_worker`: a minimal Celery app on CI's Redis with a unique queue and a
+    task named `platform.ping` returning `"pong"`, served by
+    `celery.contrib.testing.worker.start_worker(app, perform_ping_check=False)`. Mark `redis`.
+  - `test_round_trip_fails_after_consumer_cancelled_while_control_ping_answers`: the same setup, then
+    `app.control.cancel_consumer(queue, destination=[worker hostname], reply=True)`. Afterwards
+    `app.control.ping(destination=[...])` is non-empty and `round_trip(...)` is false, within 8 s. Mark `redis`.
+  - `test_round_trip_without_worker_is_false_within_bound`. Mark `redis`.
+  - `test_output_never_contains_url_or_password`.
+- **Done when:** `cd platform && lint-imports && pytest app/tests/test_healthcheck.py -rs` is green.
+
+### U3a: Web image
 
 - **Module:** `web/`
 - **Depends on:** none
-- **Files:** `web/Dockerfile` (new), `web/.dockerignore` (new), `web/next.config.ts`,
-  `web/app/api/health/route.ts` (new), `web/public/widget.js` (new), `web/tests/container.test.ts` (new)
+- **Files:** `web/Dockerfile` (new), `web/.dockerignore` (new), `web/next.config.ts`
 - **Change:**
-  - `next.config.ts`: add `output: "standalone"` next to `poweredByHeader: false`. Change nothing else.
-  - `Dockerfile`: as described in the Approach.
-    - Three stages, all `FROM node:22.23.5-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb`.
+  - `next.config.ts`: add `output: "standalone"`. Change nothing else.
+  - `.dockerignore`: the allowlist of Approach §2, then the secret block.
+  - `Dockerfile`: three stages, each
+    `FROM node:22.23.5-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb`.
     - `deps` stage: `COPY package.json package-lock.json .npmrc ./`, then `RUN npm ci`.
-    - `build` stage: `COPY --from=deps /app/node_modules ./node_modules`, `COPY . .`, and
-      `NEXT_TELEMETRY_DISABLED=1`, then `RUN npm run build`.
-    - `run` stage: `NODE_ENV=production`, `NEXT_TELEMETRY_DISABLED=1`, `HOSTNAME=0.0.0.0`, `PORT=3000`.
-      Copy `.next/standalone` to `./`, `.next/static` to `./.next/static`, and `public` to `./public`.
-      `RUN mkdir -p .next/cache && chown node:node .next/cache`. `USER node`, `EXPOSE 3000`.
-    - `HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=5 CMD ["node", "-e",
-      "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.status===200?0:1)).catch(()=>process.exit(1))"]`.
-    - `CMD ["node", "server.js"]`.
-    - No `ARG`, and no `ENV` holding anything secret-like.
-  - `.dockerignore`: `node_modules`, `.next`, `.env`, `.env.*`, `AGENTS.md`, `.git`, `*.log`, `next-env.d.ts`.
-  - `app/api/health/route.ts`:
-    - `export const dynamic = "force-dynamic"`.
-    - `GET` reads `process.env.API_URL ?? "http://localhost:8000"`.
-    - It fetches `${base}/health` with `cache: "no-store"` and `signal: AbortSignal.timeout(2000)`.
-    - It returns `Response.json({status:"ok", api:"ok"})` on 200, and `Response.json({status:"degraded",
-      api:"unreachable"}, {status: 503})` otherwise, rejection and timeout included.
-    - The body never contains the base URL.
-  - `public/widget.js`: a block comment in French ("Emplacement du widget : le widget n'est pas encore
-    construit…"), under 1 KB. No statement, no URL.
-- **Tests:** `web/tests/container.test.ts` (vitest, node environment, `fetch` mocked):
-  - `health returns 200 when the API answers 200`.
-  - `health returns 503 when the API answers 500`.
-  - `health returns 503 when fetch rejects`.
-  - `health returns 503 when the API is slower than 2 s`: a mocked fetch that honours the abort signal; fake
-    timers if needed.
-  - `health body never contains API_URL`: set it to `http://hidden-host:1234`.
-  - `health calls the default URL when API_URL is unset`.
-  - `next config uses standalone output`: import the default export of `next.config.ts` and check `output`.
-  - `widget placeholder exists, is small and holds no URL or code`: under 1 KB; no `http`, no `fetch`, no `(`
-    outside the comment.
-- **Done when:** `cd web && npm run typecheck && npm test && npm run build` is green.
+    - `build` stage, with `NEXT_TELEMETRY_DISABLED=1`:
+      - `COPY --from=deps /app/node_modules ./node_modules`;
+      - `COPY package.json package-lock.json .npmrc next.config.ts tsconfig.json proxy.ts ./`;
+      - one `COPY <dir> ./<dir>` each for `app`, `components`, `i18n`, `lib`, `messages` and `public`;
+      - `RUN npm run build`.
+    - `run` stage:
+      - `ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOSTNAME=0.0.0.0 PORT=3000`;
+      - copy `.next/standalone` to `./`, `.next/static` to `./.next/static`, `public` to `./public`;
+      - `RUN mkdir -p .next/cache && chown node:node .next/cache`;
+      - `USER node`, `EXPOSE 3000`;
+      - `HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=5 CMD ["node","-e","fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.status===200?0:1)).catch(()=>process.exit(1))"]`;
+      - `CMD ["node","server.js"]`.
+    - No `ARG`, no `ADD`, no `COPY . .`.
+- **Tests:** U6a (the web context cases); U6b (`test_web_copies_only_allowed_sources`,
+  `test_next_config_is_standalone`, `test_final_user_is_not_root`). The dispatcher builds the image.
+- **Done when:** `cd web && npm run typecheck && npm run build` is green.
 
-### U4: PostgreSQL image, pinned and marked
+### U3b: Web health route and widget placeholder
 
-- **Module:** `docker/postgres`
+- **Module:** `web/`
 - **Depends on:** none
-- **Files:** `docker/postgres/Dockerfile`, `docker/postgres/initdb/20-afi-stack-marker.sh` (new)
+- **Files:** `web/app/api/health/route.ts` (new), `web/public/widget.js` (new), `web/tests/health.test.ts` (new)
 - **Change:**
-  - `Dockerfile`:
+  - `route.ts`:
+    - `export const dynamic = "force-dynamic"`.
+    - `GET` fetches `${process.env.API_URL ?? "http://localhost:8000"}/ready` with `cache: "no-store"` and
+      `signal: AbortSignal.timeout(2000)`.
+    - On 200 it returns `Response.json({status:"ok", api:"ready"})`.
+    - In every other case it returns `Response.json({status:"unavailable", api:"not_ready"}, {status: 503})`:
+      a 503 from the API, a 500, a rejection, a timeout.
+    - The body never holds the URL.
+  - `widget.js`: one French block comment saying the widget is not built yet. Under 1 KB, no statement, no URL.
+- **Tests** (`web/tests/health.test.ts`, vitest, `fetch` mocked):
+  - `200 when /ready answers 200`
+  - `503 when /ready answers 503`
+  - `503 when the API answers 500`
+  - `503 when fetch rejects`
+  - `503 when the API is slower than 2 s`: the mock honours the abort signal.
+  - `calls /ready, not /health`
+  - `body never contains API_URL`
+  - `widget placeholder is small and has no code or URL`
+- **Done when:** `cd web && npm run typecheck && npm test` is green.
+
+### U4: Platform and PostgreSQL images
+
+- **Module:** `platform/` (image), `docker/postgres`
+- **Depends on:** none
+- **Files:** `platform/Dockerfile`, `docker/postgres/Dockerfile`, `docker/postgres/.dockerignore` (new),
+  `docker/postgres/initdb/20-afi-stack-marker.sh` (new)
+- **Change:**
+  - `platform/Dockerfile`:
+    - `FROM python:3.12.16-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64`.
+    - Add `PIP_DISABLE_PIP_VERSION_CHECK=1`.
+    - Keep the copies of `platform/{pyproject.toml,app,kernel,modules,scripts}`, and add
+      `COPY platform/conftest.py ./conftest.py`.
+    - Keep `pip install -e .`.
+    - Keep the copies of `data/rassed/rules` and `eval`, with one-line reasons (Approach §2).
+    - `RUN useradd --uid 10001 --create-home --shell /usr/sbin/nologin afi`, with **no** `chown`, then
+      `USER 10001`.
+    - `EXPOSE 8000 8001`.
+    - `HEALTHCHECK --interval=15s --timeout=10s --start-period=30s --retries=5 CMD ["python","-m","app.healthcheck","api"]`.
+    - `CMD` unchanged.
+  - `docker/postgres/Dockerfile`:
     - `FROM postgis/postgis:16-3.6@sha256:d07ce3f06f657b6516c7511412232e97174d7e9dcf4c9fe520109b682b44a201`.
-    - Keep the pgvector install and the removal of `10_postgis.sh`.
+    - Keep the pgvector install and the init-script removal.
     - Add `COPY initdb/20-afi-stack-marker.sh /docker-entrypoint-initdb.d/20-afi-stack-marker.sh`.
-    - Add a comment that the server process runs as `postgres`: the base entrypoint drops root before
-      starting it, and setting `user:` in Compose would break volume initialisation on Docker Desktop.
-  - `20-afi-stack-marker.sh` (LF, POSIX sh; the base entrypoint sources it, so it needs no exec bit), exactly:
+    - Add a comment: the server runs as `postgres` (the base entrypoint drops root); do not set `user:` in
+      Compose.
+  - `docker/postgres/.dockerignore`: `*`, `!Dockerfile`, `!initdb/20-afi-stack-marker.sh`, then the secret
+    block.
+  - `20-afi-stack-marker.sh`: LF line endings, POSIX `sh`, no exec bit needed (the base entrypoint sources
+    `.sh` files). Exactly:
 
     ```sh
     #!/bin/sh
-    # Marks this database as the Compose stack's own: the data command (python -m app.load_data)
-    # refuses any database without this setting. Runs once, when the data volume is created.
+    # Marks this database as the Compose stack's own, in the catalogue (pg_db_role_setting): the data
+    # command refuses any database without it. Runs once, when the data volume is created.
     set -eu
     psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<'SQL'
     SELECT format('ALTER DATABASE %I SET afi.stack = %L', current_database(), 'compose') \gexec
     SQL
     ```
-- **Tests:** static checks in U6 (`test_initdb_marker_matches_loader`, `test_every_from_is_pinned`,
-  `test_shell_files_are_lf_and_parse`). Behaviour is covered by U2's integration tests, which set the same
-  setting, and by U8's smoke, which loads into the marked database and is refused on an unmarked one.
-- **Done when:** the U6 tests pass. The image itself is built by the dispatcher through `build-images.sh`.
+- **Tests:**
+  - U6b: `test_every_from_is_pinned`, `test_final_user_is_not_root`,
+    `test_platform_copies_only_allowed_sources`, `test_initdb_marker_matches_loader`,
+    `test_shell_files_are_lf_and_parse`.
+  - U6a: the postgres context cases.
+  - Behaviour: U2's integration tests and the smoke.
+- **Done when:** the U6 tests pass. The dispatcher builds the images.
 
 ### U5: Compose file, root build context, environment example
 
 - **Module:** repository root
-- **Depends on:** none (names fixed by this plan: `app.healthcheck`, `app.load_data`, `web/Dockerfile`,
-  `docker/postgres/initdb`)
+- **Depends on:** none. The names it uses are fixed by this plan.
 - **Files:** `docker-compose.yml`, `.dockerignore`, `.env.example`
 - **Change:**
-  - `docker-compose.yml`, in this shape. Keep comments short and in English like the current file.
+  - `docker-compose.yml`. The shape is below; write it in normal block YAML, with short English comments.
 
     ```yaml
     x-platform: &platform
       image: afi-platform:${AFI_IMAGE_TAG:-dev}
-      pull_policy: never            # built once, by the api service
-      env_file:
-        - path: ${AFI_ENV_FILE:-.env}
-          required: false
+      pull_policy: never                    # built once, by the api service
+      env_file: [{path: "${AFI_ENV_FILE:-.env}", required: false}]
       environment: &platform-env
         DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-afi}:${POSTGRES_PASSWORD:-afi_local}@postgres:5432/${POSTGRES_DB:-afi}
         REDIS_URL: redis://redis:6379/0
@@ -590,426 +780,510 @@ dispatcher provides the Python and Node environments and Docker. Everything user
         RASSED_TENDER_SOURCE: db
         RASSED_DATA_DIR: data/rassed
         RASSED_RULES_FILE: data/rassed/rules/rules_draft.yaml
-
     services:
-      postgres:            # build docker/postgres, image afi-postgres:${AFI_IMAGE_TAG:-dev}, same env as today
-        ports: ["${AFI_BIND_ADDRESS:-127.0.0.1}:${POSTGRES_HOST_PORT:-5433}:5432"]
-        healthcheck: pg_isready -h 127.0.0.1 -U ... -d ...; interval 5s, timeout 5s, retries 12, start_period 30s
-      redis:               # redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
-        ports: ["${AFI_BIND_ADDRESS:-127.0.0.1}:${REDIS_HOST_PORT:-6379}:6379"]
-        healthcheck: redis-cli ping; interval 5s, timeout 3s, retries 10, start_period 10s
-      fuseki:              # secoresearch/fuseki:5.2.0@sha256:7f0529c7870e2d4119fc3a654ac3df051618fc19b3da72fa8894d3bc6b31dd37
+      postgres:  # build: {context: docker/postgres}; image afi-postgres:${AFI_IMAGE_TAG:-dev}; POSTGRES_* env as today
+                 # ports ["${AFI_BIND_ADDRESS:-127.0.0.1}:${POSTGRES_HOST_PORT:-5433}:5432"]; volume pgdata
+                 # healthcheck CMD-SHELL "pg_isready -h 127.0.0.1 -U ${POSTGRES_USER:-afi} -d ${POSTGRES_DB:-afi}"; 5s/5s/12/30s
+      redis:     # image redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+                 # ports ["${AFI_BIND_ADDRESS:-127.0.0.1}:${REDIS_HOST_PORT:-6379}:6379"]; healthcheck redis-cli ping; 5s/3s/10/10s
+      fuseki:    # image secoresearch/fuseki:5.2.0@sha256:7f0529c7870e2d4119fc3a654ac3df051618fc19b3da72fa8894d3bc6b31dd37
         entrypoint: ["sh", "-c", "export ADMIN_PASSWORD=\"$${FUSEKI_ADMIN_PASSWORD:-$$(od -An -tx1 -N16 /dev/urandom | tr -d ' \\n')}\"; exec /docker-entrypoint.sh \"$$@\"", "fuseki"]
         command: ["java", "-cp", "*:/javalibs/*", "org.apache.jena.fuseki.cmd.FusekiCmd"]
         environment: {FUSEKI_ADMIN_PASSWORD: "${FUSEKI_ADMIN_PASSWORD:-}"}
-        volumes: [fusekidata:/fuseki-base]
-        healthcheck: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3030/$$/ping >/dev/null || exit 1"]; interval 10s, timeout 5s, retries 10, start_period 30s
-        # no ports: no module uses Fuseki yet
-      migrate:  {<<: *platform, command: [python, -m, kernel.migrations, upgrade], restart: "no", depends_on: postgres healthy}
-      api:
-        <<: *platform
-        build: {context: ., dockerfile: platform/Dockerfile}
-        pull_policy: missing
-        command: [uvicorn, app.api:app, --host, 0.0.0.0, --port, "8000"]
-        depends_on: postgres healthy, redis healthy, migrate completed_successfully
-        ports: ["${AFI_BIND_ADDRESS:-127.0.0.1}:${API_HOST_PORT:-8000}:8000"]
-        healthcheck: [CMD, python, -m, app.healthcheck, api]; interval 15s, timeout 10s, retries 5, start_period 30s
-      worker:
-        <<: *platform
-        command: [celery, -A, app.worker, worker, -B, -s, /tmp/celerybeat-schedule, --loglevel=info]   # -B: daily alert schedule (07:00 Tunis)
-        depends_on: same as api
-        healthcheck: [CMD, python, -m, app.healthcheck, worker]; interval 30s, timeout 20s, retries 3, start_period 60s
-      voice:
-        <<: *platform
-        command: [uvicorn, app.voice:app, --host, 0.0.0.0, --port, "8001"]
-        depends_on: redis healthy, migrate completed_successfully
-        healthcheck: [CMD, python, -m, app.healthcheck, voice]; interval 15s, timeout 10s, retries 5, start_period 30s
-      web:
-        build: {context: web}
-        image: afi-web:${AFI_IMAGE_TAG:-dev}
-        environment: {API_URL: "http://api:8000", AUTH_MODE: api, API_SESSION_COOKIE: "${API_SESSION_COOKIE:-afi_session}", HOSTNAME: 0.0.0.0, PORT: "3000"}
-        depends_on: api healthy
-        ports: ["${AFI_BIND_ADDRESS:-127.0.0.1}:${WEB_HOST_PORT:-3000}:3000"]
-        healthcheck: the node fetch command of web/Dockerfile; interval 15s, timeout 5s, retries 5, start_period 20s
-      load:
-        <<: *platform
-        profiles: [tools]
-        command: [python, -m, app.load_data]
-        restart: "no"
-        environment: {<<: *platform-env, AFI_LOAD_DATA_DIR: /srv/afi-data}
-        volumes: ["${AFI_DATA_DIR:-./data/rassed}:/srv/afi-data:ro"]
-        depends_on: postgres healthy, migrate completed_successfully
-
+        volumes: ["fusekidata:/fuseki-base"]
+        healthcheck: {test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3030/$$/ping >/dev/null || exit 1"], interval: 10s, timeout: 5s, retries: 10, start_period: 30s}
+                 # no ports: no module uses Fuseki yet
+      migrate:   # <<: *platform; command [python, -m, kernel.migrations, upgrade]; restart "no"; healthcheck {disable: true}; depends_on postgres healthy
+      api:       # <<: *platform; build {context: ., dockerfile: platform/Dockerfile}; pull_policy: missing
+                 # command [uvicorn, app.api:app, --host, 0.0.0.0, --port, "8000"]
+                 # depends_on postgres healthy, redis healthy, migrate completed_successfully
+                 # ports ["${AFI_BIND_ADDRESS:-127.0.0.1}:${API_HOST_PORT:-8000}:8000"]
+                 # healthcheck [CMD, python, -m, app.healthcheck, api]; 15s/10s/5/30s
+      worker:    # <<: *platform; command [celery, -A, app.worker, worker, -B, -s, /tmp/celerybeat-schedule, --loglevel=info]
+                 # depends_on as api; healthcheck [CMD, python, -m, app.healthcheck, worker]; 30s/20s/3/60s
+      voice:     # <<: *platform; command [uvicorn, app.voice:app, --host, 0.0.0.0, --port, "8001"]
+                 # depends_on redis healthy, migrate completed_successfully; healthcheck [CMD, python, -m, app.healthcheck, voice]; 15s/10s/5/30s
+      web:       # build {context: web}; image afi-web:${AFI_IMAGE_TAG:-dev}
+                 # environment API_URL http://api:8000, AUTH_MODE api, API_SESSION_COOKIE ${API_SESSION_COOKIE:-afi_session}, HOSTNAME 0.0.0.0, PORT "3000"
+                 # depends_on api healthy; ports ["${AFI_BIND_ADDRESS:-127.0.0.1}:${WEB_HOST_PORT:-3000}:3000"]
+                 # healthcheck: the node command of web/Dockerfile; 15s/5s/5/20s
+      load:      # <<: *platform; profiles [tools]; entrypoint [python, -m, app.load_data]; command []; restart "no"
+                 # healthcheck {disable: true}; environment {<<: *platform-env, AFI_LOAD_DATA_DIR: /srv/afi-data}
+                 # volumes ["${AFI_DATA_DIR:-./data/rassed}:/srv/afi-data:ro"]; depends_on postgres healthy, migrate completed_successfully
     volumes: {pgdata: {}, fusekidata: {}}
     ```
 
-    Write it out in normal block YAML. The inline shorthand above is for the plan only. Run
-    `python -c "import yaml,sys; yaml.safe_load(open('docker-compose.yml'))"` to confirm it parses. Do not run Docker.
-  - `.dockerignore`: the allowlist given in the Approach, with a header comment saying that the build context
-    holds only what the platform image copies and that AFI's data never reaches the daemon. The
-    `docker/postgres` and `web` contexts are separate.
-  - `.env.example`: append a section `# Pile Docker (docker compose)` with:
+    Confirm it parses with `python -c "import yaml; yaml.safe_load(open('docker-compose.yml'))"`. Do not run
+    Docker.
+  - `.dockerignore`: the root allowlist of Approach §2, then the secret block, under a header comment.
+  - `.env.example`: append a section `# Pile Docker (docker compose)` with these lines, each with a one-line
+    French comment:
     - `AFI_IMAGE_TAG=dev`
     - `AFI_BIND_ADDRESS=127.0.0.1`
     - `API_HOST_PORT=8000`
     - `REDIS_HOST_PORT=6379`
     - `WEB_HOST_PORT=3000`
     - `AFI_DATA_DIR=./data/rassed`
-    - `FUSEKI_ADMIN_PASSWORD=`
+    - `FUSEKI_ADMIN_PASSWORD=`: it stays empty (a random one is generated at each start); when set, letters
+      and digits only.
 
-    Give each a one-line French comment. Say that `FUSEKI_ADMIN_PASSWORD` stays empty here (a random one is
-    generated at each start) and, when set, holds letters and digits only. Do not change existing lines.
-- **Tests:** U6.
-- **Done when:** the file parses as YAML. The U6 tests check the rest.
+    Existing lines are unchanged.
+- **Tests:** U6a and U6b.
+- **Done when:** the file parses as YAML.
 
-### U6: Ops tests, run in CI without Docker
-
-- **Module:** `platform/ops_tests` (new test package; not an import-linter root package and not copied into any image)
-- **Depends on:** U1, U2, U3, U4, U5, U7
-- **Files:** `platform/ops_tests/__init__.py` (new, empty), `platform/ops_tests/test_compose.py` (new),
-  `platform/ops_tests/test_build_files.py` (new)
-- **Change:** each checker is a small function that takes parsed content and returns a list of violations.
-  Each checker is tested once against a deliberately bad fixture, so a broken checker fails, and once against
-  the real file. `REPO = Path(__file__).resolve().parents[2]`. Use PyYAML `safe_load`, which resolves `<<`
-  merges.
-- **Tests:**
-  - `test_compose.py`:
-    - `test_long_running_services_have_full_healthchecks`
-    - `test_one_shot_services_are_migrate_and_load_only`: `restart: "no"`, no ports.
-    - `test_built_images_use_the_tag_variable`: each matches `^afi-[a-z]+:\$\{AFI_IMAGE_TAG:-dev\}$`.
-    - `test_each_image_is_built_by_one_service`: services sharing an image without `build` have
-      `pull_policy: never`.
-    - `test_external_images_pinned_by_digest`: `@sha256:[0-9a-f]{64}$`.
-    - `test_published_ports_bind_the_variable_address`, and fuseki, worker and voice publish none.
-    - `test_no_literal_secret_in_environment`: keys matching `(?i)password|secret|token|key` must be
-      interpolations. The only literal default allowed is `afi_local`, inside `${POSTGRES_PASSWORD:-afi_local}`.
-      The bad fixture has `LUNAROUTE_API_KEY: abc`.
-    - `test_no_build_args`
-    - `test_only_load_mounts_a_host_path_and_read_only`: target `/srv/afi-data`; no mount of `.env`,
-      `data/dalila`, `raw` or `clean`.
-    - `test_web_and_fuseki_get_no_env_file`
-    - `test_platform_env_file_is_optional_and_variable`
-    - `test_postgres_health_is_tcp`
-    - `test_fuseki_password_never_literal_and_volume_named`
-    - `test_load_is_in_tools_profile`
-    - `test_ci_defaults_kept`: postgres host-port default 5433, redis 6379, api 8000. CI depends on them
-      (`.github/workflows/tests.yml:13-14`).
-  - `test_build_files.py`:
-    - `test_every_from_is_pinned`: all three Dockerfiles.
-    - `test_final_user_is_not_root`: platform and web.
-    - `test_no_secret_like_arg_or_env`
-    - `test_platform_copies_only_allowed_sources`: `platform/*`, `data/rassed/rules`, `eval`. The bad fixture
-      is `COPY data/rassed/clean …`.
-    - `test_platform_and_web_declare_healthcheck`
-    - `test_dockerignore_is_an_allowlist`: the first rule is `*`; the `!` rules are exactly the expected set;
-      `**/.env` and `**/.env.*` come after the last `!`. The bad fixture is a denylist.
-    - `test_web_dockerignore_excludes_local_state`
-    - `test_web_npmrc_holds_no_token`
-    - `test_env_example_has_no_secret_values`: names matching the secret pattern are empty or `change_me`.
-      The bad fixture is `LUNAROUTE_API_KEY=x`.
-    - `test_env_example_documents_stack_variables_with_compose_defaults`
-    - `test_initdb_marker_matches_loader`: imports `app.load_data` constants.
-    - `test_shell_files_are_lf_and_parse`: every `scripts/docker/*.sh` and `docker/postgres/initdb/*.sh` has
-      no `\r`, starts with a shebang, and passes `bash -n` (`sh -n` for the initdb script).
-    - `test_scripts_are_executable_in_git`: `git ls-files -s scripts/docker` mode `100755`.
-    - `test_checkout_env_is_stable_distinct_and_safe`: run `scripts/docker/checkout-env.sh` on two `tmp_path`
-      folders with the same basename. The values differ, repeat runs on one folder agree, the values match
-      `^[a-z0-9-]+$`, and a 100-character basename gives a tag of at most 49 characters.
-  - No test may skip, and none needs Docker. R1 (no change under `.github/workflows/`) is a gate in
-    Verification, not a test: CI's shallow checkout has no `origin/main` to diff against.
-- **Done when:** `cd platform && pytest ops_tests -rs` and the full `pytest -rs` are green.
-
-### U7: Build scripts
+### U7: Build and context-check scripts
 
 - **Module:** `scripts/docker` (new)
 - **Depends on:** none
-- **Files:** `scripts/docker/lib.sh`, `scripts/docker/checkout-env.sh`, `scripts/docker/check-contexts.sh`,
-  `scripts/docker/build-images.sh` (all new, `#!/usr/bin/env bash`, `set -euo pipefail`, LF, and
-  `git update-index --chmod=+x` on the three executables)
+- **Files:**
+  - `scripts/docker/lib.sh`: sourced; git mode `100644`.
+  - `scripts/docker/checkout-env.sh`, `check-contexts.sh`, `build-images.sh`: git mode `100755` (set with
+    `git update-index --chmod=+x`).
+  - `scripts/docker/context-probe-paths.txt`.
+  - All LF. Scripts start with `#!/usr/bin/env bash` and `set -euo pipefail`.
 - **Change:**
-  - `lib.sh`, sourced and not executable:
-    - `docker_client`: sets `D` to `$DOCKER` if set, else `docker` if `docker version` succeeds, else
-      `/mnt/c/Program Files/Docker/Docker/resources/bin/docker.exe` if that succeeds. Otherwise it prints
-      `UNAVAILABLE: Docker is not running` and exits 4.
-    - `pass_env NAME...`: exports each name and, when `D` ends in `.exe`, appends the names to `WSLENV` without
-      duplicates.
-    - `repo_root`: the root of the checkout that contains the script.
-  - `checkout-env.sh [checkout]`: prints the two lines specified in the Approach and nothing else.
-  - `check-contexts.sh`: as specified in the Approach. Decoys are created only when absent, tracked, and
-    removed in an `EXIT` trap together with any directory the script created. It prints the number of paths
-    checked per context and every forbidden path found. Exit 0, 1 or 4.
-  - `build-images.sh [--tag TAG]`:
-    1. The tag defaults to `$AFI_IMAGE_TAG`, else `dev`, and must match `^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`.
-       `pass_env AFI_IMAGE_TAG`.
-    2. Run `check-contexts.sh`.
-    3. Run `"$D" compose build --progress plain` from the repo root, logging to a temp file and printing the
-       last 40 lines on failure.
-    4. Inspect the images as the Approach lists: `"$D" image inspect -f '{{.Config.User}}'`, then
-       `"$D" run --rm --entrypoint sh <image> -c '<checks>'` for the paths, then `"$D" history --no-trunc`
-       grep. The checks run against `afi-platform:$TAG` and `afi-web:$TAG`, and the history grep also against
-       `afi-postgres:$TAG`.
-    5. Print `IMAGES BUILT: <ref> <id>` lines.
+  - `lib.sh` functions:
+    - `docker_client`: `$DOCKER`, else `docker` when `docker version` succeeds, else the Docker Desktop
+      `docker.exe`; if none works, print `UNAVAILABLE` and exit 4.
+    - `pass_env NAME...`: export, and under `docker.exe` append to `WSLENV` once.
+    - `repo_root`.
+    - `resolve_tag` (Approach §1): never calls Docker.
+    - `checkout_slug <dir>` (Approach §1).
+    - `scratch_dir <prefix>`: `mktemp -d "$(dirname "$(repo_root)")/.<prefix>-XXXXXX"`, on the checkout's
+      drive.
+  - `checkout-env.sh [checkout]`: prints the two lines.
+  - `context-probe-paths.txt`: lines of `<root|web|postgres> <deny|allow> <path>`, `#` comments allowed.
+    - `deny` holds at least every path in Approach §2.
+    - `allow` holds:
+      - root: `platform/pyproject.toml`, `platform/conftest.py`, `platform/app/zz_canary.py`,
+        `platform/kernel/zz_canary.py`, `platform/modules/zz/zz_canary.py`, `platform/scripts/zz_canary.py`,
+        `data/rassed/rules/zz_canary.yaml`, `eval/zz_canary.yaml`;
+      - web: `package.json`, `package-lock.json`, `.npmrc`, `next.config.ts`, `tsconfig.json`, `proxy.ts`,
+        `app/zz_canary.ts`, `components/zz.tsx`, `i18n/zz.ts`, `lib/zz.ts`, `messages/zz.json`, `public/zz.js`;
+      - postgres: `Dockerfile`, `initdb/20-afi-stack-marker.sh`.
+  - `check-contexts.sh`: Approach §2, check 2.
+    - The skeleton of each context is built from that context's real ignore file and Dockerfile:
+      - root: `.dockerignore` and `platform/Dockerfile`;
+      - web: `web/.dockerignore` and `web/Dockerfile`;
+      - postgres: `docker/postgres/.dockerignore` and `docker/postgres/Dockerfile`.
+    - Decoys and canaries are written only inside the skeleton.
+    - It prints `context <name>: <n> paths, <d> decoys excluded, <a> canaries present`, and every violation.
+    - The trap removes the skeleton. Exit 0, 1 or 4.
+  - `build-images.sh [--tag TAG] [--print-tag]`:
+    1. `--print-tag` prints `resolve_tag` and exits 0 before any Docker call.
+    2. `pass_env AFI_IMAGE_TAG`.
+    3. Run `check-contexts.sh`.
+    4. Run `compose build --progress plain` from the repository root, logged to a temporary file; on failure,
+       print its last 40 lines.
+    5. Inspect the images (Approach §2).
+    6. Print `IMAGES BUILT: <ref> <id>` lines.
+    7. Exit 0, 1 or 4.
+- **Tests:** U6a (the probe list drives `test_contexts.py`); U6b (modes, syntax, tag, checkout env).
+- **Done when:** `bash -n` passes on each script.
 
-    Exit 0, 1 or 4.
-- **Tests:** static checks in U6. The dispatcher runs `scripts/docker/build-images.sh` on this machine. Its
-  "Docker" checks are part of the smoke (U8).
-- **Done when:** `bash -n` passes on each file. U6 covers the rest.
+### U6a: Docker-free context checks
+
+- **Module:** `platform/ops_tests` (new test package; not an import-linter root; never copied into an image)
+- **Depends on:** U3a, U4, U5, U7 (the ignore files and the probe list)
+- **Files:** `platform/ops_tests/__init__.py` (new, empty), `platform/ops_tests/dockerignore.py` (new),
+  `platform/ops_tests/test_dockerignore_matcher.py` (new), `platform/ops_tests/test_contexts.py` (new)
+- **Change:** `dockerignore.py` provides:
+  - `read_patterns(text) -> list[Pattern]`;
+  - `is_excluded(path, patterns) -> bool`;
+  - `CONTEXTS = {"root": ".", "web": "web", "postgres": "docker/postgres"}`.
+
+  The semantics are those of Approach §2, check 1. Pure Python, no Docker.
+- **Tests:**
+  - `test_dockerignore_matcher.py`, cases from Docker's documentation:
+    - `*/temp*` excludes `somedir/temporary.txt` and `somedir/temp`, but not `temp` or `a/b/temp`.
+    - `*/*/temp*` excludes `somedir/subdir/temporary.txt`.
+    - `temp?` excludes `tempa`, not `tempab`.
+    - `**/*.go` excludes `a.go` and `x/y/z.go`.
+    - `*.md` then `!README.md` keeps `README.md`.
+    - `*.md`, `!README*.md`, `README-secret.md` excludes `README-secret.md`.
+    - `data` excludes `data/x/y.txt` (the parent rule).
+    - `*` then `!platform/app` keeps `platform/app/x.py` and excludes `platform/kernel/y.py`.
+    - `/foo` equals `foo`.
+    - Comments and blank lines are ignored.
+    - The last matching pattern wins.
+  - `test_contexts.py`:
+    - `test_denied_path_is_excluded[<ctx>-<path>]` and `test_allowed_path_is_included[<ctx>-<path>]`,
+      parametrised from `scripts/docker/context-probe-paths.txt` with the real ignore files.
+    - `test_every_context_ignore_file_is_an_allowlist`: the first rule is `*`; the `!` rules are exactly the
+      expected set per context; the secret block follows the last `!`.
+    - `test_probe_list_covers_reviewed_cases`: every path named in Approach §2 is in the list.
+    - `test_no_dockerfile_specific_ignore_files`.
+- **Done when:** `cd platform && pytest ops_tests -rs` is green.
 
 ### U8: Smoke script
 
 - **Module:** `scripts/docker`
-- **Depends on:** U1, U2, U3, U4, U5, U7
-- **Files:** `scripts/docker/smoke.sh` (new, executable)
-- **Change:** `smoke.sh [--no-build] [--keep]`. Source `lib.sh`.
+- **Depends on:** U1, U2, U10, U3a, U3b, U4, U5, U7
+- **Files:** `scripts/docker/smoke.sh` (new, git mode `100755`)
+- **Change:** `smoke.sh [--no-build] [--keep] [--print-tag]`. It sources `lib.sh`.
   - **Setup.**
-    - `TAG` is `$AFI_IMAGE_TAG` if set, else `smoke-<slug>` from `checkout-env.sh`.
-    - The project is `afi-smoke-<slug>`.
-    - Use `AFI_ENV_FILE=.env.example` and `--env-file .env.example`, so the run reproduces a clean machine
-      whatever the developer's `.env` holds.
-    - All host ports are `0`.
-    - `pass_env` every one of these variables.
-  - **Steps.** Each prints `PASS <step>` or `FAIL <step>: <reason>`. The trap always tears down unless `--keep`.
-    1. Unless `--no-build`, run `build-images.sh --tag "$TAG"`.
-    2. `compose up -d --wait --wait-timeout 420`. Then every long-running service is `healthy`, and `migrate`
-       exited 0.
-    3. In the network, `compose exec -T api python -m app.healthcheck api`, then the same for `voice` and
-       `worker`. In `web`, `node -e` fetches: `/api/health` gives 200; `/widget.js` gives 200 with
-       content-type `javascript`; `/fr/rassed` and `/fr/dalila` without a session give a 3xx to the sign-in
-       page (`redirect: "manual"`), showing both products are served; `/fr/sign-in` gives 200.
-    4. `compose port api 8000` and `compose port web 3000` each report a `127.0.0.1:` address.
-    5. Read `GET /health/proc_contracts` from inside `api`. Read
-       `platform/modules/proc_contracts/service.py` `health()` for where the lot count sits. The count is 0.
-    6. `compose run --rm load --json`: source `synthetic` and 21 lots. Run it again: the same counts.
-       `/health/proc_contracts` now reports 21 lots.
-    7. Refusal: create a second database `afi_not_stack` with `compose exec -T postgres createdb`. Run
-       `compose run --rm -e DATABASE_URL=<the stack URL with that database> load`, which exits 2. Then
-       `afi_not_stack` has no `proc_contracts` schema.
-    8. Logs: `compose logs --no-color` for all services contains no `admin=`, no
-       `Randomly generated admin password`, and not the value of `POSTGRES_PASSWORD` in effect (taken from
-       `.env.example`).
-    9. Tear down: `compose down -v --remove-orphans`, and when it built them, remove `afi-platform:$TAG`,
-       `afi-postgres:$TAG` and `afi-web:$TAG`.
-
-    Exit 0 when all steps pass, 1 otherwise, 4 if Docker is unavailable. Never print a URL holding a password:
-    build the refusal URL in a variable and do not echo it.
-- **Tests:** static checks in U6. The dispatcher runs `scripts/docker/smoke.sh` on this machine. CI runs it
-  once the owner applies the workflow change.
-- **Done when:** `bash -n` passes. The dispatcher's run of the script passes.
+    - The tag comes from `resolve_tag`.
+    - The project is `$COMPOSE_PROJECT_NAME`, else `afi-smoke-$(checkout_slug)`.
+    - `AFI_ENV_FILE=.env.example`, plus `--env-file .env.example` on every `compose` call.
+    - Every `*_HOST_PORT=0`.
+    - Everything is passed with `pass_env`.
+    - The trap runs `compose down -v --remove-orphans` (unless `--keep`) and deletes the temporary env file.
+      Images are never removed.
+  - **Steps.** Each prints `PASS <step>` or `FAIL <step>: <reason>`.
+    1. Build or check the images.
+       - `--print-tag` prints the tag and exits 0.
+       - `--no-build` checks that the three images exist; otherwise `IMAGE ABSENT`, exit 1.
+       - Without either, run `build-images.sh` with the same environment.
+    2. Start the stack: `compose up -d --wait --wait-timeout 420` exits 0.
+       - Every long-running service is `healthy`, and `migrate` exited 0.
+       - On a Compose that rejects a one-shot service under `--wait`, poll `compose ps` within the same bound.
+    3. Check health from inside the network:
+       - `compose exec -T api python -m app.healthcheck api`, and likewise for `voice` and `worker`;
+       - `GET /ready` from `api` returns 200;
+       - from `web`, `/api/health` returns 200, and `/widget.js` returns 200 with a `javascript` content type.
+    4. `compose port api 8000` and `compose port web 3000` report `127.0.0.1:` addresses.
+    5. Run `compose run --rm load --json` twice. Each run reports `origin=synthetic`, `form=clean`,
+       `provenance=generated` and `tender_lots=21`.
+    6. Check the refusals:
+       - Create the second database, naming the role:
+         `compose exec -T postgres sh -c 'createdb -U "$POSTGRES_USER" afi_not_stack'`.
+       - `compose run --rm -e DATABASE_URL=<stack URL with database afi_not_stack> load` exits 2.
+         `afi_not_stack` then has no `proc_contracts` schema, checked with `psql -U "$POSTGRES_USER"`.
+       - `compose run --rm -e DATABASE_URL=<stack URL>?options=-c%20afi.stack%3Dcompose load` exits 4.
+       - The URLs are built in variables and never echoed. The password is read from `.env.example`.
+    7. Phase B (Approach §7):
+       - Write the env file under `scratch_dir smoke-env`. Passwords come from
+         `od -An -tx1 -N16 /dev/urandom | tr -d ' \n'`.
+       - Recreate `api` with it: `AFI_ENV_FILE=<relative path> compose up -d --wait api`.
+       - Read the expected texts from `web/messages/fr.json` with `python3 -c`: `dashboard.inProgress`,
+         `dashboard.ofTotal` with `{total}` set to 21, and `pages.dalila`. Embed them in the stdin script.
+       - Pipe the sign-in and page script to `compose exec -T web node -` on stdin.
+       - The script prints only `PASS` and `FAIL` lines, never a token, password or cookie.
+    8. Check the logs. `compose logs --no-color` contains none of the following:
+       - `admin=`;
+       - `Randomly generated admin password`;
+       - the `POSTGRES_PASSWORD` in effect;
+       - either phase-B password.
+    9. Tear down, through the trap.
+  - **Exit codes:** 0 when every step passes, 1 otherwise, 4 when Docker is unavailable.
+- **Tests:** U6b (syntax, mode, tag agreement, documented commands). The dispatcher runs the script on this
+  machine.
+- **Done when:** `bash -n` passes and the dispatcher's run passes.
 
 ### U9: Documentation
 
 - **Module:** `README.md`, `docs/docker.md`
-- **Depends on:** U5, U7, U8 (names and commands final)
+- **Depends on:** U5, U7. U8's commands and options are fixed by this plan (`smoke.sh [--no-build] [--keep]
+  [--print-tag]`), so U9 does not wait for U8.
 - **Files:** `README.md`, `docs/docker.md` (new)
 - **Change:**
-  - `README.md`: insert one new section `## Pile Docker complète` directly after the `## Démarrage` section,
-    which ends before `## Bus d'événements` (`README.md:82`). Edit no other line; other branches edit this
-    file. At most 15 lines:
-    - `cp .env.example .env`, then `docker compose up --wait`.
-    - The URLs: web on 3000, api on 8000.
-    - `docker compose run --rm load`.
-    - A link to `docs/docker.md`.
-  - `docs/docker.md` (French):
-    - Services and ports.
-    - Variables: `AFI_IMAGE_TAG`, `COMPOSE_PROJECT_NAME` and `checkout-env.sh`, `AFI_BIND_ADDRESS`, the
-      `*_HOST_PORT` variables, `AFI_DATA_DIR`, `AFI_ENV_FILE`, `FUSEKI_ADMIN_PASSWORD`.
-    - The data rule (what is in the images and why: rules and eval; what is never in them).
-    - The load command, with its sources, labels, exit codes and the stack marker, plus the adoption command
-      for a volume created before the marker.
-    - Fuseki (in the stack, used by no module yet, no host port).
-    - The widget placeholder.
-    - Dalila's data (#25).
-    - Docker Desktop from WSL (`docker.exe`, `WSLENV`, keep the checkout on the Windows drive).
-    - The build and smoke scripts.
-    - The workflow change for the repository owner, verbatim from this plan.
-- **Tests:** none beyond U6's consistency checks. A reviewer reads it.
-- **Done when:** the commands written in the doc exist under those names in the code.
+  - `README.md`: one new section, `## Pile Docker complète`, inserted directly before `## Bus d'événements`
+    (`README.md:83` on `origin/main`). No other line is edited. At most 15 lines:
+    - `cp .env.example .env`, then `docker compose up --wait`;
+    - the URLs: web on 3000, the api on 8000;
+    - `docker compose run --rm load`;
+    - a link to `docs/docker.md`.
+  - `docs/docker.md`, in French:
+    - the services, the ports and the variables: `AFI_IMAGE_TAG`, `COMPOSE_PROJECT_NAME` with
+      `checkout-env.sh`, `AFI_BIND_ADDRESS`, `*_HOST_PORT`, `AFI_DATA_DIR`, `AFI_ENV_FILE`,
+      `FUSEKI_ADMIN_PASSWORD`;
+    - what is in each image and why, and what never is;
+    - the allowlist ignore files and the probe;
+    - `/health` versus `/ready`, and each service's health rule;
+    - the load command: sources, origin and form, exit codes 0 to 4, the catalogue marker, the adoption
+      command;
+    - Fuseki, the widget placeholder, and Dalila's data (#25);
+    - Docker Desktop from WSL;
+    - the build and smoke scripts, and what the smoke proves;
+    - the owner's workflow change, verbatim.
+  - The doc uses this plan's names exactly.
+- **Tests:** U6b `test_documented_commands_match_compose_and_parser`.
+- **Done when:** that test passes.
+
+### U6b: Docker-free Compose, file and command checks
+
+- **Module:** `platform/ops_tests`
+- **Depends on:** U6a (the package), U1, U2, U10, U3a, U4, U5, U7, U8, U9
+- **Files:** `platform/ops_tests/test_compose.py` (new), `platform/ops_tests/test_build_files.py` (new),
+  `platform/ops_tests/test_commands.py` (new)
+- **Change:**
+  - Each checker is a function that returns a list of violations.
+  - Each checker is tested on a bad fixture, which must report a violation, and on the real file, which must
+    report none.
+  - `REPO = Path(__file__).resolve().parents[2]`. YAML is read with PyYAML `safe_load`, which resolves `<<`.
+- **Tests:**
+  - `test_compose.py`:
+    - `test_long_running_services_have_full_healthchecks`
+    - `test_one_shot_services_are_migrate_and_load_only`: health disabled, `restart: "no"`, no ports.
+    - `test_built_images_use_the_tag_variable`
+    - `test_each_image_is_built_by_one_service`
+    - `test_external_images_pinned_by_digest`
+    - `test_published_ports_bind_the_variable_address`: fuseki, worker and voice publish none.
+    - `test_no_literal_secret_in_environment`: the bad fixture is `LUNAROUTE_API_KEY: abc`; the only literal
+      default allowed is `${POSTGRES_PASSWORD:-afi_local}`.
+    - `test_no_build_args`
+    - `test_only_load_mounts_a_host_path_read_only`
+    - `test_web_and_fuseki_get_no_env_file`
+    - `test_platform_env_file_is_optional_and_variable`
+    - `test_postgres_health_is_tcp`
+    - `test_fuseki_password_never_literal_and_volume_named`
+    - `test_load_has_loader_entrypoint_and_tools_profile`
+    - `test_ci_defaults_kept`: 5433, 6379, 8000.
+  - `test_build_files.py`:
+    - `test_every_from_is_pinned`
+    - `test_final_user_is_not_root`
+    - `test_no_secret_like_arg_or_env`
+    - `test_copy_sources_are_named_paths_or_own_stages`: no `ADD`, no `COPY . `, and `--from` names an own
+      stage.
+    - `test_platform_copies_only_allowed_sources`
+    - `test_web_copies_only_allowed_sources`
+    - `test_platform_and_web_declare_healthcheck`
+    - `test_next_config_is_standalone`
+    - `test_web_npmrc_holds_no_token`
+    - `test_env_example_has_no_secret_values`: values are empty or `change_me`; the bad fixture is
+      `LUNAROUTE_API_KEY=x`.
+    - `test_env_example_documents_stack_variables_with_compose_defaults`
+    - `test_initdb_marker_matches_loader`
+    - `test_shell_files_are_lf_and_parse`: `bash -n`, or `sh -n` for the initdb script.
+    - `test_script_modes_in_git`: `lib.sh` is `100644`, the other `.sh` files are `100755`.
+    - `test_checkout_env_is_stable_distinct_and_valid`
+    - `test_build_and_smoke_resolve_the_same_tag`
+  - `test_commands.py`:
+    - `test_documented_commands_match_compose_and_parser`: every `docker compose run --rm load …` in
+      `README.md`, `docs/docker.md` and `scripts/docker/smoke.sh` passes only `--` options after `load`,
+      `build_parser()` accepts them, and `load`'s entrypoint is `python -m app.load_data`.
+    - `test_smoke_createdb_names_the_role`
+    - `test_documented_scripts_exist_and_accept_their_options`: `--print-tag` works for both scripts.
+  - No test skips or needs Docker. R1 (no change under `.github/workflows/`) is a Verification gate, because
+    CI's shallow checkout cannot diff against `origin/main`.
+- **Done when:** `cd platform && pytest ops_tests -rs` and the full `pytest -rs` are green.
 
 ## Dispatch waves
 
 | Wave | Units | Why these can run together |
 | --- | --- | --- |
-| 1 | U1, U2, U3, U4, U5, U7 | No dependency between them. Files are disjoint: `platform/Dockerfile` and `app/healthcheck*`; `app/load_data*`; `web/*`; `docker/postgres/*`; the root compose, `.dockerignore` and `.env.example`; `scripts/docker/{lib,checkout-env,check-contexts,build-images}.sh`. Shared names are fixed by this plan. |
-| 2 | U6, U8, U9 | Each needs wave 1's files. Files are disjoint: `platform/ops_tests/*`; `scripts/docker/smoke.sh`; `README.md` and `docs/docker.md`. |
+| 1 | U1, U2, U10, U3a, U3b, U4, U5, U7 | No dependency between them, and disjoint files: `app/{readiness,api,access}` and test; `app/load_data` and test; `app/healthcheck` and test; `web/{Dockerfile,.dockerignore,next.config.ts}`; `web/{app/api/health/route.ts,public/widget.js,tests/health.test.ts}`; `platform/Dockerfile` and `docker/postgres/*`; root `docker-compose.yml`, `.dockerignore` and `.env.example`; `scripts/docker/{lib,checkout-env,check-contexts,build-images}.sh` and the probe list. |
+| 2 | U6a, U8, U9 | Each depends only on wave 1, with disjoint files: `ops_tests/{__init__,dockerignore,test_dockerignore_matcher,test_contexts}.py`; `scripts/docker/smoke.sh`; `README.md` and `docs/docker.md`. U9 uses the smoke interface fixed here, not U8's file. |
+| 3 | U6b | It reads `smoke.sh` (U8) and the docs (U9), and lives in U6a's package. |
 
 ## Test strategy
 
-- **Three points of truth.** This plan states the rules. U6's tests encode them as checkers that are proven
-  to fail on a bad fixture. The files are written in other units, by other agents. Behavioural code (U1, U2,
-  U3) has tests written against the Approach's rules, boundary values included: the exact marker string, a
-  half pair of files, a timeout just past its bound, a degraded 200.
-- **CI without Docker** (`cd platform && pytest -rs`, with `AFI_TESTS_FORBID_SKIPS=1`): U1, U2 and U6 tests
-  run. U2's integration tests use CI's fresh PostgreSQL through `kernel.testing`. Nothing skips: no test
-  depends on AFI's files or on Docker. The web job (`npm test`, `npm run build`) runs U3's tests and proves the
-  standalone build.
-- **With Docker, on this machine** (the dispatcher):
-  1. `scripts/docker/build-images.sh`: contexts checked with decoys, images inspected.
-  2. `scripts/docker/smoke.sh`: the clean-machine path, health, both products served, the load command
-     (synthetic, idempotent, refusal), and the logs.
-  3. `image-tests.sh`, updated as described in the Approach, for the in-image `lint-imports` and `pytest`.
-- **Needs AFI's files:** nothing in CI. The `afi_clean` path is exercised with a synthetic set stripped of its
-  marker, so it has the same shape. A real load is a manual check on a machine that holds the files:
-  `docker compose run --rm load` should print `données AFI (fichiers clean)` and the real counts.
-- **Not deterministic or not automatable:** whether a fresh `next build` reaches Google Fonts, and the first
-  pull of base images. The smoke reports them as build failures, never as passes.
+- **Three points of truth.** This plan states every rule. Agents other than those writing the files write the
+  tests against the plan, and every checker is proven on a bad fixture. Boundaries are covered:
+  - the exact marker string, and a forged session option;
+  - one file of a pair;
+  - a timeout just past its bound;
+  - `degraded` versus `down`, and an unknown status;
+  - an owner one revision off head;
+  - a cancelled consumer while the control ping still answers;
+  - a basename starting with a dot.
+- **CI without Docker** (`pytest -rs`, `AFI_TESTS_FORBID_SKIPS=1`): U1, U2, U10 and U6 run, with their
+  integration and Redis tests against CI's fresh services through `kernel.testing`. The web job runs U3b's
+  tests and the standalone build. Nothing skips.
+- **Docker, on this machine** (the dispatcher):
+  - `scripts/docker/build-images.sh`: the skeleton context probe and the image inspection;
+  - `scripts/docker/smoke.sh`: phase A on a clean configuration, phase B signed in to both products;
+  - the updated `image-tests.sh`.
+- **AFI's files:** no automated test needs them. The `afi/clean` and `afi/raw` paths use real-shaped
+  synthetic files without their label. A real load is a manual check where the files exist.
+- **Not deterministic:** Google Fonts at build time, and the first pull of the base images. Either failure is
+  reported as a build failure, never as a pass.
 
 ## Edge cases
 
-- **The stack's database:** a volume created before this change has no marker, so the loader refuses with
-  exit 2 and the doc gives the adoption command. A second database inside the stack is refused. A marker
-  value differing only in case or whitespace is refused.
-- **The data folder:**
-  - Absent or empty: synthetic, labelled "simulé".
-  - Only one clean file, or only one workbook: exit 3, nothing written.
-  - The clean pair plus raw: clean wins.
-  - A mounted synthetic set: labelled synthetic.
-  - Mounted read-only: the raw path regenerates in a temporary folder and never writes the mount.
-- **Running twice:** the same counts and the same rows. Human-recorded steps are reapplied by the importer,
-  and its report counts them.
-- **A clean machine:** no `.env` at all (`required: false`), or a copy of `.env.example`: superadmin unset and
-  providers unset are both supported states. The api reports `degraded` or `ok` with HTTP 200, and its health
-  check passes.
-- **A developer's `.env`:** a host path in `RASSED_DATA_DIR`, `json` in `RASSED_TENDER_SOURCE`, or
-  `localhost` in `DATABASE_URL` is overridden for containers by Compose `environment:`.
-- **Health:**
-  - Database down after start: api and worker become unhealthy.
-  - API down: web becomes unhealthy (503).
-  - `pg_isready` during initdb: the TCP check is not fooled.
-  - A hung health endpoint: bounded by the timeout in the check and by Compose `timeout`.
-- **Two checkouts building at once:** distinct tags and projects through `checkout-env.sh`, one builder per
-  image, and the smoke's own tag and project.
-- **Ports in use:** loopback-only defaults can be changed with `*_HOST_PORT`; scripts use `0`.
-- **Windows:** LF is enforced by `.gitattributes`. The initdb script is copied into the image, never
-  bind-mounted. Scripts pass variables through `WSLENV` to `docker.exe`. Compose paths are relative.
-- **Fuseki:** the first start with no password prints nothing secret. A password holding `/` would break the
-  image's `sed`, so the doc says letters and digits only.
+- **Database ownership.**
+  - A forged `options` URL, or `PGOPTIONS` in the environment: exit 4.
+  - An unmarked or second database: exit 2.
+  - A developer database with tables: exit 2, rows untouched.
+  - A pre-marker volume: exit 2, plus the documented adoption command.
+  - A marker that differs in case or whitespace: refused.
+- **Data folder.**
+  - Absent or empty: synthetic is generated and labelled "simulé".
+  - Half a pair: exit 3.
+  - Clean plus raw: clean wins.
+  - A synthetic label on clean or raw files: labelled synthetic, loaded according to its form.
+  - The mount is never written.
+- **Idempotence:** two runs leave the same rows. Human-recorded steps are reapplied by the importer.
+- **Health.**
+  - Unmigrated database, or an owner off head: not ready.
+  - A module `down`: not ready. A module `degraded`: ready.
+  - Redis down: api and voice unhealthy.
+  - Consumer cancelled: worker unhealthy.
+  - API not ready: web answers 503.
+  - `pg_isready` during initdb is not fooled.
+- **Clean machine:** no `.env`, or a copy of `.env.example`: no super admin, no provider, and ready.
+- **A developer's `.env`** is overridden by `environment:`, and `web` never reads it.
+- **Two checkouts:** distinct tags and projects. The smoke has its own project, and each image has one builder.
+- **Windows:**
+  - LF line endings everywhere.
+  - The initdb script is copied into the image, never bind-mounted.
+  - `WSLENV` is set for `docker.exe`.
+  - Scratch folders sit on the checkout's drive.
+  - Env-file paths are relative.
+- **Fuseki:** the password is never printed. When set, it holds letters and digits only.
 
 ## Project rules
 
-- **Numbers from code:** not touched. The load command reports counts computed by the importer. No model is
-  involved.
-- **Humans decide:** not touched. No award, approval, signature, notification or payment path changes. The
-  load command replaces imported tender rows only and keeps human-recorded steps; this is the existing
-  importer behaviour.
+- **Numbers from code:** not touched; the counts come from the importer.
+- **Humans decide:** not touched. The smoke's sign-in, invitation and acceptance happen on a throwaway stack
+  run by its operator. No award, approval, signature, notification or payment path is involved.
 - **Data protection:**
-  - AFI's files never enter a build context (allowlist, decoy check) or an image (`COPY` allowlist, image
-    inspection).
-  - They reach a container only through the read-only mount of the one-shot `load` service, and its output
-    holds counts only.
-  - No secret is in a layer, a build argument, the Compose file, `.env.example`, or the Fuseki log. `web`
-    receives no `.env`.
+  - AFI's files never enter a context: allowlists, a decoy skeleton, and a Docker-free matcher.
+  - They never enter an image: named `COPY`s and image inspection.
+  - They reach a container only through `load`'s read-only mount, whose output holds counts.
+  - No secret goes into a layer, a build argument, Compose, `.env.example`, the Fuseki log or the smoke
+    output, and `web` gets no `.env`.
   - No model call is added.
 - **Every model call through `inference`:** not touched.
-- **No cross-module import:** the two new `app/` files import `kernel` and `modules.proc_importers.contract`
-  only. `lint-imports` runs in U1 and U2's gates and in `platform/app/tests/test_architecture.py:10`.
+- **No cross-module import:** the new `app/` files import `kernel`, `sqlalchemy`, `redis`, `celery` (lazily)
+  and `modules.proc_importers.contract`. `lint-imports` runs in every unit gate.
 - **Citations:** not touched.
-- **Languages:** loader output and docs in French. Code, identifiers and Compose comments in English. The
-  widget placeholder comment is in French. No screen text changes.
-- **Results from thin data labelled "simulé":** the synthetic load says so.
-- **No API key in the repo:** checked by U6 (`.env.example`, Compose, Dockerfiles, `.npmrc`) and by the
-  image-history grep.
+- **Languages:** loader output and the docs are in French. The new route has no screen text.
+- **"simulé" label:** the synthetic origin says so.
+- **No API key in the repository:** U6b and the image-history grep check it.
 
 ## Interaction surface
 
-- **CI** (`.github/workflows/tests.yml:21-23`) starts `postgres` and `redis` from this Compose file on the
-  default ports. Defaults are kept (`test_ci_defaults_kept`). The loopback bind still serves `localhost`. The
-  pinned postgres base and the marker script change no test: temporary databases are created by tests and
-  carry no marker unless a test sets it. The web job's `npm run build` now produces standalone output.
-- **`image-tests.sh`** (outside the repository): it should take the per-checkout tag and project, `WSLENV`,
-  and port `0`, as described in the Approach. It gains `web`, `voice` and `fuseki` in `up`. Its in-image
-  `pytest` gains U1 and U2 tests, which run against the stack's database through `kernel.testing`, and does
-  not see `ops_tests`.
-- **`rassed import-afi` inside the api container** no longer finds files, because the api mounts nothing. The
-  documented path is `docker compose run --rm load`. Running `rassed import-afi` on the host is unchanged.
-- **The rule catalogue in the stack** now comes from the image. A developer editing
-  `data/rassed/rules/*.yaml` must rebuild (`docker compose up --build`) to see the change in Compose. Host-run
-  `uvicorn` is unchanged. The doc says so.
-- **`web/next.config.ts`:** `output: "standalone"` makes `next start` print a warning (web's README uses
-  `npm run dev`; unchanged). Other branches touching `web/` (insights #14) may edit `next.config.ts`; the change
-  is one line.
-- **Files of open work this plan does not touch:**
-  - `platform/modules/retrieval` (#107, merged).
-  - `platform/modules/language` and the inference registry (#108).
-  - `platform/modules/inference`, `platform/kernel/config.py` and the guards tests (#109).
-  - `app/api.py` and `app/worker.py` (likely touched by the agent skeleton #12).
-  - `modules/insights` (#14).
-
-  `README.md` gets one new section only.
-- **Schema:** no table or migration. The marker is a database-level setting, written once by the stack image's
-  initdb.
-- **Roles:** `/health*` stay public (`platform/app/access.py:36-38`). The web `/api/health` and `/widget.js` are
-  outside the proxy matcher (`web/proxy.ts:19`), so they need no session and reveal nothing beyond up or down.
-- **Events and jobs:** the worker's beat schedule file moves to `/tmp`. The daily alert job is unchanged.
+- **CI** (`.github/workflows/tests.yml:21-23`):
+  - `postgres` and `redis` keep their defaults, and the loopback bind still serves `localhost`
+    (`test_ci_defaults_kept`).
+  - The CI database gets the marker; temporary test databases do not, unless a test sets it.
+  - The web job builds the standalone output.
+- **`app/api.py`** gains one route and two imports; **`app/access.py`** one policy line. Neither file is
+  touched by #108 or #109 (checked on `origin/main` `26876fe`). The agent skeleton (#12) may edit `api.py`;
+  the addition is local.
+- **`/health`** is unchanged. **`/ready`** is new and public (`app/tests/test_access.py`).
+- **`image-tests.sh`** (outside the repository): see Approach §1. Its in-image `pytest` gains the U1, U2 and
+  U10 tests, run against the stack's own services, and never sees `ops_tests`.
+- **`rassed import-afi`** inside the api container no longer finds files. The path is now
+  `docker compose run --rm load`.
+- **The rule catalogue in Compose** now comes from the image, so a rule edit needs `docker compose up --build`.
+- **`web/next.config.ts`:** with `output: "standalone"`, `next start` warns. Development uses `npm run dev`.
+- **Not touched:** `platform/modules/*`, `platform/kernel/config.py`, the inference registry and
+  `modules/insights` (#14). `README.md` gets one new section.
+- **Schema:** no table and no migration. The marker is a database-level catalogue setting, written by the
+  stack's initdb.
+- **Roles:** `/ready`, `/health*`, the web `/api/health` and `/widget.js` are public and reveal only up or
+  down. The smoke's accounts live in its throwaway stack.
+- **Events and jobs:** the worker check enqueues `platform.ping` every 30 s with `expires=5` and forgets the
+  result. The beat schedule file moves to `/tmp`.
 - **Screens:** none change.
 
 ## Risks and open questions
 
-No `BLOCKING` question.
+There is no `BLOCKING` question.
 
 - **Repository visibility (for the decision-maker, outside this issue):**
-  - `gh repo view` reports the repository as **PRIVATE**, while this brief says public. This plan applies the
-    public rules either way.
-  - `data/dalila/afi.sql`, AFI's database dump, is tracked in git (commit `8976c2e`). `data/dalila/README.md`
-    says it must leave the repository and its history before the repository goes public.
-  - This plan keeps it out of every build context (allowlist, plus a decoy check that also catches the tracked
-    file).
-- **Fuseki image:**
-  - Apache publishes no official image. `secoresearch/fuseki:5.2.0` (Jena 5.2.0, built 2024-11) is a
-    third-party image, verified to exist and to answer `/$/ping`, and pinned by index digest. The verified
-    entrypoint prints a generated password when none is given; the Compose wrapper prevents that, and the
-    smoke checks it.
-  - Confirm the choice of publisher before production use.
-- **Web build needs the network:** npm and Google Fonts (`web/app/[locale]/layout.tsx:4`). Run time does not.
-  Follow-up: self-host the two fonts, so the build works offline.
-- **Platform image not byte-reproducible:**
-  - Python dependencies are ranges and `postgresql-16-pgvector` comes from apt, unpinned. Base images are
-    pinned by digest.
-  - Follow-up: a lock file for `platform/`, which is a team decision since it touches every module's
-    dependency changes.
-- **Widget:** the placeholder is at `/widget.js`. The widget's own build and the line in `web/Dockerfile` that
-  copies its bundle belong to the widget's work.
-- **Dalila data:** no loader exists. That is #25 (open). Per R3 the one command loads Rassed's tender tracking
-  and annual plan, and the doc says Dalila's import arrives with #25.
-- **Loopback ports from WSL:** published ports bind to `127.0.0.1` on the Windows host. Whether WSL reaches
-  them depends on the WSL networking mode. The smoke checks health and pages from inside the Compose network,
-  so it does not depend on that. `AFI_BIND_ADDRESS=0.0.0.0` is the documented escape.
-- **Compose `up --wait` with a one-shot service:** on this machine's Compose v5.0.2 it reached healthy with no
-  error, but the exit code was not captured. The smoke asserts the exit code. If a CI runner's older Compose
-  fails `--wait` on `migrate` exiting 0, the smoke falls back to polling `compose ps` until every long-running
-  service is healthy and `migrate` exited 0, bounded at 420 s.
+  - `gh repo view` reports **PRIVATE**; the brief says public. The public rules are applied anyway.
+  - `data/dalila/afi.sql` is tracked since `8976c2e`. Every context excludes it, and both checks test that
+    exact path.
+- **Fuseki:** the image is third-party (`secoresearch`); no official Apache image exists. It is verified,
+  pinned, and its password printing is neutralised and checked. Confirm the publisher before production.
+- **The web build needs the network** (npm, Google Fonts). Follow-up: self-host the fonts.
+- **Not byte-reproducible:** the Python dependency ranges and the apt `pgvector` package are not locked; the
+  base images are pinned. Follow-up: a lock file for `platform/`.
+- **Widget:** placeholder only. **Dalila data:** #25.
+- **Loopback from WSL:** the smoke's gates run inside the network. `AFI_BIND_ADDRESS=0.0.0.0` is the escape.
+- **`up --wait` with a one-shot service:** passed on Compose v5.0.2. The smoke asserts the exit code and has a
+  bounded fallback.
+- **The smoke's web texts** are read from `web/messages/fr.json` at run time. A key rename fails the smoke
+  loudly.
 
 ## Verification
 
 1. Gates:
-   - From `platform/`: `lint-imports` and `pytest -rs` with `AFI_TESTS_FORBID_SKIPS=1`.
-   - From `web/`: `npm run typecheck`, `npm test` and `npm run build`.
+   - From `platform/`: `lint-imports`, then `pytest -rs` with `AFI_TESTS_FORBID_SKIPS=1`.
+   - From `web/`: `npm run typecheck`, `npm test`, `npm run build`.
    - `git diff --name-only origin/main...HEAD -- .github/workflows` is empty.
-2. With Docker (the dispatcher):
-   - `scripts/docker/build-images.sh`
-   - `scripts/docker/smoke.sh`
-   - `image-tests.sh`, updated.
-3. A manual clean-machine run, in a fresh clone on the Windows drive:
-   - `cp .env.example .env`, then `docker compose up --wait`.
-   - Open `http://localhost:3000`; the sign-in page shows.
-   - `docker compose run --rm load` prints `jeu synthétique (simulé)` and 21 lots.
-   - Run the load again; the same counts.
-   - `docker compose down -v`.
-4. Signs of a regression after merge:
-   - CI's `postgres`/`redis` start fails.
-   - A service stays `starting`.
-   - `docker compose run --rm load` exits 2 on a fresh stack: the marker script did not run.
-   - A context listing shows `data/`.
+2. Docker (the dispatcher): `scripts/docker/build-images.sh`, `scripts/docker/smoke.sh`, and the updated
+   `image-tests.sh`.
+3. Manually, in a fresh clone on the Windows drive:
+   1. `cp .env.example .env`, then `docker compose up --wait`.
+   2. `http://localhost:3000` shows the sign-in page.
+   3. `docker compose run --rm load` prints `jeu synthétique (simulé)` and 21 lots; a rerun gives the same.
+   4. `docker compose down -v`.
+4. Signs of a regression:
+   - CI's PostgreSQL or Redis fails to start;
+   - a service stays `starting`;
+   - `load` exits 2 on a fresh stack (the marker script did not run);
+   - a probe lists a decoy;
+   - phase B shows `dashboard.unavailableTitle`.
 
 ## Out of scope
 
 - The mobile app (R7).
-- Pushing images to a registry, and Railway deployment files.
-- Editing `.github/workflows/` (R1: the owner applies the change written above).
-- The widget's code. Dalila's import (#25). Any module's use of Fuseki.
-- Self-hosting the web fonts, and a Python lock file (follow-ups).
-- Changing the api's `/health` semantics. Readiness lives in `app/healthcheck.py`, leaving `app/api.py` to
-  other branches.
+- A registry push and Railway files.
+- Editing `.github/workflows/` (R1).
+- The widget's code, Dalila's import (#25), and any module's use of Fuseki.
+- Self-hosted fonts and a Python lock file (follow-ups).
+- Changing the semantics of `/health`.
 
 ## Design review
 
-To be filled in after the Codex audit and red team (`gpt-6.1-sol`, effort `max`).
+### Round 1 (Codex `gpt-6.1-sol`, effort `max`: audit and red team)
+
+- **Audit verdict:** DO NOT IMPLEMENT.
+- **Red team verdict:** DO NOT IMPLEMENT.
+- **Raised and fixed** (with the decision-maker's rulings A1 to A9):
+  1. **The database guard was forgeable** (blocker, both).
+     - Problem: `current_setting` reads a session value, which a URL `options=-c afi.stack=compose` supplies.
+     - Fix: the marker is read from the catalogue (`pg_db_role_setting` for the current database). URL
+       `options`/`service` and the environment variables `PGOPTIONS`/`PGSERVICE` are refused with their own
+       exit code, 4.
+     - Tests: the forged option, no marker, the marker, and a developer database with tables but no marker.
+       The smoke also runs the forged URL against the real stack.
+     - Where: Approach §4, U2, U8 step 6.
+  2. **Contexts could carry nested secrets, and the probe exposed real files** (blocker, both).
+     - Fix:
+       - allowlist ignore files for all three contexts, PostgreSQL included, each with a nested secret block;
+       - named-path `COPY`s in the web Dockerfile;
+       - no `ADD`, and `COPY --from` only from the file's own stages;
+       - the Docker probe runs on a decoy skeleton, never the checkout, with canaries;
+       - a Docker-free matcher (moby `patternmatcher` semantics, tested on Docker's examples) evaluates the
+         same probe list in CI.
+     - Named cases: `web/app/.env.local`, `web/lib/.env.local`, `web/private.pem`, `data/dalila/afi.sql`,
+       `data/rassed/raw`, `data/rassed/clean`.
+     - Where: Approach §2, U3a, U4, U5, U7, U6a.
+  3. **Health could report healthy when it was not** (major, both).
+     - Fix:
+       - `/ready` requires the database, every migration owner at head (read-only `current` against
+         `heads`), Redis, and no module `down`. The accepted statuses are stated: `ok`, `stub`, `degraded`;
+         anything else fails closed.
+       - The worker check is a task round trip on its own queue, not a control ping.
+       - The web check requires the API's `/ready`.
+     - Tests build each failing state: an unmigrated database, an owner off head, a module down, and a
+       cancelled consumer while the control ping still answers.
+     - Where: Approach §3, U1, U10, U3b.
+  4. **A mounted synthetic raw pair could not load** (major, both). Fix: origin and form are independent facts.
+     The import path follows form, the label follows origin, and all four combinations are tested (U2).
+  5. **The smoke commands were wrong** (major, both).
+     - `load` now has an entrypoint, so `run --rm load --json` appends the option.
+     - `createdb -U "$POSTGRES_USER"` names the role.
+     - A Docker-free test checks every documented `load` command against Compose and the parser (U8, U6b).
+  6. **The product assertions proved nothing** (major, red team).
+     - Chosen: a seeded sign-in.
+     - The smoke seeds a super admin through the identity seed. It then invites a user holding a Rassed role
+       and a Dalila role, because `web/lib/access.ts:14-24` opens neither product to a super admin.
+     - It requires `/fr/rassed` to show the data-dependent dashboard texts with 21 lots, and `/fr/dalila` to
+       show its page text.
+     - Credentials are random per run, never on a command line, and checked absent from the logs.
+     - Where: Approach §7, U8 step 7.
+  7. **Build and smoke used different tags** (major, both). Fix: one `resolve_tag` for both scripts.
+     `--no-build` fails loudly when an image is missing. Test: `test_build_and_smoke_resolve_the_same_tag`.
+  8. **The waves violated a dependency** (major, both). Fix: three waves. U9 no longer depends on U8, and U6 is
+     split into U6a (wave 2) and U6b (wave 3, after the smoke and the docs).
+  9. **Minor** (audit):
+     - `lib.sh` is mode `100644` by rule, and the test checks the modes exactly.
+     - Dot-leading and symbol-only basenames are sanitised and tested.
+     - The six-file web unit is split into U3a and U3b.
+     - The health check command is its own unit (U10), and the Dockerfiles are grouped in U4, so no unit
+       touches more than five files.
+  10. **Found while reconciling:**
+      - One-shot services would have inherited the image `HEALTHCHECK`; they now disable it.
+      - `test_no_workflow_file_changed` would fail in CI's shallow checkout; the R1 rule is now a Verification
+        gate.
+      - The smoke no longer removes images, so it never deletes a developer's `dev` images.
+- **Raised and rejected:** none.
+- **Could not be checked by Codex:** image contents, digest metadata, Fuseki start-up and Compose behaviour
+  (its sandbox had no Docker). These were verified here, on Docker Desktop 29.2.1 with Compose v5.0.2 (see
+  Current state, machine facts). The dispatcher's build and smoke runs cover the rest.
