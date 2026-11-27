@@ -157,6 +157,10 @@ Posted on #10 under "Ruling after audit round 1":
   the inference contract, compared on index and on search.
 - **A5 Validation errors** expose only the top-level field name and the error type.
 - **A6 Done-when test** also asserts `Hit.excerpt` equals the expected passage text.
+- **A7 No transaction waits on a model call** (amends A2). Search reads the profile in a short
+  read (only to choose the level), embeds the query outside any transaction, then opens the
+  read-only `REPEATABLE READ` snapshot, re-reads the profile, refuses unless its full model
+  reference equals the query vector's, and selects and fetches as A2 says.
 
 ### Shape
 
@@ -170,9 +174,13 @@ contract.index(documents) ─▶ service.Retrieval.index
 
 contract.search(query, collection, k, filters, level) ─▶ service.Retrieval.search
    validate arguments
+   ─▶ store.profile(collection)                           (short read, only to choose the level)
+        empty: [] without any model call; two model references: refuse
+   ─▶ embed the query at highest(collection levels [, caller level])   (outside any transaction)
+   ─▶ query reference = (usage.model, list_models()[usage.model].name, len(vector))
    ─▶ with store.snapshot(collection) as snap:            (one read-only REPEATABLE READ transaction)
-        snap.profile() ─▶ empty: [] without any model call; two model references: refuse
-        ─▶ embed the query at highest(collection levels [, caller level]) ─▶ refuse on reference mismatch
+        snap.profile() again ─▶ refuse unless it holds exactly one reference, equal to the query's
+        (an empty profile now gives [])
         ─▶ snap.vector_candidates + snap.text_candidates ─▶ fusion.rrf ─▶ snap.fetch(keys, same conditions)
    ─▶ Hits
 ```
@@ -378,12 +386,22 @@ searched again.
   references, positions, counts, operation names and exception class names only: never
   document text, titles, sources, citation or metadata keys or values, excerpts, the query
   or filter keys. Retrieval logs nothing about content. `test_service.py::test_errors_never_carry_text`.
-- **R12 No network inside a write transaction.** All `embed` calls of `index` complete before
-  `SqlStore.replace` opens its transaction. The search snapshot (R13) is a read-only
-  transaction that does span the query's embed call, as ruled (A2); it holds no lock beyond its
-  snapshot and is bounded by the inference call's own deadline.
-- **R13 Search reads one snapshot (A2).** `search` reads the profile, both candidate lists and
-  the passages inside one read-only `REPEATABLE READ` transaction (`SqlStore.snapshot`). The
+- **R12 No transaction waits on a model call (A7).** All `embed` calls of `index` complete
+  before `SqlStore.replace` opens its transaction. In `search`, the first profile read is a
+  short read that is closed before the query is embedded, and the snapshot (R13) opens only
+  after the embed call has returned. `test_service.py::test_no_transaction_open_during_query_embedding`
+  (the stub store records open/close; the fake embedder asserts no read or snapshot is open
+  when it is called).
+- **R13 Search reads one snapshot (A2, A7).** After the query is embedded, `search` re-reads
+  the profile, refuses with `EmbeddingModelMismatch` unless it holds exactly one model
+  reference equal to the query vector's (id, provider name, dimensions), then reads both
+  candidate lists and the passages, all inside one read-only `REPEATABLE READ` transaction
+  (`SqlStore.snapshot`). A re-index committed between the query embedding and the snapshot
+  under another reference is therefore refused, not mixed:
+  `test_hybrid_sql.py::test_reindex_committed_between_embedding_and_snapshot_is_refused` (named
+  by ruling A7: the fake embedder, before returning, re-indexes every document of the
+  collection on another connection under a different model reference and commits; `search`
+  raises `EmbeddingModelMismatch` and returns no hit). The
   fetch re-applies `collection`, the full model reference and the filters, so a returned
   passage always meets the conditions it was ranked under; a key the fetch does not return is
   dropped, never replaced. `test_store_sql.py::test_snapshot_ignores_commit_between_candidates_and_fetch`,
@@ -456,6 +474,8 @@ first rank. Sorted by `(-score, key)`. `search` fetches the first `k` keys.
   of the collection has another reference raise `ModelConflict(existing)` (rollback); bulk
   insert.
 - `delete(collection, document_ids) -> int`.
+- `profile(collection) -> CollectionProfile`: a short read on its own connection, closed on
+  return (used by `search` only to choose the query's level, A7).
 - `snapshot(collection, *, after_candidates: Callable[[], None] | None = None)`: a context
   manager over `engine.connect().execution_options(isolation_level="REPEATABLE READ")`, which
   begins a transaction and issues `SET TRANSACTION READ ONLY` first. It yields a `Snapshot`
@@ -651,7 +671,9 @@ Paths are relative to `platform/` unless they start with `README.md`.
   Seams). Embed batches: chunks grouped by level in `DATA_LEVELS` order, documents in input
   order, chunks in index order, at most 32 texts per `EmbedRequest`, `task=EMBED_TASK`. The
   model reference is resolved with the injected `list_models` after the embed calls. `search`
-  runs entirely inside `store.snapshot(collection, after_candidates=self._after_candidates)`.
+  follows the A7 order of Approach > Shape: `store.profile`, the embed call outside any
+  transaction, then `store.snapshot(collection, after_candidates=self._after_candidates)` for
+  the second profile read, the reference check, the candidates and the fetch.
   Map `ModelConflict` to `EmbeddingModelMismatch`, `TablesMissing` to `StoreNotMigrated` and
   `StoreFailure` to `StoreError`, each raised outside the `except` block (no chained context);
   let inference errors (`PolicyBlocked`, `NoModelAvailable`, `UnknownTask`) propagate
@@ -673,7 +695,8 @@ Paths are relative to `platform/` unless they start with `README.md`.
   `test_search_refused_on_model_id_mismatch`, `test_search_refused_on_dimension_mismatch`,
   `test_search_refused_when_collection_holds_two_models`,
   `test_search_reads_inside_one_snapshot` (the stub store records that profile, candidates and
-  fetch were called on one snapshot object), `test_policy_blocked_propagates_and_nothing_stored`,
+  fetch were called on one snapshot object), `test_no_transaction_open_during_query_embedding`
+  (R12, A7), `test_policy_blocked_propagates_and_nothing_stored`,
   `test_store_failure_becomes_store_error_without_context` (the stub raises
   `StoreFailure("replace", "DataError")`; the contract error carries exactly those two
   strings, `__cause__` and `__context__` are `None`), `test_errors_never_carry_text` (a marker
@@ -711,7 +734,8 @@ Paths are relative to `platform/` unless they start with `README.md`.
   bool, None), `test_second_model_refused_and_collection_unchanged`,
   `test_reindexing_every_document_switches_model`, `test_delete_documents_then_new_model`,
   `test_reindex_committed_between_candidates_and_fetch_changes_nothing` (A2, as described in
-  R13), `test_marker_never_reaches_error_or_logs` (A3, as described in R14),
+  R13), `test_reindex_committed_between_embedding_and_snapshot_is_refused` (A7, as described
+  in R13), `test_marker_never_reaches_error_or_logs` (A3, as described in R14),
   `test_search_is_deterministic` (three runs identical; two identical texts under different
   ids ordered by id), `test_filters_exact_match`, `test_hit_level_is_document_level`,
   `test_same_id_in_two_collections_is_two_documents`,
@@ -860,11 +884,10 @@ Paths are relative to `platform/` unless they start with `README.md`.
 ## Risks and open questions
 
 - No BLOCKING question remains. Q1 was answered yes (A1).
-- Non-blocking Q2, priority of query embedding. The ruling names one task, `retrieval.embed`,
-  registered as `background` (indexing). Queries are interactive; with this task they get the
-  background budget, and the search snapshot (R12, R13) stays open for that long at worst.
-  Assumed: one task as ruled; a `retrieval.embed_query` task with `priority: live` on the same
-  model is a one-line later change, and R4 would refuse any accidental model divergence.
+- Q2, priority of query embedding: **closed** by ruling A7. Query embedding uses the one ruled
+  task, `retrieval.embed`; since no transaction is open during the call (R12), its budget holds
+  no database resource. A `retrieval.embed_query` task with `priority: live` on the same model
+  remains a possible later change, and R4 would refuse any model divergence.
 - Non-blocking Q3, level of an unlabelled query. As ruled (S2), the query is embedded at the
   collection's highest level, so a query on a public-only collection is embedded as `public`
   even if the user's question is sensitive. Harmless while `retrieval.embed` is local-only;
@@ -918,8 +941,13 @@ decision-maker's "Ruling after audit round 1" on #10.
     fetch re-applies collection, full model reference and filters (R13, A2). Tests:
     `test_store_sql.py::test_snapshot_ignores_commit_between_candidates_and_fetch`,
     `test_hybrid_sql.py::test_reindex_committed_between_candidates_and_fetch_changes_nothing`,
-    `test_store_sql.py::test_fetch_reapplies_filters`. R12 now says the snapshot spans the
-    query's embed call, as ruled.
+    `test_store_sql.py::test_fetch_reapplies_filters`.
+  - *Amendment A7 by the decision-maker after round 1.* The snapshot must not stay open across
+    the query's embed call. Search now reads the profile briefly to choose the level, embeds
+    outside any transaction, then opens the snapshot, re-reads the profile and refuses unless
+    its reference equals the query's (R12, R13). New tests:
+    `test_hybrid_sql.py::test_reindex_committed_between_embedding_and_snapshot_is_refused` and
+    `test_service.py::test_no_transaction_open_during_query_embedding`. Q2 closed.
   - *SQL failures expose excerpts* (both). Only two error kinds were mapped and the shared
     engine does not hide parameters. Now every SQLAlchemy error in the store becomes
     `StoreFailure(operation, error_class)` raised outside the `except` block, mapped to the
