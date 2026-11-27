@@ -1,7 +1,7 @@
 # Event bus over Redis across api, worker and voice
 
 - **Issue:** #4 (folds in #67: events published by the worker never reach the API process)
-- **Status:** Draft (awaiting the Codex audit and red team)
+- **Status:** Draft (decision-maker's ruling applied; awaiting the Codex audit and red team)
 - **Kind / product:** foundations · platform
 - **Modules touched:** `platform/kernel` (`events.py`, new `events_redis.py`, `config.py`, `testing.py`),
   `platform/app` (new `bus.py`, `api.py`, `worker.py`, `voice.py`, `cli.py`), `platform/conftest.py`,
@@ -25,13 +25,30 @@ internal bus, handlers run in `worker` through Redis, and callers do not change 
 This plan gives the existing `EventBus` a pluggable transport and adds a Redis Streams transport and
 consumer. Callers keep `bus.publish(Event(...))` and `bus.subscribe(name, handler)` unchanged. Each
 long-running entry point (`api`, `worker`, `voice`) attaches the Redis transport and runs a consumer in its
-own consumer group, so every role receives every event and, inside one role, each event is handled once.
+own consumer group, so every role receives every event and, inside one role, each event is handled by one
+consumer. Delivery is at least once: an entry is acknowledged only after its handlers have run, unacknowledged
+entries are reclaimed, and an entry that cannot be decoded or keeps failing goes to a dead-letter stream.
 Tests and single-process tools keep the in-memory mode.
 
 Done when (from #4 and #67): an event published in one process is received by a subscriber in another, and
 a subscriber in another process receives the worker's daily alert events, each proven by a test that spawns
 a second process. The repository is public: every fixture is synthetic (`"synthetic-1"` style ids), never a
 row from `data/`.
+
+### Decision-maker's ruling (recorded on #4 before the audit)
+
+1. **At least once.** A consumer acknowledges an entry only after its handlers have run. On start, it
+   reclaims entries its group read but never acknowledged: its own consumer's pending entries, and entries
+   idle beyond a threshold from dead consumers of the same group. An entry that cannot be decoded, or whose
+   handlers keep failing after a small fixed number of attempts, moves to a dead-letter stream with the
+   reason and is then acknowledged.
+2. **Handlers tolerate a repeat.** Every event carries an id; the bus documents that a handler may see the
+   same id twice. No deduplication store in this issue.
+3. **Publishing.** If the transport is unreachable, the publisher logs the event name and id (never the
+   payload) and the caller continues. No outbox (out of scope).
+4. **Retention.** Approximate trimming at a configurable length; trimming an entry no group has acknowledged
+   is a stated limit, written in the README section.
+5. **Default transport.** `redis` in the running stack, `memory` in the test suite.
 
 ## Current state
 
@@ -53,7 +70,7 @@ Publishers (only two, both ignore the return value, both pass JSON-safe payloads
   a.model_dump(mode="json"), "proc_contracts"))` per alert, returns `{"alerts": n, "by_level": {...}}`.
 - `platform/modules/proc_contracts/service.py:132` in `record_event` (`:121`): publishes
   `proc_contracts.step_recorded` after `repo.apply_event`. Called from the API route
-  `modules/proc_contracts/adapters/http.py:42` and the CLI `app/cli.py:45-46` (`_record_step`).
+  `modules/proc_contracts/adapters/http.py:42` and the CLI `app/cli.py:45-54` (`_record_step`).
 
 Subscribers: none in production. Only tests subscribe: `kernel/tests/test_events_telemetry.py:6,14` (own
 `EventBus()` instances), `modules/proc_contracts/tests/test_events.py:28-35` (global bus, step_recorded),
@@ -66,7 +83,8 @@ Entry points:
   (`docker-compose.yml:61`).
 - `platform/app/api.py:20` plain `FastAPI(...)`, no lifespan, no startup hook.
 - `platform/app/voice.py` stub FastAPI app with only `GET /health`.
-- `platform/app/cli.py:57` `main(argv)`; `_record_step` (`:45`) calls `record_event`.
+- `platform/app/cli.py:57` `main(argv)`, ending in `return args.func(args)`; `_record_step` (`:45-54`) calls
+  `record_event` and returns 2 on `EventRejected` or `ReadOnlyStore`.
 
 Settings (`platform/kernel/config.py`, from #82): `Settings` `:65-73`, no env prefix, `env_file=REPO_ROOT /
 ".env"` (`:66`); fields `database_url`, `redis_url` (`:70`, default `redis://localhost:6379/0`, alias
@@ -88,8 +106,8 @@ cwd=PLATFORM_DIR, env=os.environ | {...}, timeout=300)`, `PLATFORM_DIR` at `:28`
 uses `TestClient(app)` without a `with` block, so no lifespan runs in existing tests.
 
 Compose (`docker-compose.yml`): `x-platform` anchor `:1-14` sets `REDIS_URL: redis://redis:6379/0` (`:11`);
-`redis` `:33-36` has no healthcheck; `api` `:46-55` and `worker` `:59-68` depend on redis with
-`service_started` (`:53`, `:66`); no `voice` service. `.env.example:11-12` has only `REDIS_URL`.
+`redis` `:33-36` (`redis:7-alpine`) has no healthcheck; `api` `:46-55` and `worker` `:59-68` depend on redis
+with `service_started` (`:53`, `:66`); no `voice` service. `.env.example:11-12` has only `REDIS_URL`.
 README: `:27` lists the bus under `kernel/`, `:78` worker command, `:184` env table row for `REDIS_URL`; no
 section on the event bus.
 
@@ -99,7 +117,7 @@ section on the event bus.
 - No event id, no envelope, no encoding or decoding of `Event`.
 - No consumer loop in any process, no Celery signal hook, no FastAPI lifespan.
 - No production subscriber at all.
-- No settings for the transport or the stream name.
+- No settings for the transport, the stream name or its length.
 - No Redis test helper (`redis_available`, unique stream names), no `redis` pytest marker, no Redis in CI.
 - No `voice` service in Compose (out of scope here: S1-12).
 
@@ -107,46 +125,70 @@ section on the event bus.
 
 **Transport behind the existing bus.** `EventBus` keeps `subscribe`, `unsubscribe` and `publish`, and gains:
 
-- `dispatch(event) -> int`: the current local delivery loop, moved out of `publish` unchanged.
+- `deliver(event) -> Delivery(ok, failed)`: the current local delivery loop moved out of `publish`
+  (exact name first, then `"*"`, each failure logged and skipped), now also counting failures.
+- `dispatch(event) -> int`: `deliver(event).ok`, the old return value.
 - `use_transport(transport | None)` and a read-only `transport` property.
 - `publish(event)`: first encodes the event to its JSON envelope (this also validates that the payload is
   JSON-serialisable, in both modes, so a bad payload fails in tests rather than in production). With no
   transport (the default, "memory" mode) it returns `dispatch(event)` exactly as today. With a transport it
-  sends the envelope and runs **no** local handler: handlers run in consumers. It then returns `0` (handlers
-  run now). A send failure is logged at ERROR with the event name and id and is **not** raised: the two
-  existing events are derivable from stored state (alerts are recomputed by `list_alerts`, a recorded step
-  is in the database), and a step a person confirmed must not fail because Redis is down.
+  sends the envelope, runs **no** local handler (handlers run in consumers) and returns `0` (handlers run
+  now). A send failure is logged at ERROR with the event name and id, never the payload, and is **not**
+  raised (ruling 3): a step a person confirmed must not fail because Redis is down, and both existing events
+  are derivable from stored state.
 
-**Redis Streams, one consumer group per role.** One stream (default key `afi:events`, setting
-`EVENTS_STREAM`). Publishing is `XADD <stream> MAXLEN ~ 10000 * event <envelope>`. Each long-running
+**Redis Streams, one consumer group per role.** One stream (setting `EVENTS_STREAM`, default
+`afi:events`). Publishing is `XADD <stream> MAXLEN ~ <EVENTS_MAXLEN> * event <envelope>`. Each long-running
 process runs a consumer thread in the group named after its role (`api`, `worker`, `voice`), consumer name
-`<role>-<hostname>-<pid>`. Groups give fan-out across roles (every role sees every event) and competing
-consumers inside a role (each event handled once by one `worker`, however many replicas), which is exactly
-"handlers run in worker". A group is created with `$` and `MKSTREAM`: it sees events published after it
-exists, never history. The consumer reads `>` with `BLOCK`, decodes each entry, calls `bus.dispatch`, and
-`XACK`s every entry it read, including one it could not decode (logged, so a poison entry never blocks the
-stream). Delivery is at most once on a crash (no pending-entry recovery); handlers receive `Event.id` for
-any later deduplication.
+`<role>-<hostname>` (stable across a restart of the same container, so "its own pending entries" is
+meaningful). Groups give fan-out across roles and competing consumers inside a role, which is "handlers run
+in worker". A group is created with `$` and `MKSTREAM`: it sees events published after it exists, never
+history.
 
-Rejected: Redis pub/sub (an event published while a process is restarting is lost, and every replica of a
-role would handle it); delivering locally and remotely at once (a second replica of the same role handles
-the event twice); Celery tasks as the transport (no fan-out to the API, which is what #67 asks).
+**At-least-once processing (ruling 1).** For each entry a consumer holds:
 
-**Mode selection.** New settings `events_transport: Literal["memory", "redis"] = "redis"` (env
-`EVENTS_TRANSPORT`) and `events_stream: str = "afi:events"` (env `EVENTS_STREAM`, non-empty). Default
-`redis`, so a deployed entry point is correct without extra configuration (the bug #67 cannot come back by
-omission). The test session forces `memory` in `platform/conftest.py` (a plain assignment, not
-`setdefault`, so neither a developer's `.env` nor the image-test containers' `EVENTS_TRANSPORT=redis` can make
-the suite attach to the shared stream). Redis tests build their transport and consumer explicitly on a
-unique stream; child processes get `EVENTS_TRANSPORT=redis` explicitly in their `env`.
+1. If its delivery count is above `max_attempts` (fixed, default 5): copy it to the dead-letter stream
+   `<stream>:dead` with reason `"handlers failed <max_attempts> times"`, then `XACK`. Handlers do not run.
+2. If it cannot be decoded: dead-letter with reason `"undecodable: <error>"`, then `XACK`.
+3. Otherwise `bus.deliver(event)`. If no handler failed (including when there is no handler), `XACK`. If one
+   failed, leave it pending and log a WARNING with name, id and attempt number; it is reclaimed later.
+
+Where entries come from, in this order:
+
+- **On start** (`recover`): the consumer's own pending entries (`XPENDING ... <consumer>` then `XCLAIM` with
+  min-idle 0, which increments the delivery count), so an entry read before a crash is handled straight away.
+- **Each poll**: `XAUTOCLAIM` of entries of the group idle for at least `min_idle_ms` (default 60 s), from any
+  consumer, including its own failed ones; then `XREADGROUP ... >` with `BLOCK` for new entries (delivery
+  count 1).
+
+Delivery counts of claimed entries come from one extended `XPENDING` call per batch, filtered on the
+consumer. Entries that `XAUTOCLAIM` reports as deleted (trimmed or removed before any acknowledgement,
+Redis 7) are logged at WARNING with their entry ids; that is the stated retention limit (ruling 4).
+
+**Repeats (ruling 2).** A handler may see the same `Event.id` more than once: after a failure of any handler
+on that event (all handlers of the event run again), after a crash between handling and acknowledgement, or
+when a slow handler outlives `min_idle_ms` and another consumer reclaims the entry. The bus documents this;
+there is no deduplication store.
+
+Rejected: Redis pub/sub (an event published while a process restarts is lost, and every replica of a role
+would handle it); delivering locally and remotely at once (a second replica of a role handles the event
+twice); Celery tasks as the transport (no fan-out to the API, which is what #67 asks).
+
+**Mode selection (ruling 5).** New settings `events_transport: Literal["memory", "redis"] = "redis"` (env
+`EVENTS_TRANSPORT`), `events_stream` (env `EVENTS_STREAM`, non-empty, default `afi:events`) and
+`events_maxlen` (env `EVENTS_MAXLEN`, at least 1, default 10 000). The test session forces `memory` in
+`platform/conftest.py` (a plain assignment, not `setdefault`, so neither a developer's `.env` nor the
+image-test containers' `EVENTS_TRANSPORT=redis` can make the suite attach to the shared stream). Redis tests
+build their transport and consumer explicitly on a unique stream; child processes get
+`EVENTS_TRANSPORT=redis` explicitly in their `env`.
 
 **Wiring in the entry points** (new `platform/app/bus.py`, the only place that reads the settings for the
 bus): `api` and `voice` connect in a FastAPI lifespan (attach transport, start consumer, stop and detach on
 shutdown); `worker` attaches the transport on Celery `worker_init` (prefork children inherit it; redis-py
 resets its connection pool after a fork), starts the consumer on `worker_ready` in the main process with a
 `"*"` handler that logs each received event's name, id and source (never the payload), and stops it on
-`worker_shutdown`; the `cli` attaches the transport for the duration of `main` without a consumer, so a
-step recorded from the command line reaches the worker and the API.
+`worker_shutdown`; the `cli` attaches the transport for the duration of the command without a consumer, so
+a step recorded from the command line reaches the worker and the API.
 
 ## Interfaces (the contract the units share)
 
@@ -163,6 +205,10 @@ class Event:
     at: datetime = field(default_factory=lambda: datetime.now(UTC))
     id: str = field(default_factory=lambda: uuid4().hex)   # new, last, so positional calls are unchanged
 
+class Delivery(NamedTuple):
+    ok: int        # handlers that returned
+    failed: int    # handlers that raised (each logged with log.exception)
+
 class EventDecodeError(ValueError): ...
 
 def encode_event(event: Event) -> str
@@ -171,14 +217,15 @@ def encode_event(event: Event) -> str
     # raises TypeError for a non-JSON payload, ValueError for NaN/inf or a naive `at`
 def decode_event(data: str | bytes) -> Event
     # raises EventDecodeError: invalid JSON, not an object, missing or wrongly typed key,
-    # v != 1, empty name, payload not an object, unparsable or naive `at`
+    # v != 1, empty name, payload not an object, unparsable or naive `at`, id not a non-empty string
 
 class Transport(Protocol):
     def send(self, envelope: str) -> None: ...
 
 class EventBus:
     subscribe(name, handler) / unsubscribe(name, handler)      # unchanged
-    def dispatch(self, event: Event) -> int                     # old publish body
+    def deliver(self, event: Event) -> Delivery                 # old publish loop, counting failures
+    def dispatch(self, event: Event) -> int                     # deliver(event).ok
     def use_transport(self, transport: Transport | None) -> None
     @property
     def transport(self) -> Transport | None
@@ -189,6 +236,10 @@ class EventBus:
 
 ```python
 DEFAULT_MAXLEN = 10_000
+MAX_ATTEMPTS = 5
+RECLAIM_IDLE_MS = 60_000
+
+def dead_letter_key(stream: str) -> str          # f"{stream}:dead"
 
 class RedisStreamTransport:          # implements Transport
     def __init__(self, url: str, stream: str, *, maxlen: int = DEFAULT_MAXLEN, client=None)
@@ -197,22 +248,32 @@ class RedisStreamTransport:          # implements Transport
 
 class RedisStreamConsumer:
     def __init__(self, url: str, stream: str, group: str, consumer: str, bus: EventBus, *,
-                 block_ms: int = 1000, batch: int = 100, client=None)
+                 block_ms: int = 1000, batch: int = 100, min_idle_ms: int = RECLAIM_IDLE_MS,
+                 max_attempts: int = MAX_ATTEMPTS, maxlen: int = DEFAULT_MAXLEN, client=None)
         # client default: from_url(url, socket_connect_timeout=2, socket_timeout=block_ms / 1000 + 5)
     def ensure_group(self) -> None      # XGROUP CREATE stream group $ MKSTREAM; BUSYGROUP is success
+    def recover(self) -> int
+        # own pending entries: XPENDING stream group - + batch <consumer>, XCLAIM them with min-idle 0,
+        # process each (rules 1-3 of the Approach); repeat until none is left. Returns entries acknowledged.
     def poll_once(self, block_ms: int | None = None) -> int
-        # XREADGROUP group consumer COUNT batch BLOCK block_ms STREAMS stream >
-        # each entry: decode_event (on EventDecodeError: log ERROR with the entry id), bus.dispatch,
-        # then XACK every entry read. Returns the number of events dispatched.
+        # 1. XAUTOCLAIM stream group consumer min_idle_ms 0-0 COUNT batch: process the claimed entries;
+        #    log the deleted ids it reports. 2. XREADGROUP group consumer COUNT batch BLOCK block_ms
+        #    STREAMS stream >: process with attempt 1. Returns entries acknowledged after a successful
+        #    delivery (dead-lettered entries are not counted).
         # A NOGROUP error (stream or group deleted): ensure_group() and return 0.
-    def start(self) -> None   # best-effort ensure_group() synchronously (logged on failure), then a daemon
-                              # thread loops poll_once until stopped; redis ConnectionError/TimeoutError:
-                              # log WARNING, sleep with backoff 1 s doubling to 30 s (interruptible by
-                              # stop), retry ensure_group. Calling start twice is a no-op.
-    def stop(self, timeout: float = 5.0) -> None   # signal, join; safe if never started
+    def start(self) -> None   # best-effort ensure_group() and recover() synchronously (logged on failure),
+                              # then a daemon thread loops poll_once until stopped; redis ConnectionError /
+                              # TimeoutError: log WARNING, sleep with backoff 1 s doubling to 30 s
+                              # (interruptible by stop), then ensure_group() and recover() again.
+                              # Calling start twice is a no-op.
+    def stop(self, timeout: float = 5.0) -> None   # signal, join; safe if never started; never acks
     @property
     def running(self) -> bool
 ```
+
+Dead-letter entry fields: `event` (the raw field as read, empty string if absent), `entry` (original entry
+id), `group`, `consumer`, `reason`, `at` (ISO UTC). Written with `MAXLEN ~ maxlen` before the `XACK` of the
+original entry; if the dead-letter write fails, the original is not acknowledged (it will be reclaimed).
 
 `platform/kernel/testing.py` (U3, additions only):
 
@@ -220,8 +281,8 @@ class RedisStreamConsumer:
 def redis_available(url: str | None = None, timeout: float = 0.5) -> bool   # PING; False on any Exception
 @contextmanager
 def temporary_stream(url: str | None = None) -> Iterator[str]
-    # yields "afi_test:events:<uuid4 hex>"; finally DEL exactly that key (never FLUSHDB/FLUSHALL, never a
-    # pattern delete); url defaults to get_settings().redis_url
+    # yields "afi_test:events:<uuid4 hex>"; finally DEL exactly that key and "<that key>:dead" (never
+    # FLUSHDB/FLUSHALL, never a pattern delete); url defaults to get_settings().redis_url
 ```
 
 `platform/app/bus.py` (U4):
@@ -232,11 +293,13 @@ class BusConnection:
     consumer: RedisStreamConsumer | None
     def close(self) -> None   # stop the consumer (if any), then bus.use_transport(None); idempotent
 
+def consumer_name(role: str) -> str      # f"{role}-{socket.gethostname()}"
 def attach_transport(settings: Settings | None = None) -> bool
     # memory mode: return False and leave the bus untouched; redis mode: attach a RedisStreamTransport
-    # on settings.redis_url / settings.events_stream to kernel.events.bus, return True
+    # (redis_url, events_stream, maxlen=events_maxlen) to kernel.events.bus, return True
 def start_consumer(group: str, settings: Settings | None = None) -> RedisStreamConsumer | None
-    # memory mode: None; redis mode: RedisStreamConsumer(..., group, f"{group}-{hostname}-{pid}", bus), started
+    # memory mode: None; redis mode: RedisStreamConsumer(..., group, consumer_name(group), bus,
+    # maxlen=events_maxlen), started
 def connect(role: str, *, consume: bool, settings: Settings | None = None) -> BusConnection | None
     # memory mode: None (and logs INFO "event bus in memory mode: events stay in this process");
     # redis mode: attach_transport + (start_consumer(role) if consume)
@@ -250,27 +313,33 @@ process environment wherever they can.
 
 ## Work units
 
-Every unit runs from `platform/` with the environment the dispatching session provides. No unit installs
-anything or starts a service. Tests that need Redis carry `@pytest.mark.redis`, call a local
-`_skip_without_redis()` (`if not redis_available(): pytest.skip("Redis not reachable (docker compose up -d
-redis)")`) as their first line, use `temporary_stream()` for every stream they touch, and never delete a key
-they did not create. Redis URL in tests: `get_settings().redis_url` (that is `REDIS_URL` in the image-test
-containers; the dispatching session passes `REDIS_URL` locally). Every fixture is synthetic.
+Every unit runs from `platform/` with the environment the dispatching session provides
+(`$HOME/.cache/afi-venvs/issue-4-event-bus-over-redis`). No unit installs anything or starts a service.
+For Redis, implementers use the throwaway instance the dispatching session provides at
+`REDIS_URL=redis://localhost:6390/0`.
 
-### U1: Event envelope, transport hook and dispatch in the kernel bus
+Rules for every Redis test: it carries `@pytest.mark.redis`, calls a local `_skip_without_redis()`
+(`if not redis_available(): pytest.skip("Redis not reachable (docker compose up -d redis)")`) as its first
+line, does all its work on its own `temporary_stream()` (so its consumer groups, which live inside that key,
+and its dead-letter key are unique to the test too), uses group names with a per-test prefix
+(`f"g-{uuid4().hex[:8]}-api"` style) except where an entry point's real role name is under test, never runs
+`FLUSHDB`, `FLUSHALL` or a pattern delete, and deletes only keys it created. Redis URL in tests:
+`get_settings().redis_url`. Every fixture is synthetic.
+
+### U1: Event envelope, transport hook and delivery in the kernel bus
 
 - **Module:** `platform/kernel`
 - **Depends on:** none
 - **Files:** `platform/kernel/events.py`, `platform/kernel/tests/test_events_codec.py` (new). Must not edit
   `platform/kernel/tests/test_events_telemetry.py`, which must stay green unchanged.
 - **Change:** implement the `kernel/events.py` interface above. Add `id` as the last `Event` field. Move the
-  delivery loop of `publish` into `dispatch` without changing its semantics (exact name first, then `"*"`,
-  each failure logged with `log.exception` and skipped, return the success count). `publish` encodes first
-  (raising on a bad payload or naive `at` before anything is delivered or sent), then dispatches (no
-  transport) or sends and returns 0 (transport); a transport exception is caught and logged at ERROR as
-  `"event not sent: %s %s"` with name and id. Rewrite the module docstring: two modes, handlers run in the
-  consumers of each role when a transport is attached, `publish` never raises on transport failure. No
-  `redis` import in this file.
+  delivery loop of `publish` into `deliver` without changing its order or logging, counting failures;
+  `dispatch` returns `deliver(...).ok`. `publish` encodes first (raising on a bad payload or naive `at`
+  before anything is delivered or sent), then dispatches (no transport) or sends and returns 0 (transport);
+  a transport exception is caught and logged at ERROR as `"event not sent: %s %s"` with name and id only.
+  Rewrite the module docstring: two modes; with a transport, handlers run in the consumers of each role;
+  delivery is at least once, so a handler may see the same `Event.id` more than once and must tolerate it;
+  `publish` never raises on transport failure. No `redis` import in this file.
 - **Tests** (`kernel/tests/test_events_codec.py`, all run without Redis):
   - `test_round_trip_preserves_every_field`: id, name, source, `at` with a non-UTC offset (`+01:00`), and a
     payload with nested dict, list, `None`, bool, int, float and Arabic text.
@@ -279,15 +348,18 @@ containers; the dispatching session passes `REDIS_URL` locally). Every fixture i
   - `test_encode_rejects_non_json_payload` parametrised: a `datetime`, a `set`, `float("nan")`,
     `float("inf")`; and `test_encode_rejects_naive_at`.
   - `test_decode_rejects` parametrised: invalid JSON, a JSON list, missing `v`, `v` = 2, missing `name`, empty
-    `name`, payload a list, `at` unparsable, `at` naive, `id` not a string; each raises `EventDecodeError`.
+    `name`, payload a list, `at` unparsable, `at` naive, `id` not a string, `id` empty; each raises
+    `EventDecodeError`.
   - `test_decode_accepts_bytes`.
   - `test_publish_rejects_bad_payload_before_delivery`: memory mode, a subscriber, a `set` in the payload:
     raises, subscriber not called.
-  - `test_dispatch_keeps_order_and_counts`: exact before wildcard, a failing handler skipped and not counted.
+  - `test_deliver_counts_ok_and_failed`: exact before wildcard; one failing handler of three gives
+    `Delivery(ok=2, failed=1)`; no handler gives `Delivery(0, 0)`; `dispatch` returns `ok`.
   - `test_publish_with_transport_sends_envelope_and_runs_no_handler`: fake transport recording envelopes;
     one envelope equal to `encode_event(event)`, local subscriber not called, return 0.
-  - `test_failing_transport_is_logged_not_raised` (caplog: ERROR record containing the name and the id; return
-    0) and `test_detaching_transport_restores_local_delivery`.
+  - `test_failing_transport_is_logged_not_raised`: caplog has an ERROR record containing the name and the id
+    and not a payload value (a synthetic marker string); return 0.
+  - `test_detaching_transport_restores_local_delivery`.
 - **Done when:** `pytest kernel/tests/test_events_codec.py kernel/tests/test_events_telemetry.py
   modules/proc_contracts/tests/test_events.py -rs` is green and `lint-imports` passes.
 
@@ -297,25 +369,28 @@ containers; the dispatching session passes `REDIS_URL` locally). Every fixture i
 - **Depends on:** none
 - **Files:** `platform/kernel/config.py`, `platform/kernel/tests/test_config.py`
 - **Change:** add to `Settings` (after `redis_url`) `events_transport: Literal["memory", "redis"] =
-  "redis"` and `events_stream: str = Field("afi:events", min_length=1)`, read from `EVENTS_TRANSPORT` and
-  `EVENTS_STREAM` (no prefix, no legacy alias). In the test file: add `EVENTS_TRANSPORT` and `EVENTS_STREAM`
-  to the names `_isolate` deletes, and update the pinned field set at `:48` to include both.
-- **Tests** (`kernel/tests/test_config.py`): `test_event_settings_defaults` (`redis`, `afi:events` with an
-  isolated environment); `test_event_settings_from_env` (`memory`, a custom stream);
+  "redis"`, `events_stream: str = Field("afi:events", min_length=1)` and `events_maxlen: int =
+  Field(10_000, ge=1)`, read from `EVENTS_TRANSPORT`, `EVENTS_STREAM` and `EVENTS_MAXLEN` (no prefix, no
+  legacy alias). In the test file: add the three names to those `_isolate` deletes, and update the pinned
+  field set at `:48` to include the three fields.
+- **Tests** (`kernel/tests/test_config.py`): `test_event_settings_defaults` (`redis`, `afi:events`, 10 000,
+  with an isolated environment); `test_event_settings_from_env` (`memory`, a custom stream, `500`);
   `test_event_transport_rejects_unknown` parametrised `"kafka"`, `""`, `"REDIS"` -> `ValidationError`;
-  `test_event_stream_rejects_empty`.
+  `test_event_stream_rejects_empty`; `test_event_maxlen_bounds`: `0` and `-1` rejected, `1` accepted.
 - **Done when:** `pytest kernel/tests/test_config.py -rs` is green.
 
-### U3: Redis Streams transport, consumer and Redis test helpers
+### U3: Redis Streams transport, at-least-once consumer, dead letters, Redis test helpers
 
 - **Module:** `platform/kernel`
-- **Depends on:** U1 (imports `Event`, `EventBus`, `encode_event`, `decode_event`, `EventDecodeError`)
+- **Depends on:** U1 (imports `Event`, `EventBus`, `Delivery`, `encode_event`, `decode_event`,
+  `EventDecodeError`)
 - **Files:** `platform/kernel/events_redis.py` (new), `platform/kernel/testing.py` (additions only, keep
   every existing helper unchanged), `platform/kernel/tests/test_events_redis.py` (new),
   `platform/kernel/tests/test_testing_redis.py` (new), `platform/pyproject.toml` (add the marker
   `"redis: needs a running Redis (docker compose up -d redis)"` to `markers`; nothing else).
 - **Change:** implement `kernel/events_redis.py` and the two `kernel/testing.py` helpers exactly as in
-  Interfaces. `kernel` may import `redis` but not `modules` or `app`.
+  Interfaces and the at-least-once rules of the Approach. `kernel` may import `redis` but not `modules` or
+  `app`. Redis 7 is assumed (`XAUTOCLAIM` returns deleted ids); the Compose image is `redis:7-alpine`.
 - **Tests without Redis** (run in CI):
   - `test_events_redis.py::test_send_to_unreachable_redis_raises_quickly`: transport on
     `redis://127.0.0.1:1/0`, `send` raises `redis.exceptions.ConnectionError` within 5 s.
@@ -324,33 +399,62 @@ containers; the dispatching session passes `REDIS_URL` locally). Every fixture i
   - `::test_consumer_on_unreachable_redis_keeps_running_and_stops`: `start()`, still `running` after 0.5 s,
     a WARNING logged, `stop(timeout=5)` returns within 5 s and `running` is False; `stop()` on a never-started
     consumer is a no-op.
+  - `::test_dead_letter_key`: `dead_letter_key("s") == "s:dead"`.
   - `test_testing_redis.py::test_redis_available_false_on_unreachable` and
     `::test_temporary_stream_names_are_unique`.
 - **Tests with Redis** (`@pytest.mark.redis`, each on its own `temporary_stream()`, each consumer on a fresh
-  `EventBus()`, never the global `bus`):
+  `EventBus()`, never the global `bus`; reclaim tests use `min_idle_ms=100` and sleep 150 ms):
   - `test_round_trip_through_stream`: send an encoded event, `poll_once` dispatches one `Event` equal in every
-    field.
-  - `test_every_group_receives_every_event` (two groups, one event, both dispatch it).
-  - `test_consumers_in_one_group_share_events`: two consumers in one group, 20 events; the union of ids seen
-    is exactly the 20 ids, no duplicate.
+    field and returns 1; `XPENDING` reports 0.
+  - `test_every_group_receives_every_event` (two groups, one event, both deliver it).
+  - `test_consumers_in_one_group_share_events`: two consumers in one group, 20 events, all handlers succeed;
+    the union of ids seen is exactly the 20 ids, no duplicate.
   - `test_group_sees_only_events_after_creation`: an event sent before `ensure_group` is not delivered, one
     sent right after is.
   - `test_ensure_group_is_idempotent`.
-  - `test_undecodable_entry_is_acked_and_skipped`: a raw `XADD` of `{"event": "not json"}` then a valid event;
-    `poll_once` returns 1, the valid event is dispatched, `XPENDING` reports 0 pending, an ERROR is logged.
-  - `test_failing_handler_does_not_block_the_stream`: one raising handler and one good handler; good handler
-    called, entry acked.
+  - `test_failing_handler_leaves_entry_pending_and_it_is_redelivered` (ruling): a handler raises on its first
+    call and succeeds on the second; first `poll_once` returns 0 and `XPENDING` shows 1 entry with delivery
+    count 1; after the idle threshold, `poll_once` delivers it again with the same id, returns 1, and
+    `XPENDING` shows 0.
+  - `test_entry_of_stopped_consumer_is_reclaimed_on_next_start` (ruling): a raw `XREADGROUP` as consumer
+    `c1` reads an entry and never acknowledges it (a consumer stopped between read and acknowledge); a new
+    `RedisStreamConsumer` named `c1` with `min_idle_ms=60_000` handles it on `start()` (through `recover`,
+    no idle wait) within 5 s; then `stop()`, `XPENDING` shows 0.
+  - `test_idle_entry_of_dead_consumer_is_reclaimed_after_threshold` (ruling): a raw read as `dead-1`, never
+    acknowledged; consumer `c2` with `min_idle_ms=100`: an immediate `poll_once` (idle below the threshold)
+    does not deliver it; after 150 ms `poll_once` delivers it and acknowledges it.
+  - `test_poison_handler_entry_goes_to_dead_letter_after_max_attempts` (ruling): a handler that always
+    raises, `max_attempts=3`; polling past the threshold until the entry leaves the pending list: the handler
+    is called exactly 3 times; the dead-letter stream holds one entry with `reason` mentioning 3 failures,
+    `entry` equal to the original id, the group and the raw envelope; `XPENDING` is 0; one more poll after
+    the threshold does not call the handler (no longer redelivered).
+  - `test_undecodable_entry_goes_to_dead_letter` (ruling): a raw `XADD` of `{"event": "not json"}`; one
+    `poll_once`: no handler call, dead-letter entry with `reason` starting `"undecodable"`, `XPENDING` 0.
+  - `test_healthy_entries_after_poison_are_handled` (ruling): stream holds an undecodable entry, then an event
+    whose handler always fails, then two healthy events; one `poll_once` delivers both healthy events and
+    acknowledges them although the poison entries are ahead of them.
+  - `test_repeated_id_reaches_handler_twice` (ruling: documented, not prevented): the same envelope sent twice
+    reaches the handler twice with the same id, and both entries are acknowledged.
+  - `test_dead_letter_write_failure_keeps_entry_pending`: a consumer whose dead-letter key is made unwritable
+    (pre-create `<stream>:dead` as a plain string key, which the test owns and `temporary_stream` deletes)
+    and an undecodable entry: `poll_once` does not raise, the entry stays pending.
+  - `test_entry_removed_before_acknowledgement_is_logged`: a raw read as `dead-1`, then `XDEL` of that entry
+    (the test created it); after the threshold `poll_once` logs a WARNING with the entry id, does not call
+    the handler, and `XPENDING` is 0.
   - `test_missing_group_is_recreated`: `ensure_group`, `DEL` the temporary stream, `poll_once` returns 0 without
     raising, and `XINFO GROUPS` then shows the group.
   - `test_started_consumer_delivers_and_stops`: `start()`, send, handler called within 5 s, `stop()` within
     5 s.
   - `test_stream_is_trimmed`: transport with `maxlen=100`, 1 000 sends, `XLEN` is at most 300 (approximate
     trimming).
-  - `test_testing_redis.py::test_temporary_stream_deletes_only_its_key`: inside the block create the stream
-    and an unrelated `afi_test:other:<uuid>` key; after the block (also when the body raises) the stream is
-    gone and the other key still exists (then delete that other key, which the test created).
+  - `test_testing_redis.py::test_temporary_stream_deletes_only_its_keys`: inside the block create the stream,
+    its `:dead` key and an unrelated `afi_test:other:<uuid>` key; after the block (also when the body
+    raises) the stream and its `:dead` key are gone and the other key still exists (then delete that other
+    key, which the test created).
 - **Done when:** `pytest kernel -rs` is green with Redis reachable, the Redis tests skip cleanly (reported
-  by `-rs`) with `REDIS_URL=redis://127.0.0.1:1/0`, and `lint-imports` passes.
+  by `-rs`) with `REDIS_URL=redis://127.0.0.1:1/0`, and `lint-imports` passes. This unit is the largest; if
+  the implementer runs short, `test_events_redis.py` may be split into `test_events_redis.py` (transport,
+  groups, lifecycle) and `test_events_redis_delivery.py` (ruling tests), both owned by this unit.
 
 ### U4: Entry-point bus wiring, test isolation, and the cross-process proof
 
@@ -367,13 +471,15 @@ containers; the dispatching session passes `REDIS_URL` locally). Every fixture i
   global bus restores it (`bus.use_transport(None)`) in `finally`.
   - `test_memory_mode_leaves_bus_local`: `connect("api", consume=True, settings=Settings(events_transport=
     "memory"))` returns None and `bus.transport` stays None.
+  - `test_consumer_name_is_stable`: `consumer_name("worker")` is the same on two calls and starts with
+    `"worker-"`.
   - `test_unreachable_redis_does_not_break_the_process` (no Redis needed): settings on
     `redis://127.0.0.1:1/0`; `connect("api", consume=True, ...)` returns a connection, a publish on the global
     bus does not raise, `close()` returns within 5 s, then `bus.transport` is None and the consumer is not
     running; a second `close()` is a no-op.
   - `test_connected_closes_on_error`: the context manager detaches the transport when the body raises.
-  - `@pytest.mark.redis test_event_published_in_another_process_reaches_this_one`: the parent creates group
-    `api` on a temporary stream with a consumer on a fresh `EventBus`; the child runs `from app.bus import
+  - `@pytest.mark.redis test_event_published_in_another_process_reaches_this_one`: the parent creates a group
+    on a temporary stream with a consumer on a fresh `EventBus`; the child runs `from app.bus import
     connect; connect("cli", consume=False)` then `bus.publish(Event("platform.test_ping", {"n": 1, "text":
     "<Arabic sample>"}, "platform"))` and prints the event id; the parent polls `poll_once` until it has
     the event or 15 s pass, and asserts the id printed by the child, name, source and payload.
@@ -397,10 +503,10 @@ containers; the dispatching session passes `REDIS_URL` locally). Every fixture i
   then `app.bus.start_consumer("worker")`, keeping the consumer in a module global), and
   `stop_event_consumer(**_)` on `worker_shutdown` (stops it, unsubscribes the logger, detaches the
   transport). `log_received_event(event)` logs at INFO `"event received: %s %s from %s"` with name, id and
-  source only, never the payload. Update the module docstring.
+  source only, never the payload. Update the module docstring (handlers in the worker may see an event twice).
 - **Tests** (`app/tests/test_worker_events.py`):
   - `@pytest.mark.redis test_worker_alerts_reach_another_process` (the regression test for #67; it fails on
-    the old code because the worker's events never leave its process): the parent creates group `api` on a
+    the old code because the worker's events never leave its process): the parent creates a group on a
     temporary stream with a consumer on a fresh `EventBus` subscribed to `proc_contracts.alert_raised`; the
     child script imports `app.worker`, calls `app.worker.attach_event_transport()`, replaces
     `modules.proc_contracts.contract.list_alerts` with a function returning two synthetic stand-ins (a tiny
@@ -427,9 +533,9 @@ containers; the dispatching session passes `REDIS_URL` locally). Every fixture i
   `platform/app/tests/test_entry_point_events.py` (new)
 - **Change:** `api.py`: pass a `lifespan` to the existing `FastAPI(...)` call at `:20` that does `with
   connected("api", consume=True): yield`; nothing else in the file changes. `voice.py`: the same with role
-  `voice`. `cli.py`: wrap only the last line of `main` (`return args.func(args)`, after `parser.parse_args`) in
-  `with connected("cli", consume=False):` so the parsing, exit codes and output of every command are
-  unchanged (`_record_step` at `:45-54` returns 2 on `EventRejected`).
+  `voice`. `cli.py`: wrap only the last line of `main` (`return args.func(args)`, after `parser.parse_args`)
+  in `with connected("cli", consume=False):` so the parsing, exit codes and output of every command are
+  unchanged.
 - **Tests** (`app/tests/test_entry_point_events.py`):
   - `test_api_lifespan_memory_mode`: `with TestClient(app):` `/health` answers and `bus.transport` is None
     inside and after.
@@ -438,13 +544,13 @@ containers; the dispatching session passes `REDIS_URL` locally). Every fixture i
     `get_settings.cache_clear()` before and after; inside `with TestClient(app):` a handler subscribed on
     the global bus for `platform.test_ping` (unsubscribed in `finally`) receives an event sent by a separate
     `RedisStreamTransport` within 10 s; after the block `bus.transport` is None and the group (`api`,
-    respectively `voice`) exists on the stream.
+    respectively `voice`) exists on the temporary stream with 0 pending.
   - `@pytest.mark.redis test_cli_publishes_to_redis`: same fixture; `modules.proc_contracts.contract.
     record_event` monkeypatched to publish a synthetic `proc_contracts.step_recorded` event on the global bus
-    and then raise `EventRejected`; run `cli.main(["record-step", "synthetic-1", "evaluation_report", "2026-11-27", "--by",
-    "tester", "--confirm"])` (shape of `app/tests/test_entry_points.py:37`); it returns 2 as today; a consumer on the
-    temporary stream (group created before the call) receives the synthetic event; after `main`,
-    `bus.transport` is None.
+    and then raise `EventRejected`; run `cli.main(["record-step", "synthetic-1", "evaluation_report",
+    "2026-11-27", "--by", "tester", "--confirm"])` (shape of `app/tests/test_entry_points.py:37`); it returns
+    2 as today; a consumer on the temporary stream (group created before the call) receives the synthetic
+    event; after `main`, `bus.transport` is None.
 - **Done when:** `pytest app -rs` is green with Redis, the Redis tests skip cleanly without it.
 
 ### U7: Compose, environment example and README
@@ -453,20 +559,26 @@ containers; the dispatching session passes `REDIS_URL` locally). Every fixture i
 - **Depends on:** U2 (setting names)
 - **Files:** `docker-compose.yml`, `.env.example`, `README.md`
 - **Change:**
-  - `docker-compose.yml`: in the `x-platform` environment add `EVENTS_TRANSPORT: redis` and
-    `EVENTS_STREAM: ${EVENTS_STREAM:-afi:events}`; give `redis` a healthcheck (`redis-cli ping`, interval 5 s,
-    retries 10); switch `api` and `worker` `depends_on.redis` to `service_healthy`. Leave every other
-    service, port and default as the base branch has it. No `voice` service.
-  - `.env.example`: under `# Redis / Celery`, add `EVENTS_TRANSPORT=redis` and `EVENTS_STREAM=afi:events`
-    with a French comment (memory = events stay in one process, tests only).
-  - `README.md` (French): a short "Bus d'événements" section: callers publish and subscribe on
+  - `docker-compose.yml`: in the `x-platform` environment add `EVENTS_TRANSPORT: redis`,
+    `EVENTS_STREAM: ${EVENTS_STREAM:-afi:events}` and `EVENTS_MAXLEN: ${EVENTS_MAXLEN:-10000}`; give `redis` a
+    healthcheck (`redis-cli ping`, interval 5 s, retries 10); switch `api` and `worker` `depends_on.redis` to
+    `service_healthy`. Leave every other service, port and default as the base branch has it. No `voice`
+    service.
+  - `.env.example`: under `# Redis / Celery`, add `EVENTS_TRANSPORT=redis`, `EVENTS_STREAM=afi:events` and
+    `EVENTS_MAXLEN=10000` with a French comment (memory = events stay in one process, tests only).
+  - `README.md` (French): a short "Bus d'événements" section stating: callers publish and subscribe on
     `kernel.events.bus`; with `EVENTS_TRANSPORT=redis` events travel on the Redis stream `EVENTS_STREAM`; one
-    consumer group per role (`api`, `worker`, `voice`): every role receives every event, each event is handled
-    once per role; handlers must tolerate the loss of an event on a crash (at most once) and may deduplicate
-    on `Event.id`; the test suite runs in memory mode and the Redis tests (`-m redis`) need `docker compose
-    up -d redis`, and skip otherwise. Add `EVENTS_TRANSPORT` and `EVENTS_STREAM` rows to the variables
-    table next to `REDIS_URL` (`:184`), and mention under the worker command (`:78`) that the worker logs
-    each event it receives.
+    consumer group per role (`api`, `worker`, `voice`): every role receives every event, one consumer of a
+    role handles it; delivery is at least once: an entry is acknowledged after its handlers succeed, a failed
+    or interrupted one is retried, so **a handler may see the same `Event.id` twice and must tolerate it**;
+    after 5 failed attempts, or if it cannot be read, an entry goes to `<EVENTS_STREAM>:dead` with its reason;
+    if Redis is unreachable at publish time the event is logged (name and id) and lost, the action that
+    published it is not refused; **retention limit:** the stream is trimmed to about `EVENTS_MAXLEN` entries,
+    and an entry trimmed before a role acknowledged it is lost for that role (logged as a warning when
+    noticed); the test suite runs in memory mode and the Redis tests (`-m redis`) need `docker compose up -d
+    redis`, and skip otherwise. Add `EVENTS_TRANSPORT`, `EVENTS_STREAM` and `EVENTS_MAXLEN` rows to the
+    variables table next to `REDIS_URL` (`:184`), and mention under the worker command (`:78`) that the worker
+    logs each event it receives.
 - **Tests:** none of its own (no code). Verified by `docker compose config -q` succeeding and by the
   image test run by the dispatching session.
 - **Done when:** `docker compose config -q` exits 0 (run by the dispatching session if Docker is not
@@ -483,48 +595,72 @@ containers; the dispatching session passes `REDIS_URL` locally). Every fixture i
 
 ## Test strategy
 
-Three points of truth: the Approach and Interfaces sections (spec), the tests named per unit, and the code.
+Three points of truth: the ruling, Approach and Interfaces sections (spec), the tests named per unit, and the
+code.
 
 - **Runs everywhere, including GitHub CI (no Redis):** the envelope codec and its boundaries (U1), the
-  memory-mode semantics kept byte for byte (the unchanged `test_events_telemetry.py`), the transport hook
-  with a fake transport, the settings boundaries (U2), and every "Redis unreachable" behaviour (U3, U4): an
-  unreachable URL on port 1 fails fast, so these tests need no service.
-- **Runs where Redis is reachable** (the image-test stage, or locally with the throwaway Redis the
-  dispatching session provides): every `@pytest.mark.redis` test, including the two cross-process proofs of
-  #4 (U4) and the regression test of #67 (U5). They skip, reported by `-rs`, when Redis is absent, which is
-  the GitHub CI case: the gap is covered by the image test, which must report them as passed, not skipped.
+  memory-mode semantics kept as they are (the unchanged `test_events_telemetry.py`), the delivery counts,
+  the transport hook with a fake transport, the settings boundaries (U2), and every "Redis unreachable"
+  behaviour (U3, U4): an unreachable URL on port 1 fails fast, so these tests need no service.
+- **Runs where Redis is reachable** (the image-test stage, or locally on the throwaway Redis at
+  `redis://localhost:6390/0`): every `@pytest.mark.redis` test, including the at-least-once tests the
+  ruling names (U3), the two cross-process proofs of #4 (U4) and the regression test of #67 (U5). They skip,
+  reported by `-rs`, when Redis is absent, which is the GitHub CI case: the gap is covered by the image test,
+  which must report them as passed, not skipped.
+- **Ruling to test map:** handler raises -> pending and redelivered
+  (`test_failing_handler_leaves_entry_pending_and_it_is_redelivered`); stopped between read and
+  acknowledge -> reclaimed on next start (`test_entry_of_stopped_consumer_is_reclaimed_on_next_start`, plus
+  the dead-consumer threshold test and its below-threshold boundary); poison -> dead letter with reason, not
+  redelivered (`test_poison_handler_entry_goes_to_dead_letter_after_max_attempts`,
+  `test_undecodable_entry_goes_to_dead_letter`); healthy entries after poison still handled
+  (`test_healthy_entries_after_poison_are_handled`); repeated id reaches the handler twice
+  (`test_repeated_id_reaches_handler_twice`); publisher logs name and id only
+  (`test_failing_transport_is_logged_not_raised`); retention limit
+  (`test_entry_removed_before_acknowledgement_is_logged`, `test_stream_is_trimmed`); default transport
+  (U2 defaults test, U4 conftest isolation by the full suite).
+- **Boundaries:** `max_attempts=3` means exactly 3 handler calls, then the dead letter; an entry idle just
+  below `min_idle_ms` is not reclaimed, one past it is; `EVENTS_MAXLEN` 0 rejected, 1 accepted.
 - **Regression proof for #67:** `test_worker_alerts_reach_another_process` drives the real task body and the
   real worker wiring in a child process; on the base branch the alerts stay in the child's in-process bus and
   the parent receives nothing (the test fails; it also cannot import the new names).
-- **Isolation:** every Redis test uses its own `afi_test:events:<uuid>` key and deletes only that key; no
-  `FLUSHDB`, `FLUSHALL` or pattern deletes; consumers in tests run on fresh `EventBus()` instances except
-  where the entry-point wiring itself is under test, and those restore the global bus in `finally`.
+- **Isolation:** every Redis test uses its own `afi_test:events:<uuid>` key (and its `:dead` key) and deletes
+  only those; no `FLUSHDB`, `FLUSHALL` or pattern deletes; consumers in tests run on fresh `EventBus()`
+  instances except where the entry-point wiring itself is under test, and those restore the global bus in
+  `finally`.
 - No test needs AFI's data. The existing `afi_data` test of the daily alerts keeps working in memory mode.
 
-Commands, from `platform/`: `lint-imports`; `pytest -rs`; `pytest -m redis -rs` with `REDIS_URL` pointing at
-a reachable Redis (must show zero skips there).
+Commands, from `platform/`: `lint-imports`; `pytest -rs`; `REDIS_URL=redis://localhost:6390/0 pytest -m redis
+-rs` (must show zero skips there).
 
 ## Edge cases
 
 - Payload not JSON-serialisable (a `datetime`, a `set`), NaN or infinity: `publish` raises before any
   delivery, in both modes, so the defect shows in tests.
-- `Event.at` naive: rejected at encode; an envelope with a naive `at` is rejected at decode.
+- `Event.at` naive: rejected at encode; an envelope with a naive `at` is rejected at decode (dead letter).
 - Tuples in a payload come back as lists and non-string keys as strings on the Redis side: callers already
   pass `model_dump(mode="json")`, which produces neither; documented in the docstring.
-- An undecodable or future-version entry (`v` = 2) in the stream: logged, acked, skipped; the next entry is
-  delivered.
-- A handler that raises: logged, other handlers still run, the entry is acked (same rule as in memory).
+- An undecodable or future-version entry (`v` = 2): dead letter with reason, acknowledged; the next entries
+  are delivered.
+- One of several handlers raises: the entry stays pending; on redelivery **all** handlers of that event run
+  again, so the successful ones see a repeat (ruling 2).
+- No handler for an event in a role: acknowledged at once (nothing failed).
+- A handler slower than `min_idle_ms`: another consumer of the role may reclaim and handle the entry too (a
+  repeat, allowed).
+- The dead-letter write fails: the original entry is not acknowledged and will be reclaimed.
 - Redis down at publish: logged at ERROR with name and id, the caller continues; down at consumer start or
-  during the loop: warnings, backoff up to 30 s, clean stop.
+  during the loop: warnings, backoff up to 30 s, then ensure group and recover again; clean stop.
 - Stream or group deleted while running: the consumer recreates the group on `NOGROUP`.
 - A group created after events were published does not replay them (`$`); a restarted process keeps its
-  group's position, so events published while it was down are delivered when it is back.
-- Two replicas of one role: each event handled by exactly one of them.
-- Approximate trimming at 10 000 entries: a role that lags by more than that loses the oldest events
-  (logged nowhere; acceptable at this volume, see Risks).
+  group's position and recovers its own pending entries (same consumer name).
+- Two replicas of one role: each new entry delivered to one of them; a dead replica's pending entries are
+  reclaimed by the other after `min_idle_ms`.
+- Trimming at about `EVENTS_MAXLEN`: an entry trimmed before a role acknowledged it is lost for that role;
+  when it was pending, `XAUTOCLAIM` reports it and the consumer logs it (stated limit, ruling 4).
 - Zero alerts: the daily task publishes nothing and returns `{"alerts": 0, "by_level": {}}`.
 - Celery prefork: the transport attached in `worker_init` is inherited by the children; redis-py detects
   the new pid and opens fresh connections.
+- Two processes of one role on one host (for example `uvicorn --workers 2`) share a consumer name; both may
+  handle the same recovered entries at start (a repeat, allowed); documented.
 
 ## Project rules
 
@@ -532,8 +668,9 @@ a reachable Redis (must show zero skips there).
   is produced or changed here.
 - **Humans decide (BF18).** Unchanged: no handler sends anything outside; the worker's only handler logs the
   event name, id and source. Notifying people stays a human decision, as the task docstring already says.
-- **Data protection.** No model call is added. Payloads go to the platform's own Redis, the same trust zone
-  as its PostgreSQL; logs carry no payload. Test fixtures are synthetic.
+- **Data protection.** No model call is added. Payloads go to the platform's own Redis (stream and dead-letter
+  stream), the same trust zone as its PostgreSQL; logs carry names and ids, never payloads. Test fixtures are
+  synthetic.
 - **Citations, languages.** Not touched: no legal text, no user-facing screen; the README section is in
   French as the convention requires.
 - **Module boundaries.** The Redis code lives in `kernel` (external import only); wiring lives in `app`;
@@ -550,12 +687,14 @@ a reachable Redis (must show zero skips there).
 - **`Event` model:** gains a trailing `id` field with a default; positional constructions
   (`kernel/tests/test_events_telemetry.py`, both publishers) are unaffected. `publish` now raises on a
   non-JSON payload; both production payloads are `model_dump(mode="json")`.
-- **Settings:** two new fields; `kernel/tests/test_config.py:48` updated in U2. Nothing else enumerates the
+- **Settings:** three new fields; `kernel/tests/test_config.py:48` updated in U2. Nothing else enumerates the
   settings fields.
 - **Entry points:** `app/api.py` gains a lifespan (existing tests build `TestClient(app)` without `with`, see
   `app/tests/test_api.py:9`, so no lifespan runs there); `app/voice.py` the same
   (`app/tests/test_entry_points.py` voice health test unaffected); `app/cli.py` keeps its exit codes and
   output; `app/worker.py` gains signal receivers only.
+- **Redis keys:** `afi:events` and `afi:events:dead` in the running stack, next to Celery's keys on the same
+  database; tests use `afi_test:events:<uuid>` and its `:dead` key only.
 - **Compose:** `api` and `worker` now wait for a healthy Redis; nothing else changes. No `voice` service
   exists to wire.
 - **Routes, tables, screens, roles:** none changed. No migration.
@@ -565,16 +704,14 @@ a reachable Redis (must show zero skips there).
 
 ## Risks and open questions
 
-- Non-blocking: **default `EVENTS_TRANSPORT=redis`.** Chosen so a deployment cannot silently fall back to
-  the #67 behaviour. Proceeding on it; the cost is that an entry point started without Redis logs
-  connection warnings (the worker cannot run without Redis anyway, it is the Celery broker).
-- Non-blocking: **at-most-once on crash, no pending recovery.** Entries read but not acked by a consumer that
-  died stay pending under its name (names include the pid). Both current events are recomputable from
-  stored state. Follow-up if a handler ever needs at-least-once: `XAUTOCLAIM` of stale pending entries.
-- Non-blocking: **trimming at ~10 000 entries** may drop events for a role that lags far behind. Fine for the
-  MVP volume (one alert batch a day plus recorded steps).
-- Non-blocking: **no outbox.** An event whose send fails after the database commit is lost (logged). Same
-  reasoning as above; an outbox table is a later decision.
+- Settled by the ruling: delivery semantics (at least once with dead letters), repeats (allowed, no
+  deduplication store), publisher behaviour when Redis is down (log name and id, continue, no outbox),
+  retention (approximate, configurable, stated limit), default transport (`redis` in the stack, `memory` in
+  tests).
+- Non-blocking: the dead-letter stream has no reader or replay command; inspecting it is
+  `redis-cli XRANGE afi:events:dead - +`. A replay tool is a later issue if needed.
+- Non-blocking: `max_attempts` (5) and `min_idle_ms` (60 s) are code constants, not settings, per "a small
+  fixed number"; the constructor accepts them for tests.
 - Open blocker issues: none listed on #4. #82 is unmerged; this branch is stacked on it and its pull
   request targets it.
 - No `BLOCKING` question.
@@ -582,22 +719,22 @@ a reachable Redis (must show zero skips there).
 ## Verification
 
 1. Quality gates from `platform/`: `lint-imports`; `pytest -rs` (Redis tests skipped without Redis);
-   `REDIS_URL=<throwaway> pytest -m redis -rs` with zero skips.
+   `REDIS_URL=redis://localhost:6390/0 pytest -m redis -rs` with zero skips.
 2. Real path: `docker compose up -d --build`; then
    `docker compose exec worker celery -A app.worker call proc_contracts.daily_alerts`; `docker compose logs
    worker` shows one `event received: proc_contracts.alert_raised ...` line per alert (consumed by the
    worker's own group, which proves the round trip through Redis), and
    `docker compose exec redis redis-cli XINFO GROUPS afi:events` shows the groups `api` and `worker` with
-   `pending` 0 and `entries-read` advancing. Without AFI's data mounted the task publishes zero alerts; the
-   cross-process tests are then the proof.
-3. Regression signal after merge: the `worker` group missing from `XINFO GROUPS`, `pending` growing, or
-   `event not sent` errors in the API or worker logs.
+   `pending` 0 and `entries-read` advancing; `XLEN afi:events:dead` is 0. Without AFI's data mounted the task
+   publishes zero alerts; the cross-process tests are then the proof.
+3. Regression signal after merge: the `worker` group missing from `XINFO GROUPS`, `pending` growing, entries
+   in `afi:events:dead`, or `event not sent` errors in the API or worker logs.
 
 ## Out of scope
 
 - Real handlers (notifications, stored alerts, insights capture): later issues subscribe through this bus.
+- A deduplication store, an outbox, a dead-letter replay tool.
 - A `voice` Compose service and images (S1-12).
-- At-least-once delivery, pending-entry recovery, an outbox, dead-letter handling.
 - Redis in GitHub CI (the image test covers the Redis tests).
 - Server-sent events or WebSocket push of events to screens.
 
