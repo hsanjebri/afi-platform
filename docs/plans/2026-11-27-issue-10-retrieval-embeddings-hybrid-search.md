@@ -1,9 +1,9 @@
 # Retrieval module: BGE-M3 embeddings, pgvector, hybrid search with sources
 
 - **Issue:** #10 (kata `3hec`)
-- **Status:** Draft
+- **Status:** Draft, revised after audit round 1 (rulings of the decision-maker on #10 applied)
 - **Kind / product:** foundations · platform
-- **Modules touched:** `platform/modules/retrieval`, `platform/modules/inference/registry.yaml` (append only) and two inference test assertions (see BLOCKING Q1), `platform/kernel/tests/test_migrations_all.py`, `platform/app/tests/`, `README.md`
+- **Modules touched:** `platform/modules/retrieval`, `platform/modules/inference/registry.yaml` (append only) and the registry-pinning assertions of two inference tests (ruling A1), `platform/kernel/tests/test_migrations_all.py`, `platform/app/tests/`, `README.md`
 - **Plan item:** S1-09 (phase 1, wave 1)
 - **Base:** `origin/main` at `f5fa918`
 - **Branch:** `issue-10-retrieval-embeddings-hybrid-search`
@@ -89,7 +89,7 @@ Paths are relative to `platform/` unless they start with `.`, `docs/` or `README
   `["lunaroute.chat", "lunaroute.embed", "ollama.chat"]` and the exact set of task names;
   `:18-20` requires every chain model to be `to_confirm`.
   `modules/inference/tests/test_runtime.py:112` asserts `info["tasks"] == 4 and
-  info["models"] == 3`. Appending to the registry breaks both (BLOCKING Q1).
+  info["models"] == 3`. Appending to the registry breaks both (answered by ruling A1).
 - Persistence prior art: `kernel/db.py` `get_engine()` (lru-cached), SQLAlchemy Core with
   `MetaData(schema=SCHEMA)` (`modules/proc_contracts/adapters/sql.py:1-20`), injectable engine
   `SqlRepository(engine=None)` (:~118), `UndefinedTable` translated to `SchemaNotMigrated`
@@ -114,6 +114,19 @@ Paths are relative to `platform/` unless they start with `.`, `docs/` or `README
   report `down` without one.
 - `README.md:219` lists `retrieval` among the stub modules.
 
+- `modules/inference/contract.py:255-261`: `ModelSpec` exposes `id`, `provider`, `name`
+  (provider-side), `clearance`, `operations`, `enabled`; no dimensions. `list_models()`
+  (`contract.py:360`, `registry.py:125-126`) returns them sorted by id. A registry entry's
+  `name` can change under the same `id` and the same dimensions (`registry.py:113-120`: only
+  the cache fingerprint notices), so `usage.model` plus the dimension does not identify a
+  vector space.
+- `modules/inference/contract.py:51-57`: inference's `_hide_input` replaces `input` but keeps
+  each error's `loc` and `msg`; a dictionary key is part of `loc`, so a key reaches
+  `str(error)` and `errors()`. Copying that pattern is not enough for retrieval.
+- `kernel/db.py:10-13`: the shared engine is built without `hide_parameters`, so a SQLAlchemy
+  error's string carries the bound parameters (document text included). The audit module on
+  `origin/main` is a stub; there is no error-sanitising store to copy.
+
 **What does not exist**
 
 - No consumer of `modules.retrieval` anywhere (proc_legal, Dalila, routes, worker, eval).
@@ -128,19 +141,40 @@ Paths are relative to `platform/` unless they start with `.`, `docs/` or `README
 
 ## Approach
 
+### Rulings after audit round 1 (bind this plan)
+
+Posted on #10 under "Ruling after audit round 1":
+
+- **A1** BLOCKING Q1 answered yes: U1 may edit exactly the registry-pinning assertions in
+  `test_registry.py` and `test_runtime.py`. No external fallback on `retrieval.embed`.
+- **A2 Search consistency.** Profile, candidate selection and fetch run in one read-only
+  transaction at `REPEATABLE READ`; the fetch re-applies the collection, model and filter
+  conditions.
+- **A3 SQL errors leak nothing.** The store catches every database error and raises a
+  retrieval error carrying only the operation and the exception class name, with no logged
+  message or traceback. Document validation refuses NUL characters.
+- **A4 Model reference** = registry id + provider-side model name + dimensions, read through
+  the inference contract, compared on index and on search.
+- **A5 Validation errors** expose only the top-level field name and the error type.
+- **A6 Done-when test** also asserts `Hit.excerpt` equals the expected passage text.
+
 ### Shape
 
 ```
 contract.index(documents) ─▶ service.Retrieval.index
    validate all (refuse before any model call) ─▶ chunking.chunk_text per document
    ─▶ inference.contract.embed(EmbedRequest(task="retrieval.embed", texts, level)) per level, batches of 32
-   ─▶ check one model, vector count, finite non-zero vectors
-   ─▶ adapters/sql.SqlStore.replace(...)  (one transaction, advisory lock on the collection)
+   ─▶ model reference = (usage.model, list_models()[usage.model].name, len(vector)); one per call
+   ─▶ check vector count, finite non-zero vectors
+   ─▶ adapters/sql.SqlStore.replace(...)  (one write transaction, advisory lock on the collection)
 
 contract.search(query, collection, k, filters, level) ─▶ service.Retrieval.search
-   store.profile(collection) ─▶ empty: [] without any model call
-   ─▶ embed the query at highest(collection levels [, caller level]) ─▶ refuse on model mismatch
-   ─▶ store.vector_candidates + store.text_candidates ─▶ fusion.rrf ─▶ store.fetch ─▶ Hits
+   validate arguments
+   ─▶ with store.snapshot(collection) as snap:            (one read-only REPEATABLE READ transaction)
+        snap.profile() ─▶ empty: [] without any model call; two model references: refuse
+        ─▶ embed the query at highest(collection levels [, caller level]) ─▶ refuse on reference mismatch
+        ─▶ snap.vector_candidates + snap.text_candidates ─▶ fusion.rrf ─▶ snap.fetch(keys, same conditions)
+   ─▶ Hits
 ```
 
 New files in `modules/retrieval`: `chunking.py` and `fusion.py` (pure), `adapters/sql.py`
@@ -164,12 +198,25 @@ Appended to `modules/inference/registry.yaml`, at the end of `models:` and at th
   - {task: retrieval.embed, operation: embed, priority: background, model: ollama.bge-m3}
 ```
 
-**No fallback on `retrieval.embed`.** The ruling allows `lunaroute.embed` only as a fallback;
-this plan uses none. A fallback is a different vector space: a query it embeds can never be
-searched against BGE-M3 vectors (S3 refuses it), and documents it embeds would bind a
-collection to the external model while Ollama is down. A local-only chain also means no
-document text ever leaves the platform through this task. `to_confirm: true` because the
-registry test requires it for every chain model (`test_registry.py:18-20`).
+**No fallback on `retrieval.embed`** (A1). A fallback is a different vector space: a query it
+embeds can never be searched against BGE-M3 vectors (S3 refuses it), and documents it embeds
+would bind a collection to the external model while Ollama is down. A local-only chain also
+means no document text ever leaves the platform through this task. `to_confirm: true`
+because the registry test requires it for every chain model (`test_registry.py:18-20`).
+
+### Model reference (S3, A4)
+
+A model reference is the triple `(model_id, model_name, dimensions)`:
+
+- `model_id` = `EmbedResult.usage.model` (the registry id of the model that served the call);
+- `model_name` = the `name` of the `ModelSpec` with that id in
+  `modules.inference.contract.list_models()`, read once per `index`/`search` call, after the
+  embed calls; an id absent from `list_models()` is refused (`EmbeddingModelMismatch`);
+- `dimensions` = `len(vector)` (the same for every vector of the call, else refused).
+
+Every chunk stores all three. Index and search compare all three. Changing a model's `name`
+under the same id therefore makes every existing chunk of every collection a mismatch until it
+is re-indexed or deleted.
 
 ### Data model (one table)
 
@@ -187,19 +234,21 @@ registry test requires it for every chain model (`test_registry.py:18-20`).
 | `metadata` | jsonb not null default `'{}'` | filterable, exact match |
 | `excerpt` | text not null | the chunk, a verbatim slice of the document text |
 | `embedding` | `public.vector` not null (no fixed dimension) | |
-| `embedding_model` | text not null | `EmbedResult.usage.model` (registry id) |
+| `model_id` | text not null | registry id |
+| `model_name` | text not null | provider-side name |
 | `dimensions` | integer not null, `> 0`, `= vector_dims(embedding)` | |
 | `tsv` | `tsvector GENERATED ALWAYS AS (to_tsvector('simple'::regconfig, title \|\| ' ' \|\| excerpt)) STORED` | |
 
 Primary key `(collection, document_id, chunk_index)`; GIN index on `tsv`; btree index on
-`(collection, embedding_model, dimensions)`. A document is identified by `(collection, id)`:
-the same id in two collections is two documents.
+`(collection, model_id, model_name, dimensions)`. A document is identified by
+`(collection, id)`: the same id in two collections is two documents.
 
 The vector column has no fixed dimension, so a test model of 8 or 64 dimensions and BGE-M3's
 1024 use the same table, and a later model change needs no migration. The price is no ANN
-index: search is an exact scan filtered by collection and model. That is deterministic (an
-HNSW index is approximate and could return different neighbours) and fast enough for the
-corpora in view (a decree's articles, an FAQ). An ANN index per model is a later change.
+index: search is an exact scan filtered by collection and model reference. That is
+deterministic (an HNSW index is approximate and could return different neighbours) and fast
+enough for the corpora in view (a decree's articles, an FAQ). An ANN index per model is a
+later change.
 
 No `pgvector` Python dependency: `adapters/sql.py` defines a small SQLAlchemy
 `UserDefinedType` rendering `vector`; vectors are bound as the text literal
@@ -219,7 +268,7 @@ MAX_K = 50
 MAX_QUERY_CHARS = 2000
 CitationValue = str | int | float | bool | None
 
-class Document(_PrivateModel):            # validation errors never echo the input
+class Document(_PrivateModel):            # validation errors: top-level field and type only (R15)
     id: str                               # 1..200 chars, not blank
     collection: str                       # ^[a-z][a-z0-9_]{0,62}$
     source: str                           # required; refused when blank after strip
@@ -229,10 +278,14 @@ class Document(_PrivateModel):            # validation errors never echo the inp
     citation: dict[str, CitationValue] = {}   # article, version, page...: copied verbatim
     metadata: dict[str, CitationValue] = {}   # filterable by exact match
     def data_level(self) -> DataLevel     # effective_level(self.level)
+    # NUL ("\x00") refused in id, source, title, text, and in every key and string value of
+    # citation and metadata (PostgreSQL text cannot hold it)
+
+class ModelRef(BaseModel):
+    model_id: str; model_name: str; dimensions: int
 
 class IndexReport(BaseModel):
-    collection: str; documents: int; chunks: int; replaced_chunks: int
-    embedding_model: str; dimensions: int
+    collection: str; documents: int; chunks: int; replaced_chunks: int; model: ModelRef
 
 class Hit(_PrivateModel):
     collection: str; document_id: str; chunk_index: int
@@ -240,12 +293,13 @@ class Hit(_PrivateModel):
     score: float                          # fused RRF score, comparable only within one result
     level: DataLevel                      # the document's effective level
     citation: dict[str, CitationValue]
-    embedding_model: str
+    model: ModelRef
 
 class RetrievalError(Exception)
-class DocumentRefused(RetrievalError)          # message carries document ids and the reason, never text
-class EmbeddingModelMismatch(RetrievalError)   # carries `expected` and `got` model ids and dimensions
-class StoreNotMigrated(RetrievalError)
+class DocumentRefused(RetrievalError)          # carries the document id or batch position and a reason code, never content
+class EmbeddingModelMismatch(RetrievalError)   # carries `expected` and `got` ModelRef(s)
+class StoreError(RetrievalError)               # carries only `operation` and `error_class`
+class StoreNotMigrated(StoreError)
 
 def index(documents: list[Document]) -> IndexReport
 def search(query: str, collection: str, k: int = 5,
@@ -255,12 +309,16 @@ def delete_documents(collection: str, document_ids: list[str]) -> int   # chunks
 def health() -> ModuleHealth
 ```
 
-`_PrivateModel` is a retrieval-local copy of the pattern in
-`modules/inference/contract.py:51-60` (re-raise `ValidationError` with every `input`
-replaced by `"<hidden>"`), because a document's text can be confidential and a validation
-error must not carry it. It is not imported from inference (private name). `DataLevel` and
-`effective_level` come from `kernel.data_levels`; `EmbedRequest`, `EmbedResult`, `embed`,
-`list_tasks` from `modules.inference.contract` only.
+`_PrivateModel` is retrieval's own base (not imported from inference). On a
+`ValidationError` it builds a new one, outside the `except` block (so no `__context__`
+reaches it), whose every line is `{"type": <original type>, "loc": (<top-level field
+name>,) or (), "msg": <the type again>, "input": "<hidden>"}`: no value, no nested key, no
+custom validator message. `search` validates its arguments through a private
+`_SearchArgs(_PrivateModel)` (query, collection, k, filters, level) so a filter key gets the
+same treatment; argument errors are therefore `ValidationError`s with the same redaction.
+
+`DataLevel` and `effective_level` come from `kernel.data_levels`; `EmbedRequest`,
+`EmbedResult`, `embed`, `list_models`, `list_tasks` from `modules.inference.contract` only.
 
 `delete_documents` is added because S3 needs a way out: after a model change, a collection
 whose documents cannot all be re-indexed in one call must be emptied before it can be
@@ -269,7 +327,7 @@ searched again.
 ### Rules (each is a guarantee later work relies on, with the test that breaks if it fails)
 
 - **R1 Refusal before any model call.** `index` validates the whole batch (non-empty list,
-  one collection, unique ids, no `personal` level, model-level validation already done by
+  one collection, unique ids, no `personal` level; field validation already done by
   `Document`) before the first `embed` call; a refused batch makes no model call and writes
   nothing. `test_service.py::test_refusal_happens_before_any_embed_call`.
 - **R2 Level of a document.** Each chunk is embedded with `EmbedRequest.level =
@@ -282,15 +340,16 @@ searched again.
   caller can only raise it). An empty collection returns `[]` with no model call.
   `test_service.py::test_query_level_is_collection_highest`,
   `::test_caller_level_only_raises`, `::test_empty_collection_makes_no_model_call`.
-- **R4 One model per collection.** All vectors of one `index` call must report the same
-  `usage.model` and dimension, else `EmbeddingModelMismatch` and nothing is written. Inside
-  the write transaction, after deleting the chunks being replaced, if the collection still
-  holds chunks of another `(embedding_model, dimensions)`, the transaction rolls back with
-  `EmbeddingModelMismatch`. `search` refuses when the collection holds more than one
-  `(model, dimensions)` pair, or when the query vector's `(usage.model, len)` differs from
-  it. Candidate queries also filter on `embedding_model` and `dimensions`.
+- **R4 One model reference per collection.** All vectors of one `index` call must resolve to
+  the same model reference, else `EmbeddingModelMismatch` and nothing is written. Inside the
+  write transaction, after deleting the chunks being replaced, if the collection still holds
+  chunks of another reference, the transaction rolls back with `EmbeddingModelMismatch`.
+  `search` refuses when the collection holds more than one reference, or when the query's
+  reference differs from it. Candidate and fetch queries also filter on the full reference.
   `test_service.py::test_two_models_in_one_index_call_refused`,
-  `::test_search_refused_on_model_mismatch`, `::test_search_refused_on_dimension_mismatch`,
+  `::test_search_refused_on_model_id_mismatch`, `::test_search_refused_on_dimension_mismatch`,
+  `::test_same_id_with_changed_name_is_refused` (A4, on index and on search),
+  `::test_unknown_model_id_is_refused`,
   `test_hybrid_sql.py::test_second_model_refused_and_collection_unchanged`,
   `::test_reindexing_every_document_switches_model`.
 - **R5 Vectors are valid.** `len(vectors) == len(texts)` for every call; every value is
@@ -304,7 +363,7 @@ searched again.
   `test_hybrid_sql.py::test_chunk_never_spans_documents`.
 - **R8 Re-index replaces.** Indexing `(collection, id)` again deletes all its previous chunks
   and inserts the new ones in one transaction; a failure (embedding or SQL) leaves the
-  previous chunks untouched because embedding happens before the transaction opens.
+  previous chunks untouched because embedding happens before the write transaction opens.
   `test_hybrid_sql.py::test_reindex_replaces_chunks`, `::test_reindex_twice_is_idempotent`,
   `::test_failed_reindex_keeps_previous_chunks`.
 - **R9 Deterministic search.** For equal inputs and equal table contents the result list is
@@ -314,11 +373,43 @@ searched again.
 - **R10 No generation.** No module file in `modules/retrieval` references `generate`,
   `stream` or `decide` of the inference contract. `test_service.py::test_retrieval_never_calls_generation`
   (AST scan of the package sources).
-- **R11 No text in errors or logs.** `DocumentRefused`, `EmbeddingModelMismatch` and
-  `RetrievalError` messages carry ids, model ids, dimensions and counts, never document text,
-  excerpts or the query. `test_service.py::test_errors_never_carry_text`.
-- **R12 No network inside a transaction.** All `embed` calls complete before
-  `SqlStore.replace` opens its transaction (by construction in `Retrieval.index`).
+- **R11 No text in errors or logs.** Every error raised by retrieval (`DocumentRefused`,
+  `EmbeddingModelMismatch`, `StoreError`, `RetrievalError`, `ValueError`) carries ids, model
+  references, positions, counts, operation names and exception class names only: never
+  document text, titles, sources, citation or metadata keys or values, excerpts, the query
+  or filter keys. Retrieval logs nothing about content. `test_service.py::test_errors_never_carry_text`.
+- **R12 No network inside a write transaction.** All `embed` calls of `index` complete before
+  `SqlStore.replace` opens its transaction. The search snapshot (R13) is a read-only
+  transaction that does span the query's embed call, as ruled (A2); it holds no lock beyond its
+  snapshot and is bounded by the inference call's own deadline.
+- **R13 Search reads one snapshot (A2).** `search` reads the profile, both candidate lists and
+  the passages inside one read-only `REPEATABLE READ` transaction (`SqlStore.snapshot`). The
+  fetch re-applies `collection`, the full model reference and the filters, so a returned
+  passage always meets the conditions it was ranked under; a key the fetch does not return is
+  dropped, never replaced. `test_store_sql.py::test_snapshot_ignores_commit_between_candidates_and_fetch`,
+  `test_hybrid_sql.py::test_reindex_committed_between_candidates_and_fetch_changes_nothing`
+  (named by ruling A2: a hook runs between candidate selection and fetch, re-indexes a ranked
+  document on another connection with another model and with metadata that fails the
+  filters, and commits; the returned hits equal those of the same search without the hook, and
+  none carries another model reference or fails the filters).
+- **R14 SQL errors leak nothing (A3).** Every SQLAlchemy error (`sqlalchemy.exc.SQLAlchemyError`,
+  which includes `DBAPIError` and `StatementError`) inside `SqlStore` is caught, reduced to
+  `(operation, class name of the driver exception, else of the SQLAlchemy exception)`, and
+  re-raised as `StoreFailure` **after** leaving the `except` block, so the new exception has
+  neither `__cause__` nor `__context__`; nothing is logged. `UndefinedTable` becomes
+  `TablesMissing`. The service maps them to `StoreError` / `StoreNotMigrated` the same way.
+  `test_store_sql.py::test_sql_error_carries_no_parameter` (an excerpt with a NUL and a marker
+  inserted directly through the store: the error's `str`, `repr`, `args`, `__cause__`,
+  `__context__` and the captured logs at DEBUG for every logger contain no marker),
+  `test_hybrid_sql.py::test_marker_never_reaches_error_or_logs` (named by ruling A3, through
+  `Retrieval.index` with a store whose engine is pointed at a database without the table, and
+  with a NUL-bearing document refused at validation: the marker is in no error and no log).
+- **R15 Validation errors leak nothing (A5).** A `ValidationError` from `Document` or
+  `_SearchArgs` exposes only the top-level field name and the error type.
+  `test_contract.py::test_citation_key_marker_never_in_validation_error` (named by ruling A5:
+  a citation `{marker: []}` is refused and the marker appears neither in `str(error)`, nor in
+  `repr(error)`, nor in `error.errors()`, nor in `error.json()`), plus the same for a
+  metadata key, a filter key and a text value.
 
 ### Chunking (`chunking.py`, pure)
 
@@ -338,22 +429,47 @@ searched again.
 ### Full-text (S4)
 
 - `tsv` uses `simple`, so no stemming and no stop words: French and Arabic both tokenise.
-- Query: the store obtains the query's lexemes with `SELECT unnest(tsvector_to_array(
-  to_tsvector('simple', :q)))`, sorts them, and builds an OR query in Python:
-  `" | ".join("'" + l.replace("\\", "\\\\").replace("'", "''") + "'" for l in lexemes)`,
-  passed to `to_tsquery('simple', :tsq)`. A query with no lexeme yields no full-text
-  candidate and does not raise. Rank `ts_rank_cd(tsv, tsq)`.
+- Query: inside the snapshot, the store obtains the query's lexemes with `SELECT
+  unnest(tsvector_to_array(to_tsvector('simple', :q)))`, sorts them, and builds an OR query in
+  Python: `" | ".join("'" + l.replace("\\", "\\\\").replace("'", "''") + "'" for l in
+  lexemes)`, passed to `to_tsquery('simple', :tsq)`. A query with no lexeme yields no
+  full-text candidate and does not raise. Rank `ts_rank_cd(tsv, tsq)`.
 - Vector candidates: `embedding <=> CAST(:v AS vector)` ascending.
-- Both candidate queries filter `collection = :c AND embedding_model = :m AND dimensions =
-  :d AND metadata @> CAST(:filters AS jsonb)` (filters `json.dumps(..., sort_keys=True)`,
-  `{}` when none) and take `limit = max(4 * k, 20)` rows.
+- Candidate queries and the fetch all filter `collection = :c AND model_id = :mid AND
+  model_name = :mname AND dimensions = :d AND metadata @> CAST(:filters AS jsonb)` (filters
+  `json.dumps(..., sort_keys=True)`, `{}` when none). Candidates take `limit = max(4 * k, 20)`
+  rows.
 
 ### Fusion (`fusion.py`, pure)
 
 `rrf(ranked_lists: Sequence[Sequence[Key]], k_const: int = 60) -> list[tuple[Key, float]]`,
 `Key = tuple[str, int]` (document id, chunk index). Score = sum over lists of
 `1 / (k_const + rank)`, rank starting at 1; a key repeated in one list counts once, at its
-first rank. Sorted by `(-score, key)`. `search` returns the first `k`.
+first rank. Sorted by `(-score, key)`. `search` fetches the first `k` keys.
+
+### Store API (`adapters/sql.py`)
+
+- `SqlStore(engine: Engine | None = None)`; engine defaults to `kernel.db.get_engine()`.
+- `replace(collection, document_ids, records, ref) -> tuple[int, int]` (replaced, inserted):
+  one `engine.begin()`; `SELECT pg_advisory_xact_lock(hashtext('retrieval:' ||
+  :collection))`; delete chunks of `(collection, document_id IN ids)`; if any remaining chunk
+  of the collection has another reference raise `ModelConflict(existing)` (rollback); bulk
+  insert.
+- `delete(collection, document_ids) -> int`.
+- `snapshot(collection, *, after_candidates: Callable[[], None] | None = None)`: a context
+  manager over `engine.connect().execution_options(isolation_level="REPEATABLE READ")`, which
+  begins a transaction and issues `SET TRANSACTION READ ONLY` first. It yields a `Snapshot`
+  with `profile() -> CollectionProfile`, `vector_candidates(vector, ref, filters, limit)`,
+  `text_candidates(query, ref, filters, limit)`, and `fetch(keys, ref, filters) ->
+  dict[Key, ChunkRecord]`. `after_candidates` is a test hook called by `Snapshot.fetch` before
+  its query (default `None`); the service passes it through from `Retrieval(...,
+  _after_candidates=None)`.
+- `ref` is a `(model_id, model_name, dimensions)` tuple (the store does not import the
+  contract). `CollectionProfile(levels: frozenset[str], refs: frozenset[tuple[str, str,
+  int]], chunks: int)`. `Candidate(document_id, chunk_index, value: float)`.
+- Errors: `ModelConflict(existing)`, `StoreFailure(operation, error_class)`,
+  `TablesMissing(StoreFailure)`, all raised per R14. Non-finite vector values are refused
+  before binding (`ValueError` carrying no value).
 
 ### Health
 
@@ -366,24 +482,28 @@ exists; `degraded` with `embed_task_registered: False` when it does not; `down` 
 ### Seams for tests (S7)
 
 - **Retrieval's own seam**, used by the module's tests: `service.Retrieval(store=None,
-  embed=None, list_tasks=None)`; `None` means `SqlStore()` built from `kernel.db.get_engine()`
-  at call time, `modules.inference.contract.embed`, and `modules.inference.contract.list_tasks`.
-  The injected `embed` has exactly the inference contract's signature
-  (`EmbedRequest -> EmbedResult`), so fakes are typed against the inference contract. The
-  contract functions use `Retrieval()` per call, so `configured_database` repoints them.
+  embed=None, list_models=None, list_tasks=None, _after_candidates=None)`; `None` means
+  `SqlStore()` built from `kernel.db.get_engine()` at call time, and the functions of
+  `modules.inference.contract`. The injected `embed` has exactly the inference contract's
+  signature (`EmbedRequest -> EmbedResult`) and `list_models` returns inference `ModelSpec`s,
+  so fakes are typed against the inference contract. The contract functions use `Retrieval()`
+  per call, so `configured_database` repoints them.
 - **Inference's seam**, used by the wiring test in `app/tests` (the composition root, which
   the independence contract does not cover, per the precedent at
   `app/tests/test_api_stored_alerts.py:6-8`): `build_runtime(..., adapters={"fake":
   BowAdapter()})` and `use_runtime(rt)`, with a test registry whose `retrieval.embed` task
   points at a `fake` model. This proves the real path `retrieval -> inference.contract.embed
-  -> gate -> adapter` with no network.
+  -> gate -> adapter`, and the model reference read through `inference.contract.list_models`,
+  with no network.
 - **Fake embedders** (`modules/retrieval/tests/fakes.py`): `bow_vector(text, dims)` hashes each
   lower-cased `\w+` token (sha256) to a bucket and L2-normalises the counts; a text with no
   token sets bucket 0 to 1.0 (never a zero vector). `concept_vector(text, dims, concepts)`
   maps words to concept buckets first, so two different words can be neighbours (simulates a
-  semantic match that full-text cannot see). `FakeEmbedder(model="fake.bow", dims=64,
+  semantic match that full-text cannot see). `FakeEmbedder(model_id="fake.bow", dims=64,
   vector=bow_vector)` is a callable `EmbedRequest -> EmbedResult` that records every request
-  (task, level, texts) and builds `CallUsage(provider="fake", model=self.model, ...)`.
+  (task, level, texts) and builds `CallUsage(provider="fake", model=self.model_id, ...)`.
+  `fake_models(model_id="fake.bow", name="bow-v1")` returns the matching `[ModelSpec(...)]`
+  for the `list_models` seam.
 
 Rejected: changing `modules/inference/contract.py` to expose a seam (forbidden by S1); adding
 an import-linter exemption for retrieval tests (weakens the boundary for a test
@@ -397,7 +517,7 @@ Paths are relative to `platform/` unless they start with `README.md`.
 ### U1: register the local BGE-M3 model and the `retrieval.embed` task
 
 - **Module:** `modules/inference` (registry data only)
-- **Depends on:** none. **Cannot start until BLOCKING Q1 is answered.**
+- **Depends on:** none (Q1 answered yes, A1)
 - **Files:** `modules/inference/registry.yaml`, `modules/inference/tests/test_registry.py`,
   `modules/inference/tests/test_runtime.py`.
 - **Change:** append the `ollama.bge-m3` model at the end of `models:` and the
@@ -405,9 +525,9 @@ Paths are relative to `platform/` unless they start with `README.md`.
   existing line. In `test_registry.py:16` the expected id list becomes `["lunaroute.chat",
   "lunaroute.embed", "ollama.bge-m3", "ollama.chat"]` (sorted by id) and `:17` gains
   `"retrieval.embed"`; add one assertion that `[m.id for m in reg.chain("retrieval.embed")]
-  == ["ollama.bge-m3"]` and that the model has `dimensions == 1024` and `clearance ==
-  "confidential"`. In `test_runtime.py:112` the counts become `tasks == 5 and models == 4`.
-  No other line of these files changes.
+  == ["ollama.bge-m3"]` and that the model has `dimensions == 1024`, `clearance ==
+  "confidential"` and `name == "bge-m3"`. In `test_runtime.py:112` the counts become `tasks ==
+  5 and models == 4`. No other line of these files changes.
 - **Tests:** `modules/inference/tests/test_registry.py::test_shipped_registry_loads_and_every_model_is_to_confirm`
   (fails before the YAML change with the new expectations, passes after).
 - **Done when:** `cd platform && pytest modules/inference -rs` is green.
@@ -418,24 +538,35 @@ Paths are relative to `platform/` unless they start with `README.md`.
 - **Depends on:** none
 - **Files:** `modules/retrieval/contract.py`, `modules/retrieval/service.py` (stub signatures
   only), `modules/retrieval/tests/test_contract.py`.
-- **Change:** write the contract exactly as in Approach > Contract: constants, `CitationValue`,
-  the retrieval-local `_PrivateModel` (copy the input-hiding pattern of
-  `modules/inference/contract.py:51-60`), `Document` with its validators, `IndexReport`,
-  `Hit`, the four exceptions, and `index`, `search`, `delete_documents` delegating lazily to
-  `service` (`service.index(documents)`, `service.search(query, collection, k, filters,
-  level)`, `service.delete_documents(collection, document_ids)`). Leave `health()` returning
-  `stub_health(...)` with `PLANNED = ['index', 'search', 'delete_documents']`; U5 replaces it.
-  In `service.py`, only update the stub signatures to match and add a `delete_documents`
-  stub that raises `NotImplementedError`. Keep the two existing stub tests passing.
+- **Change:** write the contract exactly as in Approach > Contract: constants,
+  `CitationValue`, retrieval's own `_PrivateModel` with the R15 redaction, `_SearchArgs`,
+  `Document` with its validators (including NUL refusal in every string field, key and string
+  value), `ModelRef`, `IndexReport`, `Hit`, the five exceptions (`StoreError` with
+  `operation` and `error_class` attributes, `EmbeddingModelMismatch` with `expected` and
+  `got`), and `index`, `search`, `delete_documents` delegating lazily to `service`
+  (`service.index(documents)`, `service.search(query, collection, k, filters, level)`,
+  `service.delete_documents(collection, document_ids)`). `search` validates through
+  `_SearchArgs` before delegating. Leave `health()` returning `stub_health(...)` with
+  `PLANNED = ['index', 'search', 'delete_documents']`; U5 replaces it. In `service.py`, only
+  update the stub signatures to match and add a `delete_documents` stub that raises
+  `NotImplementedError`. Keep the two existing stub tests passing.
 - **Tests (in `test_contract.py`):** `test_document_without_source_is_refused`,
   `test_blank_source_is_refused` (`""`, `"  "`), `test_blank_text_is_refused`,
-  `test_bad_collection_name_is_refused` (uppercase, leading digit, 64 chars refused; 63
-  accepted), `test_unknown_level_is_refused`, `test_unlabelled_document_is_confidential`
-  (`Document(...).data_level() == "confidential"`),
+  `test_nul_is_refused_everywhere` (in id, source, title, text, a citation key, a citation
+  value, a metadata key, a metadata value), `test_bad_collection_name_is_refused` (uppercase,
+  leading digit, 64 chars refused; 63 accepted), `test_unknown_level_is_refused`,
+  `test_unlabelled_document_is_confidential` (`Document(...).data_level() == "confidential"`),
   `test_citation_values_must_be_json_scalars` (a list or dict value refused; str, int, float,
-  bool, None accepted), `test_validation_error_never_echoes_text` (a refused `Document`
-  whose text is a marker string: the marker appears neither in `str(exc)` nor in
-  `exc.errors()`), `test_hit_carries_level_and_citation`.
+  bool, None accepted), `test_citation_key_marker_never_in_validation_error` (A5: marker
+  absent from `str`, `repr`, `errors()`, `json()`; each error's `loc` has at most one element
+  and it is a top-level field name), `test_metadata_key_marker_never_in_validation_error`,
+  `test_text_marker_never_in_validation_error`, `test_filter_key_marker_never_in_search_error`
+  (`contract.search` with a filter `{marker: []}` raises before reaching the service; marker
+  absent), `test_validation_error_has_no_context` (`__cause__` and `__context__` are `None`),
+  `test_search_argument_bounds` (`k` 0 and 51 refused, 1 and 50 pass validation; a query of
+  2000 characters passes, 2001 refused; blank query refused), `test_hit_carries_level_citation_and_model`.
+  Tests that must reach the service patch it; the stub raises `NotImplementedError` after
+  validation.
 - **Done when:** `cd platform && pytest modules/retrieval -rs && lint-imports` is green.
 
 ### U3: chunking and fusion (pure functions)
@@ -456,7 +587,7 @@ Paths are relative to `platform/` unless they start with `README.md`.
     `test_blank_spans_dropped_and_renumbered`, `test_arabic_text_splits_on_whitespace`,
     `test_same_input_same_spans`.
   - `test_fusion.py`: `test_single_list_keeps_order`,
-    `test_key_in_both_lists_beats_key_in_one` , `test_exact_score_value` (rank 1 in two lists
+    `test_key_in_both_lists_beats_key_in_one`, `test_exact_score_value` (rank 1 in two lists
     with `k_const=60` gives `2/61`), `test_duplicate_in_one_list_counts_once`,
     `test_ties_broken_by_key`, `test_empty_lists_give_empty_result`,
     `test_result_independent_of_list_order` (swapping the two lists gives the same output).
@@ -475,25 +606,11 @@ Paths are relative to `platform/` unless they start with `README.md`.
     the table. Frozen copy of the vector type inside the migration file.
   - `adapters/sql.py`: `metadata = MetaData(schema="retrieval")`, the `chunks` `Table`
     (matching the migration), the `Vector` `UserDefinedType`, frozen dataclasses
-    `ChunkRecord` (all table columns except `tsv`), `CollectionProfile(levels: frozenset[str],
-    models: frozenset[tuple[str, int]], chunks: int)`, `Candidate(document_id, chunk_index,
-    value: float)`; exceptions `ModelConflict(existing: frozenset[tuple[str,int]])` and
-    `TablesMissing` (from `psycopg.errors.UndefinedTable`, as `proc_contracts/adapters/sql.py:~110`).
-    `class SqlStore(engine: Engine | None = None)` (engine defaults to `get_engine()`) with:
-    - `replace(collection, document_ids, records, model, dims) -> tuple[int, int]` (replaced,
-      inserted): one `engine.begin()`; `SELECT pg_advisory_xact_lock(hashtext('retrieval:' ||
-      :collection))`; delete chunks of `(collection, document_id IN ids)`; if any remaining
-      chunk of the collection has another `(embedding_model, dimensions)` raise
-      `ModelConflict` (rollback); bulk insert.
-    - `delete(collection, document_ids) -> int`.
-    - `profile(collection) -> CollectionProfile`.
-    - `vector_candidates(collection, vector, model, dims, filters, limit) -> list[Candidate]`
-      ordered `(distance asc, document_id, chunk_index)`.
-    - `text_candidates(collection, query, model, dims, filters, limit) -> list[Candidate]`
-      ordered `(rank desc, document_id, chunk_index)`; builds the OR tsquery as in Approach >
-      Full-text; no lexeme gives `[]`.
-    - `fetch(collection, keys) -> dict[tuple[str, int], ChunkRecord]`.
-    Non-finite values are refused before binding (`ValueError`).
+    `ChunkRecord` (all table columns except `tsv`), `CollectionProfile`, `Candidate`, and
+    `SqlStore` with `replace`, `delete`, `snapshot` and the `Snapshot` methods, exactly as in
+    Approach > Store API, Full-text, R13 and R14. Every public method wraps its SQL in the R14
+    pattern (one helper, for example a context manager that records the failure and a
+    `raise` after the `with` block).
   - `kernel/tests/test_migrations_all.py`: add `"retrieval": {"alembic_version", "chunks"}` to
     `EXPECTED_RELATIONS`. No other change.
 - **Tests (`test_store_sql.py`, `integration` marker, `skipif(not db_available())`, a
@@ -503,15 +620,21 @@ Paths are relative to `platform/` unless they start with `README.md`.
   migrated table), `test_vector_round_trip` (`vector_dims` equals dims; distance of a vector to
   itself is 0), `test_dimension_check_rejects_mismatch`, `test_level_check_rejects_personal`,
   `test_blank_source_rejected_by_check`, `test_replace_deletes_previous_chunks`,
-  `test_model_conflict_rolls_back` (rows before == rows after),
-  `test_replace_of_every_document_allows_new_model`,
+  `test_model_conflict_rolls_back` (rows before == rows after; a reference differing only by
+  `model_name` conflicts), `test_replace_of_every_document_allows_new_model`,
   `test_vector_candidates_order_and_tie_break`, `test_text_candidates_rank_and_tie_break`,
   `test_text_query_special_characters_do_not_raise` (each of `'`, `\`, `:`, `&`, `|`, `!`,
   `(`, `)`, `*`, a digits-only query, an empty-after-parsing query like `"?!"`),
   `test_arabic_full_text_match`, `test_filters_exact_match`,
-  `test_candidates_ignore_other_model_rows`, `test_collections_are_isolated`,
-  `test_missing_table_raises_tables_missing` (a temporary database not upgraded).
-  `kernel/tests/test_migrations_all.py` round-trip and run-twice tests cover the migration.
+  `test_candidates_and_fetch_ignore_other_reference_rows` (same `model_id`, other
+  `model_name`), `test_fetch_reapplies_filters`, `test_collections_are_isolated`,
+  `test_snapshot_is_read_only_repeatable_read` (`SHOW transaction_isolation` and
+  `SHOW transaction_read_only` inside the snapshot; a write attempted inside it fails),
+  `test_snapshot_ignores_commit_between_candidates_and_fetch` (the `after_candidates` hook
+  replaces a candidate document on another connection and commits; `fetch` returns the
+  pre-commit rows), `test_missing_table_raises_tables_missing` (a temporary database not
+  upgraded), `test_sql_error_carries_no_parameter` (R14: a record whose excerpt holds a NUL and
+  a marker; `caplog` at DEBUG on the root logger).
 - **Done when:** with `DATABASE_URL` set: `cd platform && pytest modules/retrieval
   kernel/tests/test_migrations_all.py -rs` is green with no skip.
 
@@ -524,28 +647,38 @@ Paths are relative to `platform/` unless they start with `README.md`.
   of the two stub tests), `modules/retrieval/tests/fakes.py`,
   `modules/retrieval/tests/test_service.py`.
 - **Change:** implement `service.Retrieval` and module-level `index`, `search`,
-  `delete_documents`, `health` as in Approach (Shape, Rules R1-R12, Health, Seams). Embed
-  batches: chunks grouped by level in `DATA_LEVELS` order, documents in input order, chunks in
-  index order, at most 32 texts per `EmbedRequest`, `task=EMBED_TASK`. Map `ModelConflict` to
-  `EmbeddingModelMismatch` and `TablesMissing` to `StoreNotMigrated`; let inference errors
-  (`PolicyBlocked`, `NoModelAvailable`, `UnknownTask`) propagate unchanged. Argument errors
-  (`k` outside `1..MAX_K`, blank query, query longer than `MAX_QUERY_CHARS`, bad collection
-  name) raise `ValueError` before any model call. `contract.health()` delegates to
-  `service.health()`. `fakes.py` as in Approach > Seams.
-- **Tests (`test_service.py`, no database: a small in-test stub store implementing the
-  `SqlStore` methods over a dict where needed):** `test_refusal_happens_before_any_embed_call`
+  `delete_documents`, `health` as in Approach (Shape, Model reference, Rules R1-R15, Health,
+  Seams). Embed batches: chunks grouped by level in `DATA_LEVELS` order, documents in input
+  order, chunks in index order, at most 32 texts per `EmbedRequest`, `task=EMBED_TASK`. The
+  model reference is resolved with the injected `list_models` after the embed calls. `search`
+  runs entirely inside `store.snapshot(collection, after_candidates=self._after_candidates)`.
+  Map `ModelConflict` to `EmbeddingModelMismatch`, `TablesMissing` to `StoreNotMigrated` and
+  `StoreFailure` to `StoreError`, each raised outside the `except` block (no chained context);
+  let inference errors (`PolicyBlocked`, `NoModelAvailable`, `UnknownTask`) propagate
+  unchanged. `contract.health()` delegates to `service.health()`. `fakes.py` as in Approach >
+  Seams.
+- **Tests (`test_service.py`, no database: a small in-test stub store whose `snapshot` and
+  `replace` work over a dict where needed):** `test_refusal_happens_before_any_embed_call`
   (one valid and one `personal` document: `DocumentRefused`, zero embed calls, store
   untouched), `test_personal_document_refused`, `test_duplicate_ids_refused`,
   `test_mixed_collections_refused`, `test_empty_list_refused`,
   `test_unlabelled_document_embedded_as_confidential`, `test_one_request_never_mixes_levels`,
   `test_batch_of_32_is_one_call_and_33_is_two`, `test_every_request_uses_task_retrieval_embed`,
-  `test_two_models_in_one_index_call_refused`, `test_invalid_vectors_refused` (wrong count,
-  NaN, infinity, zero norm), `test_query_level_is_collection_highest`,
+  `test_two_models_in_one_index_call_refused`, `test_unknown_model_id_is_refused`,
+  `test_same_id_with_changed_name_is_refused` (A4: stored reference `("fake.bow", "bow-v1",
+  64)`; `list_models` now names it `"bow-v2"`; both `search` and `index` of another document
+  raise `EmbeddingModelMismatch` and nothing is written), `test_invalid_vectors_refused`
+  (wrong count, NaN, infinity, zero norm), `test_query_level_is_collection_highest`,
   `test_caller_level_only_raises`, `test_empty_collection_makes_no_model_call`,
-  `test_search_refused_on_model_mismatch`, `test_search_refused_on_dimension_mismatch`,
-  `test_search_refused_when_collection_holds_two_models`, `test_k_bounds` (0 and 51 refused,
-  1 and 50 accepted), `test_blank_and_too_long_query_refused` (2000 accepted, 2001 refused),
-  `test_policy_blocked_propagates_and_nothing_stored`, `test_errors_never_carry_text`,
+  `test_search_refused_on_model_id_mismatch`, `test_search_refused_on_dimension_mismatch`,
+  `test_search_refused_when_collection_holds_two_models`,
+  `test_search_reads_inside_one_snapshot` (the stub store records that profile, candidates and
+  fetch were called on one snapshot object), `test_policy_blocked_propagates_and_nothing_stored`,
+  `test_store_failure_becomes_store_error_without_context` (the stub raises
+  `StoreFailure("replace", "DataError")`; the contract error carries exactly those two
+  strings, `__cause__` and `__context__` are `None`), `test_errors_never_carry_text` (a marker
+  in text, title, source, citation, query and a filter value; every error raised across the
+  refusal paths, and `caplog` at DEBUG, contain no marker),
   `test_retrieval_never_calls_generation` (AST scan of every `.py` under `modules/retrieval`
   except `tests/`: no name or attribute `generate`, `stream`, `decide` imported from or
   accessed on the inference contract), `test_health_ok_when_task_registered`,
@@ -560,15 +693,16 @@ Paths are relative to `platform/` unless they start with `README.md`.
 - **Depends on:** U5
 - **Files:** `modules/retrieval/tests/test_hybrid_sql.py`.
 - **Change:** integration tests over a real migrated temporary database with
-  `Retrieval(store=SqlStore(engine), embed=FakeEmbedder(...))`. The corpus is synthetic,
-  written in the test (about six short invented documents, French and Arabic, each with a
-  `source` such as `"synthetic://doc-<n>"` and a citation `{"article": ..., "version": ...,
-  "page": ...}`); no text from `data/`.
-- **Tests:** `test_question_returns_right_passage_with_source` (the issue's done-when: for
-  each of several questions the top hit is the expected document, with its `source` and
-  `citation` equal to the document's), `test_vector_only_match` (a `concept_vector` synonym
-  absent from every text: `text_candidates` is empty and the right document is still first),
-  `test_text_only_match` (an embedder returning one constant vector: full-text decides),
+  `Retrieval(store=SqlStore(engine), embed=FakeEmbedder(...), list_models=...)`. The corpus is
+  synthetic, written in the test (about six short invented documents, French and Arabic, each
+  short enough to be one chunk, with a `source` such as `"synthetic://doc-<n>"` and a citation
+  `{"article": ..., "version": ..., "page": ...}`); no text from `data/`.
+- **Tests:** `test_question_returns_right_passage_with_source` (the issue's done-when, A6: for
+  each of several questions the top hit is the expected document, `hit.excerpt` is exactly the
+  expected passage text, and `source` and `citation` equal the document's),
+  `test_vector_only_match` (a `concept_vector` synonym absent from every text:
+  `text_candidates` is empty and the right document is still first), `test_text_only_match`
+  (an embedder returning one constant vector: full-text decides),
   `test_arabic_question_finds_arabic_passage`, `test_reindex_replaces_chunks` (a 3-chunk
   document re-indexed as 1 chunk: one row left, `replaced_chunks == 3`, old excerpt never
   returned), `test_reindex_twice_is_idempotent`, `test_failed_reindex_keeps_previous_chunks`
@@ -576,11 +710,14 @@ Paths are relative to `platform/` unless they start with `README.md`.
   `test_citation_copied_verbatim_into_every_chunk_and_hit` (str with Arabic, int, float,
   bool, None), `test_second_model_refused_and_collection_unchanged`,
   `test_reindexing_every_document_switches_model`, `test_delete_documents_then_new_model`,
+  `test_reindex_committed_between_candidates_and_fetch_changes_nothing` (A2, as described in
+  R13), `test_marker_never_reaches_error_or_logs` (A3, as described in R14),
   `test_search_is_deterministic` (three runs identical; two identical texts under different
   ids ordered by id), `test_filters_exact_match`, `test_hit_level_is_document_level`,
   `test_same_id_in_two_collections_is_two_documents`,
   `test_contract_functions_use_configured_database` (through `kernel.testing.configured_database`
-  and `contract.index`/`contract.search` with the embedder patched on `service`).
+  and `contract.index`/`contract.search` with the embedder and `list_models` patched on
+  `service`).
 - **Done when:** with `DATABASE_URL` set: `cd platform && pytest modules/retrieval -rs` is
   green with no skip.
 
@@ -602,24 +739,28 @@ Paths are relative to `platform/` unless they start with `README.md`.
     `chat_stream` raise; `close` no-op). The database comes from `temporary_database()` +
     `configured_database(url)` + `migrations.upgrade(...)`. Only `modules.retrieval.contract`
     is called for indexing and search.
-  - `modules/retrieval/README.md`, in French: purpose, the rules (levels, citations, one model
-    per collection, re-index, determinism), the table, the contract, and the deployment step:
-    install Ollama, `ollama pull bge-m3`, `OLLAMA_BASE_URL` with the OpenAI-compatible `/v1`
-    prefix (e.g. `http://localhost:11434/v1`), and `INFERENCE_LOCAL_HOSTS=<host>` when Ollama
-    runs under a Compose service name; without a local destination every confidential embed is
-    refused by the inference gate. Changing the embedding model requires re-indexing or
+  - `modules/retrieval/README.md`, in French: purpose, the rules (levels, citations, model
+    reference, one reference per collection, re-index, snapshot, determinism, nothing of the
+    content in errors), the table, the contract, and the deployment step: install Ollama,
+    `ollama pull bge-m3`, `OLLAMA_BASE_URL` with the OpenAI-compatible `/v1` prefix (e.g.
+    `http://localhost:11434/v1`), and `INFERENCE_LOCAL_HOSTS=<host>` when Ollama runs under a
+    Compose service name; without a local destination every confidential embed is refused by
+    the inference gate. Changing the embedding model (id or name) requires re-indexing or
     `delete_documents` per collection.
   - `README.md:219`: move `retrieval` out of the stub row (and say "construit" in the same
     style as the built modules). No other line.
 - **Tests (`integration` marker, `skipif(not db_available())`):**
   `test_question_returns_right_passage_through_inference` (done-when through the real
-  inference path), `test_confidential_query_requires_local_destination` (a collection holding
-  one unlabelled document: the query's `EmbedCall.require_local` is `True`; a public-only
-  collection: `False`), `test_confidential_document_never_reaches_an_external_model` (registry
-  whose `retrieval.embed` chain is a single external model cleared `internal`, with a recording
+  inference path: top hit, exact `excerpt`, `source`, `citation`),
+  `test_confidential_query_requires_local_destination` (a collection holding one unlabelled
+  document: the query's `EmbedCall.require_local` is `True`; a public-only collection:
+  `False`), `test_confidential_document_never_reaches_an_external_model` (registry whose
+  `retrieval.embed` chain is a single external model cleared `internal`, with a recording
   adapter: indexing an unlabelled document raises `PolicyBlocked`, the adapter was never
-  called, and the collection is empty), `test_embedding_model_id_is_the_registry_id` (stored
-  `embedding_model` equals the fake model's registry id).
+  called, and the collection is empty), `test_model_reference_read_through_inference`
+  (`IndexReport.model` and every hit's `model` equal `(registry id, registry name, declared
+  dimensions)` of the fake model; re-registering the same id with another `name` in a second
+  runtime makes `search` raise `EmbeddingModelMismatch`).
 - **Done when:** with `DATABASE_URL` set: `cd platform && pytest app/tests modules/retrieval
   modules/inference -rs && lint-imports` is green with no skip.
 
@@ -631,19 +772,19 @@ Paths are relative to `platform/` unless they start with `README.md`.
 | 2 | U5 | Needs U2's contract, U3's functions and U4's store; edits `service.py`, `contract.py` and `test_contract.py` after U2 |
 | 3 | U6, U7 | U6 needs U5; U7 needs U1 and U5; disjoint files |
 
-U1 waits on BLOCKING Q1. If Q1 is answered "no", U1 cannot keep the inference suite green
-and the plan goes back to the decision-maker.
-
 ## Test strategy
 
-- The spec is the ruling S1-S9 and rules R1-R12. Every rule names its test above; each test
-  asserts behaviour (what was refused, what was stored, what the model was asked) rather than
-  implementation shape. The fakes are built from the inference contract's own models, so a
-  change of `EmbedRequest`/`EmbedResult` breaks them loudly.
+- The spec is the ruling S1-S9, the round-1 rulings A1-A6 and rules R1-R15. Every rule names
+  its test above; each test asserts behaviour (what was refused, what was stored, what the
+  model was asked, what an error or a log contains) rather than implementation shape. The
+  fakes are built from the inference contract's own models (`EmbedResult`, `CallUsage`,
+  `ModelSpec`), so a change of those breaks them loudly.
 - Commands, from `platform/`: `lint-imports`; `pytest -rs` with `DATABASE_URL` pointing at the
   dev PostgreSQL built from `docker/postgres` (it ships `postgresql-16-pgvector`,
   `docker/postgres/Dockerfile:5-8`); CI runs the same with `AFI_TESTS_FORBID_SKIPS=1`, so no
   SQL test may skip there. Redis is not needed (the wiring test disables the cache).
+- The concurrency guarantee (R13) is tested deterministically through the
+  `after_candidates` hook, not by timing.
 - No test needs AFI's data files; the corpus is synthetic and written in the tests.
 - Not covered deterministically: retrieval quality with the real BGE-M3 (#18), and the
   OpenAI-compatible `/embeddings` call against a real Ollama (the adapter's stated assumption
@@ -653,17 +794,19 @@ and the plan goes back to the decision-maker.
 
 - Empty index list; a single document; a document of exactly 1200 characters, and 1201.
 - A text with no whitespace; a text that is only punctuation (embedded, stored, full-text
-  gives no lexeme); Arabic text; mixed French and Arabic.
+  gives no lexeme); Arabic text; mixed French and Arabic; a NUL anywhere (refused).
 - A query with tsquery operators or quotes; a query of only punctuation; a query of exactly
   2000 and 2001 characters; `k` = 0, 1, 50, 51.
 - An empty collection (no model call); a collection with one public and one confidential
   document (query embedded as confidential).
 - The same document indexed twice with the same and with shorter content; the same id in two
   collections; duplicate ids in one call.
-- The embedding model changing in the registry: search refuses until every document is
-  re-indexed or deleted.
+- The embedding model changing in the registry, by id, by name only, or by dimension: search
+  and index refuse until every document is re-indexed or deleted.
+- A re-index committing while a search is between candidate selection and fetch (R13).
 - A model returning the wrong number of vectors, a NaN, or a zero vector.
 - Two concurrent `index` calls on one collection (serialised by the advisory lock).
+- A database error during any store operation (R14); the table missing (`StoreNotMigrated`).
 - A `personal` document; an unlabelled document while Ollama is not a local destination
   (`PolicyBlocked`, nothing stored).
 
@@ -675,8 +818,9 @@ and the plan goes back to the decision-maker.
 - **Data protection.** Every embedding goes through `modules.inference.contract.embed` by the
   task name `retrieval.embed`. Unlabelled documents and queries on collections holding them are
   embedded as `confidential`, which the inference gate admits only on a local destination;
-  the task has no external fallback. `personal` documents are refused. Errors carry no text
-  (R11). Confidential embeds are not cached (inference rule).
+  the task has no external fallback. `personal` documents are refused. No error, validation
+  error or log line carries content (R11, R14, R15). Confidential embeds are not cached
+  (inference rule).
 - **Documents are data.** Retrieval never calls a generating operation (R10); excerpts are
   returned as data in `Hit.excerpt`, and `Hit.level` lets a later caller pass the right level
   when it sends an excerpt to a model.
@@ -697,13 +841,16 @@ and the plan goes back to the decision-maker.
   `app/tests/test_api.py` expects `ok` without a database. The new `health()` reads only the
   registry (`list_tasks`), which `/health` already loads for inference.
 - **Inference:** two new registry entries; `proc.embed` and every existing task untouched.
-  `test_registry.py` and `test_runtime.py` assertions change (BLOCKING Q1). Concurrent #98
-  edits the pipeline, not the registry; a text conflict on `registry.yaml` is unlikely since
-  the change is two appended entries.
+  `test_registry.py` and `test_runtime.py` assertions change (A1). Retrieval reads
+  `list_models()` (contract) for the model name. Concurrent #98 edits the pipeline, not the
+  registry; a text conflict on `registry.yaml` is unlikely since the change is two appended
+  entries.
 - **Schema:** new table `retrieval.chunks` (migration `retrieval_0002`), inventory updated in
   `kernel/tests/test_migrations_all.py`. Uses the `vector` extension from `kernel_0001`; the
   kernel downgrade drops the extension without `CASCADE`, after the module downgrade has
   dropped the table (reverse owner order), so the round trip holds.
+- **Shared engine:** retrieval uses `kernel.db.get_engine()` unchanged; the R14 wrapping makes
+  `hide_parameters` unnecessary for retrieval, and the kernel engine is not modified.
 - **Import-linter:** `pyproject.toml:58-83` unchanged; retrieval's new imports are all through
   `modules.inference.contract` or `kernel`.
 - **Roles, events, jobs, screens:** none. No HTTP route is added (a search route belongs with
@@ -712,18 +859,12 @@ and the plan goes back to the decision-maker.
 
 ## Risks and open questions
 
-- **BLOCKING Q1: may U1 edit two assertion lines in inference tests?** Appending the model and
-  task (ruling S1) breaks `modules/inference/tests/test_registry.py:16-17` (exact model and
-  task lists) and `modules/inference/tests/test_runtime.py:112` (`tasks == 4 and models ==
-  3`). S1 says no inference file other than `registry.yaml` is touched. The plan proposes to
-  edit exactly those assertions (test files only, no pipeline code, so no overlap with #98's
-  intent). There is no way to append to the registry and keep CI green without it.
-  Recommended answer: yes.
+- No BLOCKING question remains. Q1 was answered yes (A1).
 - Non-blocking Q2, priority of query embedding. The ruling names one task, `retrieval.embed`,
-  and the plan registers it as `background` (indexing). Queries are interactive; with this
-  task they get the background budget (read timeout 90 s per the inference settings). Assumed:
-  one task as ruled; a `retrieval.embed_query` task with `priority: live` on the same model is
-  a one-line later change, and R4 would refuse any accidental model divergence.
+  registered as `background` (indexing). Queries are interactive; with this task they get the
+  background budget, and the search snapshot (R12, R13) stays open for that long at worst.
+  Assumed: one task as ruled; a `retrieval.embed_query` task with `priority: live` on the same
+  model is a one-line later change, and R4 would refuse any accidental model divergence.
 - Non-blocking Q3, level of an unlabelled query. As ruled (S2), the query is embedded at the
   collection's highest level, so a query on a public-only collection is embedded as `public`
   even if the user's question is sensitive. Harmless while `retrieval.embed` is local-only;
@@ -747,9 +888,9 @@ and the plan goes back to the decision-maker.
 2. Real path, manual: start the stack (`docker compose up -d postgres`, migrate), run Ollama
    locally with `ollama pull bge-m3`, set `OLLAMA_BASE_URL=http://localhost:11434/v1`, then in
    a Python shell from `platform/` index two invented documents with `source` and citation and
-   search a paraphrase of one: the hit names that document's source and citation and
-   `embedding_model == "ollama.bge-m3"`, `dimensions == 1024`. Stop Ollama and repeat the
-   search: `NoModelAvailable`, no external call.
+   search a paraphrase of one: the hit names that document's source and citation, its excerpt
+   is the passage, and its `model` is `("ollama.bge-m3", "bge-m3", 1024)`. Stop Ollama and
+   repeat the search: `NoModelAvailable`, no external call.
 3. Regression signals after merge: `/health` showing retrieval `degraded` (task missing from
    the registry), `StoreNotMigrated` (migration not run), or `EmbeddingModelMismatch` after a
    registry edit (re-index needed).
@@ -760,15 +901,50 @@ and the plan goes back to the decision-maker.
 - Reranking (S9) and retrieval-quality evaluation with the real model (#18).
 - An ANN index (HNSW) per model; an HTTP search route and its authorisation.
 - An Ollama service in `docker-compose.yml` (documented as a deployment step, per S7).
-- Any change to the inference pipeline (#98).
+- Any change to the inference pipeline (#98) or to the shared kernel engine.
 
 ## Design review
 
-Filled in by the planner after the Codex audit and red team (`gpt-6.1-sol`, effort `max`),
-before anything is built.
+Round 1 of 2 on Codex (`gpt-6.1-sol`, effort `max`, read-only, tree unchanged), then the
+decision-maker's "Ruling after audit round 1" on #10.
 
-- **Audit verdict:**
-- **Red team verdict:**
+- **Audit verdict:** SOUND WITH FIXES.
+- **Red team verdict:** DO NOT IMPLEMENT.
 - **Raised and fixed:**
-- **Raised and rejected:**
-- **Could not be checked:**
+  - *Search can return chunks it never ranked* (red team blocker, audit major). The profile,
+    candidate and fetch reads had no shared snapshot and `fetch(collection, keys)` re-checked
+    nothing, so a concurrent re-index could substitute passages of another model or failing
+    the filters. Now: one read-only `REPEATABLE READ` snapshot (`SqlStore.snapshot`), and the
+    fetch re-applies collection, full model reference and filters (R13, A2). Tests:
+    `test_store_sql.py::test_snapshot_ignores_commit_between_candidates_and_fetch`,
+    `test_hybrid_sql.py::test_reindex_committed_between_candidates_and_fetch_changes_nothing`,
+    `test_store_sql.py::test_fetch_reapplies_filters`. R12 now says the snapshot spans the
+    query's embed call, as ruled.
+  - *SQL failures expose excerpts* (both). Only two error kinds were mapped and the shared
+    engine does not hide parameters. Now every SQLAlchemy error in the store becomes
+    `StoreFailure(operation, error_class)` raised outside the `except` block, mapped to the
+    contract's new `StoreError`; nothing is logged; NUL is refused at validation (R14, A3).
+    I catch `SQLAlchemyError` rather than only `DBAPIError`, because `StatementError` (a
+    failing bind processor) also prints parameters. Tests: `test_sql_error_carries_no_parameter`,
+    `test_marker_never_reaches_error_or_logs`, `test_nul_is_refused_everywhere`.
+  - *A registry id is a mutable alias* (red team). Confirmed: `ModelSpec` has `name`
+    (`contract.py:255-261`). The stored and compared reference is now `(model_id,
+    model_name, dimensions)`, the name read through `list_models()` (A4); new column
+    `model_name`; `Hit.model` and `IndexReport.model` are `ModelRef`. Tests:
+    `test_same_id_with_changed_name_is_refused`, `test_unknown_model_id_is_refused`,
+    `test_model_reference_read_through_inference`.
+  - *Validation redaction keeps dictionary keys* (red team). The inference pattern keeps
+    `loc` and `msg`. Retrieval's `_PrivateModel` now keeps only the top-level field and the
+    error type, and `search` arguments go through it too (R15, A5). Tests:
+    `test_citation_key_marker_never_in_validation_error` and its metadata, filter and text
+    siblings.
+  - *Done-when test does not verify the passage* (audit). Both done-when tests now assert
+    `hit.excerpt` equals the expected passage (A6); the corpus documents are one chunk each so
+    the expected passage is exact.
+  - BLOCKING Q1 answered yes by the decision-maker (A1); U1 no longer waits.
+- **Raised and rejected:** none. Every finding was confirmed against the code or by the
+  reviewers' probes and is absorbed above.
+- **Could not be checked:** PostgreSQL behaviour (the reviewers' connection probe failed; no
+  implementation exists yet). The snapshot guarantee, the `vector_dims` `CHECK`, Arabic
+  tokenisation and the error sanitising are each pinned by a named SQL test that runs in CI
+  with `AFI_TESTS_FORBID_SKIPS=1`.
