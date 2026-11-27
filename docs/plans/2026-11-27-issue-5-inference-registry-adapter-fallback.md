@@ -1,9 +1,9 @@
 # Inference module: task registry, LunaRoute adapter, fallback, cache, meter
 
 - **Issue:** #5 (kata `yqew`)
-- **Status:** Draft
+- **Status:** Draft (revised after Codex round 1)
 - **Kind / product:** foundations · platform
-- **Modules touched:** `platform/modules/inference`, `platform/kernel/config.py`, `platform/kernel/tests/test_migrations_all.py`, `platform/pyproject.toml`, `.env.example`
+- **Modules touched:** `platform/modules/inference`, `platform/kernel/config.py`, `platform/kernel/tests/test_config.py`, `platform/kernel/tests/test_migrations_all.py`, `platform/pyproject.toml`, `.env.example`
 - **Plan item:** S1-04 (phase 1, wave 1)
 - **Base:** `origin/main` at `c56590e`
 - **Branch:** `issue-5-inference-registry-adapter-fallback`
@@ -34,6 +34,20 @@ provider serves the rest of the suite. Every model in the shipped registry is ma
 outbound scanner (#6), the Anthropic and OpenAI adapters (#16), call recording and replay
 (#21), concurrency caps and the cost dashboard (#23).
 
+Two rulings by the decision-maker, recorded on #5 after the first audit, bind this plan:
+
+- **R1, locality is a property of the destination.** A provider may be cleared above
+  `internal` only when the address it actually connects to is local: the loopback interface,
+  or a host named in an explicit allow-list setting, empty by default. Anything else is
+  external and capped at `internal`, whatever its name. The check is made on the resolved
+  address at connection time, not only on the configured URL; redirects are never followed;
+  a misconfiguration fails closed (refused, not sent).
+- **R2, metering never weakens a guarantee.** Refusing a call opens no connection of any
+  kind, database included, before the refusal reaches the caller. A meter write can neither
+  delay a call beyond its time bound nor make it fail; a slow or down meter store loses the
+  measurement, which is counted and logged. Blocked calls are still recorded, after the
+  refusal is returned.
+
 ## Current state
 
 Paths are relative to `platform/` unless they start with `.` or `docs/`.
@@ -42,13 +56,19 @@ Paths are relative to `platform/` unless they start with `.` or `docs/`.
   :51, `DecideRequest` :61, `EmbedRequest` :78) compute `data_level()` with the kernel
   helpers; `Decision` :141 validates that the choice is in the distribution, every
   probability is in [0, 1] and the sum is 1 within 1e-6; `TaskSpec` :178 has `operation`,
-  `priority` (`live` | `background`), `model`, `fallbacks`; `ModelSpec` :194 refuses an
-  external provider cleared above `internal` (:202-206). `LOCAL_PROVIDERS = {"ollama"}` :38.
+  `priority` (`live` | `background`), `model`, `fallbacks`; `ModelSpec` :194 refuses a
+  provider outside `LOCAL_PROVIDERS` cleared above `internal` (:202-206).
+  `LOCAL_PROVIDERS = {"ollama"}` :38, so today "local" is a provider name, which R1 rejects.
   Errors: `InferenceError` :209, `UnknownTask` :213, `NoModelAvailable` :217,
   `PolicyBlocked(task, level, clearance)` :221. Each public function lazy-imports the
   service (:231-285). `health()` :288 returns `stub_health(...)`.
 - `modules/inference/contract.py:61-75`: `DecideRequest.data_level()` looks only at the
   messages. The `options` are sent to the model too but carry no level.
+- `modules/inference/tests/test_contract.py:152-161`: two existing tests pin the provider
+  rule: every provider except `ollama` is refused above `internal`, and
+  `LOCAL_PROVIDERS == {"ollama"}`. They change with C1.
+- `modules/inference/tests/test_contract.py:33-41`: `test_health_reports_stub` and
+  `test_every_planned_function_is_a_stub` change with C7.
 - `modules/inference/service.py:1-37`: every function raises `NotImplementedError`.
 - `modules/inference/migrations/inference_0001_schema.py`: root revision, creates the schema
   only; its docstring says tables come as `inference_0002` and later.
@@ -56,130 +76,189 @@ Paths are relative to `platform/` unless they start with `.` or `docs/`.
   `highest_level`, `clearance_allows`. `ModelClearance` has no `personal` value (:12), so a
   personal call is refused by every model.
 - `kernel/config.py:42` `RassedSettings` (prefix `RASSED_`), `:65` `Settings`, `:68`
-  `database_url`, `:70` `redis_url` (aliases `REDIS_URL`), `:76` nested `rassed`,
-  `:116-117` `@lru_cache get_settings()`. No `SecretStr` anywhere in the repo.
+  `database_url`, `:70` `redis_url`, `:76` nested `rassed`, `:116-117`
+  `@lru_cache get_settings()`. No `SecretStr` anywhere in the repo.
+- `kernel/tests/test_config.py:48-52`: `test_shared_settings_have_no_product_prefix` asserts
+  the exact set of `Settings` fields; adding `inference` changes it.
 - `.env.example:34-35`: `# Inference gateway ...` and an empty `LUNAROUTE_API_KEY=`; no
   Python code reads it.
 - `kernel/telemetry.py:10-17`: `get_logger(name)` returns a child of the `afi` logger. No
-  redaction and no trace-id helper: "no payload in logs" is a convention
-  (`kernel/events_redis.py` docstring) and is tested by caplog in
+  redaction: "no payload in logs" is a convention, tested by caplog in
   `app/tests/test_worker_events.py:200-206`.
 - `kernel/events_redis.py:28-29,122`: Redis clients are built inline with
-  `redis.Redis.from_url(url, socket_connect_timeout=2, socket_timeout=2)`; there is no
-  shared client factory.
-- `kernel/db.py:9-10` `@lru_cache get_engine()`; schema-qualified SQLAlchemy Core tables are
-  the pattern (`modules/proc_contracts/adapters/sql.py`, `MetaData(schema=SCHEMA)`; its
-  migration `modules/proc_contracts/migrations/proc_contracts_0002_alerts.py` is a frozen
-  copy of the table definitions).
+  `redis.Redis.from_url(url, socket_connect_timeout=2, socket_timeout=2)`.
+- `kernel/db.py:9-13`: `@lru_cache get_engine()` with `connect_timeout` 3 s only, no
+  statement timeout. Schema-qualified SQLAlchemy Core tables are the pattern
+  (`modules/proc_contracts/adapters/sql.py`, `MetaData(schema=SCHEMA)`); its migration
+  `modules/proc_contracts/migrations/proc_contracts_0002_alerts.py` is a frozen copy of the
+  table definitions.
 - `kernel/tests/test_migrations_all.py:33-37`: `EXPECTED_RELATIONS` gives every owner
   `{"alembic_version"}` and lists extra tables per schema; `inventory_differences` (:70)
-  fails on any unexpected or missing relation. A full downgrade/upgrade round trip is
-  tested, so a new revision needs a working `downgrade()`.
+  fails on any unexpected or missing relation; a downgrade/upgrade round trip is tested.
 - `kernel/testing.py:94` `guarded_engine`, `:125` `temporary_database`, `:165`
   `redis_available`. Integration tests follow
-  `modules/proc_contracts/tests/test_stored_alerts_sql.py:17-32` (marker, `db_available`
-  skip, `temporary_database` + `migrations.upgrade(engine=...)`).
-- `pyproject.toml:9-25` main dependencies include `pyyaml`, `redis`, `pydantic-settings`,
-  `sqlalchemy`; `:30` `httpx` is dev-only. `:37-39` package discovery has no package data.
-  `:61` `modules.inference` is in the independence contract (modules import each other only
-  through `contract.py`).
+  `modules/proc_contracts/tests/test_stored_alerts_sql.py:17-32`.
+- `pyproject.toml:9-25` main dependencies include `uvicorn[standard]`, `pyyaml`, `redis`,
+  `pydantic-settings`, `sqlalchemy`; `:30` `httpx` is dev-only. `h11` is already installed
+  at runtime as a dependency of `uvicorn` (the test environment holds `h11` 0.16).
+  `:37-39` package discovery has no package data. `:61` `modules.inference` is in the
+  independence contract.
 - `Dockerfile:10-16`: copies `platform/modules` and runs `pip install -e .`, so a YAML file
   next to the module code is present at runtime in the image.
-- `docker-compose.yml:1-12`: the platform services load `.env` (`required: false`), so a new
-  variable set there reaches the containers without a compose edit.
+- `docker-compose.yml:1-12`: the platform services load `.env` (`required: false`).
 - `.github/workflows/tests.yml:21-24`: CI runs `pip install -e ".[dev]"`, `lint-imports`,
-  `pytest -rs`, with no PostgreSQL or Redis service: `integration` and `redis` tests skip in
-  CI and run in the image-test stage.
+  `pytest -rs`, with no PostgreSQL or Redis: `integration` and `redis` tests skip in CI and
+  run in the image-test stage.
 - `app/tests/test_api.py:15-18`: every module's `/health/{name}` must answer with a status in
   `ok | degraded | down | stub`.
 
 **What does not exist**
 
-- No caller of `modules.inference` anywhere outside the module (scout, confirmed by grep): no
-  consumer breaks when the service becomes real.
+- No caller of `modules.inference` anywhere outside the module: no consumer breaks.
 - No outbound HTTP client in runtime code; every `adapters/http.py` in the repo is a FastAPI
-  router. No local HTTP server pattern in any test, no `respx`, no `MockTransport`.
-- No inference settings (no base URL, no registry path, no cache or timeout setting).
-- No YAML registry, no table in the `inference` schema, no `inference_0002`.
-- No Redis cache helper; no generic Redis key-prefix test helper (only `temporary_stream`).
+  router. No local HTTP server pattern in any test.
+- No inference settings, no YAML registry, no table in the `inference` schema.
+- No Redis cache helper, no generic Redis key-prefix test helper.
 - No pytest timeout plugin and no async test support: time bounds are asserted with
   `time.monotonic()`.
-- `guards` (`modules/guards/contract.py:126-162`: `redact_personal_data`, `pseudonymise`,
-  `scan_outbound`, `wrap_untrusted`) is contract only; `modules/guards/service.py` raises
-  `NotImplementedError` everywhere. Calling it would break every inference call.
+- `guards` is contract only; `modules/guards/service.py` raises `NotImplementedError`
+  everywhere. Calling it would break every inference call.
 - No Ollama or LunaRoute service in `docker-compose.yml`.
 
 ## Approach
 
 One call path, five stages in this order, in `service.py`:
 
-1. **Policy gate** (before anything that can reach a network or a cache). Resolve the task
-   (`UnknownTask` otherwise), check the operation (`OperationMismatch`), compute the
-   request's level with the kernel helpers, and build the **eligible chain**: primary then
-   fallbacks, keeping only models that are enabled, support the operation, and whose
-   clearance admits the level. If the configured chain had models but none is cleared,
-   raise `PolicyBlocked(task, level, highest clearance in the chain)`. Uncleared models are
-   never contacted.
-2. **Cache**: only when the rule below allows it; Redis, keyed by a hash, never holding a
-   confidential or personal call.
+1. **Policy gate**, pure computation, no I/O of any kind. Resolve the task (`UnknownTask`),
+   check the operation (`OperationMismatch`), compute the request's level with the kernel
+   helpers, and build the **eligible chain**: primary then fallbacks, keeping only models
+   that are enabled, support the operation, and whose **effective clearance** (R1, below)
+   admits the level. If the configured chain had models but none is cleared, raise
+   `PolicyBlocked(task, level, highest effective clearance in the chain)`.
+2. **Cache**: only when the G3 rule allows it; Redis, keyed by a hash, every operation
+   bounded at 0.2 s, skipped for 30 s after a failure.
 3. **Router**: the registry, loaded once per process from YAML, gives the chain and each
-   model's provider, provider-side name, decide mode, price and embedding size.
-4. **Resilience**: `run_chain` tries each eligible model in order with the time budget of
-   the task's priority class, retries retryable failures on the same model with backoff,
-   then falls back. Only when every model failed does the caller see `NoModelAvailable`.
-5. **Meter**: one row per model contacted (and one per blocked, cached or failed call) in
-   `inference.calls`, with counts, cost, latency and outcome, never a payload. A meter or
-   cache failure is logged by class name and never reaches the caller.
+   model's provider, provider-side name, decide mode, prices and embedding size.
+4. **Resilience**: `run_chain` tries each eligible model in order within the task class's
+   budget, retries retryable failures on the same model with backoff, then falls back.
+   Only when every model failed does the caller see `NoModelAvailable`.
+5. **Meter**: rows are handed to an in-process bounded queue (`put_nowait`, never blocks); a
+   background writer thread inserts them into `inference.calls` with its own engine and a
+   statement timeout. A full queue or a failing store drops rows, counts them and logs a
+   warning; the call never waits for and never fails because of the meter (R2).
 
-**Adapters.** One `OpenAICompatAdapter` (httpx, sync) serves both `lunaroute` and `ollama`,
-which both expose the OpenAI-compatible shape (`POST {base}/chat/completions`,
-`POST {base}/embeddings`, SSE streaming, `logprobs`/`top_logprobs`). Base URLs and the key
-come from settings; the key is a `SecretStr` read from `LUNAROUTE_API_KEY`. An in-process
-`FakeAdapter` (provider `fake`, deterministic, scriptable) serves tests and is refused by
-the registry loader unless `INFERENCE_ALLOW_FAKE` is true. Providers without an adapter
-(`anthropic`, `openai`, `azure`, `cohere`) may appear in the registry only with
+### The HTTP path: our own small client, no HTTP library on the call path
+
+Round 1 showed that an HTTP library which reads status lines and headers in its own loop
+can be kept busy by a provider that trickles header bytes, so deadline checks placed after
+the library returns cannot bound a call; and that `httpcore` logs raw response headers at
+`DEBUG`, so a provider that reflects a prompt or key into a header leaks it into logs. Both
+are properties of the library, not of our code. The adapter therefore runs on a small client
+of our own (`adapters/http_client.py`) built on `socket`, `ssl` and `h11` (a pure HTTP/1.1
+state machine that performs no I/O and has no logging; already installed through `uvicorn`):
+
+- **Name resolution** runs in a daemon worker thread and is awaited for at most
+  `min(connect_s, remaining)`; a slow resolver gives `timeout`.
+- **Destination check (R1)** on the resolved addresses, before any connection, when the
+  call requires a local destination; the socket then connects to the **checked address**
+  itself (no second resolution, so no rebinding between check and connect).
+- **Every blocking socket operation** (connect, TLS handshake, send, receive) gets
+  `timeout = min(its own timeout, remaining time to the deadline)`, and the deadline is
+  checked **before every receive**, whether the bytes are a status line, a header, an interim
+  `1xx` response or body. Because `h11` does no I/O, control returns to our loop after
+  every `recv`, so trickling cannot hold it.
+- A **watchdog** `threading.Timer` shuts the socket down (`SHUT_RDWR`) when the deadline
+  passes, which unblocks any operation still waiting in the kernel (a slow TLS handshake
+  included). A shut-down socket gives `deadline`.
+- Header block capped at 64 KiB (`h11` `max_incomplete_event_size`), body capped at 4 MiB.
+- No redirects (a `3xx` is a `client` error and its `Location` is never read), no proxies,
+  no environment variables, no connection reuse (`Connection: close`; one connection per
+  request, so every connection is checked).
+- The client emits **no log record at all**. The adapter above it logs one `DEBUG` line per
+  request with provider, model id, status code, error kind and latency.
+
+Rejected alternative: `httpx`/`httpcore` with a custom network backend and the `httpcore`
+loggers set to `WARNING`. Logger levels are global, mutable configuration that any later
+`logging.config` call can undo, so they cannot carry a guarantee; and the library's own
+header loop would still sit between our deadline checks.
+
+### Locality (R1)
+
+`locality.py` holds two pure functions, one used by the gate and one by the client:
+
+- `effective_clearance(declared, provider, base_url, local_hosts)`: provider `fake` (in
+  process, nothing leaves it) keeps its declared clearance; a provider in `LOCAL_PROVIDERS`
+  keeps it only when the configured URL's host is a loopback IP literal, `localhost`, or a
+  name in `local_hosts`; every other case is capped at `internal`. No resolution happens
+  here, so the gate stays free of I/O. A remote Ollama URL therefore never receives a
+  confidential call.
+- `addresses_are_local(host, addresses, local_hosts)`: true only when **every** resolved
+  address is loopback (IPv4 `127.0.0.0/8`, `::1`, IPv4-mapped loopback), or, when `host` is
+  in `local_hosts`, every address is loopback or private (RFC 1918, `fc00::/7`) and none is
+  link-local, unspecified, multicast or global.
+
+Every request carries `require_local`, set by the service to true when the call's level is
+above `internal`, **and defaulting to true** in the port types (fail closed). When it is
+true and the resolved addresses are not local, the client raises `not_local` before any
+connection. `not_local` is not retryable; the chain moves to the next model.
+
+`INFERENCE_LOCAL_HOSTS` (comma-separated, empty by default) is the allow-list, for example
+the Compose service name of a model server in the same stack.
+
+### Adapters
+
+`OpenAICompatAdapter` serves both `lunaroute` and `ollama`, which both expose the
+OpenAI-compatible shape (`POST {base}/chat/completions`, `POST {base}/embeddings`, SSE
+streaming, `logprobs`/`top_logprobs`). Base URLs and the key come from settings; the key is
+a `SecretStr` read from `LUNAROUTE_API_KEY`. An empty value in `.env` counts as absent.
+An in-process `FakeAdapter` (provider `fake`, deterministic, scriptable) serves tests and is
+refused by the registry loader unless `INFERENCE_ALLOW_FAKE` is true. Providers without an
+adapter (`anthropic`, `openai`, `azure`, `cohere`) may appear in the registry only with
 `enabled: false`.
 
-**Typed decisions.** `decide` labels the options `A`, `B`, ... and adds a code-owned system
-instruction. A model whose `decide_mode` is `logprobs` is asked for one token with
-`top_logprobs`; the distribution is computed by code (log-sum-exp over the label tokens,
-renormalised). A model whose `decide_mode` is `verbalized` (one that only generates text)
-must answer either a JSON object mapping labels to non-negative numbers, or a bare label or
-the exact option text; anything else is an invalid answer, which counts as a model failure
-and falls back. In both paths the **choice is the arg max computed by code**, ties going to
-the earliest option. `Decision.method` says which path produced the numbers.
+### Typed decisions
 
-**Priority classes.** `live` and `background` each have their own budget (connect timeout,
-read timeout, per-attempt deadline, whole-call deadline, attempts per model, backoff), from
-settings. The adapter also sends `X-AFI-Priority: live|background` (assumption to confirm
-with LunaRoute). Concurrency caps are #23.
+`decide` labels the options `A`, `B`, ... and adds a code-owned system instruction. A model
+whose `decide_mode` is `logprobs` is asked for one token with `top_logprobs`; the
+distribution is computed by code (log-sum-exp over the label tokens, renormalised). A model
+whose `decide_mode` is `verbalized` (one that only generates text) must answer a JSON object
+mapping labels to non-negative numbers, or a bare label, or the exact option text; anything
+else is an invalid answer, which counts as a model failure and falls back. In both paths the
+**choice is the arg max computed by code**, ties going to the earliest option.
+`Decision.method` says which path produced the numbers.
 
-**Rejected alternative.** Gating against the primary model only (refuse a confidential call
-whenever the primary is external, even with a cleared local fallback) was rejected: it makes
-an Ollama fallback useless for confidential calls and gives no extra safety, since the
-eligible chain never contains an uncleared model either way.
+### Priority classes
 
-**Guards.** The `guards` service is a stub, so this module does not call it; the level gate
-alone applies, and a `personal` call is always refused because no clearance admits it. #6
-inserts pseudonymisation and the outbound scan into stage 1.
+`live` and `background` each have their own budget (connect timeout, read timeout,
+per-attempt deadline, whole-call deadline, attempts per model, backoff), from settings. The
+adapter also sends `X-AFI-Priority: live|background` (assumption to confirm with LunaRoute).
+Concurrency caps are #23.
+
+### Guards
+
+The `guards` service is a stub, so this module does not call it; the level gate alone
+applies, and a `personal` call is always refused because no clearance admits it. #6 inserts
+pseudonymisation and the outbound scan into stage 1.
+
+Rejected alternative for the gate: gating against the primary model only. It makes a local
+fallback useless for confidential calls and adds no safety, since the eligible chain never
+contains an uncleared model either way.
 
 ### Contract changes (each one named; everything else in `contract.py` stays)
 
-- **C1** `Provider` gains `"fake"`; `LOCAL_PROVIDERS` becomes `{"ollama", "fake"}` (it runs
-  in-process, nothing leaves the process). Needed for the deterministic provider the scope
-  ruling asks for.
+- **C1** `Provider` gains `"fake"`; `LOCAL_PROVIDERS` becomes `{"ollama", "fake"}` and its
+  meaning changes to "providers that may be **declared** above `internal` in the registry";
+  the declared clearance is granted only when the destination is local (R1, `locality.py`).
+  The module docstring states this. `ModelSpec`'s validator is unchanged in code.
+  `test_contract.py:152-161` is updated accordingly.
 - **C2** `DecideRequest.options_level: DataLevel | None = None`, and `data_level()` returns
-  `highest_level([*message levels, options_level])`. The options are sent to the model; until
-  this change they were sent unlabelled but not counted. Unlabelled options count as
-  confidential (fail closed), so a caller sending a decision to an external model must label
-  its options.
-- **C3** `DecideRequest.options` gains `max_length=26` (one label letter per option). A
-  decision over more than 26 options is refused by validation, before any call.
-- **C4** `Decision.method: Literal["logprobs", "verbalized"] = "verbalized"` (default keeps
-  existing constructions valid and is the weaker claim).
+  `highest_level([*message levels, options_level])`. The options are sent to the model;
+  unlabelled options count as confidential (fail closed).
+- **C3** `DecideRequest.options` gains `max_length=26` (one label letter per option).
+- **C4** `Decision.method: Literal["logprobs", "verbalized"] = "verbalized"`.
 - **C5** New `OperationMismatch(InferenceError)`: the task exists but its operation does not
-  match the function called (for example `decide` on a `generate` task). `generate` and
-  `stream` both accept a task whose operation is `generate` or `stream`.
+  match the function called. `generate` and `stream` both accept a task whose operation is
+  `generate` or `stream`.
 - **C6** New `StreamInterrupted(InferenceError)`: raised from the iterator when a provider
   fails after the first chunk was delivered (a transparent fallback would repeat text).
 - **C7** `health()` delegates to `service.health()` (status `ok` or `down`, never `stub`).
@@ -192,56 +271,83 @@ inserts pseudonymisation and the outbound scan into stage 1.
 
 ### Guarantees later modules rely on (each rule has a test that fails if it is broken)
 
-- **G1 Fail closed before any network activity.** A call whose level exceeds the clearance
-  of every model in its chain raises `PolicyBlocked`, and an unconfigured provider (no base
-  URL, or LunaRoute without a key) fails with `not_configured`, both without opening a
-  socket. Unlabelled counts as confidential; personal is always refused.
-  Test: `tests/test_guarantees.py::test_blocked_call_makes_no_network_request`,
-  `::test_unconfigured_provider_makes_no_network_request` (the fake HTTP server records zero
-  requests).
-- **G2 Fallback without an error reaching the caller.** When the primary fails in any way
+- **G1 Fail closed before any connection of any kind.** A refused call (`UnknownTask`,
+  `OperationMismatch`, `PolicyBlocked`, a request that fails validation) resolves no name and
+  opens no socket or database connection, in any thread, before the refusal reaches the
+  caller; its meter row is written afterwards by the writer thread. An unconfigured provider
+  (no base URL, or LunaRoute without a key) fails with `not_configured` without resolving or
+  connecting. Unlabelled counts as confidential; personal is always refused.
+  Tests: `tests/test_guarantees.py::test_refused_call_opens_no_connection_of_any_kind`
+  (a `NetworkAudit` over all threads sees no `socket.getaddrinfo` or `socket.connect`, and the
+  meter sink is not called, until the exception is caught; after `flush()` the `blocked` row
+  is there), `tests/test_guarantees_sql.py::test_blocked_call_is_recorded_after_the_refusal`
+  (`integration`: a SQLAlchemy `do_connect` listener on the meter engine fires only after the
+  refusal), `tests/test_guarantees.py::test_unconfigured_provider_makes_no_network_request`.
+- **G2 Locality (R1).** A model is used above `internal` only when its destination is local:
+  the gate caps a non-local configured host at `internal` without I/O, and the client refuses
+  with `not_local`, before connecting, any call above `internal` whose resolved addresses are
+  not all local. Redirects are never followed.
+  Tests: `tests/test_locality.py::test_effective_clearance_table`,
+  `::test_addresses_are_local_table`,
+  `tests/test_http_client.py::test_require_local_refuses_before_connect`,
+  `tests/test_guarantees.py::test_remote_ollama_never_receives_confidential_data`,
+  `::test_allow_listed_name_resolving_to_a_public_address_is_refused`,
+  `::test_redirect_is_never_followed`.
+- **G3 Fallback without an error reaching the caller.** When the primary fails in any way
   (connection refused, timeout, never replies, trickles, 429, 5xx, 401, non-JSON body, an
-  invalid decision answer, a wrong embedding size), a cleared fallback that succeeds returns
-  a normal result with `usage.fallback_used = True`. Only when every eligible model fails
-  does the caller see `NoModelAvailable`.
-  Test: `tests/test_guarantees.py::test_provider_failure_falls_back_without_error`
-  (parametrised over the failure kinds).
-- **G3 A confidential or personal call is never cached.** The cache is read and written only
-  when the request's level is `public` or `internal`, the operation is `generate` with
+  invalid decision answer, a wrong embedding size, `not_local`), a cleared fallback that
+  succeeds returns a normal result with `usage.fallback_used = True`. Only when every
+  eligible model fails does the caller see `NoModelAvailable`.
+  Test: `tests/test_guarantees.py::test_provider_failure_falls_back_without_error`.
+- **G4 A confidential or personal call is never cached.** The cache is read and written only
+  when the request's level is `public` or `internal` and the operation is `generate` with
   `temperature == 0`, `decide` or `embed`; never for `stream`. For any other call the cache
   object is not touched at all.
-  Test: `tests/test_cache.py::test_cacheable_boundaries`,
+  Tests: `tests/test_cache.py::test_cacheable_boundaries`,
   `tests/test_service.py::test_confidential_call_never_touches_the_cache`,
-  `tests/test_cache_redis.py::test_confidential_call_writes_no_key` (`redis` marker).
-- **G4 A decision is always one of the allowed options, with probabilities that sum to
-  one.** The keys of `Decision.probabilities` equal the request's options exactly, every
-  value is in [0, 1], the sum is 1 within 1e-9, and the choice is the arg max (earliest on a
-  tie). An answer that cannot be mapped onto the options is a model failure, never a result.
-  Test: `tests/test_decisions.py::test_distribution_invariants_hold_for_random_inputs`,
+  `tests/test_cache_redis.py::test_only_cacheable_calls_write_keys` (`redis`).
+- **G5 A decision is always one of the allowed options, with probabilities that sum to
+  one.** The keys of `Decision.probabilities` equal the request's options exactly, every value
+  is in [0, 1], the sum is 1 within 1e-9, and the choice is the arg max (earliest on a tie).
+  An answer that cannot be mapped onto the options is a model failure, never a result.
+  Tests: `tests/test_decisions.py::test_distribution_invariants_hold_for_random_inputs`,
   `tests/test_service.py::test_decide_keys_equal_the_options`.
-- **G5 Time bounds.** A call returns or raises within its class's whole-call deadline plus
-  0.5 s, whatever the provider does: accepts and never replies, sends headers then trickles
-  bytes, or streams then stalls. Each attempt is bounded by its per-attempt deadline, so a
-  hanging primary leaves time for the fallback.
-  Test: `tests/test_guarantees.py::test_provider_that_never_replies_is_bounded`,
-  `::test_trickling_provider_is_bounded`, `::test_stalled_stream_is_bounded`.
-- **G6 No payload, prompt or key in any log line or error text.** Log records (any logger,
-  `DEBUG` and up, including `httpx` and `httpcore`) and the text of every exception raised
-  to the caller carry task, model id, provider, status code, error kind, counts and latency
-  only, never message content, option text, generated text, vectors, the API key or the
-  `Authorization` header.
-  Test: `tests/test_guarantees.py::test_no_payload_prompt_or_key_in_logs_or_errors`.
-- **G7 A task changes model by configuration only** (the issue's Done when). Two registry
-  files that differ only in the task's `model` line send the same request to different
-  provider-side model names.
+- **G6 Time bounds.** The whole-call deadline starts when the call enters the service. A call
+  returns or raises within its class's whole-call deadline plus 1.0 s, whatever the provider
+  or the infrastructure does: a slow resolver, a connection that never completes, a server
+  that accepts and never replies, trickles the status line or header bytes, floods interim
+  `1xx` responses, trickles the body, or stalls a stream; a slow or down Redis; a slow or down
+  meter store.
+  Tests: `tests/test_http_client.py::test_trickled_status_line_is_bounded`,
+  `::test_trickled_headers_are_bounded`, `::test_interim_response_flood_is_bounded`,
+  `::test_trickled_body_is_bounded`, `::test_silent_server_is_bounded`,
+  `::test_slow_resolver_is_bounded`; `tests/test_guarantees.py::test_provider_that_never_replies_is_bounded`,
+  `::test_header_trickling_provider_is_bounded`, `::test_stalled_stream_is_bounded`;
+  `tests/test_service.py::test_slow_meter_store_does_not_delay_the_call`.
+- **G7 No payload, prompt or key in any log record or error text.** Every log record emitted
+  during a call, by any logger at `DEBUG` and above, and the text of every exception raised
+  to the caller, carry only task, model id, provider, status code, error kind, counts and
+  latency; never message content, option text, generated text, vectors, response headers,
+  the API key or the `Authorization` header.
+  Test: `tests/test_guarantees.py::test_no_payload_prompt_or_key_in_logs_or_errors` (the root
+  logger at `DEBUG`; sentinels in a message, an option, the key, the reply body, a reflected
+  response header and an invalid status line; success, fallback, total failure, stream,
+  decide and embed).
+- **G8 Metering never weakens a guarantee (R2).** `record` never blocks and never raises; a
+  full queue drops rows and a failing or slow store loses them; both are counted
+  (`dropped`, `lost`), logged at `WARNING` by class name, and shown in `health()`.
+  Tests: `tests/test_meter.py::test_full_queue_drops_and_counts`,
+  `::test_failing_sink_counts_lost_and_logs`, `::test_record_never_blocks`,
+  `tests/test_service.py::test_slow_meter_store_does_not_delay_the_call`,
+  `::test_meter_failure_does_not_reach_the_caller`.
+- **G9 A task changes model by configuration only** (the issue's Done when).
   Test: `tests/test_guarantees.py::test_task_changes_model_by_configuration_only`.
-- **G8 Stream errors on the call itself.** `stream()` raises `UnknownTask`,
+- **G10 Stream errors on the call itself.** `stream()` raises `UnknownTask`,
   `OperationMismatch`, `PolicyBlocked` or `NoModelAvailable` when called, before the caller
   iterates; fallback is possible until the first chunk is delivered.
-  Test: `tests/test_service.py::test_stream_raises_on_the_call_itself`.
-- **G9 The meter holds no payload.** The `inference.calls` columns are exactly the list in
-  U6; no column can hold text, options or vectors.
-  Test: `tests/test_meter_sql.py::test_calls_table_columns_are_exactly_the_metered_fields`.
+  Test: `tests/test_stream.py::test_stream_raises_on_the_call_itself`.
+- **G11 The meter holds no payload.** The `inference.calls` columns are exactly the list in
+  U9. Test: `tests/test_meter_sql.py::test_calls_table_columns_are_exactly_the_metered_fields`.
 
 ### Settings (in `kernel/config.py`, the repo's one settings file)
 
@@ -251,19 +357,25 @@ A new `InferenceSettings(BaseSettings)` with `env_prefix="INFERENCE_"`, same
 
 | Field | Env | Default |
 | --- | --- | --- |
-| `registry_file: Path \| None` | `INFERENCE_REGISTRY_FILE` | `None` = the shipped `modules/inference/registry.yaml`; a relative path resolves against `REPO_ROOT` |
+| `registry_file: Path \| None` | `INFERENCE_REGISTRY_FILE` | `None` = the shipped `modules/inference/registry.yaml`; relative resolves against `REPO_ROOT` |
 | `lunaroute_base_url: str \| None` | `LUNAROUTE_BASE_URL` (alias) | `None` |
 | `lunaroute_api_key: SecretStr \| None` | `LUNAROUTE_API_KEY` (alias) | `None` |
 | `ollama_base_url: str \| None` | `OLLAMA_BASE_URL` (alias) | `None` |
+| `local_hosts: list[str]` | `INFERENCE_LOCAL_HOSTS`, comma-separated | `[]` |
 | `allow_fake: bool` | `INFERENCE_ALLOW_FAKE` | `False` |
 | `cache_enabled: bool`, `cache_ttl_s: int` | `INFERENCE_CACHE_ENABLED`, `INFERENCE_CACHE_TTL_S` | `True`, `86400` |
 | `meter: Literal["sql", "memory", "off"]` | `INFERENCE_METER` | `"sql"` |
+| `meter_queue_max`, `meter_flush_interval_s`, `meter_statement_timeout_ms` | `INFERENCE_METER_*` | `10000`, `1.0`, `2000` |
 | `live_connect_s, live_read_s, live_attempt_s, live_call_s, live_max_attempts, live_backoff_s` | `INFERENCE_LIVE_*` | `3, 20, 25, 60, 2, 0.25` |
 | `background_connect_s, ..._read_s, ..._attempt_s, ..._call_s, ..._max_attempts, ..._backoff_s` | `INFERENCE_BACKGROUND_*` | `5, 90, 120, 600, 3, 2.0` |
 
-Validators: every duration `> 0`, `max_attempts >= 1`, `attempt_s <= call_s`; a LunaRoute
-base URL must be `https://` unless its host is `localhost` or `127.0.0.1` (the key is never
-sent in clear).
+Validators: an empty or blank string becomes `None` for `registry_file`, both base URLs and
+the key (so the empty placeholders in `.env.example` mean "not configured"); a base URL must
+be `http` or `https` with a host and no user info, query or fragment; the LunaRoute URL must
+be `https` unless its host is a loopback IP literal or `localhost` (the key is never sent in
+clear); `local_hosts` is split on commas, stripped, lower-cased, empties dropped (use
+`NoDecode` so pydantic-settings does not try JSON); every duration `> 0`,
+`max_attempts >= 1`, `attempt_s <= call_s`.
 
 ### Registry file (`modules/inference/registry.yaml`)
 
@@ -289,7 +401,7 @@ models:
   - id: ollama.chat
     provider: ollama
     name: to-confirm-local-chat
-    clearance: confidential
+    clearance: confidential       # granted only when OLLAMA_BASE_URL is local (R1)
     operations: [generate, stream, decide]
     decide_mode: verbalized
     to_confirm: true
@@ -300,200 +412,287 @@ tasks:
   - {task: proc.embed, operation: embed, priority: background, model: lunaroute.embed}
 ```
 
-Later modules add their tasks by editing this file. Model entries reuse `ModelSpec`
-(so the external clearance cap applies); the extras (`decide_mode`, `dimensions`, prices,
+Later modules add their tasks by editing this file. Model entries reuse `ModelSpec` (so the
+contract's validator applies); the extras (`decide_mode`, `dimensions`, prices,
 `to_confirm`) are held internally by the registry and not exposed by `list_models`.
 
 ## Work units
 
-Every path below is relative to `platform/` unless it starts with `.env` or `docs/`.
-"Module files" means `platform/modules/inference/`. No unit installs anything; the test
-environment is provided by the dispatching session, which reinstalls between waves (U1 adds
-`httpx` to the main dependencies; U3 imports it in wave 2).
+Every path below is relative to `platform/` unless it starts with `.env` or `docs/`. No unit
+installs anything; the test environment is provided by the dispatching session. U2 declares
+`h11` as a main dependency; it is already installed through `uvicorn`, so nothing new is
+needed, but the session may reinstall after wave 1 as usual. No unit uses `httpx` at runtime.
 
-### U1: Contract changes, adapter port, settings, dependency
+### U1: Contract changes and the adapter port
 
-- **Module:** `modules/inference` (contract), `kernel/config.py`
+- **Module:** `modules/inference`
 - **Depends on:** none
 - **Files:** `modules/inference/contract.py`, `modules/inference/adapters/__init__.py` (new,
-  empty), `modules/inference/adapters/base.py` (new), `kernel/config.py`, `pyproject.toml`,
-  `../.env.example`, `modules/inference/tests/test_contract.py`,
-  `modules/inference/tests/test_settings.py` (new).
+  empty), `modules/inference/adapters/base.py` (new), `modules/inference/tests/test_contract.py`.
 - **Change:**
   - `contract.py`: apply C1 to C6 and C8 exactly as written in the Approach. Do **not**
-    change `health()` (U8 does). Keep `from modules.inference import service` lazy imports.
+    change `health()` (U11 does). Keep the lazy `from modules.inference import service`.
   - `adapters/base.py` (internal port, imported only inside the module):
-    - `ErrorKind = Literal["not_configured", "connect", "timeout", "deadline",
+    - `ErrorKind = Literal["not_configured", "not_local", "connect", "timeout", "deadline",
       "rate_limited", "server", "auth", "client", "invalid_response", "unexpected"]`;
       `RETRYABLE = frozenset({"connect", "timeout", "rate_limited", "server"})`.
-    - `class ProviderError(Exception)` with `kind: ErrorKind`, `status: int | None`,
-      `retryable` property (`kind in RETRYABLE`); `__str__` returns `f"{kind}"` or
-      `f"{kind} status={status}"` and nothing else. Constructor takes no free-text message.
-    - `@dataclass(frozen=True) class Budget`: `connect_s: float`, `read_s: float`,
-      `deadline: float` (a `time.monotonic()` instant); `remaining(now=None) -> float`
-      (never negative); `expired(now=None) -> bool`.
-    - Pydantic models: `ChatMessage(role, content)`; `ChatCall(model_name: str,
-      messages: list[ChatMessage], max_tokens: int, temperature: float,
-      top_logprobs: int | None = None, priority: Priority)`;
-      `ChatReply(text: str, input_tokens: int = 0, output_tokens: int = 0,
-      top_logprobs: list[tuple[str, float]] | None = None)`;
-      `StreamEvent(text: str = "", done: bool = False, input_tokens: int | None = None,
-      output_tokens: int | None = None)`; `EmbedCall(model_name, texts: list[str],
-      dimensions: int, priority)`; `EmbedReply(vectors: list[list[float]],
-      input_tokens: int = 0)`.
+    - `class ProviderError(Exception)`: `kind`, `status: int | None`, `retryable` property;
+      `__str__` returns `kind` or `f"{kind} status={status}"` and nothing else; the
+      constructor takes no free-text message.
+    - `@dataclass(frozen=True) class Budget`: `connect_s`, `read_s`, `deadline` (a
+      `time.monotonic()` instant); `remaining(now=None) -> float` (never negative);
+      `expired(now=None) -> bool`.
+    - Pydantic models: `ChatMessage(role, content)`; `ChatCall(model_name, messages,
+      max_tokens, temperature, top_logprobs: int | None = None, priority: Priority,
+      require_local: bool = True)`; `ChatReply(text, input_tokens=0, output_tokens=0,
+      top_logprobs: list[tuple[str, float]] | None = None)`; `StreamEvent(text="",
+      done=False, input_tokens: int | None = None, output_tokens: int | None = None)`;
+      `EmbedCall(model_name, texts, dimensions: int, priority, require_local: bool = True)`;
+      `EmbedReply(vectors, input_tokens=0)`.
     - `class Adapter(Protocol)`: `chat(call, budget) -> ChatReply`;
-      `chat_stream(call, budget) -> Iterator[StreamEvent]`;
-      `embed(call, budget) -> EmbedReply`; `close() -> None`.
-  - `kernel/config.py`: add `InferenceSettings` per the Settings table (aliases with
-    `AliasChoices`, `SecretStr` for the key, the validators), nested as
-    `Settings.inference`. Add a `registry_path` property that returns the shipped file when
-    `registry_file` is `None` (compute it as
-    `REPO_ROOT / "platform/modules/inference/registry.yaml"`; the kernel must not import
-    `modules`), else `resolve(registry_file)`.
-  - `pyproject.toml`: **minimal additive edits only** (this file is also changed by the open
-    pull request #93, marker text only): add `"httpx>=0.27",` to `[project].dependencies`
-    (keep it in `dev` too), and add a `[tool.setuptools.package-data]` table with
-    `"modules.inference" = ["registry.yaml"]` so a non-editable install ships the registry.
-    Touch no other line.
-  - `.env.example`: under the existing `# Inference gateway` comment, after
-    `LUNAROUTE_API_KEY=`, add empty `LUNAROUTE_BASE_URL=`, `OLLAMA_BASE_URL=`, and a
-    commented `# INFERENCE_REGISTRY_FILE=` line. No value.
-- **Tests:**
-  - `test_contract.py`: add `test_fake_provider_is_local_and_may_be_cleared_confidential`,
-    `test_decide_unlabelled_options_make_the_call_confidential` (messages `public`, options
-    unlabelled gives `confidential`; options `internal` gives `internal`),
-    `test_decide_refuses_27_options_accepts_26`, `test_decision_method_defaults_to_verbalized`,
-    `test_operation_mismatch_and_stream_interrupted_are_inference_errors`. Keep the two stub
-    tests as they are (U8 replaces them).
-  - `test_settings.py`: `test_key_is_secret_and_absent_from_repr` (set `LUNAROUTE_API_KEY`
-    via monkeypatch, build `Settings(_env_file=None)`, assert the value is absent from
-    `repr` and `str` and from `model_dump_json()`), `test_lunaroute_url_must_be_https_except_localhost`
-    (`http://localhost:1/v1` and `http://127.0.0.1:1/v1` accepted, `http://example.org/v1`
-    refused), `test_attempt_deadline_cannot_exceed_call_deadline`,
-    `test_empty_key_counts_as_absent` (`LUNAROUTE_API_KEY=""` gives `None`; a validator does it),
-    `test_default_registry_path_points_at_the_shipped_file`.
-- **Done when:** `cd platform && pytest modules/inference kernel -rs` green and `lint-imports` green.
+      `chat_stream(call, budget, *, stream_deadline: float) -> Iterator[StreamEvent]` (the
+      budget bounds the wait for the response head; once it has arrived the adapter moves the
+      response's deadline to `stream_deadline`, the whole-call deadline, so a long answer is
+      not cut at the per-attempt deadline); `embed(call, budget) -> EmbedReply`;
+      `close() -> None`.
+    - `class HttpResponse(Protocol)`: `status: int`, `content_type: str | None`,
+      `iter_bytes() -> Iterator[bytes]`, `read(max_bytes: int) -> bytes` (raises
+      `ProviderError("invalid_response")` above the cap), `extend_deadline(deadline: float)`
+      (moves the deadline and the watchdog later, never earlier), `close()`; usable as a
+      context manager. `class HttpClient(Protocol)`: `post(url: str, headers: list[tuple[str, str]],
+      body: bytes, budget: Budget, *, require_local: bool) -> HttpResponse`. U4 implements
+      it; U5 consumes it.
+- **Tests (`test_contract.py`):** replace `test_external_models_never_cleared_for_confidential`
+  (:152) with the same test over `[p for p in get_args(Provider) if p not in LOCAL_PROVIDERS]`
+  and replace `test_local_models_can_be_cleared_for_confidential` (:160) with
+  `assert LOCAL_PROVIDERS == {"ollama", "fake"}` plus both providers declared
+  `confidential`. Add `test_decide_unlabelled_options_make_the_call_confidential`,
+  `test_decide_refuses_27_options_accepts_26`, `test_decision_method_defaults_to_verbalized`,
+  `test_operation_mismatch_and_stream_interrupted_are_inference_errors`. Keep the two stub
+  tests (U11 replaces them).
+- **Done when:** `cd platform && pytest modules/inference -rs` green and `lint-imports` green.
 
-### U2: Registry loader and the shipped registry
+### U2: Settings, dependency, environment template
+
+- **Module:** `kernel/config.py`
+- **Depends on:** none
+- **Files:** `kernel/config.py`, `kernel/tests/test_config.py`, `pyproject.toml`,
+  `../.env.example`, `modules/inference/tests/test_settings.py` (new).
+- **Change:**
+  - `kernel/config.py`: add `InferenceSettings` per the Settings table and its validators,
+    nested as `Settings.inference`. Add a `registry_path` property returning
+    `REPO_ROOT / "platform/modules/inference/registry.yaml"` when `registry_file` is `None`
+    (the kernel must not import `modules`), else `resolve(registry_file)`.
+  - `kernel/tests/test_config.py`: add `"inference"` to the field set asserted at :49-51.
+    Nothing else.
+  - `pyproject.toml`, **minimal additive edits only** (the open pull request #93 changes
+    pytest marker text in this file): add `"h11>=0.14",` to `[project].dependencies`, and add
+    a `[tool.setuptools.package-data]` table with `"modules.inference" = ["registry.yaml"]`.
+    Touch no other line.
+  - `.env.example`: after `LUNAROUTE_API_KEY=`, add empty `LUNAROUTE_BASE_URL=`,
+    `OLLAMA_BASE_URL=`, `INFERENCE_LOCAL_HOSTS=`, and a commented `# INFERENCE_REGISTRY_FILE=`.
+- **Tests (`test_settings.py`, building `Settings(_env_file=None)` under monkeypatched env):**
+  `test_key_is_secret_and_absent_from_repr_and_dump`,
+  `test_empty_values_count_as_absent` (`LUNAROUTE_API_KEY=""`, `LUNAROUTE_BASE_URL=""`,
+  `OLLAMA_BASE_URL=""`, `INFERENCE_REGISTRY_FILE=""` all give `None`; the `.env.example`
+  values parse without error), `test_lunaroute_url_must_be_https_except_loopback`,
+  `test_base_url_rejects_userinfo_query_fragment_and_other_schemes`,
+  `test_local_hosts_parse_from_commas` (`""` gives `[]`, `" Models , llm "` gives
+  `["models", "llm"]`), `test_attempt_deadline_cannot_exceed_call_deadline`,
+  `test_default_registry_path_points_at_the_shipped_file`.
+- **Done when:** `cd platform && pytest kernel modules/inference/tests/test_settings.py -rs` green.
+
+### U3: Registry loader and the shipped registry
 
 - **Module:** `modules/inference`
 - **Depends on:** U1
 - **Files:** `modules/inference/registry.py` (new), `modules/inference/registry.yaml` (new),
   `modules/inference/tests/helpers.py` (new), `modules/inference/tests/test_registry.py` (new).
 - **Change:**
-  - `registry.py`: `class RegistryError(InferenceError)` (import `InferenceError` from the
-    module's own `contract`). `class ModelEntry(BaseModel, extra="forbid")` with
-    `spec: ModelSpec`, `decide_mode: Literal["logprobs", "verbalized"] | None`,
-    `dimensions: int | None` (> 0), `price_in_per_mtok: float = 0` (>= 0),
-    `price_out_per_mtok: float = 0` (>= 0), `to_confirm: bool = True`; properties `id`,
-    `provider`, `name`, `clearance`. The YAML model entry is flat (as in the Approach); the
-    loader splits it into `ModelSpec` fields and extras. `class Registry` with
-    `tasks: dict[str, TaskSpec]`, `models: dict[str, ModelEntry]`, `version: int`;
-    methods `task(name) -> TaskSpec` (raises the contract's `UnknownTask`),
-    `chain(name) -> list[ModelEntry]` (primary then fallbacks, configured order),
-    `fingerprint(name) -> str` (sha256 hex of the canonical JSON of the task spec and every
-    chain entry, so a configuration change changes every cache key of that task),
-    `list_tasks() -> list[TaskSpec]` and `list_models() -> list[ModelSpec]` (sorted by name
-    and id). `load_registry(path: Path, *, allow_fake: bool,
-    adapter_providers: frozenset[str] = frozenset({"lunaroute", "ollama", "fake"})) -> Registry`:
+  - `registry.py`: `class RegistryError(InferenceError)` (from the module's own `contract`).
+    `class ModelEntry(BaseModel, extra="forbid")`: `spec: ModelSpec`,
+    `decide_mode: Literal["logprobs", "verbalized"] | None`, `dimensions: int | None` (> 0),
+    `price_in_per_mtok: float = 0` (>= 0), `price_out_per_mtok: float = 0` (>= 0),
+    `to_confirm: bool = True`; properties `id`, `provider`, `name`, `clearance`. The YAML
+    entry is flat; the loader splits it. `class Registry`: `tasks`, `models`, `version`;
+    `task(name)` (raises the contract's `UnknownTask`), `chain(name)` (primary then
+    fallbacks), `fingerprint(name)` (sha256 hex of the canonical JSON of the task spec and
+    every chain entry), `list_tasks()`, `list_models()` (sorted).
+    `load_registry(path, *, allow_fake, adapter_providers=frozenset({"lunaroute", "ollama", "fake"}))`:
     `yaml.safe_load`, Pydantic validation with `extra="forbid"` at every level, then refuse
-    (raise `RegistryError` naming the offending id, never file content beyond ids) when:
-    `version != 1`; duplicate model id or task name; a task's model or fallback is unknown;
-    a chain model does not list the task's operation (a `generate` task accepts models with
-    `generate`, a `stream` task models with `stream`); an embed task's chain has a model with
-    no `dimensions` or two different `dimensions`; a decide task's chain has a model with no
-    `decide_mode`; provider `fake` while `allow_fake` is false; a model whose provider is not
-    in `adapter_providers` has `enabled: true`. `ModelSpec`'s own validator refuses an
-    external model cleared above `internal`.
-  - `registry.yaml`: exactly the file in the Approach. No key, URL or secret field is
-    possible (`extra="forbid"`).
-  - `tests/helpers.py`: `write_registry(tmp_path, models: list[dict], tasks: list[dict]) -> Path`
-    (dumps YAML with `version: 1`), and `fake_model(id, name=None, clearance="confidential",
-    operations=("generate", "stream", "decide", "embed"), decide_mode="logprobs",
-    dimensions=8, **extra) -> dict`, `http_model(id, provider="lunaroute", name=..., clearance="internal", ...)`.
-    Used by U8 and U9.
+    with `RegistryError` (naming ids only, never file content) when: `version != 1`;
+    duplicate model id or task name; unknown model or fallback; a chain model lacks the
+    task's operation; an embed chain has a model without `dimensions` or two different
+    `dimensions`; a decide chain has a model without `decide_mode`; provider `fake` while
+    `allow_fake` is false; an enabled model whose provider is not in `adapter_providers`.
+  - `registry.yaml`: exactly the file in the Approach.
+  - `tests/helpers.py`: `write_registry(tmp_path, models, tasks) -> Path`;
+    `fake_model(id, name=None, clearance="confidential", operations=("generate", "stream",
+    "decide", "embed"), decide_mode="logprobs", dimensions=8, **extra) -> dict`;
+    `http_model(id, provider="lunaroute", name=None, clearance="internal", **extra) -> dict`.
+    Used by U11 and U12.
 - **Tests (`test_registry.py`):** `test_shipped_registry_loads_and_every_model_is_to_confirm`,
-  `test_shipped_registry_has_no_fake_model`, and one refusal test per rule above
+  `test_shipped_registry_has_no_fake_model`, one refusal test per rule
   (`test_refuses_unknown_fallback`, `test_refuses_duplicate_task`,
   `test_refuses_operation_not_supported_by_chain_model`,
   `test_refuses_embed_chain_with_mixed_dimensions`, `test_refuses_decide_model_without_mode`,
-  `test_refuses_fake_unless_allowed`, `test_refuses_enabled_model_without_adapter`
-  (an `anthropic` model with `enabled: true`; the same with `enabled: false` loads),
-  `test_refuses_external_model_cleared_confidential`, `test_refuses_unknown_field`
-  (an `api_key:` field), `test_refuses_wrong_version`); `test_fingerprint_changes_when_model_changes`;
-  `test_unknown_task_raises_unknown_task`.
+  `test_refuses_fake_unless_allowed`, `test_refuses_enabled_model_without_adapter` (and the
+  same entry with `enabled: false` loads), `test_refuses_lunaroute_declared_confidential`,
+  `test_refuses_unknown_field` (an `api_key:` field), `test_refuses_wrong_version`),
+  `test_fingerprint_changes_when_model_changes`, `test_unknown_task_raises_unknown_task`.
 - **Done when:** `cd platform && pytest modules/inference/tests/test_registry.py -rs` green.
 
-### U3: OpenAI-compatible HTTP adapter and the fake HTTP server
+### U4: Guarded HTTP client and the fake HTTP server
 
 - **Module:** `modules/inference`
-- **Depends on:** U1 (port types, `httpx` in main dependencies)
+- **Depends on:** U1
+- **Files:** `modules/inference/adapters/http_client.py` (new),
+  `modules/inference/tests/fake_http_server.py` (new),
+  `modules/inference/tests/test_http_client.py` (new).
+- **Change:**
+  - `GuardedHttpClient(*, is_local: Callable[[str, list[str]], bool], resolver=socket.getaddrinfo,
+    max_header_bytes=65_536, max_body_bytes=4_194_304)`, implementing `HttpClient` from U1
+    exactly as described under "The HTTP path" in the Approach. Steps of `post`:
+    1. parse the URL (`http` or `https` only, else `client`); `deadline` if the budget has
+       expired;
+    2. resolve `host, port` with `resolver` in a daemon thread, awaited for
+       `min(budget.connect_s, remaining)` (`timeout` if it does not return, `connect` on
+       `OSError`); keep the addresses in resolver order;
+    3. if `require_local` and not `is_local(host, addresses)`: raise `not_local`; no socket
+       is created;
+    4. connect to each address in turn with `socket.create_connection((ip, port),
+       timeout=min(connect_s, remaining))`; `connect` if none succeeds;
+    5. start the watchdog `threading.Timer(remaining, shutdown)`; `shutdown` sets a flag and
+       calls `sock.shutdown(socket.SHUT_RDWR)`, ignoring `OSError`;
+    6. for `https`: `ssl.create_default_context().wrap_socket(sock, server_hostname=host)`
+       with `settimeout(min(connect_s, remaining))` (certificate checks stay on);
+    7. send with `h11.Connection(h11.CLIENT, max_incomplete_event_size=max_header_bytes)`:
+       `POST`, target path plus query, headers `Host`, `Content-Length`,
+       `Connection: close`, then the given headers, then the body;
+    8. receive until an `h11.Response`: before every `recv`, raise `deadline` if expired; set
+       `settimeout(min(read_s, remaining))`; `recv(65_536)`; feed `h11`; skip
+       `InformationalResponse` events; an `h11.RemoteProtocolError` (including a header block
+       over the cap) gives `invalid_response`;
+    9. return a response object whose `iter_bytes()` continues the same guarded loop for
+       `Data` events until `EndOfMessage`, counts bytes against `max_body_bytes`, and gives
+       `connect` on an early close; `extend_deadline` cancels and restarts the watchdog at the
+       later instant and the receive loop uses the new deadline; `close()` cancels the
+       watchdog and closes the socket.
+    Mapping: a socket timeout after the deadline, or any error after the watchdog fired, is
+    `deadline`; other socket timeouts are `timeout`; `OSError` and `ssl.SSLError` are
+    `connect`. Every raise uses `from None`. The client never logs and never reads or returns
+    a `Location` header; `3xx` is returned as a status for the adapter to classify.
+  - `tests/fake_http_server.py`: `FakeHTTPServer(handler)`, a raw-socket threaded server on
+    `127.0.0.1` with an ephemeral port (`base_url` = `http://127.0.0.1:<port>`), daemon
+    threads, a stop event, and `stop()` returning within 1 s even with hanging handlers. It
+    reads each request (head plus `Content-Length` body), records `RecordedRequest(method,
+    path, headers, body, json)` in `requests`, then plays the behaviour returned by
+    `handler(request)`: `Respond(status, headers=(), body=b"", chunked=False)`, `Hang()`,
+    `TrickleStatus()` (one byte of `HTTP/1.1 200 OK` every 50 ms, forever),
+    `TrickleHeaders()` (a full status line, then header bytes every 50 ms, forever),
+    `InterimFlood()` (`HTTP/1.1 100 Continue` blocks every 50 ms, forever), `TrickleBody()`
+    (headers with a large `Content-Length`, then one body byte every 50 ms), `Close()`,
+    `Sse(events: list[bytes], then: Literal["done", "stall", "break"])`, `Raw(data: bytes)`
+    (arbitrary bytes, for an invalid status line). `handler` defaults to `Respond(200)`.
+- **Tests (`test_http_client.py`, against `FakeHTTPServer`, `is_local` permissive unless
+  stated, budgets connect 0.3 s, read 0.3 s, deadline 0.6 s):**
+  `test_posts_body_and_headers_and_reads_json_response`, `test_chunked_body_is_decoded`,
+  `test_trickled_status_line_is_bounded`, `test_trickled_headers_are_bounded`,
+  `test_interim_response_flood_is_bounded`, `test_trickled_body_is_bounded`,
+  `test_silent_server_is_bounded` (each: `deadline` or `timeout`, elapsed under deadline
+  plus 0.5 s), `test_slow_resolver_is_bounded` (a resolver that sleeps 5 s gives `timeout`
+  within connect plus 0.5 s), `test_require_local_refuses_before_connect` (a resolver
+  returning a public address and `is_local` false: `not_local`, the server records zero
+  requests, a spy `create_connection` is never called),
+  `test_connects_to_the_checked_address` (the resolver is called once; the connection goes to
+  the address it returned), `test_header_block_over_cap_is_invalid_response`,
+  `test_body_over_cap_is_invalid_response`, `test_redirect_is_returned_not_followed` (a
+  307 to a second server: status 307, the second server records nothing),
+  `test_connection_refused_is_connect`, `test_early_close_is_connect`,
+  `test_extend_deadline_lets_a_slow_body_finish` (deadline 0.6 s extended to 2 s after the
+  head; a body trickled over 1 s completes; a second extension to an earlier instant is
+  ignored),
+  `test_invalid_status_line_is_invalid_response`,
+  `test_client_emits_no_log_records` (caplog at `DEBUG` on the root logger over all the
+  cases above sees no record), `test_error_text_has_kind_and_status_only`.
+- **Done when:** `cd platform && pytest modules/inference/tests/test_http_client.py -rs` green.
+
+### U5: OpenAI-compatible adapter
+
+- **Module:** `modules/inference`
+- **Depends on:** U1
 - **Files:** `modules/inference/adapters/openai_compat.py` (new),
-  `modules/inference/tests/fake_openai_server.py` (new),
   `modules/inference/tests/test_openai_compat.py` (new).
 - **Change:**
-  - `OpenAICompatAdapter(provider: str, base_url: str | None, api_key: SecretStr | None = None,
-    *, require_key: bool, max_body_bytes: int = 4_194_304)`. One `httpx.Client` per adapter,
-    `follow_redirects=False`, `trust_env=False` (no proxy or netrc from the environment).
-    If `base_url` is `None`, or `require_key` and `api_key` is `None`, every method raises
-    `ProviderError("not_configured")` **before creating any connection**.
-    LunaRoute is built with `require_key=True`, Ollama with `require_key=False`.
-  - Headers: `Authorization: Bearer <key>` when a key is set, `Content-Type: application/json`,
-    `X-AFI-Priority: <priority>`.
+  - `OpenAICompatAdapter(provider: str, base_url: str | None, http: HttpClient,
+    api_key: SecretStr | None = None, *, require_key: bool)`. If `base_url` is `None`, or
+    `require_key` and the key is `None`, every method raises `not_configured` without
+    calling `http`. LunaRoute is built with `require_key=True`, Ollama with `False`.
+  - Headers: `Authorization: Bearer <key>` when a key is set, `Content-Type:
+    application/json`, `Accept`, `X-AFI-Priority: <priority>`. `require_local` is passed
+    through from the call.
   - `chat`: `POST {base_url}/chat/completions` with `{"model", "messages", "max_tokens",
-    "temperature", "stream": false}` plus `"logprobs": true, "top_logprobs": n` when asked.
-    Parse `choices[0].message.content`, `usage.prompt_tokens`, `usage.completion_tokens`,
-    and `choices[0].logprobs.content[0].top_logprobs[*].{token, logprob}`.
-  - `chat_stream`: same body with `"stream": true, "stream_options": {"include_usage": true}`;
-    parse SSE `data:` lines, stop at `data: [DONE]`, yield `StreamEvent(text=delta)` per
-    content delta and a final `StreamEvent(done=True, input_tokens, output_tokens)`.
-  - `embed`: `POST {base_url}/embeddings` with `{"model", "input": texts}`; order
-    `data[*].embedding` by `index`; check the count equals `len(texts)`, every vector has
-    `call.dimensions` finite floats, else `invalid_response`.
-  - **Time bounds:** every request is made with `client.stream(...)` and
-    `httpx.Timeout(connect=min(budget.connect_s, rem), read=min(budget.read_s, rem),
-    write=min(budget.read_s, rem), pool=min(budget.connect_s, rem))`; the body is read chunk by
-    chunk, checking `budget.expired()` after every chunk (raise `deadline`) and the running
-    size against `max_body_bytes` (raise `invalid_response`). The response is always closed.
-  - Error mapping: `httpx.ConnectError` and `ConnectTimeout` give `connect` /`timeout`;
-    `ReadTimeout`, `WriteTimeout`, `PoolTimeout` give `timeout`; other `httpx.TransportError`
-    gives `connect`; 401 and 403 give `auth`; 408 gives `timeout`; 429 gives `rate_limited`;
-    5xx gives `server`; any other non-2xx gives `client`; a JSON or shape error gives
-    `invalid_response`. Raise with `from None` so no httpx message (which may carry the
-    URL) is chained into the caller's traceback text; never put a response body into an
-    exception or a log line.
-  - Logging: `get_logger("inference.http")`, one `DEBUG` line per request with provider,
-    model name, status, error kind and latency in ms. Nothing else.
-  - `tests/fake_openai_server.py`: `FakeOpenAIServer` context manager over
-    `http.server.ThreadingHTTPServer(("127.0.0.1", 0), ...)` with daemon handler threads, a
-    `stop` event, and `base_url` = `http://127.0.0.1:<port>/v1`. It records every request
-    (`path`, `headers`, parsed JSON body) in `requests`. Behaviour is chosen by the request's
-    `model` field through `behaviours: dict[str, str]` (default `ok`): `ok` (deterministic
-    text `"reply:<model>"`, usage 3/5 tokens, `top_logprobs` built from a configurable
-    `logprobs: dict[str, float]`), `status:<code>`, `garbage` (200, non-JSON body), `hang`
-    (read the request, then wait on the stop event without replying), `trickle` (send 200
-    headers, then one byte every 50 ms until stopped), `close` (close the socket without a
-    response), `stream_ok` (SSE: two content deltas, a usage event, `[DONE]`),
-    `stream_stall` (one delta, then wait), `stream_break` (one delta, then close),
-    `wrong_dims` (embedding of the wrong length), `reply:<text>` (fixed content, for decide
-    answers), and a `sentinel` hook so a test can make the reply contain a given string.
-    `stop()` returns within 1 s even while handlers hang.
-- **Tests (`test_openai_compat.py`, all against `FakeOpenAIServer`):**
-  `test_chat_parses_text_and_usage`, `test_chat_sends_bearer_key_and_priority_header`,
-  `test_chat_requests_top_logprobs_and_parses_them`, `test_stream_yields_deltas_then_usage`,
-  `test_embed_orders_by_index_and_checks_dimensions`,
-  `test_status_codes_map_to_error_kinds` (parametrised 400, 401, 403, 408, 429, 500, 503),
-  `test_garbage_body_is_invalid_response`, `test_closed_socket_is_connect_error`,
-  `test_connection_refused_is_connect_error` (a port bound then closed),
-  `test_hang_raises_timeout_within_read_timeout` (read 0.3 s, elapsed < 1 s),
-  `test_trickle_raises_deadline_within_budget` (deadline 0.5 s, elapsed < 1.2 s),
-  `test_oversized_body_is_invalid_response`, `test_unconfigured_adapter_opens_no_connection`
-  (no base URL; LunaRoute without key: server records zero requests),
-  `test_error_text_never_contains_key_or_body` (key and a body sentinel absent from
-  `str(exc)`, `repr(exc)` and the formatted traceback).
+    "temperature", "stream": false}` plus `"logprobs": true, "top_logprobs": n` when asked;
+    parse `choices[0].message.content`, `usage.prompt_tokens`, `usage.completion_tokens`, and
+    `choices[0].logprobs.content[0].top_logprobs[*].{token, logprob}`.
+  - `chat_stream`: `"stream": true, "stream_options": {"include_usage": true}`; parse SSE
+    `data:` lines incrementally from `iter_bytes()` after calling
+    `response.extend_deadline(stream_deadline)`, stop at `data: [DONE]`, yield
+    `StreamEvent(text=delta)` per content delta and a final `StreamEvent(done=True, ...)`;
+    close the response in a `finally`.
+  - `embed`: `POST {base_url}/embeddings` with `{"model", "input"}`; order by `index`; check
+    the count and `call.dimensions` finite floats, else `invalid_response`.
+  - Status mapping: 2xx parse; 3xx `client` (redirects are never followed); 401 and 403
+    `auth`; 408 `timeout`; 429 `rate_limited`; 5xx `server`; other `client`; a JSON or shape
+    error `invalid_response`. Never put a body, a header value or the key into an exception
+    or a log line.
+  - Logging: `get_logger("inference.http")`, one `DEBUG` line per request: provider, model
+    name, status, error kind, latency in ms.
+- **Tests (`test_openai_compat.py`, with a `ScriptedHttp` stub implementing `HttpClient`,
+  defined in the test file, that records calls and returns scripted statuses and bodies):**
+  `test_chat_builds_the_request_and_parses_text_and_usage`,
+  `test_sends_bearer_key_and_priority_header_and_require_local`,
+  `test_top_logprobs_requested_and_parsed`, `test_stream_yields_deltas_then_usage`,
+  `test_stream_closes_the_response_when_abandoned`, `test_stream_extends_the_deadline_after_the_head`, `test_embed_orders_by_index_and_checks_dimensions`,
+  `test_status_codes_map_to_error_kinds` (parametrised 301, 307, 400, 401, 403, 408, 429,
+  500, 503), `test_malformed_json_and_missing_fields_are_invalid_response`,
+  `test_unconfigured_adapter_never_calls_http` (no base URL; LunaRoute without a key),
+  `test_error_text_and_logs_never_contain_key_or_body` (caplog at `DEBUG`).
 - **Done when:** `cd platform && pytest modules/inference/tests/test_openai_compat.py -rs` green.
 
-### U4: Decision maths and the in-process fake provider
+### U6: Locality rules and the network audit helper
+
+- **Module:** `modules/inference`
+- **Depends on:** U1
+- **Files:** `modules/inference/locality.py` (new), `modules/inference/tests/test_locality.py`
+  (new), `modules/inference/tests/netaudit.py` (new), `modules/inference/tests/test_netaudit.py` (new).
+- **Change:**
+  - `locality.py` (pure, no I/O): `host_is_local_by_name(host, local_hosts) -> bool`
+    (loopback IP literal, `localhost`, or a name in `local_hosts`, compared lower-cased
+    without a trailing dot); `effective_clearance(declared, provider, base_url, local_hosts)
+    -> ModelClearance` and `addresses_are_local(host, addresses, local_hosts) -> bool`
+    exactly as in the Approach (use `ipaddress`; map IPv4-mapped IPv6 to IPv4 first; an
+    empty address list is not local; an unparsable address is not local).
+  - `tests/netaudit.py`: `NetworkAudit` context manager. The first use installs one process
+    audit hook (`sys.addaudithook`) that, while any audit is active, records
+    `(event, thread name)` for `socket.getaddrinfo`, `socket.gethostbyname`,
+    `socket.connect` and `socket.connect_ex`. `events` lists what was seen inside the block.
+    Its docstring notes that libpq (PostgreSQL) connects outside Python's `socket` module,
+    so database connections are observed with a SQLAlchemy `do_connect` listener instead.
+- **Tests:** `test_locality.py`: `test_effective_clearance_table` (parametrised: `fake`
+  keeps `confidential` without a URL; `ollama` on `http://127.0.0.1:11434`, `http://[::1]:1`,
+  `http://localhost:1` keeps it; on `https://models.example.org` gets `internal`; on
+  `http://models:11434` gets `internal` unless `models` is in `local_hosts`; on no URL gets
+  `internal`; `lunaroute` declared `internal` stays `internal`; a declared `public` is never
+  raised), `test_addresses_are_local_table` (`127.0.0.1`, `127.255.0.1`, `::1`,
+  `::ffff:127.0.0.1` local for any host; `10.0.0.5`, `172.18.0.3`, `192.168.1.2`,
+  `fd00::1` local only for an allow-listed name; `169.254.169.254`, `0.0.0.0`, `224.0.0.1`,
+  `93.184.216.34`, `2001:db8::1` never; a mix of one loopback and one public address is not
+  local; an empty list is not local). `test_netaudit.py`:
+  `test_records_connect_from_another_thread`, `test_records_nothing_outside_the_block`.
+- **Done when:** `cd platform && pytest modules/inference/tests/test_locality.py modules/inference/tests/test_netaudit.py -rs` green.
+
+### U7: Decision maths and the in-process fake provider
 
 - **Module:** `modules/inference`
 - **Depends on:** U1
@@ -501,81 +700,66 @@ environment is provided by the dispatching session, which reinstalls between wav
   (new), `modules/inference/tests/test_decisions.py` (new),
   `modules/inference/tests/test_fake_adapter.py` (new).
 - **Change:**
-  - `decisions.py` (pure functions, no I/O): `class InvalidDecision(ValueError)` (message
-    never contains model output); `labels(n) -> list[str]` (`A`..`Z`, `ValueError` above 26);
-    `instruction(options, mode) -> str` (code-owned English system text listing
-    `A. <option>` lines; for `logprobs`: "answer with the single letter only"; for
-    `verbalized`: "answer only with a JSON object mapping every letter to a probability");
-    `from_logprobs(top: list[tuple[str, float]], labels) -> dict[str, float]` (match tokens
-    after `strip()` and upper-casing to a label; combine duplicate matches with log-sum-exp;
-    absent labels get 0; no label present or a non-finite logprob only gives
-    `InvalidDecision`; normalise with the max-subtraction trick);
-    `from_verbalized(text, labels, options) -> dict[str, float]` (strip one surrounding code
-    fence; a JSON object whose keys are labels (case-insensitive) and values finite numbers
-    `>= 0` with a positive sum, missing labels at 0, renormalised; else a bare label, or the
-    exact text of one option compared case-folded and stripped, gives a one-hot
-    distribution; anything else, unknown keys, negatives, NaN or a zero sum gives
-    `InvalidDecision`); `choose(dist_by_label, labels, options) -> tuple[str, dict[str, float]]`
-    returning the chosen option text (arg max, earliest label on a tie) and the
-    distribution keyed by option text, re-normalised so the sum is within 1e-9 of 1.
+  - `decisions.py` (pure): `class InvalidDecision(ValueError)` (message never contains model
+    output); `labels(n)` (`A`..`Z`, `ValueError` above 26); `instruction(options, mode)`
+    (code-owned English system text listing `A. <option>` lines; `logprobs`: "answer with the
+    single letter only"; `verbalized`: "answer only with a JSON object mapping every letter
+    to a probability"); `from_logprobs(top, labels)` (match tokens after `strip()` and
+    upper-casing; combine duplicates with log-sum-exp; absent labels get 0; no label, or a
+    non-finite logprob only, gives `InvalidDecision`; normalise with max subtraction);
+    `from_verbalized(text, labels, options)` (strip one code fence; a JSON object with label
+    keys (case-insensitive), finite values `>= 0`, positive sum, missing labels at 0,
+    renormalised; else a bare label or the exact text of one option (case-folded, stripped)
+    gives one-hot; anything else, unknown keys, negatives, NaN or a zero sum gives
+    `InvalidDecision`); `choose(dist_by_label, labels, options) -> (choice, dist_by_option)`
+    (arg max, earliest on a tie, re-normalised so the sum is within 1e-9 of 1).
   - `adapters/fake.py`: `FakeAdapter(script: dict[str, list[str]] | None = None)`,
-    `provider = "fake"`. Keyed by `call.model_name`: the next scripted behaviour is consumed
-    (the last one repeats; default `ok`). Behaviours: `ok`; `fail:<ErrorKind>` (raise
-    `ProviderError(kind)`); `reply:<text>`. `ok` replies are deterministic: text
-    `"fake:<model_name>:" + sha256(canonical call JSON)[:12]`; when `top_logprobs` is asked,
-    a deterministic logprob per letter `A`..`Z` derived from the same hash; embeddings of
-    `call.dimensions` floats in [-1, 1] derived from the hash of each text; usage
-    `input_tokens = total characters // 4`, `output_tokens = len(text) // 4`.
-    `chat_stream` yields the `ok` text in 3 parts then a done event. `calls: list[tuple[str, str]]`
-    records `(operation, model_name)`. No sleeping, no network.
-- **Tests:** `test_decisions.py`: `test_logprobs_two_labels_known_values` (logprobs
-  `ln 0.75`, `ln 0.25` give 0.75 / 0.25), `test_logprobs_combines_space_prefixed_tokens`,
+    `provider = "fake"`. Keyed by `call.model_name`, the next scripted behaviour is consumed
+    (the last repeats; default `ok`): `ok`, `fail:<ErrorKind>`, `reply:<text>`. `ok` replies
+    are deterministic (text `"fake:<model_name>:" + sha256(canonical call JSON)[:12]`;
+    logprobs per letter from the same hash; embeddings of `call.dimensions` floats in
+    [-1, 1] from the hash of each text; usage `chars // 4`). `chat_stream` yields the text in
+    3 parts then a done event. `calls` records `(operation, model_name, budget)`. No sleeping,
+    no I/O.
+- **Tests:** `test_decisions.py`: `test_logprobs_two_labels_known_values` (`ln 0.75`,
+  `ln 0.25`), `test_logprobs_combines_space_prefixed_tokens`,
   `test_logprobs_without_any_label_is_invalid`, `test_logprobs_extreme_values_do_not_underflow`
-  (`-1000` and `-1001`), `test_verbalized_json_is_renormalised`,
+  (`-1000`, `-1001`), `test_verbalized_json_is_renormalised`,
   `test_verbalized_bare_label_and_exact_option_are_one_hot`,
   `test_verbalized_rejects_unknown_key_negative_nan_zero_sum_and_prose`,
   `test_tie_goes_to_the_earliest_option`, `test_labels_boundary_26_and_27`,
   `test_distribution_invariants_hold_for_random_inputs` (seeded `random.Random(7)`, 2000
-  cases over both paths and 2 to 26 options: keys equal the options, values in [0, 1], sum
-  within 1e-9, choice is the arg max). `test_fake_adapter.py`:
-  `test_ok_is_deterministic`, `test_script_is_consumed_in_order_then_repeats`,
-  `test_fail_raises_provider_error_of_that_kind`, `test_embed_has_requested_dimensions`,
-  `test_calls_are_recorded`.
+  cases, both paths, 2 to 26 options). `test_fake_adapter.py`: `test_ok_is_deterministic`,
+  `test_script_is_consumed_in_order_then_repeats`, `test_fail_raises_provider_error_of_that_kind`,
+  `test_embed_has_requested_dimensions`, `test_calls_are_recorded`.
 - **Done when:** `cd platform && pytest modules/inference/tests/test_decisions.py modules/inference/tests/test_fake_adapter.py -rs` green.
 
-### U5: Cache
+### U8: Cache
 
 - **Module:** `modules/inference`
 - **Depends on:** U1
 - **Files:** `modules/inference/cache.py` (new), `modules/inference/tests/test_cache.py`
   (new), `modules/inference/tests/test_cache_redis.py` (new).
-- **Change:** `cacheable(operation: str, level: DataLevel, *, temperature: float | None) -> bool`
-  is **the** G3 rule: true only for `level in ("public", "internal")` and
-  (`operation == "generate" and temperature == 0`, or `operation in ("decide", "embed")`);
-  false for `stream`, `confidential`, `personal`, and anything else.
-  `cache_key(*, operation, fingerprint, request_json: str) -> str` returns the sha256 hex of
-  the three joined with `\x1f` (the key never contains request text). `class Cache(Protocol)`:
-  `get(key) -> bytes | None`, `set(key, value: bytes, ttl_s: int) -> None`.
-  `RedisCache(url, *, prefix="afi:inference:v1:", timeout_s=0.25)` builds its client with
-  `redis.Redis.from_url(url, socket_connect_timeout=timeout_s, socket_timeout=timeout_s)`
-  lazily; every Redis error is caught, logged once per call as
-  `"inference cache unavailable: <ExceptionClassName>"` at WARNING, and treated as a miss or a
-  skipped write. `MemoryCache` (dict with expiry from an injectable clock, and `gets`/`sets`
-  counters for tests) and `NullCache` (always miss).
-- **Tests:** `test_cache.py`: `test_cacheable_boundaries` (parametrised table: every level
-  times `generate` at temperature 0 and 0.01, `decide`, `embed`, `stream`; only public and
-  internal with the allowed operations are true), `test_key_has_no_request_text`,
+- **Change:** `cacheable(operation, level, *, temperature) -> bool` is **the** G4 rule.
+  `cache_key(*, operation, fingerprint, request_json) -> str` (sha256 hex of the three joined
+  with `\x1f`; no request text in the key). `class Cache(Protocol)`: `get(key) -> bytes | None`,
+  `set(key, value, ttl_s) -> None`. `RedisCache(url, *, prefix="afi:inference:v1:",
+  timeout_s=0.2, breaker_s=30.0, clock=time.monotonic)`: client built lazily with
+  `socket_connect_timeout` and `socket_timeout` at `timeout_s`; any Redis error is a miss or
+  a skipped write, logged once at `WARNING` as `"inference cache unavailable: <ClassName>"`,
+  and opens the breaker: no Redis operation at all for `breaker_s`. `MemoryCache` (expiry
+  from an injectable clock, `gets` and `sets` counters) and `NullCache`.
+- **Tests:** `test_cache.py`: `test_cacheable_boundaries` (every level times `generate` at
+  temperature 0 and 0.01, `decide`, `embed`, `stream`), `test_key_has_no_request_text`,
   `test_key_changes_with_fingerprint`, `test_memory_cache_expires`,
-  `test_redis_cache_unreachable_is_a_miss_and_fast` (URL `redis://127.0.0.1:1/0`, get
-  returns `None` and set returns, both within 1 s, nothing raised).
-  `test_cache_redis.py` (`pytestmark = pytest.mark.redis`, skip when `redis_available()` is
-  false, keys under `afi_test:inference:<uuid>:` deleted in a `finally`):
-  `test_round_trip_and_ttl`, `test_confidential_call_writes_no_key` (simulates the service
-  decision: only writes when `cacheable(...)`; asserts `SCAN` on the prefix finds nothing
-  after a confidential and a personal attempt and one key after a public one).
-- **Done when:** `cd platform && pytest modules/inference/tests/test_cache.py modules/inference/tests/test_cache_redis.py -rs` green (the Redis file runs with `REDIS_URL` pointing at a live Redis).
+  `test_unreachable_redis_is_a_fast_miss` (`redis://127.0.0.1:1/0`; get and set return within
+  0.6 s, nothing raised), `test_breaker_skips_redis_after_a_failure` (a second get within
+  `breaker_s` makes no connection attempt; after it, one attempt). `test_cache_redis.py`
+  (`redis` marker, skip without `redis_available()`, keys under `afi_test:inference:<uuid>:`
+  deleted in a `finally`): `test_round_trip_and_ttl`, `test_only_cacheable_calls_write_keys`.
+- **Done when:** `cd platform && pytest modules/inference/tests/test_cache.py modules/inference/tests/test_cache_redis.py -rs` green with `REDIS_URL` pointing at a live Redis.
 
-### U6: Meter and its table
+### U9: Meter, its writer thread and its table
 
 - **Module:** `modules/inference`, `kernel/tests`
 - **Depends on:** U1
@@ -585,336 +769,359 @@ environment is provided by the dispatching session, which reinstalls between wav
   `modules/inference/tests/test_meter_sql.py` (new).
 - **Change:**
   - `meter.py`: `Outcome = Literal["ok", "failed", "cached", "blocked", "no_model",
-    "interrupted"]`. `class MeterRow(BaseModel)`: `trace_id: str`, `task: str`,
-    `operation: str`, `priority: str`, `data_level: str`, `provider: str | None`,
-    `model: str | None`, `outcome: Outcome`, `error_kind: str | None`, `attempt: int`,
-    `input_tokens: int`, `output_tokens: int`, `cost_usd: float`, `latency_ms: int`,
-    `fallback_used: bool`. `class MeterTotal(BaseModel)`: `task`, `model`, `calls`,
-    `failures` (outcome `failed`, `no_model` or `interrupted`), `input_tokens`,
-    `output_tokens`, `cost_usd`, `mean_latency_ms`. `cost_usd(input_tokens, output_tokens,
-    price_in_per_mtok, price_out_per_mtok) -> float` (tokens times price divided by
-    1 000 000, rounded to 6 places). `class Meter(Protocol)`: `record(rows: list[MeterRow])`,
-    `totals() -> list[MeterTotal]` (grouped by task and model, sorted).
-    `MemoryMeter`, `NullMeter`, and `SqlMeter(engine: Engine | None = None)` using a Core
-    `Table("calls", MetaData(schema=SCHEMA), ...)` with the columns below, `get_engine()` by
-    default, one `insert` per `record` in `engine.begin()`, and the `_migrated()` pattern of
-    `modules/proc_contracts/adapters/sql.py` mapping an undefined table to a clear
-    `RuntimeError` subclass. `SqlMeter` does not swallow errors; the service does (U8).
+    "interrupted"]`. `MeterRow(BaseModel)`: `trace_id`, `task`, `operation`, `priority`,
+    `data_level`, `provider | None`, `model | None`, `outcome`, `error_kind | None`,
+    `attempt`, `input_tokens`, `output_tokens`, `cost_usd`, `latency_ms`, `fallback_used`.
+    `MeterTotal(BaseModel)`: `task`, `model`, `calls`, `failures` (`failed`, `no_model`,
+    `interrupted`), `input_tokens`, `output_tokens`, `cost_usd`, `mean_latency_ms`.
+    `cost_usd(input_tokens, output_tokens, price_in_per_mtok, price_out_per_mtok)` (tokens
+    times price divided by 1 000 000, rounded to 6 places).
+    `class MeterSink(Protocol)`: `write(rows) -> None`, `totals() -> list[MeterTotal]`.
+    `MemorySink`; `SqlSink(engine: Engine | None = None, *, statement_timeout_ms=2000)` with a
+    Core `Table("calls", MetaData(schema=SCHEMA), ...)`; when no engine is given it builds its
+    **own** engine from `get_settings().database_url` with `connect_args={"connect_timeout":
+    2, "options": f"-c statement_timeout={statement_timeout_ms}"}`, `pool_size=1`,
+    `pool_timeout=2`; `write` is one `insert` of the batch in `engine.begin()`.
+    `class AsyncMeter(sink, *, queue_max=10_000, flush_interval_s=1.0, batch_max=500)`:
+    `record(rows)` uses `queue.put_nowait` and never blocks or raises; a full queue drops the
+    rows and adds them to `dropped`; a daemon writer thread, started on first use, wakes every
+    `flush_interval_s` (not on enqueue), drains up to `batch_max` rows and calls
+    `sink.write`; any exception adds the batch to `lost` and logs at `WARNING` the class name
+    and the count. Warnings are rate-limited to one per 60 s per counter. `flush(timeout_s)`
+    drains synchronously for tests and shutdown (registered with `atexit`, bounded at 2 s);
+    `stats() -> dict` with `queued`, `written`, `dropped`, `lost`; `totals()` delegates.
+    `NullMeter` (counts nothing, writes nothing).
   - `inference_0002_calls.py`: `revision = "inference_0002"`, `down_revision =
-    "inference_0001"`; `op.create_table("calls", ..., schema="inference")` with columns
-    `id` (BigInteger, PK, autoincrement), `recorded_at` (timestamptz, server default now()),
+    "inference_0001"`; `op.create_table("calls", ..., schema="inference")` with `id`
+    (BigInteger, PK, autoincrement), `recorded_at` (timestamptz, server default `now()`),
     `trace_id` String(32), `task` String(100), `operation` String(16), `priority` String(16),
     `data_level` String(16), `provider` String(16) nullable, `model` String(100) nullable,
     `outcome` String(16), `error_kind` String(32) nullable, `attempt` Integer,
-    `input_tokens` Integer, `output_tokens` Integer, `cost_usd` Numeric(14, 6),
-    `latency_ms` Integer, `fallback_used` Boolean; index
-    `ix_inference_calls_task_model_recorded_at` on (`task`, `model`, `recorded_at`).
+    `input_tokens` Integer, `output_tokens` Integer, `cost_usd` Numeric(14, 6), `latency_ms`
+    Integer, `fallback_used` Boolean; index `ix_inference_calls_task_model_recorded_at`.
     `downgrade()` drops the index and the table. A frozen copy of `meter.py`'s table.
   - `kernel/tests/test_migrations_all.py`: add `"inference": {"alembic_version", "calls"},`
-    to `EXPECTED_RELATIONS` (one line, nothing else).
-- **Tests:** `test_meter.py`: `test_cost_is_computed_by_code` (known values, zero price gives
-  0, a million tokens at 1.0 gives 1.0), `test_memory_meter_totals_group_by_task_and_model`,
-  `test_failures_count_failed_no_model_and_interrupted`. `test_meter_sql.py`
-  (`integration` marker, `db_available()` skip, `temporary_database` + `guarded_engine` +
-  `migrations.upgrade(engine=...)` like `test_stored_alerts_sql.py`):
-  `test_rows_round_trip_and_totals`,
-  `test_calls_table_columns_are_exactly_the_metered_fields` (G9: reflect the table and
-  compare the column-name set with the list above).
+    to `EXPECTED_RELATIONS`. Nothing else.
+- **Tests:** `test_meter.py`: `test_cost_is_computed_by_code`,
+  `test_totals_group_by_task_and_model`, `test_failures_count_failed_no_model_and_interrupted`,
+  `test_record_never_blocks` (a sink that sleeps 5 s; 1000 `record` calls return within
+  0.2 s), `test_full_queue_drops_and_counts` (`queue_max=3`), `test_failing_sink_counts_lost_and_logs`
+  (WARNING with class name and count, no row content), `test_writer_does_not_wake_on_enqueue`
+  (with `flush_interval_s=60`, a recording sink is not called within 0.3 s of `record`;
+  `flush()` then writes). `test_meter_sql.py` (`integration`, `db_available()` skip,
+  `temporary_database` + `guarded_engine` + `migrations.upgrade(engine=...)`):
+  `test_rows_round_trip_and_totals`, `test_calls_table_columns_are_exactly_the_metered_fields`,
+  `test_statement_timeout_is_applied` (`SHOW statement_timeout` on the sink's engine gives
+  the configured value).
 - **Done when:** `cd platform && pytest modules/inference/tests/test_meter.py modules/inference/tests/test_meter_sql.py kernel/tests/test_migrations_all.py -rs` green with `DATABASE_URL` pointing at a live PostgreSQL.
 
-### U7: Resilience (retry, backoff, deadlines, fallback)
+### U10: Resilience (retry, backoff, deadlines, fallback)
 
 - **Module:** `modules/inference`
-- **Depends on:** U1
+- **Depends on:** U1, U2
 - **Files:** `modules/inference/resilience.py` (new), `modules/inference/tests/test_resilience.py` (new).
 - **Change:** `@dataclass(frozen=True) class ClassPolicy`: `connect_s`, `read_s`,
   `attempt_s`, `call_s`, `max_attempts`, `backoff_s`. `policy_for(priority, settings:
-  InferenceSettings) -> ClassPolicy`. `@dataclass class Attempt`: `model_id`, `provider`,
-  `attempt` (1-based), `ok: bool`, `error_kind: str | None`, `latency_ms: int`.
-  `@dataclass class ChainOutcome(Generic[T])`: `value: T | None`, `served_by: str | None`,
-  `attempts: list[Attempt]`. `run_chain(models: Sequence[M], call: Callable[[M, Budget], T],
-  policy, *, model_id: Callable[[M], str], provider: Callable[[M], str],
-  clock=time.monotonic, sleep=time.sleep) -> ChainOutcome[T]`:
-  the whole-call deadline is `start + call_s`; for each model in order and each attempt up to
-  `max_attempts`: stop everything if the remaining whole-call time is `<= 0`; build
-  `Budget(connect_s=min(connect_s, rem), read_s=min(read_s, rem),
-  deadline=now + min(attempt_s, rem))`; call; on success return. On `ProviderError`: record
-  the attempt; if not retryable, go to the next model; if retryable and attempts remain,
-  sleep `min(backoff_s * 2 ** (attempt - 1), rem)` then retry. Any other exception is
-  recorded as kind `unexpected` (class name only, logged at WARNING) and moves to the next
-  model. Returns `value=None` when every model failed. Logging: one DEBUG line per attempt
-  with model id, attempt, ok, error kind, latency.
-- **Tests (fake clock and recorded sleeps, no real waiting):**
-  `test_first_model_success_makes_one_attempt`, `test_retryable_error_retries_then_succeeds`,
+  InferenceSettings)`. `Attempt` (`model_id`, `provider`, `attempt`, `ok`, `error_kind`,
+  `latency_ms`); `ChainOutcome[T]` (`value`, `served_by`, `attempts`).
+  `run_chain(models, call, policy, *, started_at, model_id, provider, clock=time.monotonic,
+  sleep=time.sleep)`: the whole-call deadline is `started_at + call_s` (`started_at` is when
+  the service received the call, so cache time counts); for each model and each attempt up to
+  `max_attempts`: stop if the remaining whole-call time is `<= 0`; build
+  `Budget(connect_s=min(connect_s, rem), read_s=min(read_s, rem), deadline=now +
+  min(attempt_s, rem))`; call; return on success. On `ProviderError`: record; not retryable
+  goes to the next model; retryable with attempts left sleeps
+  `min(backoff_s * 2 ** (attempt - 1), rem)` then retries. Any other exception is recorded as
+  `unexpected` (class name only, `WARNING`) and goes to the next model. One `DEBUG` line per
+  attempt with model id, attempt, ok, error kind, latency.
+- **Tests (fake clock, recorded sleeps):** `test_first_model_success_makes_one_attempt`,
+  `test_retryable_error_retries_then_succeeds`,
   `test_non_retryable_error_goes_straight_to_next_model` (auth, client, invalid_response,
-  not_configured), `test_backoff_doubles_and_is_capped_by_remaining_time`,
+  not_configured, not_local), `test_backoff_doubles_and_is_capped_by_remaining_time`,
   `test_max_attempts_one_means_no_retry`, `test_whole_call_deadline_stops_the_chain`,
-  `test_attempt_budget_never_exceeds_remaining_call_time`,
+  `test_deadline_counts_from_started_at`, `test_attempt_budget_never_exceeds_remaining_call_time`,
   `test_unexpected_exception_falls_back`, `test_all_failed_returns_none_with_every_attempt`,
   `test_policy_for_reads_live_and_background_settings`.
 - **Done when:** `cd platform && pytest modules/inference/tests/test_resilience.py -rs` green.
 
-### U8: Service pipeline and health
+### U11: Service pipeline and health
 
 - **Module:** `modules/inference`
-- **Depends on:** U1, U2, U3, U4, U5, U6, U7
+- **Depends on:** U1 to U10
 - **Files:** `modules/inference/service.py`, `modules/inference/contract.py` (`health()` only,
   C7), `modules/inference/tests/test_contract.py` (replace the two stub tests only),
   `modules/inference/tests/test_service.py` (new), `modules/inference/tests/test_stream.py` (new).
 - **Change:**
-  - `@dataclass class Runtime`: `registry`, `adapters: dict[str, Adapter]`, `cache: Cache`,
-    `meter: Meter`, `settings: InferenceSettings`, `clock`, `sleep`. `runtime()` builds the
-    default once (module-level, lock-protected): registry from
-    `get_settings().inference.registry_path` with `allow_fake`; adapters `lunaroute`
-    (`OpenAICompatAdapter(..., require_key=True)`), `ollama` (`require_key=False`), and
-    `fake` only when `allow_fake`; `RedisCache(get_settings().redis_url)` when
-    `cache_enabled` else `NullCache`; meter per `settings.meter`. `use_runtime(rt)` is a
-    context manager for tests that swaps it and restores the previous one.
-  - `generate`, `stream`, `decide`, `embed` follow the five stages in order. Shared helpers:
-    `_gate(request, operation) -> (TaskSpec, level, eligible: list[ModelEntry])` (G1:
-    `UnknownTask`, then `OperationMismatch`, then `PolicyBlocked` when the configured chain
-    is non-empty and no model is cleared, `NoModelAvailable` when no model is enabled for the
-    operation; a `blocked` meter row is recorded for `PolicyBlocked`); the cache step (G3:
-    only when `cacheable(...)`; key from `registry.fingerprint(task)` and
+  - `@dataclass class Runtime`: `registry`, `adapters: dict[str, Adapter]`, `cache`, `meter:
+    AsyncMeter | NullMeter`, `settings: InferenceSettings`, `clock`, `sleep`. `runtime()`
+    builds the default once (lock-protected), **without any I/O**: registry from
+    `registry_path` with `allow_fake`; one `GuardedHttpClient(is_local=lambda host, addrs:
+    addresses_are_local(host, addrs, settings.local_hosts))`; adapters `lunaroute`
+    (`require_key=True`), `ollama` (`require_key=False`), `fake` only when `allow_fake`;
+    `RedisCache` when `cache_enabled` else `NullCache`; `AsyncMeter(SqlSink())` for `sql`,
+    `AsyncMeter(MemorySink())` for `memory`, `NullMeter` for `off`. `use_runtime(rt)` swaps it
+    for tests and restores the previous one.
+  - `generate`, `stream`, `decide`, `embed` follow the five stages. `_gate(request, operation)`
+    is pure: `UnknownTask`, then `OperationMismatch`, then the eligible chain using
+    `effective_clearance(model.clearance, model.provider, base_url_of(provider),
+    settings.local_hosts)`; `PolicyBlocked` when the configured chain is non-empty and none is
+    cleared; `NoModelAvailable` when none is enabled for the operation. On a refusal, the
+    `blocked` row is handed to `meter.record` (which only enqueues) and the exception is
+    raised; nothing else runs. `require_local` on every call is `level not in ("public",
+    "internal")`. Cache step per G4 with key from `registry.fingerprint(task)` and
     `request.model_dump_json()`; a hit returns the stored result with `usage.cached=True`,
-    zero tokens and cost, the stored provider and model, `fallback_used=False`, and a
-    `cached` meter row); routing through `run_chain` with `policy_for(task.priority)`;
-    `usage.fallback_used = served_by != task.model`; `cost_usd` from `meter.cost_usd` and the
-    serving model's prices; one meter row per attempt plus `no_model` when all failed; a
-    fresh `uuid4().hex` trace id per call.
-  - `decide`: labels and `instruction(...)` from `decisions.py` as the first system message,
-    then the caller's messages; `top_logprobs=20, max_tokens=1, temperature=0` for a
-    `logprobs` model, `max_tokens=200, temperature=0` for `verbalized`. The per-model call
-    function parses the reply with `from_logprobs` / `from_verbalized` and raises
-    `ProviderError("invalid_response")` on `InvalidDecision`, so an unusable answer falls back
-    (G2, G4). Build `Decision(choice, probabilities keyed by option, method=decide_mode)`.
-  - `embed`: `EmbedCall(dimensions=<chain's dimensions>)`; a wrong count or size from an
-    adapter is `invalid_response`.
+    zero tokens and cost, the stored provider and model, and a `cached` row. Routing through
+    `run_chain(..., started_at=<entry time>)` with `policy_for(task.priority)`;
+    `usage.fallback_used = served_by != task.model`; cost from `meter.cost_usd` and the
+    serving model's prices; one row per attempt plus `no_model` when all failed; a fresh
+    `uuid4().hex` trace id per call.
+  - `decide`: labels and `instruction(...)` as the first system message, then the caller's
+    messages; `top_logprobs=20, max_tokens=1, temperature=0` for `logprobs` models,
+    `max_tokens=200, temperature=0` for `verbalized`. The per-model call parses the reply and
+    raises `ProviderError("invalid_response")` on `InvalidDecision`. Build `Decision(...,
+    method=decide_mode)`.
+  - `embed`: `EmbedCall(dimensions=<chain's dimensions>)`.
   - `stream`: not a generator function. It gates, then runs `run_chain` with a per-model call
-    that opens `chat_stream` and pulls the first event, then returns a generator that yields
-    `StreamChunk(index=i, text=...)` (the first event included), and a last chunk with
-    `done=True` and `usage`. Inside the generator, a `ProviderError` or a passed whole-call
-    deadline raises `StreamInterrupted` (text: task and error kind only) and records an
-    `interrupted` row; a caller that stops early (`GeneratorExit`) closes the provider
-    stream and records the row with outcome `ok`. Streams are never cached.
+    that opens `chat_stream(..., stream_deadline=started_at + call_s)` and pulls the first
+    event, then returns a generator yielding
+    `StreamChunk`s and a last chunk with `done=True` and `usage`. Inside the generator a
+    `ProviderError` or a passed whole-call deadline raises `StreamInterrupted` (task and error
+    kind only) and records an `interrupted` row; `GeneratorExit` closes the provider stream
+    and records the row. Streams are never cached.
   - `list_tasks()` / `list_models()` delegate to the registry. `transcribe` and `speak` keep
-    raising `NotImplementedError` (out of scope).
-  - Meter and cache calls are wrapped: any exception is logged at WARNING by class name only
-    and the call carries on.
-  - `health() -> ModuleHealth`: loads the runtime; `status="ok"`, `details={"tasks": n,
-    "models": n, "providers_configured": {"lunaroute": bool, "ollama": bool}, "cache":
-    "redis" | "off", "meter": settings.meter, "not_built": ["transcribe", "speak"]}`; on any
-    exception `status="down"`, `details={"error": ExceptionClassName}`. It opens no network
-    connection and never reports a URL or a key. `contract.health()` calls it (C7).
+    raising `NotImplementedError`.
+  - Cache calls are wrapped: any exception is logged at `WARNING` by class name and the call
+    carries on. `meter.record` cannot raise (U9), but is wrapped the same way.
+  - `health() -> ModuleHealth` (no I/O): `status="ok"`, `details={"tasks", "models",
+    "providers_configured": {"lunaroute": bool, "ollama": bool}, "local_destinations":
+    {"ollama": bool}, "cache": "redis" | "off", "meter": settings.meter, "meter_stats":
+    stats(), "not_built": ["transcribe", "speak"]}`; on any exception `status="down"`,
+    `details={"error": ClassName}`. Never a URL or a key. `contract.health()` calls it.
   - Docstrings on `generate`, `decide`, `stream` repeat C8.
-- **Tests (all with `use_runtime` over `FakeAdapter`, `MemoryCache`, `MemoryMeter` and a
-  registry from `tests/helpers.py`):**
-  `test_contract.py`: `test_health_is_ok_and_lists_not_built` (replaces
-  `test_health_reports_stub`), `test_transcribe_and_speak_are_not_built` (replaces
-  `test_every_planned_function_is_a_stub`, parametrised over the two).
+- **Tests (with `use_runtime` over `FakeAdapter`, `MemoryCache`, `AsyncMeter(MemorySink())`
+  and registries from `tests/helpers.py`):** `test_contract.py`:
+  `test_health_is_ok_and_lists_not_built`, `test_transcribe_and_speak_are_not_built`.
   `test_service.py`: `test_generate_returns_text_usage_and_trace`,
-  `test_unknown_task_raises_before_any_adapter_call`,
-  `test_decide_on_generate_task_is_operation_mismatch`,
-  `test_policy_boundaries` (parametrised: levels public, internal, confidential, personal,
-  unlabelled against clearances public, internal, confidential: allowed exactly when
-  `clearance_allows`; a blocked call makes zero adapter calls and records a `blocked` row),
-  `test_uncleared_primary_is_skipped_for_cleared_fallback` (confidential call, external
-  primary, local fake fallback: served by the fallback, `fallback_used` true, primary never
-  called), `test_disabled_primary_is_skipped`,
+  `test_unknown_task_raises_before_any_adapter_call`, `test_decide_on_generate_task_is_operation_mismatch`,
+  `test_policy_boundaries` (levels public, internal, confidential, personal, unlabelled
+  against clearances public, internal, confidential: allowed exactly when
+  `clearance_allows`; a blocked call makes zero adapter calls and enqueues a `blocked` row),
+  `test_non_local_ollama_is_capped_at_internal` (an `ollama` model declared `confidential`
+  with base URL `https://models.example.org` is not eligible for a confidential call; with
+  `http://127.0.0.1:1` it is), `test_require_local_follows_the_level` (the call object seen
+  by the adapter has `require_local` false for public and internal, true for confidential),
+  `test_uncleared_primary_is_skipped_for_cleared_fallback`, `test_disabled_primary_is_skipped`,
   `test_fallback_on_retryable_and_non_retryable_failures`,
   `test_all_models_fail_raises_no_model_available_with_no_payload_in_text`,
-  `test_confidential_call_never_touches_the_cache` (G3: `MemoryCache.gets == sets == 0`
-  for confidential, unlabelled, and a public stream; personal is blocked earlier),
-  `test_public_call_is_served_from_cache_the_second_time` (second call `cached` true, the
-  adapter called once), `test_temperature_above_zero_is_not_cached`,
-  `test_configuration_change_invalidates_cache` (a new registry with another model: miss),
-  `test_decide_keys_equal_the_options` (G4: logprobs and verbalized fake models),
-  `test_invalid_decision_answer_falls_back` (fake script `reply:maybe` on the primary),
+  `test_confidential_call_never_touches_the_cache` (`gets == sets == 0` for confidential,
+  unlabelled and a public stream), `test_public_call_is_served_from_cache_the_second_time`,
+  `test_temperature_above_zero_is_not_cached`, `test_configuration_change_invalidates_cache`,
+  `test_decide_keys_equal_the_options` (both modes), `test_invalid_decision_answer_falls_back`,
   `test_embed_wrong_dimensions_falls_back`, `test_cost_comes_from_registry_prices`,
-  `test_meter_rows_per_attempt_and_per_outcome`,
-  `test_meter_failure_does_not_reach_caller` (a meter whose `record` raises),
-  `test_cache_failure_does_not_reach_caller` (a cache whose `get`/`set` raise),
+  `test_meter_rows_per_attempt_and_per_outcome` (after `flush()`),
+  `test_slow_meter_store_does_not_delay_the_call` (a sink sleeping 3 s: the call returns in
+  under 0.5 s), `test_meter_failure_does_not_reach_the_caller` (a sink that raises: the
+  call succeeds and `lost` grows), `test_cache_failure_does_not_reach_the_caller`,
   `test_list_tasks_and_list_models_come_from_the_registry`,
-  `test_priority_class_selects_the_budget` (live and background tasks get the respective
-  `ClassPolicy`, observed through the `Budget` the fake adapter receives).
-  `test_stream.py`: `test_stream_raises_on_the_call_itself` (G8: `UnknownTask`,
-  `OperationMismatch`, `PolicyBlocked`, `NoModelAvailable` raised by `stream(...)` without
-  calling `next`), `test_stream_chunks_then_usage_on_last_chunk`,
-  `test_stream_falls_back_before_first_chunk`, `test_stream_failure_after_first_chunk_is_interrupted`,
-  `test_early_close_records_the_call`.
+  `test_priority_class_selects_the_budget` (via the `Budget` recorded by `FakeAdapter`),
+  `test_runtime_build_does_no_io` (inside a `NetworkAudit`, `runtime()` and `health()` record
+  no event). `test_stream.py`: `test_stream_raises_on_the_call_itself`,
+  `test_stream_chunks_then_usage_on_last_chunk`, `test_stream_falls_back_before_first_chunk`,
+  `test_stream_failure_after_first_chunk_is_interrupted`, `test_early_close_records_the_call`.
 - **Done when:** `cd platform && pytest modules/inference -rs` green and `lint-imports` green.
 
-### U9: End-to-end guarantees over HTTP, and the module documentation
+### U12: End-to-end guarantees over real sockets, and the module documentation
 
 - **Module:** `modules/inference`
-- **Depends on:** U3, U8
-- **Files:** `modules/inference/tests/test_guarantees.py` (new),
-  `modules/inference/README.md` (new, in French).
-- **Change:** tests only, plus documentation. Each test builds a `Runtime` with real
-  `OpenAICompatAdapter`s pointed at one or two `FakeOpenAIServer`s (`provider: lunaroute`,
-  `base_url` on 127.0.0.1, a test key), a registry from `tests/helpers.py`, `MemoryCache`,
-  `MemoryMeter`, and small budgets (connect 0.3 s, read 0.3 s, attempt 0.5 s, call 1.5 s,
-  max attempts 1 unless stated). The `README.md` documents in French: the five stages, how to
-  add a task or change a model (edit `registry.yaml`, restart), the settings and env
-  variables, the cache rule, the meter table, the guarantees G1 to G9, the assumption that
-  LunaRoute speaks the OpenAI-compatible shape, and the **follow-up check for the key
-  holder**: request and response shape, `logprobs` support for decisions, streaming with
-  usage, embeddings, the priority header and the real model names and prices.
+- **Depends on:** U3, U4, U5, U6, U9, U11
+- **Files:** `modules/inference/tests/openai_fixtures.py` (new),
+  `modules/inference/tests/test_guarantees.py` (new),
+  `modules/inference/tests/test_guarantees_sql.py` (new), `modules/inference/README.md` (new, in French).
+- **Change:** tests and documentation only.
+  - `openai_fixtures.py`: `openai_handler(behaviours: dict[str, object], *, reply_header=None)`
+    returning a `FakeHTTPServer` handler that answers OpenAI-compatible chat, stream and
+    embeddings requests by the JSON `model` field (`ok`, `reply:<text>`, `logprobs:<json>`,
+    `wrong_dims`, or any U4 behaviour object such as `Hang()` or `TrickleHeaders()`), and
+    `build_runtime(registry_path, servers, *, local_hosts=(), meter=None, resolver=None,
+    budgets=...)` that wires real `OpenAICompatAdapter`s over a real `GuardedHttpClient` to
+    the servers, with `MemoryCache` and an `AsyncMeter` (flush interval 60 s unless given),
+    small budgets (connect 0.3 s, read 0.3 s, attempt 0.6 s, call 1.5 s, one attempt), and a
+    made-up key.
+  - `README.md` (French): the five stages; adding a task or changing a model (edit
+    `registry.yaml`, restart); the settings and env variables, including
+    `INFERENCE_LOCAL_HOSTS`; the locality rule; the cache rule; the meter table and its
+    counters; the guarantees G1 to G11; the assumption that LunaRoute speaks the
+    OpenAI-compatible shape; and the **follow-up check for the key holder**: request and
+    response shape, `logprobs` support, streaming with usage, embeddings, the priority
+    header, real model names and prices.
 - **Tests (`test_guarantees.py`):**
-  - `test_task_changes_model_by_configuration_only` (G7): the same request through two
-    registries that differ only in the task's `model`; the server records the two provider-side
-    names; no code changed between the calls.
-  - `test_provider_failure_falls_back_without_error` (G2): parametrised primary behaviours
-    `status:500`, `status:503`, `status:429`, `status:401`, `garbage`, `close`, `hang`,
-    `trickle`, a refused port, and for decide `reply:maybe`; the fallback server answers;
-    the caller gets a normal result with `fallback_used` true and no exception.
-  - `test_blocked_call_makes_no_network_request` (G1): confidential, unlabelled, personal and
-    decide-with-unlabelled-options requests on a `lunaroute` task: `PolicyBlocked`, server
-    request count 0.
-  - `test_unconfigured_provider_makes_no_network_request` (G1): base URL set but no key on a
-    LunaRoute model: `NoModelAvailable` (or the fallback), zero requests to that server.
-  - `test_provider_that_never_replies_is_bounded` (G5): primary `hang`, fallback `ok`: result
-    from the fallback, elapsed `< call_s + 0.5`; both `hang`: `NoModelAvailable`, elapsed
-    `< call_s + 0.5`.
-  - `test_trickling_provider_is_bounded` (G5), `test_stalled_stream_is_bounded` (G5:
-    `stream_stall` after the first chunk ends in `StreamInterrupted` within the bound).
-  - `test_no_payload_prompt_or_key_in_logs_or_errors` (G6): `caplog.set_level(logging.DEBUG)`
-    on the root logger and on `afi`, `httpx`, `httpcore`; sentinel strings in a message,
-    an option, the API key and the server's reply; runs a success, a fallback, a total
-    failure, a stream, a decide and an embed; asserts no sentinel in any
-    `record.getMessage()`, `record.args`, `record.exc_text`, nor in `str()` of any exception
-    raised to the test.
+  - `test_task_changes_model_by_configuration_only` (G9).
+  - `test_provider_failure_falls_back_without_error` (G3): primary behaviours 500, 503, 429,
+    401, non-JSON, `Close()`, `Hang()`, `TrickleHeaders()`, `TrickleBody()`, a refused port,
+    `reply:maybe` for decide, `wrong_dims` for embed; the fallback answers; normal result,
+    `fallback_used` true, no exception.
+  - `test_refused_call_opens_no_connection_of_any_kind` (G1): for `PolicyBlocked`
+    (confidential, unlabelled, personal, decide with unlabelled options on a `lunaroute`
+    task), `UnknownTask` and `OperationMismatch`: inside a `NetworkAudit`, with a recording
+    sink behind the `AsyncMeter` and a cache that records calls, no audit event, no sink
+    write and no cache call until the exception is caught; servers record zero requests;
+    after `flush()` the `blocked` row is in the sink.
+  - `test_unconfigured_provider_makes_no_network_request` (G1).
+  - `test_remote_ollama_never_receives_confidential_data` (G2): an `ollama` model declared
+    `confidential` with a base URL whose host is a non-allow-listed name: a confidential call
+    is `PolicyBlocked` with no audit event; an internal call reaches it.
+  - `test_allow_listed_name_resolving_to_a_public_address_is_refused` (G2): host `models` in
+    `local_hosts`, an injected resolver mapping it to a public address: a confidential call
+    fails with `not_local` (then `NoModelAvailable` or the fallback), no `socket.connect` to
+    that address; mapped to `127.0.0.1` the call succeeds against the fake server.
+  - `test_redirect_is_never_followed` (G2): a 307 to a second server; the second server
+    records nothing; the caller gets the fallback or `NoModelAvailable`.
+  - `test_provider_that_never_replies_is_bounded`, `test_header_trickling_provider_is_bounded`,
+    `test_stalled_stream_is_bounded` (G6): with a fallback, the result arrives; without one,
+    `NoModelAvailable` or `StreamInterrupted`; elapsed under `call_s + 1.0` in every case.
+  - `test_no_payload_prompt_or_key_in_logs_or_errors` (G7): `caplog.set_level(logging.DEBUG)`
+    on the root logger; sentinels in a message, an option, the key, the reply body, a
+    response header (`reply_header`) and an invalid status line (`Raw(b"HTTP/1.1 2<sentinel>\r\n")`);
+    runs success, fallback, total failure, stream, decide and embed; asserts no sentinel in any
+    `record.getMessage()`, `record.args`, `record.exc_text`, nor in `str()` or the formatted
+    traceback of any exception raised to the test.
   - `test_stream_over_http_with_fallback_before_first_chunk`.
-- **Done when:** `cd platform && pytest modules/inference -rs` green, elapsed for
-  `test_guarantees.py` under 30 s.
+- **Tests (`test_guarantees_sql.py`, `integration`):**
+  `test_blocked_call_is_recorded_after_the_refusal` (G1, R2: real `SqlSink` on a temporary
+  migrated database with a `do_connect` listener; no connect before the exception is caught;
+  after `flush()` one `blocked` row), `test_database_down_does_not_delay_or_fail_calls`
+  (G8: `SqlSink` on an unreachable URL `postgresql+psycopg://x:y@127.0.0.1:1/z`; ten calls
+  return within their bound; after `flush()` `lost` is 10 or more and a WARNING was logged).
+- **Done when:** `cd platform && pytest modules/inference -rs` green with PostgreSQL and Redis
+  up; `test_guarantees.py` runs in under 60 s.
 
 ## Dispatch waves
 
 | Wave | Units | Why these can run together |
 | --- | --- | --- |
-| 1 | U1 | Contract, port types, settings and the `httpx` dependency that every other unit imports; the session reinstalls after this wave |
-| 2 | U2, U3, U4, U5, U6, U7 | Each depends only on U1; their file lists are disjoint (registry, HTTP adapter, decisions and fake adapter, cache, meter and migration, resilience) |
-| 3 | U8 | Wires U2 to U7; edits `contract.py` and `test_contract.py`, which U1 edited in wave 1 |
-| 4 | U9 | End-to-end tests need U8's service and U3's adapter and fake server |
+| 1 | U1, U2 | No dependency; U1 is the module's contract and port, U2 is the kernel settings, dependency and env template; no shared file |
+| 2 | U3, U4, U5, U6, U7, U8, U9, U10 | Each depends only on wave 1; file lists are disjoint (registry; HTTP client and fake server; OpenAI adapter; locality and audit helper; decisions and fake adapter; cache; meter and migration; resilience) |
+| 3 | U11 | Wires U3 to U10; edits `contract.py` and `test_contract.py`, which U1 edited in wave 1 |
+| 4 | U12 | End-to-end tests over U3, U4, U5, U6, U9 and U11 |
 
 ## Test strategy
 
-- Three points of truth: the guarantees G1 to G9 and the contract changes C1 to C8 in this
-  plan, the named tests, and the code. G-tests assert behaviour at the contract boundary
-  (what the caller sees, what the fake server received, what the logs hold), not internal
-  shapes.
+- Three points of truth: the rulings R1 and R2, the guarantees G1 to G11 and the contract
+  changes C1 to C8 in this plan; the named tests; the code. G-tests assert behaviour at the
+  contract boundary (what the caller sees, what the fake servers received, what the audit
+  hook and the connect listener saw, what the logs hold), not internal shapes.
 - Commands, from `platform/`: `lint-imports`; `pytest modules/inference kernel -rs`; then the
   full `pytest -rs`.
-- No test calls a real provider. The OpenAI-compatible adapter is exercised only against
-  `FakeOpenAIServer` on `127.0.0.1` with an ephemeral port; the rest uses `FakeAdapter`.
-- `test_cache_redis.py` (`redis`) and `test_meter_sql.py` plus
-  `kernel/tests/test_migrations_all.py` (`integration`) skip in CI, which has no services
+- No test calls a real provider. The HTTP path is exercised only against `FakeHTTPServer` on
+  `127.0.0.1` with an ephemeral port; resolution of other names is always an injected
+  resolver, never real DNS.
+- Socket-level time bounds (U4, U12) use real sockets and `time.monotonic()` with margins of
+  at least 0.5 s; resilience logic is tested with a fake clock (U10). The header-trickling
+  server sends the status line and headers byte by byte, which is the case round 1 showed
+  defeats checks placed after a library call.
+- `redis` and `integration` tests skip in CI, which has no services
   (`.github/workflows/tests.yml:21-24`), and run in the image-test stage with PostgreSQL and
   Redis up. Implementers use `DATABASE_URL=postgresql+psycopg://afi:afi_local@localhost:5460/afi`
   and `REDIS_URL=redis://localhost:6390/0`. Nothing needs AFI's data files.
-- Time-bound tests use real sockets and `time.monotonic()` with margins of at least 0.5 s;
-  resilience logic itself is tested with a fake clock (U7), so only U3 and U9 wait for real.
-- What cannot be covered here: the real LunaRoute request and response shape, `logprobs`
-  support, the priority header, real model names and prices. They are the follow-up check
-  listed in the README and in the pull request.
+- What cannot be covered here: the real LunaRoute shape, `logprobs` support, the priority
+  header, real model names and prices; TLS against a real certificate (the client uses the
+  standard library's default context, untested here beyond construction). They are the
+  follow-up check in the README and the pull request.
 
 ## Edge cases
 
-- A decide request whose messages are public but whose options are unlabelled: confidential
-  (C2), refused on an external model.
-- 26 options accepted, 27 refused (C3); 2 options (the minimum) with a tie: the first wins.
+- A decide request whose messages are public and whose options are unlabelled:
+  confidential (C2), refused on an external model.
+- 26 options accepted, 27 refused (C3); 2 options with a tie: the first wins.
 - Logprobs: label tokens with a leading space, lower-case labels, a label missing from the
-  top list (probability 0), no label at all (invalid, falls back), very negative logprobs.
-- Verbalized: a JSON with a missing label (0), an unknown key, a negative or NaN value, a zero
-  sum, prose around the answer (all invalid), a code fence (stripped).
+  top list (0), no label at all (invalid, falls back), very negative logprobs.
+- Verbalized: a missing label (0), an unknown key, a negative or NaN value, a zero sum, prose
+  around the answer (all invalid), a code fence (stripped).
+- Locality: `localhost` resolving to a non-loopback address (refused for a confidential
+  call); an allow-listed name resolving to a mix of private and public addresses (refused);
+  IPv4-mapped loopback (local); link-local metadata address (never local); Ollama URL unset
+  (the model is unavailable: `not_configured`).
 - Primary disabled; primary uncleared but fallback cleared; every model uncleared
   (`PolicyBlocked`); every model disabled (`NoModelAvailable`); a chain of one.
-- `max_attempts = 1` (no retry); the whole-call deadline exhausted before the fallback is
-  tried; backoff longer than the remaining time.
-- A cache hit for a public call after the registry changed the task's model: a miss (the
-  fingerprint is in the key).
+- `max_attempts = 1`; the whole-call deadline exhausted before the fallback; backoff longer
+  than the remaining time; time spent on a slow cache counts against the deadline.
+- A cache hit after the registry changed the task's model: a miss (fingerprint in the key).
 - `temperature` exactly 0 cached, 0.01 not.
 - A stream whose caller stops after one chunk; a stream that fails after one chunk.
-- Redis down: calls succeed, uncached; PostgreSQL down: calls succeed, unmetered, one
-  WARNING by class name each.
-- An empty LunaRoute key in `.env` (`LUNAROUTE_API_KEY=`): treat an empty `SecretStr` as
-  absent, so the adapter is `not_configured` (test in U1's `test_settings.py` as
-  `test_empty_key_counts_as_absent`; the `InferenceSettings` validator turns `""` into `None`).
+- Redis down: calls succeed, uncached, the breaker avoids repeated waits. PostgreSQL down or
+  slow: calls succeed within their bound; rows are counted as `lost`.
+- Empty values in `.env` for the key and both URLs: not configured, no network.
 
 ## Project rules
 
 - **Numbers from code.** Cost is computed from token counts and registry prices; decision
   probabilities are computed by code from logprobs or validated and renormalised from the
-  model's JSON; the choice is the arg max computed by code. C8's docstrings say generated
-  text and decision probabilities are model output that a caller never treats as a deadline,
-  penalty, threshold, amount or risk score. This module produces no business number.
-- **Humans decide.** Not touched by any action here: inference performs no award, approval,
-  signature, notification or payment. C8 states that a `Decision` is a suggestion and never
-  stands in for a person's confirmation.
-- **Data protection.** The gate refuses before any network activity a call above the
-  clearance of every model in its chain; unlabelled counts as confidential (messages, embed
-  texts and now decide options); personal is always refused; no external provider can be
-  cleared above `internal` (contract validator, and the registry test
-  `test_refuses_external_model_cleared_confidential`); confidential and personal calls never
-  reach Redis (G3); logs and errors carry no payload (G6); the meter has no payload column
-  (G9). Pseudonymisation and the outbound scan arrive with #6.
-- **Every model call through `inference` by task name.** Requests name a task, never a model;
-  the registry is the only place a model is chosen.
+  model's JSON; the choice is the arg max computed by code. C8 says generated text and
+  decision probabilities are model output, never a deadline, penalty, threshold, amount or
+  risk score. This module produces no business number.
+- **Humans decide.** Not touched: inference performs no award, approval, signature,
+  notification or payment. C8 states that a `Decision` never stands in for a person's
+  confirmation.
+- **Data protection.** The gate refuses, with no I/O, a call above the effective clearance of
+  every model in its chain; effective clearance above `internal` requires a local destination
+  by configuration and is re-checked on the resolved address at connection time (R1);
+  unlabelled counts as confidential (messages, embed texts, decide options); personal is
+  always refused; confidential and personal calls never reach Redis (G4); logs and errors
+  carry no payload (G7); the meter has no payload column (G11). Pseudonymisation and the
+  outbound scan arrive with #6.
+- **Every model call through `inference` by task name.** Requests name a task, never a model.
 - **No cross-module import.** `inference` imports only `kernel.*` and its own files; it does
-  not call `guards` (stub). `lint-imports` is part of every unit's Done when.
-- **No API key in the repository.** The key is read from `LUNAROUTE_API_KEY` as a `SecretStr`;
-  `.env.example` keeps an empty value; the registry schema forbids unknown fields, so a key
-  cannot be put into `registry.yaml`; tests use a made-up key against `127.0.0.1` only.
-- **Documents and web pages are data.** This module fetches no page and follows no redirect
-  (`follow_redirects=False`). Callers place document text in messages with its level;
-  `guards.wrap_untrusted` (#6) will mark it. `decide`'s answer is constrained to the option
-  set, so injected text cannot widen it.
+  not call `guards` (stub). `lint-imports` is in the Done when of U1 and U11.
+- **No API key in the repository.** The key is read from `LUNAROUTE_API_KEY` as a
+  `SecretStr`; `.env.example` keeps an empty value; the registry schema forbids unknown
+  fields; tests use a made-up key against `127.0.0.1` only.
+- **Documents and web pages are data.** This module fetches no page and follows no redirect.
+  Callers place document text in messages with its level; `guards.wrap_untrusted` (#6) will
+  mark it. `decide`'s answer is constrained to the option set.
 - **Citations, languages.** Not touched: no legal statement, no user-facing text. The module
   README is in French.
 
 ## Interaction surface
 
-- **Other consumers:** none today. No file outside `modules/inference` imports it (scout grep
-  over `platform/`); `app/api.py`, `app/voice.py`, `modules/guards/contract.py` and
+- **Other consumers:** none today. No file outside `modules/inference` imports it;
+  `app/api.py`, `app/voice.py`, `modules/guards/contract.py` and
   `modules/language/contract.py` only mention it in text.
-- **Health route:** `app/tests/test_api.py:15-18` calls `/health/inference` and accepts
-  `ok`. `service.health()` must not open a network connection or fail when Redis or
-  PostgreSQL is down; it loads the shipped registry only.
+- **Health route:** `app/tests/test_api.py:15-18` calls `/health/inference` and accepts `ok`.
+  `service.health()` builds the runtime without I/O (tested) and reports no URL or key.
 - **Module boundaries:** `modules.inference` stays in the independence contract
-  (`pyproject.toml:61`); new imports are `httpx`, `redis`, `yaml`, `sqlalchemy` and
-  `kernel.*` only.
+  (`pyproject.toml:61`); new imports are `h11`, `redis`, `yaml`, `sqlalchemy`, the standard
+  library and `kernel.*` only.
 - **Schema:** new table `inference.calls` by `inference_0002`; `EXPECTED_RELATIONS` gains
-  `"inference": {"alembic_version", "calls"}`; no cross-schema key. The `migrate` service in
-  `docker-compose.yml` applies it with every other history.
-- **Settings and env:** `Settings.inference` is new; no existing field changes. Containers get
-  the new variables through `.env` (`docker-compose.yml:6-8`).
-- **Events and jobs:** none. Nothing is published on the bus; the daily job does not call a
-  model yet.
-- **Roles and screens:** none. No route other than health, no screen.
+  `"inference": {"alembic_version", "calls"}`; no cross-schema key.
+- **Settings and env:** `Settings.inference` is new; `kernel/tests/test_config.py:49-51` is
+  updated for it. Containers get the new variables through `.env`.
+- **Threads:** `AsyncMeter` starts one daemon writer thread per process on first use (api and
+  worker each have their own); the HTTP client starts short-lived resolver and watchdog
+  threads per request.
+- **Events and jobs, roles and screens:** none.
 - **Concurrent work (#93, branch `issue-72-data-dependent-tests-ci`):** the only file both
-  change is `platform/pyproject.toml` (#93: pytest marker text; this plan: one dependency
-  line and a new `package-data` table, different hunks). This plan does not touch
-  `platform/conftest.py`, `kernel/testing.py`, `README.md` or any test directory #93
-  edits. Whichever of the two pull requests merges second rebases; the conflict, if any, is
-  mechanical. Once #93's skip gate is on main, `AFI_TESTS_FORBID_SKIPS=1` makes the
-  `redis` and `integration` tests here fail rather than skip when services are missing,
-  which is the intended behaviour in the image-test stage.
+  change is `platform/pyproject.toml` (#93: pytest marker text; this plan: one dependency line
+  and a new `package-data` table, different hunks). `kernel/tests/test_config.py` is not
+  touched by #93. This plan does not touch `platform/conftest.py`, `kernel/testing.py`,
+  `README.md` or any test directory #93 edits. Whichever pull request merges second rebases.
+  Once #93's skip gate is on main, `AFI_TESTS_FORBID_SKIPS=1` makes the `redis` and
+  `integration` tests here fail rather than skip when services are missing.
 
 ## Risks and open questions
 
-- No `BLOCKING` question: the scope ruling on the issue settles what would otherwise block.
-- Non-blocking, to confirm with the key holder (follow-up check in the pull request): that
-  LunaRoute accepts the OpenAI-compatible request and response shape at
-  `LUNAROUTE_BASE_URL` (assumed to end in `/v1`); `logprobs` and `top_logprobs` support
-  (if absent, set `decide_mode: verbalized` in the registry, no code change); streaming with
-  `stream_options.include_usage`; the embeddings endpoint and dimension; the priority header
-  name and values; real model names and prices (all `to_confirm`, prices 0 until then, so
-  `cost_usd` is 0 for now).
-- Non-blocking: whether Ollama's OpenAI-compatible endpoint returns `logprobs` in the version
-  AFI runs; the shipped registry uses `verbalized` for it, which needs nothing from Ollama.
-- Non-blocking: `trust_env=False` ignores `HTTP(S)_PROXY`. If AFI's network needs a proxy to
-  reach LunaRoute, add an explicit `INFERENCE_HTTP_PROXY` setting later rather than reading
-  the environment implicitly.
+- No `BLOCKING` question: the scope ruling and R1, R2 settle what would otherwise block.
+- Non-blocking, to confirm with the key holder (follow-up check in the pull request): the
+  OpenAI-compatible shape at `LUNAROUTE_BASE_URL` (assumed to end in `/v1`); `logprobs`
+  support (if absent, set `decide_mode: verbalized`, no code change); streaming with
+  `stream_options.include_usage`; the embeddings endpoint and dimension; the priority header;
+  real model names and prices (all `to_confirm`, prices 0, so `cost_usd` is 0 for now).
+- Risk: the client speaks HTTP/1.1 only. OpenAI-compatible gateways accept it; HTTP/2 is not
+  needed for this traffic.
+- Risk: the client opens one connection per request (no reuse), adding a TCP and TLS
+  handshake per call. Acceptable at this volume; reuse would need a per-connection locality
+  record and is left out on purpose.
+- Non-blocking: no proxy support. If AFI's network needs one to reach LunaRoute, add an
+  explicit setting later; the environment is never read implicitly.
 - Risk: the whole-call deadlines are guesses (60 s live, 600 s background). They are settings.
 - Open blocker issues: none. #2 (contracts) is closed.
 
@@ -922,30 +1129,81 @@ environment is provided by the dispatching session, which reinstalls between wav
 
 1. From `platform/`: `lint-imports` and `pytest -rs`, with PostgreSQL and Redis up for the
    `integration` and `redis` tests (no skip in `modules/inference` with services up).
-2. Real path without a key: `docker compose up -d`, then `curl localhost:8000/health/inference`
-   shows `status: ok`, the task and model counts and `providers_configured` all false;
-   `python -m kernel.migrations upgrade` creates `inference.calls`. A call from a Python shell
-   inside the api container on `proc.legal_qa` with a public message raises
-   `NoModelAvailable` without any outbound connection (nothing configured), and one row with
-   outcome `failed`, kind `not_configured`, appears per model in `inference.calls`.
-3. With a key (follow-up, by the key holder): set `LUNAROUTE_BASE_URL` and `LUNAROUTE_API_KEY`
-   in `.env`, run one `generate`, one `stream`, one `decide` and one `embed` on public test
-   text, and check the shapes listed under Risks.
-4. Regression signals after merge: any test in `test_guarantees.py` failing; a `health`
-   status `down`; an `inference.calls` row with a provider for a blocked call.
+2. Real path without a key: `docker compose up -d`; `curl localhost:8000/health/inference`
+   shows `status: ok`, the task and model counts, `providers_configured` all false and the
+   meter counters; `python -m kernel.migrations upgrade` creates `inference.calls`. A call on
+   `proc.legal_qa` with a public message from a Python shell in the api container raises
+   `NoModelAvailable` without any outbound connection, and rows with outcome `failed`, kind
+   `not_configured`, appear in `inference.calls` within a couple of seconds.
+3. With a key (follow-up, by the key holder): set `LUNAROUTE_BASE_URL` and
+   `LUNAROUTE_API_KEY` in `.env`, run one `generate`, `stream`, `decide` and `embed` on public
+   test text, and check the shapes listed under Risks.
+4. Regression signals after merge: any test in `test_guarantees.py` failing; `health` status
+   `down`; a `lost` or `dropped` counter growing in `health`; an `inference.calls` row with a
+   provider for a blocked call.
 
 ## Out of scope
 
 - `transcribe` and `speak` (#13): still `NotImplementedError`.
-- Pseudonymisation, `redact_personal_data` and the outbound scanner (#6): the gate is the
-  level check alone until then.
+- Pseudonymisation, `redact_personal_data` and the outbound scanner (#6).
 - Anthropic and OpenAI adapters (#16): the registry accepts those providers only disabled.
 - Call recording and replay (#21), concurrency caps and the cost dashboard (#23): the meter
-  stores the rows; reading totals through the contract is left to #23.
-- An Ollama service in `docker-compose.yml`: the adapter is ready; wiring a container is a
-  delivery decision.
+  stores rows; reading totals through the contract is left to #23.
+- An Ollama service in `docker-compose.yml`, and the allow-list value for it.
 - Evaluation sets (tracked under ops).
 
 ## Design review
 
-To be filled in by the planner after the Codex audit and red team.
+Round 1, Codex `gpt-6.1-sol` at effort `max`, read-only, on commit `739c5af`.
+
+- **Audit verdict:** DO NOT IMPLEMENT
+- **Red team verdict:** DO NOT IMPLEMENT
+- **Rulings received:** R1 (locality is a property of the destination) and R2 (metering never
+  weakens a guarantee), recorded on #5 and copied into Context.
+
+**Raised and fixed**
+
+- *Remote Ollama bypassed clearance* (audit blocker, red team blocker). Clearance above
+  `internal` was granted by provider name, and `OLLAMA_BASE_URL` was unrestricted. Now (R1):
+  C1 redefines `LOCAL_PROVIDERS` as "may be declared above internal"; the gate grants the
+  declared clearance only for a loopback, `localhost` or allow-listed configured host (U6
+  `effective_clearance`, no I/O); the client re-checks every resolved address before
+  connecting and connects to the checked address (U4, U6); redirects are never followed; new
+  setting `INFERENCE_LOCAL_HOSTS`, empty by default. New guarantee G2 with tests in U4, U6,
+  U11, U12.
+- *Body checks could not enforce HTTP deadlines; header trickling defeats them* (audit
+  blocker, red team blocker). Accepted in full. The adapter no longer sits on `httpx`; it uses
+  a small client of our own on `socket`, `ssl` and `h11` (U4) where the deadline is checked
+  before every `recv` of status, headers, `1xx` and body, every blocking operation's timeout
+  is capped by the remaining time, resolution runs in a bounded thread, and a watchdog shuts
+  the socket down at the deadline. The fake server now trickles the status line and the
+  header bytes and floods `1xx` responses (U4 tests, U12 `test_header_trickling_provider_is_bounded`).
+- *Library logging defeats G6* (audit major, red team major). Accepted. No HTTP library runs
+  on the call path any more; `h11`, `ssl` and `socket` emit no log records; the client emits
+  none (`test_client_emits_no_log_records`); G7's test now covers a reflected response header
+  and an invalid status line, with the root logger at `DEBUG`. Rejected the alternative of
+  setting the `httpcore` loggers to `WARNING`: a logger level is global mutable configuration,
+  not a guarantee.
+- *SQL metering contradicted G1 and G5* (audit major, red team major; R2). The meter is now an
+  `AsyncMeter`: `record` only enqueues (`put_nowait`), a writer thread that wakes on an
+  interval (not on enqueue) writes through a dedicated engine with a 2 s connect timeout and a
+  statement timeout; a full queue or failing store is counted (`dropped`, `lost`), logged, and
+  shown in `health()`. G1 is now "no connection of any kind" and is tested with a process audit
+  hook over all threads and, for PostgreSQL (libpq bypasses Python's `socket`), a SQLAlchemy
+  `do_connect` listener; G8 states R2 with its own tests, including a slow and a down store.
+- *Required regression edits missing* (audit major, red team minor). U1 now updates
+  `test_contract.py:152-161`; U2 lists `kernel/tests/test_config.py` and updates the field set
+  at :49-51.
+- *Empty URL placeholders* (audit major, red team major). Every optional setting (`registry_file`,
+  both base URLs, the key) turns an empty or blank value into `None`; named test
+  `test_empty_values_count_as_absent`, which also parses the `.env.example` values.
+- *U1 exceeded the unit size* (audit minor). Split into U1 (contract and port, 4 files) and U2
+  (settings, dependency, env template, 5 files), both in wave 1 with disjoint files. The HTTP
+  work is split too: U4 (client and fake server), U5 (adapter, tested against a stub client),
+  U6 (locality and audit helper), so no unit exceeds five files.
+
+**Raised and rejected:** none.
+
+**Could not be checked:** Codex's socket-free reproduction of header trickling was run
+against `httpcore`, which this plan no longer uses on the call path; the new client's bound is
+asserted by U4's real-socket tests rather than by that reproduction. One re-audit follows.
