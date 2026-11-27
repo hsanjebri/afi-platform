@@ -1,5 +1,3 @@
-import time
-
 import pytest
 
 from modules.guards.contract import (
@@ -8,6 +6,7 @@ from modules.guards.contract import (
 )
 from modules.guards.pseudonyms import pseudonymise, restore
 from modules.guards.store import MemoryStore
+from modules.guards.tests.timing import bounded
 
 SCOPE = "TENDER-FAKE-0"
 
@@ -218,13 +217,11 @@ def test_worst_case_inputs_are_bounded():
         "DT 1,000 " * 20_000,
     ]
     for text in cases:
-        start = time.thread_time()
-        try:
-            _run(store, text, known_bidders=["aa"], known_persons=["a" * 200])
-        except GuardsRefused:
-            pass
-        cpu = time.thread_time() - start
-        assert cpu < 2 and cpu < 5, (text[:10], cpu)  # tight limit, then the plan's hard limit
+        with bounded(text[:10]):  # a multiple of the reference workload, then the hard limit
+            try:
+                _run(store, text, known_bidders=["aa"], known_persons=["a" * 200])
+            except GuardsRefused:
+                pass
 
 
 def test_empty_key_is_refused(monkeypatch):
@@ -313,10 +310,8 @@ def test_empty_name_key_is_refused(monkeypatch):
 
 @pytest.mark.parametrize("char", ["\ufdfa", "\ufdfb"])
 def test_nfkc_expanding_input_is_bounded(char):
-    began = time.thread_time()
-    try:
-        _run(MemoryStore(), char * 200_000, known_bidders=["Fakename Alpha"])
-    except GuardsRefused:
-        pass
-    cpu = time.thread_time() - began
-    assert cpu < 2 and cpu < 5, (hex(ord(char)), cpu)  # tight limit, then the plan's hard limit
+    with bounded(hex(ord(char))):  # a multiple of the reference workload, then the hard limit
+        try:
+            _run(MemoryStore(), char * 200_000, known_bidders=["Fakename Alpha"])
+        except GuardsRefused:
+            pass

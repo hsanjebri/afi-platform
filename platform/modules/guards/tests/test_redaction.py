@@ -9,6 +9,7 @@ from modules.guards.contract import (
     OutboundScanRequest,
 )
 from modules.guards.detectors import Detection
+from modules.guards.tests.timing import bounded
 
 PERSONAL = {"cin", "rne", "phone", "email", "person_name"}
 
@@ -163,12 +164,8 @@ def test_name_after_every_long_honorific_is_redacted(honorific):
 
 @pytest.mark.parametrize("char", ["\ufdfa", "\ufdfb"])
 def test_nfkc_expanding_input_is_refused_or_fast(char):
-    import time
-
-    began = time.thread_time()
-    try:
-        scanner.redact(char * 200_000, known_names=["Fakename Alpha"])
-    except GuardsRefused:
-        pass
-    cpu = time.thread_time() - began
-    assert cpu < 2 and cpu < 5, (hex(ord(char)), cpu)  # tight limit, then the plan's hard limit
+    with bounded(hex(ord(char))):  # a multiple of the reference workload, then the hard limit
+        try:
+            scanner.redact(char * 200_000, known_names=["Fakename Alpha"])
+        except GuardsRefused:
+            pass
