@@ -21,3 +21,23 @@ def pytest_collection_modifyitems(config, items):
     for item in items:
         if "afi_data" in item.keywords:
             item.add_marker(skip)
+
+
+_migrated = False
+
+
+@pytest.fixture(autouse=True)
+def _migrated_database(request):
+    """Integration tests that use the configured database find their tables: upgrade it once per session.
+
+    Forward-only (`upgrade` adds, never drops). Tests that use `temporary_database()` are unaffected.
+    `kernel` is imported here so that collection never needs a database.
+    """
+    global _migrated
+    if "integration" in request.keywords and not _migrated:
+        from kernel.db import db_available
+        if db_available():
+            from kernel.migrations import upgrade
+            upgrade()
+            _migrated = True
+    yield
