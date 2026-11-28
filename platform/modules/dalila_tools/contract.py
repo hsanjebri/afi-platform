@@ -1,21 +1,23 @@
-"""dalila_tools: Dalila's domain tools over the imported zones and lots (no table of its own, no HTTP route).
+"""dalila_tools: Dalila's domain tools and map reads over the imported zones and lots (no table of its own).
 
 Every tool is a read-only function with a typed input and output model; every count and fact cites the rows it came
-from (`RowRef`, or a stated `AggregateRef`), codes stay uninterpreted, and no language model is called.
+from (`RowRef`, or a stated `AggregateRef`), codes stay uninterpreted, and no language model is called. The map reads
+(#198) are served over HTTP by `adapters/http.py`; the tools themselves are not routes.
 """
 from decimal import Decimal
 
 from kernel.health import ModuleHealth
-from modules.dalila_tools import catalogue, proximity, ranking, search, service, sheets
+from modules.dalila_tools import catalogue, map_views, proximity, ranking, search, service, sheets
 from modules.dalila_tools.models import (
     DISTANCE_KINDS, GROUP_BY_VALUES, MAX_LISTED_ROWS, MAX_WEIGHT_PLACES, TOOL_LEVEL, AggregateRef, AmenityLine,
     CatalogueEntry, CatalogueRef, CatalogueResult, Citation, CodeCount, CodeMeanings, Condition, ConditionCheck,
     ConditionField, ConditionOp, ConditionOutcome, ConfigError, ConfigRef, CountSource, Criterion, DataChanged,
     DataNotImported, DataVersion, DistanceFact, DistanceKind, DocumentLine, EntryEvaluation, ExcludedCount,
-    FacilityDistance, FieldCitation, GroupBy, KindProximity, LotFacts, LotGroup, LotGroupInput, LotGrouping,
-    LotProximityInput, LotSearchInput, LotSearchResult, LotSheet, LotSheetInput, ProjectProfileInput,
-    ProximityResult, RankedLot, RankingInput, RankingResult, RowRef, ScorePart, ServiceLine, SourceTable,
-    SubjectNotFound, ToolDescriptor, Weight, ZoneProximityInput, ZoneSheet, ZoneSheetInput,
+    FacilityDistance, FieldCitation, GroupBy, KindProximity, LotDetail, LotFacts, LotGroup, LotGroupInput,
+    LotGrouping, LotOnMap, LotProximityInput, LotSearchInput, LotSearchResult, LotSheet, LotSheetInput, MapShape,
+    ProjectProfileInput, ProximityResult, RankedLot, RankingInput, RankingResult, RowRef, ScorePart, ServiceLine,
+    SourceTable, SubjectNotFound, ToolDescriptor, Weight, ZoneLots, ZoneMap, ZoneMarker, ZoneMarkers,
+    ZoneProximityInput, ZoneSheet, ZoneSheetInput,
 )
 
 SCHEMA = None  # owns no tables
@@ -31,12 +33,14 @@ __all__ = [
     "DistanceFact", "FacilityDistance", "KindProximity", "ProximityResult",
     "ScorePart", "RankedLot", "RankingResult",
     "ServiceLine", "AmenityLine", "DocumentLine", "CodeCount", "ZoneSheet", "LotSheet",
+    "MapShape", "ZoneMarker", "ZoneMarkers", "ZoneMap", "LotOnMap", "ZoneLots", "LotDetail",
     "Condition", "CatalogueEntry", "ConditionCheck", "EntryEvaluation", "CatalogueResult",
     "LotSearchInput", "LotGroupInput", "ZoneProximityInput", "LotProximityInput", "RankingInput",
     "ZoneSheetInput", "LotSheetInput", "ProjectProfileInput", "ToolDescriptor",
     "search_lots", "group_lots", "zone_proximity", "lot_proximity", "rank_lots", "zone_sheet", "lot_sheet",
     "check_incentives", "qualify_project", "amenity_kinds", "service_categories", "TOOLS",
     "use_reads",
+    "zone_markers", "zone_map", "zone_lots", "lot_detail",
     "health",
 ]
 
@@ -132,6 +136,26 @@ def amenity_kinds() -> dict[int, str]:
 def service_categories() -> tuple[str, ...]:
     """Service category codes of the loaded configuration, in file order."""
     return tuple(service.config()[0].services.categories)
+
+
+def zone_markers() -> ZoneMarkers:
+    """Every visible zone as a map marker, with its recorded centre and its outline flag."""
+    return map_views.zone_markers()
+
+
+def zone_map(*, zone_code: int) -> ZoneMap:
+    """One visible zone on the map: its outline row (if any) and its full sheet."""
+    return map_views.zone_map(zone_code)
+
+
+def zone_lots(*, zone_code: int) -> ZoneLots:
+    """The lots of one visible zone with their footprints; unmatched footprints are listed apart."""
+    return map_views.zone_lots(zone_code)
+
+
+def lot_detail(*, lot_id: int) -> LotDetail:
+    """One lot on the map: its sheet and the recorded distances of its zone (never measured from the lot)."""
+    return map_views.lot_detail(lot_id)
 
 
 TOOLS: tuple[ToolDescriptor, ...] = (
