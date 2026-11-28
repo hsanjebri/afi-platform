@@ -1,7 +1,7 @@
 """ocr: reads a scanned document (PNG, JPEG, TIFF, PDF) given as bytes, with Tesseract, inside the platform.
 
 Guarantees (R1 to R9), one line each:
-- R1: no inference call at any level; the module imports no model or network client
+- R1: no model call at any level; the module imports no model or network client
 - R2: scan bytes go only to local processes the platform starts (the OCR worker and three tools), never through a shell
 - R3: the engine is chosen by code from the declared level (always `tesseract`, nothing leaves the platform)
 - R4: every result records engine, engine version, languages and confidence; every page records its confidence
@@ -96,7 +96,7 @@ class _PrivateModel(BaseModel):
         except ValidationError as exc:
             hidden = _hide_input(exc, type(self).__name__)
         if hidden is not None:
-            raise hidden from None
+            raise hidden
 
     def __setattr__(self, name: str, value: object) -> None:
         raise AttributeError(f"{type(self).__name__} is immutable")
