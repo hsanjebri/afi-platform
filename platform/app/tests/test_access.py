@@ -224,6 +224,7 @@ LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("GET", "/legal/texts"): _READ | {"legal_admin"},
     ("GET", "/legal/texts/{text_id}/articles/{article}"): _READ | {"legal_admin"},
     ("GET", "/legal/search"): _READ | {"legal_admin"},
+    ("GET", "/dashboard/rassed"): _READ,
     ("POST", "/assistant/briefing"): _READ,
     ("POST", "/assistant/ask"): _READ,
 }
@@ -235,7 +236,7 @@ LITERAL_ROLE_ROUTES = [
 def test_literal_matrix_equals_policy():
     assert set(ROLES) == _ALL_BUSINESS | {"super_admin"}
     # 20 public: "/", "/health", "/ready", 17 modules; then the briefing: 1; then tender location (#51): 2, plan matching (#52): 3
-    assert len(LITERAL_MATRIX) == 20 + 1 + 2 + 2 + 1 + 6 + 2 + 6 + 1 + 2 + 9 + 5 + 2 + 3 + 3 + 1  # legal corpus: 3 read routes; legal assistant: 1
+    assert len(LITERAL_MATRIX) == 20 + 1 + 2 + 2 + 1 + 6 + 2 + 6 + 1 + 2 + 9 + 5 + 2 + 3 + 3 + 1 + 1  # legal corpus: 3 read routes; Rassed dashboard: 1 read route; legal assistant: 1
     assert set(LITERAL_MATRIX) == set(POLICY)
     for key, expected in LITERAL_MATRIX.items():
         assert POLICY[key] == expected, key
