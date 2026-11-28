@@ -75,12 +75,53 @@ def test_page_two_repeats_a_publication_and_keeps_the_first_row():
     ("https://portail.invalid/avis/a#haut", "https://portail.invalid/avis/a"),
     ("https://portail.invalid/avis/a?x=1&y=2#f", "https://portail.invalid/avis/a?x=1&y=2"),
     ("https://portail.invalid/avis/a?y=2&x=1", "https://portail.invalid/avis/a?y=2&x=1"),  # query order kept
-    ("https://portail.invalid/a%2Fb", "https://portail.invalid/a%2Fb"),  # no percent decoding
+    ("https://portail.invalid/a%2Fb", "https://portail.invalid/a%2Fb"),  # reserved escape kept
     ("https://portail.invalid/avis/a/", "https://portail.invalid/avis/a/"),  # trailing slash kept
+    ("https://portail.invalid/a/../b", "https://portail.invalid/b"),
+    ("https://portail.invalid/a/./b/../c", "https://portail.invalid/a/c"),
+    ("https://portail.invalid/%41", "https://portail.invalid/A"),
+    ("https://portail.invalid/%7euser%2d%5f", "https://portail.invalid/~user-_"),
+    ("https://portail.invalid/%2e%2e/b", "https://portail.invalid/b"),
+    ("https://portail.invalid/a%2fb", "https://portail.invalid/a%2Fb"),  # reserved: stays encoded, hex uppercased
 ])
 def test_link_normalisation(url, expected):
     assert normalise_link(url) == expected
     assert normalise_link(expected) == expected  # idempotent
+
+
+def test_trailing_slash_and_query_order_make_different_identities():
+    assert normalise_link("https://portail.invalid/a") != normalise_link("https://portail.invalid/a/")
+    assert normalise_link("https://portail.invalid/p?b=1&a=2") != normalise_link("https://portail.invalid/p?a=2&b=1")
+
+
+@pytest.mark.parametrize("page_url", [PAGE_URL, "https://portail.invalid/avis?page=2"])
+@pytest.mark.parametrize("href", [
+    "#f", "?x=1", "", "  ", "/avis", "/avis?page=1", "/avis?page=2", "/avis?x=1&y=2", "/x/../avis",
+    "https://portail.invalid/avis#f", "https://portail.invalid:443/avis?zz",
+])
+def test_a_link_to_the_listing_itself_is_refused(page_url, href):
+    result = parse_text(page(row(href=href)), page_url, HOST)
+    assert result.entries == [] and result.rejected == {"EntryLinkRefused": 1} and result.rows_seen == 1
+
+
+@pytest.mark.parametrize("href", [
+    "\u200b", "/avis/a\u200bb", "/avis/\u200b", "/avis/a%E2%80%8Bb", "/avis/a%e2%80%8bb", "/avis/a?x=\u200b",
+    "/avis/a?x=%E2%80%8B", "/avis/a\u2060", "/avis/a\ufeff",
+])
+def test_a_link_with_an_invisible_character_is_refused(href):
+    result = parse_rows(row(href=href))
+    assert result.entries == [] and result.rejected == {"EntryLinkRefused": 1}
+
+
+def test_a_link_near_the_listing_is_a_publication():
+    result = parse_rows(row(href="/avis/"), row(href="/avis/x"), row(href="/avis2"))
+    assert len(result.entries) == 3 and result.rejected == {}
+
+
+def test_a_title_of_invisible_characters_only_is_missing():
+    for title in ("\u200b", "\u200b\u200b \u2060\ufeff", "&#8203;"):
+        assert parse_rows(row(title=title)).rejected == {"EntryMissingField": 1}
+    assert parse_rows(row(title="\u200bA")).rejected == {}
 
 
 @pytest.mark.parametrize("url", [
@@ -314,7 +355,7 @@ def test_title_boundaries():
     assert parse_rows(row(title="  a   b  ")).entries[0].title == "a b"
     assert parse_rows(row(title="é")).entries[0].title == "é"  # NFC
     assert parse_rows(row(href=None)).rejected == {"EntryMissingField": 1}
-    assert parse_rows(row(href="  ")).rejected == {"EntryMissingField": 1}
+    assert parse_rows(row(href="  ")).rejected == {"EntryLinkRefused": 1}  # trimmed to empty: the listing itself
 
 
 def test_other_field_boundaries():
