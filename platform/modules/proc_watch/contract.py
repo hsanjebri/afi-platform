@@ -226,6 +226,7 @@ class RunReport(BaseModel):
 class Actor(BaseModel):
     id: str
     name: str
+    roles: frozenset[str] = frozenset()
 
 
 class Fetcher(Protocol):
