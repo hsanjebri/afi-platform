@@ -1,7 +1,7 @@
 # Rassed: Excel export in AFI's tracking format
 
 - **Issue:** #64
-- **Status:** Draft
+- **Status:** Draft (revised after audit round 1)
 - **Kind / product:** features · rassed
 - **Modules touched:** `platform/modules/proc_importers`, `platform/app`
 - **Plan item:** R2-12 (phase 2, wave 3)
@@ -27,6 +27,11 @@ J90, J120, J120-45) are written as the platform computes them and labelled as co
 table, and it is never sent anywhere or logged. (5) A screen button, other formats and the
 nine-phase record are out of scope.
 
+**Owner ruling on headers** (a comment on the issue, after audit round 1): the export
+writes AFI's columns at AFI's column letters with Rassed's French and Arabic labels, held
+in one constant. AFI's exact header texts are not in the repository. When they are
+supplied, they replace that constant, with no other change.
+
 The repository is public. This plan describes data by its shape only.
 
 ## Current state
@@ -44,357 +49,507 @@ All paths are relative to `platform/` in this worktree (fresh `origin/main`).
   evaluation_report S, commission_number AA, commission_submission AB,
   commission_opinion AC, awardee AD, board_number AE, board_date AF,
   board_opinion AG, signature_date AH, registration_date AI, amount AJ.
-- `tracking_xlsx.py:117-154` (`_parse_rows`): each cell is read as
-  `ws[f"{COLS[key]}{i}"]` (:121). No header text is read for the data columns. A row is
-  skipped when n, reference and object are all empty (:122-123). A row with n set starts
-  a tender, and the rows below it with n blank are its lots. Those lot rows inherit
-  object, nature and contract_days from the tender row (:124-126), and inherit any blank
-  date among `SHARED_DATES` (:34, :138-142).
+- `tracking_xlsx.py:117-154` (`_parse_rows`):
+  - Each cell is read as `ws[f"{COLS[key]}{i}"]` (:121). No header text is read for data
+    columns.
+  - A row is kept when any of n, reference or object is non-empty (:122-123). A
+    secondary row can therefore be identified by its object cell alone.
+  - A row with n set starts a tender (:124-126). The rows below it, with n blank, are its
+    lots, and they take object, nature and contract_days from the tender row, whatever
+    their own D, F and G cells hold.
+  - At :138-142, for a lot row, any date in `SHARED_DATES` (:34: plan_month,
+    tuneps_insertion, opening, sent_for_evaluation) that parses to None is replaced by
+    the tender row's value. Any cell that parses to None triggers it: empty, the 1900
+    placeholder, or text.
 - `tracking_xlsx.py:37-50` (`parse_date`): `datetime` cells are kept unless the year is
   before 2000. Strings are read as `%d/%m/%Y %H:%M` or `%d/%m/%Y`. Everything else
   becomes None.
-- `tracking_xlsx.py:53-62` (`parse_amount`): None for `UNSUCCESSFUL` (:32) or empty, else
-  a float.
+- `tracking_xlsx.py:53-62` (`parse_amount`): None for `UNSUCCESSFUL` (:32) or empty,
+  else `float(...)`. That also accepts `"nan"` and `"inf"`.
 - `tracking_xlsx.py:69-80`: `lot_of` takes the label after `القسط`, and `base_ref` takes
   `\d{2}/\d{4}` from the reference or, failing that, the whole stripped text. The platform
   stores only these two results, not the original cell text.
-- `tracking_xlsx.py:143-151`: commission and board numbers and opinions become
-  `str(v).strip()`, the awardee is stripped, and nature is mapped through `NATURE` (:31).
-- `tracking_xlsx.py:157-186` (`main`): opens `raw_dir/"suivi_ao_2026.xlsx"` with
-  `data_only=True` (:159). It recomputes J60, J90, J120 and J120-45 through
-  `proc_rules.contract.j120_milestones` (:165-172), and computes evaluation_days,
-  dg_authorization_needed, status (`status_of`, :94-109), days_left_to_j120 and
-  board_after_j120 as of `today`. It then writes `tenders_2026.json/.csv`. With zero rows
-  it fails at :191 (`ser[0]`).
-- `tracking_xlsx.py:197-245`: `_normalise_header`, `_J_PATTERNS` (:207-212),
-  `header_key` and `find_afi_j_columns` find AFI's J columns by header text in rows 1-7.
-  The importer's main path never reads them. Column E repeats the J120 header above
-  formula text and is set aside by `_is_text_column` (:221-226).
-- `modules/proc_importers/synthetic.py:34-45`: a second map, `COLUMNS`, with 16 of the 20
-  keys (commission_number, board_number, board_opinion and registration_date are
-  missing). The J columns are `J_COLUMNS = {"W": ("J60", 61), "X": ("J90", 91), "Y":
-  (J120_HEADER, 121), "Z": ("J120 (-45j)", 76)}`, the text column is
-  `J_TEXT_COLUMN = "E"`, and the J120 header is the constant `J120_HEADER` at :42.
-  Nothing ties these to `COLS`.
+- `tracking_xlsx.py:143-151`: numbers and opinions become `str(v).strip()`, the awardee
+  is stripped (an empty awardee becomes None), and nature goes through `NATURE` (:31).
+- `tracking_xlsx.py:157-195` (`main`):
+  - opens `raw_dir/"suivi_ao_2026.xlsx"` with `data_only=True` (:159);
+  - recomputes the J dates through `proc_rules.contract.j120_milestones`, keeping the
+    opening's time of day (:165-172);
+  - computes `evaluation_days = ((er or today) - se).days` on datetimes (:174),
+    dg_authorization_needed, `status_of` (:94-109), days_left_to_j120 and
+    board_after_j120, all as of `today`;
+  - writes `tenders_2026.json/.csv`. With zero rows it raises `IndexError` at :191
+    (`ser[0]`).
+- `tracking_xlsx.py:197-245`: `find_afi_j_columns` locates AFI's J columns by header
+  text in rows 1-7 (`_J_PATTERNS` :207-212). Column E, which repeats the J120 header
+  above text, is set aside by `_is_text_column` (:221-226). The importer's main path
+  never reads the J columns.
+- `modules/proc_importers/synthetic.py:34-45`: a second, partial map `COLUMNS` (16 keys).
+  `J_COLUMNS` holds W/X/Y/Z with AFI's J header texts (`J120_HEADER` at :42), and
+  `J_TEXT_COLUMN = "E"`. Nothing ties either to `COLS`.
 - `modules/proc_importers/service.py:31-60` (`run_import`): `today` is
-  `datetime.combine(get_settings().today(), ...)` (:33). Import runs xlsx, then clean
-  JSON, then `TenderLot.from_clean_rows`, then `contracts.replace_all`. It publishes an
-  event and writes an audit entry through `_write` (:77-87).
-- `modules/proc_importers/contract.py`: `SCHEMA = None`, `import_afi`,
-  `write_synthetic_dataset` and `write_demo_dataset` (lazy imports of the service).
+  `datetime.combine(get_settings().today(), ...)`. Import runs xlsx, then JSON, then
+  `TenderLot.from_clean_rows`, then `contracts.replace_all`. It also publishes an event
+  and writes an audit entry through `_write` (:77-87).
 
 **The platform's current state**
 
-- `modules/proc_contracts/contract.py:28-70`: `TenderLot` holds `id` ("11" or "11.2"),
-  `n: int`, lot_index, lot, row, reference, object, kind, nature, contract_days, every
-  step date as `datetime`, the J dates, and evaluation_days, days_left_to_j120,
-  board_after_j120, status, and location fields.
-- `contract.py:72-86` (`from_clean_rows`): ids are positional. Each id is n, plus `.k`
-  for the k-th row of a tender that has more than one row.
-- `list_tenders()` (`contract.py:113`) returns every lot in one call. Recorded step dates
-  are already in the lot row: `record_event` updates the lot and inserts the event in
-  one transaction, and `_step_update` recomputes the J dates when the opening changes.
-  (Explorer evidence: `proc_contracts/service.py` around `record_event`, and
-  `adapters/sql.py:184` `apply_event`.)
-- `modules/proc_contracts/service.py:106-122` (`derive_status`): the same rules as
-  `status_of`. `unsuccessful` is kept and never derived from dates.
+- `modules/proc_contracts/contract.py:28-70`: `TenderLot`. Ids are positional
+  (`from_clean_rows`, :72-86): n, or `n.k` for the k-th row of a tender that has several
+  rows.
+- `modules/proc_contracts/contract.py:193-198` `record_event(event, *, session, actor_kind)`
+  takes a `LifecycleEvent(lot_id, step, on, recorded_by, confirmed, correction, note)`
+  (:168-175). It raises `ReadOnlyStore` on the JSON store
+  (`adapters/json_files.py:26-28`).
+- `modules/proc_contracts/service.py:236-242`: `record_event` updates **only the lot
+  named in the event**. A step shared by the tender (opening, sent_for_evaluation) that
+  is recorded on one lot leaves its siblings unchanged. That is how a sibling ends up
+  blank while the tender row holds a date.
+- `service.py:172-176` `_step_update`: the recorded date is stored at midnight, and an
+  opening also rewrites the J dates.
+- `service.py:174-186` `with_derived_fields`: computes `evaluation_days` on calendar
+  dates (`er.date() - se.date()`, :178). It runs at import (on changed lots) and at
+  each event. `list_tenders` (`service.py:277-284`) returns stored values without
+  recomputing them, so status, evaluation_days, days_left_to_j120 and
+  dg_authorization_needed are snapshots from the last write.
+- `service.py:106-122` `derive_status`: the same rules as `status_of`. `unsuccessful`
+  is kept and never derived from dates.
 - `modules/proc_rules/contract.py` `j120_milestones(opening)` returns a `RuleResult`
-  with `rule_id="offer_validity_j120"`, `kind`, `status` and a value dict with j60, j90,
-  j120 and j120_minus_45.
+  with `rule_id`, `kind`, `status` and a value dict with j60, j90, j120 and
+  j120_minus_45.
 
-**Access, audit and logging**
+**Access, audit, logging and tests**
 
-- `app/access.py:44` `POLICY`, keyed by `(method, template)`. A route missing from it is
-  denied (`enforce_access`, :134). A wrong role gets
-  `403 {"detail": "Accès refusé pour votre rôle."}` and no session gets 401.
-  `READ_TENDERS` and the other named sets are at :18-35. The drafts download row is at
-  :85.
-- `app/tests/test_access.py:193` `LITERAL_MATRIX`, and the count at :273, which sums to
-  91 today. `SAMPLE_PARAMS` is at :55.
-- `app/api.py:67-71`: the router tuple, each included with `Depends(enforce_access)`.
-  The imports are at :15-31.
-- `modules/proc_drafts/adapters/http.py:89-99`: the download precedent. It returns
-  `Response(data, media_type=DOCX, headers={"Content-Disposition": ...})`, and the
-  docstring says "Downloading it sends nothing to anyone".
-- `modules/audit/contract.py`: `record(AuditEvent)`. `check_event` rejects
-  `FORBIDDEN_DETAIL_KEYS` (awardee, note, name, ...) in `details`. The pattern to copy is
-  `proc_importers/service.py:44-55`.
-- Logging: there is no request or response logging middleware in `app/` or `kernel/`.
-  Uvicorn's default access log records method, path and query string, never bodies.
-- `modules/identity/contract.py:41` `User(id, display_name, email, roles)`, and `:178`
-  `current_user(request)`.
-- `kernel/config.py:215` `Settings.today()` returns `as_of or date.today()`. Tests set
-  `AS_OF=2026-11-27`, `RASSED_TENDER_SOURCE=json` and a synthetic data folder
-  (`platform/conftest.py`).
+- `app/access.py:44` `POLICY`. An unlisted route is denied (`enforce_access`, :134). A
+  wrong role gets `403 {"detail": "Accès refusé pour votre rôle."}`, and no session gets
+  401. The named sets are at :18-35, and the drafts download row is at :85.
+- `app/tests/test_access.py:193` `LITERAL_MATRIX`. The count at :273 sums to 91 on this
+  base.
+- `app/api.py:67-71`: the router tuple, and the imports at :15-31.
+- `modules/proc_drafts/adapters/http.py:89-99`: the download precedent.
+- `modules/audit/contract.py`: `record(AuditEvent)`. `FORBIDDEN_DETAIL_KEYS` is checked in
+  `details`.
+- There is no request or response logging middleware in `app/` or `kernel/`. Uvicorn's
+  access log records method, path and query string.
+- `modules/identity/contract.py:41` `User(id, ...)`, and `:178` `current_user`.
+- `platform/conftest.py:20-21`: the whole suite runs with `AS_OF=2026-11-27` and
+  `RASSED_TENDER_SOURCE=json`.
+- `kernel/testing.py:120-149` `configured_database`: changes only `DATABASE_URL`, and
+  clears `get_settings`'s cache on entry and on exit.
+- `modules/proc_importers/tests/test_importers.py:25-35`: the integration pattern
+  (`temporary_database`, `upgrade`, `configured_database`).
 
 **What does not exist**
 
-- No export, writer or download of the tracking table anywhere. There is no
-  `StreamingResponse`, no xlsx media type, and no xlsx writer that returns bytes. The
-  only xlsx writers are `synthetic.py` and the test builders.
-- `proc_importers` has no HTTP adapter (`adapters/http.py` is absent), so no router to
-  mount.
-- No header text for the 20 `COLS` columns exists in code. Only the four J headers
-  (`synthetic.py:42-45`, `tracking_xlsx.py:206`) are known. AFI's other formula columns
-  ("days left", "evaluation days") have no known letter.
-- No formula-injection sanitiser anywhere.
-- No round-trip test, and no test tying `synthetic.COLUMNS` to `COLS`.
+- No export, writer or download of the tracking table. No xlsx writer returns bytes, and
+  `proc_importers` has no HTTP adapter.
+- No header text for the 20 data columns exists in code (resolved by the owner ruling
+  above). AFI's "days left" and "evaluation days" formula columns have no known letter.
+- No way in the sheet to say "this lot has no date for a shared step" that the importer
+  respects: every value that parses to None is inherited (:140-141).
+- No formula-injection sanitiser, no round-trip test, and no test tying
+  `synthetic.COLUMNS` to `COLS`.
 - No audit action for an export, and no export-specific role set.
-- No `NotImplementedError` stubs in the modules involved. Everything above is built
-  code.
+- No `NotImplementedError` stubs in the modules involved.
 
 ## Approach
 
-Put the export in **`proc_importers`**, the module that owns AFI's layout. Write the
-workbook with **openpyxl** (already a dependency, `pyproject.toml:22`), reading every
-position from the importer's own constants. Read the data from
-`proc_contracts.contract.list_tenders()`, which already holds recorded step dates. Serve
-it on **`GET /exports/tracking`** behind a new `POLICY` row, and write one content-free
-audit entry per export.
+Put the export in **`proc_importers`**, which owns AFI's layout. Write the workbook with
+openpyxl (already a dependency, `pyproject.toml:22`), reading every position from the
+importer's own constants. Read the data from `proc_contracts.contract.list_tenders()`,
+which holds the recorded step dates. Serve it on **`GET /exports/tracking`** behind a new
+`POLICY` row, and write one content-free audit entry per export.
 
-The layout:
+**Shared step dates on lot rows (the round-1 blocker).** A sibling lot can lack a shared
+date that its tender row holds, because `record_event` updates only one lot. Under the
+importer's inheritance, a blank cell, and every other value that parses to None, would
+come back as the tender row's date. That would invent a date nobody recorded.
 
-- **Sheet and rows.** Sheet `tracking_xlsx.SHEET`, header row 7, data from
-  `FIRST_ROW`.
-- **Data columns.** Each of the 20 data columns is at `COLS[key]`. The header label
-  comes from a new `HEADERS` dict whose keys must equal `COLS`'s keys.
-- **J columns.** The J columns sit at new constants `J_COLS` in `tracking_xlsx.py`,
-  taken from the letters and header texts `synthetic.py` already uses. Their headers keep
-  AFI's exact texts, so `find_afi_j_columns` still finds them.
-- **Column E.** Column E gets the J120 header and the text `"dd/mm/yyyy / N j"`, the
-  same as AFI's formula output.
-- **Lot rows.** The first row of a tender carries n, object, nature and contract_days.
-  The lot rows below it leave B, D, F and G blank, which is AFI's convention.
-- **Reference cell.** Column C is rebuilt so that `base_ref` and `lot_of` give back the
-  stored `reference` and `lot`.
-- **Sheet direction.** The sheet is right to left.
-- **Legend sheet.** A second sheet, `Rassed`, holds the export date, the row count, the
-  confidentiality label and, for each computed column, the rule id, kind and status
-  taken from `proc_rules`.
+The fix makes one narrow change to the importer:
 
-Rejected alternatives:
+- **The marker.** `tracking_xlsx.py` gets a constant `NO_DATE = "sans date / دون تاريخ"`.
+  `_parse_rows` does not inherit a shared date when the lot row's cell is exactly that
+  text after whitespace collapse.
+- **What the export writes.** The marker goes in exactly those cells: a lot row, a
+  shared step, the lot has no date, and the tender row has one.
 
-- **Filling AFI's own uploaded workbook as a template.** It needs an upload route, it
-  means handling AFI's formatting and formulas, and it lets real files flow through the
-  platform. The importer reads by letter only, so a fresh workbook at the same letters
-  round-trips just as well.
+Why this keeps AFI's real sheet safe:
+
+- The behaviour changes only for a cell holding this exact Rassed text, which AFI's
+  sheet does not contain.
+- A parametrized test pins that every other cell value still inherits: empty, blank,
+  the 1900 placeholder, other text, and the marker with extra text.
+- The `afi_data` test `test_raw_reimport_matches_committed_clean` checks the real file
+  locally.
+- The marker is also readable by a person at AFI: it states the lot has no date.
+
+The rejected alternatives for the blocker:
+
+- **Writing the 1900 placeholder and stopping inheritance on it.** AFI's own sheet uses
+  that placeholder, so importing the real file could change in ways this repository
+  cannot test.
+- **Accepting the inheritance.** It invents a date.
+
+**The rest of the layout:**
+
+- **Sheet and rows.** Sheet `SHEET`, header row 7, data from `FIRST_ROW`.
+- **Data columns.** The 20 data columns are at `COLS[key]`, with labels from the one
+  `HEADERS` constant (owner ruling).
+- **J columns.** The J columns are at new `J_COLS` constants, with AFI's exact J header
+  texts, so `find_afi_j_columns` still finds them.
+- **Column E.** It holds the text `"dd/mm/yyyy / N j"`.
+- **Secondary rows.** A secondary row leaves B, F and G blank. D is blank unless C is
+  blank: then D holds the lot's object, or the fixed text `LOT_ROW = "lot / قسط"` when
+  the object is empty, so the importer keeps the row.
+- **Direction and legend.** The sheet is right to left. A legend sheet `Rassed` labels
+  the computed columns with rule id, kind and status from `proc_rules`.
+
+Rejected:
+
+- **Filling AFI's uploaded original.** It needs an upload route, and real files would
+  pass through the platform.
 - **A CLI command.** The CLI has no role check (`app/cli.py`), so it would bypass the
-  permission table that the ruling requires.
+  permission table.
 
 ### Rules (each with the test that fails if it breaks)
 
-- **R1, round trip.** For every lot the importer can produce, importing the exported
-  workbook gives back the same lot. "The same" means equal on every `TenderLot` field
-  except `row`, `commission_file_complete` (no AFI column) and the four location fields
-  (not in AFI's sheet), with `today` equal to the export's `as_of`. Dates are compared to
-  the minute. Tests: `test_tracking_export.py::test_round_trip_of_the_synthetic_portfolio`,
-  `::test_round_trip_of_boundary_lots`.
-- **R2, single source of truth.** The writer holds no column letter, sheet name or row
-  number of its own. It reads `COLS`, `J_COLS`, `J_TEXT_COL`, `SHEET`, `HEADER_ROW`,
-  `FIRST_ROW` and `LAST_ROW` from `tracking_xlsx` at call time. Tests:
-  `test_tracking_layout.py::test_writer_follows_a_moved_column`,
-  `::test_every_importer_column_is_written_at_its_letter`,
-  `::test_headers_cover_exactly_the_importer_columns`,
-  `::test_synthetic_writer_agrees_with_the_importer_map`.
-- **R3, current state.** The export writes the values `list_tenders()` returns at
-  request time. Those values include step dates people recorded after the last import,
-  not the imported values. Tests:
-  `test_export_service.py::test_export_writes_the_current_lot_values`, and
-  `::test_recorded_steps_reach_the_export` (marked `integration`, Postgres).
-- **R4, computed values from code.** J60, J90, J120 and J120-45 are written as cell
-  values equal to the lot's stored `j*` fields, which come from
-  `proc_rules.j120_milestones`. No cell in the workbook is a formula. Every computed
-  column carries a comment saying it was computed by Rassed, with the rule id, and the
-  legend sheet lists rule id, kind and status. Tests:
-  `test_tracking_export.py::test_computed_columns_are_values_and_labelled`,
-  `test_export_service.py::test_j120_follows_a_recorded_opening` (integration).
-- **R5, authorised roles only.** Only `procurement_officer` and `director_general` get
-  the file. Every other role gets 403, and a request with no session gets 401. Tests:
-  `test_api_tracking_export.py::test_allowed_roles_get_the_workbook`,
-  `::test_other_roles_are_refused`, `::test_no_session_is_refused`, plus the literal
-  matrix in `test_access.py`.
-- **R6, never logged.** No log record emitted while exporting carries any cell content.
-  The route takes no query parameters, so the access log carries only method and path.
-  Error messages hold only fixed text, a lot id, a field name and counts. Tests:
-  `test_export_service.py::test_export_logs_no_content`,
-  `::test_errors_carry_no_cell_content`,
-  `test_api_tracking_export.py::test_route_takes_no_parameters`.
-- **R7, never sent.** Exporting publishes no event and calls no model, notifier or
-  network library. The bytes go only into the HTTP response, with
-  `Cache-Control: no-store`. Tests: `test_export_service.py::test_export_sends_nothing`
-  (a patched `bus.publish` raises), and `::test_export_code_imports_no_sender` (it scans
-  the imports of `tracking_export.py`, `adapters/http.py` and `service.py`).
-- **R8, audited without content.** Each export writes exactly one audit entry: action
-  `proc_importers.tracking_exported`, `actor` = the user's account id,
-  `actor_kind="user"`, and `details` with exactly `as_of`, `rows` and `cleaned_cells`.
-  If the audit write fails, no file is returned. The workbook's document properties name
-  no person (`creator="Rassed"`, `lastModifiedBy` empty). Tests:
-  `test_export_service.py::test_export_writes_one_content_free_audit_entry`,
-  `::test_audit_failure_returns_no_file`,
-  `test_tracking_export.py::test_workbook_properties_name_no_person`.
-- **R9, no formula injection.** Every text cell is written with `data_type = "s"`. A
-  text starting with `=`, `+`, `-`, `@`, tab or carriage return also gets
-  `quotePrefix = True`. The stored string is unchanged, so it round-trips, and the
-  sheet XML contains no `<f>` element. Test:
-  `test_tracking_export.py::test_formula_like_text_is_never_a_formula`.
-- **R10, limits.** More lots than the sheet holds (`LAST_ROW - FIRST_ROW + 1` = 51)
-  raises `TooManyLots`, and the route answers 409. A text over 32,767 characters, Excel's
-  cell limit, raises `CellTooLong(lot_id, field)`, also 409. Characters XML forbids
-  (openpyxl `ILLEGAL_CHARACTERS_RE`) are removed and counted in `cleaned_cells`, and R1
-  does not hold for those cells. Tests:
-  `test_tracking_export.py::test_capacity_boundary`,
-  `::test_text_length_boundary`, `::test_illegal_characters_are_removed_and_counted`,
-  `test_api_tracking_export.py::test_too_many_lots_is_409_without_content`.
+**R1, the round trip.**
 
-Known limit of R1, kept and tested rather than hidden: a lot row whose shared date
-(`SHARED_DATES`) is blank while its tender row has one comes back with the inherited
-date, because the importer fills it in (`tracking_xlsx.py:140-141`). The importer itself
-never produces such a lot. `test_round_trip_of_boundary_lots` asserts this inheritance by
-name, so a future change is visible.
+- **Domain.** R1 covers lots that the importer produced from a sheet, after any
+  sequence of `record_event` calls, with dates from 2000-01-01 on. Call this "the
+  domain".
+- **Process.** For a lot list L in the domain, run `write_tracking(L, as_of)`. Save the
+  bytes as `suivi_ao_2026.xlsx`. Run `tracking_xlsx.main(raw, clean, today=midnight(as_of))`
+  and `TenderLot.from_clean_rows` on the result. This gives a list L' with the same ids
+  as L.
+- **Fields that are equal, lot by lot.** For each lot these fields are equal:
+  - identity: `id`, `n`, `lot_index`, `lot`, `reference`;
+  - description: `object`, with None exported as an empty cell and read back as `""`
+    by importer convention; `kind`; `nature`; `contract_days`;
+  - dates: `plan_month`, `tuneps_insertion`, `opening`, `sent_for_evaluation`,
+    `evaluation_report`, `commission_submission`, `board_date`, `signature_date`,
+    `registration_date`, compared to the second, since microseconds are dropped on
+    write;
+  - commission and board: `commission_number`, `commission_opinion`, `board_number`,
+    `board_opinion`;
+  - award: `awardee`, except that an unsuccessful lot reads back the marker
+    `UNSUCCESSFUL`; `amount_tnd`, with NaN equal to NaN;
+  - computed: `j60`, `j90`, `j120`, `j120_minus_45`, `board_after_j120`.
+- **Status.** `status` is equal whenever the stored status is current at `as_of`
+  (`derive_status(lot, as_of) == lot.status`). That holds for every lot written by an
+  import or an event on `as_of`. Otherwise L' carries the status derived at `as_of`.
+- **Fields that are not compared**, with the reason:
+  - `row` (rows are packed);
+  - `commission_file_complete` (AFI's sheet has no column for it);
+  - `zone`, `governorate`, `directorate`, `location_status` (not in AFI's sheet);
+  - `evaluation_days`, `dg_authorization_needed`, `days_left_to_j120`. These are not
+    cells. The importer recomputes them as of the import day with its own formula (see
+    the separate finding under Risks).
+- **Tests:**
+  - `test_tracking_export.py::test_round_trip_of_the_synthetic_portfolio`
+  - `::test_round_trip_after_recorded_steps` (siblings with differing shared dates, as
+    `record_event` produces them)
+  - `::test_round_trip_of_boundary_lots`
+  - `::test_stale_status_is_rederived_at_as_of`
+
+**R2, no invented shared date.** When a lot row's shared date is None and its tender
+row's is not, the exported cell holds `NO_DATE`, and the re-imported lot has None.
+`_parse_rows` behaves exactly as before for every cell value other than `NO_DATE`.
+Tests:
+
+- `test_tracking_inheritance.py::test_no_date_marker_stops_inheritance`
+- `::test_inheritance_is_unchanged_for_any_other_value` (parametrized over None, `""`,
+  `"   "`, `datetime(1900, 1, 1)`, `"01/01/1900"`, `"n/a"`, `NO_DATE + " x"`)
+- `::test_marker_on_a_tender_row_or_unshared_column_reads_as_no_date`
+- `test_tracking_export.py::test_round_trip_after_recorded_steps`
+- the existing `test_tracking_rules.py`, `test_synthetic.py` and
+  `test_importers.py::test_import_synthetic_set_into_a_temporary_database`, unchanged.
+
+**R3, no lost row.** Every lot in the domain occupies one row that the importer keeps,
+so positional ids are preserved:
+
+- a tender row always carries n;
+- a secondary row carries a non-empty C, or else a non-empty D (the object, or
+  `LOT_ROW`).
+
+Tests: `test_tracking_export.py::test_reference_free_lot_rows_are_kept`, and
+`::test_round_trip_of_boundary_lots`.
+
+**R4, single source of truth.** The writer holds no column letter, sheet name or row
+number of its own. It reads `COLS`, `J_COLS`, `J_TEXT_COL`, `SHEET`, `HEADER_ROW`,
+`FIRST_ROW`, `LAST_ROW`, `HEADERS`, `NO_DATE` and `LOT_ROW` from `tracking_xlsx` at call
+time. Per the owner ruling, `HEADERS` covers exactly the importer's columns. Tests:
+
+- `test_tracking_layout.py::test_writer_follows_a_moved_column`
+- `::test_every_importer_column_is_written_at_its_letter`
+- `::test_headers_cover_exactly_the_importer_columns`
+- `::test_synthetic_writer_agrees_with_the_importer_map`
+- `::test_find_afi_j_columns_reads_the_export`
+
+**R5, current state.** The export writes what `list_tenders()` returns at request time,
+including step dates recorded after the last import. Tests:
+
+- `test_export_service.py::test_export_writes_the_current_lot_values`
+- `::test_recorded_steps_reach_the_export` (marked `integration`)
+
+**R6, computed values from code.** The J cells hold the lot's stored `j*` values, which
+come from `proc_rules.j120_milestones`. No cell in the workbook is a formula. Each
+computed column carries a "calculé par Rassed" comment with rule id, kind and status,
+and the legend sheet lists them. Tests:
+
+- `test_tracking_export.py::test_computed_columns_are_values_and_labelled`
+- `test_export_service.py::test_j120_follows_a_recorded_opening` (marked `integration`)
+
+**R7, authorised roles only.** `procurement_officer` and `director_general` get the file.
+Every other role gets 403, and a request with no session gets 401. Tests:
+
+- `test_api_tracking_export.py::test_allowed_roles_get_the_workbook`
+- `::test_other_roles_are_refused`
+- `::test_no_session_is_refused`
+- the literal matrix in `test_access.py`
+
+**R8, never logged.** No log record emitted during an export contains any cell text or
+amount. The route takes no query or path parameters. Error messages hold only fixed text,
+a lot id, a field name and counts. Tests:
+
+- `test_export_service.py::test_export_logs_no_content`
+- `::test_errors_carry_no_cell_content`
+- `test_api_tracking_export.py::test_route_takes_no_parameters`
+
+**R9, never sent.** An export publishes no event and imports no model, notifier or
+network library. The bytes go only into the HTTP response, with
+`Cache-Control: no-store`. Tests:
+
+- `test_export_service.py::test_export_sends_nothing`
+- `::test_export_code_imports_no_sender`
+
+**R10, audited without content.** Each successful export writes exactly one audit entry,
+`proc_importers.tracking_exported`. Its `actor` is the account id, and `details` has
+exactly the keys `as_of`, `rows` and `cleaned_cells`. If the audit write fails, no file
+is returned. The document properties name no person. Tests:
+
+- `test_export_service.py::test_export_writes_one_content_free_audit_entry`
+- `::test_audit_failure_returns_no_file`
+- `test_tracking_export.py::test_workbook_properties_name_no_person`
+
+**R11, no formula injection.** Every text cell is written with `data_type = "s"`. Text
+starting with `=`, `+`, `-`, `@`, tab or carriage return also gets `quotePrefix = True`.
+The stored string is unchanged, and no worksheet XML part contains an `<f>` element.
+Test: `test_tracking_export.py::test_formula_like_text_is_never_a_formula`.
+
+**R12, refusals and limits.** All of these raise subclasses of `TrackingExportError`,
+and the route answers each with 409 and a fixed message:
+
+- **Empty table.** An empty table raises `EmptyTable`. The real importer cannot read a
+  headers-only sheet (`tracking_xlsx.py:191`), and that failure is what protects the
+  platform from wiping every lot on an empty file. So the export refuses it rather than
+  produce a file the import rejects.
+- **Capacity.** More than `MAX_LOTS = LAST_ROW - FIRST_ROW + 1` (51) lots raises
+  `TooManyLots`.
+- **Cell length.** A text over 32,767 characters raises `CellTooLong(lot_id, field)`.
+- **Early dates.** A date before 2000-01-01 raises `DateOutOfRange(lot_id, field)`,
+  because the importer would silently drop it.
+- **Illegal characters.** Characters XML forbids are removed and counted in
+  `cleaned_cells`. R1 does not hold for those cells, so they are excluded from R1's
+  domain.
+- **Non-finite amounts.** NaN and infinite amounts are written as the text `"nan"`,
+  `"inf"` or `"-inf"`, which `parse_amount` reads back identically. A numeric NaN cell
+  would be saved empty and lost.
+
+Tests:
+
+- `test_tracking_export.py::test_empty_table_is_refused`
+- `::test_capacity_boundary`
+- `::test_text_length_boundary`
+- `::test_date_range_boundary`
+- `::test_illegal_characters_are_removed_and_counted`
+- `::test_non_finite_amounts_round_trip`
+- `test_api_tracking_export.py::test_refusals_are_409_without_content`
 
 ## Work units
 
-### U1: Layout constants and the pure workbook writer
+### U1: The importer's no-date marker and layout constants
 
 - **Module:** `platform/modules/proc_importers`
 - **Depends on:** none
 - **Files** (exhaustive):
-  - `platform/modules/proc_importers/adapters/tracking_xlsx.py` (constants only)
+  - `platform/modules/proc_importers/adapters/tracking_xlsx.py`
+  - `platform/modules/proc_importers/tests/test_tracking_inheritance.py` (new)
+- **Change:**
+  1. **Constants.** Add these to `tracking_xlsx.py`, next to `COLS`:
+     - `HEADER_ROW = 7`.
+     - `J_COLS: dict[str, tuple[str, str]]`, with keys `j60`, `j90`, `j120` and
+       `j120_minus_45`. The `(letter, header)` pairs are copied from
+       `synthetic.py:42-45`: `W`/`"J60"`, `X`/`"J90"`, `Y`/the exact `J120_HEADER` string
+       (trailing space, typographic apostrophe), and `Z`/`"J120 (-45j)"`.
+     - `J_TEXT_COL = "E"`.
+     - `HEADERS: dict[str, str]`, one `"<French> / <Arabic>"` label per `COLS` key, with
+       the comment "Rassed's labels (owner ruling); AFI's exact header texts replace this
+       constant when supplied".
+     - `NO_DATE = "sans date / دون تاريخ"` and `LOT_ROW = "lot / قسط"`.
+     - `MAX_LOTS = LAST_ROW - FIRST_ROW + 1`.
+     - `NATURE_RAW = {v: k for k, v in NATURE.items()}`.
+  2. **The marker check.** Add `def is_no_date(v) -> bool`. It returns True only when
+     `isinstance(v, str)` and `" ".join(v.split()) == NO_DATE`.
+  3. **Inheritance.** In `_parse_rows`, change the inheritance condition at :140 to
+     `if r[k] is None and cell("n") is None and k in SHARED_DATES and not is_no_date(cell(k)):`.
+     Change nothing else in the parser, `main`, `parse_date` or the J-column tools.
+- **Tests** in `test_tracking_inheritance.py`. They build workbooks with openpyxl into
+  `tmp_path`, with the `put` and `build` style of `test_tracking_rules.py:16-30` and
+  :223:
+  - `test_no_date_marker_stops_inheritance`: a tender row with an opening and
+    sent_for_evaluation, and a lot row with `NO_DATE` in Q and blank O. The lot gets
+    sent_for_evaluation None and inherits the opening. Fails before the change.
+  - `test_inheritance_is_unchanged_for_any_other_value`: parametrized over None, `""`,
+    `"   "`, `datetime(1900, 1, 1)`, `"01/01/1900"`, `"n/a"` and `NO_DATE + " x"`. In
+    each case the lot inherits the tender row's date, which pins today's behaviour.
+  - `test_marker_with_extra_whitespace_is_still_the_marker`.
+  - `test_marker_on_a_tender_row_or_unshared_column_reads_as_no_date`: the marker in
+    the evaluation_report column, or on a tender row, gives None and nothing else
+    changes.
+- **Done when:**
+  - `cd platform && pytest modules/proc_importers -rs && lint-imports` is green;
+  - the existing `test_tracking_rules.py`, `test_synthetic.py` and `test_demo.py` are
+    unchanged and green;
+  - the owner runs the `afi_data` tests locally before merge (see Verification).
+
+### U2: The pure workbook writer
+
+- **Module:** `platform/modules/proc_importers`
+- **Depends on:** U1 (reads its constants and `is_no_date` semantics)
+- **Files** (exhaustive):
   - `platform/modules/proc_importers/adapters/tracking_export.py` (new)
   - `platform/modules/proc_importers/tests/test_tracking_export.py` (new)
   - `platform/modules/proc_importers/tests/test_tracking_layout.py` (new)
-- **Change:**
-  1. **Constants in `tracking_xlsx.py`.** Add these next to `COLS`, and change no
-     parsing behaviour:
-     - `HEADER_ROW = 7`.
-     - `J_COLS: dict[str, tuple[str, str]]`, mapping `j60`, `j90`, `j120` and
-       `j120_minus_45` to `(letter, header)`. Take the letters and texts from
-       `synthetic.py:42-45` (`W`, `X`, `Y`, `Z`; `"J60"`, `"J90"`, the exact
-       `J120_HEADER` string with its trailing space and typographic apostrophe,
-       `"J120 (-45j)"`).
-     - `J_TEXT_COL = "E"`.
-     - `HEADERS: dict[str, str]`, with one short bilingual label per `COLS` key, in the
-       form `"<French> / <Arabic>"` (for example `"Date d'ouverture / تاريخ فتح العروض"`).
-       These are Rassed's labels, not AFI's (see open questions).
-     - `MAX_LOTS = LAST_ROW - FIRST_ROW + 1`.
-     - `NATURE_RAW = {v: k for k, v in NATURE.items()}`.
-
-     `synthetic.py` is not edited. U1's layout test pins its agreement instead.
-  2. **The writer, in new `tracking_export.py`.** Define:
-     - The errors: `class TrackingExportError(ValueError)`;
-       `class TooManyLots(TrackingExportError)` with `count` and `capacity`;
-       `class CellTooLong(TrackingExportError)` with `lot_id` and `field`. Messages are
-       fixed French text plus those values only.
-     - `@dataclass(frozen=True) class ComputedLabel: rule_id: str; kind: str; status: str`.
-     - `@dataclass(frozen=True) class Workbook: content: bytes; rows: int; cleaned_cells: int`.
-     - `def reference_cell(reference: str | None, lot: str | None) -> str | None`.
-       Return `reference` unchanged when `lot` is None or `lot_of(reference) == lot`.
-       Otherwise return `f"{reference} - القسط {lot}"`. When `reference` is None and
-       `lot` is set, return `f"القسط {lot}"`.
-     - `def write_tracking(lots: Sequence[TenderLot], as_of: date, label: ComputedLabel) -> Workbook`.
-       Import `TenderLot` from `modules.proc_contracts.contract`. Read every position
-       through the module object (`tracking_xlsx.COLS[...]`, not
-       `from ... import COLS`), so R2's monkeypatch test can move a column.
-  3. **`write_tracking` behaviour:**
-     - **Capacity.** Raise `TooManyLots` when `len(lots) > tracking_xlsx.MAX_LOTS`.
-     - **Order.** Group lots by `n`. Order the groups by the smallest `row` in the group
-       (None last), then by `n`. Within a group, order by `lot_index`, with None first.
-     - **Tender row.** The first row of a group writes `n` (B), object (D), nature
-       (F, through `NATURE_RAW`, else the stored value), contract_days (G) and every
-       date. Lot rows leave B, D, F and G empty. They write each `SHARED_DATES` date only
-       when it is not None and differs from the group's first row. They write every
-       other date always.
-     - **C, AA, AE, AC, AG.** Column C takes `reference_cell(...)`. The commission and
-       board numbers and opinions are written as text.
-     - **Awardee (AD).** Write the awardee. When `status == "unsuccessful"` and the
-       awardee is empty, write `tracking_xlsx.UNSUCCESSFUL` instead.
-     - **Amount (AJ).** Write `amount_tnd` as a number, or leave it empty when None.
-     - **Dates.** Write each date as a `datetime` cell with number format `dd/mm/yyyy`,
-       or `dd/mm/yyyy hh:mm` when the time is not midnight. None is written as an empty
-       cell.
-     - **J columns.** Write `j60`, `j90`, `j120` and `j120_minus_45` at `J_COLS` letters
-       as date cells, on every row that has them. Write column E as
-       `f"{j120:%d/%m/%Y} / {(j120.date() - as_of).days} j"`, and leave it empty when
+- **Change.** In `tracking_export.py`:
+  1. **Errors.** `class TrackingExportError(ValueError)`, with the subclasses
+     `EmptyTable`, `TooManyLots(count, capacity)`, `CellTooLong(lot_id, field)` and
+     `DateOutOfRange(lot_id, field)`. Messages are fixed French text plus those values
+     only.
+  2. **Types.** `@dataclass(frozen=True) ComputedLabel(rule_id: str, kind: str, status: str)`
+     and `@dataclass(frozen=True) Workbook(content: bytes, rows: int, cleaned_cells: int)`.
+  3. **`reference_cell(reference, lot) -> str | None`.**
+     - Return None when `reference` is None.
+     - Return `reference` unchanged when `lot` is None or `lot_of(reference) == lot`.
+     - Otherwise return `f"{reference} - القسط {lot}"`.
+  4. **`write_tracking(lots, as_of, label) -> Workbook`.** Import `TenderLot` from
+     `modules.proc_contracts.contract`. Read every layout value through the module object
+     (`tracking_xlsx.COLS[...]`), never with `from ... import COLS`.
+     - **Refusals first.** Raise `EmptyTable` for `[]`, and `TooManyLots` above
+       `MAX_LOTS`.
+     - **Order.** Group by `n`. Order the groups by the smallest `row` (None last), then
+       by `n`. Within a group, order by `lot_index`, None first. Rows are packed from
+       `FIRST_ROW`.
+     - **Tender row (first of a group).** Write B=n, D=object (None when empty),
+       F=`NATURE_RAW.get(nature, nature)`, G=contract_days, and every date.
+     - **Secondary row: B, F and G** stay empty.
+     - **Secondary row: C and D.** C is `reference_cell(...)`. When that is None, D is
+       the object if it is non-empty, else `LOT_ROW`. Otherwise D stays empty.
+     - **Secondary row: shared dates.** For each date in `SHARED_DATES`:
+       - the lot's value when it is not None and differs from the tender row's;
+       - empty when it equals the tender row's;
+       - `NO_DATE`, as text, when the lot's value is None and the tender row's is not;
+       - empty when both are None.
+     - **Secondary row: other dates.** Written always.
+     - **Dates.** Write a `datetime` cell with microseconds dropped, using number format
+       `dd/mm/yyyy`, or `dd/mm/yyyy hh:mm:ss` when the time is not midnight. Raise
+       `DateOutOfRange` for a year before 2000.
+     - **AA, AC, AE, AG.** Write the numbers and opinions as text.
+     - **AD.** When `status == "unsuccessful"`, write `UNSUCCESSFUL`. Otherwise write the
+       awardee.
+     - **AJ.** None is empty. A finite amount is written as a number. A non-finite
+       amount is written as text: `str(x)`, which gives `"nan"`, `"inf"` or `"-inf"`.
+     - **J columns.** Write the lot's `j60`, `j90`, `j120` and `j120_minus_45` at the
+       `J_COLS` letters as date cells.
+     - **Column E.** `f"{j120:%d/%m/%Y} / {(j120.date() - as_of).days} j"`, or empty when
        j120 is None or the status is signed or unsuccessful.
-     - **Header row.** Row `HEADER_ROW` gets `HEADERS[k]` at each `COLS[k]` and the J
-       headers at `J_COLS`. It gets the J120 header at E only when at least one E cell is
-       filled, so that `find_afi_j_columns` stays unambiguous on a table with no J120.
-       Each J header and the E header carry an openpyxl `Comment` (author `"Rassed"`):
-       "Valeur calculée par Rassed (règle {rule_id}, {kind}, {status}) : une valeur, pas
-       une formule."
+     - **Header row `HEADER_ROW`.** `HEADERS[k]` at each `COLS[k]`, and the J headers at
+       `J_COLS`. The J120 header goes at E only when at least one E cell is filled. Each
+       J and E header carries a `Comment` (author `"Rassed"`): "Valeur calculée par
+       Rassed (règle {rule_id}, {kind}, {status}) : une valeur, pas une formule."
      - **Banner and sheet view.** A1 holds "Rassed : suivi des appels d'offres au
-       {as_of:%d/%m/%Y} (CONFIDENTIEL)". It must not match `_J_PATTERNS`. Set
-       `ws.sheet_view.rightToLeft = True`.
-     - **Legend sheet `Rassed`.** It holds the as_of, the row count, "Confidentiel :
-       ne pas transmettre hors de l'AFI", and one line per computed column (J60, J90,
-       J120, J120-45, E) with `label.rule_id`, `label.kind` and `label.status`. It holds
-       no lot data.
-     - **Text cells.** One helper writes every text cell. It removes `ILLEGAL_CHARACTERS_RE`
-       matches and counts each changed cell. It raises `CellTooLong` when the result is
-       over 32,767 characters. It sets `cell.value`, then `cell.data_type = "s"`, and sets
-       `cell.quotePrefix = True` when the text starts with one of `= + - @ \t \r`.
-     - **Properties and output.** Set `wb.properties.creator = "Rassed"` and
-       `lastModifiedBy = None`. Save to a `BytesIO` and return the bytes. Nothing is
-       logged.
-  4. **Round-trip helper, test-local** (in `test_tracking_export.py`). Write the bytes
-     to `tmp/raw/suivi_ao_2026.xlsx` and call
-     `tracking_xlsx.main(raw, clean, today=datetime.combine(as_of, time()))`. Read
-     `tenders_2026.json` back through `TenderLot.from_clean_rows`, then compare by id.
-     The empty table cannot go through `main`, which fails at :191 with zero rows, so
-     test it through `_parse_rows`.
-- **Tests** (all fail before, since nothing exists):
-  - **`test_tracking_export.py`:**
-    - `test_round_trip_of_the_synthetic_portfolio`: run `write_synthetic_dataset` into
-      tmp, import its raw workbook through `main`, export, re-import, and check that
-      every compared field is equal (R1).
-    - `test_round_trip_of_boundary_lots`: hand-built lots covering
-      - every status;
-      - a tender with three lots;
-      - a lot with no dates at all;
-      - a lot with only an opening;
-      - an unsuccessful lot with no awardee (it comes back unsuccessful);
-      - dates on 31/12 at 23:59, 01/01, 29/02/2028 and 31/01, and an opening with a time
-        of day;
-      - a non-pattern reference that contains its lot label;
-      - an amount of 0 and a large amount;
-      - the documented shared-date inheritance case.
-    - `test_reference_cell_inverts_the_importer` (parametrized, against `base_ref` and
-      `lot_of`).
-    - `test_arabic_and_french_text_round_trip` (Arabic object, French opinion with
-      accents and typographic apostrophes, mixed scripts, an RTL mark).
-    - `test_formula_like_text_is_never_a_formula`: values `"=1+1"`, `"+216"`, `"-5"`,
-      `"@SUM(A1)"`, `"=HYPERLINK(\"x\")"` and `"\t=1"` in object, awardee and
-      opinion. Reloaded with `data_only=False`, every cell has `data_type != "f"`, every
-      value is identical, and no `xl/worksheets/*.xml` in the zip contains `<f>`. They
-      round-trip (R9).
-    - `test_text_length_boundary` (32,767 round-trips, 32,768 raises `CellTooLong`).
-    - `test_capacity_boundary` (`MAX_LOTS` lots pass, `MAX_LOTS + 1` raises
-      `TooManyLots`).
-    - `test_illegal_characters_are_removed_and_counted`.
-    - `test_computed_columns_are_values_and_labelled` (J cells equal the lot's `j*`, E
-      text, header comments, legend lines, no formula anywhere).
-    - `test_empty_table_has_headers_and_no_lot` (`_parse_rows` returns `[]`).
-    - `test_workbook_properties_name_no_person`.
-  - **`test_tracking_layout.py`:**
-    - `test_every_importer_column_is_written_at_its_letter` (one lot with a distinct
-      value per `COLS` key, each read back at `f"{COLS[k]}{FIRST_ROW}"`).
-    - `test_writer_follows_a_moved_column` (monkeypatch `tracking_xlsx.COLS` so that
-      object sits at `H`; the export writes the object at `H8` and nothing at `D8`).
-    - `test_sheet_name_and_rows_come_from_the_importer`.
-    - `test_headers_cover_exactly_the_importer_columns` (`HEADERS.keys() == COLS.keys()`).
-    - `test_find_afi_j_columns_reads_the_export` (returns the `J_COLS` letters, both on
-      the synthetic portfolio and on a table with no opening).
-    - `test_synthetic_writer_agrees_with_the_importer_map` (`synthetic.COLUMNS` is a
-      subset of `COLS` with the same letters, and `synthetic.J_COLUMNS` letters and
-      headers equal `J_COLS`).
-- **Done when:** `cd platform && pytest modules/proc_importers -rs && lint-imports` is
-  green, and the existing `test_tracking_rules.py`, `test_synthetic.py` and
-  `test_demo.py` are unchanged and green.
+       {as_of:%d/%m/%Y} (CONFIDENTIEL)". Set `rightToLeft = True`.
+     - **Legend sheet `Rassed`.** It holds as_of, the row count, "Confidentiel : ne pas
+       transmettre hors de l'AFI", and one line per computed column with
+       rule_id/kind/status. No lot data.
+     - **Text helper.** Every text cell goes through one helper:
+       - it removes `openpyxl.cell.cell.ILLEGAL_CHARACTERS_RE` matches and counts each
+         changed cell;
+       - it raises `CellTooLong` above 32,767 characters;
+       - it sets the value and `data_type = "s"`;
+       - it sets `quotePrefix = True` when the text starts with `= + - @ \t \r`.
+     - **Properties.** `creator = "Rassed"`, `lastModifiedBy = None`.
+     - **Output.** Save to `BytesIO`. Log nothing.
+- **Tests.** The round-trip helper is test-local:
+  - write the bytes as `tmp/raw/suivi_ao_2026.xlsx`;
+  - run `tracking_xlsx.main(raw, clean, today=datetime.combine(as_of, time()))`;
+  - read `tenders_2026.json` through `TenderLot.from_clean_rows`;
+  - compare by id on R1's field list, through one `assert_round_trip(before, after)`
+    helper that lists those fields explicitly.
 
-### U2: Export service, contract and HTTP adapter
+  `test_tracking_export.py`:
+  - `test_round_trip_of_the_synthetic_portfolio`: run `write_synthetic_dataset` into
+    `tmp_path`, import it through `main`, export, re-import, and apply R1.
+  - `test_round_trip_after_recorded_steps`. Start from the synthetic lots. Use
+    `model_copy` to apply what `record_event` produces, written out explicitly in the
+    test:
+    - the step date at midnight;
+    - J dates from `j120_milestones` for an opening;
+    - status re-derived, written as the expected literal.
+
+    Cases: a sent_for_evaluation on the first lot of a multi-lot tender only; an opening
+    on a second lot only; a corrected date on a sibling. Assert R1, and that each
+    untouched sibling has None (R2).
+  - `test_round_trip_of_boundary_lots`, with hand-built lots covering:
+    - every status;
+    - a tender with three lots;
+    - a lot with no dates;
+    - a lot with only an opening;
+    - an unsuccessful lot with an awardee of None;
+    - dates 31/12 at 23:59:59, 01/01, 29/02/2028 and 31/01, and a time of day on the
+      opening;
+    - a non-pattern reference that contains its lot label;
+    - amounts 0, 1234567.89, 0.30000000000000004 and None;
+    - object None.
+  - `test_stale_status_is_rederived_at_as_of`: a lot stored as "published" whose opening
+    equals `as_of` comes back "opened".
+  - `test_reference_free_lot_rows_are_kept`: a secondary lot with reference None, with a
+    non-empty object, and with an empty object. Ids and the lot count are unchanged (R3).
+  - `test_reference_cell_inverts_the_importer` (parametrized, against `base_ref` and
+    `lot_of`).
+  - `test_arabic_and_french_text_round_trip`.
+  - `test_formula_like_text_is_never_a_formula`: values `"=1+1"`, `"+216"`, `"-5"`,
+    `"@SUM(A1)"`, `"=HYPERLINK(\"x\")"` and `"\t=1"` in object, awardee and opinion.
+    Reloaded with `data_only=False`, no cell has `data_type == "f"`, every value is
+    identical, and no `xl/worksheets/*.xml` contains `<f>`. They round-trip (R11).
+  - `test_empty_table_is_refused`, `test_capacity_boundary` (51 passes, 52 raises), and
+    `test_text_length_boundary` (32,767 round-trips, 32,768 raises).
+  - `test_date_range_boundary` (2000-01-01 round-trips, 1999-12-31 raises).
+  - `test_illegal_characters_are_removed_and_counted`.
+  - `test_non_finite_amounts_round_trip` (nan, inf and -inf come back the same; NaN is
+    compared with `math.isnan`).
+  - `test_computed_columns_are_values_and_labelled`.
+  - `test_workbook_properties_name_no_person`.
+
+  `test_tracking_layout.py`:
+  - `test_every_importer_column_is_written_at_its_letter`.
+  - `test_writer_follows_a_moved_column`: monkeypatch `tracking_xlsx.COLS` so object
+    sits at `H`. The export writes it at `H8` and nothing at `D8`.
+  - `test_sheet_name_and_rows_come_from_the_importer`.
+  - `test_headers_cover_exactly_the_importer_columns` (`HEADERS.keys() == COLS.keys()`,
+    every label non-empty).
+  - `test_find_afi_j_columns_reads_the_export`: it returns the `J_COLS` letters on the
+    synthetic portfolio, and does not raise on a table where no lot has an opening.
+  - `test_synthetic_writer_agrees_with_the_importer_map`: `synthetic.COLUMNS` is a subset
+    of `COLS` with the same letters, and `synthetic.J_COLUMNS` letters and headers equal
+    `J_COLS`.
+- **Done when:** `cd platform && pytest modules/proc_importers -rs && lint-imports` is
+  green.
+
+### U3: Export service, contract and HTTP adapter
 
 - **Module:** `platform/modules/proc_importers`
-- **Depends on:** U1 (imports `write_tracking`, the errors and `ComputedLabel`)
+- **Depends on:** U2
 - **Files** (exhaustive):
   - `platform/modules/proc_importers/contract.py`
   - `platform/modules/proc_importers/service.py`
@@ -402,19 +557,17 @@ name, so a future change is visible.
   - `platform/modules/proc_importers/tests/test_export_service.py` (new)
 - **Change:**
   1. **`contract.py`.** Add the model
-     `class TrackingExport(BaseModel): file_name: str; as_of: date; rows: int; content: bytes`.
-     Re-export the errors with
-     `from modules.proc_importers.adapters.tracking_export import TrackingExportError, TooManyLots, CellTooLong`.
-     Add `def export_tracking(actor: str) -> TrackingExport`, which imports the service
-     lazily like `import_afi`. Docstring: "AFI's tracking sheet filled from the current
-     state; confidential; nothing is sent or logged."
+     `TrackingExport(BaseModel): file_name: str; as_of: date; rows: int; content: bytes`.
+     Re-export `TrackingExportError`, `EmptyTable`, `TooManyLots`, `CellTooLong` and
+     `DateOutOfRange` from `adapters.tracking_export`. Add
+     `def export_tracking(actor: str) -> TrackingExport`, which imports the service
+     lazily.
   2. **`service.py`, `export_tracking(actor)`:**
-     - Take `as_of = get_settings().today()` and read `lots = contracts.list_tenders()`.
-     - Build the label: `r = j120_milestones(as_of)` from `modules.proc_rules.contract`,
-       and `label = ComputedLabel(r.rule_id, r.kind, r.status)`. This reads the rule's
-       metadata only.
+     - Take `as_of = get_settings().today()` and `lots = contracts.list_tenders()`.
+     - Build the label: `r = j120_milestones(as_of)` from `modules.proc_rules.contract`
+       (only its metadata is used), and `label = ComputedLabel(r.rule_id, r.kind, r.status)`.
      - Call `wb = tracking_export.write_tracking(lots, as_of, label)`.
-     - Record the audit entry through the existing `_write`:
+     - Record the audit entry with `_write(audit.AuditEvent(...))`:
        - `dedupe_key=f"proc_importers.tracking_exported:{uuid4().hex}"`
        - `at=datetime.now(timezone.utc)`
        - `actor=actor`, `actor_kind="user"`
@@ -423,96 +576,88 @@ name, so a future change is visible.
        - `sources=[audit.SourceRef(kind="record", ref="proc_contracts.tender_lots")]`
        - `details={"as_of": as_of.isoformat(), "rows": wb.rows, "cleaned_cells": wb.cleaned_cells}`
      - Return `TrackingExport(file_name=f"suivi_ao_rassed_{as_of:%Y-%m-%d}.xlsx", ...)`.
-     - Publish no event and log nothing. If `_write` raises, nothing is returned.
-  3. **`adapters/http.py`.** Create
-     `router = APIRouter(tags=["exports"])` with
-     `@router.get("/exports/tracking")`. The handler is
-     `def get_tracking_export(user: User = Depends(identity.current_user)) -> Response`
-     and takes no other parameter. It calls `contract.export_tracking(actor=user.id)`.
-     `TooManyLots` and `CellTooLong` become `HTTPException(409, str(exc))`. Return
-     `Response(content, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": f'attachment; filename="{file_name}"', "Cache-Control": "no-store"})`.
+     - Publish no event and log nothing.
+  3. **`adapters/http.py`.** Create `router = APIRouter(tags=["exports"])` and
+     `@router.get("/exports/tracking")` with
+     `def get_tracking_export(user: User = Depends(identity.current_user)) -> Response`.
+     It takes no other parameter. It catches `TrackingExportError` and raises
+     `HTTPException(409, str(exc))`. It returns the xlsx media type with
+     `Content-Disposition: attachment; filename="..."` and `Cache-Control: no-store`.
      Docstring: "AFI's tracking table, built by code. Downloading it sends nothing to
      anyone."
 - **Tests** in `test_export_service.py`:
-  - `test_export_writes_the_current_lot_values`: monkeypatch `list_tenders`, as seen
-    from `service.py`, to return the synthetic lots with one `evaluation_report` changed
-    (as a recorded step leaves it). The exported cell at `COLS["evaluation_report"]` holds
-    the changed date (R3).
-  - `test_recorded_steps_reach_the_export` (`@pytest.mark.integration`, using
-    `kernel.testing.temporary_database` as in `test_importers.py:25-31`):
-    - import the synthetic set;
-    - record a `sent_for_evaluation` date and, on another lot, an `opening` date, through
-      the proc_contracts contract function that `POST /lots/{lot_id}/events` calls
-      (`proc_contracts/adapters/http.py:121`);
-    - export;
-    - the exported cells hold the recorded dates, not the file's (R3).
+  - `test_export_writes_the_current_lot_values`: monkeypatch `service.contracts.list_tenders`
+    to return the synthetic lots with one `evaluation_report` changed. The exported cell
+    holds the changed date (R5).
+  - `test_recorded_steps_reach_the_export` (`@pytest.mark.integration`). It follows
+    `test_importers.py:25-35`, with the store selection made explicit:
+    - Call `monkeypatch.setenv("RASSED_TENDER_SOURCE", "db")` **before**
+      `with configured_database(url):`, which clears the settings cache on entry.
+    - In a `finally` after the block, call
+      `monkeypatch.setenv("RASSED_TENDER_SOURCE", "json")` and
+      `get_settings.cache_clear()`.
+    - Inside the block:
+      - `upgrade`, then `import_afi()`;
+      - `record_event(LifecycleEvent(lot_id=<first lot of a multi-lot tender>, step="sent_for_evaluation", on=..., recorded_by="test", confirmed=True))`;
+      - on another lot, a `record_event` for `opening`;
+      - then `export_tracking("test")`.
+    - The cells hold the recorded dates. The untouched sibling's Q cell holds `NO_DATE`.
+      Re-importing the bytes through `main` gives that sibling None (R2, R5).
   - `test_j120_follows_a_recorded_opening` (integration, same setup): the J120 cell
-    equals `j120_milestones(opening).value["j120"]` (R4).
-  - `test_export_writes_one_content_free_audit_entry`: uses the memory audit store, as
-    the root conftest sets. There is one new entry. `details.keys() == {"as_of", "rows",
-    "cleaned_cells"}`, and its JSON holds none of the marker texts placed in an object,
-    awardee and opinion (R8).
+    equals `j120_milestones(opening).value["j120"]` (R6).
+  - `test_export_writes_one_content_free_audit_entry`: one new entry, `details.keys() ==
+    {"as_of", "rows", "cleaned_cells"}`, and its JSON holds none of the marker texts
+    planted in object, awardee and opinion (R10).
   - `test_audit_failure_returns_no_file`: with `audit.record` patched to raise,
-    `export_tracking` raises `AuditWriteFailed` (R8).
-  - `test_export_logs_no_content`: `caplog.set_level(DEBUG)` on the root logger and
-    `"openpyxl"`. With marker texts and an amount in the lots, no marker appears in
-    `caplog.text` (R6).
-  - `test_errors_carry_no_cell_content`: the messages of `CellTooLong` and `TooManyLots`
-    hold no lot text (R6).
-  - `test_export_sends_nothing`: patch `kernel.events.bus.publish` to raise; the export
-    still succeeds (R7).
+    `export_tracking` raises (R10).
+  - `test_export_logs_no_content`: `caplog` at DEBUG on the root logger and
+    `"openpyxl"`. No planted marker text or amount appears (R8).
+  - `test_errors_carry_no_cell_content` (R8).
+  - `test_export_sends_nothing`: `kernel.events.bus.publish` patched to raise, and the
+    export succeeds (R9).
   - `test_export_code_imports_no_sender`: an `ast` scan of `adapters/tracking_export.py`,
-    `adapters/http.py` and `service.py` finds no import of `modules.inference`,
-    `modules.guards`, `httpx`, `requests`, `smtplib`, `socket`, `urllib` or `telegram`,
-    and no name containing `notify` (R7).
+    `adapters/http.py` and the import block of `service.py` finds no import of
+    `modules.inference`, `modules.guards`, `httpx`, `requests`, `smtplib`, `socket`,
+    `urllib` or `telegram`, and no name containing `notify` (R9).
 - **Done when:** `cd platform && pytest modules/proc_importers -rs && lint-imports` is
-  green. The integration tests run in CI, where Postgres is up.
+  green, and the integration tests pass with Postgres up (CI starts it). Without
+  Postgres they skip the way `test_importers.py:27-28` does.
 
-### U3: Route wiring and permission row
+### U4: Route wiring and permission row
 
 - **Module:** `platform/app`
-- **Depends on:** U2 (mounts its router and calls its contract)
+- **Depends on:** U3
 - **Files** (exhaustive):
   - `platform/app/api.py`
   - `platform/app/access.py`
   - `platform/app/tests/test_access.py`
   - `platform/app/tests/test_api_tracking_export.py` (new)
 - **Change:**
-  1. **`api.py`.** Add
+  1. **`api.py`.** Import
      `from modules.proc_importers.adapters.http import router as importers_router`
-     beside the other router imports (:15-31), and add `importers_router` to the tuple
-     at :67-70.
+     (:15-31), and add it to the tuple at :67-70.
   2. **`access.py`.** Add
      `EXPORT_TRACKING: frozenset[Role] = frozenset({"procurement_officer", "director_general"})`
-     beside the other named sets (:18-35), with the comment "AFI's whole tracking table:
-     confidential, bulk". Add the POLICY row `("GET", "/exports/tracking"): EXPORT_TRACKING`
-     near the drafts download row (:85).
-  3. **`test_access.py`.** Add the literal row
-     `("GET", "/exports/tracking"): frozenset({"procurement_officer", "director_general"})`
-     to `LITERAL_MATRIX` (:193). Append `+ 1` to the count at :273, with a comment
-     ("tracking export: 1"). **Recompute the sum from the file at edit time**, because
-     other branches change it. It is 91 on this base, so 92 after this change. Add the
-     route to a module route list at :14-53 only if a test there requires every route to
-     be listed.
-  4. **`test_api_tracking_export.py`.** Use `signed_in_client(app, monkeypatch, roles)`
-     from `modules.identity.testing` and the synthetic data the root conftest provides.
-- **Tests** (new file):
-  - `test_allowed_roles_get_the_workbook` (parametrized over the two roles): 200, the
-    xlsx media type, `attachment; filename="suivi_ao_rassed_2026-11-27.xlsx"`,
-    `Cache-Control: no-store`. The body opens with openpyxl and has the sheet
-    `tracking_xlsx.SHEET` with the synthetic lot count (R5).
-  - `test_other_roles_are_refused` (parametrized over every role in
-    `identity.contract.ROLES` not in the set): 403 with `"Accès refusé pour votre rôle."`
-    and no xlsx body. If `super_admin` is granted by the guard's own rule, assert
-    whatever `test_access.py`'s matrix asserts for it, without changing the guard (R5).
+     (:18-35), with the comment "AFI's whole tracking table: confidential, bulk". Add the
+     row `("GET", "/exports/tracking"): EXPORT_TRACKING` near :85.
+  3. **`test_access.py`.** Add the literal row to `LITERAL_MATRIX` (:193). Append `+ 1`
+     to the count at :273, with the comment "tracking export: 1". **Recompute the sum
+     from the file at edit time**: it is 91 on this base, so 92 after.
+- **Tests** in `test_api_tracking_export.py`, using `signed_in_client` from
+  `modules.identity.testing` and the root conftest's synthetic data:
+  - `test_allowed_roles_get_the_workbook` (both roles): 200, the xlsx media type,
+    `attachment; filename="suivi_ao_rassed_2026-11-27.xlsx"`, `Cache-Control: no-store`.
+    The body opens with openpyxl and has sheet `SHEET` (R7).
+  - `test_other_roles_are_refused`: every role in `identity.contract.ROLES` outside the
+    set gets 403 and the fixed message. For `super_admin`, assert what `test_access.py`'s
+    matrix asserts (R7).
   - `test_no_session_is_refused`: 401.
-  - `test_too_many_lots_is_409_without_content`: monkeypatch `list_tenders` as the
-    service sees it to return `MAX_LOTS + 1` lots with a marker object. The response is
-    409, and the marker is not in the body.
+  - `test_refusals_are_409_without_content`: monkeypatch `list_tenders`, as the service
+    sees it, to return `[]`, then `MAX_LOTS + 1` lots with a planted object. Both answer
+    409 and the planted text is absent (R12).
   - `test_route_takes_no_parameters`: the route's `dependant.query_params` and
-    `path_params` are empty (R6).
-  - `test_access.py` (existing, updated): the literal matrix and count cover the new row.
-    The role matrix runs it for every role.
+    `path_params` are empty (R8).
+  - The existing `test_access.py` matrix covers the new row for every role.
 - **Done when:** `cd platform && pytest app -rs && lint-imports` is green.
 
 ## Dispatch waves
@@ -520,165 +665,214 @@ name, so a future change is visible.
 | Wave | Units | Why these can run together |
 | --- | --- | --- |
 | 1 | U1 | No dependency |
-| 2 | U2 | Imports U1's writer and errors; files disjoint from U1 |
-| 3 | U3 | Mounts U2's router; files disjoint from U1 and U2 |
+| 2 | U2 | Reads U1's constants and marker; disjoint files |
+| 3 | U3 | Calls U2's writer; disjoint files |
+| 4 | U4 | Mounts U3's router; disjoint files |
 
-The chain is strictly sequential. Each unit is small, and splitting further would put
-two units on the same file.
+The chain is strictly sequential. No two units share a file.
 
 ## Test strategy
 
-- **Three points of truth.** The rules R1-R10 above are the spec. Each has a named test
-  written against behaviour: cells read back through the importer, HTTP status codes,
-  audit entries and log text, never internals. The round trip (R1) uses the real
-  importer path (`tracking_xlsx.main` and `TenderLot.from_clean_rows`) unchanged, so a
-  writer that drifted from the reader fails it. The moved-column test (R2) proves the
-  writer reads the map rather than duplicating it.
-- **Commands.** Run from `platform/`: `lint-imports`;
-  `pytest modules/proc_importers app -rs`; then the full `pytest -rs` with
-  `AFI_TESTS_FORBID_SKIPS=1`.
-- **Skips.** No new test needs AFI's files, so no new `afi_data` marker is needed. The
-  two `integration` tests need Postgres, which CI starts. Locally they need
-  `docker compose up -d postgres`, provided by the dispatching session.
-- **Platform image.** The tests read nothing outside `platform/` (the synthetic data is
-  generated by `platform/conftest.py`), so they pass inside the image too.
-- **Not covered automatically.** Whether a person at AFI opening the file in Excel finds
-  it readable (right-to-left view, header labels, comments). That is a manual check on
-  synthetic data before the demo.
+- **Three points of truth.** R1-R12 are the spec. Each named test reads behaviour back
+  through the real importer (`tracking_xlsx.main`, `TenderLot.from_clean_rows`), HTTP,
+  audit entries or log text. R1's field list lives in one test helper that names every
+  field, so a new `TenderLot` field fails the round-trip test until someone decides
+  whether it is exported.
+- **The importer change.** U1 is pinned both ways: the marker stops inheritance, and
+  every other value inherits as before.
+- **Commands.** Run from `platform/`: `lint-imports`, then
+  `AFI_TESTS_FORBID_SKIPS=1 pytest -rs` with Postgres up.
+- **Skips.** No new test needs AFI's files. The two `integration` tests need Postgres.
+- **Platform image.** The tests read nothing outside `platform/`, so they also pass in
+  the image.
+- **AFI's real sheet.** The real file is not in CI. The existing `afi_data` tests
+  (`test_raw_reimport_matches_committed_clean`, `test_our_j_dates_equal_afi_tracking_table`)
+  must be run locally by the owner before merge, to confirm U1 changes nothing on the
+  real sheet.
+- **Manual.** Readability in Excel (right to left, labels, comments, marker text),
+  checked on synthetic data.
 
 ## Edge cases
 
-The edge cases, each tested in U1 or U2:
+All are tested in U1-U4:
 
-- **Empty table.** Headers only. `find_afi_j_columns` does not fail. No lot comes back.
-- **Lots with few dates.** A lot with no date at all, and a lot with only an opening.
-- **Multi-lot tenders.** A tender with several lots, including one whose lot row has a
-  date that differs from the tender row.
-- **Shared dates.** A lot row with a blank shared date is the documented inheritance,
-  asserted by name.
-- **Date edges.** 31/12 at 23:59, 01/01, 29/02/2028, 31/01, and a time of day on the
-  opening.
-- **Unsuccessful lot.** With no awardee, the marker is written and the status comes back
-  `unsuccessful`.
-- **Amounts.** 0, large, and None.
-- **Text.** Arabic and French text with accents, typographic apostrophes and an RTL
-  mark.
-- **Length.** Text of exactly 32,767 characters, and of 32,768.
-- **Illegal characters.** Control characters that XML forbids.
-- **Formula-like text.** Text starting with `=`, `+`, `-`, `@` or tab.
+- **Shared dates.** A sibling with no shared date while its tender row has one (marker).
+  A sibling whose date differs from its tender row's. A sibling equal to its tender row.
+- **Rows.** A reference-free secondary row, with and without an object.
+- **Empty table** (refused).
+- **Lots with few dates.** A lot with no dates, and a lot with only an opening.
+- **Date edges.** 31/12 at 23:59:59, 01/01, 29/02/2028, 31/01, 2000-01-01 and
+  1999-12-31.
+- **Unsuccessful lot.** An awardee of None reads back as the marker.
+- **Amounts.** 0, a large value, a float precision edge, None, NaN, inf and -inf.
+- **Text.** Arabic and French text, an RTL mark, length 32,767 and 32,768, characters
+  XML forbids, and formula-like text.
 - **Capacity.** Exactly 51 lots, and 52.
-- **Stale status.** A lot whose opening is after `as_of` ("published") and one exactly
-  on `as_of` ("opened"). The comparison is `opening <= midnight(as_of)` in both
-  `status_of` and `derive_status`.
-- **Recorded opening.** A recorded opening moves J60, J90, J120 and J120-45 in the
-  export.
-- **Inactive rule.** The evaluation target rule is inactive
-  (`proc_rules evaluation_target`). It is not exported, because AFI's evaluation-days
-  column has no known letter.
+- **Stale status.** Re-derived at `as_of`, with the opening exactly on `as_of`.
 
 ## Project rules
 
-- **Numbers from code.** Every value comes from `list_tenders()` and `proc_rules`. No
-  model call exists in this change, and R7's import scan pins that. Computed columns are
-  labelled with rule id, kind and status.
-- **Humans decide.** Nothing is awarded, approved, signed, notified or paid. The export
-  only reads, and the audit action ends in `exported`, not a BF18 verb, so
-  `check_event` needs no validation.
-- **Data protection.** The workbook holds confidential data (amounts, awardees, opinions).
-  It goes only to an authorised role's HTTP response, with no-store. No log record
-  carries its content (R6). The audit entry holds counts only (R8). No model is called.
-- **Citations.** No legal statement is made. The legend labels the J120 rule with the
-  kind `proc_rules` reports, and does not call it legal.
-- **Languages.** Header labels and the legend are French with Arabic. The sheet is
+- **Numbers from code.** Every value comes from `list_tenders()` and `proc_rules`. There
+  is no model call, and R9's import scan pins that. Computed columns are labelled with
+  rule id, kind and status.
+- **Humans decide.** Nothing is awarded, approved, signed, notified or paid. The audit
+  action ends in `exported`, not a BF18 verb.
+- **Data protection.** The file goes only to an authorised role's HTTP response, with
+  no-store. No log carries its content, and the audit entry holds counts only.
+- **Citations.** No legal statement is made. The legend reports the kind that
+  `proc_rules` gives and does not call it legal.
+- **Languages.** Labels, markers and the legend are French with Arabic, and the sheet is
   right to left. Identifiers are in English.
-- **Module boundaries.** The new code in `proc_importers` imports only
-  `proc_contracts.contract`, `proc_rules.contract`, `audit.contract` and
-  `identity.contract`, all through `contract.py`. `lint-imports` covers this.
-- **No API key, no data in the repository.** Tests build synthetic lots in code or with
-  `write_synthetic_dataset` into `tmp_path`.
+- **Module boundaries.** `proc_importers` imports only `proc_contracts.contract`,
+  `proc_rules.contract`, `audit.contract` and `identity.contract`. `lint-imports` covers
+  this.
 
 ## Interaction surface
 
-- **`tracking_xlsx.py`.** U1 adds constants and changes no function. Its consumers stay
-  as they are: `service.regenerate_clean` (`service.py:21`), `synthetic.py`, `demo.py`,
-  `test_tracking_rules.py` and `afi_mismatch_keys`/`compare_with_afi_sheet` (:261, :309).
-- **`proc_contracts.list_tenders`.** It is read only, so nothing in it changes. It is
-  also used by `GET /tenders`, insights and proc_or.
-- **Shared files other sessions edit concurrently.** These are `platform/app/access.py`
-  (POLICY and role sets), `platform/app/tests/test_access.py` (literal matrix and count
-  line, which conflicts often: recompute at merge), and `platform/app/api.py` (router
-  imports and tuple). This plan does not touch `cli.py`, `pyproject.toml`, `README.md`
-  or `web/messages/*.json`.
-- **Schema.** None. `proc_importers.SCHEMA` stays None, and there is no migration.
-- **Roles.** `procurement_officer` and `director_general` get 200. The other eight
-  business roles get 403, and a request with no session gets 401.
-- **Events and jobs.** None are emitted or consumed. The worker and the daily job are
-  not affected.
-- **Screens.** None. The web button is out of scope. If wanted, it follows the
-  `web/app/api/drafts/[id]/document/route.ts` binary-download precedent in a follow-up.
-- **Audit screen.** `GET /audit/events` (director_general) will list
-  `proc_importers.tracking_exported` entries. `render_line` shows the action, target and
-  sources, never `details`.
+- **The `tracking_xlsx.py` parser change** (U1): one condition, triggered only by
+  `NO_DATE`. It affects every import of a sheet: `service.regenerate_clean`
+  (`service.py:21`, which feeds `import-afi --from-raw`), `compare_with_afi_sheet` and
+  `afi_mismatch_keys` (:261, :309), `synthetic.py` and `demo.py`. All behave identically
+  on any sheet without the marker, as pinned by
+  `test_inheritance_is_unchanged_for_any_other_value`.
+- **New constants** in `tracking_xlsx.py`. They have no existing consumer.
+- **`proc_contracts.list_tenders`.** Read only, and unchanged. It also serves
+  `GET /tenders`, insights and proc_or.
+- **Shared files other sessions edit:**
+  - `platform/app/access.py` (POLICY and role sets);
+  - `platform/app/tests/test_access.py` (the literal matrix and count line: recompute
+    at merge);
+  - `platform/app/api.py` (router imports and tuple).
+
+  This plan does not touch `cli.py`, `pyproject.toml`, `README.md` or
+  `web/messages/*.json`.
+- **Schema.** None, and no migration.
+- **Roles.** The two roles in the set get 200, the other eight business roles get 403,
+  and a request with no session gets 401.
+- **Events and jobs.** None are emitted or consumed.
+- **Screens.** None. A web button would follow the
+  `web/app/api/drafts/[id]/document/route.ts` precedent in a follow-up.
+- **Audit screen.** `GET /audit/events` lists `proc_importers.tracking_exported`.
+  `render_line` never shows `details`.
 
 ## Risks and open questions
 
-- No `BLOCKING` question.
-- **Non-blocking: header labels.** AFI's own header texts for the 20 data columns are not
-  in the code, and copying them from AFI's file is not allowed here. The export writes
-  Rassed's bilingual labels at the right letters. The importer reads by letter, so the
-  round trip and re-import are unaffected. The owner can supply AFI's exact header texts
-  to replace `HEADERS`; that is one constant, with no code change.
+- No `BLOCKING` question. The header question is resolved by the owner ruling.
+- **Separate finding: two definitions of `evaluation_days`.** This was found by the
+  audit and is not fixed here.
+  - The importer subtracts datetimes: `((er or today) - se).days`
+    (`tracking_xlsx.py:174`).
+  - `with_derived_fields` subtracts calendar dates (`proc_contracts/service.py:178`).
+  - Example: a send at 10:00 and a report 16 calendar days later at midnight give 15 in
+    the importer and 16 in the platform, so `dg_authorization_needed` (> 15) flips.
+  - The calendar-date count matches how people record dates (no time of day) and the
+    internal 15-day target. The importer's datetime count undercounts by one whenever
+    the send has a later time of day than the report.
+  - Recommendation: a follow-up issue makes the importer count calendar dates. That
+    changes clean output for AFI's real file, so it needs its own `afi_data` check.
+  - This plan excludes the field from R1 rather than hide the difference.
 - **Non-blocking: who may export.** The proposed set is `procurement_officer` and
-  `director_general`, narrower than `READ_TENDERS`, because this is the whole
-  confidential table in a portable file. Widening it is one line in `access.py` and its
-  literal row.
-- **Non-blocking: AFI's other formula columns.** AFI's "days left" and "evaluation days"
-  formula columns have no known letter in code, so they are not written. Column E
-  carries the days left to J120 in AFI's own text form. If the owner gives the letters,
-  these columns can be added to the map in a follow-up.
-- **Non-blocking: capacity.** The importer reads rows 8 to 58 only, so the export
-  refuses more than 51 lots rather than write rows the importer would drop. AFI's sheet
-  holds fewer today. Raising the limit means changing the importer and AFI's sheet
-  together, which is out of scope.
-- **Non-blocking: file name.** The file is `suivi_ao_rassed_<date>.xlsx`. For the
-  platform to re-import it, a person renames it to the name the importer opens
-  (`suivi_ao_2026.xlsx`, `tracking_xlsx.py:159`).
-- **Open blocker issues.** None. #44 is closed.
+  `director_general`. Widening it is one line plus its literal row.
+- **Non-blocking: AFI's other formula columns.** The letters of "days left" and
+  "evaluation days" are unknown, so these columns are not written. Column E carries the
+  days left to J120 in AFI's own text form.
+- **Non-blocking: re-import of an export.** The download is named
+  `suivi_ao_rassed_<date>.xlsx`, and the importer opens `suivi_ao_2026.xlsx`
+  (`tracking_xlsx.py:159`), so a person renames the file to re-import it.
+- **Risk: AFI's real sheet.** The importer change cannot be tested on AFI's file in CI.
+  The marker is a Rassed string that AFI does not use, and the owner runs the
+  `afi_data` tests locally before merge.
+- **Open blocker issues.** None (#44 is closed).
 
 ## Verification
 
-1. **Quality gates.** Run, from `platform/`: `lint-imports`, then
-   `AFI_TESTS_FORBID_SKIPS=1 pytest -rs` with Postgres up.
-2. **The real user path.** Start the stack with `docker compose up` on the synthetic data
-   set. Sign in as a procurement officer and run
-   `curl -b afi_session=... https://.../exports/tracking -o out.xlsx`. Open it and check:
-   - the Arabic sheet, right to left;
-   - lots from row 8, at AFI's letters;
-   - J dates with "calculé par Rassed" comments;
-   - the `Rassed` legend sheet.
-
-   Then record a step date on a lot through `POST /lots/{lot_id}/events`, export again
-   and see the new date. Sign in as `technical` and get 403. Finally, copy `out.xlsx` to
-   a scratch raw folder as `suivi_ao_2026.xlsx`, run the importer on it, and compare it
-   with `/tenders`.
-3. **Regressions after merge.** Look for any of these:
-   - a red round-trip or moved-column test after someone changes `COLS`, the parser or
-     `TenderLot`, which is the point of those tests;
-   - an audit entry with keys other than the three;
+1. **Quality gates.** From `platform/`: `lint-imports`, then
+   `AFI_TESTS_FORBID_SKIPS=1 pytest -rs` with Postgres up. The owner, with AFI's files
+   present: `pytest -m afi_data -rs` passes unchanged.
+2. **The real user path.** Start the stack with `docker compose up` on synthetic data.
+   - Sign in as a procurement officer. `GET /exports/tracking`, and open the file: an
+     Arabic right-to-left sheet, lots from row 8 at AFI's letters, J dates with
+     comments, and the legend sheet.
+   - Record a `sent_for_evaluation` on the first lot of a multi-lot tender through
+     `POST /lots/{lot_id}/events`. Export again: the date appears on that lot, and the
+     marker appears on its sibling.
+   - Sign in as `technical`: 403.
+   - Rename the file to `suivi_ao_2026.xlsx` in a scratch raw folder, import it, and
+     compare with `/tenders`.
+3. **Regressions after merge.** Look for:
+   - a red round-trip, moved-column or inheritance test;
+   - an audit entry with other keys;
    - an access-matrix count mismatch.
 
 ## Out of scope
 
-- The web download button (a small follow-up on the drafts download precedent).
+- The web download button.
 - CSV, PDF and other formats.
-- The plan workbook (`plan_xlsx`).
+- The plan workbook.
 - The nine-phase record (#56, #68).
-- Filling AFI's uploaded original as a template.
+- Filling AFI's uploaded original.
 - Changing the importer's row range.
-- Fixing `synthetic.COLUMNS`'s missing four keys. It is pinned by a test only as a
-  subset, and a follow-up can make it import `COLS`.
+- Fixing the `evaluation_days` difference (separate finding above).
+- Making `synthetic.COLUMNS` import `COLS` (it is pinned by a test as a subset).
 
 ## Design review
 
-Filled in by the planner after the Codex audit and red team (`gpt-6.1-sol`, effort
-`max`), before anything is built.
+Round 1, Codex `gpt-6.1-sol` at effort `max`, read-only, on plan commit 26ea304.
+
+- **Audit verdict:** DO NOT IMPLEMENT.
+- **Red team verdict:** DO NOT IMPLEMENT.
+
+**Raised and fixed:**
+
+1. **Blocker (both): re-import invents sibling step dates.** `record_event` updates only
+   one lot (`proc_contracts/service.py:236`). The first plan wrote a blank cell for the
+   sibling, and the importer's inheritance (`tracking_xlsx.py:140-141`) filled it in.
+   The first plan accepted that as a known limit, which was wrong.
+   - The fix: the importer gets an exact-text marker `NO_DATE` that stops inheritance
+     (U1), and the writer emits it in exactly that case (U2).
+   - New rule R2, with tests that the marker works and that every other cell value
+     inherits as before (`test_inheritance_is_unchanged_for_any_other_value`).
+   - `test_round_trip_after_recorded_steps` and the integration test
+     `test_recorded_steps_reach_the_export` reproduce the reported path.
+   - The 1900 placeholder was rejected as the marker, because AFI's sheet uses it.
+2. **Major (audit): reference-free secondary rows disappear.** New rule R3: a secondary
+   row with an empty C writes the object, or `LOT_ROW`, in D, so the importer keeps it.
+   `reference_cell` returns None for a None reference instead of writing a lot label the
+   importer would turn into a reference. Test: `test_reference_free_lot_rows_are_kept`.
+3. **Major (both): R1's all-field equality contradicted existing calculations.**
+   - R1 now lists exactly the fields it preserves. It excludes `evaluation_days`,
+     `dg_authorization_needed` and `days_left_to_j120`, which are snapshots the importer
+     recomputes.
+   - It defines status equality against the status current at `as_of`, tested by
+     `test_stale_status_is_rederived_at_as_of`.
+   - The datetime-versus-calendar-date difference is recorded as a separate finding
+     with a follow-up recommendation, not hidden.
+4. **Major (red team): the empty-table test bypassed the real import.** An empty export
+   is now refused (`EmptyTable`, 409). The real importer rejects a headers-only sheet
+   (`tracking_xlsx.py:191`), and that rejection is what stops an empty file from wiping
+   the platform. Tests: `test_empty_table_is_refused`,
+   `test_refusals_are_409_without_content`.
+5. **Major (red team): NaN and infinite amounts were lost.** They are now written as
+   text that `parse_amount` reads back identically. Test:
+   `test_non_finite_amounts_round_trip`.
+6. **Minor (audit): the integration setup read the JSON store.** U3 now sets
+   `RASSED_TENDER_SOURCE=db` before `configured_database`, and restores `json` and clears
+   the settings cache in a `finally`.
+7. **Also tightened while reworking:**
+   - dates before 2000 are refused (`DateOutOfRange`) rather than silently dropped by
+     the importer;
+   - datetimes keep seconds;
+   - the old U1 is split into U1 (importer change) and U2 (writer), so the parser change
+     is reviewed on its own.
+
+**Raised and resolved by ruling:** the header finding (major in the audit, blocker in the
+red team). The owner ruled that Rassed's French and Arabic labels go in one constant at
+AFI's letters, to be replaced by AFI's texts when supplied.
+`test_headers_cover_exactly_the_importer_columns` pins that the constant covers exactly
+the importer's columns.
+
+**Rejected:** none.
+
+**Could not be checked by either run:** AFI's real header texts, Excel rendering, and the
+behaviour of the unbuilt code. The `afi_data` local run before merge covers the first for
+the parser change.
