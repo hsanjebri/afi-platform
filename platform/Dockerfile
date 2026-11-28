@@ -21,6 +21,9 @@ COPY data/rassed/rules /srv/data/rassed/rules
 # eval sets are invented test material, not data of AFI
 COPY eval /srv/eval
 
+# HermiT (dalila_ontology) runs on Java, only inside this image
+RUN apt-get update && apt-get install -y --no-install-recommends default-jre-headless && rm -rf /var/lib/apt/lists/*
+
 # run-time user owns nothing: the code stays read-only for it (no chown)
 RUN useradd --uid 10001 --create-home --shell /usr/sbin/nologin afi
 USER 10001

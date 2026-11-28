@@ -1,0 +1,52 @@
+{
+  "source_import_run": "synthetic-run-0001",
+  "amenity_kinds": {"1": "airport", "2": "port", "3": "station"},
+  "service_categories": ["bank", "hospital"],
+  "zones": [
+    {
+      "code": 1,
+      "name_fr": "Zone synthétique A SYNTH-SENTINEL",
+      "name_ar": "منطقة A SYNTH-SENTINEL",
+      "amenities": [
+        {"amenity_id": 1, "label_fr": "équipement 1 SYNTH-SENTINEL", "label_ar": "مرفق SYNTH-SENTINEL"},
+        {"amenity_id": 3, "label_fr": "équipement 3 SYNTH-SENTINEL", "label_ar": "مرفق SYNTH-SENTINEL"}
+      ],
+      "service_categories": ["hospital", "school"]
+    },
+    {
+      "code": 3,
+      "name_fr": "Zone synthétique C SYNTH-SENTINEL",
+      "name_ar": "منطقة C SYNTH-SENTINEL",
+      "amenities": [],
+      "service_categories": ["port"]
+    },
+    {
+      "code": 4,
+      "name_fr": "Zone synthétique D SYNTH-SENTINEL",
+      "name_ar": "منطقة D SYNTH-SENTINEL",
+      "amenities": [],
+      "service_categories": []
+    },
+    {
+      "code": 5,
+      "name_fr": "Zone synthétique E SYNTH-SENTINEL",
+      "name_ar": "منطقة E SYNTH-SENTINEL",
+      "amenities": [],
+      "service_categories": []
+    },
+    {
+      "code": 7,
+      "name_fr": "Zone synthétique G SYNTH-SENTINEL",
+      "name_ar": "منطقة G SYNTH-SENTINEL",
+      "amenities": [],
+      "service_categories": []
+    },
+    {
+      "code": 8,
+      "name_fr": "Zone synthétique H SYNTH-SENTINEL",
+      "name_ar": "منطقة H SYNTH-SENTINEL",
+      "amenities": [],
+      "service_categories": []
+    }
+  ]
+}

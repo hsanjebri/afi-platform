@@ -6,7 +6,7 @@ from (`RowRef`, or a stated `AggregateRef`), codes stay uninterpreted, and no la
 from decimal import Decimal
 
 from kernel.health import ModuleHealth
-from modules.dalila_tools import catalogue, proximity, ranking, search, sheets
+from modules.dalila_tools import catalogue, proximity, ranking, search, service, sheets
 from modules.dalila_tools.models import (
     DISTANCE_KINDS, GROUP_BY_VALUES, MAX_LISTED_ROWS, MAX_WEIGHT_PLACES, TOOL_LEVEL, AggregateRef, AmenityLine,
     CatalogueEntry, CatalogueRef, CatalogueResult, Citation, CodeCount, CodeMeanings, Condition, ConditionCheck,
@@ -35,7 +35,7 @@ __all__ = [
     "LotSearchInput", "LotGroupInput", "ZoneProximityInput", "LotProximityInput", "RankingInput",
     "ZoneSheetInput", "LotSheetInput", "ProjectProfileInput", "ToolDescriptor",
     "search_lots", "group_lots", "zone_proximity", "lot_proximity", "rank_lots", "zone_sheet", "lot_sheet",
-    "check_incentives", "qualify_project", "TOOLS",
+    "check_incentives", "qualify_project", "amenity_kinds", "service_categories", "TOOLS",
     "health",
 ]
 
@@ -116,6 +116,16 @@ def qualify_project(
     return catalogue.qualify_project(ProjectProfileInput(
         sector=sector, investment_amount=investment_amount, direct_jobs=direct_jobs, area_needed=area_needed,
         zone_code=zone_code))
+
+
+def amenity_kinds() -> dict[int, str]:
+    """Amenity id to kind slug, as written in the loaded configuration (a copy)."""
+    return dict(service.config()[0].amenities.kinds)
+
+
+def service_categories() -> tuple[str, ...]:
+    """Service category codes of the loaded configuration, in file order."""
+    return tuple(service.config()[0].services.categories)
 
 
 TOOLS: tuple[ToolDescriptor, ...] = (

@@ -1,0 +1,11 @@
+@prefix : <https://example.invalid/probe#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+<https://example.invalid/probe> a owl:Ontology .
+
+:Apple a owl:Class ; rdfs:label "apple"@en .
+:Stone a owl:Class .
+[] a owl:AllDisjointClasses ; owl:members ( :Apple :Stone ) .
+
+:item1 a owl:NamedIndividual , :Apple , :Stone .
