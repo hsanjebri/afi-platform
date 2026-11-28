@@ -36,7 +36,7 @@ describe("who may ask", () => {
   });
 
   it("keeps the question limit of the API", () => {
-    const models = readFileSync(`${root}platform/modules/proc_assistant/models.py`, "utf8");
+    const models = readFileSync(`${root}platform/modules/proc_legal_assistant/models.py`, "utf8");
     expect(models).toContain(`QUESTION_MAX = ${QUESTION_MAX}`);
   });
 });

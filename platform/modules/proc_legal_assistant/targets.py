@@ -3,7 +3,7 @@ from typing import Callable, Literal
 
 from pydantic import BaseModel
 
-from modules.proc_assistant.parsing import TargetRef
+from modules.proc_legal_assistant.parsing import TargetRef
 from modules.proc_contracts.contract import TenderLot
 
 _CLOSED = ("signed", "unsuccessful")

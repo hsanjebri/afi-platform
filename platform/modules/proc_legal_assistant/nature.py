@@ -4,8 +4,8 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from modules.proc_assistant.models import Category, Nature
-from modules.proc_assistant.texts import normalise
+from modules.proc_legal_assistant.models import Category, Nature
+from modules.proc_legal_assistant.texts import normalise
 
 
 def _lexicon(*patterns: str) -> re.Pattern[str]:

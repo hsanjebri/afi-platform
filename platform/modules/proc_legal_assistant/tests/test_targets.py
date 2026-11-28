@@ -1,5 +1,5 @@
-from modules.proc_assistant.parsing import TargetRef, parse
-from modules.proc_assistant.targets import Target, TargetProblem, resolve_target
+from modules.proc_legal_assistant.parsing import TargetRef, parse
+from modules.proc_legal_assistant.targets import Target, TargetProblem, resolve_target
 from modules.proc_contracts.contract import TenderLot
 from modules.proc_legal.contract import normalize_article_key
 

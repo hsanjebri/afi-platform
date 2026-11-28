@@ -3,7 +3,7 @@
 - **Issue:** #49
 - **Status:** Final (audit round 2 rulings applied; no round 3)
 - **Kind / product:** features · rassed
-- **Modules touched:** new `platform/modules/proc_assistant`, `platform/modules/proc_legal` (one additive argument),
+- **Modules touched:** new `platform/modules/proc_legal_assistant`, `platform/modules/proc_legal` (one additive argument),
   `platform/app` (router, access line, tests), `platform/modules/inference/registry.yaml`, `platform/pyproject.toml`,
   `web/`. The agent skeleton (`platform/modules/agent`) is **not touched**.
 - **Plan item:** R1-08 (agent), R1-12 (legal assistant screen) · phase 1 · wave 2
@@ -128,7 +128,7 @@ node env, `web/tests/**/*.test.ts`; `web/tests/i18n.test.ts` (fr/ar parity, Arab
    no model call.
 5. **Read only, and no wider than the routes.** No write; tender risk only for roles that may read the risk endpoint.
 
-### Request flow: `proc_assistant.contract.ask(AskRequest, *, can_read_risk: bool, as_of=None, ports=None, runner=None) -> AssistantAnswer`
+### Request flow: `proc_legal_assistant.contract.ask(AskRequest, *, can_read_risk: bool, as_of=None, ports=None, runner=None) -> AssistantAnswer`
 
 `AskRequest.question` holds 1 to 2,000 characters (`QUESTION_MAX = 2000`, the retrieval query limit); more is refused
 with 422 by the API and with a clear message on the screen.
@@ -217,7 +217,7 @@ with 422 by the API and with a clear message on the screen.
      Literal["selected","none","unavailable","not_requested"])`: at most `MAX_NOTES = 2` rounds. Each round builds an
      `AgentSpec` whose routes are one per remaining candidate (`name` = note id, `description` = `description_fr`,
      `reply` = the note's fr/ar text) plus the route `aucune` ("Aucune autre note n'est utile", fixed reply), no tool,
-     tasks `proc.assistant_route` / `_bind` / `_draft`, a French system prompt with no digit ("choisis la note la plus
+     tasks `proc.legal_assistant_route` / `_bind` / `_draft`, a French system prompt with no digit ("choisis la note la plus
      utile pour la question, ou aucune"), and runs it with `AgentRequest(question, language, level="confidential")`.
      The round keeps a note **only** when the reply's outcome is `out_of_scope` and `reply.route` is one of the
      round's candidate ids; `aucune`, any other route value, any other outcome or any exception ends the selection.
@@ -265,10 +265,10 @@ with 422 by the API and with a clear message on the screen.
   one millime, decimal comma, parse to the exact `Decimal`); `test_facts.py::test_amount_beside_threshold_outcome`
   (undetermined and simplified, and a recording port shows `select_procedure` and `CommitteeCase` received equal
   `Decimal` values); `test_parsing.py::test_more_than_three_decimals_refused`, `::test_dot_three_digits_ambiguous`,
-  `::test_no_float_in_module` (AST scan of `proc_assistant`).
+  `::test_no_float_in_module` (AST scan of `proc_legal_assistant`).
 - **G11 Ask, never guess.** `test_service.py::test_nature_unknown_asks_without_model_call`, `::test_category_unknown_asks`,
   `::test_amount_ambiguous_asks`, `::test_target_unknown_asks` (the stand-in runner fails the test if called).
-- **G12 No write.** `test_boundaries.py::test_module_calls_only_read_functions` (AST scan of `proc_assistant/*.py`;
+- **G12 No write.** `test_boundaries.py::test_module_calls_only_read_functions` (AST scan of `proc_legal_assistant/*.py`;
   allowed: `select_procedure`, `route_committee`, `CommitteeCase`, `citation_state`, `get_catalogue`, `get_deadline`,
   `get_article`, `list_texts`, `search`, `normalize_article_key`, `get_tender`, `tender_risk`, `j120_milestones`,
   `legal_offer_validity`, `run`, `current_user`, model and exception names; `confirm_rule`,
@@ -320,12 +320,12 @@ decision-maker (round 1 ruling 8).
     `TypeError`).
 - **Done when:** `cd platform && pytest modules/proc_legal app/tests/test_api_legal.py -rs` green, `lint-imports`.
 
-### U2: proc_assistant module, models and texts
+### U2: proc_legal_assistant module, models and texts
 
-- **Module:** `platform/modules/proc_assistant` (new)
+- **Module:** `platform/modules/proc_legal_assistant` (new)
 - **Depends on:** none
-- **Files:** `platform/modules/proc_assistant/{__init__.py, contract.py, service.py, models.py, texts.py,
-  tests/__init__.py, tests/test_models.py}` (all new) and `platform/pyproject.toml` (add `"modules.proc_assistant"` to
+- **Files:** `platform/modules/proc_legal_assistant/{__init__.py, contract.py, service.py, models.py, texts.py,
+  tests/__init__.py, tests/test_models.py}` (all new) and `platform/pyproject.toml` (add `"modules.proc_legal_assistant"` to
   the independence list at `:69-75`)
 - **Change:**
   - `models.py` (Pydantic): `Label`, `Flag = Literal["to_confirm","inactive","fictitious","simulated","boundary"]`,
@@ -353,19 +353,19 @@ decision-maker (round 1 ruling 8).
     Arabic diacritics and tatweel removed, alef variants and apostrophes unified, whitespace collapsed);
     `fmt_amount(Decimal, lang)` (no-break-space grouping, decimal comma, millimes only when not zero; no float);
     `fmt_date(date, lang)`.
-  - `contract.py`: re-exports the models, `SCHEMA = "proc_assistant"` (reserved), `health()` like `proc_rules`'.
+  - `contract.py`: re-exports the models, `SCHEMA = "proc_legal_assistant"` (reserved), `health()` like `proc_rules`'.
     `service.py`: `health(schema)`. U6 extends both.
 - **Tests:** `test_models.py`: `test_question_2000_accepted`, `test_question_2001_refused`, `test_empty_question_refused`,
   `test_language_fr_ar_only`, `test_tender_and_lot_positive`; `test_fmt_amount` (grouping, millimes shown only when
   not zero, an exact `Decimal` with three decimals round-trips); `test_texts_complete` (every key has fr and ar, Arabic
   has Arabic letters, no template has an unknown field).
-- **Done when:** `cd platform && pytest modules/proc_assistant app/tests/test_architecture.py -rs` green, `lint-imports`.
+- **Done when:** `cd platform && pytest modules/proc_legal_assistant app/tests/test_architecture.py -rs` green, `lint-imports`.
 
 ### U3: Question parsing, targets and nature
 
-- **Module:** `platform/modules/proc_assistant`
+- **Module:** `platform/modules/proc_legal_assistant`
 - **Depends on:** U2
-- **Files:** `platform/modules/proc_assistant/{parsing.py, nature.py, targets.py, tests/test_parsing.py,
+- **Files:** `platform/modules/proc_legal_assistant/{parsing.py, nature.py, targets.py, tests/test_parsing.py,
   tests/test_nature.py, tests/test_targets.py}` (all new)
 - **Change:**
   - `parsing.py` (uses `texts.normalise`): `TargetRef(tender: int|None, lot: int|None)`; `Parsed(amount: Decimal|None,
@@ -387,20 +387,20 @@ decision-maker (round 1 ruling 8).
   `test_no_float_in_module`. `test_nature.py`: each lexicon word fr and ar; two natures give `None`; accents and case;
   no partial word; categories with and without IT markers; tender `works` against a question saying supplies.
   `test_targets.py`: the seven G9 tests, fake `get_tender` over hand-built `TenderLot`s.
-- **Done when:** `cd platform && pytest modules/proc_assistant -rs` green, `lint-imports`.
+- **Done when:** `cd platform && pytest modules/proc_legal_assistant -rs` green, `lint-imports`.
 
 ### U4: Facts by code
 
-- **Module:** `platform/modules/proc_assistant`
+- **Module:** `platform/modules/proc_legal_assistant`
 - **Depends on:** U1 (`level` on the search port), U2, U3 (`NatureResult`, `Target`, `Parsed`)
-- **Files:** `platform/modules/proc_assistant/{ports.py, facts.py, tests/test_facts.py, tests/test_conflicts.py}`
+- **Files:** `platform/modules/proc_legal_assistant/{ports.py, facts.py, tests/test_facts.py, tests/test_conflicts.py}`
   (all new)
 - **Change:**
   - `ports.py`: `@dataclass(frozen=True) class Ports` with `select_procedure`, `route_committee`, `committee_case`,
     `citation_state`, `corpus_text_id` (wrapping `get_catalogue().corpus_text_id`), `get_deadline`, `get_article`,
     `list_texts`, `search`, `normalize_article_key`, `get_tender`, `tender_risk`, `j120_milestones`,
     `legal_offer_validity`; `default_ports()` binds them to the contracts of `proc_rules`, `proc_legal`,
-    `proc_contracts`, `proc_or`. No other cross-module import in `proc_assistant` except `modules.agent.contract` and
+    `proc_contracts`, `proc_or`. No other cross-module import in `proc_legal_assistant` except `modules.agent.contract` and
     `modules.identity.contract` (U5, U7).
   - `facts.py`: `Facts(sentences, citations, conflicts, remarks, note_context: NoteContext-inputs)` (the inputs U6 needs
     to build the `NoteContext`: flags present, `committee_undetermined`, `boundary`, `risk_shown`, `fictitious_corpus`);
@@ -421,16 +421,16 @@ decision-maker (round 1 ruling 8).
   `test_tender_section_has_no_confidential_value`; `test_risk_omitted_without_permission`; risk flagged `simulated`
   when permitted; `test_inactive_rule_flag`. `test_conflicts.py`: `citation_missing` naming both sources; none when the
   article exists; `offer_validity` only when citable and different; `nature` conflict; Arabic captions.
-- **Done when:** `cd platform && pytest modules/proc_assistant -rs` green, `lint-imports`.
+- **Done when:** `cd platform && pytest modules/proc_legal_assistant -rs` green, `lint-imports`.
 
 ### U5: Note catalogue and selection
 
-- **Module:** `platform/modules/proc_assistant`
+- **Module:** `platform/modules/proc_legal_assistant`
 - **Depends on:** U2
-- **Files:** `platform/modules/proc_assistant/{notes.py, tests/test_notes.py}` (both new)
+- **Files:** `platform/modules/proc_legal_assistant/{notes.py, tests/test_notes.py}` (both new)
 - **Change:** `notes.py`: `Note`, `NoteContext`, `NOTES` (the table of Approach step 6, French text as given, Arabic
   equivalents, `description_fr` short distinct phrases with no digit), `candidates(ctx)`, `MAX_NOTES = 2`,
-  `TASKS = ("proc.assistant_route", "proc.assistant_bind", "proc.assistant_draft")`, `NONE_ROUTE = "aucune"`,
+  `TASKS = ("proc.legal_assistant_route", "proc.legal_assistant_bind", "proc.legal_assistant_draft")`, `NONE_ROUTE = "aucune"`,
   `build_round_spec(candidate_ids, lang) -> AgentSpec`, `select_notes(question, candidates, lang, runner) ->
   NoteSelection`, behaviour of Approach step 6. `runner` is `modules.agent.contract.run` by default.
 - **Tests** (`test_notes.py`, stand-in runner recording each `(spec, request)` and returning hand-built `AgentReply`s):
@@ -441,13 +441,13 @@ decision-maker (round 1 ruling 8).
   `test_every_note_has_label_and_both_languages`; `test_note_texts_have_no_digit`; `test_build_round_spec_valid` (a
   real `AgentSpec` builds in fr and ar for every subset of up to 25 candidates); `test_candidates_follow_context`
   (each note's predicate).
-- **Done when:** `cd platform && pytest modules/proc_assistant -rs` green, `lint-imports`.
+- **Done when:** `cd platform && pytest modules/proc_legal_assistant -rs` green, `lint-imports`.
 
 ### U6: The ask service
 
-- **Module:** `platform/modules/proc_assistant`
+- **Module:** `platform/modules/proc_legal_assistant`
 - **Depends on:** U3, U4, U5
-- **Files:** `platform/modules/proc_assistant/{service.py, contract.py, README.md (new, French), tests/test_service.py
+- **Files:** `platform/modules/proc_legal_assistant/{service.py, contract.py, README.md (new, French), tests/test_service.py
   (new), tests/test_boundaries.py (new)}`
 - **Change:**
   - `service.py`: `ask(request, *, can_read_risk, as_of=None, ports=None, runner=None) -> AssistantAnswer`: Approach
@@ -464,14 +464,14 @@ decision-maker (round 1 ruling 8).
   `test_fictitious_corpus_flag`, `test_humans_decide_remark`, `test_risk_flag_passed_to_tender_facts`.
   `test_boundaries.py`: `test_module_calls_only_read_functions` (G12); `test_no_model_text_field` (no field of
   `AssistantAnswer` is filled from `AgentReply.text`: AST check that `.text` of a reply is never read in
-  `proc_assistant`).
-- **Done when:** `cd platform && pytest modules/proc_assistant app/tests/test_architecture.py -rs` green, `lint-imports`.
+  `proc_legal_assistant`).
+- **Done when:** `cd platform && pytest modules/proc_legal_assistant app/tests/test_architecture.py -rs` green, `lint-imports`.
 
 ### U7: HTTP route, access entry, registry
 
-- **Module:** `platform/modules/proc_assistant`, `platform/app`, `platform/modules/inference`
+- **Module:** `platform/modules/proc_legal_assistant`, `platform/app`, `platform/modules/inference`
 - **Depends on:** U6
-- **Files:** `platform/modules/proc_assistant/adapters/{__init__.py, http.py}` (new), `platform/app/api.py`,
+- **Files:** `platform/modules/proc_legal_assistant/adapters/{__init__.py, http.py}` (new), `platform/app/api.py`,
   `platform/app/access.py`, `platform/app/tests/test_access.py`, `platform/modules/inference/registry.yaml`,
   `platform/app/tests/test_api_assistant.py` (new), `platform/app/tests/test_assistant_registry.py` (new)
 - **Change:**
@@ -481,9 +481,9 @@ decision-maker (round 1 ruling 8).
   - `api.py`: one import, one tuple entry (`:50-51`). `access.py`: one line after `:82`:
     `("POST", "/assistant/ask"): READ_TENDERS,`. `test_access.py`: one `LITERAL_MATRIX` line after `:225`, `+ 1` at
     `:235`.
-  - `registry.yaml`: after `:48`, `{task: proc.assistant_route, operation: decide, priority: live, model: ollama.chat}`,
-    `{task: proc.assistant_bind, operation: decide, priority: live, model: ollama.chat}`,
-    `{task: proc.assistant_draft, operation: generate, priority: live, model: ollama.chat}`; no fallbacks.
+  - `registry.yaml`: after `:48`, `{task: proc.legal_assistant_route, operation: decide, priority: live, model: ollama.chat}`,
+    `{task: proc.legal_assistant_bind, operation: decide, priority: live, model: ollama.chat}`,
+    `{task: proc.legal_assistant_draft, operation: generate, priority: live, model: ollama.chat}`; no fallbacks.
 - **Tests:** `test_assistant_registry.py::test_assistant_tasks_local_only` (G4). `test_api_assistant.py`
   (`signed_in_client`; `service.default_ports` patched with fake ports holding one synthetic tender, and
   `service.DEFAULT_RUNNER` with a stand-in returning `unavailable`): answer shape; `test_question_2001_is_422`; empty
@@ -571,7 +571,7 @@ decision-maker (round 1 ruling 8).
 
 | Wave | Units | Why these can run together |
 | --- | --- | --- |
-| 1 | U1, U2 | No dependency; `proc_legal` files versus new `proc_assistant` files and `pyproject.toml` |
+| 1 | U1, U2 | No dependency; `proc_legal` files versus new `proc_legal_assistant` files and `pyproject.toml` |
 | 2 | U3, U5 | Each needs only U2; disjoint new files |
 | 3 | U4 | Needs U1, U2, U3 |
 | 4 | U6 | Needs U3, U4, U5; edits U2's `contract.py` and `service.py` |
@@ -619,7 +619,7 @@ decision-maker (round 1 ruling 8).
 - **Citations.** Each legal sentence carries its label, flags, status clause, and a citation with version basis (G6);
   the committee is never cited without a specific confirmed routing rule (G7).
 - **Languages.** fr and ar templates and notes; RTL through existing `dir` handling and logical CSS.
-- **Module boundaries.** `proc_assistant` imports only the `contract.py` of `agent`, `identity`, `proc_rules`,
+- **Module boundaries.** `proc_legal_assistant` imports only the `contract.py` of `agent`, `identity`, `proc_rules`,
   `proc_legal`, `proc_contracts`, `proc_or`, and `kernel`; listed in the independence contract (U2).
 - **No issue numbers in code or comments.**
 

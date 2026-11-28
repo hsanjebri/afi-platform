@@ -1,5 +1,5 @@
 /**
- * Shapes for the legal assistant screen (proc_assistant): types, the question check and the
+ * Shapes for the legal assistant screen (proc_legal_assistant): types, the question check and the
  * error mapping. Pure: facts, labels and flags come from the API and are never altered here.
  */
 import type { Role } from "./roles";
@@ -26,7 +26,7 @@ export type SentenceKind =
 export type VersionBasis = "confirmed" | "corpus_unconfirmed" | "not_loaded";
 export type Language = "fr" | "ar";
 
-/** As `Sentence` in platform/modules/proc_assistant/models.py. */
+/** As `Sentence` in platform/modules/proc_legal_assistant/models.py. */
 export interface Sentence {
   kind: SentenceKind;
   text: string;
@@ -84,7 +84,7 @@ export interface AssistantAnswer {
   level: "confidential";
 }
 
-/** The longest question the API accepts (QUESTION_MAX in proc_assistant/models.py). */
+/** The longest question the API accepts (QUESTION_MAX in proc_legal_assistant/models.py). */
 export const QUESTION_MAX = 2000;
 
 /** Who may ask: the roles of READ_TENDERS in platform/app/access.py. */

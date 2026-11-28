@@ -4,8 +4,8 @@ from pathlib import Path
 
 import pytest
 
-import modules.proc_assistant as pkg
-from modules.proc_assistant.parsing import TargetRef, parse
+import modules.proc_legal_assistant as pkg
+from modules.proc_legal_assistant.parsing import TargetRef, parse
 from modules.proc_legal.contract import normalize_article_key
 
 WORKS_MAX = Decimal("500000")

@@ -4,8 +4,8 @@ from decimal import Decimal
 import pytest
 from pydantic import ValidationError
 
-from modules.proc_assistant.contract import QUESTION_MAX, RISK_READERS, AskRequest, AssistantAnswer, Label, health
-from modules.proc_assistant.texts import FIELDS, NBSP, TEXTS, fmt_amount, fmt_date, normalise
+from modules.proc_legal_assistant.contract import QUESTION_MAX, RISK_READERS, AskRequest, AssistantAnswer, Label, health
+from modules.proc_legal_assistant.texts import FIELDS, NBSP, TEXTS, fmt_amount, fmt_date, normalise
 
 
 def test_question_limit_is_2000():
@@ -51,7 +51,7 @@ def test_answer_is_confidential_and_risk_readers_fixed():
 
 
 def test_health_is_stub():
-    assert health().module == "proc_assistant"
+    assert health().module == "proc_legal_assistant"
 
 
 def test_fmt_amount():

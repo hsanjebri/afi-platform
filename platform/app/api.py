@@ -16,7 +16,7 @@ from modules.audit.adapters.http import router as audit_router
 from modules.identity import contract as identity
 from modules.identity.adapters.http import redacted_validation_error
 from modules.identity.adapters.http import router as identity_router
-from modules.proc_assistant.adapters.http import router as assistant_router
+from modules.proc_legal_assistant.adapters.http import router as assistant_router
 from modules.proc_contracts.adapters.http import router as contracts_router
 from modules.proc_drafts.adapters.http import router as drafts_router
 from modules.proc_execution.adapters.http import router as execution_router

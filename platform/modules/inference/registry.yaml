@@ -55,6 +55,6 @@ tasks:
   - {task: language.arabizi_refine, operation: generate, priority: live, model: lunaroute.chat, fallbacks: [ollama.chat]}
   - {task: voice.transcribe, operation: transcribe, priority: live, model: azure.stt, fallbacks: []}
   - {task: voice.speak, operation: speak, priority: live, model: azure.tts, fallbacks: []}
-  - {task: proc.assistant_route, operation: decide, priority: live, model: ollama.chat, fallbacks: []}
-  - {task: proc.assistant_bind, operation: decide, priority: live, model: ollama.chat, fallbacks: []}
-  - {task: proc.assistant_draft, operation: generate, priority: live, model: ollama.chat, fallbacks: []}
+  - {task: proc.legal_assistant_route, operation: decide, priority: live, model: ollama.chat, fallbacks: []}
+  - {task: proc.legal_assistant_bind, operation: decide, priority: live, model: ollama.chat, fallbacks: []}
+  - {task: proc.legal_assistant_draft, operation: generate, priority: live, model: ollama.chat, fallbacks: []}

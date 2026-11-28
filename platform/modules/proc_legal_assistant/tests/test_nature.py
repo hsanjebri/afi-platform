@@ -1,6 +1,6 @@
 import pytest
 
-from modules.proc_assistant.nature import (
+from modules.proc_legal_assistant.nature import (
     category_of, detect_it, detect_nature, nature_of_tender_kind, resolve,
 )
 

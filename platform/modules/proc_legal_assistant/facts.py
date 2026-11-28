@@ -8,11 +8,11 @@ from datetime import date
 from decimal import Decimal
 
 from kernel.results import OBSERVED, SIMULATED
-from modules.proc_assistant.models import Citation, ConflictFlag, Flag, Label, Sentence, SentenceKind
-from modules.proc_assistant.nature import NatureResult, nature_of_tender_kind
-from modules.proc_assistant.ports import Ports
-from modules.proc_assistant.targets import Target
-from modules.proc_assistant.texts import TEXTS, fmt_amount, fmt_date, text
+from modules.proc_legal_assistant.models import Citation, ConflictFlag, Flag, Label, Sentence, SentenceKind
+from modules.proc_legal_assistant.nature import NatureResult, nature_of_tender_kind
+from modules.proc_legal_assistant.ports import Ports
+from modules.proc_legal_assistant.targets import Target
+from modules.proc_legal_assistant.texts import TEXTS, fmt_amount, fmt_date, text
 from modules.proc_legal.contract import SearchUnavailable
 
 COMMITTEE_STAGE = "opening"

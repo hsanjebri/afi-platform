@@ -9,10 +9,10 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from modules.agent.contract import AgentReply, AgentRequest, AgentSpec, Route, run
-from modules.proc_assistant.models import Label
+from modules.proc_legal_assistant.models import Label
 
 MAX_NOTES = 2
-TASKS = ("proc.assistant_route", "proc.assistant_bind", "proc.assistant_draft")
+TASKS = ("proc.legal_assistant_route", "proc.legal_assistant_bind", "proc.legal_assistant_draft")
 NONE_ROUTE = "aucune"
 NONE_DESCRIPTION = "Aucune autre note n'est utile"
 NONE_TEXT = {"fr": "Aucune autre note n'est utile.", "ar": "لا توجد ملاحظة أخرى مفيدة."}
