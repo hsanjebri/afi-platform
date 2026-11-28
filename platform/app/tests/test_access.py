@@ -18,7 +18,7 @@ BUSINESS_ROUTES = [
     ("GET", "/alerts/{alert_id}/history"), ("POST", "/lots/{lot_id}/events"), ("GET", "/lots/{lot_id}/events"),
     ("POST", "/alerts/{alert_id}/acknowledge"), ("GET", "/tenders/{n}/risk"), ("POST", "/or/schedule"),
     ("POST", "/or/what-if"), ("GET", "/or/backtest"), ("GET", "/tenders/{n}/save"), ("GET", "/or/save"),
-    ("GET", "/rules/penalty"),
+    ("GET", "/rules/penalty"), ("PUT", "/tenders/{n}/location"), ("GET", "/tenders/{n}/location/history"),
 ]
 IDENTITY_ROUTES = [
     ("POST", "/auth/login"), ("POST", "/auth/logout"), ("GET", "/auth/me"), ("POST", "/auth/invitations/accept"),
@@ -32,7 +32,7 @@ NON_PUBLIC_NON_ADMIN = [key for key in GUARDED if key[1] not in ("/auth/me", "/a
 
 def call(client, method, template):
     path = template.format(**SAMPLE_PARAMS)
-    return client.request(method, path, json={}) if method == "POST" else client.request(method, path)
+    return client.request(method, path, json={}) if method in ("POST", "PUT") else client.request(method, path)
 
 
 def test_policy_covers_every_route_exactly():
@@ -168,6 +168,8 @@ LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("POST", "/auth/logout"): "any_session",
     ("POST", "/admin/invitations"): frozenset({"super_admin"}),
     ("GET", "/tenders"): _READ,
+    ("PUT", "/tenders/{n}/location"): frozenset({"procurement_officer"}),
+    ("GET", "/tenders/{n}/location/history"): _READ,
     ("GET", "/alerts"): _READ,
     ("GET", "/tenders/{n}/alerts"): _READ,
     ("GET", "/alerts/stored"): _READ,
@@ -192,7 +194,8 @@ LITERAL_ROLE_ROUTES = [
 
 def test_literal_matrix_equals_policy():
     assert set(ROLES) == _ALL_BUSINESS | {"super_admin"}
-    assert len(LITERAL_MATRIX) == 15 + 2 + 2 + 1 + 6 + 2 + 6 + 1 + 2  # 15 public: "/", "/health", 13 modules
+    # 15 public: "/", "/health", 13 modules; the last 2: tender location (#51)
+    assert len(LITERAL_MATRIX) == 15 + 2 + 2 + 1 + 6 + 2 + 6 + 1 + 2 + 2
     assert set(LITERAL_MATRIX) == set(POLICY)
     for key, expected in LITERAL_MATRIX.items():
         assert POLICY[key] == expected, key
