@@ -1,9 +1,8 @@
 """Counts only, on a database built by the import command (read only). Skips when there is none; no Java: fake reasoner."""
 import pytest
 from rdflib import Literal, URIRef
-from sqlalchemy import text
 
-from kernel.db import db_available, get_engine
+from kernel.db import db_available
 from modules.dalila_data import contract as data
 from modules.dalila_ontology import service
 from modules.dalila_ontology.abox import DalilaReader
@@ -16,10 +15,11 @@ pytestmark = pytest.mark.dalila_dump
 def imported():
     if not db_available():
         pytest.skip("PostgreSQL not reachable")
-    with get_engine().connect() as conn:
-        if conn.execute(text("SELECT to_regclass('dalila_data.import_runs')")).scalar_one() is None:
-            pytest.skip("dalila_data is not migrated in the configured database")
-    if data.last_import() is None:
+    try:
+        report = data.last_import()
+    except RuntimeError:
+        pytest.skip("dalila_data is not migrated in the configured database")
+    if report is None:
         pytest.skip("no Dalila import in the configured database")
 
 
