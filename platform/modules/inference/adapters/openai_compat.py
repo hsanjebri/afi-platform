@@ -85,6 +85,16 @@ def _usage_counts(payload: dict[str, Any]) -> tuple[int, int] | None:
     return _token_count(usage, "prompt_tokens"), _token_count(usage, "completion_tokens")
 
 
+_RESERVED = frozenset({"model", "messages", "max_tokens", "temperature", "logprobs", "top_logprobs",
+                       "stream", "stream_options"})
+
+
+def _with_options(call: ChatCall, payload: dict[str, Any]) -> dict[str, Any]:
+    """The model's request options added to the body, never a reserved field (not even an absent one)."""
+    extra = {k: v for k, v in call.request_options.items() if k not in _RESERVED}
+    return {**payload, **extra} if extra else payload
+
+
 def _is_number(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
@@ -201,7 +211,7 @@ class OpenAICompatAdapter:
         if call.top_logprobs:
             payload["logprobs"] = True
             payload["top_logprobs"] = call.top_logprobs
-        response = self._post("/chat/completions", payload, call.priority, budget,
+        response = self._post("/chat/completions", _with_options(call, payload), call.priority, budget,
                               require_local=call.require_local, stream=False,
                               model_name=call.model_name, started=started)
         status = response.status
@@ -238,7 +248,7 @@ class OpenAICompatAdapter:
             "stream": True,
             "stream_options": {"include_usage": True},
         }
-        response = self._post("/chat/completions", payload, call.priority, budget,
+        response = self._post("/chat/completions", _with_options(call, payload), call.priority, budget,
                               require_local=call.require_local, stream=True,
                               model_name=call.model_name, started=started)
         status = response.status

@@ -115,6 +115,7 @@ def from_verbalized(text: str, labels: list[str], options: list[str]) -> list[fl
     """
     if len(labels) != len(options):
         raise InvalidDecision("labels and options differ in length")
+    text = text.rpartition("</think>")[2]  # some gateways emit the end of an empty reasoning block first
     body = _strip_fence(text)
     try:
         parsed = json.loads(body, object_pairs_hook=_no_duplicate_keys, parse_constant=_reject_constant)

@@ -138,3 +138,8 @@ def test_distribution_invariants_hold_for_random_inputs():
         assert choice in options
         assert by_option[choice] == max(by_option.values())
         assert choice == options[dist.index(max(dist))]
+
+
+def test_verbalized_answer_after_an_empty_think_close():
+    assert from_verbalized('</think>{"A": 1, "B": 3}', ["A", "B"], ["x", "y"]) == [0.25, 0.75]
+    assert from_verbalized("</think>\nB", ["A", "B"], ["x", "y"]) == [0.0, 1.0]

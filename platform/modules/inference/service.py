@@ -275,7 +275,8 @@ def _generate_attempt(rt: Runtime, request: GenerateRequest, spec: TaskSpec, gat
         out = _outbound(rt, protection, gated, request, model, budget, build)
         call = ChatCall.model_construct(model_name=model.name, messages=out.outbound,
                                         max_tokens=request.max_tokens, temperature=request.temperature,
-                                        top_logprobs=None, priority=spec.priority, require_local=out.require_local)
+                                        top_logprobs=None, priority=spec.priority, require_local=out.require_local,
+                                        request_options=model.request_options)
         reply = _adapter(rt, model).chat(call, budget)
         text = reply.text
         if out.prepared is not None:
@@ -297,7 +298,7 @@ def _decide_attempt(rt: Runtime, request: DecideRequest, spec: TaskSpec, gated: 
         call = ChatCall.model_construct(
             model_name=model.name, messages=out.outbound, max_tokens=1 if use_logprobs else 200, temperature=0.0,
             top_logprobs=min(MAX_TOP_LOGPROBS, len(options)) if use_logprobs else None, priority=spec.priority,
-            require_local=out.require_local)
+            require_local=out.require_local, request_options=model.request_options)
         reply = _adapter(rt, model).chat(call, budget)
         try:
             if use_logprobs:
@@ -601,7 +602,8 @@ def stream(request: GenerateRequest) -> Iterator[StreamChunk]:
         out = _outbound(rt, protection, gated, request, model, budget, build)
         call = ChatCall.model_construct(model_name=model.name, messages=out.outbound,
                                         max_tokens=request.max_tokens, temperature=request.temperature,
-                                        top_logprobs=None, priority=spec.priority, require_local=out.require_local)
+                                        top_logprobs=None, priority=spec.priority, require_local=out.require_local,
+                                        request_options=model.request_options)
         source = iter(_adapter(rt, model).chat_stream(call, budget, stream_deadline=deadline))
         try:
             first = next(source)

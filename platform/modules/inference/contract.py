@@ -284,6 +284,7 @@ class ModelSpec(BaseModel):
     clearance: ModelClearance
     operations: list[Operation] = Field(min_length=1)
     enabled: bool = True
+    request_options: dict[str, str | int | float | bool] = Field(default_factory=dict)  # merged into chat bodies
 
     @model_validator(mode="after")
     def _external_clearance_cap(self):

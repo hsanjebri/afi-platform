@@ -2,11 +2,14 @@ version: 1
 models:
   - id: lunaroute.chat
     provider: lunaroute
-    name: to-confirm-chat         # provider-side name, to confirm with the key holder
+    name: glm-5.3-flash
     clearance: internal
     operations: [generate, stream, decide]
-    decide_mode: logprobs
-    price_in_per_mtok: 0.0        # USD per million tokens, to confirm
+    # the gateway's chat models emit "</think>" as the first token even with reasoning off, so the
+    # first-token logprobs would score the wrong token: decide goes through the verbalised path
+    decide_mode: verbalized
+    request_options: {reasoning_effort: "none"}
+    price_in_per_mtok: 0.0        # USD per million tokens: the price per token is still to confirm
     price_out_per_mtok: 0.0
     to_confirm: true
   - id: lunaroute.embed
