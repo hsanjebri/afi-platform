@@ -56,3 +56,26 @@ export async function apiPost<T>(path: string, body: unknown): Promise<PostResul
   if (!res.ok) return { ok: false, status: res.status };
   return { ok: true, data: (await res.json()) as T };
 }
+
+export type PostNoContentResult = { ok: true } | { ok: false; status: number };
+
+/**
+ * POST JSON to the platform API on the server for a route that answers with no body (204). Same target,
+ * headers and errors as `apiPost`; the body is never read. Status 0 means the API could not be reached.
+ */
+export async function apiPostNoContent(path: string, body: unknown): Promise<PostNoContentResult> {
+  const { url, headers } = await target(path);
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: "POST",
+      cache: "no-store",
+      headers: { ...headers, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    return { ok: false, status: 0 };
+  }
+  if (!res.ok) return { ok: false, status: res.status };
+  return { ok: true };
+}

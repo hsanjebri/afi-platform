@@ -82,6 +82,20 @@ export interface AssistantAnswer {
   prompt: string | null;
   fictitious_corpus: boolean;
   level: "confidential";
+  conversation_id?: string | null;
+}
+
+/** The shape of a conversation id issued by the API (CONVERSATION_ID_PATTERN in proc_conversation). */
+export const CONVERSATION_ID_PATTERN = /^[A-Za-z0-9_-]{22}$/;
+
+/** A conversation id when `raw` has the issued shape, else null. */
+export function conversationIdOf(raw: unknown): string | null {
+  return typeof raw === "string" && CONVERSATION_ID_PATTERN.test(raw) ? raw : null;
+}
+
+/** The id to hold after an answer: the one the API returned, or none when it returned none. */
+export function nextConversationId(_previous: string | null, answer: { conversation_id?: unknown }): string | null {
+  return conversationIdOf(answer.conversation_id);
 }
 
 /** The longest question the API accepts (QUESTION_MAX in proc_legal_assistant/models.py). */
