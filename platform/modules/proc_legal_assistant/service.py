@@ -44,7 +44,7 @@ def ask(request: AskRequest, *, can_read_risk: bool, as_of: date | None = None, 
     parsed = parse(request.question, ports.normalize_article_key, english_amounts=english,
                    amounts_unsure=detected not in ("en", "fr", "ar", "aeb"))
     turn = memory.open_turn(request, parsed, owner_id, english)
-    lang = reply_language(turn.language, english, request.language)
+    lang = reply_language(turn.language, detected, request.language)
     if turn.ask_reason:
         return turn.close(_needs(lang, turn.ask_reason))
     answer = _answer(request, lang, turn.parsed, turn.remembered_nature, turn.required_procedure,
