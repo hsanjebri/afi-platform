@@ -27,6 +27,8 @@ dependencies = [
     "packaging>=23",            # needed by kombu's redis transport (celery worker)
     "h11>=0.14",
     "python-docx>=1.1",         # Word drafts filled by code, never by a model (proc_drafts)
+    "langgraph>=1.2.24,<2",
+    "langchain-core>=1.8.5,<2",  # imported directly by modules/agent/isolation.py
 ]
 
 [project.optional-dependencies]
@@ -68,7 +70,7 @@ modules = [
     "modules.guards", "modules.identity", "modules.audit", "modules.insights",
     "modules.proc_importers", "modules.proc_rules", "modules.proc_legal",
     "modules.proc_contracts", "modules.proc_or", "modules.proc_drafts",
-    "modules.proc_execution",
+    "modules.proc_execution", "modules.agent",
 ]
 ignore_imports = ["modules.** -> modules.*.contract"]  # the one allowed door between modules
 

@@ -2869,3 +2869,519 @@ html[dir="rtl"] .cta-arcs {
     display: none;
   }
 }
+
+/* ---------- Rassed screens: tabs under the top bar ---------- */
+.area-tabs {
+  display: flex;
+  gap: var(--space-6);
+  margin-block: calc(-1 * var(--space-4)) var(--space-6);
+  border-block-end: 1px solid var(--plot-line);
+}
+
+.area-tabs a {
+  padding-block: var(--space-2);
+  color: var(--text-muted);
+  font-weight: 600;
+  text-decoration: none;
+  box-shadow: inset 0 -3px 0 transparent;
+  transition:
+    box-shadow 150ms ease,
+    color 150ms ease;
+}
+
+.area-tabs a[aria-current="page"] {
+  color: var(--fir);
+  box-shadow: inset 0 -3px 0 var(--fir);
+}
+
+@media (hover: hover) {
+  .area-tabs a:hover {
+    color: var(--fir);
+  }
+}
+
+.panel-more {
+  display: inline-block;
+  margin-block-start: var(--space-4);
+  font-size: var(--step--1);
+  font-weight: 600;
+  color: var(--ochre);
+  text-underline-offset: 3px;
+}
+
+/* ---------- Alert register ----------
+ * One ruled register, not cards: each entry carries its level as a bar on the inline-start edge
+ * (red-orange critical, orange watch, blue info). The one strong mark is the acknowledgement
+ * stamp, the only thing a person writes here.
+ */
+.register {
+  display: grid;
+  gap: var(--space-6);
+}
+
+.tone-critical {
+  --tone: var(--afi-red);
+}
+
+.tone-watch {
+  --tone: var(--afi-orange);
+}
+
+.tone-info {
+  --tone: var(--afi-blue);
+}
+
+.register-head {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.register-lede {
+  margin: 0;
+  max-width: 60ch;
+  font-size: var(--step-1);
+  line-height: 1.4;
+}
+
+.register-lede strong {
+  color: var(--afi-red);
+}
+
+.register-views,
+.register-levels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.register-views a,
+.register-levels a {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-3);
+  border: 1.5px solid var(--plot-line);
+  border-radius: var(--radius-control);
+  background: var(--white);
+  color: var(--text);
+  font-size: var(--step--1);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.register-views a {
+  font-size: var(--step-0);
+}
+
+.register-views a[aria-current="page"] {
+  background: var(--fir);
+  border-color: var(--fir);
+  color: var(--on-fir);
+}
+
+.register-levels a[aria-current="true"] {
+  border-color: var(--tone, var(--fir));
+  color: var(--tone, var(--fir));
+  box-shadow: inset 0 0 0 1px var(--tone, var(--fir));
+}
+
+.register-count {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  opacity: 0.8;
+}
+
+.register-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  background: var(--white);
+  border: 1px solid var(--plot-line);
+  border-block-start: 3px solid var(--fir);
+}
+
+.entry {
+  position: relative;
+  padding: var(--space-4) var(--space-6);
+  padding-inline-start: calc(var(--space-6) + 4px);
+  border-block-start: 1px solid var(--paper);
+  animation: rise 450ms var(--ease-out) calc(150ms + var(--i, 0) * 35ms) both;
+}
+
+.entry:first-child {
+  border-block-start: 0;
+}
+
+.entry::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: 4px;
+  background: var(--tone);
+}
+
+.entry.status-acknowledged::before {
+  opacity: 0.45;
+}
+
+.entry.status-resolved::before {
+  background: var(--afi-green);
+  opacity: 0.5;
+}
+
+.entry-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 11rem 7.5rem 15rem;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.entry-what {
+  display: grid;
+  gap: 2px;
+}
+
+.entry-lot {
+  font-weight: 700;
+  color: var(--fir);
+}
+
+.entry-milestone {
+  font-weight: 500;
+}
+
+.entry-rule {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  font-size: var(--step--1);
+  color: var(--text-muted);
+}
+
+.entry-flag {
+  color: var(--afi-orange);
+  font-weight: 600;
+}
+
+.entry-when {
+  display: grid;
+  gap: 2px;
+  font-size: var(--step--1);
+  color: var(--text-muted);
+}
+
+.entry-when strong {
+  font-size: var(--step-0);
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.tone-critical .entry-when strong {
+  color: var(--afi-red);
+}
+
+.entry.status-resolved .entry-when strong {
+  color: var(--text);
+}
+
+.entry-gauge {
+  height: 5px;
+  margin-block-end: var(--space-1);
+  background: var(--paper);
+  overflow: hidden;
+}
+
+.entry-gauge span {
+  display: block;
+  height: 100%;
+  background: var(--tone);
+  transform: scaleX(var(--fill, 0));
+  transform-origin: left;
+}
+
+html[dir="rtl"] .entry-gauge span {
+  transform-origin: right;
+}
+
+.entry-level {
+  justify-self: start;
+  padding: 2px var(--space-2);
+  border: 1.5px solid currentColor;
+  color: var(--tone);
+  font-size: var(--step--1);
+  font-weight: 700;
+}
+
+.entry.status-resolved .entry-level {
+  color: var(--text-muted);
+}
+
+.entry-action {
+  justify-self: end;
+  display: grid;
+  justify-items: end;
+}
+
+.entry-pending {
+  font-size: var(--step--1);
+  color: var(--text-muted);
+}
+
+.entry-closed {
+  font-size: var(--step--1);
+  color: var(--afi-green);
+  font-weight: 600;
+}
+
+.ack-open,
+.ack-submit {
+  font: inherit;
+  font-size: var(--step--1);
+  font-weight: 700;
+  padding: var(--space-2) var(--space-4);
+  border: 1.5px solid var(--fir);
+  border-radius: var(--radius-control);
+  cursor: pointer;
+  transition:
+    background-color 150ms ease,
+    transform 160ms var(--ease-out);
+}
+
+.ack-open {
+  background: var(--white);
+  color: var(--fir);
+}
+
+.ack-submit {
+  background: var(--fir);
+  color: var(--on-fir);
+}
+
+.ack-open:active,
+.ack-submit:active {
+  transform: scale(0.97);
+}
+
+@media (hover: hover) {
+  .ack-open:hover {
+    background: var(--afi-grey-1);
+  }
+
+  .ack-submit:hover {
+    background: var(--fir-deep);
+  }
+}
+
+.ack-submit:disabled {
+  opacity: 0.75;
+  cursor: progress;
+}
+
+/* While confirming, the action cell opens under the row across the date, level and action columns */
+.entry-main:has(.ack-confirm) .entry-action {
+  grid-column: 2 / -1;
+  grid-row: 2;
+  justify-self: stretch;
+  justify-items: stretch;
+}
+
+.ack-confirm {
+  display: grid;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-3);
+  background: var(--paper);
+  border-inline-start: 3px solid var(--fir);
+  font-size: var(--step--1);
+  animation: ack-unfold 220ms var(--ease-out) both;
+}
+
+@keyframes ack-unfold {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+.ack-explain {
+  margin: 0;
+}
+
+.ack-confirm label {
+  font-weight: 600;
+}
+
+.ack-confirm textarea {
+  font: inherit;
+  padding: var(--space-2);
+  border: 1px solid var(--plot-line);
+  border-radius: var(--radius-control);
+  background: var(--white);
+  resize: vertical;
+}
+
+.ack-error {
+  margin: 0;
+  color: var(--afi-red);
+  font-weight: 600;
+}
+
+.ack-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.ack-actions .button-link {
+  margin: 0;
+  color: var(--text-muted);
+}
+
+/* The acknowledgement stamp: navy ink, double rule, set slightly off square like a real stamp */
+.stamp {
+  --tilt: -2.5deg;
+  display: inline-block;
+  padding: var(--space-1) var(--space-3);
+  border: 2px solid var(--fir);
+  outline: 1px solid var(--fir);
+  outline-offset: 2px;
+  border-radius: 2px;
+  color: var(--fir);
+  font-size: var(--step--1);
+  font-weight: 700;
+  transform: rotate(var(--tilt));
+}
+
+html[dir="rtl"] .stamp {
+  --tilt: 2.5deg;
+  font-family: var(--font-ar-title);
+}
+
+.stamp-fresh {
+  animation: stamp-press 420ms var(--ease-out) both;
+}
+
+@keyframes stamp-press {
+  0% {
+    opacity: 0;
+    transform: rotate(var(--tilt)) scale(1.6);
+  }
+  60% {
+    opacity: 1;
+    transform: rotate(var(--tilt)) scale(0.94);
+  }
+  100% {
+    transform: rotate(var(--tilt)) scale(1);
+  }
+}
+
+.entry-toggle {
+  display: inline-block;
+  margin-block-start: var(--space-2);
+  font-size: var(--step--1);
+  color: var(--ochre);
+  text-underline-offset: 3px;
+}
+
+/* History: a real sequence, so a vertical timeline */
+.timeline {
+  list-style: none;
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  padding-inline-start: var(--space-4);
+  border-inline-start: 2px solid var(--plot-line);
+  display: grid;
+  gap: var(--space-3);
+  max-width: 60ch;
+}
+
+.timeline li {
+  position: relative;
+  display: grid;
+  gap: 2px;
+  font-size: var(--step--1);
+}
+
+.timeline li::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: calc(-1 * var(--space-4) - 6px);
+  inset-block-start: 0.35em;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--white);
+  border: 2px solid var(--plot-line);
+}
+
+.timeline li.timeline-acknowledged::before {
+  background: var(--fir);
+  border-color: var(--fir);
+}
+
+.timeline li.timeline-resolved::before {
+  border-color: var(--afi-green);
+}
+
+.timeline time {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.timeline-what {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  font-weight: 600;
+}
+
+.timeline-who {
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+.register-empty {
+  max-width: 40rem;
+}
+
+@media (max-width: 72rem) {
+  .entry-main {
+    grid-template-columns: minmax(0, 1fr) 10rem;
+  }
+
+  .entry-level,
+  .entry-action {
+    grid-row: 2;
+  }
+}
+
+@media (max-width: 40rem) {
+  .entry {
+    padding-inline: calc(var(--space-4) + 4px) var(--space-4);
+  }
+
+  .entry-main {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .entry-level,
+  .entry-action {
+    grid-row: auto;
+    justify-self: start;
+    justify-items: start;
+  }
+
+  .entry-main:has(.ack-confirm) .entry-action {
+    grid-column: auto;
+    grid-row: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .entry,
+  .ack-confirm,
+  .stamp-fresh {
+    animation: none;
+  }
+}
