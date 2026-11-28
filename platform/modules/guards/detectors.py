@@ -6,6 +6,7 @@ an honorific, a known-value skeleton found by `str.find`) and looks at a bounded
 No function raises with a text in its message.
 """
 
+import re
 from bisect import bisect_left, bisect_right
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -40,6 +41,13 @@ _MAX_GAP = 3
 # written between two digit groups of one amount (a comma followed by a space is a list separator, not grouping)
 _GROUP_SEPARATORS = frozenset(",.\u066b\u066c'\u2019 ")
 _AMOUNT_REACH = _WINDOW
+
+# to_confirm: a list of numbers is separated by one comma, semicolon, pipe or Arabic comma, at most three spaces each side
+_LIST_GAP = re.compile(r" {0,3}[,;|،] {0,3}")
+_LIST_GAP_MAX_CHARS = 16  # to_confirm: original characters between two runs of a list, invisible ones included
+_LIST_SPAN_MAX = 128  # to_confirm: most original characters of one phone written across a list
+_LIST_DIGITS_MAX = 15
+_GROUP = re.compile(r"[0-9]+")
 
 _EMAIL_LEFT = frozenset("abcdefghijklmnopqrstuvwxyz0123456789._%+-")
 _EMAIL_RIGHT = frozenset("abcdefghijklmnopqrstuvwxyz0123456789.-")
@@ -134,6 +142,7 @@ def detect(
             spans.append((kind, plus if plus != -1 else starts[i], ends[i]))
         else:
             spans.append((kind, starts[i], ends[i]))
+    spans.extend(("phone", a, b) for a, b in _list_phones(text, n, runs, starts, ends, attached))
     spans.extend(("email", a, b) for a, b in _emails(s))
     spans.extend(("person_name", a, b) for a, b in _persons(n, text))
     for kind, a, b in spans:
@@ -250,6 +259,128 @@ def _identifier(s: str, run: DigitRun, start: int, end: int) -> str | None:
     if size >= 8:
         return "cin"  # to_confirm: national-ID-like, any run of 8 or more digits
     return None
+
+
+def _list_phones(
+    text: str, n: Normalised, runs: list[DigitRun], starts: list[int], ends: list[int], attached: set[int]
+) -> list[tuple[int, int]]:
+    """Normalised spans of phones written across a list of numbers (`25, 555, 777`).
+
+    A window of consecutive digit groups of one list is a phone exactly when the same groups joined by single
+    spaces are a phone for `_identifier`, so the list form never accepts or refuses more than the spaced one.
+    """
+    s = n.text
+    out: list[tuple[int, int]] = []
+    i = 0
+    count = len(runs)
+    while i < count:
+        j = i
+        while j + 1 < count and _joined_by_list_gap(text, s, runs, starts, ends, j):
+            j += 1
+        if j > i:
+            _list_windows(n, runs, starts, ends, attached, i, j, out)
+        i = j + 1
+    return out
+
+
+def _joined_by_list_gap(
+    text: str, s: str, runs: list[DigitRun], starts: list[int], ends: list[int], i: int
+) -> bool:
+    if not _LIST_GAP.fullmatch(s, ends[i], starts[i + 1]):
+        return False
+    gap = text[runs[i].end : runs[i + 1].start]
+    return len(gap) <= _LIST_GAP_MAX_CHARS and gap.count("\n") <= 1
+
+
+def _list_windows(
+    n: Normalised,
+    runs: list[DigitRun],
+    starts: list[int],
+    ends: list[int],
+    attached: set[int],
+    first: int,
+    last: int,
+    out: list[tuple[int, int]],
+) -> None:
+    s = n.text
+    origin = n.origin
+    begin: list[int] = []
+    finish: list[int] = []
+    sizes: list[int] = []
+    owner: list[int] = []
+    blocked: list[bool] = []
+    for i in range(first, last + 1):
+        run = runs[i]
+        # a date or a legal text number is at least 6 characters written
+        bad = i in attached or (
+            len(run.written) >= 6 and (_is_date_run(run.written) or _is_text_number(s, run, starts[i]))
+        )
+        if len(run.groups) == 1:
+            pieces = ((starts[i], ends[i]),)
+        else:
+            pieces = [m.span() for m in _GROUP.finditer(s, starts[i], ends[i])]
+        for a, b in pieces:
+            begin.append(a)
+            finish.append(b)
+            sizes.append(b - a)
+            owner.append(i)
+            blocked.append(bad)
+    digits = "".join(s[a:b] for a, b in zip(begin, finish))
+    offset = [0]
+    for size in sizes:
+        offset.append(offset[-1] + size)
+    total_groups = len(sizes)
+    # first blocked group at or after each index: a window never holds a blocked group
+    barrier = [total_groups] * (total_groups + 1)
+    for k in range(total_groups - 1, -1, -1):
+        barrier[k] = k if blocked[k] else barrier[k + 1]
+    verdicts: dict[tuple[bool, int, str, tuple[int, ...] | None], bool] = {}
+    for t in range(total_groups):
+        if blocked[t]:
+            continue
+        a = begin[t]
+        plus = "+" in s[max(0, a - _MAX_GAP) : a]
+        lead = digits[offset[t] : offset[t] + 3]
+        shape = tuple(sizes[t : t + 3]) if sizes[t] == 2 else None
+        # no phone shape can start here: skip before building any window
+        if not (plus or lead[:2] == "00" or lead == "216" or shape == (2, 3, 3)):
+            continue
+        start = a
+        if plus:
+            at = s.rfind("+", max(0, a - _MAX_GAP), a)
+            start = at if at != -1 else a
+        origin_start = origin[start]
+        # a phone has 8 digits (2-3-3) or 10 to 15; windows of fewer than 8 or more than 15 digits are never one
+        low = max(t + 1, bisect_left(offset, offset[t] + 8))
+        high = min(barrier[t], bisect_right(offset, offset[t] + _LIST_DIGITS_MAX) - 1)
+        best = -1
+        for g in range(low - 1, high):
+            if origin[finish[g] - 1] + 1 - origin_start > _LIST_SPAN_MAX:
+                break
+            if owner[t] == owner[g]:
+                continue
+            size = offset[g + 1] - offset[t]
+            # `_identifier` reads only these features of a window, so its verdict is shared by equal keys
+            key = (plus, size, lead, tuple(sizes[t : g + 1]) if size == 8 else None)
+            verdict = verdicts.get(key)
+            if verdict is None:
+                window = digits[offset[t] : offset[g + 1]]
+                groups = tuple(sizes[t : g + 1])
+                spaced = DigitRun(window, groups, plus, " ".join(_split(window, groups)), 0, 0)
+                verdict = verdicts[key] = _identifier(s, spaced, a, finish[g]) == "phone"
+            if verdict:
+                best = g
+        if best != -1:
+            out.append((start, finish[best]))
+
+
+def _split(window: str, groups: tuple[int, ...]) -> list[str]:
+    pieces: list[str] = []
+    pos = 0
+    for size in groups:
+        pieces.append(window[pos : pos + size])
+        pos += size
+    return pieces
 
 
 def _rne_letter(s: str, end: int) -> int | None:
