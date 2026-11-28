@@ -32,6 +32,7 @@ class DashboardContext:
     alerts: list[Alert]
     risks: dict[str, LotRisk] = field(default_factory=dict)
     risk_failures: dict[str, str] = field(default_factory=dict)
+    blocking_steps: dict[str, str | None] = field(default_factory=dict)
     run_info: RunInfo | None = None
     settings: ORSettings = field(default_factory=ORSettings)
 
@@ -136,7 +137,7 @@ def filter_options(lots: list[TenderLot]) -> FilterOptions:
 
 
 def load_context(filters: DashboardFilters, include_risk: bool, as_of: date | None = None) -> DashboardContext:
-    """Read every source once; simulate (once, dated and open lots only) when the reader may see risk."""
+    """Read every source once; simulate (dated and open lots only, in bounded chunks: risk and blocking step) when the reader may see risk."""
     validate_filters(filters)
     as_of = as_of or get_settings().today()
     all_lots = contracts.list_tenders()
@@ -149,13 +150,20 @@ def load_context(filters: DashboardFilters, include_risk: bool, as_of: date | No
     risks: dict[str, LotRisk] = {}
     failures: dict[str, str] = {}
     run_info: RunInfo | None = None
+    steps: dict[str, str | None] = {}
     if include_risk:
-        ids = [lot.id for lot in lots if eligible_for_risk(lot, as_of)]
-        batch = proc_or.lot_risks_for(ids, settings, lots=all_lots, as_of=as_of)
-        risks = {r.lot_id: r for r in batch.risks}
-        failures = {f.lot_id: f.error for f in batch.failed}
-        run_info = batch.run_info
+        ids = list(dict.fromkeys(lot.id for lot in lots if eligible_for_risk(lot, as_of)))
+        size = proc_or.MAX_LOTS_PER_CALL
+        for start in range(0, max(len(ids), 1), size):
+            batch = proc_or.lot_risks_and_steps(ids[start:start + size], settings, lots=all_lots, as_of=as_of)
+            for entry in batch.lots:
+                risks[entry.lot_id] = entry.risk
+                steps[entry.lot_id] = proc_or.blocking_step_of(entry)
+            for failed in batch.failed:
+                failures[failed.lot_id] = failed.error
+            if run_info is None:
+                run_info = batch.run_info
     return DashboardContext(
         as_of=as_of, filters=filters, include_risk=include_risk, all_lots=all_lots, lots=lots,
         undated_excluded=undated_excluded, plan=plan, matches=matches, alerts=alerts, risks=risks,
-        risk_failures=failures, run_info=run_info, settings=settings)
+        risk_failures=failures, blocking_steps=steps, run_info=run_info, settings=settings)

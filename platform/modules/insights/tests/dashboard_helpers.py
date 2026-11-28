@@ -65,7 +65,8 @@ def run_info(thin_steps: tuple[str, ...] = (), settings: ORSettings | None = Non
 
 def context(lots: list[TenderLot], plan: tuple[PlanItem, ...] = (), matches: list[PlanMatch] | PlanMatchReport | None = None,
             alerts: tuple[Alert, ...] = (), risks: dict[str, LotRisk] | None = None,
-            failures: dict[str, str] | None = None, filters: DashboardFilters | None = None,
+            failures: dict[str, str] | None = None, steps: dict[str, str | None] | None = None,
+            filters: DashboardFilters | None = None,
             include_risk: bool = True, as_of: date = AS_OF) -> DashboardContext:
     """A DashboardContext built without I/O; the selection goes through select_lots."""
     filters = filters or DashboardFilters()
@@ -80,4 +81,5 @@ def context(lots: list[TenderLot], plan: tuple[PlanItem, ...] = (), matches: lis
         as_of=as_of, filters=filters, include_risk=include_risk, all_lots=list(lots), lots=selected,
         undated_excluded=undated_excluded, plan=list(plan), matches=matches, alerts=list(alerts),
         risks=dict(risks or {}), risk_failures=dict(failures or {}),
+        blocking_steps=dict(steps or {}),
         run_info=run_info(settings=settings, as_of=as_of) if include_risk else None, settings=settings)
