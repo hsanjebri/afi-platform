@@ -6,7 +6,10 @@ from fractions import Fraction
 from kernel.config import get_settings
 from kernel.health import ModuleHealth
 from kernel.results import RuleResult
-from modules.proc_rules.adapters.yaml_catalogue import Catalogue, get_catalogue, normalize_status, status_flags
+from modules.proc_rules.adapters.yaml_catalogue import (
+    ARTICLE_50_ID, Catalogue, get_catalogue, normalize_status, status_flags,
+)
+from modules.proc_rules.citations import CitationState, citation_state
 from modules.proc_rules.adapters.holidays import HolidayCalendar, get_holidays
 from modules.proc_rules.models import AlertPolicy, DayType, DeadlineRule, DeadlineType, Suspension
 
@@ -18,9 +21,21 @@ def _as_date(d: date | datetime) -> date:
     return d.date() if isinstance(d, datetime) else d
 
 
+def _state(rule_id: str, cat: Catalogue | None = None) -> CitationState:
+    """Effective state of one rule (KeyError if unknown): a legal rule is never read from the YAML status alone."""
+    return citation_state(rule_id, cat or get_catalogue())
+
+
+def _cited(state: CitationState) -> dict[str, str | None]:
+    """The article and version read; both None unless the rule reads active."""
+    active = state.status == "active"
+    return {"article": state.article if active else None, "version": state.version if active else None}
+
+
 def j120_milestones(opening: date | datetime, cat: Catalogue | None = None) -> RuleResult:
-    rule = (cat or get_catalogue()).deadline("offer_validity_j120")
-    status = normalize_status(rule["status"])
+    cat = cat or get_catalogue()
+    rule = cat.deadline("offer_validity_j120")
+    status = _state("offer_validity_j120", cat).status
     offsets = {**rule["milestones"], "j120": rule["days"]}
     op = _as_date(opening)
     value = {k: op + timedelta(days=v) for k, v in sorted(offsets.items(), key=lambda kv: kv[1])}
@@ -34,40 +49,47 @@ def j120_milestones(opening: date | datetime, cat: Catalogue | None = None) -> R
     )
 
 
-def _clean_text(x: object) -> str | None:
-    s = None if x is None else str(x).strip()
-    return s or None
-
-
 def legal_offer_validity(opening: date | datetime, cat: Catalogue | None = None) -> RuleResult:
-    """Opening + the catalogue's days for the legal rule. Always computed; a consumer must show
-    the value to a user only when details["citable"] is true, and then with its article and version."""
-    rule = (cat or get_catalogue()).deadline("offer_validity_legal_120")
-    status = normalize_status(rule["status"])
+    """Opening + the catalogue's days for the legal rule. A consumer must show a legal date to a user only
+    when details["citable"] is true, and then with its article and version. Only the confirmed `period`
+    reading is citable: under `ceiling` the rule is cited but there is no legal date and no period wording."""
+    cat = cat or get_catalogue()
+    rule = cat.deadline("offer_validity_legal_120")
+    state = _state("offer_validity_legal_120", cat)
+    status = state.status
+    active = status == "active"
     op = _as_date(opening)
-    article = _clean_text(rule.get("article"))
-    version = _clean_text(rule.get("version"))
-    cited = article is not None and version is not None
+    details = {**_cited(state), "reading": state.reading, "missing": list(state.missing),
+               "contractual_rule_id": "offer_validity_j120"}
+    flags = status_flags(status) + ([] if active else ["citation_missing"])
+    if active and state.reading == "ceiling":
+        value, formula, citable = None, "ceiling on the validity set by the tender documents; no legal date", False
+        flags.append("legal_reading:ceiling")
+    else:
+        value, formula = op + timedelta(days=rule["days"]), f"opening + {rule['days']} days (calendar)"
+        citable = active and state.reading == "period"
+        if citable:
+            flags.append("legal_reading:period")
     return RuleResult(
-        rule_id=rule["id"], value=op + timedelta(days=rule["days"]), unit="date",
-        formula=f"opening + {rule['days']} days (calendar)",
+        rule_id=rule["id"], value=value, unit="date", formula=formula,
         inputs={"opening": op}, source=rule["source"], kind=rule["kind"], status=status,
-        flags=status_flags(status) + ([] if cited else ["citation_missing"]),
-        details={"article": article, "version": version, "citable": status == "active" and cited,
-                 "contractual_rule_id": "offer_validity_j120"},
+        flags=flags, details={**details, "citable": citable},
     )
 
 
 def days_left(deadline: date | datetime, as_of: date, rule_id: str = "offer_validity_j120",
               cat: Catalogue | None = None) -> RuleResult:
-    rule = (cat or get_catalogue()).deadline(rule_id)
-    status = normalize_status(rule["status"])
+    cat = cat or get_catalogue()
+    rule = cat.deadline(rule_id)
+    state = _state(rule_id, cat)
+    status = state.status
     d = _as_date(deadline)
     return RuleResult(
         rule_id=rule_id, value=(d - as_of).days, unit="days",
         formula="deadline - as_of (calendar days); negative = passed",
         inputs={"deadline": d, "as_of": as_of}, source=rule["source"], kind=rule["kind"],
         status=status, flags=status_flags(status),
+        details=_cited(state) if state.kind == "legal" else {},
     )
 
 
@@ -118,7 +140,9 @@ def late_penalty(amount_excl_vat: float | Decimal, daily_rate: str | float | Fra
 def article_50_check(category: str, estimated_ttc: float, cat: Catalogue | None = None) -> RuleResult:
     """Where an estimated value (TTC) falls against the art. 50 simplified-procedure range.
     The category must be given explicitly: never deduced from a title."""
-    th = (cat or get_catalogue()).thresholds
+    cat = cat or get_catalogue()
+    th = cat.thresholds
+    state = _state(th.get("id", ARTICLE_50_ID), cat)
     cats = th["categories"]
     if category not in cats:
         raise ValueError(f"unknown category {category!r}; expected one of {sorted(cats)}")
@@ -127,9 +151,9 @@ def article_50_check(category: str, estimated_ttc: float, cat: Catalogue | None 
     lo, hi = cats[category]["min"], cats[category]["max"]
     # bounds treated as inclusive; inclusivity itself is to_confirm in the catalogue
     zone = "below_min" if estimated_ttc < lo else "above_max" if estimated_ttc > hi else "simplified_range"
-    status = normalize_status(th["status"])
+    status = state.status
     flags = status_flags(status)
-    details = {"min": lo, "max": hi, "bounds_inclusive": th.get("bounds_inclusive")}
+    details = {"min": lo, "max": hi, "bounds_inclusive": th.get("bounds_inclusive"), **_cited(state)}
     if estimated_ttc in (lo, hi):
         flags.append("at_boundary_inclusivity_to_confirm")
         details["zone_if_exclusive"] = "below_min" if estimated_ttc == lo else "above_max"
@@ -145,10 +169,11 @@ def evaluation_target(sent_for_evaluation: date | datetime, as_of: date,
                       evaluation_report: date | datetime | None = None,
                       cat: Catalogue | None = None) -> RuleResult:
     """AFI internal 15-day target. Computed for information; inactive until AFI's DG note."""
-    rule = (cat or get_catalogue()).deadline("evaluation_target")
+    cat = cat or get_catalogue()
+    rule = cat.deadline("evaluation_target")
     sent = _as_date(sent_for_evaluation)
     end = _as_date(evaluation_report) if evaluation_report else as_of
-    status = normalize_status(rule["status"])
+    status = _state("evaluation_target", cat).status
     elapsed = (end - sent).days
     return RuleResult(
         rule_id=rule["id"], value=sent + timedelta(days=rule["days"]), unit="date",
@@ -170,10 +195,13 @@ def alert_policy(cat: Catalogue | None = None) -> AlertPolicy:
 
 
 def get_deadline(rule_id: str, cat: Catalogue | None = None) -> DeadlineRule:
-    raw = (cat or get_catalogue()).deadline(rule_id)  # KeyError if unknown
-    return DeadlineRule(id=raw["id"], kind=raw["kind"], source=raw["source"],
-                        status=normalize_status(raw.get("status")), trigger=raw.get("trigger"),
-                        days=raw.get("days"), day_type=raw.get("day_type"), rule=raw.get("rule"))
+    cat = cat or get_catalogue()
+    raw = cat.deadline(rule_id)  # KeyError if unknown
+    state = _state(rule_id, cat)
+    cited = _cited(state) if state.kind == "legal" else {}
+    return DeadlineRule(id=raw["id"], kind=raw["kind"], source=raw["source"], status=state.status,
+                        trigger=raw.get("trigger"), days=raw.get("days"), day_type=raw.get("day_type"),
+                        rule=raw.get("rule"), **cited)
 
 
 # ---- deadline counting: calendar and working days, holidays, suspensions (#46, #79) ----
@@ -241,14 +269,21 @@ def deadline_for(rule_id: str, trigger: date | datetime, suspensions: list[Suspe
     catalogue = cat or get_catalogue()
     raw = catalogue.deadline(rule_id)                      # KeyError if unknown
     rule = get_deadline(rule_id, catalogue)
+    state = _state(rule_id, catalogue)
     status = rule.status
+    legal = state.kind == "legal"
+    cited = _cited(state) if legal else {}
     base = dict(rule_id=rule.id, unit="date", source=rule.source, kind=rule.kind,
                 inputs={"trigger": _as_date(trigger), "special_case": special_case})
+    if legal and state.reading == "ceiling":
+        return RuleResult(**base, value=None, status=status,
+                          formula="ceiling on the period set by the tender documents; no legal date",
+                          flags=status_flags(status) + ["legal_ceiling_no_date"], details=dict(cited))
     days = raw.get("special_case_days") if special_case else rule.days
     if days is None:
         return RuleResult(**base, value=None, status=status,
                           formula=f"no uniform period: {rule.rule or 'set case by case'}",
-                          flags=status_flags(status) + ["no_uniform_period"])
+                          flags=status_flags(status) + ["no_uniform_period"], details=dict(cited))
     day_type: DayType = rule.day_type or "calendar"
     counted = add_days(trigger, days, day_type, suspensions, holidays)
     flags = status_flags(status) + counted.flags + ([] if rule.day_type else ["day_type_unspecified"])
@@ -257,7 +292,7 @@ def deadline_for(rule_id: str, trigger: date | datetime, suspensions: list[Suspe
     return RuleResult(**base, value=counted.value, status=status,
                       formula=f"{rule.trigger or 'trigger'} {counted.formula.removeprefix('start ')}",
                       flags=sorted(set(flags)),
-                      details={"days": days, "day_type": day_type, **counted.details})
+                      details={"days": days, "day_type": day_type, **counted.details, **cited})
 
 
 def alert_level(due: date | datetime, as_of: date, done: bool = False,
@@ -296,7 +331,12 @@ def health(db_schema: str) -> ModuleHealth:
     except Exception as e:
         return ModuleHealth(module="proc_rules", status="down", db_schema=db_schema,
                             details={"error": type(e).__name__})
-    statuses = [normalize_status(d.get("status")) for d in cat.deadlines.values()]
+    statuses = []
+    for rule_id, d in cat.deadlines.items():
+        try:
+            statuses.append(_state(rule_id, cat).status)
+        except Exception:  # noqa: BLE001 - health never raises; an unreadable rule counts as to_confirm
+            statuses.append("to_confirm")
     return ModuleHealth(module="proc_rules", status="ok", db_schema=db_schema, details={
         "catalogue": get_settings().rules_path.name, "deadlines": len(statuses),
         "to_confirm": statuses.count("to_confirm"), "inactive": statuses.count("inactive")})
