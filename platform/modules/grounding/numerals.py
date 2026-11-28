@@ -211,6 +211,10 @@ class _Info(NamedTuple):
     confirm: bool
     risk: bool
     adjacent_ar: bool
+    article_en: bool
+    en_count: bool
+    en_modifier: bool
+    en_adjacent: bool
 
 
 def _lookup_forms(word: str) -> frozenset[str]:
@@ -242,6 +246,10 @@ def _info(word: str) -> _Info:
         confirm=bool(forms & lexicon.CONFIRMED_WORDS),
         risk=bool(forms & lexicon.RISK_WORDS),
         adjacent_ar=bool(forms & lexicon.COUNT_ADJACENT_AR),
+        article_en=not arabic and folded in lexicon.COUNT_ARTICLES_EN,
+        en_count=bool(forms & lexicon.EN_COUNT_WORDS),
+        en_modifier=bool(forms & lexicon.EN_MODIFIERS),
+        en_adjacent=bool(forms & lexicon.EN_COUNT_ADJACENT),
     )
 
 
@@ -356,6 +364,17 @@ def word_problems(segment: str) -> list[str]:
             left = infos[i - 1] if i > 0 and i - 1 in _previous(text, words, i) else None
             if any(infos[j].counted_noun or infos[j].unit for j in after) or any(
                 n is not None and n.adjacent for n in (left, right)
+            ):
+                problems.add(COUNT_ARTICLE)
+        if info.article_en:
+            # English: the next word, or the word after a modifier (« a whole week »), or an adjacent word
+            first = infos[after[0]] if after else None
+            second = infos[after[1]] if len(after) > 1 else None
+            left = infos[i - 1] if i > 0 and i - 1 in _previous(text, words, i) else None
+            if (
+                (first is not None and first.en_count)
+                or (first is not None and first.en_modifier and second is not None and second.en_count)
+                or any(n is not None and n.en_adjacent for n in (left, first))
             ):
                 problems.add(COUNT_ARTICLE)
         if info.measured:
