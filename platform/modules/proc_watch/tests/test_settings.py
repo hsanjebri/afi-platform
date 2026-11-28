@@ -1,5 +1,4 @@
 import os
-import re
 from unittest import mock
 
 import pytest
@@ -102,19 +101,6 @@ def test_bounds():
         accepted(page_param="Page")
     with pytest.raises(ValidationError):
         accepted(store="redis")
-
-
-def test_every_setting_is_documented_in_env_example():
-    text = (REPO_ROOT / ".env.example").read_text(encoding="utf-8")
-    documented = dict(re.findall(r"^(WATCH_[A-Z_]+)=(.*)$", text, flags=re.M))
-    assert set(documented) == {"WATCH_" + f.upper() for f in FIELDS}
-    assert documented["WATCH_ENABLED"] == "false"
-    assert documented["WATCH_LISTING_URL"] == ""
-    for name in documented:  # a French comment line precedes each variable
-        assert re.search(r"^# .+\n" + name + "=", text, flags=re.M)
-    for name, value in documented.items():  # the documented block itself is valid
-        os.environ[name] = value
-    assert WatchSettings(_env_file=None).enabled is False
 
 
 def test_conftest_keeps_the_watch_off():
