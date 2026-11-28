@@ -101,6 +101,44 @@
       "signature_date": "signature du contrat"
     }
   },
+  "save": {
+    "back": "Retour au tableau de bord",
+    "title": "AO {n} : que faudrait-il pour le sauver ?",
+    "lede": "Pour chaque lot, les plus petits changements qui ramènent le risque d’expiration des offres sous {threshold} %, du plus simple au plus lourd. Ce sont des propositions : décider et organiser une séance revient à la Direction générale.",
+    "riskNow": "Risque aujourd’hui",
+    "riskAfter": "risque ensuite",
+    "status": {
+      "saved": "Ce lot peut encore être sauvé : voici les changements qui suffisent.",
+      "cannot_save": "Aucun levier du modèle ne ramène le risque sous {threshold} %. Meilleure tentative et pistes ci-dessous.",
+      "expired": "Les offres ont déjà expiré (J120 dépassé, contrat non signé) : aucun levier ne peut plus agir.",
+      "already_safe": "Risque déjà sous {threshold} % : rien à changer pour ce lot.",
+      "not_open": "Ce lot n’est plus en procédure (signé, infructueux ou non lancé)."
+    },
+    "firstOption": "Le plus simple",
+    "option": "Option {k}",
+    "bestAttempt": "Meilleure tentative, insuffisante",
+    "lever": {
+      "sign_within": "{days, plural, =0 {Signer le contrat le jour même de la séance du CA} one {Signer le contrat au plus tard # jour après la séance du CA} other {Signer le contrat au plus tard # jours après la séance du CA}}",
+      "report_by": "Obtenir le rapport d’évaluation au plus tard le {date}",
+      "commission_session": "Tenir une séance de la commission le {date}",
+      "board_session": "Tenir une séance du conseil d’administration le {date}"
+    },
+    "signatureAround": "signature prévue vers le {date}",
+    "alternativesTitle": "Pistes hors du modèle",
+    "alternative": {
+      "extendValidity": "Vérifier avec le juriste la possibilité de demander aux soumissionnaires la prolongation de la validité de leurs offres.",
+      "relaunch": "Préparer la relance de la consultation si la prolongation n’est pas possible."
+    },
+    "alternativesLabel": "Recommandations, à confirmer : elles ne sont ni des règles légales ni des décisions.",
+    "evaluated": "{count, plural, one {# scénario évalué} other {# scénarios évalués}}.",
+    "assumptions": "Hypothèses du calcul",
+    "simulated": "Simulé : risques et dates calculés par la plateforme (Monte Carlo), rien n’est programmé ni envoyé.",
+    "notFoundTitle": "Appel d’offres introuvable",
+    "notFoundBody": "Aucun appel d’offres ne porte ce numéro dans le suivi.",
+    "forbiddenTitle": "Analyse réservée",
+    "forbiddenBody": "Cette analyse est ouverte à la direction générale, au service des marchés et au secrétariat des commissions.",
+    "link": "Que faire pour le sauver ?"
+  },
   "status": {
     "not_launched": "Non lancé",
     "published": "Publié",
