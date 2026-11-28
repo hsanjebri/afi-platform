@@ -14,6 +14,8 @@ from kernel.config import get_settings
 from kernel.events import Event, bus
 from kernel.events_redis import RedisStreamConsumer
 from kernel.telemetry import get_logger
+from modules.insights.contract import CAPTURED_EVENTS
+from modules.proc_watch.settings import get_watch_settings
 
 log = get_logger("app.worker")
 
@@ -21,6 +23,9 @@ celery = Celery("afi_platform", broker=get_settings().redis_url, backend=get_set
 celery.conf.timezone = "Africa/Tunis"
 celery.conf.beat_schedule = {
     "rassed-daily-alerts": {"task": "proc_contracts.daily_alerts", "schedule": crontab(hour=7, minute=0)},
+    "insights-nightly-summaries": {"task": "insights.nightly_summaries", "schedule": crontab(hour=2, minute=30)},
+    "rassed-daily-watch": {"task": "proc_watch.daily_run", "schedule": crontab(hour=6, minute=30)},
+    "dalila-sources-daily": {"task": "dalila_sources.read_sources", "schedule": crontab(hour=5, minute=0)},
 }
 
 _consumer: RedisStreamConsumer | None = None
@@ -29,6 +34,18 @@ _consumer: RedisStreamConsumer | None = None
 def log_received_event(event: Event) -> None:
     """The worker's only event handler: names the event, never its payload."""
     log.info("event received: %s %s from %s", event.name, event.id, event.source)
+
+
+def capture_insight(event: Event) -> None:
+    """Stores the allowlisted projection of a captured event. An unavailable store propagates, so the
+    consumer leaves the event pending and it is delivered again."""
+    from modules.insights.contract import capture
+    capture(event)
+
+
+def _unsubscribe_insights() -> None:
+    for name in CAPTURED_EVENTS:
+        bus.unsubscribe(name, capture_insight)
 
 
 @worker_init.connect
@@ -42,9 +59,13 @@ def start_event_consumer(**_) -> None:
     if _consumer is not None:
         return
     bus.subscribe("*", log_received_event)  # subscribe before consuming
-    _consumer = event_bus.start_consumer("worker")
+    for name in CAPTURED_EVENTS:
+        bus.subscribe(name, capture_insight)
+    # the group starts at the stream start: event-id deduplication makes the replay safe
+    _consumer = event_bus.start_consumer("worker", start_id="0")
     if _consumer is None:  # memory mode: nothing to consume
         bus.unsubscribe("*", log_received_event)
+        _unsubscribe_insights()
 
 
 @worker_shutdown.connect
@@ -54,6 +75,7 @@ def stop_event_consumer(**_) -> None:
     if consumer is not None:
         consumer.stop()
         bus.unsubscribe("*", log_received_event)
+        _unsubscribe_insights()
     bus.use_transport(None)
 
 
@@ -81,3 +103,32 @@ def daily_alerts() -> dict:
         log.warning("alert notifications failed: %s", type(e).__name__)
         summary["notifications"] = None
     return summary
+
+
+@celery.task(name="insights.nightly_summaries")
+def nightly_summaries() -> dict:
+    """Rebuild the daily summaries of the last complete days (Tunis wall clock, never AS_OF), idempotently."""
+    from modules.insights.contract import rebuild_recent_summaries
+    return rebuild_recent_summaries().model_dump(mode="json")
+
+
+_watch = get_watch_settings()
+
+
+@celery.task(name="proc_watch.daily_run",
+             soft_time_limit=_watch.run_seconds + _watch.fetch_seconds + 30,
+             time_limit=_watch.run_seconds + _watch.fetch_seconds + 60)
+def daily_watch() -> dict:
+    """Read the regulatory portal listing and store new items as pending (proc_watch.run_watch). Off by
+    default: a disabled watch returns a `disabled` report without any network access. Nothing is imported
+    into the legal corpus and nothing is confirmed: a person decides on each item."""
+    from modules.proc_watch.contract import run_watch
+    return run_watch().model_dump(mode="json")
+
+
+@celery.task(name="dalila_sources.read_sources")
+def read_sources() -> dict:
+    """Read the configured public web sources once (dalila_sources.run_sources): the report carries counts and
+    identifiers, never page text. A flagged page waits for a person (BF18)."""
+    from modules.dalila_sources.contract import run_sources
+    return run_sources("schedule").model_dump(mode="json")

@@ -113,24 +113,48 @@ def test_seen_again_entry():
     assert [e.details["history_id"] for e in got] == [1, 2, 3]
 
 
-def test_resolution_entry_and_article_source():
+def _resolve_after_sync(repo):
+    sync_alerts(day(0), repo)
+    repo.lots.clear()
+    sync_alerts(day(0), repo)
+    return entries("alert:1")[-1]
+
+
+def test_resolution_entry_and_article_source(tmp_path, monkeypatch):
+    """A reference backed by a real confirmation is cited by the resolved entry."""
+    from kernel.config import get_settings
+    from modules.proc_contracts.tests.test_stored_alerts_citation import J120, Catalogue, corpus
+    from modules.proc_rules import contract as rules
+    text_id, version = corpus()
+    cat = Catalogue(tmp_path, monkeypatch, text_id)
+    try:
+        rules.confirm_rule(J120, text_id, version, "Personne Inventee", attested=True)
+        repo = InMemoryRepository([j120_in(3)])
+        resolved = _resolve_after_sync(repo)
+        assert repo.alerts[1].legal_reference is not None            # stored with the confirmed reference
+        assert resolved.action == "proc_contracts.alert_resolved"
+        assert resolved.details["system_note"] == "Lot absent des données : alerte close."
+        article = [s for s in resolved.sources if s.kind == "article"]
+        assert [(s.ref, s.version) for s in article] == [("51", version)]
+        assert any(s.kind == "rule" and s.ref == repo.alerts[1].rule_id for s in resolved.sources)
+    finally:
+        monkeypatch.delenv("RASSED_RULES_FILE", raising=False)
+        get_settings.cache_clear()
+        del cat
+
+
+def test_reference_planted_without_confirmation_is_not_cited():
+    from modules.proc_contracts.contract import LegalReference
     repo = InMemoryRepository([j120_in(3)])
     sync_alerts(day(0), repo)
-    stored = repo.alerts[1]
-    if stored.legal_reference is None:                  # the legal 120 days are shown only once cited
-        from modules.proc_contracts.contract import LegalReference
-        ref = LegalReference(rule_id="R-L", due=day(2), kind="legal", rule_status="active", source="decree",
-                             article="50", version="2024")
-        repo.alerts[1] = stored.model_copy(update={"legal_reference": ref})
+    ref = LegalReference(rule_id="offer_validity_legal_120", due=day(2), kind="legal", rule_status="active",
+                         source="decree", article="50", version="2024")
+    repo.alerts[1] = repo.alerts[1].model_copy(update={"legal_reference": ref})
     repo.lots.clear()
     sync_alerts(day(0), repo)
     resolved = entries("alert:1")[-1]
     assert resolved.action == "proc_contracts.alert_resolved"
-    assert resolved.details["system_note"] == "Lot absent des données : alerte close."
-    article = [s for s in resolved.sources if s.kind == "article"]
-    assert [(s.ref, s.version) for s in article] == [(repo.alerts[1].legal_reference.article,
-                                                      repo.alerts[1].legal_reference.version)]
-    assert any(s.kind == "rule" and s.ref == repo.alerts[1].rule_id for s in resolved.sources)
+    assert [s for s in resolved.sources if s.kind == "article"] == []
 
 
 def test_control_commission_alert_keeps_classification_and_caveat():

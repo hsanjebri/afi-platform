@@ -1,0 +1,21 @@
+# Exemple de fichier de sources de Dalila (donnees inventees, non chargees par defaut).
+# Pour l'utiliser : copier ce fichier, puis pointer DALILA_SOURCES_FILE vers la copie
+# (chemin relatif a la racine du depot ou chemin absolu).
+#
+# Le fichier est la liste complete des sources : une source absente du fichier n'est pas lue.
+# Le fichier entier est refuse si une entree est invalide (un identifiant ou une adresse en double,
+# une adresse refusee par la politique d'adresses).
+
+version: 1  # seule version acceptee
+sources:
+  # id : minuscules, chiffres, "_" et "-", 64 caracteres au plus
+  - id: exemple-page
+    url: https://www.example.org/marches/guide
+    kind: html  # html ou pdf
+    title: Page d'exemple sur les marches
+    level: public  # public (defaut) ou internal
+
+  - id: exemple-decret
+    url: https://www.example.org/textes/decret.pdf
+    kind: pdf
+    title: Decret d'exemple

@@ -1,6 +1,6 @@
 """A raw-socket fake HTTP server for tests: 127.0.0.1 only, ephemeral port, daemon threads.
 
-`FakeHTTPServer(handler, tls=None)`: `handler` is a behaviour instance or a function taking the
+`FakeHTTPServer(handler, tls=None, port=0)` (0: chosen by the system): `handler` is a behaviour instance or a function taking the
 `RecordedRequest` and returning one. Behaviours: `Respond`, `Hang`, `TrickleStatus`,
 `TrickleHeaders`, `InterimFlood`, `TrickleBody`, `Close`, `Sse`, `SseTrickle`, `Raw`, `BigHead`;
 server modes (taken before any request): `StallHandshake`, `TrickleHandshake`. Trickles run until
@@ -106,7 +106,7 @@ class TrickleHandshake:
 
 
 class FakeHTTPServer:
-    def __init__(self, handler, *, tls: tuple[Path, Path] | None = None):
+    def __init__(self, handler, *, tls: tuple[Path, Path] | None = None, port: int = 0):
         self._handler = handler
         self._stop = threading.Event()
         self._lock = threading.Lock()
@@ -121,7 +121,9 @@ class FakeHTTPServer:
             context.sni_callback = self._on_sni
             self._tls_context = context
         self._listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        self._listener.bind(("127.0.0.1", 0))
+        if port:  # a chosen port may still be in TIME_WAIT from an earlier server of the same run
+            self._listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self._listener.bind(("127.0.0.1", port))
         self._listener.listen(16)
         self._listener.settimeout(0.1)
         self.host = "127.0.0.1"

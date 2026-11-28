@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta, timezone
 from typing import Any, Protocol
 
 from kernel.config import get_settings
@@ -240,6 +240,127 @@ def reminder_from_alert(alert_id: int, *, created_by: str = "system", store: Dra
     title = f"Relance {label} : {fields['milestone_label']} le {alert.due.strftime('%d/%m/%Y')}"
     return create_draft("reminder_letter", f"alert:{alert.id}", title, fields, created_by=created_by,
                         calculation=calc, store=store)
+
+
+# ---- opening checklist and minutes --------------------------------------------------------------
+
+AFI_TZ = timezone(timedelta(hours=1))  # Tunisia, UTC+1 all year, no daylight saving time (fixed offset, no tzdata)
+
+INVITATION_RULE = {"simplified": "simplified_commission_invitation", "ordinary": "opening_commission_invitation"}
+MISSING_DOCUMENTS_RULE = "missing_documents_period"
+
+
+def _local(moment: datetime) -> datetime:
+    """A naive opening is AFI local time; an aware one is converted to it."""
+    return moment.replace(tzinfo=AFI_TZ) if moment.tzinfo is None else moment.astimezone(AFI_TZ)
+
+
+def _held_time(moment: datetime | None) -> str | None:
+    """HH:MM of an opening, or None when it is date only (midnight)."""
+    if moment is None:
+        return None
+    local = _local(moment)
+    return None if (local.hour, local.minute) == (0, 0) else local.strftime("%H:%M")
+
+
+def _session_started(opening: datetime, now: datetime) -> bool:
+    """With a held time the datetimes are compared, without one the dates, both in AFI time."""
+    local = _local(opening)
+    if _held_time(opening) is not None:
+        return local <= now
+    return local.date() <= now.astimezone(AFI_TZ).date()
+
+
+def _tender_facts(lots: list) -> dict[str, Any]:
+    """The facts both opening documents share, read from an allow-list of lot attributes only."""
+    ordered = sorted(lots, key=lambda lot: lot.id)
+    first = ordered[0]
+    entries = []
+    for lot in ordered:
+        local = None if lot.opening is None else _local(lot.opening)
+        entries.append({"id": lot.id, "label": lot.lot,
+                        "opening": None if local is None else local.date().isoformat(),
+                        "opening_time": _held_time(lot.opening)})
+    held = {(e["opening"], e["opening_time"]) for e in entries if e["opening"] is not None}
+    complete = all(e["opening"] is not None for e in entries)
+    dates = {e["opening"] for e in entries}
+    times = {e["opening_time"] for e in entries}
+    opening = next(iter(dates)) if complete and len(dates) == 1 else None
+    opening_time = next(iter(times)) if opening is not None and len(times) == 1 else None
+    return {
+        "tender_n": first.n,
+        "tender_label": f"AO {first.n}",
+        "reference": first.reference,
+        "object": first.object,
+        "nature": first.nature,
+        "opening": opening,
+        "opening_time": opening_time,
+        "opening_varies": len(held) > 1,
+        "lots": entries,
+    }
+
+
+def _rule_item(rule_id: str | None, trigger: date | None) -> dict[str, Any]:
+    """A rule as Rassed holds it. With no trigger there is no due date, but the rule identity is still shown."""
+    from modules.proc_rules import contract as rules
+    if rule_id is None:
+        return {"rule_id": None, "kind": None, "status": None, "source": None, "due": None}
+    if trigger is None:
+        rule = rules.get_deadline(rule_id)
+        return {"rule_id": rule.id, "kind": rule.kind, "status": rule.status, "source": rule.source, "due": None}
+    result = rules.deadline_for(rule_id, trigger)
+    return {"rule_id": result.rule_id, "kind": result.kind, "status": result.status, "source": result.source,
+            "due": None if result.value is None else result.value.isoformat()}
+
+
+def _opening_fields(tender_n: int) -> dict[str, Any]:
+    from modules.proc_contracts import contract as contracts
+    lots = contracts.get_tender(tender_n)
+    if not lots:
+        raise DraftNotFound("Appel d'offres inconnu.")
+    facts = _tender_facts(lots)
+    trigger = None if facts["opening"] is None else date.fromisoformat(facts["opening"])
+    facts["missing_documents"] = _rule_item(MISSING_DOCUMENTS_RULE, trigger)
+    facts["observations"] = ""
+    facts["_lots"] = lots
+    return facts
+
+
+def _opening_draft(kind: DraftKind, title: str, name: str, facts: dict[str, Any], created_by: str,
+                   at: datetime, store: DraftStore | None) -> Draft:
+    checks = facts.get("checks", [])
+    items = [i for i in [*checks, facts["missing_documents"]] if i["rule_id"]]
+    invitation = checks[0]["due"] if checks else None
+    calc = DraftCalculation(
+        name=name, version="1",
+        inputs={"tender_n": facts["tender_n"], "lot_ids": [lot["id"] for lot in facts["lots"]],
+                "opening": facts["opening"], "opening_time": facts["opening_time"]},
+        output={"rule_ids": [i["rule_id"] for i in items], "rule_statuses": [i["status"] for i in items],
+                "invitation_due": invitation})
+    return create_draft(kind, f"tender:{facts['tender_n']}", title, facts, created_by=created_by,
+                        calculation=calc, now=at, store=store)
+
+
+def opening_checklist_from_tender(tender_n: int, *, created_by: str = "system", now: datetime | None = None,
+                                  store: DraftStore | None = None) -> Draft:
+    at = _now(now)
+    facts = _opening_fields(tender_n)
+    facts.pop("_lots")
+    trigger = None if facts["opening"] is None else date.fromisoformat(facts["opening"])
+    facts["checks"] = [_rule_item(INVITATION_RULE.get(facts["nature"]), trigger)]
+    title = f"Liste de contrôle d'ouverture des plis — AO {tender_n}"
+    return _opening_draft("opening_checklist", title, "opening_checklist", facts, created_by, at, store)
+
+
+def opening_minutes_from_tender(tender_n: int, *, created_by: str = "system", now: datetime | None = None,
+                                store: DraftStore | None = None) -> Draft:
+    at = _now(now)
+    facts = _opening_fields(tender_n)
+    lots = facts.pop("_lots")
+    if any(lot.opening is not None and not _session_started(lot.opening, at) for lot in lots):
+        raise DraftRejected("La séance d'ouverture n'a pas encore eu lieu.")
+    title = f"Procès-verbal d'ouverture des plis — AO {tender_n}"
+    return _opening_draft("opening_minutes", title, "opening_minutes", facts, created_by, at, store)
 
 
 def health(store: DraftStore | None = None) -> ModuleHealth:

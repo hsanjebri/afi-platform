@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field, computed_field, model_validator
 
 from kernel.health import ModuleHealth
 from kernel.results import SIMULATED
+from modules.proc_contracts.contract import TenderLot
 from modules.proc_or.display import format_risk, result_label
 
 SCHEMA = "proc_or"  # reserved: results are computed on demand
@@ -134,6 +135,28 @@ class RunInfo(BaseModel):
     settings: ORSettings               # resolved (calendars explicit)
 
 
+class StepDurationSamples(BaseModel):
+    step: str
+    days: list[int]                    # observed durations, ascending
+
+
+class ObservedStepDurations(BaseModel):
+    steps: list[StepDurationSamples]   # one per transition, in step order, empty lists kept
+    anomalies: list[DataAnomaly]       # negative durations, excluded from the samples
+    thin_threshold: int                # fewer samples than this: the step is thin
+
+
+class LotRiskFailure(BaseModel):
+    lot_id: str
+    error: str                         # exception class name only ("not_found" for an unknown id)
+
+
+class LotRiskBatch(BaseModel):
+    risks: list[LotRisk]
+    failed: list[LotRiskFailure]
+    run_info: RunInfo
+
+
 class TenderRisk(BaseModel):
     n: int
     risk: float | None                 # max over open lots
@@ -186,6 +209,7 @@ class ScheduleResult(BaseModel):
     expired_weight_kdt: int
     total_weighted_waiting: int
     already_expired: list[str]         # lots past J120 before any session
+    missing_dates: list[str] = []      # lots left out: no J120 or no step date
     session_load: list[SessionLoad]
     label: str = SIMULATED
     run: RunInfo
@@ -206,6 +230,7 @@ class LotDelta(BaseModel):
     saved: bool                        # old >= threshold and new < threshold
     old_simulated: bool = True
     new_simulated: bool = True
+    flags: list[str] = []              # why the risk could not be computed (missing_j120, missing_step_dates)
 
     @computed_field
     @property
@@ -232,7 +257,7 @@ class WhatIfResult(BaseModel):
 
 
 # ---- backtest: what Rassed would have said on a past day vs what happened ----
-Outcome = Literal["on_time", "expired", "unsuccessful", "open"]
+Outcome = Literal["on_time", "expired", "unsuccessful", "open", "unknown"]  # unknown: no J120 to judge by
 
 
 class BacktestRow(BaseModel):
@@ -275,7 +300,7 @@ class BacktestResult(BaseModel):
 # ---- "what would save this tender": smallest set of actions under the threshold ----
 Lever = Literal["sign_within", "report_by", "commission_session", "board_session"]
 LEVER_EFFORT: dict[str, int] = {"sign_within": 1, "report_by": 2, "commission_session": 3, "board_session": 4}
-SaveStatus = Literal["already_safe", "saved", "cannot_save", "expired", "not_open"]
+SaveStatus = Literal["already_safe", "saved", "cannot_save", "expired", "not_open", "missing_dates"]
 
 
 class SaveAction(BaseModel):
@@ -311,6 +336,7 @@ class SaveResult(BaseModel):
     evaluated_scenarios: int = 0
     label: str = SIMULATED
     assumptions: list[str] = []
+    flags: list[str] = []              # why the lot was not assessed (missing_j120, missing_step_dates)
 
     @computed_field
     @property
@@ -354,6 +380,19 @@ def tender_risk(n: int, settings: ORSettings | None = None) -> TenderRisk | None
 def open_lot_risks(settings: ORSettings | None = None) -> tuple[list[LotRisk], RunInfo]:
     from modules.proc_or import service
     return service.open_lot_risks(settings or ORSettings())
+
+
+def observed_step_durations(lots: list[TenderLot], as_of: date | None = None) -> ObservedStepDurations:
+    from modules.proc_or import service
+    return service.observed_step_durations(lots, as_of)
+
+
+def lot_risks_for(lot_ids: list[str], settings: ORSettings | None = None, lots: list[TenderLot] | None = None,
+                  as_of: date | None = None) -> LotRiskBatch:
+    """Risk of the requested lots, in the given order; a lot that fails is reported, not raised.
+    `lots` is the whole portfolio (duration samples come from it); None reads the repository."""
+    from modules.proc_or import service
+    return service.lot_risks_for(lot_ids, settings or ORSettings(), lots, as_of)
 
 
 def schedule(request: ScheduleRequest) -> ScheduleResult:

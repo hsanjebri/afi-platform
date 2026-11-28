@@ -1,0 +1,58 @@
+# Stage A of the Dalila dump import. Never read by a plain `docker compose up`: it is passed with
+# -f docker-compose.yml -f docker/dalila/import.compose.yml by docker/dalila/rebuild.sh, which sets the password.
+# Relative paths resolve against the first file's folder (the repository root).
+services:
+  dalila-mariadb:
+    image: mariadb:10.11@sha256:e5fe75b2b9de0eb9f6f9a4d9c97272fb3a7480e389ccd487a786bab2a12cc0d7
+    environment:
+      MARIADB_ROOT_PASSWORD: "${DALILA_MARIADB_PASSWORD:?DALILA_MARIADB_PASSWORD is not set: run sh docker/dalila/rebuild.sh}"
+      MARIADB_DATABASE: afi_dump
+    tmpfs:
+      - /var/lib/mysql   # throwaway: every start is empty
+    volumes:
+      - ${DALILA_DUMP_FILE:-./data/dalila/afi.sql}:/docker-entrypoint-initdb.d/afi.sql:ro
+      - ./docker/dalila/zz_ready.sql:/docker-entrypoint-initdb.d/zz_ready.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mariadb -h 127.0.0.1 -uroot -p\"$$MARIADB_ROOT_PASSWORD\" -N -e \"SHOW DATABASES LIKE 'dalila_ready'\" | grep -q dalila_ready"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 30s
+
+  dalila-pgloader:
+    image: dimitri/pgloader:v3.6.7@sha256:d29ea680cf1aaaf7269690a922dd69167567b91b35e9c48a0b54a99cef96c0ed
+    depends_on:
+      dalila-mariadb:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      DALILA_SOURCE_URL: "mysql://root:${DALILA_MARIADB_PASSWORD:?DALILA_MARIADB_PASSWORD is not set: run sh docker/dalila/rebuild.sh}@dalila-mariadb:3306/afi_dump"
+      DALILA_TARGET_URL: postgresql://${POSTGRES_USER:-afi}:${POSTGRES_PASSWORD:-afi_local}@postgres:5432/${POSTGRES_DB:-afi}
+    volumes:
+      - ./docker/dalila/staging.load:/dalila/staging.load:ro
+    command: pgloader /dalila/staging.load
+    healthcheck:
+      disable: true
+    restart: "no"
+
+  dalila-import:
+    # the anchors of docker-compose.yml do not cross files: same values as x-platform, compared by a test
+    image: afi-platform:${AFI_IMAGE_TAG:-dev}
+    pull_policy: never
+    env_file:
+      - path: ${AFI_ENV_FILE:-.env}
+        required: false
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-afi}:${POSTGRES_PASSWORD:-afi_local}@postgres:5432/${POSTGRES_DB:-afi}
+    volumes:
+      - ${DALILA_DUMP_FILE:-./data/dalila/afi.sql}:/srv/data/dalila/afi.sql:ro
+    depends_on:
+      dalila-pgloader:
+        condition: service_completed_successfully
+    command: [python, -m, modules.dalila_data, rebuild, --source-file, /srv/data/dalila/afi.sql]
+    healthcheck:
+      disable: true
+    restart: "no"

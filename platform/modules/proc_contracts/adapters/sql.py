@@ -12,7 +12,8 @@ from sqlalchemy.dialects.postgresql import JSONB
 
 from kernel.db import get_engine
 from modules.proc_contracts.contract import (
-    SCHEMA, AlertHistoryEntry, EventRejected, PlanItem, RecordedEvent, StoredAlert, TenderLot,
+    SCHEMA, AlertHistoryEntry, EventRejected, PlanItem, PlanLinkDecision, RecordedEvent, StoredAlert, TenderLocation,
+    TenderLot,
 )
 
 metadata = MetaData(schema=SCHEMA)
@@ -22,6 +23,8 @@ _DATES = ("plan_month", "tuneps_insertion", "opening", "sent_for_evaluation", "e
           "j60", "j90", "j120", "j120_minus_45")
 _TEXTS = ("lot", "reference", "kind", "nature", "commission_number", "commission_opinion",
           "board_number", "board_opinion", "awardee", "status")
+# filled in on read from the object and tender_locations (#51), never stored on the lot
+_LOCATION_FIELDS = {"zone", "governorate", "directorate", "location_status"}
 
 tender_lots = Table(
     "tender_lots", metadata,
@@ -109,6 +112,35 @@ alert_history = Table(
 )
 
 
+# where a tender is, as validated by a person (#51): append-only, the latest row per tender wins
+tender_locations = Table(
+    "tender_locations", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("n", Integer, nullable=False, index=True),
+    Column("zone", Text),
+    Column("governorate", Text),
+    Column("directorate", Text),
+    Column("proposed_zone", Text),
+    Column("proposed_governorate", Text),
+    Column("validated_by", Text, nullable=False),
+    Column("validated_at", DateTime(timezone=True), nullable=False),
+    Column("note", Text),
+)
+
+
+# which annual-plan line a tender carries out, as decided by a person (#52): append-only, latest per tender wins
+plan_links = Table(
+    "plan_links", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("n", Integer, nullable=False, index=True),
+    Column("plan_n", Integer),                      # None: the person said the tender has no plan line
+    Column("proposed_plan_n", Integer),
+    Column("decided_by", Text, nullable=False),
+    Column("decided_at", DateTime(timezone=True), nullable=False),
+    Column("note", Text),
+)
+
+
 class SchemaNotMigrated(RuntimeError):
     """The proc_contracts tables do not exist: the migrations were not run."""
 
@@ -134,7 +166,7 @@ class SqlRepository:
             conn.execute(delete(tender_lots))
             conn.execute(delete(plan_items))
             if lots:
-                conn.execute(insert(tender_lots), [t.model_dump() for t in lots])
+                conn.execute(insert(tender_lots), [t.model_dump(exclude=_LOCATION_FIELDS) for t in lots])
             if plan:
                 conn.execute(insert(plan_items), [p.model_dump() for p in plan])
         return {"tender_lots": len(lots), "plan_items": len(plan)}
@@ -155,7 +187,7 @@ class SqlRepository:
         row["on_date"] = row.pop("on")
         with _migrated(), self.engine.begin() as conn:
             res = conn.execute(update(tender_lots).where(tender_lots.c.id == lot.id)
-                               .values(**lot.model_dump(exclude={"id"})))
+                               .values(**lot.model_dump(exclude={"id", *_LOCATION_FIELDS})))
             if res.rowcount != 1:
                 raise EventRejected(f"lot inconnu en base : {lot.id}")
             new_id = conn.execute(insert(lifecycle_events).values(**row)
@@ -225,3 +257,27 @@ class SqlRepository:
         q = select(alert_history).where(alert_history.c.alert_id == alert_id).order_by(alert_history.c.id)
         with _migrated(), self.engine.connect() as conn:
             return [AlertHistoryEntry(**r) for r in conn.execute(q).mappings()]
+
+    # ---- tender locations (#51) ----
+    def list_locations(self) -> list[TenderLocation]:
+        with _migrated(), self.engine.connect() as conn:
+            q = select(tender_locations).order_by(tender_locations.c.id)
+            return [TenderLocation(**r) for r in conn.execute(q).mappings()]
+
+    def add_location(self, location: TenderLocation) -> TenderLocation:
+        with _migrated(), self.engine.begin() as conn:
+            new_id = conn.execute(insert(tender_locations).values(**location.model_dump(exclude={"id"}))
+                                  .returning(tender_locations.c.id)).scalar_one()
+        return location.model_copy(update={"id": new_id})
+
+    # ---- plan links (#52) ----
+    def list_plan_links(self) -> list[PlanLinkDecision]:
+        with _migrated(), self.engine.connect() as conn:
+            q = select(plan_links).order_by(plan_links.c.id)
+            return [PlanLinkDecision(**r) for r in conn.execute(q).mappings()]
+
+    def add_plan_link(self, decision: PlanLinkDecision) -> PlanLinkDecision:
+        with _migrated(), self.engine.begin() as conn:
+            new_id = conn.execute(insert(plan_links).values(**decision.model_dump(exclude={"id"}))
+                                  .returning(plan_links.c.id)).scalar_one()
+        return decision.model_copy(update={"id": new_id})

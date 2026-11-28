@@ -126,3 +126,40 @@ class Adapter(Protocol):
     def embed(self, call: EmbedCall, budget: Budget) -> EmbedReply: ...
 
     def close(self) -> None: ...
+
+
+class TranscribeCall(BaseModel):
+    model_name: str
+    audio: bytes = Field(repr=False)
+    mime_type: str
+    language: str | None = None
+    priority: Priority
+    require_local: bool = True
+
+
+class TranscribeReply(BaseModel):
+    text: str = Field(repr=False)
+    language: str | None = None
+    audio_ms: int = 0
+
+
+class SpeakCall(BaseModel):
+    model_name: str
+    text: str = Field(repr=False)
+    language: str
+    voice: str | None = None
+    priority: Priority
+    require_local: bool = True
+
+
+class SpeakReply(BaseModel):
+    audio: bytes = Field(repr=False)
+    mime_type: str
+
+
+class SpeechAdapter(Protocol):
+    def transcribe(self, call: TranscribeCall, budget: Budget) -> TranscribeReply: ...
+
+    def speak(self, call: SpeakCall, budget: Budget) -> SpeakReply: ...
+
+    def close(self) -> None: ...

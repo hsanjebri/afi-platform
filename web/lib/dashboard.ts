@@ -1,5 +1,5 @@
 /**
- * Shapes the API's tenders and alerts for the Rassed dashboard. Pure counting and ordering only:
+ * Shared constants and small helpers for tenders and alerts. Pure formatting only:
  * every date, delay and alert level comes from the API (proc_contracts), never from here.
  */
 
@@ -50,48 +50,6 @@ export interface Alert {
   level: AlertLevel;
   kind: (typeof RULE_KINDS)[number];
   rule_status: "active" | "to_confirm" | "inactive";
-}
-
-export function statusCounts(lots: readonly TenderLot[]): Record<TenderStatus, number> {
-  const counts = Object.fromEntries(STATUSES.map((s) => [s, 0])) as Record<TenderStatus, number>;
-  for (const lot of lots) if (lot.status in counts) counts[lot.status] += 1;
-  return counts;
-}
-
-export interface Summary {
-  lots: number;
-  inProgress: number;
-  underEvaluation: number;
-  alerts: number;
-  urgent: number;
-  j120Expired: number;
-}
-
-/** Lots still moving through the procedure: launched, not signed, not unsuccessful. */
-export function summarize(lots: readonly TenderLot[], alerts: readonly Alert[]): Summary {
-  const counts = statusCounts(lots);
-  const finished = counts.not_launched + counts.signed + counts.unsuccessful;
-  return {
-    lots: lots.length,
-    inProgress: lots.length - finished,
-    underEvaluation: counts.under_evaluation,
-    alerts: alerts.length,
-    urgent: alerts.filter((a) => a.level === "escalation" || a.level === "overdue").length,
-    j120Expired: alerts.filter((a) => a.milestone === "j120" && a.days_left < 0).length,
-  };
-}
-
-/** The pipeline steps with their counts and each step's share of the largest step (0 to 1). */
-export function pipeline(lots: readonly TenderLot[]): Array<{ status: TenderStatus; count: number; share: number }> {
-  const counts = statusCounts(lots);
-  const max = Math.max(1, ...PIPELINE.map((s) => counts[s]));
-  return PIPELINE.map((status) => ({ status, count: counts[status], share: counts[status] / max }));
-}
-
-/** The alerts to show first: most severe, then the most overdue or nearest. */
-export function watchlist(alerts: readonly Alert[], limit = 8): Alert[] {
-  const rank = (l: AlertLevel) => LEVELS.indexOf(l);
-  return [...alerts].sort((a, b) => rank(a.level) - rank(b.level) || a.days_left - b.days_left).slice(0, limit);
 }
 
 /**

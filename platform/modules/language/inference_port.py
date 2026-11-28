@@ -4,6 +4,11 @@ Every call runs on a module-level pool guarded by a semaphore taken without bloc
 its budget; a call that outlives it is abandoned (its slot is freed when it finishes). Every outcome is a status
 string, never an exception. The caller's data level is passed unchanged (None stays None, which is
 confidential). No text is logged.
+
+Outcome mapping, in the order inference decides: the level gate, then the outbound scan, then the egress record,
+then the provider. `PolicyBlocked` (the gate, or a scan finding) is "blocked", and a store failure never replaces
+it. Any other inference failure (egress record not written, provider unavailable) is "unavailable". "timeout" is
+only for this module's own budget running out before inference has answered; "busy" is for no free slot.
 """
 import contextvars
 import logging

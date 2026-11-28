@@ -1,0 +1,11 @@
+-- The dump is loaded unmodified into MariaDB; this file only copies it into the
+-- staging schema of PostgreSQL. Stage B (modules/dalila_data/build.py) does the rest.
+-- {{DALILA_SOURCE_URL}} and {{DALILA_TARGET_URL}} come from the environment.
+LOAD DATABASE
+  FROM {{DALILA_SOURCE_URL}}
+  INTO {{DALILA_TARGET_URL}}
+WITH include drop, create tables, create no indexes, no foreign keys, reset no sequences,
+     downcase identifiers, on error stop, prefetch rows = 1000
+CAST type tinyint to smallint drop typemod
+ALTER SCHEMA 'afi_dump' RENAME TO 'dalila_data_staging'
+BEFORE LOAD DO $$ DROP SCHEMA IF EXISTS dalila_data_staging CASCADE; $$;
