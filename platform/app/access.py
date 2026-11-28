@@ -77,6 +77,9 @@ POLICY: dict[tuple[str, str], Rule] = {
     ("GET", "/execution/contracts/{ref}/deliveries"): READ_TENDERS,
     ("POST", "/execution/contracts/{ref}/deliveries"): DELIVERY_RECORDERS,
     ("POST", "/execution/contracts/{ref}/penalty-letter"): DRAFT_EDITORS,
+    ("GET", "/legal/texts"): READ_TENDERS | {"legal_admin"},
+    ("GET", "/legal/texts/{text_id}/articles/{article}"): READ_TENDERS | {"legal_admin"},
+    ("GET", "/legal/search"): READ_TENDERS | {"legal_admin"},
 }
 
 

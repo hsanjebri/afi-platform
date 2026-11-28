@@ -31,7 +31,7 @@ platform/              monolithe Python 3.12 / FastAPI (Dalila + Rassed)
     insights/          vues de tableau de bord (ébauche)
     proc_importers/    import des Excel AFI
     proc_rules/        seuils, délais, pénalités (catalogue YAML)
-    proc_legal/        textes juridiques et recherche (ébauche)
+    proc_legal/        textes juridiques par article et version, recherche avec citations (aucun texte réel livré)
     proc_contracts/    AO, lots, événements, alertes
     proc_or/           chemin critique, risque d'expiration (Monte Carlo), ordonnanceur, « et si »
   scripts/or_demo.py   démo RO (AO 10, 11, 12)
@@ -252,7 +252,8 @@ déclarer ses fonctions dans `contract.py`, l'ajouter à `MODULES` et au contrat
 | `retrieval` | ✅ construit : indexation par morceaux, recherche hybride (vecteurs + texte intégral) avec sources, testé |
 | `proc_drafts` (sas de confiance, #50) | ✅ opérationnel, testé : projets « projet à valider », validation humaine, courriers Word remplis par le code, voir ci-dessous |
 | `proc_execution` (pénalités, #57 #58) | ✅ opérationnel, testé, sur **données d'exemple étiquetées « simulé »** : l'AFI n'a pas fourni de données d'exécution |
-| `guards`, `insights`, `proc_legal` | ébauches : contrat typé, `health()` = `stub` |
+| `proc_legal` | ✅ construit, testé : corpus par article et version, consultation exacte, recherche citée ; **aucun texte réel livré** (fixtures fictives), à charger avec `rassed import-legal`, voir `platform/modules/proc_legal/README.md` |
+| `guards`, `insights` | ébauches : contrat typé, `health()` = `stub` |
 | `web/`, `mobile/`, `widget/` | espaces réservés |
 
 **Journal d'audit.** La table `audit.events` (migration `audit_0002`) est en ajout seul : des déclencheurs

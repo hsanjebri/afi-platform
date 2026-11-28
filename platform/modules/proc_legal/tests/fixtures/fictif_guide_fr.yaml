@@ -1,0 +1,17 @@
+# Texte fictif : phrases inventées pour les tests, aucun texte réel.
+text_id: fictif-guide-achats
+title: "Guide fictif de test (texte fictif)"
+rank: guide
+label: recommendation
+version: v1
+effective_date: 2019-03-01
+language: fr
+source_url: null
+fictitious: true
+articles:
+  - key: "1"
+    heading: "Section 1"
+    text: "Ceci est une phrase inventée (texte fictif) : le mirlotane est une recommandation imaginaire."
+  - key: "3.2"
+    heading: "Section 3.2"
+    text: "Ceci est une phrase inventée (texte fictif) : le grandovex est un conseil imaginaire."
