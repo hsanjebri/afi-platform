@@ -67,6 +67,25 @@ python -m modules.dalila_data report
 Le rapport ne contient que des noms de tables et de colonnes, des types de problèmes et des comptages, jamais le
 contenu d'une ligne.
 
+## Recherche et distances
+
+Quatre lectures du contrat servent les outils métier (`search_lots`, `list_zone_amenities`, `zone_service_distances`,
+`lot_service_distances`). Elles ne lisent que les tables exposées, jamais les porteurs de lots ni le chatbot, et toutes
+les valeurs sont des paramètres liés.
+
+- Recherche de lots : un lot dont le code de zone est absent (retenu, `zone_withheld`), dont la zone n'existe pas
+  (`zone_unknown`) ou dont la zone est masquée (`zone_hidden`, quand `visible_zones_only`) n'est jamais renvoyé ; il est
+  compté par raison dans `excluded` (les raisons à zéro sont omises). Un filtre `None` ne filtre pas, une liste vide ne
+  trouve rien ; les bornes de surface sont inclusives et une surface NULL échoue à toute borne. Ordre : code de zone,
+  numéro de lot, identifiant ; `total` compte avant `limit`.
+- Distance d'un service : soit la valeur enregistrée par l'AFI (`recorded_km`, telle que stockée, jamais convertie ni
+  remplacée), soit une distance géodésique en mètres sur WGS84 (`geodesic_m`, ligne droite et non distance routière),
+  calculée seulement quand les deux points ont le statut `ok`. Sinon `geodesic_m` est absent et les statuts des points
+  disent pourquoi. Pour un lot, le point est le centroïde de son contour.
+- Les commodités (`zone_amenities`) n'ont pas de géométrie : aucune distance géodésique n'existe pour elles.
+- Les codes (état, nature, étape, gouvernorat) sont les entiers bruts de l'AFI, sans interprétation. Les lectures de
+  commodités et de distances ne filtrent pas la visibilité : l'appelant passe des sujets déjà filtrés.
+
 ## Tests
 
 - `pytest modules/dalila_data/tests/test_dump_layout.py -rs` : compare les définitions de tables du dump avec

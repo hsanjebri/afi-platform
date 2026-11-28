@@ -13,7 +13,7 @@ from kernel.db import db_available
 from kernel.testing import guarded_engine, temporary_database
 from modules.dalila_data import adapters, service
 from modules.dalila_data.adapters.imported import ImportedSchemaSource
-from modules.dalila_data.contract import EXPOSED_TABLES, SCHEMA, TABLE_LEVELS, DalilaSource
+from modules.dalila_data.contract import EXPOSED_TABLES, SCHEMA, TABLE_LEVELS, DalilaSource, LotFilter
 
 pytestmark = [pytest.mark.integration, pytest.mark.skipif(not db_available(), reason="PostgreSQL not reachable")]
 
@@ -262,6 +262,8 @@ def test_adapter_reads_only_exposed_tables(statements, src):
     src.list_zones(); src.get_zone(1); src.list_lots(1, state_codes=[5]); src.get_lot(11)
     src.lot_footprints(1); src.zone_outline(1); src.zone_services(1); src.zone_amenities(1)
     src.zone_documents(1); src.zone_indicators(1); src.last_import()
+    src.search_lots(LotFilter()); src.list_zone_amenities([1]); src.zone_service_distances([1])
+    src.lot_service_distances([11])
     touched = set()
     for statement, _ in statements:
         touched |= set(re.findall(rf"(?:FROM|JOIN)\s+{SCHEMA}\.(\w+)", statement))
@@ -271,8 +273,11 @@ def test_adapter_reads_only_exposed_tables(statements, src):
 
 
 def test_no_holder_field_in_any_returned_model(src):
+    searched = src.search_lots(LotFilter())
     models = [*src.list_zones(), *src.list_lots(), *src.lot_footprints(1), src.zone_outline(1),
-              *src.zone_services(1), *src.zone_amenities(1), *src.zone_documents(1), src.zone_indicators(1)]
+              *src.zone_services(1), *src.zone_amenities(1), *src.zone_documents(1), src.zone_indicators(1),
+              searched, *searched.lots, *src.list_zone_amenities([1]), *src.zone_service_distances([1]),
+              *src.lot_service_distances([11])]
     assert models
     blob = " ".join(m.model_dump_json() for m in models)
     assert SENTINEL not in blob
@@ -284,8 +289,11 @@ def test_every_query_is_parameterised(src, statements):
     src.get_zone(424242); src.list_lots(515151, state_codes=[626262]); src.get_lot(737373)
     src.lot_footprints(848484); src.zone_outline(959595); src.zone_services(161616)
     src.zone_amenities(272727); src.zone_documents(383838); src.zone_indicators(494949)
+    src.search_lots(LotFilter(zone_codes=[515152], state_codes=[626263], min_area=737374), limit=848485)
+    src.list_zone_amenities([959596]); src.zone_service_distances([161617]); src.lot_service_distances([272728])
     sent = " ".join(s for s, _ in statements)
-    for value in ("424242", "515151", "626262", "737373", "848484", "959595", "161616", "272727", "383838", "494949"):
+    for value in ("424242", "515151", "626262", "737373", "848484", "959595", "161616", "272727", "383838", "494949",
+                  "515152", "626263", "737374", "848485", "959596", "161617", "272728"):
         assert value not in sent
     assert any(value in str(p) for _, p in statements for value in ("424242", "626262"))
     # a hostile value is only ever data
