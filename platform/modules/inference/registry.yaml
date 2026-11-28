@@ -33,6 +33,13 @@ models:
     operations: [embed]
     dimensions: 1024
     to_confirm: true
+  - id: cohere.transcribe_ar
+    provider: cohere
+    name: cohere-transcribe-arabic-07-2026   # trial key: evaluation only, 5 requests a minute
+    clearance: internal
+    operations: [transcribe]
+    enabled: true
+    to_confirm: true
   - id: azure.stt
     provider: azure
     name: short-audio-v1          # provider-side name, to confirm with the key holder
@@ -56,7 +63,7 @@ tasks:
   - {task: language.detect, operation: decide, priority: live, model: lunaroute.chat, fallbacks: [ollama.chat]}
   - {task: language.rewrite_reply, operation: generate, priority: live, model: lunaroute.chat, fallbacks: [ollama.chat]}
   - {task: language.arabizi_refine, operation: generate, priority: live, model: lunaroute.chat, fallbacks: [ollama.chat]}
-  - {task: voice.transcribe, operation: transcribe, priority: live, model: azure.stt, fallbacks: []}
+  - {task: voice.transcribe, operation: transcribe, priority: live, model: cohere.transcribe_ar, fallbacks: [azure.stt]}
   - {task: voice.speak, operation: speak, priority: live, model: azure.tts, fallbacks: []}
   - {task: proc.briefing_route, operation: decide, priority: live, model: ollama.chat}
   - {task: proc.briefing_bind, operation: decide, priority: live, model: ollama.chat}

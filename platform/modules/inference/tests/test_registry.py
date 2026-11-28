@@ -14,7 +14,8 @@ def _load(tmp_path, models, tasks, allow_fake=True, **kw):
 def test_shipped_registry_loads_and_every_model_is_to_confirm():
     reg = load_registry(REGISTRY_FILE, allow_fake=False)
     assert [m.id for m in reg.list_models()] == [
-        "azure.stt", "azure.tts", "lunaroute.chat", "lunaroute.embed", "ollama.bge-m3", "ollama.chat"]
+        "azure.stt", "azure.tts", "cohere.transcribe_ar", "lunaroute.chat", "lunaroute.embed", "ollama.bge-m3",
+        "ollama.chat"]
     assert {"proc.legal_qa", "proc.summarise", "dalila.route", "proc.embed", "retrieval.embed",
             "voice.transcribe", "voice.speak"} <= {
         t.task for t in reg.list_tasks()}
@@ -186,13 +187,17 @@ def test_shipped_registry_passes_egress_shapes():
 
 def test_shipped_speech_models_are_external_internal_and_to_confirm():
     reg = load_registry(REGISTRY_FILE, allow_fake=False)
-    for task, op, model in (("voice.transcribe", "transcribe", "azure.stt"), ("voice.speak", "speak", "azure.tts")):
-        spec = reg.task(task)
-        assert (spec.operation, spec.priority, spec.model, spec.fallbacks) == (op, "live", model, [])
-        entry = reg.chain(task)[0]
-        assert entry.provider == "azure" and entry.clearance == "internal"
+    transcribe, speak = reg.task("voice.transcribe"), reg.task("voice.speak")
+    assert (transcribe.operation, transcribe.priority, transcribe.model, transcribe.fallbacks) == (
+        "transcribe", "live", "cohere.transcribe_ar", ["azure.stt"])
+    assert (speak.operation, speak.priority, speak.model, speak.fallbacks) == ("speak", "live", "azure.tts", [])
+    expected = {"cohere.transcribe_ar": ("cohere", "transcribe"), "azure.stt": ("azure", "transcribe"),
+                "azure.tts": ("azure", "speak")}
+    for entry in [*reg.chain("voice.transcribe"), *reg.chain("voice.speak")]:
+        provider, op = expected[entry.id]
+        assert entry.provider == provider and entry.clearance == "internal"
         assert entry.spec.operations == [op] and entry.spec.enabled and entry.to_confirm is True
-    assert [m.name for m in reg.chain("voice.transcribe")] == ["short-audio-v1"]
+    assert [m.name for m in reg.chain("voice.transcribe")] == ["cohere-transcribe-arabic-07-2026", "short-audio-v1"]
     assert [m.name for m in reg.chain("voice.speak")] == ["neural-tts-v1"]
 
 

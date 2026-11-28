@@ -36,7 +36,7 @@ from modules.inference.contract import (
 )
 from modules.guards.contract import EGRESS_MODEL_PATTERN, EGRESS_TASK_PATTERN
 
-DEFAULT_ADAPTER_PROVIDERS: frozenset[str] = frozenset({"lunaroute", "ollama", "azure", "fake"})
+DEFAULT_ADAPTER_PROVIDERS: frozenset[str] = frozenset({"lunaroute", "ollama", "azure", "cohere", "fake"})
 REGISTRY_FILE = Path(__file__).with_name("registry.yaml")  # the shipped registry
 _TOP_KEYS = {"version", "models", "tasks"}
 _EGRESS_MODEL = re.compile(EGRESS_MODEL_PATTERN)

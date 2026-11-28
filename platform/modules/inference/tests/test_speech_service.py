@@ -383,3 +383,119 @@ def test_make_result_rejects_unknown_operation():
 def test_request_sources_speech_branches():
     assert request_sources(stt()) == ()
     assert request_sources(tts()) == (SPOKEN,)
+
+
+# -- Cohere first, Azure ar-TN as fallback (#196) --------------------------------------------------
+
+
+def _cohere_world(tmp_path, cohere_http, azure_adapter, quota=None):
+    from modules.inference.adapters.cohere_speech import CohereTranscribeAdapter
+    from pydantic import SecretStr
+
+    models = [
+        {"id": "cohere.transcribe_ar", "provider": "cohere", "name": "cohere-transcribe-arabic-07-2026",
+         "clearance": "internal", "operations": ["transcribe"], "enabled": True},
+        *_models(),
+    ]
+    tasks = [{"task": "voice.transcribe", "operation": "transcribe", "priority": "live",
+              "model": "cohere.transcribe_ar", "fallbacks": ["azure.stt"]}]
+    path = write_registry(tmp_path, models, tasks)
+    settings = Settings(_env_file=None, inference=InferenceSettings(
+        _env_file=None, registry_file=path, allow_fake=True, meter="memory", cache_enabled=False,
+        live_backoff_s=0.01))
+    cohere = CohereTranscribeAdapter(cohere_http, SecretStr("cohere-fake-key-0123456789"), quota)
+    guards = SpyGuards()
+    sink = MemorySink()
+    rt = build_runtime(settings, adapters={"cohere": cohere, "azure": azure_adapter}, guards=guards,
+                       meter=AsyncMeter(sink, flush_interval_s=0.05))
+    return rt, guards, sink
+
+
+def _wav():
+    from modules.inference.tests.test_azure_speech import wav
+    return wav()
+
+
+def _ar(level="internal"):
+    return TranscribeRequest(task="voice.transcribe", audio=_wav(), mime_type="audio/wav", language="ar-TN",
+                             level=level)
+
+
+def test_cohere_answers_first(tmp_path):
+    from modules.inference.tests.test_azure_speech import Http, Response
+    azure = RecordingAdapter()
+    http = Http(Response(200, json.dumps({"text": "TRANSCRIPT-COHERE"}).encode()))
+    rt, guards, _ = _cohere_world(tmp_path, http, azure)
+    try:
+        with use_runtime(rt):
+            result = transcribe(_ar())
+    finally:
+        shutdown(rt, timeout_s=0.5)
+    assert result.text == "TRANSCRIPT-COHERE" and result.language == "ar-TN"
+    assert (result.usage.provider, result.usage.model, result.usage.fallback_used) == (
+        "cohere", "cohere.transcribe_ar", False)
+    assert azure.received == [] and len(http.calls) == 1
+    assert [(r.provider, r.model) for r in guards.records] == [("cohere", "cohere.transcribe_ar")]
+
+
+@pytest.mark.parametrize("status", [429, 402])
+def test_cohere_limit_goes_straight_to_azure(tmp_path, status):
+    from modules.inference.tests.test_azure_speech import Http, Response
+    azure = RecordingAdapter(script={"stt-name": ["reply:TRANSCRIPT-AZURE"]})
+    http = Http(Response(status, b"{}"), Response(200, b'{"text": "never"}'))
+    rt, guards, sink = _cohere_world(tmp_path, http, azure)
+    try:
+        with use_runtime(rt):
+            result = transcribe(_ar())
+        rt.meter.flush(2.0)
+    finally:
+        shutdown(rt, timeout_s=0.5)
+    assert result.text == "TRANSCRIPT-AZURE" and result.usage.provider == "azure" and result.usage.fallback_used
+    assert len(http.calls) == 1  # not retried
+    assert azure.received[0].language == "ar-TN"  # Azure keeps the full locale
+    assert [(r.provider, r.model) for r in guards.records] == [("cohere", "cohere.transcribe_ar"),
+                                                               ("azure", "azure.stt")]
+    failed = [(r.model, r.error_kind) for r in sink.rows if r.outcome == "failed"]
+    assert failed == [("cohere.transcribe_ar", "quota")]
+
+
+def test_spent_monthly_quota_sends_nothing_to_cohere(tmp_path):
+    from modules.inference.quota import MemoryCounter, MonthlyQuota
+    from modules.inference.tests.test_azure_speech import Http
+    azure = RecordingAdapter(script={"stt-name": ["reply:TRANSCRIPT-AZURE"]})
+    http = Http()
+    rt, _, _ = _cohere_world(tmp_path, http, azure, quota=MonthlyQuota("cohere", 10, 10, False, MemoryCounter()))
+    try:
+        with use_runtime(rt):
+            result = transcribe(_ar())
+    finally:
+        shutdown(rt, timeout_s=0.5)
+    assert result.usage.provider == "azure" and http.calls == []
+
+
+def test_unconfigured_cohere_falls_back_to_azure(tmp_path):
+    from modules.inference.adapters.cohere_speech import CohereTranscribeAdapter
+    from modules.inference.tests.test_azure_speech import Http
+    azure = RecordingAdapter(script={"stt-name": ["reply:TRANSCRIPT-AZURE"]})
+    http = Http()
+    rt, _, _ = _cohere_world(tmp_path, http, azure)
+    rt.adapters["cohere"] = CohereTranscribeAdapter(http, None)
+    try:
+        with use_runtime(rt):
+            result = transcribe(_ar())
+    finally:
+        shutdown(rt, timeout_s=0.5)
+    assert result.usage.provider == "azure" and http.calls == []
+
+
+def test_unlabelled_audio_reaches_neither_engine(tmp_path):
+    from modules.inference.tests.test_azure_speech import Http
+    azure = RecordingAdapter()
+    http = Http()
+    rt, guards, _ = _cohere_world(tmp_path, http, azure)
+    try:
+        with use_runtime(rt), pytest.raises(PolicyBlocked):
+            transcribe(_ar(level=None))
+    finally:
+        shutdown(rt, timeout_s=0.5)
+    assert http.calls == [] and azure.received == [] and guards.records == []
