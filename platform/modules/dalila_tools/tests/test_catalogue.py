@@ -291,3 +291,19 @@ def test_hidden_zone_refused(tmp_path, zone_code, reason):
             with pytest.raises(SubjectNotFound) as err:
                 tool(ProjectProfileInput(zone_code=zone_code))
             assert err.value.reason == reason
+
+
+def test_to_confirm_entry_exposes_no_citation(tmp_path):
+    """A citation nobody has confirmed must not reach the agent: it would read as a source."""
+    cat, _ = load(tmp_path, [entry("draft", status="to_confirm")])
+    done = evaluate(ProjectProfileInput(direct_jobs=5), "incentive", cat)[0]
+    assert done.presented_as == "to_confirm" and done.entry.citation is None
+    assert "Art. 1" not in done.model_dump_json() and "zorbilon" not in done.model_dump_json()
+
+
+def test_cited_rule_exposes_its_citation(tmp_path):
+    cat, _ = load(tmp_path, [entry("rule")])
+    done = evaluate(ProjectProfileInput(direct_jobs=5), "incentive", cat)[0]
+    assert done.presented_as == "cited_rule"
+    assert (done.entry.citation.text_id, done.entry.citation.article, done.entry.citation.version) == (
+        "fictif-decret-achats", "Art. 1", "v1")

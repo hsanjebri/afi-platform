@@ -363,7 +363,8 @@ def evaluate(profile: ProjectProfileInput, kind: Kind, catalogue: Catalogue,
         presented_as = "cited_rule" if entry.status == "active" and entry.citation is not None else "to_confirm"
         cited = presented_as == "cited_rule"
         evaluations.append(EntryEvaluation(
-            entry=CatalogueRef(entry_id=entry.id, label=entry.label, status=entry.status, citation=entry.citation),
+            entry=CatalogueRef(entry_id=entry.id, label=entry.label, status=entry.status,
+                               citation=entry.citation if cited else None),
             title_fr=entry.title_fr, title_ar=entry.title_ar,
             benefit_fr=entry.benefit_fr if cited else None, benefit_ar=entry.benefit_ar if cited else None,
             outcome=outcome, presented_as=presented_as, checks=checks))
