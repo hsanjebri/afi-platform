@@ -1,0 +1,165 @@
+"""Penalties end to end on the labelled sample (#57, #58). Expected values are worked out by hand from
+sample_contracts.yaml, as of 2026-11-27 (the suite's AS_OF)."""
+from datetime import UTC, date, datetime
+from decimal import Decimal
+
+import pytest
+
+from modules.audit import contract as audit
+from modules.proc_execution import service
+from modules.proc_execution.adapters.memory import MemoryDeliveryStore
+from modules.proc_execution.contract import ContractNotFound, DeliveryRejected, ExecutionContract
+
+AS_OF = date(2026, 11, 27)
+NOW = datetime(2026, 11, 27, 9, 0, tzinfo=UTC)
+
+
+@pytest.fixture
+def s():
+    return MemoryDeliveryStore()
+
+
+@pytest.fixture(autouse=True)
+def trail(monkeypatch):
+    written = []
+
+    def record(event):
+        audit.check_event(event)
+        written.append(event)
+        return event
+
+    monkeypatch.setattr(audit, "record", record)
+    return written
+
+
+def contract(**over) -> ExecutionContract:
+    data = dict(ref="T-1", tender_label="AO test", subject="test", amount_excl_vat=Decimal("100000"),
+                daily_rate="1/1000", due=date(2026, 11, 1), delivered=None, suspension_days=0)
+    data.update(over)
+    return ExecutionContract(**data)
+
+
+# expected by hand: (state, days late, penalty, capped)
+EXPECTED = {
+    "S-01": ("late_delivered", 20, Decimal("24000"), False),     # 1 200 000 × 1/1000 × 20; cap 60 000
+    "S-02": ("on_time", 0, Decimal("0"), False),                 # delivered 5 days early
+    "S-03": ("late_delivered", 66, Decimal("9000"), True),       # 180 000 × 1/400 × 66 = 29 700 > cap 9 000
+    "S-04": ("late_ongoing", 27, Decimal("67500"), False),       # 2 500 000 × 1/1000 × 27; cap 125 000
+    "S-05": ("in_progress", 0, Decimal("0"), False),             # due 2027-01-31
+    "S-06": ("late_ongoing", 2, Decimal("1520"), False),         # 7 days − 5 suspension days; 760 000 × 2/1000
+}
+
+
+def test_sample_lines_match_the_hand_computation(s):
+    lines = {x.contract.ref: x for x in service.penalty_lines(AS_OF, store=s)}
+    assert set(lines) == set(EXPECTED)
+    for ref, (state, days, penalty, capped) in EXPECTED.items():
+        x = lines[ref]
+        assert (x.state, x.days_late, x.penalty, x.capped) == (state, days, penalty, capped), ref
+        assert x.label == "simulé" and "sample_data" in x.flags and x.contract.sample
+
+
+def test_lines_are_sorted_most_exposed_first(s):
+    assert [x.contract.ref for x in service.penalty_lines(AS_OF, store=s)] == [
+        "S-04", "S-01", "S-03", "S-06", "S-02", "S-05"]
+
+
+def test_exposure_totals(s):
+    e = service.exposure(AS_OF, store=s)
+    assert e.total == Decimal("102020") and e.contracts == 6
+    assert (e.late_contracts, e.capped_contracts) == (4, 1)
+    assert e.by_state == {"late_ongoing": Decimal("69020"), "late_delivered": Decimal("33000"),
+                          "on_time": Decimal("0"), "in_progress": Decimal("0")}
+    assert e.label == "simulé"
+
+
+def test_an_ongoing_delay_grows_until_delivery_is_recorded(s):
+    later = {x.contract.ref: x for x in service.penalty_lines(date(2026, 12, 7), store=s)}
+    assert later["S-04"].days_late == 37 and "still_running" in later["S-04"].flags
+    assert later["S-01"].days_late == 20                         # delivered: frozen
+
+
+@pytest.mark.parametrize(("delivered", "suspension", "days"), [
+    (date(2026, 11, 1), 0, 0),      # on the due day: not late
+    (date(2026, 11, 2), 0, 1),      # the day after: 1 day
+    (date(2026, 10, 20), 0, 0),     # early: never negative
+    (date(2026, 11, 4), 5, 0),      # suspensions longer than the delay: 0, not negative
+    (date(2026, 11, 10), 5, 4),
+])
+def test_days_late_boundaries(delivered, suspension, days):
+    assert service.line_for(contract(delivered=delivered, suspension_days=suspension), AS_OF).days_late == days
+
+
+def test_cap_boundary_at_five_percent():
+    # 100 000 × 1/1000 = 100 a day; the cap is 5 000, reached on day 50
+    at_cap = service.line_for(contract(delivered=date(2026, 12, 21)), date(2026, 12, 31))
+    assert (at_cap.days_late, at_cap.penalty, at_cap.capped) == (50, Decimal("5000"), False)
+    over = service.line_for(contract(delivered=date(2026, 12, 22)), date(2026, 12, 31))
+    assert (over.days_late, over.uncapped, over.penalty, over.capped) == (51, Decimal("5100"), Decimal("5000"), True)
+    assert "plafond 5 % = 5 000,000 TND" in over.formula
+
+
+def test_record_delivery_overrides_the_sample_and_keeps_history(s, trail):
+    service.record_delivery("S-04", date(2026, 11, 10), user_id="u1", user_name="Service technique",
+                            confirmed=True, note="PV de réception", as_of=AS_OF, now=NOW, store=s)
+    service.record_delivery("S-04", date(2026, 11, 12), user_id="u1", user_name="Service technique",
+                            confirmed=True, as_of=AS_OF, now=NOW, store=s)
+    x = service.penalty_line("S-04", AS_OF, store=s)
+    assert (x.state, x.days_late, x.penalty) == ("late_delivered", 12, Decimal("30000"))
+    assert x.contract.delivered_source == "recorded"
+    assert [d.delivered for d in service.deliveries("S-04", store=s)] == [date(2026, 11, 10), date(2026, 11, 12)]
+    assert [e.action for e in trail] == ["proc_execution.delivery_recorded"] * 2
+    assert trail[0].validation.decision == "confirmed" and "PV de réception" not in trail[0].model_dump_json()
+
+
+def test_record_delivery_rules(s):
+    with pytest.raises(DeliveryRejected, match="confirmée"):
+        service.record_delivery("S-04", date(2026, 11, 10), user_id="u", user_name="n", confirmed=False,
+                                as_of=AS_OF, store=s)
+    with pytest.raises(DeliveryRejected, match="futur"):
+        service.record_delivery("S-04", date(2026, 11, 28), user_id="u", user_name="n", confirmed=True,
+                                as_of=AS_OF, store=s)
+    with pytest.raises(ContractNotFound):
+        service.record_delivery("S-99", date(2026, 11, 10), user_id="u", user_name="n", confirmed=True,
+                                as_of=AS_OF, store=s)
+    with pytest.raises(DeliveryRejected, match="note"):
+        service.record_delivery("S-04", date(2026, 11, 10), user_id="u", user_name="n", confirmed=True,
+                                note="x" * 2001, as_of=AS_OF, store=s)
+    assert service.deliveries("S-04", store=s) == []
+    with pytest.raises(ContractNotFound):
+        service.deliveries("S-99", store=s)
+
+
+def test_penalty_letter_goes_to_the_trust_gate(s, monkeypatch):
+    from modules.proc_drafts import contract as drafts
+    captured = {}
+
+    def create_draft(kind, target, title, fields, **kw):
+        captured.update(kind=kind, target=target, title=title, fields=fields, **kw)
+        return "draft"
+
+    monkeypatch.setattr(drafts, "create_draft", create_draft)
+    assert service.penalty_letter("S-03", created_by="u1", as_of=AS_OF, store=s) == "draft"
+    f = captured["fields"]
+    assert (captured["kind"], captured["target"], captured["created_by"]) == ("penalty_letter", "contract:S-03", "u1")
+    assert (f["days_late"], f["penalty"], f["cap"], f["capped"], f["sample"]) == (66, "9000.000", "9000.000",
+                                                                                   True, True)
+    assert "(simulé)" in captured["title"]
+    assert captured["calculation"].output == {"penalty": "9000.000", "capped": True}
+
+
+def test_penalty_letter_for_an_ongoing_delay_says_so_and_none_without_delay(s, monkeypatch):
+    from modules.proc_drafts import contract as drafts
+    seen = []
+    monkeypatch.setattr(drafts, "create_draft", lambda *a, **k: seen.append(a[3]) or "d")
+    service.penalty_letter("S-04", created_by="u1", as_of=AS_OF, store=s)
+    assert "jusqu'au 27/11/2026" in seen[0]["extra_paragraph"] and seen[0]["delivered"] == "2026-11-27"
+    with pytest.raises(DeliveryRejected, match="Aucun retard"):
+        service.penalty_letter("S-02", created_by="u1", as_of=AS_OF, store=s)
+    with pytest.raises(ContractNotFound):
+        service.penalty_letter("S-99", created_by="u1", as_of=AS_OF, store=s)
+
+
+def test_health(s):
+    h = service.health(store=s)
+    assert (h.status, h.details["sample_contracts"]) == ("ok", 6)

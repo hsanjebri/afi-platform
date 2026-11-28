@@ -6,6 +6,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from kernel.config import REPO_ROOT
 
+MIN_SESSION_REF_KEY_LENGTH = 32  # characters, after stripping
+
 
 class IdentitySettings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="IDENTITY_", env_file=REPO_ROOT / ".env", extra="ignore")
@@ -26,3 +28,20 @@ class IdentitySettings(BaseSettings):
 @lru_cache
 def get_identity_settings() -> IdentitySettings:
     return IdentitySettings()
+
+
+class SessionRefSettings(BaseSettings):
+    """SESSION_REF_KEY (no prefix): the key of the analytics session reference. Missing or short means no reference."""
+    model_config = SettingsConfigDict(env_prefix="", env_file=REPO_ROOT / ".env", extra="ignore")
+
+    session_ref_key: SecretStr = SecretStr("")
+
+    @property
+    def key_bytes(self) -> bytes | None:
+        key = self.session_ref_key.get_secret_value().strip()
+        return key.encode("utf-8") if len(key) >= MIN_SESSION_REF_KEY_LENGTH else None
+
+
+@lru_cache
+def get_session_ref_settings() -> SessionRefSettings:
+    return SessionRefSettings()

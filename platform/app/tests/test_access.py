@@ -26,7 +26,17 @@ IDENTITY_ROUTES = [
     ("POST", "/admin/invitations"),
 ]
 AUDIT_ROUTES = [("GET", "/audit/events"), ("GET", "/audit/events/{event_id}")]
-SAMPLE_PARAMS = {"n": "1", "lot_id": "1.1", "alert_id": "abc", "event_id": "abc"}
+DRAFT_ROUTES = [
+    ("GET", "/drafts"), ("GET", "/drafts/{draft_id}"), ("GET", "/drafts/{draft_id}/document"),
+    ("POST", "/drafts/reminders"), ("POST", "/drafts/{draft_id}/edit"), ("POST", "/drafts/{draft_id}/validate"),
+    ("POST", "/drafts/{draft_id}/discard"),
+]
+EXECUTION_ROUTES = [
+    ("GET", "/execution/penalties"), ("GET", "/execution/exposure"),
+    ("GET", "/execution/contracts/{ref}/deliveries"), ("POST", "/execution/contracts/{ref}/deliveries"),
+    ("POST", "/execution/contracts/{ref}/penalty-letter"),
+]
+SAMPLE_PARAMS = {"n": "1", "lot_id": "1.1", "alert_id": "abc", "event_id": "abc", "draft_id": "999", "ref": "S-404"}
 GUARDED = sorted(key for key, rule in POLICY.items() if rule != PUBLIC)
 NON_PUBLIC_NON_ADMIN = [key for key in GUARDED if key[1] not in ("/auth/me", "/auth/logout")]
 
@@ -39,7 +49,7 @@ def call(client, method, template):
 def test_policy_covers_every_route_exactly():
     found = api_routes(app.routes)
     assert set(found) == set(POLICY) and len(found) == len(set(found))
-    assert set(BUSINESS_ROUTES + IDENTITY_ROUTES + AUDIT_ROUTES) <= set(found)
+    assert set(BUSINESS_ROUTES + IDENTITY_ROUTES + AUDIT_ROUTES + DRAFT_ROUTES + EXECUTION_ROUTES) <= set(found)
     assert {k for k in POLICY if k[1].startswith("/health/")} == {("GET", f"/health/{m}") for m in MODULES}
     assert _leaves(app.routes) <= {"/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc"}
 
@@ -158,7 +168,8 @@ _READ = frozenset({
 })
 _PLAN = frozenset({"procurement_officer", "committee_secretariat", "director_general"})
 _HEALTH = ("inference", "language", "voice", "retrieval", "guards", "identity", "audit", "insights",
-           "proc_importers", "proc_rules", "proc_legal", "proc_contracts", "proc_or")
+           "proc_importers", "proc_rules", "proc_legal", "proc_contracts", "proc_or", "proc_drafts",
+           "proc_execution")
 LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("GET", "/"): "public",
     ("GET", "/health"): "public",
@@ -190,6 +201,18 @@ LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("GET", "/rules/penalty"): _READ | {"legal_admin"},
     ("GET", "/audit/events"): frozenset({"director_general"}),
     ("GET", "/audit/events/{event_id}"): frozenset({"director_general"}),
+    ("GET", "/drafts"): _READ,
+    ("GET", "/drafts/{draft_id}"): _READ,
+    ("GET", "/drafts/{draft_id}/document"): _READ,
+    ("POST", "/drafts/reminders"): _PLAN,
+    ("POST", "/drafts/{draft_id}/edit"): _PLAN,
+    ("POST", "/drafts/{draft_id}/validate"): frozenset({"procurement_officer", "director_general"}),
+    ("POST", "/drafts/{draft_id}/discard"): frozenset({"procurement_officer", "director_general"}),
+    ("GET", "/execution/penalties"): _READ | {"legal_admin"},
+    ("GET", "/execution/exposure"): _READ | {"legal_admin"},
+    ("GET", "/execution/contracts/{ref}/deliveries"): _READ,
+    ("POST", "/execution/contracts/{ref}/deliveries"): frozenset({"procurement_officer", "technical"}),
+    ("POST", "/execution/contracts/{ref}/penalty-letter"): _PLAN,
 }
 LITERAL_ROLE_ROUTES = [
     key for key, rule in sorted(LITERAL_MATRIX.items()) if isinstance(rule, frozenset) and key[1] != "/admin/invitations"
@@ -198,8 +221,8 @@ LITERAL_ROLE_ROUTES = [
 
 def test_literal_matrix_equals_policy():
     assert set(ROLES) == _ALL_BUSINESS | {"super_admin"}
-    # 15 public: "/", "/health", 13 modules; then tender location (#51): 2, plan matching (#52): 3
-    assert len(LITERAL_MATRIX) == 15 + 2 + 2 + 1 + 6 + 2 + 6 + 1 + 2 + 2 + 3
+    # 17 public: "/", "/health", 15 modules; then tender location (#51): 2, plan matching (#52): 3
+    assert len(LITERAL_MATRIX) == 17 + 2 + 2 + 1 + 6 + 2 + 6 + 1 + 2 + 7 + 5 + 2 + 3
     assert set(LITERAL_MATRIX) == set(POLICY)
     for key, expected in LITERAL_MATRIX.items():
         assert POLICY[key] == expected, key

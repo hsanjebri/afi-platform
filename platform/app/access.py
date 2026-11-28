@@ -18,11 +18,17 @@ READ_TENDERS: frozenset[Role] = frozenset({
     "procurement_officer", "committee_secretariat", "evaluation_member", "technical", "finance", "director_general",
 })
 PLANNING: frozenset[Role] = frozenset({"procurement_officer", "committee_secretariat", "director_general"})
+# the trust gate (#50): who may word a draft, and who may validate or discard it (kept equal to proc_drafts by a test)
+DRAFT_EDITORS: frozenset[Role] = frozenset({"procurement_officer", "committee_secretariat", "director_general"})
+DRAFT_VALIDATORS: frozenset[Role] = frozenset({"procurement_officer", "director_general"})
+# who records an actual delivery date (#58), kept equal to proc_execution by a test
+DELIVERY_RECORDERS: frozenset[Role] = frozenset({"procurement_officer", "technical"})
 
 # the modules of app.api.MODULES (kept in step by a test): each has a public GET /health/{module}
 _HEALTH_MODULES = (
     "inference", "language", "voice", "retrieval", "guards", "identity", "audit", "insights",
-    "proc_importers", "proc_rules", "proc_legal", "proc_contracts", "proc_or",
+    "proc_importers", "proc_rules", "proc_legal", "proc_contracts", "proc_or", "proc_drafts",
+    "proc_execution",
 )
 
 POLICY: dict[tuple[str, str], Rule] = {
@@ -56,6 +62,18 @@ POLICY: dict[tuple[str, str], Rule] = {
     ("GET", "/rules/penalty"): READ_TENDERS | {"legal_admin"},
     ("GET", "/audit/events"): frozenset({"director_general"}),
     ("GET", "/audit/events/{event_id}"): frozenset({"director_general"}),
+    ("GET", "/drafts"): READ_TENDERS,
+    ("GET", "/drafts/{draft_id}"): READ_TENDERS,
+    ("GET", "/drafts/{draft_id}/document"): READ_TENDERS,
+    ("POST", "/drafts/reminders"): DRAFT_EDITORS,
+    ("POST", "/drafts/{draft_id}/edit"): DRAFT_EDITORS,
+    ("POST", "/drafts/{draft_id}/validate"): DRAFT_VALIDATORS,
+    ("POST", "/drafts/{draft_id}/discard"): DRAFT_VALIDATORS,
+    ("GET", "/execution/penalties"): READ_TENDERS | {"legal_admin"},
+    ("GET", "/execution/exposure"): READ_TENDERS | {"legal_admin"},
+    ("GET", "/execution/contracts/{ref}/deliveries"): READ_TENDERS,
+    ("POST", "/execution/contracts/{ref}/deliveries"): DELIVERY_RECORDERS,
+    ("POST", "/execution/contracts/{ref}/penalty-letter"): DRAFT_EDITORS,
 }
 
 

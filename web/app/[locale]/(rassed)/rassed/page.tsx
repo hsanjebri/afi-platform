@@ -1,6 +1,7 @@
 import type { CSSProperties } from "react";
 import { getLocale, getTranslations } from "next-intl/server";
 import { Counter } from "@/components/counter";
+import { Link } from "@/i18n/navigation";
 import { ApiUnavailable, apiGet } from "@/lib/api";
 import {
   deadlineGauge,
@@ -101,6 +102,9 @@ export default async function RassedDashboard() {
               ))}
             </ol>
           )}
+          <Link href="/rassed/alerts" className="panel-more">
+            {t("dashboard.allAlerts")}
+          </Link>
         </section>
 
         <section className="panel">
