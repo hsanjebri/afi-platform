@@ -1,0 +1,65 @@
+"""Buttons are built by code from the lots that exist: no empty governorate, no empty zone, both languages."""
+import pytest
+
+from modules.dalila_conversation import choices
+from modules.dalila_conversation.contract import DialogueState
+from modules.dalila_conversation.tests.conversation_helpers import using, world
+
+
+@pytest.fixture
+def world_used():
+    with using(world()) as fake:
+        yield fake
+
+
+def test_governorates_from_group_lots(world_used):
+    keys = [option.key for option in choices.governorate_choices()]
+    assert keys == ["governorate:10", "governorate:20"]
+    assert [option.value for option in choices.governorate_choices()] == [10, 20]
+
+
+def test_zone_choices_list_only_zones_with_lots(world_used):
+    # the world holds a zone 4 without any lot: it never gets a button
+    keys = [option.key for option in choices.zone_choices(20)]
+    assert keys == ["zone:3", "zone:any"]
+
+
+def test_zone_choices_include_any(world_used):
+    last = choices.zone_choices(10)[-1]
+    assert (last.key, last.value) == ("zone:any", None)
+
+
+def test_labels_in_both_languages(world_used):
+    for option in [*choices.governorate_choices(), *choices.zone_choices(10), choices.restart_choice()]:
+        assert set(option.labels) == {"fr", "ar"}
+        assert option.labels["fr"].strip() and option.labels["ar"].strip()
+    zone = next(option for option in choices.zone_choices(10) if option.key == "zone:1")
+    assert zone.labels["fr"] == "Zone du port"   # the recorded name, shown as data
+
+
+def test_a_governorate_label_is_the_code_written_by_code(world_used):
+    # the dump has no governorate name column: the label states the code instead of inventing a name
+    first = choices.governorate_choices()[0]
+    assert first.labels == {"fr": "Gouvernorat 10", "ar": "ولاية 10"}
+
+
+def test_no_zone_choice_without_a_governorate():
+    with using(world()):
+        assert choices.zone_choices(None) == []
+
+
+def test_an_empty_ranking_offers_the_widening_path(world_used):
+    state = DialogueState(step="ranked", governorate_id=10)
+    keys = [option.key for option in choices.choices_for(state)]
+    assert keys == ["zone:1", "zone:2", "flow:restart"]
+
+
+def test_a_ranking_offers_its_lots_and_restart(world_used):
+    state = DialogueState(step="ranked", governorate_id=10, shown_lot_ids=(1001, 1002, 1003))
+    keys = [option.key for option in choices.choices_for(state)]
+    assert keys == ["lot:1001", "lot:1002", "lot:1003", "flow:restart"]
+
+
+def test_the_area_step_offers_only_the_restart(world_used):
+    keys = [option.key for option in choices.choices_for(DialogueState(step="area", governorate_id=10))]
+    assert keys == ["flow:restart"]
