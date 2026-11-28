@@ -7,7 +7,9 @@ import logging
 from datetime import UTC, datetime
 
 from modules.audit import contract as audit
-from modules.proc_contracts.contract import AlertHistoryEntry, RecordedEvent, StoredAlert, TenderLocation
+from modules.proc_contracts.contract import (
+    AlertHistoryEntry, PlanLinkDecision, RecordedEvent, StoredAlert, TenderLocation,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +31,10 @@ def step_key(event_id: int) -> str:
 
 def location_key(location_id: int) -> str:
     return f"proc_contracts.location_validated:{location_id}"
+
+
+def plan_link_key(decision_id: int) -> str:
+    return f"proc_contracts.plan_link_decided:{decision_id}"
 
 
 def _utc(moment: datetime) -> datetime:
@@ -93,6 +99,21 @@ def location_event(loc: TenderLocation) -> audit.AuditEvent:
         validation=audit.Validation(by=loc.validated_by, at=at, decision="confirmed"),
         details={"location_id": loc.id, "zone": loc.zone, "governorate": loc.governorate,
                  "directorate": loc.directorate, "has_note": bool(loc.note)})
+
+
+def plan_link_event(d: PlanLinkDecision) -> audit.AuditEvent:
+    """A person decided which plan line a tender carries out (#52); the proposal sits beside the decision."""
+    at = _utc(d.decided_at)
+    sources = [audit.SourceRef(kind="record", ref=f"tender:{d.n}")]
+    if d.plan_n is not None:
+        sources.append(audit.SourceRef(kind="record", ref=f"plan:tender-{d.plan_n}"))
+    return audit.AuditEvent(
+        dedupe_key=plan_link_key(d.id), at=at, actor=d.decided_by, actor_kind="user", module=MODULE,
+        action="proc_contracts.plan_link_decided", target=f"tender:{d.n}", sources=sources,
+        calculation=audit.Calculation(name="proc_contracts.match_plan", version=CODE_VERSION,
+                                      inputs={"tender": d.n}, output={"proposed_plan_n": d.proposed_plan_n}),
+        validation=audit.Validation(by=d.decided_by, at=at, decision="confirmed"),
+        details={"decision_id": d.id, "plan_n": d.plan_n, "has_note": bool(d.note)})
 
 
 def write(event: audit.AuditEvent) -> audit.AuditEvent:
