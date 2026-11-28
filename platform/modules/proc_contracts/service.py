@@ -8,11 +8,13 @@ from kernel.health import ModuleHealth
 from modules.proc_contracts.contract import (
     EVENT_ORDER, SCHEMA, SEVERITY, STEPS, Alert, AlertHistoryEntry, AlertLevel, AlertNotFound, AlertRejected, AlertStatus,
     AlertSyncReport, AuditRepairReport, EventRejected, LegalReference, LifecycleEvent, LocationChange, LocationRejected,
-    LocationStatus, PlanItem, RecordedEvent, ReplaceReport, StepConflict, StoredAlert, TenderLocation, TenderLot,
+    LocationStatus, PlanItem, PlanLinkChange, PlanLinkDecision, PlanLinkRejected, PlanMatch, PlanMatchReport,
+    RecordedEvent, StepGap, UnmatchedPlanLine, ReplaceReport, StepConflict, StoredAlert, TenderLocation, TenderLot,
     TenderStatus,
 )
 from modules.audit import contract as audit
 from modules.proc_contracts import audit_trail
+from modules.proc_contracts import plan_matching as pm
 from modules.proc_contracts.locations import locate, normalise_field
 from modules.proc_rules import contract as rules
 
@@ -32,6 +34,8 @@ class Repository(Protocol):
     def alert_history(self, alert_id: int) -> list[AlertHistoryEntry]: ...
     def list_locations(self) -> list[TenderLocation]: ...
     def add_location(self, location: TenderLocation) -> TenderLocation: ...
+    def list_plan_links(self) -> list[PlanLinkDecision]: ...
+    def add_plan_link(self, decision: PlanLinkDecision) -> PlanLinkDecision: ...
 
 
 def repository() -> Repository:
@@ -294,12 +298,133 @@ def set_tender_location(change: LocationChange, repo: Repository | None = None,
                          proposed_zone=hint.zone, proposed_governorate=hint.governorate,
                          validated_by=who, validated_at=now or datetime.now(UTC), note=note)
     saved = repo.add_location(row)                 # ReadOnlyStore on the JSON store
-    repair_audit_trail(repo, alert_ids=[], event_ids=[], location_ids=[saved.id])
+    repair_audit_trail(repo, alert_ids=[], event_ids=[], location_ids=[saved.id], plan_link_ids=[])
     return saved
 
 
 def location_history(n: int, repo: Repository | None = None) -> list[TenderLocation]:
     return sorted((r for r in (repo or repository()).list_locations() if r.n == n), key=lambda r: r.id or 0)
+
+
+# ---- annual plan vs tracking table (#52) -------------------------------------------
+PLAN_STEPS = ("prepare_specifications", "publish", "open_offers", "purchasing_commission",
+              "send_to_markets_commission", "markets_commission_answer", "publish_results", "notify", "start_works")
+
+
+def latest_plan_links(rows: list[PlanLinkDecision]) -> dict[int, PlanLinkDecision]:
+    out: dict[int, PlanLinkDecision] = {}
+    for row in sorted(rows, key=lambda r: r.id or 0):
+        out[row.n] = row
+    return out
+
+
+def _tracked(lots: list[TenderLot]) -> list[pm.Tracked]:
+    """One entry per tender: the first lot's object and zone, the lots' amounts summed."""
+    by_n: dict[int, list[TenderLot]] = {}
+    for lot in lots:
+        by_n.setdefault(lot.n, []).append(lot)
+    out = []
+    for n, group in sorted(by_n.items()):
+        first = group[0]
+        amounts = [x.amount_tnd for x in group if x.amount_tnd]
+        out.append(pm.Tracked(n=n, object=first.object or "", kind=first.kind or pm.purchase_kind(first.object),
+                              zone=first.zone, amount_tnd=sum(amounts) if amounts else None))
+    return out
+
+
+def _lines(plan: list[PlanItem]) -> list[pm.Line]:
+    return [pm.Line(n=p.n, object=p.object, kind=pm.purchase_kind(p.object), zone=locate(p.object).zone,
+                    estimate_kdt=p.estimated_cost_kdt) for p in plan if p.kind == "tender"]
+
+
+def step_gaps(item: PlanItem, lots: list[TenderLot]) -> list[StepGap]:
+    """Every plan step with its planned month; the actual month where the tracking table dates the step
+    (earliest date among the tender's lots)."""
+    out = []
+    for step in PLAN_STEPS:
+        tracked = pm.PLAN_STEP_TO_TRACKED.get(step)
+        dates = [getattr(x, tracked) for x in lots if tracked and getattr(x, tracked) is not None]
+        actual = pm.month_of(min(dates)) if dates else None
+        planned = (item.planned or {}).get(step)
+        out.append(StepGap(step=step, tracked_step=tracked, planned=planned, actual=actual,
+                           months_late=pm.months_between(planned, actual)))
+    return out
+
+
+def match_plan(repo: Repository | None = None) -> PlanMatchReport:
+    repo = repo or repository()
+    lots = list_tenders(repo=repo)                       # with zones validated by people (#51)
+    plan = repo.list_plan()
+    lines = _lines(plan)
+    items = {p.n: p for p in plan if p.kind == "tender"}
+    tracked = _tracked(lots)
+    decisions = latest_plan_links(repo.list_plan_links())
+    objects = {t.n: t.object for t in tracked}
+    taken: dict[int, list[str]] = {}
+    for n, d in decisions.items():
+        if d.plan_n is not None and n in objects:
+            taken.setdefault(d.plan_n, []).append(objects[n])
+    proposals = pm.propose([t for t in tracked if t.n not in decisions], lines, taken)
+
+    lots_of: dict[int, list[TenderLot]] = {}
+    for lot in lots:
+        lots_of.setdefault(lot.n, []).append(lot)
+    out: list[PlanMatch] = []
+    for t in tracked:
+        d = decisions.get(t.n)
+        common = {"n": t.n, "kind": t.kind, "zone": t.zone}
+        if d is not None:
+            if d.plan_n is None:
+                out.append(PlanMatch(**common, plan_n=None, status="unmatched", decided_by_person=True,
+                                     reason="no_plan_line_confirmed"))
+            else:
+                steps = step_gaps(items[d.plan_n], lots_of[t.n]) if d.plan_n in items else []
+                out.append(PlanMatch(**common, plan_n=d.plan_n, status="confirmed", decided_by_person=True,
+                                     steps=steps))
+            continue
+        pr = proposals[t.n]
+        if pr.plan is None:
+            out.append(PlanMatch(**common, plan_n=None, status="unmatched", decided_by_person=False, reason=pr.reason))
+        else:
+            out.append(PlanMatch(**common, plan_n=pr.plan, status="proposed", decided_by_person=False,
+                                 score=pr.score, steps=step_gaps(items[pr.plan], lots_of[t.n])))
+    used = {m.plan_n for m in out if m.plan_n is not None}
+    unmatched_lines = [UnmatchedPlanLine(plan_n=ln.n, object=ln.object, kind=ln.kind, zone=ln.zone)
+                       for ln in lines if ln.n not in used]
+    return PlanMatchReport(
+        tenders=out, unmatched_plan_lines=unmatched_lines,
+        consultations_excluded=sum(1 for p in plan if p.kind == "consultation"),
+        to_decide=sum(1 for m in out if not m.decided_by_person))
+
+
+def decide_plan_link(change: PlanLinkChange, repo: Repository | None = None,
+                     now: datetime | None = None) -> PlanLinkDecision:
+    """Human action (BF18): appends one decision, then writes its audit entry."""
+    if not change.confirmed:
+        raise PlanLinkRejected("confirmed doit être vrai : une personne décide du lien avec le plan (BF18)")
+    who = (change.by or "").strip()
+    if not who:
+        raise PlanLinkRejected("by est obligatoire : qui décide de ce lien ?")
+    if change.note is not None and len(change.note) > LOCATION_NOTE_MAX:
+        raise PlanLinkRejected(f"note trop longue : au plus {LOCATION_NOTE_MAX} caractères")
+    repo = repo or repository()
+    if not any(t.n == change.n for t in repo.list_lots()):
+        raise PlanLinkRejected(f"appel d'offres inconnu : {change.n}")
+    tender_lines = {p.n for p in repo.list_plan() if p.kind == "tender"}
+    if change.plan_n is not None and change.plan_n not in tender_lines:
+        raise PlanLinkRejected(f"ligne du plan inconnue (appels d'offres) : {change.plan_n}")
+    current = next((m for m in match_plan(repo).tenders if m.n == change.n), None)
+    row = PlanLinkDecision(n=change.n, plan_n=change.plan_n,
+                           proposed_plan_n=current.plan_n if current and current.status == "proposed" else None,
+                           decided_by=who, decided_at=now or datetime.now(UTC),
+                           note=(change.note or "").strip() or None)
+    saved = repo.add_plan_link(row)                 # ReadOnlyStore on the JSON store
+    repair_audit_trail(repo, alert_ids=[], event_ids=[], location_ids=[], plan_link_ids=[saved.id])
+    return saved
+
+
+def plan_link_history(n: int, repo: Repository | None = None) -> list[PlanLinkDecision]:
+    return sorted((r for r in (repo or repository()).list_plan_links() if r.n == n), key=lambda r: r.id or 0)
 
 
 # ---- alerts -----------------------------------------------------------------------
@@ -531,6 +656,7 @@ def acknowledge_alert(alert_id: int, by: str, note: str | None = None, repo: Rep
 # ---- audit trail ----------------------------------------------------------------------
 def repair_audit_trail(repo: Repository | None = None, *, alert_ids: list[int] | None = None,
                        event_ids: list[int] | None = None, location_ids: list[int] | None = None,
+                       plan_link_ids: list[int] | None = None,
                        fresh_history_ids: frozenset[int] | set[int] = frozenset()) -> AuditRepairReport:
     """Write the audit entries missing for committed history rows and recorded steps (None = all).
 
@@ -553,6 +679,10 @@ def repair_audit_trail(repo: Repository | None = None, *, alert_ids: list[int] |
         if loc.id is None or (location_ids is not None and loc.id not in location_ids):
             continue
         candidates.append((audit_trail.location_key(loc.id), lambda loc=loc: audit_trail.location_event(loc)))
+    for link in sorted(repo.list_plan_links(), key=lambda r: r.id or 0):
+        if link.id is None or (plan_link_ids is not None and link.id not in plan_link_ids):
+            continue
+        candidates.append((audit_trail.plan_link_key(link.id), lambda link=link: audit_trail.plan_link_event(link)))
     existing = audit.existing_keys([k for k, _ in candidates]) if candidates else set()
     written = 0
     for key, build in candidates:

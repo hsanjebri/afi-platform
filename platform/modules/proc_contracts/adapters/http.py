@@ -7,9 +7,10 @@ from modules.identity import contract as identity
 from modules.identity.contract import User
 from modules.proc_contracts.contract import (
     Alert, AlertHistoryEntry, AlertLevel, AlertNotFound, AlertRejected, AlertStatus, EventRejected,
-    LifecycleEvent, LocationChange, LocationRejected, LocationStatus, ReadOnlyStore, RecordedEvent, Step, StoredAlert,
-    TenderLocation, TenderLot, TenderStatus, acknowledge_alert, get_alert_history, list_alerts, list_events,
-    list_stored_alerts, list_tenders, location_history, record_event, set_tender_location,
+    LifecycleEvent, LocationChange, LocationRejected, LocationStatus, PlanLinkChange, PlanLinkDecision, PlanLinkRejected,
+    PlanMatchReport, ReadOnlyStore, RecordedEvent, Step, StoredAlert, TenderLocation, TenderLot, TenderStatus,
+    acknowledge_alert, decide_plan_link, get_alert_history, list_alerts, list_events, list_stored_alerts, list_tenders,
+    location_history, match_plan, plan_link_history, record_event, set_tender_location,
 )
 
 router = APIRouter(tags=["tenders"])
@@ -48,6 +49,38 @@ def put_location(n: int, body: LocationIn, user: User = Depends(identity.current
 @router.get("/tenders/{n}/location/history", response_model=list[TenderLocation], tags=["tenders"])
 def get_location_history(n: int) -> list[TenderLocation]:
     return location_history(n)
+
+
+# ---- annual plan vs tracking table (#52) --------------------------------------------
+@router.get("/plan/matching", response_model=PlanMatchReport, tags=["plan"])
+def get_plan_matching() -> PlanMatchReport:
+    """Each tracked tender and the plan line it carries out (confirmed by a person or proposed by code),
+    unmatched rows on both sides with a reason, and planned vs actual month per step. Read-only."""
+    return match_plan()
+
+
+class PlanLinkIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")   # the actor is the session user, never the body
+
+    plan_n: int | None                          # None: this tender has no plan line
+    confirmed: bool = False
+    note: str | None = None
+
+
+@router.put("/tenders/{n}/plan-link", response_model=PlanLinkDecision, tags=["plan"])
+def put_plan_link(n: int, body: PlanLinkIn, user: User = Depends(identity.current_user)) -> PlanLinkDecision:
+    """A person decides which plan line tender n carries out (`confirmed: true`, BF18). Appends a row."""
+    try:
+        return decide_plan_link(PlanLinkChange(n=n, by=user.id, **body.model_dump()))
+    except PlanLinkRejected as e:
+        raise HTTPException(422, str(e)) from e
+    except ReadOnlyStore as e:
+        raise HTTPException(409, str(e)) from e
+
+
+@router.get("/tenders/{n}/plan-link/history", response_model=list[PlanLinkDecision], tags=["plan"])
+def get_plan_link_history(n: int) -> list[PlanLinkDecision]:
+    return plan_link_history(n)
 
 
 @router.get("/alerts", response_model=list[Alert], tags=["alerts"])

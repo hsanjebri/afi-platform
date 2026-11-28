@@ -12,7 +12,8 @@ from sqlalchemy.dialects.postgresql import JSONB
 
 from kernel.db import get_engine
 from modules.proc_contracts.contract import (
-    SCHEMA, AlertHistoryEntry, EventRejected, PlanItem, RecordedEvent, StoredAlert, TenderLocation, TenderLot,
+    SCHEMA, AlertHistoryEntry, EventRejected, PlanItem, PlanLinkDecision, RecordedEvent, StoredAlert, TenderLocation,
+    TenderLot,
 )
 
 metadata = MetaData(schema=SCHEMA)
@@ -123,6 +124,19 @@ tender_locations = Table(
     Column("proposed_governorate", Text),
     Column("validated_by", Text, nullable=False),
     Column("validated_at", DateTime(timezone=True), nullable=False),
+    Column("note", Text),
+)
+
+
+# which annual-plan line a tender carries out, as decided by a person (#52): append-only, latest per tender wins
+plan_links = Table(
+    "plan_links", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("n", Integer, nullable=False, index=True),
+    Column("plan_n", Integer),                      # None: the person said the tender has no plan line
+    Column("proposed_plan_n", Integer),
+    Column("decided_by", Text, nullable=False),
+    Column("decided_at", DateTime(timezone=True), nullable=False),
     Column("note", Text),
 )
 
@@ -244,3 +258,15 @@ class SqlRepository:
             new_id = conn.execute(insert(tender_locations).values(**location.model_dump(exclude={"id"}))
                                   .returning(tender_locations.c.id)).scalar_one()
         return location.model_copy(update={"id": new_id})
+
+    # ---- plan links (#52) ----
+    def list_plan_links(self) -> list[PlanLinkDecision]:
+        with _migrated(), self.engine.connect() as conn:
+            q = select(plan_links).order_by(plan_links.c.id)
+            return [PlanLinkDecision(**r) for r in conn.execute(q).mappings()]
+
+    def add_plan_link(self, decision: PlanLinkDecision) -> PlanLinkDecision:
+        with _migrated(), self.engine.begin() as conn:
+            new_id = conn.execute(insert(plan_links).values(**decision.model_dump(exclude={"id"}))
+                                  .returning(plan_links.c.id)).scalar_one()
+        return decision.model_copy(update={"id": new_id})

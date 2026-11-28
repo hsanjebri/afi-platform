@@ -2,7 +2,7 @@
 from collections.abc import Iterable
 
 from modules.proc_contracts.contract import (
-    AlertHistoryEntry, PlanItem, RecordedEvent, StoredAlert, TenderLocation, TenderLot,
+    AlertHistoryEntry, PlanItem, PlanLinkDecision, RecordedEvent, StoredAlert, TenderLocation, TenderLot,
 )
 
 
@@ -14,6 +14,7 @@ class InMemoryRepository:
         self.alerts: dict[int, StoredAlert] = {}
         self.history: list[AlertHistoryEntry] = []
         self.locations: list[TenderLocation] = []
+        self.plan_links: list[PlanLinkDecision] = []
 
     def list_lots(self) -> list[TenderLot]:
         return list(self.lots.values())
@@ -76,4 +77,13 @@ class InMemoryRepository:
     def add_location(self, location: TenderLocation) -> TenderLocation:
         saved = location.model_copy(update={"id": len(self.locations) + 1})
         self.locations.append(saved)
+        return saved
+
+    # ---- plan links (#52): append-only ----
+    def list_plan_links(self) -> list[PlanLinkDecision]:
+        return list(self.plan_links)
+
+    def add_plan_link(self, decision: PlanLinkDecision) -> PlanLinkDecision:
+        saved = decision.model_copy(update={"id": len(self.plan_links) + 1})
+        self.plan_links.append(saved)
         return saved
