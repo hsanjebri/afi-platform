@@ -1,0 +1,80 @@
+# proc_assistant
+
+Module des agents produits de Rassed, bâtis sur le squelette `agent` (il importe `modules.agent.contract`
+seulement). Il porte aujourd'hui l'agent de briefing de la Directrice Générale ou du Directeur Général ; l'assistant
+juridique (#49) viendra dans son propre fichier (`legal.py`), avec sa rubrique et sa route, et réutilisera le
+contrôle d'ancrage, les lexiques, les langues et le formateur de réponse par le code de ce module.
+
+Le module ne possède aucune table (`SCHEMA = None`) ni réglage. Une migration racine
+`proc_assistant_0001_schema.py` crée seulement le schéma `proc_assistant`. `health()` répond `ok` sans condition.
+
+Règle : **les faits viennent du code, les mots viennent du modèle**. Chaque chiffre, date et risque d'une réponse
+sort d'un outil (`proc_or`, `proc_contracts`) et est placé dans une ligne écrite par le code.
+
+## Routes et outils
+
+Une rubrique par type de question, exactement un outil par rubrique, tous en lecture seule.
+
+| Rubrique | Outil | Donnée utilisateur | Source |
+| --- | --- | --- | --- |
+| `at_risk` | `lots_at_risk` | aucune | risques des lots ouverts (`proc_or`) |
+| `tender` | `tender_status` | numéro de marché | risque d'un marché |
+| `save_tender` | `save_tender_options` | numéro de marché | pistes pour sauver un marché |
+| `save_all` | `save_all_options` | aucune | pistes pour tous les marchés |
+| `schedule` | `commission_schedule` | aucune | planning des commissions |
+| `what_if` | `what_if_evaluation` | délai d'évaluation | simulation |
+| `alerts` | `current_alerts` | aucune | alertes (`proc_contracts`) |
+| `portfolio` | `open_portfolio` | aucune | marchés ouverts |
+| `reminder_help` | aucun (réponse fixe) | | texte du code |
+| `out_of_scope` | aucun (réponse fixe) | | texte du code |
+
+## Marché « à risque »
+
+Un lot ouvert dont le risque est au moins `AT_RISK_THRESHOLD = 0,5` (seuil **interne**, le même que `save_all`)
+ou dont les drapeaux contiennent `expired`. Un lot dont le risque ne peut pas être calculé est **toujours listé**
+avec « risque non calculable : données manquantes », sans nombre, en tête de liste, et n'est jamais coupé. Les
+lignes calculées sont plafonnées à `MAX_LINES = 10` ; une ligne du code donne le nombre de lignes non listées.
+Les risques simulés gardent l'étiquette « simulé » dans leur ligne et dans le résumé.
+
+## Garanties
+
+- G1. Une réponse du modèle n'est livrée que si chaque chiffre se trouve dans un fait d'outil.
+- G2. Un nombre écrit en lettres, un ordinal, une fraction, un multiplicateur ou un duel (français, anglais, arabe, tunisien, arabizi) rejette la réponse.
+- G3. `un` / `une` / `a` / `one` en contexte de comptage rejette la réponse ; ailleurs elle passe.
+- G4. Un quantificateur vague (`plusieurs`, `aucun`, `برشا`...) rejette la réponse : les comptes sont donnés par le code.
+- G5. Une unité après une valeur, un mot de signe avant une valeur ou un seul mot entre deux valeurs rejette la réponse, quel que soit le séparateur.
+- G6. Une réponse rejetée est remplacée en entier par la réponse du code, sans mot du brouillon.
+- G7. Un brouillon de relance n'est créé que sur `reminder_alert_id`, par `proc_drafts`, en attente (« projet à valider ») ; le module ne valide, n'envoie ni ne notifie jamais.
+- G8. Une question, quoi qu'elle dise, ne crée jamais de brouillon.
+- G9. Une relance exige au moins un rôle de `EDITOR_ROLES` ; les rôles de lecture reçoivent le briefing et un refus.
+- G10. Une donnée confidentielle n'atteint jamais un modèle non local ; sans modèle local, la réponse du code.
+- G11. Aucune sortie d'outil ne porte de nom de soumissionnaire, de montant ni d'estimation.
+- G12. Chaque risque garde son étiquette « simulé » ou « constaté » ; une réponse qui le dit mesuré est rejetée.
+- G13. « Quels marchés sont à risque ? » liste chaque lot ouvert au seuil ou expiré, avec risque et étape bloquante, et chaque lot non calculable.
+- G14. `brief` termine toute question par un résultat documenté et un texte du code, et ne lève que les trois erreurs de relance.
+- G15. Les lignes de pistes en arabe et en tunisien portent la date ou le nombre de jours de chaque action.
+- G16. La langue de la réponse suit la question (français, arabe, tunisien en écriture arabe, arabizi).
+
+## Résultats de `brief`
+
+`answered` (texte du modèle, contrôlé), `code_answer` (réponse bâtie par le code), `needs_input`, `out_of_scope`,
+`refused`, `unavailable`, `tool_failed` (textes du code), `draft_prepared` (relance en attente). `brief` ne lève que
+`ReminderNotAllowed`, `ReminderAlertNotFound` et `ReminderRejected`.
+
+## Niveau de données
+
+La question et chaque outil sont au niveau `confidential` : seul un modèle local (Ollama) les reçoit. Les trois
+tâches sont déclarées sur `ollama.chat` sans repli. Aucun outil ne copie `awardee`, `amount_tnd`, `object`,
+`weight_kdt`, `expired_weight_kdt` ni estimation. Sans modèle local, la réponse est celle du code.
+
+## Langues
+
+Français, arabe et tunisien (réponse en écriture arabe). Une question en arabizi est convertie en écriture arabe
+avant le graphe. L'arabe de droite à gauche est l'affaire de l'écran (aucun écran ici).
+
+## Risques résiduels
+
+- Les lexiques stricts rejetteront beaucoup de réponses naturelles d'un vrai modèle : la réponse du code les remplace, et on ne mesure pas ici la fréquence.
+- La qualité du tunisien produit par un modèle local n'est pas vérifiée par un test.
+- Un défaut amont de `proc_or` (un seul lot incomplet fait échouer `open_lot_risks`) est contourné par un calcul marché par marché, pas corrigé.
+- Les risques sont « simulé » : ils ne sont pas des mesures.
