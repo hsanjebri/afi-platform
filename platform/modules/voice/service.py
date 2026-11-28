@@ -221,7 +221,8 @@ def synthesize(text: str, language: LanguageCode | None, *, level: DataLevel | N
 
 def _speak(settings: VoiceSettings, text: str, voice: VoiceChoice, level: DataLevel | None) -> Synthesis:
     speech = inference.speak(inference.SpeakRequest(
-        task=settings.tts_task, text=text, language=voice.locale, voice=voice.voice, level=level))
+        task=settings.tts_task, text=text, language=voice.locale, voice=voice.voice,
+        provider_voices=dict(voice.provider_voices), level=level))
     return Synthesis(audio=speech.audio, mime_type=speech.mime_type, voice_locale=voice.locale)
 
 

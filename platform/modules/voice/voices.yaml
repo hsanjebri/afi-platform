@@ -10,15 +10,18 @@ voices:
   aeb:
     locale: ar-TN
     voice: ar-TN-ReemNeural
+    provider_voices: {tapra: zeineb}   # the derja fallback voice (#197)
   en:
     locale: en-US
     voice: en-US-JennyNeural
 products:                 # per-product overrides of the table above; a language absent here keeps the shared voice
-  rassed:
+  rassed:                 # an override replaces the whole choice, provider_voices included
     aeb:
       locale: ar-TN
       voice: ar-TN-HediNeural
+      provider_voices: {tapra: youssef}
   dalila:
     aeb:
       locale: ar-TN
       voice: ar-TN-ReemNeural
+      provider_voices: {tapra: zeineb}

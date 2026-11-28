@@ -359,3 +359,24 @@ def test_language_detection_failure_logs_the_class_name_only(monkeypatch, caplog
     assert "ValueError" in caplog.text
     assert all(TRANSCRIPT_TEXT not in record.getMessage() and TRANSCRIPT_TEXT not in str(record.__dict__)
                for record in caplog.records)
+
+
+# -- the Tapra derja fallback voice (#197) --------------------------------------------------------
+
+
+@pytest.mark.parametrize("product,tapra", [("rassed", "youssef"), ("dalila", "zeineb"), (None, "zeineb")])
+def test_synthesize_passes_provider_voices_for_product(monkeypatch, product, tapra):
+    log = patch_inference(monkeypatch)
+    settings = VoiceSettings(_env_file=None)
+    assert voice.synthesize("مرحبا", "aeb", level="internal", settings=settings, product=product) is not None
+    assert log.speak_requests[-1].provider_voices == {"tapra": tapra}
+
+
+def test_policy_blocked_speak_is_speech_unavailable(monkeypatch):
+    log = patch_inference(monkeypatch, enforce_clearance="internal")
+    patch_detect(monkeypatch, "aeb")
+    session, publisher = make_session(responder=FixedResponder(level="confidential"))
+    result = voice.handle_utterance(session, clip())
+    assert result.outcome == "text_only" and not result.spoken
+    assert _notice(publisher) == "speech_unavailable"  # today's behaviour, not voice_not_allowed
+    assert log.speak_requests[0].level == "confidential"
