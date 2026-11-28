@@ -7,9 +7,11 @@ from kernel.config import get_settings
 from kernel.events import Event, bus
 from kernel.health import ModuleHealth
 from modules.proc_contracts.contract import (
-    EVENT_ORDER, SCHEMA, SEVERITY, STEPS, Alert, AlertChange, AlertHistoryEntry, AlertLevel, AlertNotFound, AlertRejected, AlertStatus,
-    AlertSyncReport, AuditRepairReport, Bid, BidRecord, CommitteeSession, CommitteeSessionRecord, EventRejected, LegalReference, LifecycleEvent, LocationChange, LocationRejected,
-    LocationStatus, PhaseRejected, PlanItem, PlanLineCheck, PlanLinkChange, PlanLinkDecision, PlanLinkRejected, PlanMatch, PlanMatchReport,
+    EVENT_ORDER, SCHEMA, SEVERITY, STEPS, Alert, AlertChange, AlertHistoryEntry, AlertLevel, AlertNotFound,
+    AlertRejected, AlertStatus, AlertSyncReport, AuditRepairReport, Bid, BidRecord, CommitteeSession,
+    CommitteeSessionRecord, ContractRecord, EntryRejected, EventRejected, LegalReference, LifecycleEvent,
+    LocationChange, LocationRejected, LocationStatus, PhaseRejected, PlanItem, PlanLine, PlanLineCheck,
+    PlanLinkChange, PlanLinkDecision, PlanLinkRejected, PlanMatch, PlanMatchReport, RecordEntry, RecordedEntry,
     RecordedEvent, StepGap, UnmatchedPlanLine, ReplaceReport, StepConflict, StoredAlert, TenderLocation, TenderLot,
     TenderStatus,
 )
@@ -17,6 +19,7 @@ from modules.audit import contract as audit
 from modules.audit.contract import ActorKind
 from modules.identity.contract import SessionRef
 from modules.proc_contracts import audit_trail
+from modules.proc_contracts import contract_record as cr
 from modules.proc_contracts import plan_matching as pm
 from modules.proc_contracts.locations import locate, normalise_field
 from modules.proc_rules import contract as rules
@@ -44,6 +47,8 @@ class Repository(Protocol):
     def list_bids(self, lot_id: str) -> list[Bid]: ...
     def add_committee_session(self, session: CommitteeSession) -> CommitteeSession: ...
     def list_committee_sessions(self, lot_id: str | None = None) -> list[CommitteeSession]: ...
+    def list_entries(self, lot_id: str | None = None) -> list[RecordedEntry]: ...
+    def add_entry(self, entry: RecordedEntry) -> RecordedEntry: ...
 
 
 def repository() -> Repository:
@@ -317,6 +322,43 @@ def record_committee_session(record: CommitteeSessionRecord, as_of: date | None 
 
 def list_committee_sessions(lot_id: str | None = None, repo: Repository | None = None) -> list[CommitteeSession]:
     return sorted((repo or repository()).list_committee_sessions(lot_id), key=lambda s: s.id or 0)
+# ---- the nine-phase contract record (#56) ------------------------------------------------
+def record_entry(entry: RecordEntry, as_of: date | None = None, repo: Repository | None = None, *,
+                 session: SessionRef | None = None, actor_kind: ActorKind = "user") -> RecordedEntry:
+    """Record a fact of the contract. Human-confirmed, append-only; nothing is sent, paid or approved (BF18)."""
+    as_of = as_of or get_settings().today()
+    cr.check_entry_request(entry, as_of)
+    repo = repo or repository()
+    lot = next((t for t in repo.list_lots() if t.id == entry.lot_id), None)
+    if lot is None:
+        raise EntryRejected(f"lot inconnu : {entry.lot_id}")
+    record = cr.apply_entry(lot, entry, repo.list_entries(lot.id), as_of, datetime.now(UTC))
+    saved = repo.add_entry(record)              # ReadOnlyStore on the JSON store
+    bus.publish(Event("proc_contracts.entry_recorded",
+                      cr.entry_payload(saved) | _session_keys(session, actor_kind), "proc_contracts"))
+    return saved
+
+
+def list_entries(lot_id: str | None = None, repo: Repository | None = None) -> list[RecordedEntry]:
+    return cr.with_superseded(sorted((repo or repository()).list_entries(lot_id), key=lambda r: r.id or 0))
+
+
+def plan_line_of(lot: TenderLot, repo: Repository) -> PlanLine:
+    """The plan line the lot's tender carries out (a person's decision, else code's proposal), read-only."""
+    match = next((m for m in match_plan(repo).tenders if m.n == lot.n), None)
+    if match is None or match.plan_n is None:
+        return PlanLine(plan_n=None, status="unmatched")
+    line = next((p for p in repo.list_plan() if p.kind == "tender" and p.n == match.plan_n), None)
+    return PlanLine(plan_n=match.plan_n, status=match.status, object=line.object if line else None)
+
+
+def contract_record(lot_id: str, as_of: date | None = None, repo: Repository | None = None) -> ContractRecord:
+    as_of = as_of or get_settings().today()
+    repo = repo or repository()
+    lot = next((t for t in repo.list_lots() if t.id == lot_id), None)
+    if lot is None:
+        raise EntryRejected(f"lot inconnu : {lot_id}")
+    return cr.build_record(lot, repo.list_entries(lot_id), repo.list_events(lot_id), plan_line_of(lot, repo), as_of)
 
 
 # ---- tender location (#51) ---------------------------------------------------------
