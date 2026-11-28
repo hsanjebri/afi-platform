@@ -253,24 +253,27 @@ def test_skeleton_texts_pass_through(monkeypatch, outcome):
         outcome, "Texte du squelette.", False, [])
 
 
+NO_FIGURES = {"exec_progress": "", "exec_time": "", "exec_financial": "", "exec_ref": ""}
+
+
 def test_run_is_called_at_confidential_level(monkeypatch):
     seen = stub(monkeypatch)
     ask()
     [(spec, request)] = seen
-    assert request.level == "confidential" and request.context == {"language": "fr"}
+    assert request.level == "confidential" and request.context == {"language": "fr", **NO_FIGURES}
     assert request.language == "fr" and request.question == QUESTION
-    assert spec.name == "briefing" and len(spec.routes) == 10
+    assert spec.name == "briefing" and len(spec.routes) == 11
     seen.clear()
     ask("ما هي الأقساط المعرضة للخطر ؟")
     [(_, request)] = seen
-    assert request.level == "confidential" and request.context == {"language": "ar"} and request.language == "ar"
+    assert request.level == "confidential" and request.context == {"language": "ar", **NO_FIGURES} and request.language == "ar"
 
 
 def test_tunisian_runs_as_arabic_with_the_tunisian_prompt(monkeypatch):
     seen = stub(monkeypatch)
     reply = ask(QUESTION, language="aeb")
     [(spec, request)] = seen
-    assert reply.language == "aeb" and request.language == "ar" and request.context == {"language": "ar"}
+    assert reply.language == "aeb" and request.language == "ar" and request.context == {"language": "ar", **NO_FIGURES}
     assert spec.system_prompt == briefing.build_spec("aeb").system_prompt != briefing.build_spec("ar").system_prompt
 
 

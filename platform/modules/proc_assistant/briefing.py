@@ -11,7 +11,10 @@ from pydantic import BaseModel
 from modules.agent.contract import AgentSpec, Route, ToolSpec
 from modules.proc_assistant import tools
 from modules.proc_assistant.contract import BriefingTopic, ReplyLanguage
-from modules.proc_assistant.tools import BriefingOutput, ContextOnly, TenderInput, WhatIfInput
+from modules.proc_assistant.tools import BriefingOutput, ContextOnly, ExecutionInput, TenderInput, WhatIfInput
+
+# The execution route reads its figures from the context, filled by code from the question (#159)
+EXECUTION_CONTEXT = ("language", "exec_progress", "exec_time", "exec_financial", "exec_ref")
 
 ROUTE_TASK = "proc.briefing_route"
 BIND_TASK = "proc.briefing_bind"
@@ -52,6 +55,10 @@ TOPIC_QUESTIONS: dict[str, dict[str, str]] = {
         "fr": "Quel est l'état du portefeuille des marchés ouverts ?",
         "ar": "ما هي حالة محفظة الصفقات المفتوحة ؟",
     },
+    "execution_status": {
+        "fr": "Quelle est la situation d'exécution de ce marché ?",
+        "ar": "ما هي وضعية تنفيذ هذه الصفقة ؟",
+    },
 }
 
 _LINE_LABELS = {
@@ -60,7 +67,8 @@ _LINE_LABELS = {
 }
 
 
-def _tool(name: str, description: str, func, input_model: type[BaseModel]) -> ToolSpec:
+def _tool(name: str, description: str, func, input_model: type[BaseModel],
+          context_params: tuple[str, ...] = ("language",)) -> ToolSpec:
     return ToolSpec(
         name=name,
         description=description,
@@ -69,7 +77,7 @@ def _tool(name: str, description: str, func, input_model: type[BaseModel]) -> To
         func=func,
         level="confidential",
         effect="read",
-        context_params=["language"],
+        context_params=list(context_params),
         opaque_fields=["summary", "items.line"],
         required_fields=["summary", "items.line"],
         labels=_LINE_LABELS,
@@ -111,6 +119,11 @@ def _tool_specs() -> dict[str, ToolSpec]:
             "open_portfolio",
             "Donne la synthèse du portefeuille des marchés ouverts, par statut.",
             tools.open_portfolio, ContextOnly),
+        "execution_status": _tool(
+            "execution_status",
+            "Analyse l'exécution d'un marché : avancement réalisé comparé au délai consommé, écart, projection, "
+            "pénalité plafonnée et pistes ; les chiffres sont lus dans la question par le code.",
+            tools.execution_status, ExecutionInput, EXECUTION_CONTEXT),
     }
 
 
@@ -123,6 +136,8 @@ _ROUTE_DESCRIPTIONS = {
     "what_if": "Questions de simulation : que se passe-t-il si la durée d'évaluation était limitée à un nombre de jours donné.",
     "alerts": "Questions sur les alertes en cours et les échéances signalées.",
     "portfolio": "Questions sur l'état général du portefeuille des marchés ouverts, par statut.",
+    "execution_status": ("Questions sur l'exécution d'un marché : avancement réalisé comparé au délai consommé ou "
+                         "écoulé, retard d'exécution, ou un marché d'exemple désigné par sa référence."),
 }
 
 REMINDER_HELP = {

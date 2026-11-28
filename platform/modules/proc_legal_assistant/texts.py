@@ -114,12 +114,22 @@ TEXTS: dict[str, dict[str, str]] = {
                                "ar": "تم ذكر عدة صفقات: أيها تقصد؟"},
     "needs_target_incomplete": {"fr": "Un lot est cité sans marché : indiquez le numéro du marché.",
                                 "ar": "تم ذكر قسط دون صفقة: حدد رقم الصفقة."},
+    "needs_target_missing": {"fr": "Indiquez le numéro du marché concerné.",
+                             "ar": "حدد رقم الصفقة المعنية."},
+    "needs_number_unclear": {
+        "fr": "Précisez s'il s'agit d'un marché (« marché 15 ») ou d'un montant (« 15 000 DT »).",
+        "ar": "وضّح هل المقصود صفقة (« الصفقة 15 ») أم مبلغ (« 15 000 د.ت »)."},
+    "needs_amount_missing": {"fr": "Indiquez le montant estimé du marché, toutes taxes comprises.",
+                             "ar": "حدد المبلغ التقديري للصفقة بكل الأداءات."},
     "needs_question_too_long": {"fr": "La question dépasse {max} caractères : raccourcissez-la.",
                                 "ar": "السؤال يتجاوز {max} حرفا: اختصره."},
     # remarks
     "remark_nature_from_tender": {
         "fr": "La nature vient de la classification du fichier de suivi : à confirmer.",
         "ar": "الطبيعة مأخوذة من تصنيف ملف المتابعة: تحتاج إلى تأكيد."},
+    "remark_nature_from_conversation": {
+        "fr": "La nature et la catégorie viennent de la conversation en cours : à confirmer.",
+        "ar": "الطبيعة والصنف مأخوذان من المحادثة الجارية: تحتاج إلى تأكيد."},
     "remark_excerpt_other_language": {
         "fr": "L'extrait est dans l'autre langue : la version dans votre langue n'est pas chargée.",
         "ar": "المقتطف بلغة أخرى: النسخة بلغتك غير محملة."},

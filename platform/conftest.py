@@ -44,6 +44,8 @@ os.environ["TELEGRAM_BOT_TOKEN"] = ""
 os.environ["TELEGRAM_CHAT_IDS"] = ""
 # the suite never writes to a shared Fuseki
 os.environ["DALILA_ONTOLOGY_STORE"] = "memory"
+# nor conversation memory
+os.environ["CONVERSATION_STORE"] = "memory"
 
 _REAL_SETTINGS = pytest.StashKey[object]()
 _SYNTHETIC_DIR = pytest.StashKey[Path]()
@@ -125,4 +127,12 @@ def _fresh_rule_confirmations():
     """Every test starts without rule confirmations: ids restart from 1 and no confirmation leaks between tests."""
     from modules.proc_rules import confirmations
     confirmations._reset_memory_store()
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _fresh_conversation_store():
+    """Every test starts without conversation memory: no state leaks between tests."""
+    from modules.proc_conversation import service
+    service._reset_memory_store()
     yield

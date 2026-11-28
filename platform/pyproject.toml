@@ -81,6 +81,7 @@ modules = [
     "modules.proc_importers", "modules.proc_rules", "modules.proc_legal",
     "modules.proc_contracts", "modules.proc_or", "modules.proc_drafts",
     "modules.proc_execution", "modules.agent", "modules.proc_assistant", "modules.dalila_data",
+    "modules.proc_conversation",
     "modules.dalila_sources",
     "modules.dalila_tools", "modules.proc_watch",
     "modules.proc_legal_assistant",

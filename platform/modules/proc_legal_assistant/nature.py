@@ -30,7 +30,7 @@ _TENDER_KINDS: dict[str, Nature] = {"works": "works", "study": "studies"}
 class NatureResult(BaseModel):
     nature: Nature | None = None
     category: Category | None = None
-    source: Literal["tender", "question", "unknown"] = "unknown"
+    source: Literal["tender", "question", "conversation", "unknown"] = "unknown"
     question_nature: Nature | None = None
     tender_nature: Nature | None = None
 
@@ -75,7 +75,7 @@ def resolve(question: str, tender_kind: str | None = None) -> NatureResult:
     question_nature = detect_nature(question)
     tender_nature = nature_of_tender_kind(tender_kind)
     nature = tender_nature or question_nature
-    source: Literal["tender", "question", "unknown"] = (
+    source: Literal["tender", "question", "conversation", "unknown"] = (
         "tender" if tender_nature else "question" if question_nature else "unknown")
     return NatureResult(nature=nature, category=category_of(nature, detect_it(question)), source=source,
                         question_nature=question_nature, tender_nature=tender_nature)
