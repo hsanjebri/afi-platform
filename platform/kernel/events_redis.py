@@ -13,7 +13,7 @@ payload, an exception message or a handler repr.
 import threading
 from collections.abc import Iterable
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal
 
 import redis
 from kernel.events import EventBus, EventDecodeError, decode_event
@@ -133,7 +133,11 @@ class RedisStreamConsumer:
         self, url: str, stream: str, group: str, consumer: str, bus: EventBus, *,
         block_ms: int = 1000, batch: int = 100, min_idle_ms: int = RECLAIM_IDLE_MS,
         max_attempts: int = MAX_ATTEMPTS, maxlen: int = DEFAULT_MAXLEN, client=None,
+        start_id: Literal["$", "0"] = "$",
     ):
+        if start_id not in ("$", "0"):
+            raise ValueError('start_id must be "$" or "0"')
+        self._start_id = start_id
         self._stream = stream
         self._dead = dead_letter_key(stream)
         self._failures = failure_count_key(stream)
@@ -168,7 +172,7 @@ class RedisStreamConsumer:
 
     def ensure_group(self) -> None:
         try:
-            self._control.xgroup_create(self._stream, self._group, id="$", mkstream=True)
+            self._control.xgroup_create(self._stream, self._group, id=self._start_id, mkstream=True)
         except redis.exceptions.ResponseError as exc:
             if "BUSYGROUP" not in str(exc):
                 raise

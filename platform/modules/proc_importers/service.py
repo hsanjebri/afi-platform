@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from kernel.config import get_settings
+from kernel.events import Event, bus
 from kernel.health import ModuleHealth
 from modules.audit import contract as audit
 from modules.proc_contracts import contract as contracts
@@ -38,6 +39,12 @@ def run_import(from_raw: bool = False) -> ImportReport:
     committed_lots = contracts.list_tenders()
     committed_plan = contracts.list_plan()
     run_id = _run_id(result, report, committed_lots, committed_plan)
+    bus.publish(Event("proc_importers.import_completed", {
+        "run_id": run_id, "as_of": result.as_of.isoformat(), "regenerated_from_raw": from_raw,
+        "tender_lots": result.tender_lots, "plan_items": result.plan_items,
+        "reapplied_steps": result.reapplied_steps, "conflicts": len(result.conflicts),
+        "orphan_events": len(result.orphan_events),
+        "session_ref": None, "session_key_fp": None, "actor_kind": "system"}, "proc_importers"))
     _write(audit.AuditEvent(
         dedupe_key=f"proc_importers.import_run:{run_id}",
         at=datetime.now(timezone.utc),

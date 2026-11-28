@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Literal, get_args
 
 from fastapi import Request
-from pydantic import AwareDatetime, BaseModel, Field, field_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
 
 from kernel.health import ModuleHealth
 
@@ -179,6 +179,26 @@ def current_user(request: Request) -> User:
     """FastAPI dependency for other modules' routers: the signed-in user, or 401."""
     from modules.identity.adapters.http import require_user
     return require_user(request)
+
+
+class SessionRef(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    ref: str = Field(pattern=r"^[0-9a-f]{64}$")
+    key_fp: str = Field(pattern=r"^[0-9a-f]{8}$")
+
+
+class SessionRefKeyMissing(RuntimeError):
+    """SESSION_REF_KEY is missing or too short: no session reference can be issued."""
+
+
+def session_ref(request: Request) -> SessionRef | None:
+    """A keyed reference to the signed-in session for analytics; never the cookie token nor the stored session key.
+
+    None when nobody is signed in. Raises SessionRefKeyMissing when someone is signed in and the key is unusable.
+    """
+    from modules.identity.adapters.http import session_ref as _session_ref
+    return _session_ref(request)
 
 
 def health() -> ModuleHealth:
