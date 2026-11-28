@@ -1,0 +1,83 @@
+.plan-gap {
+  margin: 0;
+  display: grid;
+  gap: var(--space-3);
+}
+
+.plan-gap figcaption {
+  display: grid;
+  gap: var(--space-1);
+  color: var(--text);
+}
+
+.plan-gap-heading {
+  color: var(--text-muted);
+}
+
+.plan-gap-steps ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.plan-gap-steps a {
+  display: inline-block;
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--plot-line);
+  border-radius: 999px;
+  color: var(--fir);
+  text-decoration: none;
+}
+
+.plan-gap-steps a:focus-visible {
+  outline: 2px solid var(--ochre);
+  outline-offset: 2px;
+}
+
+.plan-gap-steps a[aria-current="true"] {
+  background: var(--fir);
+  border-color: var(--fir);
+  color: var(--on-fir);
+  font-weight: 700;
+}
+
+.plan-gap-svg {
+  max-width: 100%;
+  height: auto;
+}
+
+.plan-gap-svg text {
+  font-size: 12px;
+  fill: var(--text);
+}
+
+.plan-gap-svg text.tick {
+  fill: var(--text-muted);
+}
+
+.plan-gap-svg .zero {
+  stroke: var(--text-muted);
+  stroke-width: 1;
+}
+
+.plan-gap-svg .bar-late {
+  fill: var(--boundary);
+}
+
+.plan-gap-svg .bar-early {
+  fill: var(--afi-teal);
+}
+
+.plan-gap-svg .bar-on-time {
+  fill: var(--text-muted);
+}
+
+.plan-gap-reasons,
+.plan-gap-notes {
+  margin: 0;
+  padding-inline-start: var(--space-4);
+  color: var(--text-muted);
+}

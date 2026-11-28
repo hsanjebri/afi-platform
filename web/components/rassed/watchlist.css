@@ -1,0 +1,68 @@
+.watchlist-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-3);
+}
+
+.watch-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.watch-body {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+}
+
+.dial {
+  flex: none;
+}
+
+.dial-track,
+.dial-arc {
+  fill: none;
+  stroke-width: 4;
+}
+
+.dial-track {
+  stroke: var(--plot);
+}
+
+.dial-arc {
+  stroke: var(--fir);
+}
+
+.dial-watch .dial-arc {
+  stroke: var(--ochre);
+}
+
+.dial-critical .dial-arc,
+.dial-expired .dial-arc {
+  stroke: var(--boundary);
+}
+
+.dial-unknown .dial-arc {
+  stroke-dasharray: 2 2;
+}
+
+.dial-tick {
+  stroke: var(--text);
+  stroke-width: 1;
+}
+
+.dial .datum {
+  font-size: 11px;
+  fill: var(--text);
+}
+
+.watch-band {
+  font-weight: 600;
+}
+
+.watchlist-restricted {
+  font-style: italic;
+}
