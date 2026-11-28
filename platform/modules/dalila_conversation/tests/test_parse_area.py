@@ -83,3 +83,19 @@ def test_an_unknown_word_after_the_number_is_unclear():
 
 def test_a_badly_grouped_number_is_unclear():
     assert read_area("5 0000") == UNCLEAR
+
+
+@pytest.mark.parametrize("text", ["-5000", "+5000", "\u22125000", "-1"])
+def test_signed_number_unclear(text):
+    # a sign glued to the number: no surface is signed, so the visitor probably meant something else
+    assert read_area(text) == UNCLEAR
+
+
+def test_detached_sign_is_ignored_like_a_word():
+    # the space breaks the glue: this is already "a word before the number", left as it was before the sign rule
+    assert read_area("- 5000") == 5000
+
+
+def test_hyphen_after_number_unclear():
+    # the tail is not a cue, so this was already unclear; pinned so a later relaxation cannot accept "5000-"
+    assert read_area("5000-") == UNCLEAR

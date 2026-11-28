@@ -3,7 +3,9 @@
 `read_area` accepts one whole number in ASCII, Arabic-Indic or Extended Arabic-Indic digits, with spaces as
 thousand separators and one optional cue (`m2`, `m²`, `متر مربع`, `mètres carrés`). Anything else is `"unclear"`:
 several numbers, a decimal, an area in hectares (the unit of the dump is undocumented, so nothing is converted),
-zero, or a value above `MAX_REQUESTED_AREA`. `str.isdigit` is never used: it accepts superscripts.
+zero, or a value above `MAX_REQUESTED_AREA`. A sign glued to the number (a negative or explicitly positive
+surface) is unclear: no surface is signed, so the visitor probably meant something else. `str.isdigit` is never
+used: it accepts superscripts.
 """
 import re
 import unicodedata
@@ -17,6 +19,7 @@ ALL_DIGITS = f"{_ASCII}{_ARABIC_INDIC}{_EXTENDED}"
 _GROUP_SPACES = (" ", "\u00a0", "\u202f", "\u2009")
 _NUMBER = re.compile(rf"[{ALL_DIGITS}]+(?:[ \u00a0\u202f\u2009][{ALL_DIGITS}]{{3}})*")
 _DECIMAL_MARKS = frozenset(".,٫\u066b")
+_SIGNS = frozenset("+-\u2212\u2010\u2011\u2012\u2013\u2014\ufe63\uff0b\uff0d")
 _CUES = frozenset({
     "m2", "m²", "م2", "م²", "متر مربع", "مترمربع", "mètres carrés", "metres carres", "mètre carré",
     "metre carre",
@@ -52,6 +55,9 @@ def read_area(text: str) -> int | None | str:
     if len(matches) > 1:
         return UNCLEAR
     match = matches[0]
+    # a sign glued to the number makes the surface signed: "-5000" or "+5000" is not a surface
+    if text[match.start() - 1:match.start()] in _SIGNS:
+        return UNCLEAR
     # a decimal mark touching the number makes it a decimal, as in "5,5" or "5.5"
     if text[match.start() - 1:match.start()] in _DECIMAL_MARKS or text[match.end():match.end() + 1] in _DECIMAL_MARKS:
         return UNCLEAR
