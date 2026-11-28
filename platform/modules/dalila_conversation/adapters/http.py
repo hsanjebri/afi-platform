@@ -1,4 +1,4 @@
-"""dalila_conversation HTTP adapter: one turn and one forget, for a visitor who is not signed in.
+"""dalila_conversation HTTP adapter: one turn, one resume and one forget, for a visitor who is not signed in.
 
 The route only translates HTTP to `contract.py` calls. A bad model gives 422 (Pydantic); an agent, tool or store
 failure never gives 500, the contract answers with a code-written reply (`model_written=false`).

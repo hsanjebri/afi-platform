@@ -1,15 +1,16 @@
 # dalila_conversation — conversation guidée de Dalila (issue #30)
 
 Un visiteur cherche un terrain dans les zones industrielles de l'AFI. La conversation est guidée :
-gouvernorat → zone → surface → trois lots classés → choix d'un lot. **Aucune valeur n'est écrite par le
-modèle** : les cartes, les étiquettes, les textes et les boutons sont produits par le code ; le modèle ne
-rédige qu'une phrase d'introduction, contrôlée avant l'envoi.
+gouvernorat → zone → surface → trois lots classés → choix d'un lot (jusqu'à trois lots comparés). **Aucune
+valeur n'est écrite par le modèle** : les cartes, les étiquettes, les textes et les boutons sont produits par le
+code ; le modèle ne rédige qu'une phrase d'introduction, seulement à partir de trois candidats, et elle est
+contrôlée avant l'envoi. Une conversation gardée se reprend sans appel de modèle.
 
 ## Ce que le module possède
 
 | Élément | Rôle |
 |---|---|
-| `contract.py` | surface publique : `converse`, `forget`, `health`, l'état typé `DialogueState` et la réponse `ConverseReply` |
+| `contract.py` | surface publique : `converse`, `resume`, `forget`, `health`, l'état typé `DialogueState` et la réponse `ConverseReply` |
 | `flow.py` | table de transitions explicite (pure) : `governorate → zone → area → ranked → done`, plus `restart` et l'élargissement de zone depuis `ranked` |
 | `parse.py` | `read_area` : un seul entier, espaces de milliers, repère facultatif ; jamais `str.isdigit` |
 | `choices.py` | boutons construits par `dalila_tools.group_lots` : seuls les codes qui ont des lots |
@@ -18,30 +19,36 @@ rédige qu'une phrase d'introduction, contrôlée avant l'envoi.
 | `store.py`, `settings.py`, `memory.py` | état par `(device_id, conversation_id)`, expiration d'inactivité |
 | `spec.py` | `AgentSpec` Dalila : une route, l'outil `rank_lots`, **les huit entrées en `context_params`** |
 | `render.py` | copie champ par champ de `RankingResult` vers les cartes ; textes du code |
-| `gate.py` | porte sur le texte **final** : fondement partagé, valeur de lot dans la prose, compte, cartes |
-| `service.py` | un tour : mémoire, langue, choix ou surface, transition, agent, réécriture, porte, étiquettes |
+| `gate.py` | porte sur le texte **final** : fondement partagé (`modules.grounding`), valeur de lot dans la prose, compte, classement de l'agent comparé à celui du code |
+| `service.py` | un tour : mémoire, langue, choix ou surface, transition, classement par le code, agent (≥ 3), réécriture, porte, étiquettes ; et la reprise d'une conversation gardée |
 
 Aucun import d'un autre module hors de son `contract.py` (`lint-imports`, aussi dans pytest).
 
 ## Un tour, dans l'ordre
 
 1. `memory.begin` : état connu, ou état neuf avec un **nouvel** identifiant de conversation.
-2. Langue : `language.detect(use_model=False)` ; l'Arabizi est converti avant l'analyse par
-   `language.arabizi_to_arabic`. La langue et l'écriture retenues sont stockées dans l'état.
+2. Langue : `request.language` (la locale de l'écran) s'écrit dans l'état avant le tour et commande le texte ;
+   sinon `language.detect(use_model=False)`. L'Arabizi est toujours converti avant l'analyse par
+   `language.arabizi_to_arabic`, sans changer la langue quand l'écran en impose une.
 3. Choix : la clé est résolue **parmi les boutons offerts pour l'étape courante** ; une clé inconnue, ou d'une
    autre étape, donne `restate` sans toucher l'état.
 4. Surface : `parse.read_area` ; `"unclear"` donne `restate` sans toucher l'état. Aucun nombre saisi ne devient
    un paramètre d'outil : la surface va dans `state.requested_area`.
 5. Transition : `flow.next_state`.
-6. À l'étape `ranked`, un seul appel à `agent.run` avec une question **écrite par le code** (le texte du
-   visiteur n'est pas envoyé au modèle). Le contexte porte les huit entrées de `RankingInput`, dont `top=3`.
-   Le résultat est lu dans `AgentReply.outputs["rank_lots"]` : les cartes et la vue du modèle viennent du même
-   objet. Si l'agent n'a pas atteint l'outil (modèle indisponible), le code appelle `rank_lots` une fois : il n'y
-   a pas de sortie d'agent dont les cartes pourraient diverger.
+6. À l'étape `ranked`, le code appelle `rank_lots` **d'abord** : les cartes, le compte et l'issue viennent de
+   cette sortie. Sous `RANKED_TOP` candidats, aucun appel de modèle : le texte est écrit par le code. À partir de
+   trois, `agent.run` reçoit une question **écrite par le code** (le texte du visiteur n'est pas envoyé au
+   modèle), le contexte porte les huit entrées de `RankingInput` dont `top=3`, et la porte compare
+   `AgentReply.outputs["rank_lots"]` au classement du code : manquant ou différent donne `ranked_mismatch`, repli
+   sur le texte du code, cartes du code.
 7. Réécriture : pour un visiteur en écriture arabe, `language.rewrite_reply` sur l'introduction seulement.
 8. Porte : `gate.gate_problems` sur le texte final (après réécriture). Tout problème force le texte du code et
    `model_written=false` ; les cartes restent celles du code.
 9. Étiquettes, boutons, sauvegarde de l'état.
+
+`resume` relit l'état, applique la langue de l'écran, redessine l'étape courante **sans appel de modèle**
+(`_advance`, `_done`, `_ranked_by_code` qui rafraîchit les lots affichés) puis sauvegarde (expiration glissante).
+Un identifiant inconnu ou expiré donne un état neuf avec un nouvel identifiant.
 
 ## Règles et calculs introduits, et leur nature
 
@@ -50,9 +57,9 @@ Aucune de ces constantes n'est une règle légale. La nature suit `kernel.result
 | Constante / calcul | Nature | Valeur | Test de bornes |
 |---|---|---|---|
 | `RANKED_TOP` | interne (équipe, `to_confirm` dans `dalila_tools/config/tools.yaml`) | 3 | égal à `ranking.default_top` ; candidats 0 / 2 / 3 / 4 |
-| `MAX_CHOSEN_LOTS` | recommandation | 3 | 0 et 2 acceptés, un quatrième refusé |
+| `MAX_CHOSEN_LOTS` | recommandation | 3 | 0→1 et 2→3 acceptés ; à 3, plus de bouton lot ; doublon et lot non affiché refusés |
 | `MAX_REQUESTED_AREA`, surface ≥ 1 | recommandation | 10 000 000 | 0 refusé, 1 accepté, MAX accepté, MAX+1 refusé |
-| Analyse de la surface | code | — | `test_parse_area.py` |
+| Analyse de la surface, signe collé incertain | code | — | `test_parse_area.py` |
 | Identifiant d'appareil | interne | 16 à 64 caractères | 15 / 16 / 64 / 65 |
 | Longueur du texte | interne | 500 caractères | 500 / 501 |
 | Inactivité (`DALILA_CONVERSATION_TTL_S`) | interne | 1800 s | à `ttl-ε` présent, à `ttl` absent |
@@ -76,7 +83,8 @@ Aucune de ces constantes n'est une règle légale. La nature suit `kernel.result
   (`test_only_state_stored_no_text`).
 
 L'agent appelle LunaRoute (`dalila.route`, `dalila.draft`), les données étant de niveau `internal`. Si aucun
-modèle ne répond, la réponse du code part quand même, avec les trois cartes et `model_written=false`.
+modèle ne répond, la réponse du code part quand même, avec les trois cartes et `model_written=false`. Sous trois
+candidats, le modèle n'est pas appelé du tout.
 
 ## Trous de données, assumés et signalés
 
@@ -87,7 +95,8 @@ modèle ne répond, la réponse du code part quand même, avec les trois cartes 
 - **Unité de surface non documentée** (`tools.yaml`, `area_column`) : l'écran ne l'énonce pas et l'outil n'a pas
   d'`units` pour `area`. Aucune conversion d'hectare.
 - **Pas de prix** : `rank_lots` n'en renvoie pas ; la réponse n'a aucun champ de prix.
-- **Pas de question de secteur** : la correspondance secteur → `nature_code` exige `dalila_semantic` (#29).
+- **Pas de question de secteur** : hors périmètre de #30 ; la table secteur → `nature_code` et la décision
+  produit restent un sujet de suivi, même si la sémantique (#29) est close.
 - **L'étiquette `PDF`** pointe sur la fiche du lot ; le fichier PDF n'est pas construit. L'écran l'affiche
   désactivée, avec « bientôt ».
 
