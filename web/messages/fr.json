@@ -47,7 +47,9 @@
     "greetingEvening": "Bonsoir,",
     "today": "Aujourd’hui",
     "otherAreas": "Autres espaces",
-    "screens": "Écrans"
+    "screens": "Écrans",
+    "brandTagline": "Co-pilote des marchés publics",
+    "brandBy": "Agence Foncière Industrielle"
   },
   "pages": {
     "rassed": "La veille J120, la fiche de chaque appel d’offres et le planning des séances s’afficheront ici.",
@@ -570,7 +572,7 @@
     },
     "you": "Vous",
     "assistantName": "Assistant juridique",
-    "welcomeTitle": "Posez votre question",
+    "welcomeTitle": "Comment puis-je vous aider ?",
     "welcomeBody": "Une procédure, un article du décret ou un marché suivi : chaque réponse est rédigée par le code, avec son étiquette, son article et sa version.",
     "composer": "Nouvelle question",
     "suggestionsTitle": "Exemples de questions",
@@ -584,7 +586,20 @@
     "legendContractual": "Clause du marché ou du cahier des charges",
     "legendInternal": "Règle interne de l’AFI, à confirmer par note",
     "legendRecommendation": "Proposition : une personne décide",
-    "pending": "Recherche en cours…"
+    "pending": "Recherche en cours…",
+    "placeholder": "Posez une question sur la procédure, un article ou un marché suivi…",
+    "thinking": "Réflexion",
+    "thinkingSteps": "Lecture du marché, des règles et des articles…",
+    "enterHint": "Entrée pour envoyer, Maj + Entrée pour aller à la ligne",
+    "newChat": "Nouvelle conversation",
+    "legendToggle": "Lire une réponse",
+    "disclaimer": "Réponses rédigées par le code à partir des règles et des données du marché. L’assistant prépare, les personnes décident.",
+    "suggestionHint1": "Délais",
+    "suggestionHint2": "Pénalités",
+    "suggestionHint3": "Procédure",
+    "suggestionHint4": "Commission",
+    "chipTender": "Marché",
+    "chipLot": "Lot"
   },
   "seances": {
     "summary": "Plan des séances en chiffres",

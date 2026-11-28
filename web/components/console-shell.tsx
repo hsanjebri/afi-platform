@@ -66,11 +66,12 @@ export async function ConsoleShell({
       <aside className="sidebar">
         <Link href={`/${area}`} className="sidebar-brand">
           <AfiLogo alt={t("app.tagline")} />
+          <span className="brand-text">
+            <span className="brand-word">{t(`areas.${area}`)}</span>
+            <span className="brand-tag">{area === "rassed" ? t("shell.brandTagline") : t(`areaHints.${area}`)}</span>
+          </span>
         </Link>
-        <div className="sidebar-area">
-          <ConsoleIcon name={area} />
-          <span className="sidebar-area-name">{t(`areas.${area}`)}</span>
-        </div>
+        <p className="sidebar-group sidebar-group-first">{t("shell.screens")}</p>
         {screens}
         {otherAreas.length > 0 && (
           <nav className="area-nav" aria-label={t("shell.otherAreas")}>

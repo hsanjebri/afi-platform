@@ -2,6 +2,10 @@ import {
   mdiAccountSearchOutline,
   mdiAlertCircleOutline,
   mdiArrowLeft,
+  mdiArrowUp,
+  mdiCreationOutline,
+  mdiInformationOutline,
+  mdiPlus,
   mdiBellAlertOutline,
   mdiBellOutline,
   mdiCalendar,
@@ -50,6 +54,10 @@ const PATHS = {
   progress: mdiProgressClock,
   contract: mdiFileSign,
   filter: mdiFilterVariant,
+  send: mdiArrowUp,
+  newChat: mdiPlus,
+  sparkle: mdiCreationOutline,
+  info: mdiInformationOutline,
 } as const;
 
 export type ConsoleIconName = keyof typeof PATHS;

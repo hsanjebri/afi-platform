@@ -13,9 +13,9 @@ export default async function LegalAssistant() {
 
   return (
     <div className="legal">
-      <header className="panel legal-hero">
-        <span className="legal-hero-icon" aria-hidden="true">
-          <ConsoleIcon name="legal" size={28} />
+      <header className="legal-bar">
+        <span className="legal-bar-icon" aria-hidden="true">
+          <ConsoleIcon name="legal" size={20} />
         </span>
         <div>
           <h2>{t("title")}</h2>
