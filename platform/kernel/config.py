@@ -109,7 +109,14 @@ class InferenceSettings(BaseSettings):
     background_max_attempts: int = Field(3, ge=1)
     background_backoff_s: float = Field(2.0, gt=0)
 
-    @field_validator("registry_file", "lunaroute_base_url", "lunaroute_api_key", "ollama_base_url", mode="before")
+    azure_speech_region: str | None = Field(
+        None, validation_alias=AliasChoices("INFERENCE_AZURE_SPEECH_REGION", "AZURE_SPEECH_REGION"),
+        pattern=r"^[a-z0-9]{2,32}$")
+    azure_speech_key: SecretStr | None = Field(
+        None, validation_alias=AliasChoices("INFERENCE_AZURE_SPEECH_KEY", "AZURE_SPEECH_KEY"))
+
+    @field_validator("registry_file", "lunaroute_base_url", "lunaroute_api_key", "ollama_base_url",
+                     "azure_speech_region", "azure_speech_key", mode="before")
     @classmethod
     def _empty_as_none(cls, v):
         return _blank_as_none(v)

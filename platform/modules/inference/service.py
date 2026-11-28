@@ -27,7 +27,15 @@ from typing import Any
 from uuid import uuid4
 
 from kernel.health import ModuleHealth
-from modules.inference.adapters.base import Budget, ChatCall, ChatMessage, EmbedCall, ProviderError
+from modules.inference.adapters.base import (
+    Budget,
+    ChatCall,
+    ChatMessage,
+    EmbedCall,
+    ProviderError,
+    SpeakCall,
+    TranscribeCall,
+)
 from modules.inference.cache import NullCache, cache_key, cacheable
 from modules.inference.contract import (
     SCHEMA,
@@ -41,9 +49,13 @@ from modules.inference.contract import (
     ModelSpec,
     NoModelAvailable,
     PolicyBlocked,
+    Speech,
+    SpeakRequest,
     StreamChunk,
     StreamInterrupted,
     TaskSpec,
+    TranscribeRequest,
+    Transcription,
 )
 from modules.inference.decisions import InvalidDecision, choose, from_logprobs, from_verbalized, instruction, labels
 from modules.inference.gate import GateResult, gate
@@ -54,10 +66,6 @@ from modules.inference.resilience import Attempt, policy_for, run_chain
 from modules.inference.runtime import Runtime, describe, runtime
 
 MAX_TOP_LOGPROBS = 20  # OpenAI-compatible APIs cap top_logprobs here
-
-
-def _planned(fn: str):
-    raise NotImplementedError(f"inference.{fn} is planned, not built yet")
 
 
 @dataclass
@@ -161,7 +169,13 @@ def _make_result(operation: str, task: str, payload: dict[str, Any], usage: Call
     if operation == "decide":
         return Decision(task=task, choice=payload["choice"], probabilities=payload["probabilities"],
                         method=payload["method"], usage=usage)
-    return EmbedResult(task=task, vectors=payload["vectors"], usage=usage)
+    if operation == "embed":
+        return EmbedResult(task=task, vectors=payload["vectors"], usage=usage)
+    if operation == "transcribe":
+        return Transcription(task=task, text=payload["text"], language=payload["language"], usage=usage)
+    if operation == "speak":
+        return Speech(task=task, audio=payload["audio"], mime_type=payload["mime_type"], usage=usage)
+    raise ValueError(f"unknown operation {operation!r}")
 
 
 def _adapter(rt: Runtime, model: ModelEntry):
@@ -207,6 +221,22 @@ def _embed_builder():
     def build(model: ModelEntry, sources: tuple[str, ...]) -> Built:
         texts = list(sources)
         return Built(outbound=texts, wire=tuple(texts))
+
+    return build
+
+
+def _audio_builder():
+    """The transcribe builder: audio is never text, so it reads no `messages` and has nothing to scan."""
+
+    def build(model: ModelEntry, sources: tuple[str, ...]) -> Built:
+        return Built(outbound=[], wire=())
+
+    return build
+
+
+def _speak_builder():
+    def build(model: ModelEntry, sources: tuple[str, ...]) -> Built:
+        return Built(outbound=[sources[0]], wire=(sources[0],))
 
     return build
 
@@ -305,10 +335,45 @@ def _embed_attempt(rt: Runtime, request: EmbedRequest, spec: TaskSpec, gated: Ga
     return attempt
 
 
-_ATTEMPTS = {"generate": _generate_attempt, "decide": _decide_attempt, "embed": _embed_attempt}
+def _transcribe_attempt(rt: Runtime, request: TranscribeRequest, spec: TaskSpec, gated: GateResult,
+                        protection: CallProtection, build) -> Callable[[ModelEntry, Budget], _Done]:
+    def attempt(model: ModelEntry, budget: Budget) -> _Done:
+        if is_local_destination(rt, model):
+            require_local = gated.require_local or model.provider != "fake"
+        else:
+            protection.record_audio_send(model, request, budget)  # before the send; a failure sends nothing
+            require_local = gated.require_local
+        call = TranscribeCall.model_construct(
+            model_name=model.name, audio=request.audio, mime_type=request.mime_type, language=request.language,
+            priority=spec.priority, require_local=require_local)
+        reply = _adapter(rt, model).transcribe(call, budget)
+        return _Done({"text": reply.text, "language": reply.language}, 0, 0)
+
+    return attempt
+
+
+def _speak_attempt(rt: Runtime, request: SpeakRequest, spec: TaskSpec, gated: GateResult,
+                   protection: CallProtection, build) -> Callable[[ModelEntry, Budget], _Done]:
+    def attempt(model: ModelEntry, budget: Budget) -> _Done:
+        out = _outbound(rt, protection, gated, request, model, budget, build)
+        call = SpeakCall.model_construct(model_name=model.name, text=out.outbound[0], language=request.language,
+                                         voice=request.voice, priority=spec.priority,
+                                         require_local=out.require_local)
+        reply = _adapter(rt, model).speak(call, budget)
+        return _Done({"audio": reply.audio, "mime_type": reply.mime_type}, 0, 0)
+
+    return attempt
+
+
+_ATTEMPTS = {"generate": _generate_attempt, "decide": _decide_attempt, "embed": _embed_attempt,
+             "transcribe": _transcribe_attempt, "speak": _speak_attempt}
 
 
 def _builder(request, operation: str):
+    if operation == "transcribe":
+        return _audio_builder()
+    if operation == "speak":
+        return _speak_builder()
     return _embed_builder() if operation == "embed" else _chat_builder(request, operation == "decide")
 
 
@@ -329,7 +394,7 @@ def _begin(rt: Runtime, request, operation: str, gated: GateResult, spec: TaskSp
     and drops the non-local models; with none left the call is refused before any network or cache I/O."""
     protection = CallProtection(rt, spec, request, operation, level, trace, deadline)
     build = _builder(request, operation)
-    pre = protection.preflight(gated.eligible, build)
+    pre = None if operation == "transcribe" else protection.preflight(gated.eligible, build)
     if pre is not None and pre.failed_kind:
         _record(rt, trace_id=trace, task=spec.task, operation=operation, priority=spec.priority, data_level=level,
                 outcome="failed", error_kind=pre.failed_kind, attempt=0)
@@ -368,7 +433,7 @@ def _serve(request, operation: str):
                                               deadline)
 
     key = None
-    if not isinstance(rt.cache, NullCache) and protection.cache_allowed(
+    if operation not in ("transcribe", "speak") and not isinstance(rt.cache, NullCache) and protection.cache_allowed(
             pre, operation, request.temperature if operation == "generate" else None):
         key = cache_key(operation=operation, fingerprint=rt.registry.fingerprint(request.task),
                         request_json=request.model_dump_json(exclude={"known"}))
@@ -551,12 +616,12 @@ def stream(request: GenerateRequest) -> Iterator[StreamChunk]:
 # -- the rest ------------------------------------------------------------------------------------
 
 
-def transcribe(request):
-    _planned("transcribe")
+def transcribe(request: TranscribeRequest) -> Transcription:
+    return _serve(request, "transcribe")
 
 
-def speak(request):
-    _planned("speak")
+def speak(request: SpeakRequest) -> Speech:
+    return _serve(request, "speak")
 
 
 def list_tasks() -> list[TaskSpec]:
