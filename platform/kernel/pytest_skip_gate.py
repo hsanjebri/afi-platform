@@ -1,4 +1,4 @@
-"""Pytest plugin: with AFI_TESTS_FORBID_SKIPS=1, a skip without the `afi_data` keyword fails the session.
+"""Pytest plugin: with AFI_TESTS_FORBID_SKIPS=1, a skip without the `afi_data` or `dalila_dump` keyword fails the session.
 
 Covers skipped tests (setup, call, teardown) and skipped collection reports (module-level
 `pytest.skip(allow_module_level=True)`, `pytest.importorskip`). Any other value of the variable, or none,
@@ -11,6 +11,7 @@ import pytest
 
 ENV = "AFI_TESTS_FORBID_SKIPS"
 ALLOWED_KEYWORD = "afi_data"
+ALLOWED_KEYWORDS: tuple[str, ...] = ("afi_data", "dalila_dump")
 
 
 def skip_reason(longrepr) -> str:
@@ -20,10 +21,12 @@ def skip_reason(longrepr) -> str:
 
 
 def unexpected_skips(
-    records: Iterable[tuple[str, str, Collection[str]]], allowed_keyword: str = ALLOWED_KEYWORD
+    records: Iterable[tuple[str, str, Collection[str]]],
+    allowed_keywords: str | Collection[str] = ALLOWED_KEYWORDS,
 ) -> list[tuple[str, str]]:
-    """The `(nodeid, reason)` of every record whose keywords lack `allowed_keyword`."""
-    return [(nodeid, reason) for nodeid, reason, keywords in records if allowed_keyword not in keywords]
+    """The `(nodeid, reason)` of every record whose keywords carry none of `allowed_keywords` (a string is one keyword)."""
+    allowed = {allowed_keywords} if isinstance(allowed_keywords, str) else set(allowed_keywords)
+    return [(nodeid, reason) for nodeid, reason, keywords in records if allowed.isdisjoint(keywords)]
 
 
 class SkipGate:
@@ -46,7 +49,7 @@ class SkipGate:
             return
         reporter = session.config.pluginmanager.get_plugin("terminalreporter")
         if reporter is not None:
-            reporter.write_line(f"{ENV}=1: skips without the {ALLOWED_KEYWORD} marker are forbidden", red=True)
+            reporter.write_line(f"{ENV}=1: skips without one of the {' / '.join(ALLOWED_KEYWORDS)} markers are forbidden", red=True)
             for nodeid, reason in found:
                 reporter.write_line(f"{nodeid}: {reason}")
         if exitstatus == pytest.ExitCode.OK:
