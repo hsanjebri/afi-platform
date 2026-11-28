@@ -1,7 +1,7 @@
 # Rassed: dashboard with the four phase 1 charts and the watchlist
 
 - **Issue:** #74 (kata `qq2j`)
-- **Status:** Draft, revised after audit round 1
+- **Status:** Draft, revised after audit rounds 1 and 2
 - **Kind / product:** features · rassed
 - **Base:** `origin/main` at `22b8a02` (rebased; nothing this plan cites changed since `51d2827`)
 - **Branch / worktree:** `issue-74-dashboard-charts-watchlist`, `AFI-wt/issue-74-dashboard-charts-watchlist`
@@ -195,6 +195,11 @@ library.
     `::test_period_selecting_no_lot_keeps_planned_line`, and the same two through the route.
 11. *Today is always on the timeline.* When the timeline has at least one dated row, its domain includes
     `today`. Test: `test_dashboard_timeline.py::test_future_only_openings_domain_starts_today`.
+12. *One record's missing or partial data never fails the response.* It is kept, counted and shown with a
+    reason. Every optional source field the builders read has a stated behaviour (Semantics, "Missing source
+    fields") and its own test case; `test_every_optional_source_field_is_handled` walks the optional fields of
+    `TenderLot`, `PlanItem`, `PlanMatch`, `StepGap` and `LotRisk` and fails if one is neither covered by a named
+    case nor declared "not read". Route test: `test_partial_records_do_not_break_the_route`.
 
 ### The response contract (fixed here so Python and web build in parallel)
 
@@ -237,7 +242,7 @@ Band            p10: date, p50: date, p90: date, before_j120: DateSpan|None, aft
 
 SignedSeries    months: list[MonthPoint], reference_month: str, consultations_excluded: int,
                 plan_lines_without_month: int, plan_lines_unlinked_excluded: int,
-                approved_without_signature: int, heading: Heading
+                plan_lines_without_publish_month: int, approved_without_signature: int, heading: Heading
 MonthPoint      month: str, planned: int, approved: int, signed: int,
                 planned_cum: int, approved_cum: int, signed_cum: int
 
@@ -249,17 +254,23 @@ DurationAnomaly n: int, step: str, days: int
 PlanGaps        default_step: "launch", steps: list[PlanGapStep]
 PlanGapStep     step: "launch"|"open_offers"|"purchasing_commission"|"send_to_markets_commission",
                 source: "tracking"|"plan_link", rows: list[PlanGapRow], missing_planned: int,
-                overdue_not_started: int, heading: Heading
-PlanGapRow      n: int, planned_month: str, actual_month: str|None, months_late: int|None
+                missing_actual: int, overdue_not_started: int, heading: Heading
+PlanGapRow      n: int, planned_month: str|None, actual_month: str|None, months_late: int|None,
+                reason: "no_planned_month"|"not_started"|None    # a row with a reason has no bar
 
 Watchlist       rows: list[WatchRow], undated: list[UndatedLot], total: int, shown: int, heading: Heading
 WatchRow        lot_id, n, lot_index, reference, status, opening: date, j120: date, days_left: int,
                 overrun_days: int, elapsed_days: int, window_days: int (121), dial_fraction: float (0..1),
-                band: "safe"|"watch"|"critical"|"expired", milestones: list[DialMark],
+                band: "safe"|"watch"|"critical"|"expired"|"unknown", milestones: list[DialMark],
                 next_milestone: DialMark|None, risk_status: RiskStatus, risk: float|None,
                 risk_display: str|None, risk_label: str|None
-DialMark        key: "j60"|"j120_minus_45"|"j90"|"j120", date: date, fraction: float
+DialMark        key: "j60"|"j120_minus_45"|"j90"|"j120", date: date|None, fraction: float|None
+                (both None when the lot's checkpoint is missing: drawn as "inconnu", never compared)
 ```
+
+Every field of this contract whose value can be missing in the source is typed optional above; nothing else
+is. The source fields the builders read, and what they do when one is null, are in "Missing source fields"
+below.
 
 `HeadingKey` and the params of each key (the closed list of 19; the web test reads it from `contract.py`):
 
@@ -332,7 +343,8 @@ an integer.
   "sur 2026"). `planned`: plan lines with `kind == "tender"` (consultations counted in
   `consultations_excluded`) whose `planned["notify"]` falls on that month; lines with no notify month counted
   in `plan_lines_without_month`. Plan-line rule: when a period is set, a plan line counts only if its
-  `planned["publish"]` month is in the period (the same "launched in the period" rule as lots); when zone,
+  `planned["publish"]` month is in the period (the same "launched in the period" rule as lots; lines without a
+  publish month are then counted in `plan_lines_without_publish_month`); when zone,
   procedure or directorate is set, a plan line counts only if it has a confirmed link to a selected tender, the
   others are counted in `plan_lines_unlinked_excluded`. `approved` / `signed`: per tender reference `n` (lots
   of one tender count once), the month of the earliest `board_date` / `signature_date` among its selected lots.
@@ -350,21 +362,50 @@ an integer.
   point per case, as the spec says); when not thin, `values` is empty and `median, p25, p75` use
   `numpy.quantile(..., method="lower")`, so every shown value is an observed day count; `min`, `max` always when
   cases > 0. Negative durations are excluded and listed in `anomalies`.
-- **Plan gaps**: step `launch` (default, source `tracking`, no matching): per selected tender `n`, planned month
-  = month of the earliest `plan_month`, actual = month of the earliest `tuneps_insertion`, `months_late =
-  (actual year*12 + month) - (planned year*12 + month)`, null if no actual. Tenders without `plan_month` count
-  in `missing_planned`; rows without actual and a planned month before `as_of`'s month count in
-  `overdue_not_started`. Steps `open_offers`, `purchasing_commission`, `send_to_markets_commission` (source
-  `plan_link`): from `match_plan()` entries with `status == "confirmed"` whose tender is selected, using their
-  `StepGap` for that step. Rows ordered by `months_late` descending, nulls last, then `n`.
+- **Plan gaps**: one row per selected tender `n` of the step, always kept. Step `launch` (default, source
+  `tracking`, no matching): planned month = month of the earliest `plan_month` among the tender's selected
+  lots, actual = month of the earliest `tuneps_insertion` among them. Steps `open_offers`,
+  `purchasing_commission`, `send_to_markets_commission` (source `plan_link`): tenders with a `match_plan()`
+  entry whose `status == "confirmed"` and `plan_n` is set; planned month = `planned[step]` of the plan line
+  (`PlanItem` with `kind == "tender"` and `n == plan_n`); the tracked date field is the entry's
+  `StepGap.tracked_step` for that step (so the step mapping is not duplicated); actual = month of the earliest
+  value of that field among the tender's **selected** lots only. `StepGap.planned`, `actual` and `months_late`
+  are not read: they span every lot of the tender, including lots the filter excluded. `months_late = (actual
+  year*12 + month) - (planned year*12 + month)` when both exist. A row without planned month has reason
+  `no_planned_month` (counted in `missing_planned`); a row with a planned month and no actual has reason
+  `not_started` (counted in `missing_actual`, and in `overdue_not_started` when the planned month is before
+  `as_of`'s month); rows with a reason have no bar and show the reason in the table. Rows ordered by
+  `months_late` descending, then rows with a reason, then `n`.
 - **Watchlist**: the timeline's dated rows in the same order; `total` = dated rows, the first 12 shown, then the
   undated lots listed by name with "dates manquantes, risque non calculé". The window is the rules' J120
   window: J120 = opening + 121 days, so `window_days = 121` and `elapsed_days = (as_of - opening).days`;
   `dial_fraction = round(min(max(elapsed_days / 121, 0), 1), 4)` (day 60 -> 0.4959, day 120 -> 0.9917, day 121
   = the J120 day -> 1.0); `milestones` from the lot's `j60`, `j120_minus_45`, `j90`, `j120` dates with fraction
-  = days from opening / 121 (0.5041, 0.6281, 0.7521, 1.0); `band` = `expired` if expired, else `critical` if
-  `as_of >= j90`, `watch` if `as_of >= j60`, else `safe`; `next_milestone` = the first milestone with date
-  `>= as_of`.
+  = days from opening / 121 (0.5041, 0.6281, 0.7521, 1.0), and date and fraction null for a missing checkpoint.
+  `band`, first matching line: `expired` if expired; `critical` if J90 is known and `as_of >= j90`; `watch` if
+  J60 is known, `as_of >= j60` and J90 is known (not reached); `safe` if J60 is known and `as_of < j60`;
+  otherwise `unknown` (a checkpoint needed to decide is missing). `next_milestone` = the first known milestone
+  with date `>= as_of`.
+- **Missing source fields** (rule 12; every optional field of the source models, and what the builders do):
+
+  | Source field | When null |
+  | --- | --- |
+  | `TenderLot.lot_index`, `reference` | shown as the tender number alone / "—" |
+  | `TenderLot.nature`, `zone`, `directorate` | matched by the `unset` filter value, counted under `unset` |
+  | `TenderLot.plan_month`, `tuneps_insertion`, `opening` | launch-month fallback; none of the three: `undated_excluded` when a period is set |
+  | `TenderLot.opening`, `j120` | lot of the timeline universe becomes an `UndatedLot` (`missing_dates`) |
+  | `TenderLot.j60`, `j90`, `j120_minus_45` | checkpoint drawn as unknown; band per the rule above |
+  | `TenderLot.sent_for_evaluation`, `evaluation_report`, `commission_submission` | no duration case for the transitions it bounds; plan-gap actual from the other selected lots, else `not_started` |
+  | `TenderLot.board_date`, `signature_date` | not counted in approved / signed; `approved_without_signature` when only the signature is missing |
+  | `PlanItem.planned[k]` (absent or null) | `notify`: `plan_lines_without_month`; `publish` with a period set: `plan_lines_without_publish_month`; a plan-gap step: `no_planned_month` |
+  | `PlanMatch.plan_n` | a confirmed entry without it is treated as unlinked |
+  | `StepGap.tracked_step` (or no `StepGap` for the step) | no tracked date to compare: row kept with reason `not_started`, counted in `missing_actual` (the three linked steps always have one in `plan_matching.py:19-24`, so this is a data error, not a normal case) |
+  | `LotRisk.risk` | `risk` and `risk_display` null, shown "—" |
+  | `LotRisk.signature_p10`, `p50`, `p90` | any null: `risk_status = "simulation_failed"`, no band |
+  | `LotRisk.j120`, `days_left` | not read (taken from `TenderLot`) |
+
+  Fields not read by any builder are listed as such in the coverage test (for example `object`, `awardee`,
+  `amount_tnd`, `StepGap.planned`, `StepGap.actual`, `StepGap.months_late`, `LotRisk.current_step`).
 
 ### Rejected
 
@@ -468,7 +509,10 @@ issue number in code or comments. Every file list is exhaustive.
     `ctx.run_info.thin_steps` and the number of lots simulated).
   - `tests/dashboard_helpers.py`: `AS_OF = date(2026, 11, 27)`, `lot(n, status, lot_index=None, zone=None,
     directorate=None, nature=None, **step_day_offsets) -> TenderLot` (J milestones derived from opening + 61 / 76
-    / 91 / 121, none without opening), `risk(lot, p10, p50, p90)` -> `LotRisk`, `plan_item(...)`,
+    / 91 / 121, none without opening; `blank=("j60", ...)` sets the named fields to None after derivation, for
+    every optional `TenderLot` field), `risk(lot, p10, p50, p90, blank=())` -> `LotRisk`,
+    `plan_item(n, kind="tender", **planned_months)` (a step left out is absent; `step=None` is null),
+    `match(n, plan_n, status="confirmed", steps=...)` -> `PlanMatch`,
     `context(lots, plan=(), matches=None, alerts=(), risks=None, failures=None, filters=None, include_risk=True,
     as_of=AS_OF)` building a `DashboardContext` without I/O (selection via `select_lots`). Do not import
     `proc_contracts.tests` (import-linter forbids it).
@@ -506,7 +550,10 @@ issue number in code or comments. Every file list is exhaustive.
   `test_dial_fraction_on_stated_days` (day 0 -> 0.0, day 60 -> 0.4959, day 120 -> 0.9917, day 121 -> 1.0,
   day 130 -> 1.0); milestone fractions 0.5041, 0.6281, 0.7521, 1.0; band thresholds on the J60 and J90 days
   themselves; next milestone on its own day; 13 dated rows -> `total 13, shown 12`; undated lots listed after,
-  with reason; risk label "simulé" when computed, null when restricted.
+  with reason; risk label "simulé" when computed, null when restricted;
+  `test_missing_checkpoints_are_unknown_not_a_crash` (opening and J120 set, `blank=("j60", "j90",
+  "j120_minus_45")`: row kept, those marks with null date and fraction, `band == "unknown"`, next milestone J120;
+  and J60 alone missing before J90: `band == "unknown"`; J90 alone missing after J60: `band == "unknown"`).
 - **Done when:** `cd platform && pytest modules/insights -rs` green.
 
 ### U5: signed, durations and plan-gap builders
@@ -534,7 +581,14 @@ issue number in code or comments. Every file list is exhaustive.
   positive when late, zero on the same month, negative when early, across a year boundary; missing plan_month
   counted; overdue not started counted on the boundary month (planned month == as_of month is not overdue); only
   confirmed links used for the three linked steps (proposed and unmatched ignored); no confirmed link ->
-  `planGap.empty`; ordering; empty selection -> every step empty.
+  `planGap.empty`; ordering; empty selection -> every step empty;
+  `test_linked_gap_uses_selected_lots_only` (the reviewers' case: one tender, two lots; lot A launched and opened
+  in February, lot B launched in June and opened in July; plan line with `open_offers` in June; period June..June
+  selects lot B only: the `open_offers` row has actual July and `months_late == 1`, not February and -4, even
+  though the tender's `StepGap` says February); `test_linked_step_without_planned_month_is_kept` (confirmed link,
+  plan line with `open_offers=None`: row kept with `planned_month None`, reason `no_planned_month`, counted, no
+  error); `test_launch_without_plan_month_is_kept` (same for `launch`); `test_not_started_row_has_reason`;
+  `test_plan_line_without_publish_month_with_period_is_counted`.
 - **Done when:** `cd platform && pytest modules/insights -rs` green.
 
 ### U6: the route, its access policy and its API tests
@@ -569,10 +623,17 @@ issue number in code or comments. Every file list is exhaustive.
   their bands; the expired lot its overrun; the two undated lots in `timeline.undated` and `watchlist.undated`
   with reason `missing_dates`; `summary.missing_dates == 2` and `risk_not_computed == 2`);
   `test_response_carries_no_confidential_field` (no key named `amount_tnd`, `awardee`, `object`,
-  `estimated_cost_kdt`, `amount` anywhere); `test_empty_portfolio_through_the_route` (empty repository and plan:
-  200, every series empty with its empty heading); `test_period_with_no_lot_keeps_planned_line_through_the_route`
-  (`start=end` = a month in which plan lines are published and no synthetic lot is launched: lot-based parts
-  empty, `signed.heading.key == "signed.noTrackedLots"`); `start=2026-13` -> 422, `start > end` -> 422;
+  `estimated_cost_kdt`, `amount` anywhere); `test_empty_portfolio_through_the_route` (an empty
+  `InMemoryRepository` and an empty plan: 200, every series empty with its empty heading);
+  `test_period_with_no_lot_keeps_planned_line_through_the_route` (its own fixture, not the synthetic set: an
+  `InMemoryRepository` with two lots launched (TUNEPS insertion) in 2026-03 and one tender plan line with
+  `publish` and `notify` both 2026-06 (served by monkeypatching `proc_contracts.contract.list_plan` and
+  `match_plan` if the repository does not hold plan lines); request `start=2026-06&end=2026-06`, `AS_OF`
+  2026-11-27: no lot selected, every lot-based part empty, `signed.months` = `[2026-06]` with `planned == 1`,
+  `reference_month == "2026-06"`, heading `signed.noTrackedLots` with `plannedToDate == 1`);
+  `test_partial_records_do_not_break_the_route` (an in-memory portfolio where one dated open lot has no J60, J90
+  or J120-45, one tender has no `plan_month`, one confirmed link points to a plan line with `open_offers=None`,
+  and one lot lacks `nature`, `zone`, `board_date`: 200, each record present with its reason or unknown mark); `start=2026-13` -> 422, `start > end` -> 422;
   `procedure=unset` returns the lots whose nature is empty; `legal_admin` -> 403, no session -> 401 (also covered
   by the matrix); the band of a lot is identical with and without `zone=unset`;
   `test_dashboard_on_300_lots_is_fast` (300 dated open lots in an `InMemoryRepository`, one call under 20 s on
@@ -590,13 +651,16 @@ issue number in code or comments. Every file list is exhaustive.
     keys); `parseDashboardQuery(searchParams) -> { query: URLSearchParams; step: PlanGapStepKey; invalid: string[] }`
     (same month regex and 36-month rule as the server; invalid values dropped and reported, never sent);
     `dashboardHref(locale, current, changes)` keeping the other parameters; `headingValues(heading, locale, tStep)`
-    turning `*Month` / `*Date` params into formatted strings and `step` into its translated label, integers
-    formatted with `formatNumber`.
+    turning `*Month` / `*Date` params into formatted strings and `step` into its translated label; integers are
+    passed through **unformatted** (numbers, not strings), so ICU selects the plural on the number and formats
+    it in the locale itself (formatting first breaks counts of 1000 and more: French `1 000` reads as NaN,
+    Arabic `1.000` as 1).
   - `format.ts`: `intlLocale(locale)` (`ar` -> `ar-TN`, `fr` -> `fr-TN`), `formatDate`, `formatMonth`,
     `formatNumber`, `formatPercent`, all with `timeZone: "UTC"` for date-only values (so a negative offset never
     shifts a day). Arabic digits stay as ICU gives them for `ar-TN` (Western).
 - **Tests:** query parsing (valid, invalid month, inverted range, 37 months, unknown step falls back to
-  `launch`, `unset` kept); href keeps filters and replaces one key; dates formatted in both locales, `2026-03-01`
+  `launch`, `unset` kept); href keeps filters and replaces one key; `test_heading_counts_stay_numbers`
+  (`headingValues` returns `typeof === "number"` for every integer param); dates formatted in both locales, `2026-03-01`
   stays 1 March whatever the process time zone (explicit `timeZone`); `test_arabic_digits_are_western`
   (documents the current decision, and is the decision the smoke relies on); heading values formatted.
 - **Done when:** `npm run typecheck && npm test` green in the dispatcher's copy of `web/`.
@@ -627,7 +691,8 @@ issue number in code or comments. Every file list is exhaustive.
   and `dashboard.ofTotal`, which the smoke reads): `charts.simulated` (fr "simulé", ar "محاكاة"),
   `charts.observed`, `charts.restricted` (fr "Réservé aux rôles de planification", with an Arabic equivalent),
   `charts.riskNotComputed`, `charts.reasons.missing_dates` (fr "dates manquantes", ar "تواريخ ناقصة"),
-  `charts.reasons.simulation_failed`, `charts.seeData`, `charts.snapshot` (`{date}`, `{seed}`, `{draws}`),
+  `charts.reasons.simulation_failed`, `charts.reasons.no_planned_month`, `charts.reasons.not_started`,
+  `charts.unknown` (a missing checkpoint or band), `charts.seeData`, `charts.snapshot` (`{date}`, `{seed}`, `{draws}`),
   `charts.filters.*` (title, period, start, end, zone, procedure, directorate, all, unset, apply, reset, invalid,
   selected `{selected}` / `{total}`, undated `{count}`), `charts.procedure.{ordinary,simplified,framework}`,
   `charts.steps.*` (the six duration steps and the four plan-gap steps), `charts.timeline.*` (title, today,
@@ -645,8 +710,13 @@ issue number in code or comments. Every file list is exhaustive.
 - **Tests:** `dashboard-messages.test.ts` reads the `HeadingKey` literal from
   `platform/modules/insights/contract.py` (pattern of `tests/rule-facts.test.ts`), asserts it equals
   `HEADING_KEYS`, that every key has `charts.headings.<key>` in both catalogues whose placeholders are exactly
-  the table's params, and that rendering each key with `createTranslator` from `next-intl` and counts 0, 1, 2, 3,
-  11, 100 leaves no `{` and contains the number in both locales. `i18n.test.ts` keeps passing.
+  the table's params, and that rendering each key with `createTranslator` from `next-intl` leaves no `{`.
+  `test_plural_category_and_digits` for every key with a count, counts 0, 1, 2, 3, 11, 100, 101, 1000, 1234, in
+  both locales, with raw numbers: (a) the output contains `new Intl.NumberFormat(intlLocale(locale)).format(n)`
+  (the rendered digits); (b) the plural branch is right: the output with that number replaced by `#` equals the
+  output for the reference number of the same `Intl.PluralRules(intlLocale(locale)).select(n)` category
+  (zero 0, one 1, two 2, few 3, many 11, other 100) with its number replaced the same way. `i18n.test.ts` keeps
+  passing.
 - **Done when:** `npm run typecheck && npm test` green.
 
 ### U10: data table and component test setup
@@ -708,7 +778,9 @@ issue number in code or comments. Every file list is exhaustive.
   `<text class="datum">` / text cell, risk with simulated label when computed, "risque non calculé" with the
   reason otherwise, the restricted notice when restricted; then the undated lots with their reason; footer
   "{shown} / {total}"; a `DataTable` with the same rows.
-- **Tests:** `test_dial_arc_for_stated_fractions` (0.4959 and 0.9917 give the arcs `dialArc` computes, distinct
+  A milestone with null fraction gets no tick and is listed as "inconnu" in the row; band `unknown` is shown as
+  text, never as a colour alone.
+- **Tests:** `test_unknown_checkpoint_has_no_tick_and_a_label`; `test_dial_arc_for_stated_fractions` (0.4959 and 0.9917 give the arcs `dialArc` computes, distinct
   from full); `test_dial_mirrors_in_arabic`; 12 rows shown of 13; undated lots listed with their reason;
   `test_every_drawn_number_is_in_the_table`; restricted rows show no risk.
 - **Done when:** `npm run typecheck && npm test` green.
@@ -753,10 +825,10 @@ issue number in code or comments. Every file list is exhaustive.
 - **Change:** `<figure data-testid="chart-plan-gap">`, a step selector as links (`dashboardHref`, `aria-current`
   on the selected step, keyboard reachable without JS), one horizontal diverging `<rect>` per row around 0 (late
   to the reading end, early to the reading start, `dir`-aware), `<text class="datum">` "+N mois" per bar (a
-  visible "0" for on-time rows, "—" for rows without actual), notes for missing planned and overdue not started;
-  table.
-- **Tests:** selected step marked `aria-current`; other steps link with filters kept; rows == bars (rows without
-  actual have no bar); `test_every_drawn_number_is_in_the_table`; `ar` mirrors late bars to the left; empty step
+  visible "0" for on-time rows), no bar for rows with a `reason` (the reason shown in the row and the table),
+  notes for missing planned, missing actual and overdue not started; table.
+- **Tests:** selected step marked `aria-current`; other steps link with filters kept; bars == rows without a
+  reason; `test_reason_rows_listed_without_bar` (`no_planned_month` and `not_started`); `test_every_drawn_number_is_in_the_table`; `ar` mirrors late bars to the left; empty step
   shows its heading and no SVG.
 - **Done when:** `npm run typecheck && npm test` green.
 
@@ -791,7 +863,8 @@ issue number in code or comments. Every file list is exhaustive.
 ### U18: the dashboard page
 
 - **Module:** `web/`
-- **Depends on:** U7, U11 to U17 (and U6 for the end-to-end check)
+- **Depends on:** U7, U11 to U17. Not on U6: its Done when (typecheck, vitest, build) never calls the API; the
+  end-to-end check against the route is U19's, in wave 5.
 - **Files:** `web/app/[locale]/(rassed)/rassed/page.tsx`, `web/lib/dashboard.ts`, `web/tests/dashboard.test.ts`,
   `web/tests/rassed-page.test.ts` (new)
 - **Change:** the page takes `searchParams` (Next 16 promise, pattern of `alerts/page.tsx:27-30`), parses them,
@@ -799,21 +872,23 @@ issue number in code or comments. Every file list is exhaustive.
   `data-testid="rassed-dashboard"` that wraps everything: title, filter bar, ledger (U17), the timeline full
   width, signed beside durations, plan gap beside the watchlist (layout of section 6.1). No `Counter`, no
   `loading.tsx`, no `Suspense` around the charts (streamed content would land outside the marker). Keep the
-  `ApiUnavailable` panel. Delete from `lib/dashboard.ts` the figure helpers the page no longer uses
-  (`summarize`, `statusCounts`, `pipeline`, `watchlist`, `deadlineGauge`) after checking with a search that
-  nothing else imports them, and their tests; keep the constants `lib/alerts.ts` imports.
+  `ApiUnavailable` panel. Delete from `lib/dashboard.ts` only the helpers this page alone used (`summarize`,
+  `statusCounts`, `pipeline`, `watchlist`) and their tests, after a search shows no other importer. Keep
+  `deadlineGauge` and `lotNumber` (imported by `alerts/page.tsx:19` and `components/landing/previews.tsx:2`) and
+  the constants `lib/alerts.ts` imports.
 - **Tests:** `rassed-page.test.ts` (source-text, pattern of `tests/health.test.ts:94-98`):
   `test_page_imports_no_figure_helper_and_no_counter` (calls `/dashboard/rassed`, neither `/tenders` nor
-  `/alerts`; imports none of the deleted helpers and not `@/components/counter`);
+  `/alerts`; imports none of the four deleted helpers, nor `deadlineGauge`, nor `@/components/counter`);
   `test_no_dashboard_component_is_a_client_component` (no `"use client"` in `components/rassed/*`); contains
   `data-testid="rassed-dashboard"`; no `Suspense` import. `health.test.ts` keeps passing unchanged.
-- **Done when:** `npm run typecheck && npm test && npm run build` green.
+- **Done when:** `npm run typecheck && npm test && npm run build` green; the typecheck covers the alerts page
+  and the landing previews, so a helper removed while still imported fails it.
 
 ### U19: the smoke, stronger
 
 - **Module:** `scripts/docker`, `platform/ops_tests`
-- **Depends on:** U9 (catalogue keys), U11 and U17 (the `overrun-<lot>` and `ledger-total` testids), U18 (the
-  page structure). It runs alone in the last wave because its Done when is the image smoke on the built page.
+- **Depends on:** U6 (the route), U9 (catalogue keys), U11 and U17 (the `overrun-<lot>` and `ledger-total`
+  testids), U18 (the page structure). It runs alone in the last wave because its Done when is the image smoke on the built page.
 - **Files:** `scripts/docker/smoke.sh`, `scripts/docker/smoke_pages.py`, `platform/ops_tests/test_smoke.py`
 - **Change:**
   - The config also reads `web/messages/ar.json`. Rassed fr texts = the two existing ones plus
@@ -841,6 +916,29 @@ issue number in code or comments. Every file list is exhaustive.
   `/dockerize-local`) prints `SMOKE OK`.
 - **Done when:** both above.
 
+### U20: every optional source field, covered
+
+- **Module:** `platform/modules/insights`
+- **Depends on:** U3 (helpers with `blank=`), U4, U5 (builders)
+- **Files:** `platform/modules/insights/tests/test_dashboard_missing_fields.py` (new)
+- **Change:** tests only. A table `CASES: dict[tuple[str, str], str]` maps (model, optional field) to either the
+  name of a test case in this file or `"not read"`. One case per field the builders read, each building a
+  context with the field blanked through the helpers' `blank=` (or `plan_item(step=None)`, `match(plan_n=None)`,
+  `risk(blank=...)`) and asserting the behaviour of the "Missing source fields" table: the response models
+  validate, the record is kept, its reason or unknown mark is present, and the matching counter is incremented.
+  Fields read: `TenderLot.lot_index`, `reference`, `nature`, `zone`, `directorate`, `plan_month`,
+  `tuneps_insertion`, `opening`, `sent_for_evaluation`, `evaluation_report`, `commission_submission`,
+  `board_date`, `signature_date`, `j60`, `j90`, `j120`, `j120_minus_45`; `PlanItem.planned` (`notify`,
+  `publish`, each linked step); `PlanMatch.plan_n`; `StepGap.tracked_step`; `LotRisk.risk`,
+  `signature_p10`, `signature_p50`, `signature_p90`.
+- **Tests:** the cases above (named `test_blank_<model>_<field>`), and
+  `test_every_optional_source_field_is_handled`: walks `model_fields` of `TenderLot`, `PlanItem`, `PlanMatch`,
+  `StepGap` and `LotRisk` (from the `proc_contracts` and `proc_or` contracts), collects every field whose
+  annotation admits `None` (and each `PlanItem.planned` step key the builders read), and fails if one is missing
+  from `CASES`, or if a `CASES` entry names a test that does not exist in the module. A new optional field added
+  to a source model therefore fails CI until it is classified.
+- **Done when:** `cd platform && lint-imports && pytest modules/insights -rs` green.
+
 ## Dispatch waves
 
 | Wave | Units | Why these can run together |
@@ -848,8 +946,8 @@ issue number in code or comments. Every file list is exhaustive.
 | 1 | U1, U2, U7, U8, U10 | No dependency; insights contract, proc_or, and three disjoint web files sets |
 | 2 | U3, U9 | U3 needs U1, U2; U9 needs U1, U7; insights loader files vs web catalogues |
 | 3 | U4, U5, U11, U12, U13, U14, U15, U16, U17 | U4, U5 need U3 (U5 also U2); web components need U7 to U10; every file list is distinct (each unit creates its own files) |
-| 4 | U6, U18 | U6 needs U4, U5; U18 needs U11 to U17; Python route files vs page files |
-| 5 | U19 | Needs U18 (page structure) and U11, U17 (testids); verified by the image smoke on the whole build |
+| 4 | U6, U18, U20 | U6 and U20 need U4, U5; U18 needs U11 to U17 and not U6 (its checks never call the API); three disjoint file sets |
+| 5 | U19 | Needs U6 (route) and U18 (page structure); verified by the image smoke on the whole build |
 
 Unit sizes: every unit touches at most five files except U6 (six, justified in the unit).
 
@@ -1033,3 +1131,29 @@ decision-maker on each finding are applied above.
 - **Could not be checked:** the rendered accessibility, the Docker smoke and the bilingual pages before
   implementation; the reviewers did not reproduce the Recharts probe (it is recorded with versions and outputs in
   the Approach).
+
+Round 2 (final, no further round): audit **SOUND WITH FIXES**, red team **DO NOT IMPLEMENT** on one blocker.
+All findings fixed under the decision-maker's rulings; none rejected.
+
+- Blocker (red team): a linked plan step with no planned month (`StepGap.planned=None`, present in the
+  synthetic plan) failed `planned_month: str`. Every optional date of the contract is now typed optional; rows
+  without a planned or actual month are kept with a reason, drawn without a bar, listed and counted; the
+  "Missing source fields" table states the behaviour for every optional source field read; rule 12, U20
+  (`test_every_optional_source_field_is_handled` and one `test_blank_*` case per field), U5
+  `test_linked_step_without_planned_month_is_kept`, U6 `test_partial_records_do_not_break_the_route`.
+- Major (both): the watchlist compared `as_of` with J60 / J90, which may be null independently of opening and
+  J120. Missing checkpoints are now unknown marks and the band `unknown` when it cannot be decided (U4
+  `test_missing_checkpoints_are_unknown_not_a_crash`).
+- Major (both): linked gaps took the actual month from every lot of the tender. The actual month now comes from
+  the selected lots only, in insights; `StepGap.planned/actual/months_late` are not read (U5
+  `test_linked_gap_uses_selected_lots_only`, the reviewers' June/July/February case).
+- Major (both): integers formatted before ICU plural selection broke counts of 1000 and more. Counts now reach
+  the translator as numbers (U7 `test_heading_counts_stay_numbers`; U9 `test_plural_category_and_digits` at 0, 1,
+  2, 3, 11, 100, 101, 1000, 1234 in both languages).
+- Major (audit): `deadlineGauge` has other importers. Only `summarize`, `statusCounts`, `pipeline`, `watchlist`
+  are deleted; `deadlineGauge` and `lotNumber` stay; U18's typecheck covers the other pages.
+- Major (audit): the empty-selection route fixture could not exist in the synthetic set. The route test now
+  builds its own fixture (two lots launched in March, one plan line published and notified in June, period June)
+  (U6 `test_period_with_no_lot_keeps_planned_line_through_the_route`).
+- Minor (both): U18 declared a dependency on U6 inside wave 4. The dependency is dropped with the reason (its
+  checks never call the API) and moved to U19, which is in wave 5.
