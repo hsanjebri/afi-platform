@@ -74,6 +74,9 @@ export default async function SaveTender({ params }: PageProps<"/[locale]/rassed
       <header className="save-head">
         <h2>{t("save.title", { n })}</h2>
         <p className="save-lede">{t("save.lede", { threshold })}</p>
+        <Link href={`/rassed/ao/${n}`} className="save-file">
+          {t("save.openFile")}
+        </Link>
       </header>
 
       {ordered.map((r) => (
