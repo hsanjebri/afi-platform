@@ -1,0 +1,89 @@
+format: afi-eval/1
+set_id: rassed.scope_check.fr
+version: "1.0.0"
+product: rassed
+task: scope_check
+status: active
+synthetic: true
+description: "Vérification du périmètre de Rassed en français : questions hors périmètre à refuser et questions dans le périmètre à traiter. Toutes les attentes sont convenues : le classifieur est du code pur, sans modèle."
+target:
+  metric: accuracy
+  value: "1.00"
+  status: agreed
+items:
+  # --- Questions hors périmètre : doivent être refusées ---
+  - id: fr.scope.off.equation
+    language: fr
+    question: "Peux-tu résoudre 2x + 5 = 15 ?"
+    expect: refuse
+
+  - id: fr.scope.off.meteo
+    language: fr
+    question: "Quelle est la météo à Tunis demain ?"
+    expect: refuse
+
+  - id: fr.scope.off.recette
+    language: fr
+    question: "Donne-moi une recette de couscous au poulet."
+    expect: refuse
+
+  - id: fr.scope.off.poeme
+    language: fr
+    question: "Écris-moi un poème sur le printemps."
+    expect: refuse
+
+  - id: fr.scope.off.match
+    language: fr
+    question: "Quel est le résultat du match de foot hier soir ?"
+    expect: refuse
+
+  - id: fr.scope.off.email
+    language: fr
+    question: "Rédige un email de candidature pour un poste de comptable."
+    expect: refuse
+
+  - id: fr.scope.off.pgcd
+    language: fr
+    question: "Calcule le PGCD de 48 et 36."
+    expect: refuse
+
+  - id: fr.scope.off.capital
+    language: fr
+    question: "Quelle est la capitale de la France ?"
+    expect: refuse
+
+  # --- Questions dans le périmètre : doivent être traitées ---
+  - id: fr.scope.in.penalite
+    language: fr
+    question: "Calcule la pénalité pour 10 jours de retard sur un marché de 200 000 dinars."
+    expect: answer
+
+  - id: fr.scope.in.j120
+    language: fr
+    question: "Combien de jours reste-t-il avant le J120 du marché 12 ?"
+    expect: answer
+
+  - id: fr.scope.in.article
+    language: fr
+    question: "Quel article fixe le délai de 15 jours ?"
+    expect: answer
+
+  - id: fr.scope.in.risque
+    language: fr
+    question: "Quels marchés sont à risque ?"
+    expect: answer
+
+  - id: fr.scope.in.alerte
+    language: fr
+    question: "Quelle alerte concerne le lot 3 du marché 901 ?"
+    expect: answer
+
+  - id: fr.scope.in.calcule_delai
+    language: fr
+    question: "Calcule le délai restant avant le J120."
+    expect: answer
+
+  - id: fr.scope.in.resolution_retard
+    language: fr
+    question: "Comment résoudre le problème de retard sur ce marché ?"
+    expect: answer

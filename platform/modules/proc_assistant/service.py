@@ -8,7 +8,7 @@ import logging
 
 from kernel.health import ModuleHealth
 from modules.agent import contract as agent
-from modules.proc_assistant import briefing, code_answer, grounding, languages, tools
+from modules.proc_assistant import briefing, code_answer, grounding, languages, scope, tools
 from modules.proc_assistant.contract import (
     BriefingReply, BriefingRequest, DraftRef, ReminderAlertNotFound, ReminderNotAllowed, ReminderRejected,
 )
@@ -67,6 +67,22 @@ def _code_reply(reply: agent.AgentReply, reply_language: str, agent_language: st
                          model_written=False, grounding_problems=problems, trace=reply.trace)
 
 
+def _scope_refusal(request: BriefingRequest) -> BriefingReply | None:
+    """Return a fixed ``out_of_scope`` reply when the question is clearly off-topic, else ``None``.
+
+    Language detection runs on the raw question (before Arabizi conversion) so the reply
+    language is correct even when the guard fires.  The routing model and every tool are
+    bypassed: neither ``agent.run`` nor any tool function is called.
+    """
+    if scope.classify(request.question) != "off_topic":
+        return None
+    resolved = languages.resolve(request.question, request.language)
+    text = scope.briefing_refusal(resolved.reply_language)
+    log.info("briefing out_of_scope: pre-routing guard fired")
+    return BriefingReply(text=text, outcome="out_of_scope", language=resolved.reply_language,
+                         route=None, model_written=False)
+
+
 def _question(request: BriefingRequest, resolved: languages.Resolved) -> str:
     if resolved.question.strip():
         return resolved.question
@@ -108,6 +124,9 @@ def _ask(request: BriefingRequest) -> BriefingReply:
 def brief(request: BriefingRequest, *, actor_id: str, actor_roles: frozenset[str]) -> BriefingReply:
     if request.reminder_alert_id is not None:
         return _reminder(request, actor_id, frozenset(actor_roles))
+    early = _scope_refusal(request)
+    if early is not None:
+        return early
     return _ask(request)
 
 

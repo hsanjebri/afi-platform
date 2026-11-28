@@ -27,14 +27,15 @@ from pydantic import (
 FORMAT = "afi-eval/1"
 
 Task = Literal[
-    "fact_exact", "no_answer", "speech_transcription", "legal_citation", "calculation"
+    "fact_exact", "no_answer", "speech_transcription", "legal_citation", "calculation",
+    "scope_check",
 ]
 Product = Literal["dalila", "rassed"]
 Mode = Literal["auto", "self-test"]
 
 TASKS_BY_PRODUCT: dict[str, tuple[str, ...]] = {
     "dalila": ("fact_exact", "no_answer", "speech_transcription"),
-    "rassed": ("legal_citation", "calculation"),
+    "rassed": ("legal_citation", "calculation", "scope_check"),
 }
 
 SET_ID_PATTERN = re.compile(r"^[a-z0-9]+(\.[a-z0-9_-]+)+$")
@@ -386,7 +387,14 @@ class CalcItem(_Item):
         return self
 
 
-Item = FactItem | NoAnswerItem | LegalItem | CalcItem | SpeechItem
+class ScopeItem(_Item):
+    """Un élément de vérification de périmètre : la question doit être refusée ou répondue."""
+    language: StrictStr
+    question: StrictStr
+    expect: Literal["refuse", "answer"]
+
+
+Item = FactItem | NoAnswerItem | LegalItem | CalcItem | SpeechItem | ScopeItem
 
 ITEM_MODELS: dict[str, type[_Item]] = {
     "fact_exact": FactItem,
@@ -394,6 +402,7 @@ ITEM_MODELS: dict[str, type[_Item]] = {
     "legal_citation": LegalItem,
     "calculation": CalcItem,
     "speech_transcription": SpeechItem,
+    "scope_check": ScopeItem,
 }
 
 

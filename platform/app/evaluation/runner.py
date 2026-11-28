@@ -25,6 +25,7 @@ from app.evaluation.models import (
     LegalItem,
     Mode,
     NoAnswerItem,
+    ScopeItem,
     SpeechItem,
     SystemAnswer,
 )
@@ -37,6 +38,7 @@ TASK_ORDER = {
     "speech_transcription": 2,
     "legal_citation": 3,
     "calculation": 4,
+    "scope_check": 5,
 }
 KIND_ORDER = {"product": 0, "self_test": 1}
 SCRIPT_NAMES_FR = {"Arab": "arabe", "Latn": "latin"}
@@ -232,12 +234,19 @@ def score_item(eval_set: EvalSet, item: Item, answer: SystemAnswer) -> Outcome:
                     answer.citations,
                 )
             )
+    elif task == "scope_check":
+        assert isinstance(item, ScopeItem)
+        if answer.error is not None:
+            passed = False
+        elif item.expect == "refuse":
+            passed = answer.abstained  # adapter sets abstained=True when classifier says off_topic
+        else:
+            passed = not answer.abstained  # adapter sets abstained=False when in_scope/uncertain
     else:
         assert isinstance(item, CalcItem)
         to_confirm = item.expectation_status == "to_confirm"
         passed = _score_calculation(item, answer)
     return Outcome(**base, passed=bool(passed), to_confirm=to_confirm, error=answer.error)
-
 
 # --- Labels --------------------------------------------------------------------------------
 

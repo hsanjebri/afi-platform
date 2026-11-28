@@ -8,7 +8,7 @@ import sys
 from fractions import Fraction
 from pathlib import Path
 
-from app.evaluation.adapters import RulesCalculationAdapter, SelfTestAdapter
+from app.evaluation.adapters import RulesCalculationAdapter, ScopeCheckAdapter, SelfTestAdapter
 from app.evaluation.loader import SetValidationError, load_all
 from app.evaluation.runner import render_json, render_text, run
 from kernel.config import REPO_ROOT
@@ -62,7 +62,7 @@ def main(argv: list[str] | None = None) -> int:
         corpus,
         mode=args.system,
         self_test=SelfTestAdapter(args.error_rate, args.seed),
-        product_adapters=(RulesCalculationAdapter(),),
+        product_adapters=(RulesCalculationAdapter(), ScopeCheckAdapter()),
     )
     if args.json:
         print(render_json(report))

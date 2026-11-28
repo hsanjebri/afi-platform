@@ -21,8 +21,8 @@ def sets_of(corpus, product, task):
 
 def test_all_committed_sets_load():
     corpus = load_all()
-    assert len(corpus.sets) == 22
-    assert len({s.set_id for s in corpus.sets}) == 22
+    assert len(corpus.sets) == 24
+    assert len({s.set_id for s in corpus.sets}) == 24
 
 
 def test_counts_per_language_and_task():
@@ -49,12 +49,14 @@ def test_counts_per_language_and_task():
     assert sorted((s.items[0].language, len(s.items)) for s in legal) == [("ar", 12), ("fr", 12)]
     calc = sets_of(corpus, "rassed", "calculation")
     assert [len(s.items) for s in calc] == [45]
+    scope = sets_of(corpus, "rassed", "scope_check")
+    assert sorted((s.items[0].language, len(s.items)) for s in scope) == [("ar", 9), ("fr", 15)]
     speech = sets_of(corpus, "dalila", "speech_transcription")
     assert [(s.status, len(s.items)) for s in speech] == [("pending", 0)]
 
-    assert len(corpus.sets) == 22
-    assert sum(len(s.items) for s in corpus.sets) == 186
-    assert len(list((EVAL / "dalila").rglob("*.yaml")) + list((EVAL / "rassed").rglob("*.yaml"))) == 22
+    assert len(corpus.sets) == 24
+    assert sum(len(s.items) for s in corpus.sets) == 210
+    assert len(list((EVAL / "dalila").rglob("*.yaml")) + list((EVAL / "rassed").rglob("*.yaml"))) == 24
 
 
 def test_language_table_counts_8_languages(capsys):
@@ -66,8 +68,11 @@ def test_language_table_counts_8_languages(capsys):
     top = [r for r in rows if not r[0].startswith("dont ")]
     nested = [r for r in rows if r[0].startswith("dont ")]
     per_kind = Counter(r[1] for r in top)
-    assert per_kind == {"auto-test (simulé)": 8}
-    assert [r[0] for r in top] == ["fr", "ar", "en", "de", "tr", "aeb", "arq", "ayl"]
+    assert per_kind.get("auto-test (simulé)") == 8
+    assert "scope.classify (produit)" in per_kind
+    # Language order: check using only the auto-test rows (one per language, all 8 languages)
+    self_test_rows = [r for r in top if "auto-test" in r[1]]
+    assert [r[0] for r in self_test_rows] == ["fr", "ar", "en", "de", "tr", "aeb", "arq", "ayl"]
     assert [r[0] for r in nested] == ["dont aeb (Arab)", "dont aeb-Latn (Latn)"]
     assert not any(r[0].startswith("aeb-Latn") for r in top)
     index = rows.index(nested[0])
@@ -114,7 +119,8 @@ def test_no_legal_item_is_verified_while_no_law_text_is_committed():
 def test_default_command_prints_every_task(capsys):
     assert main([]) == 0
     out = capsys.readouterr().out
-    for task in ("fact_exact", "no_answer", "speech_transcription", "legal_citation", "calculation"):
+    for task in ("fact_exact", "no_answer", "speech_transcription", "legal_citation", "calculation",
+                 "scope_check"):
         assert task in out
     corpus = load_all()
     for entry in corpus.languages:

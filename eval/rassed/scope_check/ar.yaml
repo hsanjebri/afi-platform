@@ -1,0 +1,59 @@
+format: afi-eval/1
+set_id: rassed.scope_check.ar
+version: "1.0.0"
+product: rassed
+task: scope_check
+status: active
+synthetic: true
+description: "Vérification du périmètre de Rassed en arabe : questions hors périmètre à refuser et questions dans le périmètre à traiter. Toutes les attentes sont convenues : le classifieur est du code pur, sans modèle."
+target:
+  metric: accuracy
+  value: "1.00"
+  status: agreed
+items:
+  # --- Questions hors périmètre : doivent être refusées ---
+  - id: ar.scope.off.equation
+    language: ar
+    question: "هل يمكنك حل المعادلة x + 5 = 15 ؟"
+    expect: refuse
+
+  - id: ar.scope.off.meteo
+    language: ar
+    question: "ما هو طقس تونس غداً ؟"
+    expect: refuse
+
+  - id: ar.scope.off.recette
+    language: ar
+    question: "أعطني وصفة كسكسي بالدجاج."
+    expect: refuse
+
+  - id: ar.scope.off.poeme
+    language: ar
+    question: "اكتب لي قصيدة عن الربيع."
+    expect: refuse
+
+  - id: ar.scope.off.match
+    language: ar
+    question: "ما نتيجة مباراة كرة القدم أمس ؟"
+    expect: refuse
+
+  # --- Questions dans le périmètre : doivent être traitées ---
+  - id: ar.scope.in.risque
+    language: ar
+    question: "ما هي الصفقات المعرضة للخطر ؟"
+    expect: answer
+
+  - id: ar.scope.in.penalite
+    language: ar
+    question: "ما هي غرامات التأخير على الصفقة ؟"
+    expect: answer
+
+  - id: ar.scope.in.article
+    language: ar
+    question: "ما هي المادة التي تحدد أجل إيداع العروض ؟"
+    expect: answer
+
+  - id: ar.scope.in.j120
+    language: ar
+    question: "كم يوماً تبقى قبل الأجل القانوني للصفقة ؟"
+    expect: answer

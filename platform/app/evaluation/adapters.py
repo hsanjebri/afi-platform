@@ -17,6 +17,7 @@ from app.evaluation.models import (
     FactItem,
     Item,
     LegalItem,
+    ScopeItem,
     SpeechItem,
     SystemAnswer,
     Task,
@@ -135,3 +136,24 @@ class RulesCalculationAdapter:
             )
         except Exception as exc:  # noqa: BLE001 - une erreur de calcul est un résultat comparable
             return SystemAnswer(error=type(exc).__name__)
+
+
+class ScopeCheckAdapter:
+    """Évalue la précision du périmètre de Rassed en appelant directement ``scope.classify``.
+
+    Pas de modèle, pas de base de données : entièrement déterministe.
+    ``abstained=True``  → le classifieur a dit « off_topic » (refus).
+    ``abstained=False`` → le classifieur a dit « in_scope » ou « uncertain » (traitement normal).
+    """
+
+    name = "scope.classify (produit)"
+    kind: Literal["self_test", "product"] = "product"
+
+    def supports(self, task: Task) -> bool:
+        return task == "scope_check"
+
+    def answer(self, eval_set: EvalSet, item: Item, corpus: Corpus) -> SystemAnswer:
+        assert isinstance(item, ScopeItem)
+        from modules.proc_assistant.contract import scope_classify
+        result = scope_classify(item.question)
+        return SystemAnswer(abstained=(result == "off_topic"))

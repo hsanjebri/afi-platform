@@ -5,6 +5,7 @@
 - a model reply is delivered only if it passes the grounding check; otherwise the code answer is delivered
 - the confidential data level: only a local model may receive the question or a tool view
 - a reminder draft is prepared by code, only on an explicit request naming an alert, and stays « projet à valider »
+- the legal assistant (#49): one question about procurement regulations; answers cite article, version, text
 """
 import unicodedata
 from collections.abc import Collection
@@ -92,3 +93,55 @@ def health() -> ModuleHealth:
     """Module status: `ok` (the module holds no store)."""
     from modules.proc_assistant import service
     return service.health()
+
+
+# ---------------------------------------------------------------------------
+# Legal assistant contract (issue #49)
+# ---------------------------------------------------------------------------
+
+class LegalRequest(_AssistantModel):
+    """A question addressed to the legal assistant."""
+    question: str = Field(min_length=1, max_length=4000)
+    language: ReplyLanguage | None = None
+
+    @field_validator("question")
+    @classmethod
+    def _question_has_a_visible_character(cls, value: str) -> str:
+        if not any(ch.isprintable() and not ch.isspace() and unicodedata.category(ch) != "Cf"
+                   for ch in value):
+            raise ValueError("the question holds no visible character")
+        return value
+
+
+class LegalCitation(_AssistantModel):
+    """One article cited verbatim in the reply."""
+    text_id: str
+    article: str
+    version: str
+    heading: str
+    excerpt: str
+
+
+class LegalReply(_AssistantModel):
+    text: str
+    outcome: Literal["cited", "abstained", "out_of_scope", "unavailable"]
+    language: ReplyLanguage
+    model_written: bool
+    citations: list[LegalCitation] = []
+
+
+def ask_legal(request: LegalRequest) -> LegalReply:
+    """Answer one legal question; never raises."""
+    from modules.proc_assistant import legal
+    return legal.ask(request)
+
+
+def scope_classify(question: str | None) -> str:
+    """Classify a question as ``"off_topic"``, ``"in_scope"`` or ``"uncertain"``.
+
+    Pure function: no I/O, no model.  Exposed through the contract so that
+    external packages (e.g. ``app.evaluation``) can reach it without bypassing
+    the module boundary.
+    """
+    from modules.proc_assistant.scope import classify
+    return classify(question)

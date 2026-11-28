@@ -9,7 +9,7 @@ from typing import get_args
 from pydantic import BaseModel
 
 from modules.agent.contract import AgentSpec, Route, ToolSpec
-from modules.proc_assistant import tools
+from modules.proc_assistant import scope, tools
 from modules.proc_assistant.contract import BriefingTopic, ReplyLanguage
 from modules.proc_assistant.tools import BriefingOutput, ContextOnly, TenderInput, WhatIfInput
 
@@ -135,11 +135,9 @@ DRAFT_FAILED = {
     "fr": "Le projet de relance n'a pas pu être préparé ; rien n'a été créé.",
     "ar": "تعذّر إعداد مشروع التذكير ولم يُنشأ شيء.",
 }
-OUT_OF_SCOPE = {
-    "fr": ("Cette question est hors du périmètre de cet assistant : "
-           "il présente la situation des marchés, leurs risques, les alertes et les actions possibles."),
-    "ar": ("هذا السؤال خارج نطاق هذا المساعد : "
-           "فهو يعرض وضعية الصفقات ومخاطرها والتنبيهات والإجراءات الممكنة."),
+OUT_OF_SCOPE: dict[str, str] = {
+    "fr": scope.BRIEFING_OUT_OF_SCOPE["fr"],
+    "ar": scope.BRIEFING_OUT_OF_SCOPE["ar"],
 }
 
 TEXTS: dict[str, dict[str, str]] = {
