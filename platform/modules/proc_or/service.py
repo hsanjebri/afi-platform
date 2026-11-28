@@ -1,4 +1,5 @@
 """proc_or orchestration: data loading, default calendars, weights, risk, schedule, what-if."""
+import logging
 from dataclasses import dataclass
 from datetime import date, timedelta
 from difflib import SequenceMatcher
@@ -11,15 +12,17 @@ from modules.proc_contracts import contract as contracts
 from modules.proc_contracts.contract import PlanItem, TenderLot
 from modules.proc_or import scheduler
 from modules.proc_or.contract import (
-    NEEDS_BOARD, OPEN_STATUSES, Assignment, DataAnomaly, LotDelta, LotRisk, ORSettings,
-    RunInfo, SaveResult, ScheduleRequest, ScheduleResult, Session, SessionLoad, TenderRisk, WhatIfRequest,
+    NEEDS_BOARD, OPEN_STATUSES, Assignment, DataAnomaly, LotDelta, LotRisk, LotRiskBatch, LotRiskFailure,
+    ObservedStepDurations, ORSettings, RunInfo, StepDurationSamples, SaveResult, ScheduleRequest, ScheduleResult, Session, SessionLoad, TenderRisk, WhatIfRequest,
     WhatIfResult,
 )
-from modules.proc_or.durations import observed_durations, thin_steps
+from modules.proc_or.durations import THIN_SAMPLES, TRANSITIONS, observed_durations, thin_steps
 from modules.proc_or.risk import critical_path, lot_risk
 from modules.proc_or.simulate import Calendars, day_of, simulate_lot, N_STEPS
 
 PLAN_MATCH_MIN = 0.8
+
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -136,6 +139,31 @@ def tender_risk(n: int, s: ORSettings, ctx: Context | None = None) -> TenderRisk
 def open_lot_risks(s: ORSettings, ctx: Context | None = None) -> tuple[list[LotRisk], RunInfo]:
     ctx = ctx or build_context(s)
     return _risks(ctx, [t for t in ctx.lots if t.status in OPEN_STATUSES]), ctx.run_info()
+
+
+def lot_risks_for(lot_ids: list[str], s: ORSettings, lots: list[TenderLot] | None = None,
+                  as_of: date | None = None) -> LotRiskBatch:
+    ctx = build_context(s, lots=lots, as_of=as_of)
+    by_id = {t.id: t for t in ctx.lots}
+    risks, failed = [], []
+    for lot_id in lot_ids:
+        t = by_id.get(lot_id)
+        if t is None:
+            failed.append(LotRiskFailure(lot_id=lot_id, error="not_found"))
+            continue
+        try:
+            risks.append(lot_risk(t, ctx.as_of, ctx.settings, ctx.samples, ctx.cal))
+        except Exception as exc:
+            log.warning("risk not computed for lot %s: %s", lot_id, type(exc).__name__)
+            failed.append(LotRiskFailure(lot_id=lot_id, error=type(exc).__name__))
+    return LotRiskBatch(risks=risks, failed=failed, run_info=ctx.run_info())
+
+
+def observed_step_durations(lots: list[TenderLot], as_of: date | None = None) -> ObservedStepDurations:
+    samples, anomalies = observed_durations(lots, as_of)
+    return ObservedStepDurations(
+        steps=[StepDurationSamples(step=step, days=[int(x) for x in samples[step]]) for _, step in TRANSITIONS],
+        anomalies=anomalies, thin_threshold=THIN_SAMPLES)
 
 
 # ---- weights ------------------------------------------------------------------
