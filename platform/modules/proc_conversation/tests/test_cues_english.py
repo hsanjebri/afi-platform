@@ -66,3 +66,21 @@ def test_reference_amount_cue(question):
 @pytest.mark.parametrize("question", ["Non, 5000 DT.", "tender 12 for 5000 TND", "tender 12"])
 def test_reference_amount_cue_absent(question):
     assert read_cues(question).reference_amount is False
+
+
+@pytest.mark.parametrize("question", [
+    "tender 5000 Tunisian dinars", "tender 5000 in dinars", "tender 5000 (TND)", "tender 5000 tunisian dt",
+    "lot 300 Tunisian dinars", "tender 5000 of dinars", "tender dinars in 5000", "tender TND (5000)",
+])
+def test_currency_after_filler_words_is_an_amount(question):
+    cues = read_cues(question)
+    assert cues.has_amount is True
+    assert cues.tenders == () and cues.lot is None and cues.days == ()
+    assert not cues.has_bare
+
+
+@pytest.mark.parametrize("question, tenders", [
+    ("tender 12 for 20 days", (12,)), ("tender 12 and 5000 TND", (12,)), ("tender 12, in dinars 5000", (12,)),
+])
+def test_filler_window_stops_at_clause_separators(question, tenders):
+    assert read_cues(question).tenders == tenders

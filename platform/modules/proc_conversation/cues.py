@@ -120,12 +120,18 @@ _ARTICLE_SUFFIX = re.compile(
 _AMOUNT_WORDS = (r"dt|tnd|dinars?|د\.ت|د|دينار|دنانير|الف|الاف|مليون|ملايين|mille|millions?|md|mdt|k|alf|malyoun|"
                  r"ttc|ht|thousands?|"
                  r"euros?|dollars?|usd|eur|hors\s+taxes?|hors\s+tva|toutes\s+taxes|"
-                 r"din\w*|dn\w*|دن\w*|دين\w*|tdn|dnr|d\.t|d\s?t|mil|alef|alaf|laf|milliers?|آلاف")
+                 r"(?:بال|لل|وال|ال|[وبل])?(?:دينار|دنانير|د\.ت)|din\w*|dn\w*|دن\w*|دين\w*|tdn|dnr|d\.t|d\s?t|mil|alef|alaf|laf|milliers?|آلاف")
 _CURRENCY_SIGN = "[€$£]"
-_AMOUNT_AFTER = re.compile(rf"^\s*(?:{_CURRENCY_SIGN}|(?:{_AMOUNT_WORDS}){_NOT_ALNUM_AFTER})")
-_AMOUNT_BEFORE = re.compile(rf"(?:{_CURRENCY_SIGN}|{_NOT_ALNUM_BEFORE}(?:{_AMOUNT_WORDS}))\s*$")
 _PERCENT_AFTER = re.compile(rf"^\s*(?:%|٪|pour\s?cents?{_NOT_ALNUM_AFTER}|pourcents?{_NOT_ALNUM_AFTER}|"
                             rf"(?:[بف]ال|في\s+ال)(?:ماية|مية|مايه|ميه){_NOT_ALNUM_AFTER})")  # folded: the hamza of مائة/مئة is dropped
+# up to two filler tokens may sit between a number and its currency word; a comma, "et", "and", "و" or ";" is not one
+_FILLER_WORDS = (r"tunisian|tunisiens?|tunisiennes?|تونسي|تونسية|التونسي|التونسية|in|en|of|de|بال")
+_FILLER = rf"(?:[()\[\]]|d'|(?:{_FILLER_WORDS}){_NOT_ALNUM_AFTER})"
+_FILLER_BEFORE = rf"(?:[()\[\]]|{_NOT_ALNUM_BEFORE}d'|{_NOT_ALNUM_BEFORE}(?:{_FILLER_WORDS}){_NOT_ALNUM_AFTER})"
+_AMOUNT_AFTER = re.compile(
+    rf"^\s*(?:{_FILLER}\s*){{0,2}}(?P<w>{_CURRENCY_SIGN}|(?:{_AMOUNT_WORDS}){_NOT_ALNUM_AFTER})")
+_AMOUNT_BEFORE = re.compile(
+    rf"(?P<w>{_CURRENCY_SIGN}|{_NOT_ALNUM_BEFORE}(?:{_AMOUNT_WORDS}))(?:\s*{_FILLER_BEFORE}){{0,2}}\s*$")
 _DAYS_AFTER = re.compile(rf"^\s*(?:jours?|(?:calendar\s+|working\s+|business\s+)?days?|j|يوما?|ايام|nhar|iyem|ayam){_NOT_ALNUM_AFTER}")
 _UNITS = frozenset({"dt", "tnd", "k", "md", "mdt", "j", "د"})
 _LOT_SLASH = re.compile(r"^/(\d{1,2})(?![\d/])")
@@ -152,6 +158,11 @@ class _Scan:
     claimed: set[int] = field(default_factory=set)  # starts of amount words already used by an earlier run
 
 
+def _prefixed_amount(text: str, start: int, end: int) -> bool:
+    """`بـ5000 دينار`: the attached Arabic preposition ب does not make the digits a letter when a currency follows."""
+    return text[start - 1] == "ب" and (start < 2 or not text[start - 2].isalpha()) and bool(_AMOUNT_AFTER.match(text[end:]))
+
+
 def _runs(text: str) -> list[_Run]:
     scan = _Scan()
     skip_until = -1
@@ -159,7 +170,7 @@ def _runs(text: str) -> list[_Run]:
         start, end = match.span()
         if start < skip_until:
             continue
-        if start > 0 and text[start - 1].isalpha():
+        if start > 0 and text[start - 1].isalpha() and not _prefixed_amount(text, start, end):
             continue
         attached = _LETTERS.match(text, end)
         if attached and attached.group() not in _UNITS:
@@ -178,11 +189,10 @@ def _runs(text: str) -> list[_Run]:
             continue
         amount_after = _AMOUNT_AFTER.match(after)
         amount_before = _AMOUNT_BEFORE.search(before)
-        if amount_before and amount_before.start() in scan.claimed:
+        if amount_before and amount_before.start("w") in scan.claimed:
             amount_before = None
         if amount_after:
-            word = amount_after.group()
-            scan.claimed.add(end + len(word) - len(word.lstrip()))
+            scan.claimed.add(end + amount_after.start("w"))
         if amount_after or amount_before:
             scan.runs.append(_Run("amount", values, reference_amount=_after_reference_keyword(before)))
             continue
