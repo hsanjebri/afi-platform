@@ -28,7 +28,7 @@ DELIVERY_RECORDERS: frozenset[Role] = frozenset({"procurement_officer", "technic
 _HEALTH_MODULES = (
     "inference", "language", "voice", "retrieval", "guards", "identity", "audit", "insights",
     "proc_importers", "proc_rules", "proc_legal", "proc_contracts", "proc_or", "proc_drafts",
-    "proc_execution",
+    "proc_execution", "proc_assistant",
 )
 
 POLICY: dict[tuple[str, str], Rule] = {
@@ -80,6 +80,8 @@ POLICY: dict[tuple[str, str], Rule] = {
     ("GET", "/legal/texts"): READ_TENDERS | {"legal_admin"},
     ("GET", "/legal/texts/{text_id}/articles/{article}"): READ_TENDERS | {"legal_admin"},
     ("GET", "/legal/search"): READ_TENDERS | {"legal_admin"},
+    # the briefing: reading roles; a reminder draft is decided inside the contract from the roles
+    ("POST", "/assistant/briefing"): READ_TENDERS,
 }
 
 
