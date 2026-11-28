@@ -60,6 +60,14 @@ def test_ci_installs_the_same_tools():
     assert "apt-get update" in steps[install_at[0]]["run"]
 
 
+def test_ci_installs_tini():
+    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    steps = workflow["jobs"]["platform"]["steps"]
+    install_at = [i for i, step in enumerate(steps) if installs(step.get("run", ""), OCR_PACKAGES)]
+    assert install_at, "the platform job installs no OCR package set"
+    assert installs(steps[install_at[0]]["run"], ("tini",)), "the OCR install step does not install tini"
+
+
 def test_pillow_is_a_runtime_dependency():
     project = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["project"]
     names = [re.split(r"[<>=!~\[ ;]", dep.strip(), maxsplit=1)[0].lower() for dep in project["dependencies"]]

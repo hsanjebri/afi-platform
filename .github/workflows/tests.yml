@@ -34,7 +34,7 @@ jobs:
           cache-dependency-path: platform/pyproject.toml
       - name: Install OCR tools
         working-directory: .
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-ara tesseract-ocr-fra poppler-utils libfribidi0 fonts-dejavu-core fonts-hosny-amiri
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-ara tesseract-ocr-fra poppler-utils libfribidi0 fonts-dejavu-core fonts-hosny-amiri tini
       - run: pip install -e ".[dev]"
       - run: lint-imports
         if: matrix.shard == 1

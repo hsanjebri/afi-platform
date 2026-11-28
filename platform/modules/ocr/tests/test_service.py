@@ -1,6 +1,7 @@
 """`read_scan` and `health` end to end through the real worker process, with fake tools (no system package)."""
 import json
 import struct
+import sys
 import tempfile
 import time
 import zlib
@@ -239,6 +240,25 @@ time.sleep(30)
     assert elapsed < 3.0
     assert record.exists()
     assert _wait_gone([int(record.read_text())]) == []
+
+
+def test_default_worker_command_is_isolated_without_bytecode(tmp_path, monkeypatch):
+    calls = []
+    real_start = service.start
+
+    def spy(argv, **kwargs):
+        calls.append(list(argv))
+        return real_start(argv, **kwargs)
+
+    root = tmp_path / "tmproot"
+    root.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(root))
+    monkeypatch.setattr(service, "start", spy)
+    service.read_scan(_request(_png()), limits=_limits(), resolve=_tools(tmp_path))
+    assert calls, "the read started no process"
+    argv = calls[0]
+    assert argv[:4] == [sys.executable, "-I", "-B", str(Path(service.__file__).resolve().with_name("worker.py"))]
+    assert len(argv) == 5 and Path(argv[4]).parent == root
 
 
 def test_deadline_counts_parent_preparation(tmp_path, monkeypatch):
