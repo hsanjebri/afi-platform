@@ -223,6 +223,9 @@ def test_egress_rows_hold_no_marker(migrated):
             # a sha256 hex digest carries no text, and a 4-digit marker turns up in a random one ~1.5 % of the time
             if isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value):
                 continue
+            # a generated ISO timestamp carries no text, and its microseconds can hold 9999 (main, 2026-11-28)
+            if isinstance(value, str) and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)?", value):
+                continue
             rendered = json.dumps(value)
             for marker in (CIN, PERSON, "Alpha", "9999", "dossier", "montant"):
                 assert marker not in rendered, f"marker in field {field}"
