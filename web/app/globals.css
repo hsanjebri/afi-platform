@@ -3178,10 +3178,18 @@ html[dir="rtl"] .entry-gauge span {
   cursor: progress;
 }
 
+/* While confirming, the action cell opens under the row across the date, level and action columns */
+.entry-main:has(.ack-confirm) .entry-action {
+  grid-column: 2 / -1;
+  grid-row: 2;
+  justify-self: stretch;
+  justify-items: stretch;
+}
+
 .ack-confirm {
   display: grid;
   gap: var(--space-2);
-  width: min(100%, 22rem);
+  width: 100%;
   padding: var(--space-3);
   background: var(--paper);
   border-inline-start: 3px solid var(--fir);
@@ -3362,6 +3370,11 @@ html[dir="rtl"] .stamp {
     grid-row: auto;
     justify-self: start;
     justify-items: start;
+  }
+
+  .entry-main:has(.ack-confirm) .entry-action {
+    grid-column: auto;
+    grid-row: auto;
   }
 }
 

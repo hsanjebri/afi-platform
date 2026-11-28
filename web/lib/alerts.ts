@@ -117,8 +117,9 @@ export function tally(alerts: readonly StoredAlert[]): Tally {
 }
 
 /**
- * The rows of one view, in register order: still to acknowledge first, then by level (most
- * severe first), then the most overdue or nearest. Resolved alerts: most recently closed first.
+ * The rows of one view, in register order: by level (most severe first), then the most overdue or
+ * nearest. Acknowledging does not move a row, so the person sees the stamp where they acted.
+ * Resolved alerts: most recently closed first.
  */
 export function register(alerts: readonly StoredAlert[], view: View, level: AlertLevel | null): StoredAlert[] {
   const rows = alerts.filter((a) => inView(a, view) && (level === null || a.level === level));
@@ -126,10 +127,7 @@ export function register(alerts: readonly StoredAlert[], view: View, level: Aler
     return rows.sort((a, b) => (b.resolved_at ?? "").localeCompare(a.resolved_at ?? "") || a.id - b.id);
   }
   const rank = (l: AlertLevel) => LEVELS.indexOf(l);
-  const pending = (a: StoredAlert) => (a.status === "new" ? 0 : 1);
-  return rows.sort(
-    (a, b) => pending(a) - pending(b) || rank(a.level) - rank(b.level) || a.days_left - b.days_left || a.id - b.id,
-  );
+  return rows.sort((a, b) => rank(a.level) - rank(b.level) || a.days_left - b.days_left || a.id - b.id);
 }
 
 /** How a row is coloured: critical (red-orange), watch (orange) or info (blue). */

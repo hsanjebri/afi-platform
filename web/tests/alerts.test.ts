@@ -139,13 +139,21 @@ describe("views and counts", () => {
 });
 
 describe("register order", () => {
-  it("lists alerts still to acknowledge first, then by level, then the nearest deadline", () => {
-    const a = stored({ status: "acknowledged", level: "escalation", days_left: -9 });
+  it("lists alerts by level, then the most overdue or nearest deadline", () => {
     const b = stored({ status: "new", level: "reminder", days_left: 40 });
     const c = stored({ status: "new", level: "overdue", days_left: -1 });
     const d = stored({ status: "new", level: "overdue", days_left: -5 });
     const e = stored({ status: "new", level: "escalation", days_left: 2 });
-    expect(register([a, b, c, d, e], "open", null).map((x) => x.id)).toEqual([e.id, d.id, c.id, b.id, a.id]);
+    const f = stored({ status: "new", level: "due", days_left: 0 });
+    expect(register([b, c, d, e, f], "open", null).map((x) => x.id)).toEqual([e.id, d.id, c.id, f.id, b.id]);
+  });
+
+  it("keeps an acknowledged alert in its place", () => {
+    const first = stored({ level: "escalation", days_left: -9 });
+    const second = stored({ level: "escalation", days_left: -3 });
+    const before = register([first, second], "open", null).map((x) => x.id);
+    const after = register([{ ...first, status: "acknowledged" }, second], "open", null).map((x) => x.id);
+    expect(after).toEqual(before);
   });
 
   it("keeps the order stable for equal alerts", () => {
