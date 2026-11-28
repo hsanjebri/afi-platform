@@ -202,4 +202,4 @@ def forget(device_id: str, conversation_id: str) -> None:
 def health() -> ModuleHealth:
     """Module status: `ok` (the state lives in a store, no schema of its own)."""
     return ModuleHealth(module="dalila_conversation", status="ok", db_schema=SCHEMA,
-                        details={"functions": ["converse", "resume", "forget", "converse_spoken"]})
+                        details={"functions": ["converse", "resume", "forget", "converse_spoken", "area_band"]})
