@@ -12,6 +12,7 @@ from types import MappingProxyType
 from typing import Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict
+from sqlalchemy import Engine
 
 from kernel.data_levels import DataLevel
 from kernel.health import ModuleHealth
@@ -245,3 +246,14 @@ def last_import() -> ImportReport | None:
 def health() -> ModuleHealth:
     from modules.dalila_data import service
     return service.health()
+
+
+def load_synthetic(engine: Engine) -> ImportReport:
+    """For tests on temporary databases: write the synthetic staging set into `engine`'s database, rebuild the typed
+    tables from it and drop the staging schema. Never call it on a real database: it replaces the Dalila tables."""
+    from modules.dalila_data import build, synthetic
+    synthetic.load_synthetic_staging(engine)
+    try:
+        return build.rebuild(engine)
+    finally:
+        build.drop_staging(engine)
