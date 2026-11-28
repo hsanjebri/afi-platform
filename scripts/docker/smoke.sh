@@ -59,6 +59,9 @@ CURRENT_STEP="setup"
 MARKER_CREATED=0
 D=""
 DATA_ABS="$(scratch_dir smoke-data)"
+# mktemp -d crée le dossier en 0700 ; le conteneur tourne en uid 10001 et doit pouvoir le lire
+# (Docker Desktop ignore ces droits, pas un hôte Linux). Le dossier est toujours vide.
+chmod 755 "$DATA_ABS"
 ENV_ABS="$(scratch_dir smoke-env)"
 AFI_ENV_FILE=".env.example"
 # Dossier de données : toujours le dossier vide ci-dessus, quoi que dise l'environnement.
