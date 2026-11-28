@@ -198,6 +198,7 @@ Dans Docker, `data/rassed` est monté en lecture seule ; l'image ne contient que
 | POST | `/execution/contracts/{ref}/deliveries` | Date de livraison constatée par une personne, `{delivered, confirmed: true, note}` |
 | GET | `/execution/contracts/{ref}/deliveries` | Historique des dates enregistrées |
 | POST | `/execution/contracts/{ref}/penalty-letter` | Préparer le courrier de pénalités dans le sas de confiance (projet à valider) |
+| POST | `/assistant/briefing` | Question du DG ou sujet (`{question, topic, language}`) : réponse dont les chiffres viennent du code ; ou `{reminder_alert_id}` pour préparer une relance (projet à valider, profils habilités) |
 
 ```bash
 curl "localhost:8000/rules/penalty?amount_excl_vat=100000&daily_rate=1/600&days_late=31"
@@ -255,6 +256,7 @@ déclarer ses fonctions dans `contract.py`, l'ajouter à `MODULES` et au contrat
 | `proc_drafts` (sas de confiance, #50) | ✅ opérationnel, testé : projets « projet à valider », validation humaine, courriers Word remplis par le code, voir ci-dessous |
 | `proc_execution` (pénalités, #57 #58) | ✅ opérationnel, testé, sur **données d'exemple étiquetées « simulé »** : l'AFI n'a pas fourni de données d'exécution |
 | `proc_legal` | ✅ construit, testé : corpus par article et version, consultation exacte, recherche citée ; **aucun texte réel livré** (fixtures fictives), à charger avec `rassed import-legal`, voir `platform/modules/proc_legal/README.md` |
+| `proc_assistant` (agent de briefing du DG) | 🚧 en cours : contrat et route `POST /assistant/briefing` en place, réponses rédigées sous contrôle du code ; locales uniquement (données confidentielles) |
 | `dalila_data` | ✅ construit et testé ; l'import du dump a besoin de Docker, voir « Données Dalila » ci-dessous |
 | `guards`, `insights` | ébauches : contrat typé, `health()` = `stub` |
 | `web/`, `mobile/`, `widget/` | espaces réservés |
