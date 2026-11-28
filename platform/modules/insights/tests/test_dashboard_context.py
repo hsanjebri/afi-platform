@@ -14,7 +14,7 @@ from modules.insights.tests.dashboard_helpers import AS_OF, at, context, lot, ru
 from modules.proc_contracts import contract as contracts
 from modules.proc_contracts.contract import PlanMatchReport
 from modules.proc_or import contract as proc_or
-from modules.proc_or.contract import LotRiskBatch
+from modules.proc_or.contract import CriticalPathResult, LotRiskStep, LotRiskStepBatch, ORSettings
 
 
 def f(**kw) -> DashboardFilters:
@@ -192,11 +192,11 @@ def fake_sources(monkeypatch, lots, calls):
         "match_plan", PlanMatchReport(tenders=[], unmatched_plan_lines=[], consultations_excluded=0, to_decide=0)))
     monkeypatch.setattr(contracts, "list_alerts", counted("list_alerts", []))
 
-    def risks_for(lot_ids, settings=None, lots=None, as_of=None):
-        calls.setdefault("lot_risks_for", []).append(((list(lot_ids), settings), {"lots": lots, "as_of": as_of}))
-        return LotRiskBatch(risks=[], failed=[], run_info=run_info())
+    def risks_and_steps(lot_ids, settings=None, lots=None, as_of=None):
+        calls.setdefault("lot_risks_and_steps", []).append(((list(lot_ids), settings), {"lots": lots, "as_of": as_of}))
+        return LotRiskStepBatch(lots=[], failed=[], run_info=run_info())
 
-    monkeypatch.setattr(proc_or, "lot_risks_for", risks_for)
+    monkeypatch.setattr(proc_or, "lot_risks_and_steps", risks_and_steps)
 
 
 def test_loader_calls_each_source_once(monkeypatch):
@@ -204,9 +204,9 @@ def test_loader_calls_each_source_once(monkeypatch):
     fake_sources(monkeypatch, [lot(1, "opened", opening=-10)], calls)
     ctx = load_context(f(), include_risk=True)
     assert {k: len(v) for k, v in calls.items()} == {
-        "list_tenders": 1, "list_plan": 1, "match_plan": 1, "list_alerts": 1, "lot_risks_for": 1}
+        "list_tenders": 1, "list_plan": 1, "match_plan": 1, "list_alerts": 1, "lot_risks_and_steps": 1}
     assert calls["list_alerts"][0][1] == {"as_of": ctx.as_of}
-    assert calls["lot_risks_for"][0][1]["as_of"] == ctx.as_of
+    assert calls["lot_risks_and_steps"][0][1]["as_of"] == ctx.as_of
     assert ctx.as_of == AS_OF
     assert ctx.run_info is not None
 
@@ -218,7 +218,7 @@ def test_loader_uses_explicit_as_of(monkeypatch):
     ctx = load_context(f(), include_risk=True, as_of=other)
     assert ctx.as_of == other
     assert calls["list_alerts"][0][1] == {"as_of": other}
-    assert calls["lot_risks_for"][0][1]["as_of"] == other
+    assert calls["lot_risks_and_steps"][0][1]["as_of"] == other
 
 
 def test_only_dated_lots_are_simulated(monkeypatch):
@@ -232,7 +232,7 @@ def test_only_dated_lots_are_simulated(monkeypatch):
     ]
     fake_sources(monkeypatch, lots, calls)
     ctx = load_context(f(zone="North"), include_risk=True)
-    (passed_ids, settings), kwargs = calls["lot_risks_for"][0]
+    (passed_ids, settings), kwargs = calls["lot_risks_and_steps"][0]
     assert passed_ids == ["1"]
     assert [x.id for x in kwargs["lots"]] == ["1", "2", "3", "4", "5"]    # the whole portfolio
     assert settings.n_runs == 10_000 and settings.seed == 42
@@ -243,7 +243,7 @@ def test_restricted_load_does_not_simulate(monkeypatch):
     calls: dict = {}
     fake_sources(monkeypatch, [lot(1, "opened", opening=-10)], calls)
     ctx = load_context(f(), include_risk=False)
-    assert "lot_risks_for" not in calls
+    assert "lot_risks_and_steps" not in calls
     assert ctx.risks == {} and ctx.risk_failures == {} and ctx.run_info is None
 
 
@@ -255,14 +255,124 @@ def test_loader_collects_risks_and_failures(monkeypatch):
     from modules.insights.tests.dashboard_helpers import risk
     ok = risk(lots[0], 5, 10, 20)
 
-    def risks_for(lot_ids, settings=None, lots=None, as_of=None):
-        return LotRiskBatch(risks=[ok], failed=[proc_or.LotRiskFailure(lot_id="2", error="TypeError")],
-                            run_info=run_info(thin_steps=("board_date",)))
+    def risks_and_steps(lot_ids, settings=None, lots=None, as_of=None):
+        return LotRiskStepBatch(
+            lots=[LotRiskStep(lot_id=ok.lot_id, risk=ok, critical_path=None)],
+            failed=[proc_or.LotRiskFailure(lot_id="2", error="TypeError")],
+            run_info=run_info(thin_steps=("board_date",)))
 
-    monkeypatch.setattr(proc_or, "lot_risks_for", risks_for)
+    monkeypatch.setattr(proc_or, "lot_risks_and_steps", risks_and_steps)
     ctx = load_context(f(), include_risk=True)
     assert ctx.risks == {"1": ok} and ctx.risk_failures == {"2": "TypeError"}
     assert ctx.run_info.thin_steps == ["board_date"]
+
+
+def _step_entry(of, step=None, path_error=None, current_step=None):
+    """A batch entry for a lot: a risk, and a path whose remaining bottleneck is `step` (no path when None)."""
+    from modules.insights.tests.dashboard_helpers import risk
+    built = risk(of, 5, 10, 20).model_copy(update={"current_step": current_step})
+    path = None
+    if step is not None:
+        path = CriticalPathResult(
+            lot_id=of.id, n=of.n, status=of.status, critical_path=[], steps=[], projected_signature=None,
+            j120=None, slack_days=None, bottleneck_step=None, remaining_bottleneck_step=step)
+    return LotRiskStep(lot_id=of.id, risk=built, critical_path=path, path_error=path_error)
+
+
+def _fake_batch(monkeypatch, make, calls):
+    def risks_and_steps(lot_ids, settings=None, lots=None, as_of=None):
+        calls.append({"ids": list(lot_ids), "lots": lots, "as_of": as_of, "settings": settings})
+        return make(list(lot_ids), len(calls))
+
+    monkeypatch.setattr(proc_or, "lot_risks_and_steps", risks_and_steps)
+
+
+def test_loader_collects_blocking_steps(monkeypatch):
+    lots = [lot(1, "opened", opening=-10), lot(2, "opened", opening=-11)]
+    fake_sources(monkeypatch, lots, {})
+    entries = [_step_entry(lots[0], step="board_date"), _step_entry(lots[1], current_step="evaluation_report")]
+    _fake_batch(monkeypatch, lambda ids, n: LotRiskStepBatch(lots=entries, failed=[], run_info=run_info()), [])
+    ctx = load_context(f(), include_risk=True)
+    assert ctx.blocking_steps == {"1": "board_date", "2": "evaluation_report"}
+
+
+def test_path_failure_keeps_risk_without_step(monkeypatch):
+    from modules.insights.dashboard_timeline import build_watchlist
+    lots = [lot(1, "opened", opening=-10)]
+    fake_sources(monkeypatch, lots, {})
+    entry = _step_entry(lots[0], current_step="opening", path_error="ZeroDivisionError")
+    _fake_batch(monkeypatch, lambda ids, n: LotRiskStepBatch(lots=[entry], failed=[], run_info=run_info()), [])
+    ctx = load_context(f(), include_risk=True)
+    assert "1" in ctx.risks and "1" not in ctx.risk_failures
+    assert ctx.blocking_steps["1"] is None
+    row = build_watchlist(ctx).rows[0]
+    assert row.risk_status == "computed" and row.risk == entry.risk.risk and row.blocking_step is None
+
+
+@pytest.mark.parametrize("count,sizes", [(4, [2, 2]), (5, [2, 2, 1])])
+def test_batch_is_called_in_bounded_chunks(monkeypatch, count, sizes):
+    monkeypatch.setattr(proc_or, "MAX_LOTS_PER_CALL", 2)
+    lots = [lot(n, "opened", opening=-10) for n in range(1, count + 1)]
+    fake_sources(monkeypatch, lots, {})
+    calls: list = []
+    infos = []
+
+    def make(ids, n):
+        infos.append(run_info(thin_steps=(f"call{n}",)))
+        return LotRiskStepBatch(lots=[_step_entry(x, step="board_date") for x in lots if x.id in ids],
+                                failed=[], run_info=infos[-1])
+
+    _fake_batch(monkeypatch, make, calls)
+    ctx = load_context(f(), include_risk=True)
+    assert [len(c["ids"]) for c in calls] == sizes
+    assert [i for c in calls for i in c["ids"]] == [x.id for x in lots]
+    assert all(c["lots"] == lots and c["as_of"] == AS_OF and c["settings"] == ctx.settings for c in calls)
+    assert ctx.run_info is infos[0]
+    assert len(ctx.risks) == count
+
+
+def test_every_chunk_is_kept_on_450_lots(monkeypatch):
+    from modules.proc_contracts.contract import STEPS
+    lots = [lot(n, "opened", opening=-10) for n in range(1, 451)]
+    fake_sources(monkeypatch, lots, {})
+    index = {x.id: i for i, x in enumerate(lots)}
+    by_id = {x.id: x for x in lots}
+    calls: list = []
+
+    def make(ids, n):
+        return LotRiskStepBatch(
+            lots=[_step_entry(by_id[i], step=STEPS[index[i] % len(STEPS)]) for i in ids[1:]],
+            failed=[proc_or.LotRiskFailure(lot_id=ids[0], error="TypeError")], run_info=run_info())
+
+    _fake_batch(monkeypatch, make, calls)
+    ctx = load_context(f(), include_risk=True)
+    assert [len(c["ids"]) for c in calls] == [200, 200, 50]
+    failed = {calls[0]["ids"][0], calls[1]["ids"][0], calls[2]["ids"][0]}
+    expected = [x.id for x in lots if x.id not in failed]
+    assert len(ctx.risks) == 447 and sorted(ctx.risks) == sorted(expected)
+    assert ctx.blocking_steps == {i: STEPS[index[i] % len(STEPS)] for i in expected}
+    assert ctx.risk_failures == {i: "TypeError" for i in failed}
+
+
+def test_empty_eligible_set_still_returns_run_info(monkeypatch):
+    fake_sources(monkeypatch, [lot(1, "opened")], {})
+    calls: list = []
+    _fake_batch(monkeypatch, lambda ids, n: LotRiskStepBatch(lots=[], failed=[], run_info=run_info()), calls)
+    ctx = load_context(f(), include_risk=True)
+    assert [c["ids"] for c in calls] == [[]]
+    assert ctx.run_info is not None
+
+
+def test_risks_equal_the_risk_only_batch(monkeypatch):
+    real = proc_or.lot_risks_and_steps
+    lots = [lot(1, "opened", opening=-20, sent_for_evaluation=-5), lot(2, "under_evaluation", opening=-40,
+            sent_for_evaluation=-12), lot(3, "opened", opening=-10)]
+    fake_sources(monkeypatch, lots, {})
+    monkeypatch.setattr(proc_or, "lot_risks_and_steps", real)
+    ctx = load_context(f(), include_risk=True)
+    expected = {r.lot_id: r for r in proc_or.lot_risks_for(
+        ["1", "2", "3"], ORSettings(), lots=lots, as_of=AS_OF).risks}
+    assert expected and ctx.risks == expected
 
 
 def test_loader_keeps_alerts_of_selected_lots_only(monkeypatch):

@@ -11,7 +11,7 @@ from modules.identity.testing import signed_in_client
 from modules.insights.contract import RISK_READERS
 from modules.proc_contracts import service
 from modules.proc_contracts.adapters.memory import InMemoryRepository
-from modules.proc_contracts.contract import PlanItem, PlanLinkDecision
+from modules.proc_contracts.contract import STEPS, PlanItem, PlanLinkDecision
 from modules.proc_contracts.tests.helpers import lot
 
 ROUTE = "/dashboard/rassed"
@@ -58,6 +58,10 @@ def test_planning_user_sees_risk(monkeypatch):
     assert body["simulation"]["seed"] == 42 and body["simulation"]["n_runs"] == 10000
     assert body["simulation"]["label"] == "simulé"
     assert body["summary"]["j120_expired"] == sum(row["expired"] for row in body["timeline"]["rows"])
+    watch = body["watchlist"]["rows"]
+    computed = [row for row in watch if row["risk_status"] == "computed"]
+    assert computed and all(row["blocking_step"] in STEPS for row in computed)
+    assert all(row["blocking_step"] is None for row in watch if row["risk_status"] == "expired")
 
 
 def test_non_planning_reader_gets_no_risk_field(monkeypatch):
@@ -69,6 +73,7 @@ def test_non_planning_reader_gets_no_risk_field(monkeypatch):
     assert body["summary"]["risk_not_computed"] is None
     assert body["timeline"]["rows"] and all(row["band"] is None and row["risk"] is None
                                             for row in body["timeline"]["rows"])
+    assert body["watchlist"]["rows"] and all(row["blocking_step"] is None for row in body["watchlist"]["rows"])
     assert not RISK_KEYS & _keys(body)
     ids = [(row["lot_id"], row["opening"], row["j120"]) for row in body["timeline"]["rows"]]
     assert ids == [(row["lot_id"], row["opening"], row["j120"]) for row in full["timeline"]["rows"]]

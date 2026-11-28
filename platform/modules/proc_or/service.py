@@ -176,12 +176,18 @@ def lot_risks_and_steps(lot_ids: list[str], s: ORSettings, lots: list[TenderLot]
             continue
         try:
             risk = lot_risk(t, ctx.as_of, ctx.settings, ctx.samples, ctx.cal)
-            path = (critical_path(t, ctx.as_of, ctx.settings, ctx.samples, ctx.cal)
-                    if t.status in OPEN_STATUSES else None)
-            out.append(LotRiskStep(lot_id=lot_id, risk=risk, critical_path=path))
         except Exception as exc:
-            log.warning("risk and step not computed for lot %s: %s", lot_id, type(exc).__name__)
+            log.warning("risk not computed for lot %s: %s", lot_id, type(exc).__name__)
             failed.append(LotRiskFailure(lot_id=lot_id, error=type(exc).__name__))
+            continue
+        path, path_error = None, None
+        if t.status in OPEN_STATUSES:
+            try:
+                path = critical_path(t, ctx.as_of, ctx.settings, ctx.samples, ctx.cal)
+            except Exception as exc:
+                log.warning("critical path not computed for lot %s: %s", lot_id, type(exc).__name__)
+                path_error = type(exc).__name__
+        out.append(LotRiskStep(lot_id=lot_id, risk=risk, critical_path=path, path_error=path_error))
     return LotRiskStepBatch(lots=out, failed=failed, run_info=ctx.run_info())
 
 

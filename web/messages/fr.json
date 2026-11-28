@@ -467,7 +467,21 @@
         "overrunDays": "Dépassement (jours)",
         "band": "Niveau",
         "risk": "Risque",
+        "blocking": "Étape bloquante",
         "reason": "Remarque"
+      },
+      "blocking": {
+        "label": "Étape bloquante : {step}",
+        "expired": "Offres expirées, contrat non signé",
+        "steps": {
+          "tuneps_insertion": "insertion sur TUNEPS",
+          "opening": "ouverture des offres",
+          "sent_for_evaluation": "envoi pour évaluation",
+          "evaluation_report": "évaluation des offres",
+          "commission_submission": "passage en commission",
+          "board_date": "conseil d'administration",
+          "signature_date": "signature"
+        }
       }
     },
     "ledger": {

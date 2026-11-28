@@ -109,3 +109,21 @@ def test_j90_alone_missing_after_j60_is_unknown():
 
 def test_j90_reached_is_critical_even_without_j60():
     assert watch_at(95, blank=("j60",)).band == "critical"
+
+
+def test_blocking_step_only_on_computed_rows():
+    ok, expired, failed = lot(1, opening=-10), lot(2, opening=-130), lot(3, opening=-10)
+    steps = {x.id: "evaluation_report" for x in (ok, expired, failed)}
+    ctx = context([ok, expired, failed], risks={ok.id: risk(ok, 1, 2, 3)}, failures={failed.id: "ValueError"},
+                  steps=steps)
+    rows = {r.lot_id: r for r in build_watchlist(ctx).rows}
+    assert rows["1"].risk_status == "computed" and rows["1"].blocking_step == "evaluation_report"
+    assert rows["2"].risk_status == "expired" and rows["2"].blocking_step is None
+    assert rows["3"].risk_status == "simulation_failed" and rows["3"].blocking_step is None
+
+
+def test_restricted_watch_rows_have_no_blocking_step():
+    lots = [lot(1, opening=-10), lot(2, opening=-130)]
+    ctx = context(lots, include_risk=False, steps={x.id: "board_date" for x in lots})
+    rows = build_watchlist(ctx).rows
+    assert rows and all(r.blocking_step is None for r in rows)
