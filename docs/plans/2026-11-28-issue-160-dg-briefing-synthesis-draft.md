@@ -204,6 +204,20 @@ figures on the same day give the same pending draft (a double click creates noth
 a new draft, so a returned draft is never stale against the data it was asked on. Tests:
 `test_same_figures_same_pending_draft`, `test_changed_figures_new_draft`.
 
+**Read restriction rule (dispatcher ruling).** A `dg_synthesis` draft holds risk scores, so only a role of
+`SYNTHESIS_READER_ROLES` (a copy of `insights` `RISK_READERS`: `procurement_officer`, `committee_secretariat`,
+`director_general`, pinned equal by a test) may read, list or download one; this is enforced server side, per
+kind, in the drafts HTTP adapter, on top of the route's `READ_TENDERS`. `contract.KIND_READERS: dict[DraftKind,
+frozenset[Role]] = {"dg_synthesis": SYNTHESIS_READER_ROLES}` (kinds absent from it keep the route's roles) and
+`contract.may_read(kind, roles) -> bool`. In `adapters/http.py`: `GET /drafts/{id}` and `GET /drafts/{id}/document`
+return 403 « Votre profil ne permet pas de lire ce projet. » when `may_read` is false (checked after loading the
+draft, before any field or byte is returned); `GET /drafts?kind=dg_synthesis` returns 403 for such a role; `GET
+/drafts` without a kind filter omits the drafts that role may not read (the `limit` applies before the filter, so
+the page can be shorter). The routes that return a draft after a write (`edit`, `validate`, `discard`) are open
+only to `DRAFT_EDITORS` / `DRAFT_VALIDATORS`, both pinned as subsets of `SYNTHESIS_READER_ROLES`. Tests (U2):
+`test_dg_synthesis_read_refused_outside_risk_readers` and the subset tests. The briefing route's own risk
+exposure predates this issue and is out of scope (filed separately by the dispatcher).
+
 **Data unavailable rule.** If `list_tenders` or `list_alerts` raises, `dg_synthesis` raises `DraftRejected(
 "Les données des marchés sont indisponibles : synthèse non préparée.")` and stores nothing (route 409). Test:
 `test_no_draft_when_data_unavailable`.
@@ -255,7 +269,8 @@ installs anything or starts a service. Web commands run from `web/` with the exi
   - `contract.py`: add `"dg_synthesis"` to `DraftKind` and `DRAFT_KINDS`; `EDITABLE_FIELDS["dg_synthesis"] =
     {"observations"}`; `REQUIRED_FIELDS["dg_synthesis"]` = every field of the table in the Approach except
     `observations`; `def dg_synthesis(*, created_by: str = "system", now: datetime | None = None) -> Draft` with a
-    lazy `from modules.proc_drafts import synthesis`; update the module docstring's kind count.
+    lazy `from modules.proc_drafts import synthesis`; `SYNTHESIS_READER_ROLES`, `KIND_READERS` and `may_read`
+    (read restriction rule); update the module docstring's kind count.
   - `synthesis.py`: `OR_SETTINGS: ORSettings | None = None` (tests lower `n_runs`), `CRITICAL_THRESHOLD = 0.5`,
     `MAX_LINES = 10`, `STEP_FR`, `STEP_UNDETERMINED_FR`, `MILESTONE_FR`, `URGENT_LEVELS = frozenset({"escalation",
     "overdue"})` (the dashboard's value, `insights/dashboard_timeline.py:16`), `build_fields(as_of) -> dict`, `fingerprint(
@@ -284,7 +299,9 @@ installs anything or starts a service. Web commands run from `web/` with the exi
     event `proc_drafts.draft_created` with source `record:portfolio:…`, `details` keys only);
   - `test_same_figures_same_pending_draft`, `test_changed_figures_new_draft`;
   - `test_no_draft_when_data_unavailable`;
-  - `test_only_observations_editable` (editing `critical` is refused).
+  - `test_only_observations_editable` (editing `critical` is refused);
+  - `test_may_read_by_kind` (`dg_synthesis`: true for the three reader roles, false for `finance`, `technical`,
+    `evaluation_member`, `legal_admin`; every other kind: true for any role, the route decides).
   `tests/test_store_sql.py` needs no edit: it compares the database check with `DRAFT_KINDS`.
 - **Done when:** `cd platform && $VENV/bin/pytest modules/proc_drafts -rs` is green, including
   `test_store_sql.py` against the given PostgreSQL, and `$VENV/bin/lint-imports` passes.
@@ -300,7 +317,11 @@ installs anything or starts a service. Web commands run from `web/` with the exi
   actor.id)` and mapping `DraftNotFound`/`DraftRejected` through `_errors`. `access.py`: `("POST",
   "/drafts/dg-syntheses"): DRAFT_EDITORS` next to the other draft lines. `test_access.py`: add the line to
   `LITERAL_MATRIX` with `_PLAN`, and change the draft term of the pinned count from `9` to `10`. `README.md`: one
-  line for the route in the proc_drafts section.
+  line for the route in the proc_drafts section. Read restriction rule in `adapters/http.py`: in the handlers of
+  `GET /drafts`, `GET /drafts/{draft_id}` and `GET /drafts/{draft_id}/document`, read the session roles from
+  `request.state.user` and apply `contract.may_read` as the Approach states (403 on a single draft or document and
+  on an explicit `kind=dg_synthesis`; omit unreadable drafts from an unfiltered list). No `access.py` change for
+  these routes.
 - **Tests** (`test_api_drafts.py`):
   - `test_dg_synthesis_role_matrix`: 401 without session; 403 for `finance`, `technical`, `evaluation_member`,
     `legal_admin`; 201 for `procurement_officer`, `committee_secretariat`, `director_general`, with `kind ==
@@ -308,7 +329,13 @@ installs anything or starts a service. Web commands run from `web/` with the exi
   - `test_dg_synthesis_rejects_extra_body_field` (422).
   - `test_dg_synthesis_data_unavailable_is_409` (`list_tenders` monkeypatched to raise).
   - `test_dg_synthesis_document_downloads` (GET document: DOCX media type, attachment file name).
-  - `test_synthesis_creators_may_read_risk`: `DRAFT_EDITORS <= insights RISK_READERS` (the synthesis carries risk).
+  - `test_dg_synthesis_read_refused_outside_risk_readers`: a synthesis created by a DG; a `finance` user (in
+    `READ_TENDERS`, not in `RISK_READERS`) gets 403 on `GET /drafts/{id}` and on `GET /drafts/{id}/document`, 403 on
+    `GET /drafts?kind=dg_synthesis`, and an unfiltered `GET /drafts` without the synthesis but with a reminder
+    draft created in the same test; a `director_general` gets 200 on all three. A reminder draft stays readable by
+    `finance` (no regression).
+  - `test_synthesis_creators_may_read_risk`: `DRAFT_EDITORS <= RISK_READERS` and `DRAFT_VALIDATORS <=
+    RISK_READERS` (insights), and `SYNTHESIS_READER_ROLES == RISK_READERS`.
   - `test_briefing_route_unchanged`: `POLICY[("POST", "/assistant/briefing")] == READ_TENDERS`.
 - **Done when:** `cd platform && $VENV/bin/pytest app/tests/test_access.py app/tests/test_api_drafts.py -rs` and
   `$VENV/bin/lint-imports` are green.
@@ -483,8 +510,11 @@ installs anything or starts a service. Web commands run from `web/` with the exi
   a new literal value changes neither. `GET /drafts` lists the new kind; no web screen lists drafts.
 - **Schema:** `proc_drafts.drafts.ck_drafts_kind` widened by `proc_drafts_0004`; downgrade fails loudly while a
   `dg_synthesis` row exists (as 0003). No table added.
-- **Roles:** creation `DRAFT_EDITORS` (= `RISK_READERS` today, pinned by U2); reading drafts and the document
-  stays `READ_TENDERS` as for every draft; the screen uses `/assistant/briefing`'s `READ_TENDERS`.
+- **Roles:** creation `DRAFT_EDITORS` (= `RISK_READERS` today, pinned by U2); reading, listing and downloading a
+  `dg_synthesis` draft restricted to `RISK_READERS` per kind in the drafts adapter (other kinds keep
+  `READ_TENDERS`); the screen uses `/assistant/briefing`'s `READ_TENDERS` and shows the button and the download
+  link only to `DRAFT_EDITORS`. Consumers of `GET /drafts`: no web screen; API clients outside the reader roles
+  stop seeing synthesis drafts in unfiltered lists.
 - **Access tests:** `app/tests/test_access.py` (matrix and count), `web/tests/assistant.test.ts` unchanged.
 - **Screens:** a fifth Rassed tab; at narrow width the tabs already wrap (no layout change). Shared files edited
   additively: `rassed-tabs.tsx` (one entry), `messages/*.json` (new keys), `lib/api.ts` (one new export).
@@ -494,12 +524,12 @@ installs anything or starts a service. Web commands run from `web/` with the exi
 
 ## Risks and open questions
 
-- Non-blocking: the briefing route serves risk to every `READ_TENDERS` role while the dashboard hides it from
-  roles outside `RISK_READERS`, and any `READ_TENDERS` role can download a draft document. Proceeding as ruled
-  (the route's roles); a follow-up can align them.
+- Ruled: a `dg_synthesis` draft is readable only by `RISK_READERS` (read restriction rule). The briefing
+  route's own risk exposure to every `READ_TENDERS` role predates this issue; the dispatcher files it separately.
 - Non-blocking: if the parity test (U3) shows the dashboard's alert count or a risk differing from the
   synthesis, the build stops and the difference goes to the decision-maker rather than changing the rule.
-- Non-blocking: Arabic Word document is out of scope (all drafts are French); follow-up if wanted.
+- Ruled: the Word document is French only, like every draft. The replaced suggested question (« marché 12 »)
+  is accepted.
 - Open issues, none blocking: #53 (tender file screen; no link here), #146 (batched risk call; switching the
   synthesis and the briefing to it is a follow-up), #155 (conversation id; follow-up).
 
