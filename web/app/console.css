@@ -331,10 +331,7 @@ html[dir="rtl"] .icon-button .console-icon {
 }
 
 .dashboard .filter-fields :is(select, input) {
-  min-width: 9rem;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--canvas);
+  min-width: 10rem;
 }
 
 .dashboard .filter-actions button {

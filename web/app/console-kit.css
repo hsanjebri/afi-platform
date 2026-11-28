@@ -1,0 +1,651 @@
+/*
+ * Console element kit (kata w6gb), modelled on the Star Admin 2 admin template: Manrope type, flat
+ * white cards (8px, no shadow, 24px padding), solid buttons, light-bordered inputs, pastel badges with
+ * dark text, quiet tables with small grey column heads, soft chart grids. AFI colours throughout:
+ * navy is the primary, light blue the secondary series, the brand orange and red keep their meaning.
+ * Loaded after globals.css and console.css; rules are scoped to .workspace so they outrank the
+ * single-class rules of the older screens without !important.
+ */
+:root {
+  --font: var(--font-manrope), Arial, "Helvetica Neue", Helvetica, sans-serif;
+  --canvas: #f4f5f7;
+  --line: #e4e7ec;
+  --ink: #1f1f1f;
+  --ink-soft: #6b6f76;
+  --ink-faint: #a3a3a3;
+  --radius-panel: 8px;
+  --radius-control: 6px;
+  --control-height: 2.75rem;
+
+  /* Badge pairs: pastel ground, dark text of the same hue */
+  --badge-navy-bg: #dbe8f3;
+  --badge-navy-fg: #124a74;
+  --badge-blue-bg: #d4f1fb;
+  --badge-blue-fg: #075f7a;
+  --badge-green-bg: #ccebd8;
+  --badge-green-fg: #00632a;
+  --badge-orange-bg: #fbe2cd;
+  --badge-orange-fg: #8a4210;
+  --badge-red-bg: #fcdcd2;
+  --badge-red-fg: #a83510;
+  --badge-grey-bg: #eceef1;
+  --badge-grey-fg: #4a4f57;
+}
+
+body {
+  color: var(--ink);
+}
+
+/* ---------- Type ---------- */
+.workspace {
+  font-size: 0.9rem;
+}
+
+.topbar-heading h1 {
+  font-size: 1.75rem;
+  font-weight: 400;
+  color: var(--ink-faint);
+}
+
+.topbar-heading h1 strong {
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.topbar-heading p {
+  margin-block-start: 2px;
+  color: var(--ink-faint);
+  font-size: 0.95rem;
+}
+
+.workspace :is(h2, h3) {
+  color: var(--ink);
+  letter-spacing: -0.005em;
+}
+
+.workspace .panel h2,
+.workspace .tile > * > :is(figcaption, .chart-title, h2):first-child,
+.workspace .tile > * > figcaption > strong {
+  font-size: 1rem;
+  font-weight: 800;
+  color: var(--ink);
+}
+
+.workspace :is(.muted, .plan-lede, .register-lede, .exec-lede, .save-lede, .watchlist-heading) {
+  color: var(--ink-soft);
+}
+
+/* Sidebar in the template's voice: bold 13px links, small caps-style group labels */
+.sidebar nav a {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: #484848;
+}
+
+.sidebar-area {
+  padding-block: var(--space-4) var(--space-2);
+}
+
+.sidebar-area-name,
+.sidebar-group {
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #404040;
+}
+
+.sidebar-area .console-icon {
+  width: 16px;
+  height: 16px;
+}
+
+/* ---------- Cards ---------- */
+.workspace :is(.panel, .tile),
+.dashboard .filter-bar fieldset,
+.planner .ledger,
+.register-list {
+  border: 0;
+  border-radius: var(--radius-panel);
+  background: var(--white);
+  box-shadow: none;
+}
+
+.workspace :is(.panel, .tile) {
+  padding: 1.5rem;
+}
+
+/* ---------- Buttons ---------- */
+.console .workspace :where(.button, .ack-submit, .ack-open, .filter-actions button, button[type="submit"]:not(.icon-button)) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: 2.6rem;
+  padding: 0 1.4rem;
+  border: 1px solid var(--fir);
+  border-radius: 5px;
+  background: var(--fir);
+  color: var(--white);
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  line-height: 1;
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease,
+    transform 120ms var(--ease-out);
+}
+
+.console .workspace :where(.button, .ack-submit, .ack-open, .filter-actions button, button[type="submit"]:not(.icon-button)):active {
+  transform: scale(0.98);
+}
+
+@media (hover: hover) {
+  .console .workspace :where(.button, .ack-submit, .filter-actions button, button[type="submit"]:not(.icon-button)):hover {
+    background: var(--fir-deep);
+    border-color: var(--fir-deep);
+  }
+}
+
+.workspace :is(.button, .ack-submit, button):disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  transform: none;
+}
+
+/* Outline button: opens a step without committing ("Prendre en compte") */
+.console .workspace .ack-open {
+  min-height: 2.2rem;
+  padding-inline: 1rem;
+  background: var(--white);
+  border-color: #cadcf0;
+  color: var(--fir);
+  font-size: 0.8rem;
+}
+
+@media (hover: hover) {
+  .console .workspace .ack-open:hover {
+    background: var(--navy-tint);
+    border-color: var(--fir);
+  }
+}
+
+/* Light button: the secondary choice next to a primary one (cancel, new conversation) */
+.workspace :is(.ack-actions .button-link, button[value="new"]) {
+  min-height: 2.6rem;
+  padding: 0 1.4rem;
+  border: 1px solid #e9e9e9;
+  border-radius: 5px;
+  background: #e9e9e9;
+  color: #1e283d;
+  font-size: 0.85rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+@media (hover: hover) {
+  .workspace :is(.ack-actions .button-link, button[value="new"]):hover {
+    background: #dcdcdc;
+    border-color: #dcdcdc;
+  }
+}
+
+/* Plain text links stay links */
+.workspace .filter-actions a,
+.workspace .save-back {
+  color: var(--ochre);
+  font-weight: 600;
+  font-size: 0.85rem;
+}
+
+/* ---------- Form controls ---------- */
+.workspace label {
+  color: var(--ink);
+  font-size: 0.8rem;
+  font-weight: 500;
+}
+
+.console .workspace :where(input:not([type="radio"], [type="checkbox"], [type="range"], [type="hidden"]), select, textarea) {
+  min-height: var(--control-height);
+  padding: 0 0.9rem;
+  border: 1px solid #dee2e6;
+  border-radius: var(--radius-control);
+  background: var(--white);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 500;
+  transition:
+    border-color 150ms ease,
+    box-shadow 150ms ease;
+}
+
+.console .workspace textarea {
+  min-height: 5.5rem;
+  padding: 0.75rem 0.9rem;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.console .workspace select {
+  padding-inline-end: 2.25rem;
+  appearance: none;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--ink-soft) 50%),
+    linear-gradient(135deg, var(--ink-soft) 50%, transparent 50%);
+  background-position:
+    calc(100% - 1.05rem) 52%,
+    calc(100% - 0.75rem) 52%;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+  cursor: pointer;
+}
+
+html[dir="rtl"] .console .workspace select {
+  padding-inline: 0.9rem 2.25rem;
+  background-position:
+    0.75rem 52%,
+    1.05rem 52%;
+}
+
+.workspace :is(input, select, textarea)::placeholder {
+  color: #b5b9bf;
+  font-weight: 400;
+}
+
+.console .workspace :is(input, select, textarea):focus-visible {
+  outline: none;
+  border-color: var(--fir);
+  box-shadow: 0 0 0 3px rgba(23, 89, 139, 0.14);
+}
+
+.workspace :is(input[type="radio"], input[type="checkbox"], input[type="range"]) {
+  accent-color: var(--fir);
+}
+
+.workspace fieldset {
+  min-width: 0;
+}
+
+/* Legal assistant: question, then two short fields and the buttons on one line */
+.workspace .assistant form label {
+  display: grid;
+  gap: 0.4rem;
+}
+
+/* ---------- Pills used as filters (alert views and levels) ---------- */
+.workspace :is(.register-views, .register-levels) a {
+  min-height: 2.2rem;
+  align-items: center;
+  padding: 0 0.9rem;
+  border: 1px solid #dfdfdf;
+  border-radius: var(--radius-control);
+  background: var(--white);
+  color: #212121;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.workspace .register-views a[aria-current="page"] {
+  background: var(--fir);
+  border-color: var(--fir);
+  color: var(--white);
+}
+
+.workspace .register-levels a[aria-current="true"] {
+  background: var(--navy-tint);
+  border-color: var(--fir);
+  color: var(--fir);
+  box-shadow: none;
+}
+
+/* ---------- Badges ---------- */
+.console .workspace :where(.entry-level, .entry-flag, .plan-tag, .risk-chip, .exec-status, .reco-tag, .sample-tag, .watch-band, .stamp, .assistant-badges span) {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  width: fit-content;
+  padding: 3px 8px;
+  border: 0;
+  outline: 0;
+  border-radius: var(--radius-control);
+  background: var(--badge-grey-bg);
+  color: var(--badge-grey-fg);
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.4;
+  transform: none;
+  white-space: nowrap;
+}
+
+.workspace :is(.tone-critical, .risk-high, .tag-lost, .watch-expired, .watch-critical) :is(.entry-level, .exec-status, .watch-band),
+.workspace :is(.risk-chip.risk-high, .plan-tag.tag-lost, .exec-status.tone-critical) {
+  background: var(--badge-red-bg);
+  color: var(--badge-red-fg);
+}
+
+.workspace :is(.tone-watch, .watch-watch) :is(.entry-level, .exec-status, .watch-band),
+.workspace :is(.risk-chip.risk-watch, .exec-status.tone-watch, .entry-flag) {
+  background: var(--badge-orange-bg);
+  color: var(--badge-orange-fg);
+}
+
+.workspace :is(.tone-safe, .watch-safe) :is(.entry-level, .exec-status, .watch-band),
+.workspace :is(.risk-chip.risk-low, .plan-tag.tag-saved, .exec-status.tone-safe) {
+  background: var(--badge-green-bg);
+  color: var(--badge-green-fg);
+}
+
+.workspace .tone-info :is(.entry-level, .exec-status),
+.workspace :is(.sample-tag, .reco-tag) {
+  background: var(--badge-blue-bg);
+  color: var(--badge-blue-fg);
+}
+
+/* "Pris en compte" is a done state, no longer a rubber stamp */
+.console .workspace .stamp {
+  background: var(--badge-green-bg);
+  color: var(--badge-green-fg);
+  font-family: inherit;
+}
+
+/* ---------- Alert register: rows of a quiet list ---------- */
+.workspace .register-list {
+  padding: 0.5rem 1.5rem;
+}
+
+.workspace .entry {
+  padding: 1rem 0;
+  padding-inline-start: 1rem;
+  border-block-start: 1px solid #edf0f3;
+  animation: none;
+}
+
+.workspace .entry::before {
+  inset-block: 1rem;
+  width: 3px;
+  border-radius: 3px;
+}
+
+.workspace .entry-lot {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.workspace .entry-milestone {
+  color: var(--ink-soft);
+}
+
+.workspace .entry-gauge {
+  height: 5px;
+  border-radius: 7px;
+  background: #e9ecef;
+}
+
+.workspace .entry-gauge span {
+  border-radius: 7px;
+}
+
+/* ---------- Tables ---------- */
+.workspace table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8rem;
+}
+
+.workspace :is(th, td) {
+  padding: 0.85rem 0.75rem;
+  padding-inline-start: 0;
+  border: 0;
+  border-block-end: 1px solid #dee2e6;
+  text-align: start;
+  vertical-align: middle;
+}
+
+.workspace thead th,
+.workspace table tr:first-child th {
+  padding-block: 1rem;
+  color: var(--ink-faint);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  background: none;
+}
+
+.workspace td {
+  color: #5f636a;
+}
+
+.workspace tbody tr:last-child :is(td, th) {
+  border-block-end: 0;
+}
+
+.workspace caption {
+  caption-side: top;
+  text-align: start;
+  padding-block-end: 0.5rem;
+  color: var(--ink);
+  font-weight: 700;
+}
+
+/* "Voir les données" / "Hypothèses du calcul": a small light toggle, then the table in a card well */
+.workspace :is(.data-table, .plan-assumptions) > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 2rem;
+  padding: 0 0.8rem;
+  border: 1px solid #dfdfdf;
+  border-radius: var(--radius-control);
+  background: var(--white);
+  color: var(--ink);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+}
+
+.workspace :is(.data-table, .plan-assumptions) > summary::-webkit-details-marker {
+  display: none;
+}
+
+.workspace :is(.data-table, .plan-assumptions) > summary::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-inline-end: 1.5px solid currentColor;
+  border-block-end: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform 150ms ease;
+}
+
+html[dir="rtl"] .workspace :is(.data-table, .plan-assumptions) > summary::before {
+  transform: rotate(135deg);
+}
+
+.workspace :is(.data-table, .plan-assumptions)[open] > summary::before {
+  transform: rotate(45deg);
+}
+
+.workspace .data-table[open] > :not(summary) {
+  margin-block-start: 0.75rem;
+  overflow-x: auto;
+}
+
+/* ---------- Charts: soft grids, small grey axis text, rounded bars ---------- */
+.workspace svg :is(.tick, .tl-label, .axis-label, .datum) {
+  font-family: var(--font);
+}
+
+.workspace svg :is(.tick, .tl-label, .axis-label) {
+  fill: #9a9ea5;
+}
+
+.workspace svg :is(.grid, .gridline, .tl-grid, .grid-line) {
+  stroke: #eef0f3;
+}
+
+.workspace .tl-svg rect,
+.workspace .plan-gap rect,
+.workspace .durations-chart rect {
+  rx: 3px;
+}
+
+.workspace .tile .tl-rows {
+  border: 0;
+  background: var(--white);
+}
+
+/* Progress and plan gauges: the template's thin rounded track */
+.workspace :is(.ruler-track, .entry-gauge, .watch-gauge) {
+  border-radius: 7px;
+}
+
+/* ---------- Key figures, template style: grey label, then a firm number ---------- */
+.dashboard .ledger-label,
+.planner .ledger-label {
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: #999;
+}
+
+.dashboard .ledger-cell .counter,
+.planner .ledger-cell .counter {
+  font-size: 1.9rem;
+  font-weight: 700;
+  color: var(--fir);
+}
+
+.dashboard .filter-bar legend {
+  color: var(--ink);
+  font-weight: 800;
+}
+
+.dashboard .ledger-cell-watched .counter {
+  color: var(--boundary);
+}
+
+.planner .ledger .ledger-cell {
+  display: flex;
+  flex-direction: column;
+}
+
+.planner .ledger-label {
+  order: 1;
+}
+
+.planner .ledger .counter {
+  order: 2;
+}
+
+.planner .ledger-hint {
+  order: 3;
+}
+
+/* ---------- Legal assistant form: question full width, two number fields, then the buttons ---------- */
+.workspace .assistant > form {
+  display: grid;
+  grid-template-columns: minmax(0, 15rem) minmax(0, 15rem) 1fr;
+  column-gap: 1rem;
+  row-gap: 0.45rem;
+  align-items: end;
+}
+
+.workspace .assistant > form > :is(label:nth-of-type(1), textarea, p) {
+  grid-column: 1 / -1;
+}
+
+.workspace .assistant > form > textarea {
+  width: 100%;
+  min-height: 7rem;
+}
+
+.workspace .assistant > form > p {
+  margin: 0 0 0.6rem;
+  color: var(--ink-soft);
+  font-size: 0.78rem;
+}
+
+.workspace .assistant > form > label:nth-of-type(2) {
+  grid-column: 1;
+  grid-row: 4;
+}
+
+.workspace .assistant > form > input[name="tender"] {
+  grid-column: 1;
+  grid-row: 5;
+}
+
+.workspace .assistant > form > label:nth-of-type(3) {
+  grid-column: 2;
+  grid-row: 4;
+}
+
+.workspace .assistant > form > input[name="lot"] {
+  grid-column: 2;
+  grid-row: 5;
+}
+
+.workspace .assistant > form > button {
+  grid-row: 6;
+  grid-column: 1;
+  justify-self: start;
+  margin-block-start: 0.9rem;
+}
+
+.workspace .assistant > form > button[value="new"] {
+  grid-column: 2;
+}
+
+/* Execution: the typed-figures form fills its card */
+.workspace .exec-form input {
+  width: 100%;
+}
+
+.workspace .exec-form .button {
+  justify-self: start;
+  margin-block-start: 0.5rem;
+}
+
+@media (max-width: 48rem) {
+  .workspace .assistant > form {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
+/* Legal assistant: question card and answer cards spaced like the rest; one badge colour per rule kind */
+.workspace .assistant {
+  display: grid;
+  gap: 1.5rem;
+}
+
+.workspace .assistant-badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-inline-start: 4px;
+}
+
+.workspace .entry-flag.assistant-label-legal {
+  background: var(--badge-navy-bg);
+  color: var(--badge-navy-fg);
+}
+
+.workspace .entry-flag.assistant-label-contractual {
+  background: var(--badge-blue-bg);
+  color: var(--badge-blue-fg);
+}
+
+.workspace .entry-flag.assistant-label-internal {
+  background: var(--badge-grey-bg);
+  color: var(--badge-grey-fg);
+}
+
+.workspace .entry-flag.assistant-label-recommendation {
+  background: var(--badge-green-bg);
+  color: var(--badge-green-fg);
+}

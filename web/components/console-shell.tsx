@@ -51,9 +51,7 @@ export async function ConsoleShell({
   const roles = new Intl.ListFormat(locale, { type: "conjunction" }).format(user.roles.map((r) => t(`roles.${r}`)));
   const now = new Date();
   const hour = Number(new Intl.DateTimeFormat("en-GB", { hour: "numeric", hour12: false, timeZone: TIME_ZONE }).format(now));
-  const greeting = t(hour >= 18 || hour < 4 ? "shell.greetingEvening" : "shell.greetingMorning", {
-    name: user.display_name,
-  });
+  const greeting = t(hour >= 18 || hour < 4 ? "shell.greetingEvening" : "shell.greetingMorning");
   const today = new Intl.DateTimeFormat(locale === "ar" ? "ar-TN" : "fr-FR", {
     weekday: "long",
     day: "numeric",
@@ -109,7 +107,9 @@ export async function ConsoleShell({
       <div className="workspace">
         <header className="topbar">
           <div className="topbar-heading">
-            <h1>{greeting}</h1>
+            <h1>
+              <span className="greeting">{greeting}</span> <strong>{user.display_name}</strong>
+            </h1>
             <p>{t(`areaHints.${area}`)}</p>
           </div>
           <div className="topbar-tools">

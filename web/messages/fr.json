@@ -43,8 +43,8 @@
     "noAreaBody": "Votre compte n'a accès à aucun espace pour le moment. Contactez l'administrateur.",
     "unavailableTitle": "Service indisponible",
     "unavailableBody": "Le service d'identification ne répond pas. Réessayez dans un instant.",
-    "greetingMorning": "Bonjour, {name}",
-    "greetingEvening": "Bonsoir, {name}",
+    "greetingMorning": "Bonjour,",
+    "greetingEvening": "Bonsoir,",
     "today": "Aujourd’hui",
     "otherAreas": "Autres espaces",
     "screens": "Écrans"

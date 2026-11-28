@@ -43,8 +43,8 @@
     "noAreaBody": "حسابك لا يملك حاليًا صلاحية أي فضاء. اتصل بالمشرف.",
     "unavailableTitle": "الخدمة غير متاحة",
     "unavailableBody": "خدمة التعريف لا تستجيب. أعد المحاولة بعد قليل.",
-    "greetingMorning": "صباح الخير، {name}",
-    "greetingEvening": "مساء الخير، {name}",
+    "greetingMorning": "صباح الخير،",
+    "greetingEvening": "مساء الخير،",
     "today": "اليوم",
     "otherAreas": "فضاءات أخرى",
     "screens": "الشاشات"
