@@ -12,8 +12,8 @@ class TripleStore(Protocol):
     def query(self, prepared: PreparedQuery, *, max_rows: int) -> SelectResult | AskResult:
         """Run a prepared query; at most max_rows rows, `truncated` says when rows were dropped."""
 
-    def query_internal(self, prepared: PreparedQuery) -> SelectResult | AskResult:
-        """Internal read path (concepts paging): same timeout and size limits, no public row cap."""
+    def query_internal(self, prepared: PreparedQuery, *, timeout_s: float | None = None) -> SelectResult | AskResult:
+        """Internal read path (concepts paging): same timeout and size limits, no public row cap. `timeout_s` overrides the query timeout for this one call."""
 
     def ping(self) -> bool:
         """True when the store answers."""

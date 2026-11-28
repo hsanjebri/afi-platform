@@ -64,7 +64,7 @@ class MemoryStore:
     def query(self, prepared: PreparedQuery, *, max_rows: int) -> SelectResult | AskResult:
         return self._run(prepared, max_rows)
 
-    def query_internal(self, prepared: PreparedQuery) -> SelectResult | AskResult:
+    def query_internal(self, prepared: PreparedQuery, *, timeout_s: float | None = None) -> SelectResult | AskResult:
         return self._run(prepared, None)
 
     def ping(self) -> bool:

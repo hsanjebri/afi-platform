@@ -92,3 +92,9 @@ def test_never_loads_remote_graphs(monkeypatch):
     hand_built = PreparedQuery(text=f"SELECT * FROM <{EX}probe> WHERE {{ ?s ?p ?o }}", form="select")
     result = store.query(hand_built, max_rows=10)
     assert result.rows == []
+
+
+def test_query_internal_accepts_timeout_s():
+    store = MemoryStore()
+    result = store.query_internal(prepare("SELECT ?s WHERE { ?s <https://example.invalid/p> ?o }"), timeout_s=0.5)
+    assert result.rows == []
