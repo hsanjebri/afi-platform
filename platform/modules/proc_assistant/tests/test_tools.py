@@ -5,7 +5,7 @@ from datetime import date, datetime, timedelta
 
 import pytest
 
-from modules.agent.contract import ToolSpec  # noqa: F401  (the convention below mirrors modules/agent/tools.py)
+from modules.agent.contract import MAX_FACTS, ToolSpec  # noqa: F401  (the convention below mirrors modules/agent/tools.py)
 from modules.proc_assistant import labels, tools
 from modules.proc_assistant.tools import (
     AT_RISK_THRESHOLD, MAX_LINES, MAX_UNCOMPUTED_LINES, BriefingOutput, ContextOnly, TenderInput, WhatIfInput,
@@ -675,3 +675,55 @@ def test_tender_risk_called_once_per_tender(world, monkeypatch):
     world.raise_portfolio, world.raise_tender = False, set()
     tools.tender_status(tender=1, language="fr")
     assert calls == [1]
+
+
+# ---- the fact budget of the agent skeleton ------------------------------------------------------------------
+def _facts_in(out: BriefingOutput) -> int:
+    return 1 + len(out.items)
+
+
+@pytest.mark.parametrize("language", ["fr", "ar"])
+@pytest.mark.parametrize("total", [250, 1000, 5000])
+def test_uncomputable_lots_in_distinct_tenders_fit_the_fact_budget(world, total, language):
+    world.risks = [risk_of(n, None) for n in range(1, total + 1)]
+    world.risks += [risk_of(10_000 + k, 0.9 - 0.01 * k) for k in range(15)]       # 15 computed at-risk lots
+    out = tools.lots_at_risk(language=language)
+    assert _facts_in(out) <= MAX_FACTS
+    lines = lines_of(out)
+    assert lines[-1].startswith("Non listés") or lines[-1].startswith("غير مدرجة")
+    tender_lines = [x for x in lines if UNCOMPUTABLE_FR in x or UNCOMPUTABLE_AR in x]
+    further = lines[len(tender_lines)]
+    k = int(re.search(r"\d+", further).group(0))
+    assert len(tender_lines) + k == total                          # every tender is listed or counted
+    assert k > 0
+    assert f"{total} " in out.summary or f"{total}." in out.summary  # the summary keeps the full lot count
+    assert ("liste de surveillance du tableau de bord" in out.summary) if language == "fr" \
+        else ("قائمة المراقبة" in out.summary)
+
+
+def test_uncomputable_lots_that_fit_are_not_cut(world):
+    world.risks = [risk_of(n, None) for n in range(1, 200)]       # 199 tenders: exactly the room left
+    out = tools.lots_at_risk(language="fr")
+    assert len(out.items) == 199 and _facts_in(out) == MAX_FACTS
+    assert all(UNCOMPUTABLE_FR in x for x in lines_of(out)) and "surveillance" not in out.summary
+    world.risks.append(risk_of(300, None))       # 200 tenders: one too many
+    out = tools.lots_at_risk(language="fr")
+    assert _facts_in(out) <= MAX_FACTS and lines_of(out)[-1] == (
+        "2 autres AO ont des lots dont le risque n'est pas calculable")   # 198 listed + the line
+
+
+def test_every_list_tool_fits_the_fact_budget_at_its_worst(monkeypatch):
+    # save: MAX_LINES results, each with its head and two recommendations, plus the "not listed" line
+    results = [save_result(n=k, status="cannot_save", alternatives=["a", "b"]) for k in range(1, 400)]
+    monkeypatch.setattr(or_contract, "save_all", lambda *a, **k: results)
+    assert _facts_in(tools.save_all_options(language="fr")) <= MAX_FACTS
+    monkeypatch.setattr(or_contract, "schedule",
+                        lambda request: schedule_result([assignment(k) for k in range(1, 400)]))
+    assert _facts_in(tools.commission_schedule(language="fr")) <= MAX_FACTS
+    deltas = [LotDelta(lot_id=str(k), n=k, old_risk=0.7, new_risk=0.3, delta=-0.4, saved=True) for k in range(1, 400)]
+    monkeypatch.setattr(or_contract, "what_if", lambda request: what_if_result(deltas))
+    assert _facts_in(tools.what_if_evaluation(evaluation_max_days=5, language="fr")) <= MAX_FACTS
+    monkeypatch.setattr(contracts, "list_alerts", lambda *a, **k: [alert(n=k) for k in range(1, 400)])
+    monkeypatch.setattr(contracts, "list_stored_alerts", lambda *a, **k: [])
+    assert _facts_in(tools.current_alerts(language="fr")) <= MAX_FACTS
+    assert MAX_LINES * 3 + 2 <= MAX_FACTS          # the worst save answer, whatever the lines kept
