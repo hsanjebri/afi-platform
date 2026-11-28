@@ -257,45 +257,9 @@
     "alerts": "Alertes",
     "legal": "Assistant juridique",
     "sessions": "Séances",
-    "briefing": "Briefing DG",
-    "execution": "Exécution"
-  },
-  "briefing": {
-    "title": "Briefing DG",
-    "lede": "Posez une question sur les marchés à risque, les alertes ou le portefeuille. Les chiffres viennent du code ; rien n’est envoyé depuis Rassed.",
-    "notAllowed": "Le briefing est réservé aux profils qui consultent les marchés.",
-    "questionLabel": "Votre question",
-    "submit": "Poser la question",
-    "suggestionsTitle": "Questions suggérées",
-    "suggestions": {
-      "critical": "Quels marchés sont les plus critiques ?",
-      "alerts": "Quelles alertes sont en cours ?",
-      "save": "Que faire pour sauver les marchés à risque ?",
-      "portfolio": "Où en est le portefeuille ouvert ?"
-    },
-    "caption": {
-      "model": "Rédigé par le modèle, chiffres vérifiés par le code",
-      "code": "Réponse établie par le code"
-    },
-    "unavailableTitle": "Service indisponible",
-    "unavailableBody": "Le briefing n’a pas pu être établi pour le moment. Réessayez dans un instant.",
-    "errors": {
-      "invalid": "Question invalide : saisissez entre 1 et 4000 caractères.",
-      "forbidden": "Accès refusé : votre profil ne permet pas cette action.",
-      "unavailable": "Service indisponible : la plateforme ne répond pas. Réessayez dans un instant."
-    },
-    "synthesis": {
-      "prepare": "Préparer la synthèse DG",
-      "preparing": "Préparation en cours…",
-      "ready": "Synthèse préparée",
-      "label": "projet à valider",
-      "notSent": "Rien n’est envoyé depuis Rassed : la synthèse reste un projet à valider par une personne.",
-      "download": "Télécharger le document Word",
-      "noData": "Synthèse impossible : les données du portefeuille ne sont pas disponibles.",
-      "forbidden": "Accès refusé : votre profil ne permet pas de préparer la synthèse.",
-      "unavailable": "Service indisponible : la synthèse n’a pas pu être préparée. Réessayez dans un instant."
-    },
-    "humansDecide": "Rassed prépare, les personnes décident : aucune décision, validation ou envoi n’est fait sans confirmation humaine."
+    "execution": "Exécution",
+    "drafts": "Projets",
+    "briefing": "Briefing DG"
   },
   "alerts": {
     "summary": "Résumé des alertes",
@@ -771,6 +735,166 @@
       "close_out": "Prestation livrée dans les délais : clôturer le suivi d’exécution."
     },
     "foot": "Calculé par le code, sans modèle de langage. Ces pistes ne sont pas des décisions, et rien n’est envoyé depuis Rassed."
+  },
+  "drafts": {
+    "title": "Projets à valider",
+    "lede": "Courriers et documents d’ouverture préparés par la plateforme à partir des données. Chacun reste un « projet à valider » jusqu’à ce qu’une personne le valide ou l’écarte.",
+    "filterLabel": "Filtrer par statut",
+    "filter": {
+      "pending": "À valider",
+      "validated": "Validés",
+      "discarded": "Écartés",
+      "all": "Tous"
+    },
+    "empty": {
+      "pending": "Aucun projet en attente de validation.",
+      "validated": "Aucun projet validé.",
+      "discarded": "Aucun projet écarté.",
+      "all": "Aucun projet pour l’instant."
+    },
+    "status": {
+      "pending": "projet à valider",
+      "validated": "validé",
+      "discarded": "écarté"
+    },
+    "kind": {
+      "reminder_letter": "Courrier de relance",
+      "penalty_letter": "Courrier de pénalité",
+      "opening_checklist": "Liste de contrôle d’ouverture",
+      "opening_minutes": "Procès-verbal d’ouverture",
+      "dg_synthesis": "Synthèse DG"
+    },
+    "action": {
+      "created": "Préparé par la plateforme",
+      "edited": "Modifié",
+      "validated": "Validé",
+      "discarded": "Écarté"
+    },
+    "openTarget": "voir le dossier",
+    "back": "Retour aux projets",
+    "forbiddenTitle": "Projets réservés",
+    "forbiddenBody": "Votre rôle ne donne pas accès aux projets.",
+    "notFoundTitle": "Projet introuvable",
+    "notFoundBody": "Aucun projet ne porte ce numéro.",
+    "factsTitle": "Calculé par la plateforme",
+    "factsNote": "Ces informations viennent des données et des règles : elles ne se modifient pas ici.",
+    "blank": "non renseigné",
+    "wordingTitle": "Rédaction",
+    "editNote": "Note sur la modification (facultatif)",
+    "save": "Enregistrer la rédaction",
+    "saving": "Enregistrement…",
+    "download": "Télécharger le document Word",
+    "decisionTitle": "Décision",
+    "validate": "Valider ce projet",
+    "discard": "Écarter ce projet",
+    "confirmValidate": "Valider « {title} » ?",
+    "confirmDiscard": "Écarter « {title} » ?",
+    "validateExplain": "Votre validation est enregistrée à votre nom. Rassed n’envoie rien : le document part par le circuit habituel de l’AFI.",
+    "discardExplain": "Le projet reste dans l’historique, marqué écarté. Rien n’est envoyé.",
+    "decisionNote": "Note (facultatif)",
+    "confirmValidateButton": "Confirmer la validation",
+    "confirmDiscardButton": "Confirmer l’écart",
+    "deciding": "Enregistrement…",
+    "cancel": "Annuler",
+    "cannotDecide": "Seuls le service des marchés et la direction générale valident ou écartent un projet.",
+    "decided": {
+      "validated": "Validé par {by} le {at}.",
+      "discarded": "Écarté par {by} le {at}."
+    },
+    "nothingSent": "Rien n’est envoyé depuis Rassed : une personne décide, l’envoi suit le circuit habituel de l’AFI.",
+    "historyTitle": "{count, plural, one {Historique : # étape} other {Historique : # étapes}}",
+    "system": "la plateforme",
+    "done": {
+      "edited": "Rédaction enregistrée (nouvelle version).",
+      "validated": "Projet validé. Rien n’a été envoyé.",
+      "discarded": "Projet écarté.",
+      "prepared": "Projet préparé par la plateforme : relisez-le avant de le valider."
+    },
+    "prepareTitle": "Préparer un document d’ouverture",
+    "prepareLede": "La plateforme remplit le document à partir du suivi et des règles ; vous le relisez ensuite.",
+    "prepareKind": "Document",
+    "prepareTender": "N° d’AO",
+    "prepare": "Préparer",
+    "preparing": "Préparation…",
+    "errors": {
+      "noChange": "Aucune modification à enregistrer.",
+      "tooLong": "Un champ dépasse 2000 caractères.",
+      "rejected": "La plateforme a refusé : le projet n’est plus en attente ou un champ calculé a été touché.",
+      "forbidden": "Votre rôle ne permet pas cette action.",
+      "notFound": "Projet ou appel d’offres introuvable.",
+      "unavailable": "La plateforme ne répond pas : rien n’a été enregistré."
+    },
+    "field": {
+      "tender_label": "Appel d’offres",
+      "milestone_label": "Échéance",
+      "due": "Date due",
+      "days_left": "Jours restants",
+      "level_label": "Niveau",
+      "rule_kind": "Nature de la règle",
+      "source": "Source",
+      "contract_ref": "Contrat",
+      "delivered": "Livré le",
+      "days_late": "Jours de retard",
+      "amount_excl_vat": "Montant HT",
+      "daily_rate": "Taux journalier",
+      "penalty": "Pénalité",
+      "cap": "Plafond",
+      "capped": "Plafonnée",
+      "formula": "Calcul",
+      "sample": "Donnée d’exemple",
+      "tender_n": "Numéro d’AO",
+      "reference": "Référence",
+      "object": "Objet",
+      "nature": "Nature",
+      "opening": "Ouverture des plis",
+      "opening_time": "Heure d’ouverture",
+      "opening_varies": "Ouverture différente selon les lots",
+      "lots": "Lots",
+      "missing_documents": "Pièces manquantes (règle)",
+      "checks": "Contrôles",
+      "recipient": "Destinataire",
+      "subject": "Objet du courrier",
+      "extra_paragraph": "Paragraphe ajouté",
+      "supplier": "Fournisseur",
+      "observations": "Observations"
+    }
+  },
+  "briefing": {
+    "title": "Briefing DG",
+    "lede": "Posez une question sur les marchés à risque, les alertes ou le portefeuille. Les chiffres viennent du code ; rien n’est envoyé depuis Rassed.",
+    "notAllowed": "Le briefing est réservé aux profils qui consultent les marchés.",
+    "questionLabel": "Votre question",
+    "submit": "Poser la question",
+    "suggestionsTitle": "Questions suggérées",
+    "suggestions": {
+      "critical": "Quels marchés sont les plus critiques ?",
+      "alerts": "Quelles alertes sont en cours ?",
+      "save": "Que faire pour sauver les marchés à risque ?",
+      "portfolio": "Où en est le portefeuille ouvert ?"
+    },
+    "caption": {
+      "model": "Rédigé par le modèle, chiffres vérifiés par le code",
+      "code": "Réponse établie par le code"
+    },
+    "unavailableTitle": "Service indisponible",
+    "unavailableBody": "Le briefing n’a pas pu être établi pour le moment. Réessayez dans un instant.",
+    "errors": {
+      "invalid": "Question invalide : saisissez entre 1 et 4000 caractères.",
+      "forbidden": "Accès refusé : votre profil ne permet pas cette action.",
+      "unavailable": "Service indisponible : la plateforme ne répond pas. Réessayez dans un instant."
+    },
+    "synthesis": {
+      "prepare": "Préparer la synthèse DG",
+      "preparing": "Préparation en cours…",
+      "ready": "Synthèse préparée",
+      "label": "projet à valider",
+      "notSent": "Rien n’est envoyé depuis Rassed : la synthèse reste un projet à valider par une personne.",
+      "download": "Télécharger le document Word",
+      "noData": "Synthèse impossible : les données du portefeuille ne sont pas disponibles.",
+      "forbidden": "Accès refusé : votre profil ne permet pas de préparer la synthèse.",
+      "unavailable": "Service indisponible : la synthèse n’a pas pu être préparée. Réessayez dans un instant."
+    },
+    "humansDecide": "Rassed prépare, les personnes décident : aucune décision, validation ou envoi n’est fait sans confirmation humaine."
   },
   "tender": {
     "back": "Retour au tableau de bord",

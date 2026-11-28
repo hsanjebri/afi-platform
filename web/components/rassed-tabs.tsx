@@ -7,6 +7,7 @@ const TABS = [
   { href: "/rassed", key: "dashboard" },
   { href: "/rassed/alerts", key: "alerts" },
   { href: "/rassed/seances", key: "sessions" },
+  { href: "/rassed/projets", key: "drafts" },
   { href: "/rassed/execution", key: "execution" },
   { href: "/rassed/legal", key: "legal" },
   { href: "/rassed/briefing", key: "briefing" },
