@@ -589,6 +589,10 @@
       "forbidden": "Vous n’avez pas le droit de poser cette question.",
       "unavailable": "L’assistant est indisponible, réessayez plus tard.",
       "tooLong": "La question dépasse 2000 caractères : raccourcissez-la."
+    },
+    "conversation": {
+      "new": "Nouvelle conversation",
+      "active": "Conversation en cours : vous pouvez dire « ce marché » ou « cet article »."
     }
   },
   "seances": {

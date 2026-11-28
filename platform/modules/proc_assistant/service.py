@@ -8,12 +8,13 @@ import logging
 
 from kernel.health import ModuleHealth
 from modules.agent import contract as agent
-from modules.proc_assistant import briefing, code_answer, grounding, languages, tools
+from modules.proc_assistant import briefing, code_answer, execution_figures, grounding, languages, tools
 from modules.proc_assistant.contract import (
     BriefingReply, BriefingRequest, DraftRef, ReminderAlertNotFound, ReminderNotAllowed, ReminderRejected,
 )
 from modules.proc_assistant.labels import lang_of
 from modules.proc_drafts import contract as drafts
+from modules.proc_assistant import memory
 
 log = logging.getLogger("proc_assistant")
 
@@ -73,14 +74,16 @@ def _question(request: BriefingRequest, resolved: languages.Resolved) -> str:
     return briefing.TOPIC_QUESTIONS[request.topic][resolved.agent_language]
 
 
-def _ask(request: BriefingRequest) -> BriefingReply:
+def _ask(request: BriefingRequest, on_reply=None) -> BriefingReply:
     resolved = languages.resolve(request.question, request.language)
     reply_language, agent_language = resolved.reply_language, resolved.agent_language
     try:
         spec = briefing.build_spec(reply_language, request.topic)
         reply = agent.run(spec, agent.AgentRequest(
             question=_question(request, resolved), language=agent_language, level="confidential",
-            context={"language": agent_language}))
+            context={"language": agent_language, **execution_figures.read(resolved.question).context()}))
+        if on_reply is not None:
+            on_reply(reply)
         if reply.outcome == "answered":
             problems = grounding.grounding_problems(reply.text, reply.facts)
             if problems:
@@ -108,7 +111,7 @@ def _ask(request: BriefingRequest) -> BriefingReply:
 def brief(request: BriefingRequest, *, actor_id: str, actor_roles: frozenset[str]) -> BriefingReply:
     if request.reminder_alert_id is not None:
         return _reminder(request, actor_id, frozenset(actor_roles))
-    return _ask(request)
+    return memory.converse(request, actor_id, _ask)
 
 
 def health() -> ModuleHealth:

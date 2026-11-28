@@ -4,6 +4,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from modules.proc_conversation.contract import CONVERSATION_ID_PATTERN
+
 Label = Literal["legal", "contractual", "internal", "recommendation"]
 Flag = Literal["to_confirm", "inactive", "fictitious", "simulated", "boundary"]
 Nature = Literal["works", "supplies", "services", "studies"]
@@ -66,6 +68,7 @@ class AskRequest(BaseModel):
     language: Literal["fr", "ar"] = "fr"
     tender: int | None = Field(default=None, ge=1)
     lot: int | None = Field(default=None, ge=1)
+    conversation_id: str | None = Field(default=None, pattern=CONVERSATION_ID_PATTERN)
 
 
 class AssistantAnswer(BaseModel):
@@ -81,4 +84,5 @@ class AssistantAnswer(BaseModel):
     remarks: list[str] = Field(default_factory=list)
     prompt: str | None = None
     fictitious_corpus: bool = False
+    conversation_id: str | None = None
     level: Literal["confidential"] = "confidential"

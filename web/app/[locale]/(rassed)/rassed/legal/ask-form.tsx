@@ -5,7 +5,7 @@ import { useTranslations } from "next-intl";
 import { basisKey, flagKey, labelKey, QUESTION_MAX, type Flag, type Label } from "@/lib/assistant";
 import { ask, type AskState } from "./actions";
 
-const INITIAL: AskState = { answer: null, error: null, question: "" };
+const INITIAL: AskState = { answer: null, error: null, question: "", conversationId: null };
 
 function Badges({ label, flags }: { label: Label; flags: readonly Flag[] }) {
   const t = useTranslations("assistant");
@@ -36,6 +36,7 @@ export function AskForm({ locale }: { locale: string }) {
     <div className="assistant">
       <form action={action} className="panel" aria-busy={pending}>
         <input type="hidden" name="locale" value={locale} />
+        {state.conversationId && <input type="hidden" name="conversation_id" value={state.conversationId} />}
         <label htmlFor={questionId}>{t("question")}</label>
         <textarea
           id={questionId}
@@ -61,6 +62,14 @@ export function AskForm({ locale }: { locale: string }) {
         <button type="submit" className="ack-submit" disabled={pending}>
           {t("submit")}
         </button>
+        {state.conversationId && (
+          <>
+            <button type="submit" name="intent" value="new" className="ack-submit" disabled={pending} formNoValidate>
+              {t("conversation.new")}
+            </button>
+            <p role="status">{t("conversation.active")}</p>
+          </>
+        )}
       </form>
 
       {answer && answer.outcome === "needs_input" && answer.prompt && (
