@@ -66,7 +66,7 @@ def run(tenders: list[int], extra_board: list[date], eval_max: int | None) -> No
 
 
 OUTCOME_FR = {"expired": "offres expirées", "on_time": "signé à temps", "unsuccessful": "infructueux",
-              "open": "en cours"}
+              "open": "en cours", "unknown": "inconnu (J120 manquant)"}
 
 
 def backtest_report(tenders: list[int], as_of: date, truth_date: date | None,

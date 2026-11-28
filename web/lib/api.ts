@@ -5,23 +5,46 @@ import { SESSION_COOKIE } from "./auth/cookie";
 /** Thrown when the platform API cannot answer; screens show it as "data unavailable". */
 export class ApiUnavailable extends Error {}
 
-/**
- * GET from the platform API on the server, forwarding the session token so identity (#7) can check
- * the caller's role. The browser never calls the API directly.
- */
-export async function apiGet<T>(path: string): Promise<T> {
+/** The API URL for a path and the session cookie forwarded to it, so identity (#7) can check the caller's role. */
+async function target(path: string): Promise<{ url: string; headers: Record<string, string> }> {
   const base = (process.env.API_URL ?? "http://localhost:8000").replace(/\/+$/, "");
   const cookieName = process.env.API_SESSION_COOKIE ?? "afi_session";
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
+  return { url: `${base}${path}`, headers: token ? { cookie: `${cookieName}=${token}` } : {} };
+}
+
+/** GET from the platform API on the server. The browser never calls the API directly. */
+export async function apiGet<T>(path: string): Promise<T> {
+  const { url, headers } = await target(path);
   let res: Response;
   try {
-    res = await fetch(`${base}${path}`, {
-      cache: "no-store",
-      headers: token ? { cookie: `${cookieName}=${token}` } : {},
-    });
+    res = await fetch(url, { cache: "no-store", headers });
   } catch {
     throw new ApiUnavailable(`API unreachable at ${path}`);
   }
   if (!res.ok) throw new ApiUnavailable(`${path} answered ${res.status}`);
   return (await res.json()) as T;
+}
+
+export type PostResult<T> = { ok: true; data: T } | { ok: false; status: number };
+
+/**
+ * POST JSON to the platform API on the server. A refusal comes back as its status so the screen
+ * can say what happened; status 0 means the API could not be reached.
+ */
+export async function apiPost<T>(path: string, body: unknown): Promise<PostResult<T>> {
+  const { url, headers } = await target(path);
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: "POST",
+      cache: "no-store",
+      headers: { ...headers, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    return { ok: false, status: 0 };
+  }
+  if (!res.ok) return { ok: false, status: res.status };
+  return { ok: true, data: (await res.json()) as T };
 }

@@ -1,10 +1,13 @@
 """The trust gate over HTTP (#50): a reminder from a real stored alert, edited, validated, downloaded; roles and
 the session decide who may do what, never the body."""
+from datetime import UTC, datetime, timedelta
+
 import pytest
 
 from app.api import app
 from modules.audit import service as audit_service
 from modules.identity.testing import signed_in_client
+from modules.proc_contracts import contract as contracts
 from modules.proc_contracts import service as contracts_service
 from modules.proc_contracts.adapters.memory import InMemoryRepository
 from modules.proc_contracts.tests.helpers import AS_OF, lot
@@ -103,3 +106,55 @@ def test_access_table_matches_the_module_roles():
     from app.access import DRAFT_EDITORS, DRAFT_VALIDATORS
     from modules.proc_drafts.contract import EDITOR_ROLES, VALIDATOR_ROLES
     assert DRAFT_EDITORS == EDITOR_ROLES and DRAFT_VALIDATORS == VALIDATOR_ROLES
+
+
+OPENING_ROUTES = ["/drafts/opening-checklists", "/drafts/opening-minutes"]
+
+
+def hold_tender(monkeypatch, opening, n=41):
+    held = [contracts.TenderLot(id=f"{n}.1", n=n, lot_index=1, lot="Lot fictif", reference="REF-FICTIVE-1",
+                                object="Objet fictif", nature="ordinary", opening=opening, status="published")]
+    monkeypatch.setattr(contracts, "get_tender", lambda t: [x for x in held if x.n == t])
+
+
+@pytest.mark.parametrize("path", OPENING_ROUTES)
+def test_opening_drafts_role_matrix(monkeypatch, path):
+    hold_tender(monkeypatch, datetime(2020, 1, 6, 10, 30, tzinfo=UTC))
+    from fastapi.testclient import TestClient
+    assert TestClient(app).post(path, json={"tender_n": 41}).status_code == 401
+    for role in ("finance", "technical", "legal_admin"):
+        client, _ = as_role(monkeypatch, role)
+        assert client.post(path, json={"tender_n": 41}).status_code == 403, role
+    for i, role in enumerate(("procurement_officer", "committee_secretariat", "director_general")):
+        client, user = as_role(monkeypatch, role)
+        r = client.post(path, json={"tender_n": 41})
+        assert r.status_code == 201, role
+        d = r.json()
+        assert (d["status"], d["label"], d["target"]) == ("pending", "projet à valider", "tender:41")
+        if i == 0:  # later callers get the same pending draft, made by the first
+            assert d["created_by"] == user.id
+
+
+@pytest.mark.parametrize("path", OPENING_ROUTES)
+def test_opening_draft_unknown_tender_is_404(monkeypatch, path):
+    hold_tender(monkeypatch, None)
+    officer, _ = as_role(monkeypatch, "procurement_officer")
+    assert officer.post(path, json={"tender_n": 999}).status_code == 404
+
+
+def test_opening_minutes_future_is_409(monkeypatch):
+    hold_tender(monkeypatch, datetime.now(UTC) + timedelta(days=30))
+    officer, _ = as_role(monkeypatch, "procurement_officer")
+    r = officer.post("/drafts/opening-minutes", json={"tender_n": 41})
+    assert r.status_code == 409 and "pas encore eu lieu" in r.json()["detail"]
+    assert officer.post("/drafts/opening-checklists", json={"tender_n": 41}).status_code == 201  # no date condition
+
+
+@pytest.mark.parametrize("path", OPENING_ROUTES)
+def test_opening_draft_document_downloads(monkeypatch, path):
+    hold_tender(monkeypatch, datetime(2020, 1, 6, 10, 30, tzinfo=UTC))
+    officer, _ = as_role(monkeypatch, "procurement_officer")
+    d = officer.post(path, json={"tender_n": 41}).json()
+    doc = officer.get(f"/drafts/{d['id']}/document")
+    assert doc.status_code == 200 and doc.headers["content-type"] == DOCX
+    assert documents.BANNER_PENDING in documents.docx_text(doc.content)

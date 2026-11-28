@@ -1,0 +1,25 @@
+"use client";
+
+import { useTranslations } from "next-intl";
+import { Link, usePathname } from "@/i18n/navigation";
+
+const TABS = [
+  { href: "/rassed", key: "dashboard" },
+  { href: "/rassed/alerts", key: "alerts" },
+  { href: "/rassed/legal", key: "legal" },
+] as const;
+
+/** The screens inside Rassed. */
+export function RassedTabs() {
+  const t = useTranslations("rassedNav");
+  const pathname = usePathname();
+  return (
+    <nav className="area-tabs" aria-label={t("label")}>
+      {TABS.map((tab) => (
+        <Link key={tab.href} href={tab.href} aria-current={pathname === tab.href ? "page" : undefined}>
+          {t(tab.key)}
+        </Link>
+      ))}
+    </nav>
+  );
+}

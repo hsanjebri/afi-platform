@@ -1,30 +1,326 @@
-"""voice: Speech to text and text to speech for the voice entry point (stub).
-"""
-from pydantic import BaseModel
+"""voice: speech to text, a spoken answer and the consent that comes first (the voice engine).
 
-from kernel.health import ModuleHealth, stub_health
+An utterance goes in as an in-memory clip; the engine transcribes it through inference, publishes the
+transcript, asks an outside responder for the answer, and speaks the answer in the detected language.
+Nothing is kept: no audio and no transcript on disk, in a table or in a log line. Unlabelled audio is
+confidential. The engine never writes or alters a number: the reply is the responder's text, verbatim.
+
+A session has one consent attempt and ends for good on revocation, disconnect or a failed consent record.
+Importing this contract never imports the LiveKit SDK.
+"""
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Literal, Protocol
+
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+
+from kernel.data_levels import DataLevel
+from kernel.health import ModuleHealth
+from modules.language.contract import LanguageCode
+from modules.voice.audio import SPEECH_RATES
+from modules.voice.settings import VoiceSettings, get_voice_settings
+from modules.voice.voices import VoiceChoice
+
+if TYPE_CHECKING:
+    from modules.voice.service import VoiceSession
+
+__all__ = [
+    "SCHEMA", "PLANNED", "FUNCTIONS", "SPEECH_RATES", "VoiceSettings", "get_voice_settings", "VoiceChoice",
+    "AudioClip", "SessionConfig", "Consent", "Transcript", "ResponderInput", "TranscriptMessage",
+    "ResponderReply", "ReplyMessage", "TurnResult", "Synthesis", "Phase", "EndReason", "TurnOutcome",
+    "NoticeCode", "Responder", "StillOpen", "Publisher", "RoomSink", "RoomPort", "VoiceError",
+    "ConsentNotRecorded", "SessionEnded", "TurnCancelled", "PublishFailed", "SessionClosed",
+    "TransportClosed", "open_session", "record_consent", "end_session", "record_revocation",
+    "revoke_consent", "phase", "has_consent", "handle_utterance", "transcribe", "synthesize",
+    "voice_for", "placeholder_responder", "notice_text", "run_room", "livekit_entrypoint", "health",
+]
 
 SCHEMA = None  # owns no tables
-PLANNED = ['transcribe', 'synthesize']
+PLANNED: list[str] = []
+FUNCTIONS = [
+    "open_session", "record_consent", "end_session", "record_revocation", "revoke_consent", "phase",
+    "has_consent", "handle_utterance", "transcribe", "synthesize", "voice_for", "placeholder_responder",
+    "notice_text", "run_room", "livekit_entrypoint",
+]
+
+Phase = Literal["awaiting", "recording", "granted", "ended"]
+EndReason = Literal["revoked", "participant_left", "consent_failed", "send_unconfirmed", "fatal"]
+TurnOutcome = Literal[
+    "consent_required", "busy", "session_closed",
+    "empty_audio", "too_long", "unsupported_audio",
+    "voice_not_allowed", "stt_unavailable", "nothing_heard",
+    "publish_failed", "cancelled", "responder_failed", "responder_timeout",
+    "spoken", "text_only",
+]
+NoticeCode = Literal[
+    "consent_required", "session_ended",
+    "too_long", "unsupported_audio",
+    "voice_not_allowed", "stt_unavailable", "nothing_heard",
+    "responder_failed", "responder_timeout",
+    "no_voice_for_language", "too_long_to_speak", "speech_unavailable",
+]
 
 
-class Transcript(BaseModel):
-    text: str
-    language: str
-    duration_s: float
+class _PrivateModel(BaseModel):
+    """Validation errors never carry the input (audio or text)."""
+
+    model_config = ConfigDict(hide_input_in_errors=True)
 
 
-def transcribe(audio: bytes, language: str | None = None) -> Transcript:
-    """Speech to text."""
+class AudioClip(_PrivateModel):
+    """One utterance: mono 16-bit little-endian PCM, held in memory only."""
+
+    model_config = ConfigDict(frozen=True, hide_input_in_errors=True)
+
+    pcm: bytes = Field(repr=False)
+    sample_rate: Literal[8000, 16000, 24000, 48000] = 16000
+
+    @property
+    def duration_ms(self) -> int:
+        return (len(self.pcm) // 2) * 1000 // self.sample_rate
+
+
+class SessionConfig(_PrivateModel):
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
+
+    session_id: str = Field(min_length=1)  # opaque
+    level: DataLevel | None = None  # None: unlabelled, so confidential
+    recognition_locale: str
+    actor: str = Field(min_length=1, repr=False)  # pseudonymous id, written to the audit trail only
+    actor_kind: Literal["user", "api_client", "system"]
+
+
+class Consent(_PrivateModel):
+    model_config = ConfigDict(frozen=True, hide_input_in_errors=True)
+
+    notice_version: str = Field(min_length=1)
+    given_at: AwareDatetime
+
+
+class Transcript(_PrivateModel):
+    text: str = Field(repr=False)
+    language: LanguageCode | None = None  # detected by the language module
+    audio_ms: int = Field(0, ge=0)
+
+
+class ResponderInput(_PrivateModel):
+    text: str = Field(repr=False)
+    language: LanguageCode | None = None
+    session_id: str
+    level: DataLevel | None = None
+
+
+class TranscriptMessage(_PrivateModel):
+    session_id: str
+    text: str = Field(repr=False)
+    language: LanguageCode | None = None
+
+
+class ResponderReply(_PrivateModel):
+    text: str = Field(repr=False)
+    level: DataLevel | None = None  # undeclared: confidential, so shown but never spoken by an external engine
+
+
+class ReplyMessage(_PrivateModel):
+    """What the client shows: the reply (or a plain notice) and, when one applies, the notice code."""
+
+    session_id: str
+    text: str = Field(repr=False)
+    language: LanguageCode | None = None
+    spoken: bool = False  # audio follows this message
+    notice: NoticeCode | None = None
+    notice_text: str | None = Field(None, repr=False)
+
+
+class TurnResult(_PrivateModel):
+    outcome: TurnOutcome
+    language: LanguageCode | None = None
+    spoken: bool = False
+    timings_ms: dict[str, int] = Field(default_factory=dict)  # stt, responder, tts
+
+
+class Synthesis(_PrivateModel):
+    audio: bytes = Field(repr=False)
+    mime_type: str
+    voice_locale: str
+
+
+class Responder(Protocol):
+    """The answer step, supplied from outside. Called in a worker thread under a timeout."""
+
+    def __call__(self, request: ResponderInput) -> ResponderReply: ...
+
+
+StillOpen = Callable[[], bool]
+
+
+class Publisher(Protocol):
+    """Delivers to the client. Each method checks `still_open()` immediately before each delivery and raises
+    TurnCancelled (no longer open), PublishFailed (delivery failed) or SessionClosed (cancellation unconfirmed)."""
+
+    def publish_transcript(self, msg: TranscriptMessage, *, still_open: StillOpen) -> None: ...
+
+    def publish_reply(self, msg: ReplyMessage, *, still_open: StillOpen) -> None: ...
+
+    def play(self, audio: bytes, mime_type: str, *, still_open: StillOpen) -> None: ...
+
+
+class RoomSink(Protocol):
+    """What the transport calls. All three are sync, never block and never await."""
+
+    def on_audio(self, participant: str, pcm: bytes, sample_rate: int) -> None: ...
+
+    def on_data(self, participant: str, topic: str, payload: bytes) -> None: ...
+
+    def on_participant_left(self, participant: str) -> None: ...
+
+
+class RoomPort(Protocol):
+    def attach(self, sink: RoomSink) -> None: ...
+
+    def discard_buffered_audio(self) -> None: ...
+
+    async def send_data(self, topic: str, payload: bytes) -> None: ...
+
+    async def play_frame(self, pcm: bytes, sample_rate: int) -> None: ...
+
+    def close(self, final: tuple[str, bytes] | None = None) -> None:
+        """Sync and idempotent. From this call on the port refuses every later send_data and play_frame
+        (TransportClosed) and discards any delivery a pending send attempts; then it delivers `final` once
+        and disconnects."""
+        ...
+
+    async def wait_closed(self) -> None: ...
+
+
+class VoiceError(Exception):
+    """Base class for voice failures. Messages never carry audio or text."""
+
+
+class ConsentNotRecorded(VoiceError):
+    """The consent attempt was refused or its record was not written; the gate stays closed."""
+
+
+class SessionEnded(VoiceError):
+    """The session is over for good; carries the plain notice to show."""
+
+    notice: NoticeCode = "session_ended"
+
+
+class TurnCancelled(VoiceError):
+    """The session was no longer open when a delivery was about to happen."""
+
+
+class PublishFailed(VoiceError):
+    """A delivery failed."""
+
+
+class SessionClosed(VoiceError):
+    """A timed-out send could not be confirmed cancelled: the session ends."""
+
+
+class TransportClosed(VoiceError):
+    """The port is closed and refuses every delivery."""
+
+
+def open_session(config: SessionConfig, *, responder: Responder, publisher: Publisher,
+                 settings: VoiceSettings | None = None) -> "VoiceSession":
+    """A new session, in phase `awaiting`: no audio is processed until the consent record is written."""
     from modules.voice import service
-    return service.transcribe(audio, language)
+    return service.open_session(config, responder=responder, publisher=publisher, settings=settings)
 
 
-def synthesize(text: str, language: str) -> bytes:
-    """Text to speech (audio bytes)."""
+def record_consent(session: "VoiceSession", consent: Consent) -> None:
+    """The one consent attempt of a session: writes `voice.consent_granted` to the audit trail, and opens the gate
+    only if that write appended a new entry. Raises SessionEnded (session over) or ConsentNotRecorded (second
+    attempt, wrong notice version, failed or not-new record; the session then ends)."""
     from modules.voice import service
-    return service.synthesize(text, language)
+    service.record_consent(session, consent)
+
+
+def end_session(session: "VoiceSession", reason: EndReason) -> None:
+    """Close the gate for good: sync, in memory, no I/O, idempotent."""
+    from modules.voice import service
+    service.end_session(session, reason)
+
+
+def record_revocation(session: "VoiceSession") -> bool:
+    """Write `voice.consent_revoked`, after the grant write has resolved and only if it appended an entry.
+    Blocks: call it from a background thread. False when nothing was written."""
+    from modules.voice import service
+    return service.record_revocation(session)
+
+
+def revoke_consent(session: "VoiceSession") -> bool:
+    """`end_session(session, "revoked")`, then `record_revocation`. Blocks on the audit write."""
+    from modules.voice import service
+    return service.revoke_consent(session)
+
+
+def phase(session: "VoiceSession") -> Phase:
+    from modules.voice import service
+    return service.phase(session)
+
+
+def has_consent(session: "VoiceSession") -> bool:
+    """True only in phase `granted`."""
+    from modules.voice import service
+    return service.has_consent(session)
+
+
+def handle_utterance(session: "VoiceSession", clip: AudioClip) -> TurnResult:
+    """One turn, from audio to spoken reply. Each step runs only if the one before succeeded; the phase is checked
+    before every output."""
+    from modules.voice import service
+    return service.handle_utterance(session, clip)
+
+
+def transcribe(clip: AudioClip, *, level: DataLevel | None = None, locale: str | None = None,
+               settings: VoiceSettings | None = None) -> Transcript:
+    """Speech to text through inference at `level` (None: confidential), then language detection.
+    Raises the inference errors (PolicyBlocked, NoModelAvailable, ...); an empty text means nothing was heard."""
+    from modules.voice import service
+    return service.transcribe(clip, level=level, locale=locale, settings=settings)
+
+
+def synthesize(text: str, language: LanguageCode | None, *, level: DataLevel | None = None,
+               settings: VoiceSettings | None = None) -> Synthesis | None:
+    """Text to speech in the voice configured for `language` through inference at `level` (None: confidential).
+    None when no voice is configured. Raises the inference errors."""
+    from modules.voice import service
+    return service.synthesize(text, language, level=level, settings=settings)
+
+
+def voice_for(language: LanguageCode | None, settings: VoiceSettings | None = None) -> VoiceChoice | None:
+    """The configured voice for a language, or None: never a fallback to another language."""
+    from modules.voice import service
+    return service.voice_for(language, settings)
+
+
+def placeholder_responder(request: ResponderInput) -> ResponderReply:
+    """A fixed sentence in French or Arabic at level `public`, with no digit; for wiring checks only."""
+    from modules.voice import service
+    return service.placeholder_responder(request)
+
+
+def notice_text(code: NoticeCode, language: LanguageCode | Literal["fr", "ar"] | None) -> str:
+    """The fixed plain notice; Arabic varieties and "ar" get Arabic, everything else French."""
+    from modules.voice import service
+    return service.notice_text(code, language)
+
+
+async def run_room(room: RoomPort, *, responder: Responder | None = None,
+                   settings: VoiceSettings | None = None) -> None:
+    """Run one voice session over a room port (delegates to modules.voice.room)."""
+    from modules.voice import room as room_module
+    await room_module.run_room(room, responder=responder, settings=settings)
+
+
+async def livekit_entrypoint(ctx) -> None:
+    """The livekit-agents job entry point (delegates to modules.voice.livekit_adapter; imports the SDK lazily)."""
+    from modules.voice import livekit_adapter
+    await livekit_adapter.livekit_entrypoint(ctx)
 
 
 def health() -> ModuleHealth:
-    return stub_health(__name__.split('.')[1], SCHEMA, PLANNED)
+    return ModuleHealth(module="voice", status="ok", db_schema=SCHEMA,
+                        details={"functions": FUNCTIONS, "keeps_audio": False})

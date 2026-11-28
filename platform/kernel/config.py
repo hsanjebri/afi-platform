@@ -109,7 +109,14 @@ class InferenceSettings(BaseSettings):
     background_max_attempts: int = Field(3, ge=1)
     background_backoff_s: float = Field(2.0, gt=0)
 
-    @field_validator("registry_file", "lunaroute_base_url", "lunaroute_api_key", "ollama_base_url", mode="before")
+    azure_speech_region: str | None = Field(
+        None, validation_alias=AliasChoices("INFERENCE_AZURE_SPEECH_REGION", "AZURE_SPEECH_REGION"),
+        pattern=r"^[a-z0-9]{2,32}$")
+    azure_speech_key: SecretStr | None = Field(
+        None, validation_alias=AliasChoices("INFERENCE_AZURE_SPEECH_KEY", "AZURE_SPEECH_KEY"))
+
+    @field_validator("registry_file", "lunaroute_base_url", "lunaroute_api_key", "ollama_base_url",
+                     "azure_speech_region", "azure_speech_key", mode="before")
     @classmethod
     def _empty_as_none(cls, v):
         return _blank_as_none(v)
@@ -165,6 +172,8 @@ class Settings(BaseSettings):
     audit_store: Literal["db", "memory"] = Field("db", validation_alias="AUDIT_STORE")
     drafts_store: Literal["db", "memory"] = Field("db", validation_alias="DRAFTS_STORE")
     execution_store: Literal["db", "memory"] = Field("db", validation_alias="EXECUTION_STORE")
+    legal_store: Literal["db", "memory"] = Field("db", validation_alias="LEGAL_STORE")
+    rules_store: Literal["db", "memory"] = Field("db", validation_alias="RULES_STORE")
     as_of: date | None = Field(None, validation_alias=AliasChoices("AS_OF", "RASSED_AS_OF"))  # None = today
     rassed: RassedSettings = Field(default_factory=RassedSettings)
     inference: InferenceSettings = Field(default_factory=InferenceSettings)

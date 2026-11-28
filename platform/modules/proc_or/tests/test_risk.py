@@ -122,3 +122,36 @@ def test_critical_path_projection_and_slack():
     assert report.latest_date == date(2026, 11, 28) and report.slack_days == 1 - 20
     assert cp.steps[1].latest_date is None  # past steps carry no slack
     assert cp.remaining_bottleneck_step == "evaluation_report"
+
+
+def test_published_lot_without_opening_or_j120_is_not_scored():
+    r = lot_risk(lot(1, "published", tuneps_insertion=-5), AS_OF, EMPIRICAL, SAMPLES, None)
+    assert r.risk is None and r.simulated is False
+    assert r.flags == ["missing_j120"]
+    assert r.risk_display == "—" and r.signature_p50 is None
+
+
+def test_open_lot_without_any_date_is_not_scored():
+    r = lot_risk(lot(1, "opened"), AS_OF, EMPIRICAL, SAMPLES, None)
+    assert r.risk is None and r.simulated is False
+    assert r.flags == ["missing_j120", "missing_step_dates"]
+
+
+def test_open_lot_with_j120_but_no_step_date_is_not_scored():
+    r = lot_risk(lot(1, "opened", j120=30), AS_OF, EMPIRICAL, SAMPLES, None)
+    assert r.risk is None and r.simulated is False
+    assert r.flags == ["missing_step_dates"]
+
+
+def test_missing_date_checks_run_after_expired_and_not_open():
+    expired = lot_risk(lot(1, "opened", j120=-1), AS_OF, EMPIRICAL, SAMPLES, None)
+    assert expired.risk == 1.0 and expired.flags == ["expired"]
+    closed = lot_risk(lot(2, "signed"), AS_OF, EMPIRICAL, SAMPLES, None)
+    assert closed.risk is None and closed.flags == ["not_open"]
+
+
+def test_j120_today_with_a_step_date_is_scored():
+    t = lot(1, "approved_waiting_signature", j120=0, opening=-121, board_date=-10)
+    r = lot_risk(t, AS_OF, EMPIRICAL, SAMPLES, None)
+    assert r.simulated is True and isinstance(r.risk, float)
+    assert not any(f.startswith("missing_") for f in r.flags)

@@ -23,17 +23,24 @@ DRAFT_EDITORS: frozenset[Role] = frozenset({"procurement_officer", "committee_se
 DRAFT_VALIDATORS: frozenset[Role] = frozenset({"procurement_officer", "director_general"})
 # who records an actual delivery date (#58), kept equal to proc_execution by a test
 DELIVERY_RECORDERS: frozenset[Role] = frozenset({"procurement_officer", "technical"})
+# the regulatory watch: who reads the items, and who decides on them (kept equal to proc_watch by a test)
+WATCH_READERS: frozenset[Role] = frozenset({"legal_admin", "director_general", "procurement_officer"})
+WATCH_VALIDATORS: frozenset[Role] = frozenset({"legal_admin"})
+# who reads the web sources queue and decides on a flagged page
+SOURCE_REVIEWERS: frozenset[Role] = frozenset({"dalila_admin"})
 
 # the modules of app.api.MODULES (kept in step by a test): each has a public GET /health/{module}
 _HEALTH_MODULES = (
     "inference", "language", "voice", "retrieval", "guards", "identity", "audit", "insights",
     "proc_importers", "proc_rules", "proc_legal", "proc_contracts", "proc_or", "proc_drafts",
-    "proc_execution",
+    "proc_execution", "proc_assistant", "dalila_data", "proc_watch",
+    "dalila_sources",
 )
 
 POLICY: dict[tuple[str, str], Rule] = {
     ("GET", "/"): PUBLIC,
     ("GET", "/health"): PUBLIC,
+    ("GET", "/ready"): PUBLIC,
     **{("GET", f"/health/{name}"): PUBLIC for name in _HEALTH_MODULES},
     ("POST", "/auth/login"): PUBLIC,
     ("POST", "/auth/invitations/accept"): PUBLIC,
@@ -41,6 +48,11 @@ POLICY: dict[tuple[str, str], Rule] = {
     ("POST", "/auth/logout"): ANY_SESSION,
     ("POST", "/admin/invitations"): frozenset({"super_admin"}),
     ("GET", "/tenders"): READ_TENDERS,
+    ("PUT", "/tenders/{n}/location"): frozenset({"procurement_officer"}),
+    ("GET", "/tenders/{n}/location/history"): READ_TENDERS,
+    ("GET", "/plan/matching"): READ_TENDERS,
+    ("PUT", "/tenders/{n}/plan-link"): frozenset({"procurement_officer"}),
+    ("GET", "/tenders/{n}/plan-link/history"): READ_TENDERS,
     ("GET", "/alerts"): READ_TENDERS,
     ("GET", "/tenders/{n}/alerts"): READ_TENDERS,
     ("GET", "/alerts/stored"): READ_TENDERS,
@@ -61,6 +73,8 @@ POLICY: dict[tuple[str, str], Rule] = {
     ("GET", "/drafts/{draft_id}"): READ_TENDERS,
     ("GET", "/drafts/{draft_id}/document"): READ_TENDERS,
     ("POST", "/drafts/reminders"): DRAFT_EDITORS,
+    ("POST", "/drafts/opening-checklists"): DRAFT_EDITORS,
+    ("POST", "/drafts/opening-minutes"): DRAFT_EDITORS,
     ("POST", "/drafts/{draft_id}/edit"): DRAFT_EDITORS,
     ("POST", "/drafts/{draft_id}/validate"): DRAFT_VALIDATORS,
     ("POST", "/drafts/{draft_id}/discard"): DRAFT_VALIDATORS,
@@ -69,6 +83,20 @@ POLICY: dict[tuple[str, str], Rule] = {
     ("GET", "/execution/contracts/{ref}/deliveries"): READ_TENDERS,
     ("POST", "/execution/contracts/{ref}/deliveries"): DELIVERY_RECORDERS,
     ("POST", "/execution/contracts/{ref}/penalty-letter"): DRAFT_EDITORS,
+    ("GET", "/legal/texts"): READ_TENDERS | {"legal_admin"},
+    ("GET", "/legal/texts/{text_id}/articles/{article}"): READ_TENDERS | {"legal_admin"},
+    ("GET", "/legal/search"): READ_TENDERS | {"legal_admin"},
+    ("GET", "/dashboard/rassed"): READ_TENDERS,
+    # the briefing: reading roles; a reminder draft is decided inside the contract from the roles
+    ("POST", "/assistant/briefing"): READ_TENDERS,
+    ("GET", "/watch/items"): WATCH_READERS,
+    ("POST", "/watch/items/{item_id}/decision"): WATCH_VALIDATORS,
+    ("GET", "/dalila/sources"): SOURCE_REVIEWERS,
+    ("GET", "/dalila/sources/runs"): SOURCE_REVIEWERS,
+    ("GET", "/dalila/sources/documents"): SOURCE_REVIEWERS,
+    ("GET", "/dalila/sources/documents/{document_id}"): SOURCE_REVIEWERS,
+    ("POST", "/dalila/sources/documents/{document_id}/decision"): SOURCE_REVIEWERS,
+    ("POST", "/assistant/ask"): READ_TENDERS,
 }
 
 
