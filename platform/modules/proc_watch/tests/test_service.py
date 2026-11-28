@@ -13,6 +13,7 @@ from modules.proc_watch.adapters.memory import MemoryWatchStore
 from modules.proc_watch.contract import (
     Actor,
     DecisionConflict,
+    DecisionNotAudited,
     DigestEntry,
     FetchHttpStatus,
     FetchNetwork,
@@ -380,7 +381,7 @@ def test_repeated_decision_heals_missing_audit_entry(s, configure, trail, monkey
         raise audit.AuditWriteFailed(event.action, event.target, event.dedupe_key, "OperationalError")
 
     monkeypatch.setattr(audit, "record", failing)
-    with pytest.raises(audit.AuditWriteFailed):
+    with pytest.raises(DecisionNotAudited):
         decide(s, item.id, "accepted")
     assert s.get_item(item.id).status == "accepted" and trail == {}   # committed, audit missing
     monkeypatch.setattr(audit, "record", kept_record)

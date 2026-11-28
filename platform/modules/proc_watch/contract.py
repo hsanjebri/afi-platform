@@ -38,6 +38,11 @@ class DecisionConflict(WatchError):
         super().__init__(message)
 
 
+class DecisionNotAudited(WatchError):
+    def __init__(self, message: str = "Décision enregistrée, journal indisponible : renvoyez la même décision."):
+        super().__init__(message)
+
+
 class StoreRefused(WatchError):
     def __init__(self, message: str = "Modification refusée"):
         super().__init__(message)

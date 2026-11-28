@@ -24,6 +24,7 @@ from modules.proc_watch.contract import (
     Actor,
     Decision,
     DecisionConflict,
+    DecisionNotAudited,
     DigestEntry,
     Fetcher,
     FetchFailed,
@@ -205,6 +206,14 @@ def _build_audit_event(item: WatchItem, decision: Decision, actor_id: str, at: d
         details={"status": decision})
 
 
+def _record(event: audit.AuditEvent) -> None:
+    """Write the audit entry; a failure after the commit leaves the item decided and asks for the same decision."""
+    try:
+        audit.record(event)
+    except audit.AuditWriteFailed:
+        raise DecisionNotAudited() from None
+
+
 def decide_item(item_id: int, decision: Decision, actor: Actor, *, note: str | None = None,
                 now: datetime | None = None, store: WatchStore | None = None) -> WatchItem:
     """Accept or reject a pending item. Only an actor holding the legal administrator role decides."""
@@ -227,9 +236,9 @@ def decide_item(item_id: int, decision: Decision, actor: Actor, *, note: str | N
         if current.status != decision or current.decided_by_id is None or current.decided_at is None:
             raise DecisionConflict()
         # the same decision again: repair an audit entry that failed after the commit (same dedupe key)
-        audit.record(_build_audit_event(current, decision, current.decided_by_id, current.decided_at))
+        _record(_build_audit_event(current, decision, current.decided_by_id, current.decided_at))
         return current
-    audit.record(event)
+    _record(event)
     return decided
 
 
