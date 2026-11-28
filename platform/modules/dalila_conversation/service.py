@@ -15,7 +15,7 @@ from modules.dalila_conversation.contract import (
 from modules.dalila_conversation.spec import build_spec
 from modules.dalila_conversation.texts import DALILA_TEXTS, RANK_QUESTION, TEXTS
 from modules.dalila_tools import contract as tools
-from modules.dalila_tools.models import TOOL_LEVEL, RankingResult
+from modules.dalila_tools.contract import TOOL_LEVEL, RankingResult
 from modules.language import contract as language
 
 log = logging.getLogger("dalila_conversation")

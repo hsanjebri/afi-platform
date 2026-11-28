@@ -1,27 +1,18 @@
 """Binding: every `rank_lots` input comes from the context, so no typed number can bind another parameter."""
-from modules.agent import service as agent_service
 from modules.agent.contract import AgentRequest, run
 from modules.dalila_conversation import spec as dalila_spec
 from modules.dalila_conversation.contract import RANKED_TOP
-from modules.dalila_conversation.tests.conversation_helpers import using, world
-from modules.dalila_tools import service as tools_service
-from modules.dalila_tools.models import RankingResult
-from modules.inference.contract import GenerateResult
-
-from modules.agent.tests.fakes import FakeModels, make_usage
+from modules.dalila_conversation.tests.conversation_helpers import FakeModels, gen, use_models, using, world
+from modules.dalila_tools import contract as tools
+from modules.dalila_tools.contract import RankingResult
 
 CONTEXT = {"zone_code": 1, "governorate_id": 10, "state_code": None, "nature_code": None, "min_area": None,
            "max_area": None, "requested_area": 5000, "top": RANKED_TOP}
 INTRO = "Voici les lots les plus proches de votre demande."
 
 
-def gen(text: str = INTRO) -> GenerateResult:
-    return GenerateResult(task="dalila.draft", text=text, usage=make_usage())
-
-
 def ask(monkeypatch, question: str, context: dict = CONTEXT, models: FakeModels | None = None):
-    models = models or FakeModels(generate=[gen()])
-    monkeypatch.setattr(agent_service, "InferenceModels", lambda: models)
+    models = use_models(monkeypatch, models or FakeModels(generate=[gen(INTRO)]))
     with using(world()):
         reply = run(dalila_spec.DALILA_SPEC, AgentRequest(question=question, language="fr", level="internal",
                                                          context=context))
@@ -57,11 +48,13 @@ def test_typed_area_does_not_bind_other_inputs(monkeypatch):
 
 
 def test_top_is_three_from_config(monkeypatch):
-    config, _reference = tools_service.config()
     reply, _models = ask(monkeypatch, "Classe les lots.")
     ranking = reply.outputs["rank_lots"]
-    assert config.ranking.default_top == RANKED_TOP == 3
-    assert len(ranking.ranked) == 3
+    # the same tool call without `top` uses the configured default: both give the same number of cards
+    with using(world()):
+        default = tools.rank_lots(zone_code=1, governorate_id=10, requested_area=5000)
+    assert RANKED_TOP == 3 and len(default.ranked) == RANKED_TOP
+    assert len(ranking.ranked) == len(default.ranked)
 
 
 def test_a_failing_tool_is_reported_not_raised(monkeypatch):
@@ -70,7 +63,7 @@ def test_a_failing_tool_is_reported_not_raised(monkeypatch):
         def last_import(self):
             return None
 
-    monkeypatch.setattr(agent_service, "InferenceModels", lambda: FakeModels(generate=[gen()]))
+    use_models(monkeypatch, FakeModels(generate=[gen(INTRO)]))
     with using(Empty()):
         reply = run(dalila_spec.DALILA_SPEC, AgentRequest(question="Classe les lots.", level="internal",
                                                           context=CONTEXT))

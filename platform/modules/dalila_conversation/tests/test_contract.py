@@ -5,7 +5,8 @@ from pydantic import ValidationError
 from modules.dalila_conversation.contract import (
     MAX_REQUESTED_AREA, MAX_TEXT_CHARS, RANKED_TOP, ChoiceOption, ConverseRequest, DialogueState, RankedLotView,
 )
-from modules.dalila_tools import service as tools_service
+from modules.dalila_conversation.tests.conversation_helpers import using, world
+from modules.dalila_tools import contract as tools
 
 
 def _request(**kw) -> ConverseRequest:
@@ -54,8 +55,11 @@ def test_choice_key_pattern(key, accepted):
 
 
 def test_ranked_top_equals_tools_config_default_top():
-    config, _reference = tools_service.config()
-    assert RANKED_TOP == config.ranking.default_top == 3
+    # `top=None` lets the tool use its configured default: the cards must be that many
+    with using(world()):
+        ranking = tools.rank_lots(zone_code=1, governorate_id=10, requested_area=5000)
+    assert RANKED_TOP == 3
+    assert len(ranking.ranked) == RANKED_TOP and ranking.candidates == 4
 
 
 @pytest.mark.parametrize("area", [MAX_REQUESTED_AREA, MAX_REQUESTED_AREA + 1])

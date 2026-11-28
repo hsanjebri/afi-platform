@@ -5,7 +5,6 @@ from modules.dalila_conversation import memory, service
 from modules.dalila_conversation.contract import RANKED_TOP, ConverseRequest, DialogueState
 from modules.dalila_conversation.tests.conversation_helpers import DEVICE, failure_agent, stub_agent, using, world
 from modules.dalila_tools import contract as tools
-from modules.dalila_tools.ranking import TIE_BREAK
 
 CONTEXT = {"zone_code": 1, "governorate_id": 10, "state_code": None, "nature_code": None, "min_area": None,
            "max_area": None, "requested_area": 5000, "top": RANKED_TOP}
@@ -64,4 +63,5 @@ def test_tie_order_follows_tie_break(monkeypatch):
     assert [view.lot_id for view in reply.ranked] == [ranked.lot.lot_id for ranked in ranking.ranked]
     tied = [ranked.lot.lot_id for ranked in ranking.ranked if ranked.score == ranking.ranked[0].score]
     assert tied == [1002, 1004]
-    assert ranking.tie_break == TIE_BREAK
+    # the rule the tool states is the one the cards follow (zone code, then lot number)
+    assert "lot number" in ranking.tie_break

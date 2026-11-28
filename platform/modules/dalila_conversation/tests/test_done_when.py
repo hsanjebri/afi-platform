@@ -1,13 +1,12 @@
 """Done when: a guided conversation ends with three ranked lots and no price, date or id differs from the tool."""
 import pytest
 
-from modules.agent import service as agent_service
-from modules.agent.tests.fakes import FakeModels, make_usage
 from modules.dalila_conversation import memory, service
 from modules.dalila_conversation.contract import RANKED_TOP, ConverseReply, ConverseRequest, DialogueState
-from modules.dalila_conversation.tests.conversation_helpers import DEVICE, using, world
+from modules.dalila_conversation.tests.conversation_helpers import (
+    DEVICE, FakeModels, gen, use_models, using, world,
+)
 from modules.dalila_tools import contract as tools
-from modules.inference.contract import GenerateResult
 
 INTRO = "Voici les lots les plus proches de votre demande."
 
@@ -20,9 +19,7 @@ def fresh_memory():
 
 
 def use_model(monkeypatch, text: str = INTRO) -> FakeModels:
-    models = FakeModels(generate=[GenerateResult(task="dalila.draft", text=text, usage=make_usage())])
-    monkeypatch.setattr(agent_service, "InferenceModels", lambda: models)
-    return models
+    return use_models(monkeypatch, FakeModels(generate=[gen(text)]))
 
 
 def test_a_guided_conversation_ends_with_three_ranked_lots(monkeypatch):

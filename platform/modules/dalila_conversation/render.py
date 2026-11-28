@@ -5,7 +5,7 @@ draws are exactly what `rank_lots` returned. The introduction texts are filled w
 """
 from modules.dalila_conversation.contract import RankedLotView
 from modules.dalila_conversation.texts import TEXTS
-from modules.dalila_tools.models import RankingResult
+from modules.dalila_tools.contract import RankingResult
 
 
 def ranked_views(result: RankingResult) -> list[RankedLotView]:

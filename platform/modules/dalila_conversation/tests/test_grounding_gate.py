@@ -9,7 +9,7 @@ from modules.dalila_conversation.contract import ConverseRequest, DialogueState,
 from modules.dalila_conversation.tests.conversation_helpers import DEVICE, stub_agent, using, world
 from modules.dalila_conversation.texts import TEXTS
 from modules.dalila_tools import contract as tools
-from modules.dalila_tools.models import RankingResult
+from modules.dalila_tools.contract import RankingResult
 from modules.language.contract import Rewrite
 
 CONTEXT = {"zone_code": 1, "governorate_id": 10, "state_code": None, "nature_code": None, "min_area": None,

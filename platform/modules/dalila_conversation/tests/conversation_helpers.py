@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from modules.agent.contract import AgentReply
 from modules.dalila_conversation import service
 from modules.dalila_data.contract import ImportReport, Lot, LotSearch, Zone
-from modules.dalila_tools import service as tools_service
+from modules.dalila_tools import contract as tools_service
 
 FINISHED = datetime(2026, 1, 1, tzinfo=timezone.utc)
 DEVICE = "device-0123456789ab"
@@ -114,3 +114,44 @@ def failure_agent(monkeypatch) -> None:
         return AgentReply(text="", outcome="fallback", route=None, facts=[], outputs={})
 
     monkeypatch.setattr(service.agent, "run", run)
+
+
+class FakeModels:
+    """A scripted model port for the real graph: each item is a result to return or an exception to raise.
+
+    A local copy: the agent's own test doubles are not importable from another module (`lint-imports`).
+    """
+
+    def __init__(self, generate=None, decide=None) -> None:
+        self.generate_script, self.decide_script = list(generate or []), list(decide or [])
+        self.generate_requests: list = []
+        self.decide_requests: list = []
+
+    @staticmethod
+    def _next(script: list):
+        item = script.pop(0)
+        if isinstance(item, BaseException):
+            raise item
+        return item
+
+    def generate(self, request):
+        self.generate_requests.append(request)
+        return self._next(self.generate_script)
+
+    def decide(self, request):
+        self.decide_requests.append(request)
+        return self._next(self.decide_script)
+
+
+def use_models(monkeypatch, models: FakeModels) -> FakeModels:
+    """Run the real graph on a scripted port (the same seam the agent's own tests use)."""
+    monkeypatch.setattr("modules.agent.service.InferenceModels", lambda: models)
+    return models
+
+
+def gen(text: str):
+    """A generate result of the `dalila.draft` task."""
+    from modules.inference.contract import CallUsage, GenerateResult
+
+    return GenerateResult(task="dalila.draft", text=text,
+                          usage=CallUsage(provider="fake", model="fake", latency_ms=1, trace_id="t"))

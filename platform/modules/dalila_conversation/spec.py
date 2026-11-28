@@ -8,7 +8,7 @@ same output (`render.ranked_views`), so no lot value is ever written by the mode
 from modules.agent.contract import AgentSpec, Route, ToolSpec
 from modules.dalila_conversation.texts import DALILA_TEXTS
 from modules.dalila_tools import contract as tools
-from modules.dalila_tools.models import TOOL_LEVEL, RankingInput, RankingResult
+from modules.dalila_tools.contract import TOOL_LEVEL, RankingInput, RankingResult
 
 ROUTE_TASK = "dalila.route"     # registered: decide (the only route is chosen by code, the task is never called)
 BIND_TASK = "dalila.route"      # reused: no parameter is decided, so no bind call happens
