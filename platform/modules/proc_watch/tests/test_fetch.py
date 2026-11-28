@@ -342,3 +342,79 @@ def test_tests_never_use_the_system_resolver(monkeypatch):
     monkeypatch.setattr(socket, "getaddrinfo", forbidden)
     with Server(ok(b"fictif")) as server:
         assert plain_fetcher(server).get(URL) == b"fictif"
+
+
+def test_connect_stall_is_bounded_by_the_connect_timeout():
+    """A listener that never accepts, with its backlog full: only the connect timeout can end the attempt.
+
+    The watchdog tracks no socket before the connection exists, so without the timeout the call hangs."""
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(0)
+    port = listener.getsockname()[1]
+    fillers = []
+    try:
+        stalled = False
+        for _ in range(10):
+            try:
+                fillers.append(socket.create_connection(("127.0.0.1", port), timeout=0.3))
+            except OSError:
+                stalled = True
+                break
+        assert stalled, "the backlog could not be filled on this machine"
+        fetcher = PortalFetcher(make_settings(), resolver=lambda host: [("127.0.0.1", port)],
+                                wrap_tls=lambda sock, host: sock)
+        start = time.monotonic()
+        with pytest.raises((FetchNetwork, FetchDeadline)):
+            fetcher.get(URL)
+        assert time.monotonic() - start <= 2 + MARGIN
+    finally:
+        for sock in fillers:
+            sock.close()
+        listener.close()
+
+
+def test_tls_handshake_stall_hits_page_budget():
+    """The peer accepts the TCP connection and never completes the handshake, one case silent, one dripping.
+
+    The TLS layer here ignores the socket timeout (it clears it), so only the watchdog on the tracked raw
+    socket (tracked before the handshake, since wrapping detaches it) can end the handshake."""
+
+    def untimed_tls(sock, host):
+        sock.settimeout(None)
+        return ssl.create_default_context().wrap_socket(sock, server_hostname=host)
+
+    def silent(conn, server):
+        server.stop.wait(5)
+
+    def dripping(conn, server):
+        # a handshake record header announcing 4096 bytes, then one byte at a time, each gap under read_seconds
+        conn.sendall(b"\x16\x03\x03\x10\x00")
+        for _ in range(4096):
+            conn.sendall(b"\x00")
+            if server.stop.wait(0.2):
+                return
+
+    for handler in (silent, dripping):
+        with Server(handler) as server:
+            fetcher = PortalFetcher(make_settings(), resolver=lambda host: [("127.0.0.1", server.port)],
+                                    wrap_tls=untimed_tls)
+            start = time.monotonic()
+            with pytest.raises((FetchDeadline, FetchNetwork)):
+                fetcher.get(URL)
+            assert time.monotonic() - start <= 2 + MARGIN
+
+
+def test_read_seconds_bounds_a_stall_inside_the_page_budget():
+    """Gaps longer than read_seconds but a total inside fetch_seconds: the fetch fails after about read_seconds."""
+    head = b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 3\r\n\r\n"
+
+    def handler(conn, server):
+        drip(conn, server, head, b"abc", pause=0.6)  # the whole page would arrive in about 1.2 s
+
+    with Server(handler) as server:
+        fetcher = plain_fetcher(server, make_settings(fetch_seconds=4, read_seconds=0.3))
+        start = time.monotonic()
+        with pytest.raises((FetchDeadline, FetchNetwork)):
+            fetcher.get(URL)
+        assert time.monotonic() - start < 1.0
