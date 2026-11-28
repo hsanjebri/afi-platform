@@ -1,0 +1,79 @@
+"""Typed models of the assistant: the question, the sentences (each with its label) and the answer."""
+from datetime import date
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+Label = Literal["legal", "contractual", "internal", "recommendation"]
+Flag = Literal["to_confirm", "inactive", "fictitious", "simulated", "boundary"]
+Nature = Literal["works", "supplies", "services", "studies"]
+Category = Literal["works", "it_telecom_studies_and_supplies", "other_supplies_and_services", "other_studies"]
+Section = Literal["procedure", "article", "search", "tender"]
+SentenceKind = Literal[
+    "amount", "category", "procedure", "committee", "invitation", "citation", "article", "search_hit",
+    "search_unavailable", "search_empty", "tender_status", "tender_nature", "tender_j120", "tender_legal_end",
+    "tender_days_left", "tender_risk",
+]
+RuleStatus = Literal["active", "to_confirm", "inactive"]
+
+QUESTION_MAX = 2000  # retrieval's query limit
+RISK_READERS = frozenset({"procurement_officer", "committee_secretariat", "director_general"})
+
+
+class Sentence(BaseModel):
+    kind: SentenceKind
+    text: str
+    label: Label
+    flags: list[Flag] = Field(default_factory=list)
+    rule_id: str | None = None
+
+
+class Citation(BaseModel):
+    rule_id: str | None = None
+    text_id: str | None = None
+    title: str | None = None
+    article: str
+    version: str | None = None
+    version_basis: Literal["confirmed", "corpus_unconfirmed", "not_loaded"]
+    effective_date: date | None = None
+    label: Label
+    rule_status: RuleStatus
+    fictitious: bool = False
+    language: Literal["fr", "ar"] = "fr"
+    excerpt: str | None = None
+
+
+class ConflictFlag(BaseModel):
+    kind: Literal["citation_missing", "offer_validity", "nature"]
+    subject: str
+    source_a: str
+    source_b: str
+
+
+class SelectedNote(BaseModel):
+    id: str
+    label: Label
+    text: str
+
+
+class AskRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=QUESTION_MAX)
+    language: Literal["fr", "ar"] = "fr"
+    tender: int | None = Field(default=None, ge=1)
+    lot: int | None = Field(default=None, ge=1)
+
+
+class AssistantAnswer(BaseModel):
+    outcome: Literal["answered", "needs_input"]
+    reason: str | None = None
+    language: Literal["fr", "ar"] = "fr"
+    sections: list[Section] = Field(default_factory=list)
+    sentences: list[Sentence] = Field(default_factory=list)
+    citations: list[Citation] = Field(default_factory=list)
+    conflicts: list[ConflictFlag] = Field(default_factory=list)
+    notes: list[SelectedNote] = Field(default_factory=list)
+    notes_status: Literal["selected", "none", "unavailable", "not_requested"] = "not_requested"
+    remarks: list[str] = Field(default_factory=list)
+    prompt: str | None = None
+    fictitious_corpus: bool = False
+    level: Literal["confidential"] = "confidential"
