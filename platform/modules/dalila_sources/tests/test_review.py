@@ -202,6 +202,34 @@ def test_audit_details_carry_no_text(store):
     assert MARKER not in json.dumps(entry.model_dump(mode="json"))
 
 
+@pytest.mark.parametrize("who", ["a\nb", "a\x00b", "a\u200bb", "x" * 101])
+def test_unsafe_reviewer_refused_before_any_write(store, who):
+    doc = flagged_current(store)
+    with pytest.raises(ValueError):
+        decide(store, doc, "confirmed", who)
+    assert store.get_document(doc).decisions == [] and trail(doc) == []
+
+
+def test_read_back_failure_after_commit_is_still_a_committed_decision(store):
+    doc = flagged_current(store)
+    flaky = FailingStore(store, "get_document", times=1)
+    result = decide(flaky, doc, "rejected")
+    assert flaky.failures == 1 or isinstance(store, MemorySourcesStore)
+    assert result.document.state == "rejected" and result.index_outcome == "not_applicable"
+    assert len(store.get_document(doc).decisions) == 1 and len(trail(doc)) == 1
+
+
+def test_sql_decide_returns_the_detail_from_inside_the_transaction(store, monkeypatch):
+    doc = flagged_current(store)
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("read after commit")
+
+    monkeypatch.setattr(store, "get_document", boom)
+    detail = store.decide(doc, "rejected", "user-1", at(5), lambda d, s: "evt-1")
+    assert detail.state == "rejected" and detail.decisions[0].decided_by == "user-1"
+
+
 # ---- refusals ---------------------------------------------------------------------------------------------------
 
 def test_empty_decider_refused(store):

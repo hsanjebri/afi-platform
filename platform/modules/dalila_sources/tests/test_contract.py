@@ -112,6 +112,21 @@ def test_blank_decided_by_is_refused(no_service, decided_by):
         contract.decide_document("1", "confirmed", decided_by)
 
 
+BAD_REVIEWERS = ["a\nb", "a\x00b", "a\rb", "a\x7fb", "a\u200bb", "a\u202eb", "x" * 101]
+
+
+@pytest.mark.parametrize("decided_by", BAD_REVIEWERS)
+def test_unsafe_reviewer_is_refused(no_service, decided_by):
+    with pytest.raises(ValueError):
+        contract.decide_document("1", "confirmed", decided_by)
+
+
+def test_reviewer_length_boundary():
+    contract.check_reviewer("x" * 100)
+    with pytest.raises(ValueError):
+        contract.check_reviewer("x" * 101)
+
+
 @pytest.mark.parametrize("decision", ["", "approved", "Confirmed", None])
 def test_bad_decision_is_refused(no_service, decision):
     with pytest.raises(ValueError):

@@ -1,4 +1,5 @@
 """dalila_sources contract: the only file other modules may import."""
+import unicodedata
 from typing import Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
@@ -205,11 +206,23 @@ def get_document(document_id: str) -> DocumentDetail:
     return service.get_document(document_id)
 
 
+REVIEWER_MAX_CHARS = 100
+
+
+def check_reviewer(decided_by: object) -> None:
+    """Refuse a blank, overlong or control-character reviewer before anything is written."""
+    if not isinstance(decided_by, str) or not decided_by.strip():
+        raise ValueError("decided_by is required")
+    if len(decided_by) > REVIEWER_MAX_CHARS:
+        raise ValueError("decided_by is too long")
+    if any(unicodedata.category(ch) in ("Cc", "Cf") for ch in decided_by):
+        raise ValueError("decided_by has control characters")
+
+
 def decide_document(document_id: str, decision: Decision, decided_by: str) -> DecisionResult:
     if decision not in ("confirmed", "rejected"):
         raise ValueError("decision must be 'confirmed' or 'rejected'")
-    if not decided_by or not decided_by.strip():
-        raise ValueError("decided_by is required")
+    check_reviewer(decided_by)
     from modules.dalila_sources import review
     return review.decide_document(document_id, decision, decided_by)
 
