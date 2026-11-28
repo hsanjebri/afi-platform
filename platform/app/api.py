@@ -17,6 +17,7 @@ from modules.identity import contract as identity
 from modules.identity.adapters.http import redacted_validation_error
 from modules.identity.adapters.http import router as identity_router
 from modules.insights.adapters.http import router as insights_router
+from modules.proc_assistant.adapters.http import router as assistant_router
 from modules.proc_contracts.adapters.http import router as contracts_router
 from modules.proc_drafts.adapters.http import router as drafts_router
 from modules.proc_execution.adapters.http import router as execution_router
@@ -30,7 +31,9 @@ MODULES = [
     "inference", "language", "voice", "retrieval", "guards", "identity", "audit", "insights",
     # Rassed (procurement)
     "proc_importers", "proc_rules", "proc_legal", "proc_contracts", "proc_or", "proc_drafts",
-    "proc_execution",
+    "proc_execution", "proc_assistant",
+    # Dalila (land data)
+    "dalila_data",
 ]
 
 log = logging.getLogger(__name__)
@@ -49,7 +52,7 @@ app = FastAPI(title="AFI platform API", version="0.1.0", lifespan=lifespan,
 app.add_exception_handler(RequestValidationError, redacted_validation_error)
 # the guard is attached again on each router: it runs once per request whatever FastAPI does with app-level dependencies
 for _router in (identity_router, contracts_router, or_router, rules_router, audit_router, drafts_router,
-                execution_router, legal_router, insights_router):
+                execution_router, legal_router, assistant_router, insights_router):
     app.include_router(_router, dependencies=[Depends(enforce_access)])
 
 

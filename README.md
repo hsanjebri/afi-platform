@@ -94,6 +94,8 @@ synthétique « simulé » si aucun dossier AFI n'est monté), arrêter (`docker
 volumes). L'interface web est sur http://localhost:3000, l'API sur http://localhost:8000. La pile démarre sans
 clé de fournisseur de modèle. Détails, santé des services, images et limites : [docs/docker.md](docs/docker.md).
 
+Le dump Dalila se charge à part, avec `sh docker/dalila/rebuild.sh` (voir « Données Dalila » dans [docs/docker.md](docs/docker.md)).
+
 ## Bus d'événements
 
 Le code publie et s'abonne sur `kernel.events.bus` ; les modules n'importent que `kernel.events`.
@@ -196,6 +198,7 @@ Dans Docker, `data/rassed` est monté en lecture seule ; l'image ne contient que
 | POST | `/execution/contracts/{ref}/deliveries` | Date de livraison constatée par une personne, `{delivered, confirmed: true, note}` |
 | GET | `/execution/contracts/{ref}/deliveries` | Historique des dates enregistrées |
 | POST | `/execution/contracts/{ref}/penalty-letter` | Préparer le courrier de pénalités dans le sas de confiance (projet à valider) |
+| POST | `/assistant/briefing` | Question du DG ou sujet (`{question, topic, language}`) : réponse dont les chiffres viennent du code ; ou `{reminder_alert_id}` pour préparer une relance (projet à valider, profils habilités) |
 
 ```bash
 curl "localhost:8000/rules/penalty?amount_excl_vat=100000&daily_rate=1/600&days_late=31"
@@ -253,8 +256,16 @@ déclarer ses fonctions dans `contract.py`, l'ajouter à `MODULES` et au contrat
 | `proc_drafts` (sas de confiance, #50) | ✅ opérationnel, testé : projets « projet à valider », validation humaine, courriers Word remplis par le code, voir ci-dessous |
 | `proc_execution` (pénalités, #57 #58) | ✅ opérationnel, testé, sur **données d'exemple étiquetées « simulé »** : l'AFI n'a pas fourni de données d'exécution |
 | `proc_legal` | ✅ construit, testé : corpus par article et version, consultation exacte, recherche citée ; **aucun texte réel livré** (fixtures fictives), à charger avec `rassed import-legal`, voir `platform/modules/proc_legal/README.md` |
+| `proc_assistant` (agent de briefing du DG) | 🚧 en cours : contrat et route `POST /assistant/briefing` en place, réponses rédigées sous contrôle du code ; locales uniquement (données confidentielles) |
+| `dalila_data` | ✅ construit et testé ; l'import du dump a besoin de Docker, voir « Données Dalila » ci-dessous |
 | `guards`, `insights` | ébauches : contrat typé, `health()` = `stub` |
 | `web/`, `mobile/`, `widget/` | espaces réservés |
+
+**Données Dalila (`dalila_data`).** Le dump de la base Dalila se reconstruit en une commande, depuis la racine du dépôt :
+`sh docker/dalila/rebuild.sh`. Codes de sortie : `0` import terminé, `1` échec et rien n'a changé, `3` un autre import est
+en cours. Ses services Docker sont dans un fichier à part, `docker/dalila/import.compose.yml`. Le dump doit être lisible par
+les autres (`chmod o+r data/dalila/afi.sql`) : l'import s'exécute sous l'uid 10001 et MariaDB lit le fichier sous son propre
+utilisateur. Le reste (rapport, schéma, signalements) est dans `platform/modules/dalila_data/README.md`.
 
 **Journal d'audit.** La table `audit.events` (migration `audit_0002`) est en ajout seul : des déclencheurs
 PostgreSQL refusent tout `UPDATE`, `DELETE` et `TRUNCATE` (SQLSTATE `42501`), même sans ligne concernée.
