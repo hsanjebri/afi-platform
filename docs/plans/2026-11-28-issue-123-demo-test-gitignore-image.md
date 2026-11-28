@@ -3,7 +3,8 @@
 - **Issue:** #123 (kata `ymgv`)
 - **Status:** Draft
 - **Kind / product:** ops (bug) · platform
-- **Modules touched:** `platform/modules/proc_importers/tests` (test only), `platform/ops_tests`
+- **Modules touched:** `platform/modules/proc_importers/tests` (test only), `platform/ops_tests`,
+  `platform/app/cli.py` (one literal named as a constant)
 - **Plan item:** none
 - **Base:** `origin/main` at `a7a771e`
 - **Date:** 2026-11-28
@@ -78,8 +79,16 @@ that holds repository-level checks, runs in CI from a checkout on every push, an
 image by construction (the allowlist). The in-module test is deleted. Nothing is added to the image and
 `test_contexts.py` does not change.
 
-The moved check is also made slightly stronger than today: besides the exact line, it asserts no later
-`!` rule re-includes the folder, so a later negation cannot silently undo it.
+The moved check asks git itself instead of matching strings. It takes the folder from the code (the
+CLI's default, extracted into the named constant `DEMO_DATA_OUT` in `platform/app/cli.py`). It then runs
+`git check-ignore -v --no-index` on each file the writer produces inside that folder: `clean/tenders_2026.json`
+and `clean/plan_2026.json` (from `demo.py:122-143`), plus `DEMO.md` at the folder root. The check runs in
+the repository the test lives in. Each path must come back ignored (exit 0), and the deciding rule
+reported by `-v` must not be a negation. If git is missing or there is no work tree (exit 128), the test
+fails with a clear message and does not skip. `ops_tests` runs only in a checkout and in CI, and both
+have git. A probe of git's behaviour on main's `.gitignore` confirms this: with `!/data/rassed/demo/`,
+`!data/rassed/*` or `!**/demo/` appended, `check-ignore` returns exit 1 for a file in the folder; without
+them it returns exit 0 and reports `.gitignore:16:data/rassed/demo/`.
 
 A regression test, also in `ops_tests`, reproduces the defect without Docker: it copies the admitted
 paths of the root `.dockerignore` into a temporary folder (the same layout as `/srv`), checks that
@@ -89,8 +98,10 @@ after it passes.
 
 **Rules:**
 
-1. The repository ignores the demo output folder, checked on every CI run: `ops_tests/test_gitignore.py`
-   fails if `.gitignore` loses the `data/rassed/demo/` line or re-includes it with a later `!` rule.
+1. Git ignores every file the demo writer produces under the CLI's default output folder, checked on
+   every CI run. `ops_tests/test_gitignore.py::test_demo_output_folder_is_ignored_by_git` fails if git
+   does not ignore one of them. `::test_check_rejects_reincluding_rules` proves the check bites on
+   re-including rules. `::test_check_follows_the_cli_default` proves the folder comes from the code.
 2. `proc_importers`' demo tests need no repository file the image does not ship:
    `ops_tests/test_image_tree.py` fails if any of them errors or skips in an image-shaped tree.
 3. The regression test is never vacuous: it fails if the copied code resolves `REPO_ROOT` anywhere other
@@ -108,7 +119,7 @@ check to the writer is a feature change for a test bug, and git is absent from t
 - **Module:** `platform/ops_tests` and `platform/modules/proc_importers/tests`
 - **Depends on:** none
 - **Files:** `platform/ops_tests/test_image_tree.py` (new), `platform/ops_tests/test_gitignore.py` (new),
-  `platform/modules/proc_importers/tests/test_demo.py`. Nothing else.
+  `platform/modules/proc_importers/tests/test_demo.py`, `platform/app/cli.py` (one constant). Nothing else.
 - **Change, in this order:**
   1. Write `platform/ops_tests/test_image_tree.py`, with a module docstring saying it rebuilds the image's
      file layout without Docker.
@@ -131,24 +142,52 @@ check to the writer is a feature change for a test bug, and git is absent from t
      - Name the test `test_demo_tests_pass_without_repository_files`.
   2. Run it against the unchanged `test_demo.py` and record in the report that it fails with
      `FileNotFoundError` on `.gitignore`. This is the regression evidence the issue asks for.
-  3. Write `platform/ops_tests/test_gitignore.py`, with a module docstring saying it holds
-     repository-level ignore checks that run from a checkout, not in the image.
-     - Read `REPO / ".gitignore"` and strip each line.
-     - `test_demo_output_folder_is_ignored_by_git`: assert `"data/rassed/demo/"` is among the lines, and
-       that no line after it starts with `!data/rassed/demo`. Add a one-line comment naming the writer
-       (`python -m app.cli demo-data`, default `--out data/rassed/demo`).
-  4. Delete `test_demo_output_folder_is_ignored_by_git` from `test_demo.py`. Keep its imports, since
+  3. In `platform/app/cli.py`, add the module constant `DEMO_DATA_OUT = Path("data/rassed/demo")` above
+     `main`. Use it as the `default=` of `demo-data --out` (today the inline literal at `cli.py:141`).
+     Change nothing else; the help text stays as it is.
+  4. Write `platform/ops_tests/test_gitignore.py`, with a module docstring saying it holds
+     repository-level ignore checks that need a git checkout. They never skip and never run in the image.
+     - `REPO = Path(__file__).resolve().parents[2]`.
+     - `DEMO_FILES = ("clean/tenders_2026.json", "clean/plan_2026.json", "DEMO.md")`.
+     - Add a helper `ignore_problems(repo: Path) -> list[str]`.
+       - It reads `app.cli.DEMO_DATA_OUT` at call time (`import app.cli` at module top, attribute access
+         inside), so a monkeypatch takes effect.
+       - For each file it runs `["git", "-C", str(repo), "check-ignore", "-v", "--no-index", "--",
+         f"{out.as_posix()}/{name}"]` with `capture_output=True, text=True`.
+       - `FileNotFoundError` (no git) calls `pytest.fail("git is required for repository checks ...")`.
+       - Exit 128 calls `pytest.fail` with git's stderr ("not a git work tree").
+       - Exit 1 records "<path> is not ignored".
+       - Exit 0 parses the pattern between the second `:` and the tab of the `-v` output. A pattern
+         starting with `!` records "<path> decided by negation <rule>".
+     - `test_demo_output_folder_is_ignored_by_git`: `assert ignore_problems(REPO) == []`.
+     - Add a fixture `scratch_repo(tmp_path)` that runs `git init -q` in `tmp_path` and copies the real
+       `REPO / ".gitignore"` there. No commit is made, so no git identity is needed.
+     - `test_check_rejects_reincluding_rules`: parametrized over `"!/data/rassed/demo/"`,
+       `"!data/rassed/*"` and `"!**/demo/"`. Append the rule to the scratch `.gitignore` and assert
+       `ignore_problems(scratch)` is non-empty.
+     - `test_check_passes_on_the_real_rules_in_a_scratch_repo`: the unparametrized control. The scratch
+       repo with the unchanged copy gives `[]`, so the counter-examples fail because of the rule and not
+       the setup.
+     - `test_check_follows_the_cli_default`: `monkeypatch.setattr(app.cli, "DEMO_DATA_OUT",
+       Path("data/rassed/public-demo"))`, then assert `ignore_problems(scratch)` is non-empty, using the
+       scratch repo with the unchanged `.gitignore`.
+     - Add a one-line comment naming the writer (`python -m app.cli demo-data`).
+  5. Delete `test_demo_output_folder_is_ignored_by_git` from `test_demo.py`. Keep its imports, since
      `Path` and `resolve` are still used at `:92`.
-  5. Re-run `test_image_tree.py`. It now passes.
+  6. Re-run `test_image_tree.py`. It now passes.
 - **Tests:**
-  - `ops_tests/test_image_tree.py::test_demo_tests_pass_without_repository_files` fails before step 4 and
+  - `ops_tests/test_image_tree.py::test_demo_tests_pass_without_repository_files` fails before step 5 and
     passes after.
-  - `ops_tests/test_gitignore.py::test_demo_output_folder_is_ignored_by_git` passes on main's
-    `.gitignore`. As a manual negative check, the implementer removes `.gitignore:16` and sees it fail,
-    then appends `!data/rassed/demo/` and sees it fail, then restores the file. No commit includes the
-    edited `.gitignore`.
-- **Done when:** `cd platform && pytest -rs ops_tests modules/proc_importers` and `lint-imports` are
-  green, `git diff --stat` touches only the three files, and `.gitignore` is unchanged.
+  - In `ops_tests/test_gitignore.py`:
+    - `::test_demo_output_folder_is_ignored_by_git` passes on main.
+    - `::test_check_rejects_reincluding_rules[...]` covers 3 cases, each failing the check.
+    - `::test_check_passes_on_the_real_rules_in_a_scratch_repo` is the control.
+    - `::test_check_follows_the_cli_default` covers a patched default that is not ignored.
+    - None of them edits the real `.gitignore`.
+  - `app/tests/test_cli_demo_data.py` stays green, since the default value is unchanged.
+- **Done when:** `cd platform && pytest -rs ops_tests modules/proc_importers app/tests/test_cli_demo_data.py`
+  and `lint-imports` are green, `git diff --stat` touches only the four files, and `.gitignore` is
+  unchanged.
 
 ## Dispatch waves
 
@@ -175,14 +214,18 @@ check to the writer is a feature change for a test bug, and git is absent from t
 
 - The editable install resolving `kernel` to the real checkout instead of the copy would make the
   regression vacuous. The `REPO_ROOT` probe exits 3, so the test fails instead of passing.
-- A later `!data/rassed/demo/...` rule re-including the folder is caught by the negation assertion.
+- Any later rule that re-includes the folder (anchored, wildcard or `**`) is judged by git itself. Exit 1
+  and a deciding `!` rule both fail the check. A negation git cannot honour (a file under an excluded
+  folder) may still be reported as the deciding rule. That makes the check fail in the safe direction.
+- `git check-ignore` without `--no-index` reports nothing for tracked files. `--no-index` makes the
+  answer depend on the rules only.
 - A local run where the developer holds AFI's files still deselects the `afi_data` test, so the result
   does not depend on the machine.
 - Windows checkouts: `Path` comparisons use `resolve()`. CI is Linux.
 
 ## Project rules
 
-- **Numbers from code, humans decide, citations, languages:** not touched. The change is test-only.
+- **Numbers from code, humans decide, citations, languages:** not touched. The change is to tests, plus one constant that keeps the CLI default's value.
 - **Data protection:** the copied tree contains only the image allowlist (no `data/rassed/raw|clean`).
   The subprocess reads nothing under `data/` beyond `rules`, and the synthetic set comes from
   `platform/conftest.py`. No model call.
@@ -196,7 +239,12 @@ check to the writer is a feature change for a test bug, and git is absent from t
   context is not modified. The new test reads the same `.dockerignore`, read-only.
 - The image, `docker-compose.yml` and `.github/workflows/`: not touched. The token cannot push workflows,
   and none is needed.
-- The demo writer (`demo.py`, `app/cli.py`) and `app/tests/test_cli_demo_data.py`: not touched.
+- `platform/app/cli.py:141`: the inline default becomes the constant `DEMO_DATA_OUT`, with the same value
+  and behaviour. `app/tests/test_cli_demo_data.py` passes `--out` explicitly and is unaffected. Nothing
+  else reads the literal. `demo.py:28` `DEFAULT_OUT` is a separate constant the CLI does not use, and it
+  is left alone.
+- `ops_tests` imports `app.cli`, whose top-level imports are the standard library only (`cli.py:1-6`).
+  `ops_tests` is outside import-linter's root packages.
 - Checked and unaffected: no other consumer of `test_demo_output_folder_is_ignored_by_git`.
 
 ## Risks and open questions
@@ -228,3 +276,24 @@ check to the writer is a feature change for a test bug, and git is absent from t
 - Running the whole in-image suite in the image-shaped tree in CI. It would double CI time and share the
   database with the main run, so the regression is scoped to the defect.
 - The vacuous identity checks and an in-image CI job (follow-ups above).
+
+## Design review
+
+Round 1, `gpt-6.1-sol` at effort `max`.
+
+- **Audit verdict:** SOUND WITH FIXES.
+- **Red team verdict:** SOUND WITH FIXES.
+- **Raised and fixed, both by both reviewers:**
+  1. *Effective negations escape the string check.* `!/data/rassed/demo/`, `!data/rassed/*` and
+     `!**/demo/` re-include the folder and passed the prefix test. Now git judges:
+     `check-ignore -v --no-index` on the writer's files, which must be ignored with no deciding negation.
+     The test fails if git or the work tree is missing.
+     `test_check_rejects_reincluding_rules` runs the three counter-examples in a scratch repository with
+     the real `.gitignore` copied in, beside a passing control. The planner checked git's exit 1 for each
+     by hand.
+  2. *Protection disconnected from the writer's default.* The default becomes `app.cli.DEMO_DATA_OUT`,
+     and the check reads it at call time. `test_check_follows_the_cli_default` patches it to an unignored
+     folder and expects failure.
+- **Raised and rejected:** none.
+- **Could not be checked:** the reviewers could not run the proposed tests or the in-image suite (the
+  sandbox was read-only). The dispatcher's in-image run covers this.
