@@ -14,6 +14,7 @@ from modules.proc_contracts.adapters.memory import InMemoryRepository
 from modules.proc_contracts.contract import LegalReference
 from modules.proc_contracts.service import acknowledge_alert, list_alerts, list_stored_alerts, sync_alerts
 from modules.proc_contracts.tests.helpers import AS_OF, lot
+from modules.audit import contract as audit
 from modules.proc_legal import contract as legal
 from modules.proc_rules import contract as rules
 
@@ -219,3 +220,47 @@ def test_corpus_error_at_read_time_demotes_and_does_not_raise(catalogue, monkeyp
     j120, art72 = stored(repo, "j120"), stored(repo, ART72)
     assert j120.legal_reference is None and "jours légaux" not in j120.message
     assert art72.rule_status == "to_confirm" and "active" not in art72.flags
+
+
+def test_reference_stored_on_another_version_is_not_shown(catalogue):
+    """Reconfirmed on a newer version of the same text: the reference stored for the old version is not shown."""
+    confirm(catalogue, J120)
+    repo = repo_with_both_alerts()
+    sync_alerts(AS_OF, repo)
+    assert stored(repo, "j120").legal_reference.version == "v1"
+    legal.import_source(legal.LegalSource(
+        text_id=catalogue.text_id, title="Texte inventé pour un test", rank="decree", label="legal", version="v2",
+        effective_date="2021-01-01", language="fr", fictitious=False,
+        articles=[legal.SourceArticle(key=k, heading=f"Article {k}", text="Phrase inventée, autre version.")
+                  for k in ("51", "72")]))
+    _, state = rules.confirm_rule(J120, catalogue.text_id, "v2", PERSON, attested=True)
+    assert state.status == "active" and state.version == "v2"
+    before = snapshot(repo)
+
+    shown = stored(repo, "j120")                                        # read, no sync
+    assert shown.legal_reference is None or shown.legal_reference.version == "v2"
+    assert "v1" not in shown.message and "jours légaux" not in shown.message
+    assert snapshot(repo) == before
+
+
+def test_audit_entry_after_a_voiding_cites_no_stale_reference(catalogue):
+    confirm(catalogue, J120)
+    confirm(catalogue, ART72)
+    repo = repo_with_both_alerts()
+    sync_alerts(AS_OF, repo)
+    j120, art72 = stored(repo, "j120"), stored(repo, ART72)
+    assert j120.legal_reference is not None and art72.rule_status == "active"
+
+    catalogue.entry(J120)["days"] = 121                                 # both confirmations are now void
+    catalogue.entry(ART72)["days"] = 21
+    catalogue.write()
+    acknowledge_alert(j120.id, "Responsable achats", repo=repo)
+    acknowledge_alert(art72.id, "Responsable achats", repo=repo)
+
+    def acknowledged(alert_id: int):
+        (event,) = [e for e in audit.list_events(f"alert:{alert_id}") if e.action == "proc_contracts.alert_acknowledged"]
+        return event
+
+    assert not [s for s in acknowledged(j120.id).sources if s.kind == "article"]   # no legal source any more
+    assert acknowledged(art72.id).details["rule_status"] == "to_confirm"
+    assert "active" not in acknowledged(art72.id).details["flags"]
