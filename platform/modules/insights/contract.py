@@ -1,4 +1,4 @@
-"""insights: Dashboard views (Rassed first): expiry watchlist, portfolio, bottlenecks, plan vs reality (stub).
+"""insights: Dashboard views (Rassed first): expiry watchlist, portfolio, bottlenecks, plan vs reality.
 
 Numbers come from proc_contracts / proc_or contracts, never from a model.
 """
@@ -7,47 +7,251 @@ from contextlib import contextmanager
 from datetime import date, datetime
 from typing import Literal, Protocol
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from kernel.events import Event
-from kernel.health import ModuleHealth, stub_health
+from kernel.health import ModuleHealth
 from modules.audit.contract import ActorKind
+from modules.identity.contract import Role
 
 SCHEMA = 'insights'  # PostgreSQL schema owned by this module
-PLANNED = ['expiry_watchlist', 'portfolio_status', 'bottlenecks', 'plan_vs_reality']
+PLANNED: list[str] = []
 
 
-class WatchlistItem(BaseModel):
+HeadingKey = Literal[
+    "timeline.empty", "timeline.onlyUndated", "timeline.expired", "timeline.atRisk", "timeline.allWithin",
+    "timeline.noneExpired",
+    "signed.empty", "signed.noTrackedLots", "signed.noSignatureDates", "signed.progress",
+    "durations.empty", "durations.allThin", "durations.slowest",
+    "planGap.empty", "planGap.late", "planGap.noneLate",
+    "watchlist.empty", "watchlist.onlyUndated", "watchlist.count",
+]
+RiskStatus = Literal["computed", "expired", "simulation_failed", "restricted"]
+RiskAccess = Literal["full", "restricted"]
+WatchBand = Literal["safe", "watch", "critical", "expired", "unknown"]
+MilestoneKey = Literal["j60", "j120_minus_45", "j90", "j120"]
+PlanGapStepKey = Literal["launch", "open_offers", "purchasing_commission", "send_to_markets_commission"]
+UNSET = "unset"                 # filter sentinel: the field is empty
+# Roles that read simulated risk; kept equal to the access policy of GET /tenders/{n}/risk by a test.
+RISK_READERS: frozenset[Role] = frozenset({"procurement_officer", "committee_secretariat", "director_general"})
+
+
+class DashboardFilters(BaseModel):
+    start: str | None = None        # YYYY-MM
+    end: str | None = None          # YYYY-MM
+    zone: str | None = None         # a value, or "unset"
+    procedure: str | None = None
+    directorate: str | None = None
+
+
+class AppliedFilters(DashboardFilters):
+    lots_total: int
+    lots_selected: int
+    undated_excluded: int
+
+
+class Heading(BaseModel):
+    key: HeadingKey
+    params: dict[str, int | str] = Field(default_factory=dict)
+
+
+class FilterOption(BaseModel):
+    value: str
+    count: int                      # over all lots, before filtering
+
+
+class FilterOptions(BaseModel):
+    zones: list[FilterOption]
+    procedures: list[FilterOption]
+    directorates: list[FilterOption]
+
+
+class DateSpan(BaseModel):
+    start: date                     # inclusive, start <= end
+    end: date
+
+
+class UndatedLot(BaseModel):
     lot_id: str
     n: int
+    lot_index: int | None
+    reference: str | None
     status: str
+    reason: Literal["missing_dates"] = "missing_dates"
+
+
+class Summary(BaseModel):
+    lots: int
+    in_progress: int
+    under_evaluation: int
+    alerts: int
+    urgent: int
+    j120_expired: int
+    missing_dates: int
+    risk_not_computed: int | None   # None when the reader is restricted
+
+
+class Band(BaseModel):
+    p10: date
+    p50: date
+    p90: date
+    before_j120: DateSpan | None
+    after_j120: DateSpan | None
+    label: Literal["simulé"] = "simulé"
+
+
+class TimelineRow(BaseModel):
+    lot_id: str
+    n: int
+    lot_index: int | None
+    reference: str | None
+    status: str
+    opening: date
     j120: date
     days_left: int
-    risk: float | None              # proc_or Monte Carlo, label "simulé"
-    label: str = "simulé"
+    expired: bool
+    overrun_days: int
+    risk_status: RiskStatus
+    band: Band | None
+    risk: float | None
+    risk_display: str | None
 
 
-class PortfolioStatus(BaseModel):
-    as_of: date
-    lots_by_status: dict[str, int]
-    amount_by_status_tnd: dict[str, float]
+class OfferTimeline(BaseModel):
+    rows: list[TimelineRow]
+    undated: list[UndatedLot]
+    today: date
+    domain_start: date | None
+    domain_end: date | None
+    heading: Heading
 
 
-class StepBottleneck(BaseModel):
+class MonthPoint(BaseModel):
+    month: str
+    planned: int
+    approved: int
+    signed: int
+    planned_cum: int
+    approved_cum: int
+    signed_cum: int
+
+
+class SignedSeries(BaseModel):
+    months: list[MonthPoint]
+    reference_month: str
+    consultations_excluded: int
+    plan_lines_without_month: int
+    plan_lines_unlinked_excluded: int
+    plan_lines_without_publish_month: int
+    approved_without_signature: int
+    heading: Heading
+
+
+class StepDuration(BaseModel):
     step: str
-    n_observed: int
-    median_days: float
-    p90_days: float
-    target_days: int | None = None  # internal target if active (e.g. 15-day evaluation)
+    cases: int
+    thin: bool
+    values: list[int]
+    median: int | None
+    p25: int | None
+    p75: int | None
+    min: int | None
+    max: int | None
 
 
-class PlanGap(BaseModel):
-    plan_id: str
-    tender_n: int | None
+class DurationAnomaly(BaseModel):
+    n: int
     step: str
-    planned_month: str              # YYYY-MM
+    days: int
+
+
+class StepDurations(BaseModel):
+    steps: list[StepDuration]
+    anomalies: list[DurationAnomaly]
+    thin_threshold: int
+    heading: Heading
+
+
+class PlanGapRow(BaseModel):
+    n: int
+    planned_month: str | None
     actual_month: str | None
     months_late: int | None
+    reason: Literal["no_planned_month", "not_started"] | None   # a row with a reason has no bar
+
+
+class PlanGapStep(BaseModel):
+    step: PlanGapStepKey
+    source: Literal["tracking", "plan_link"]
+    rows: list[PlanGapRow]
+    missing_planned: int
+    missing_actual: int
+    overdue_not_started: int
+    heading: Heading
+
+
+class PlanGaps(BaseModel):
+    default_step: Literal["launch"] = "launch"
+    steps: list[PlanGapStep]
+
+
+class DialMark(BaseModel):
+    key: MilestoneKey
+    date: date | None
+    fraction: float | None          # both None when the lot's checkpoint is missing
+
+
+class WatchRow(BaseModel):
+    lot_id: str
+    n: int
+    lot_index: int | None
+    reference: str | None
+    status: str
+    opening: date
+    j120: date
+    days_left: int
+    overrun_days: int
+    elapsed_days: int
+    window_days: int
+    dial_fraction: float
+    band: WatchBand
+    milestones: list[DialMark]
+    next_milestone: DialMark | None
+    risk_status: RiskStatus
+    risk: float | None
+    risk_display: str | None
+    risk_label: str | None
+
+
+class Watchlist(BaseModel):
+    rows: list[WatchRow]
+    undated: list[UndatedLot]
+    total: int
+    shown: int
+    heading: Heading
+
+
+class SimulationSnapshot(BaseModel):
+    label: Literal["simulé"] = "simulé"
+    as_of: date
+    seed: int
+    n_runs: int
+    thin_steps: list[str]
+    lots_simulated: int
+
+
+class RassedDashboard(BaseModel):
+    as_of: date
+    risk_access: RiskAccess
+    filters: AppliedFilters
+    options: FilterOptions
+    summary: Summary
+    timeline: OfferTimeline
+    signed: SignedSeries
+    durations: StepDurations
+    plan_gaps: PlanGaps
+    watchlist: Watchlist
+    simulation: SimulationSnapshot | None   # None when restricted
 
 
 MIN_SESSIONS = 5                # a breakdown is released only with at least this many distinct sessions
@@ -101,28 +305,46 @@ class SummaryRebuild(BaseModel):
     groups: int
 
 
-def expiry_watchlist(within_days: int = 30) -> list[WatchlistItem]:
-    """Open lots whose J120 falls within the window, riskiest first."""
+def rassed_dashboard(filters: DashboardFilters, include_risk: bool) -> RassedDashboard:
+    """Every series of the Rassed dashboard, from one load of the portfolio (risk simulated at most once)."""
     from modules.insights import service
-    return service.expiry_watchlist(within_days)
+    return service.rassed_dashboard(filters, include_risk)
 
 
-def portfolio_status() -> PortfolioStatus:
-    """Lots and amounts by status."""
+def portfolio_status(filters: DashboardFilters, include_risk: bool = False) -> Summary:
+    """The ledger counters over the selected lots."""
     from modules.insights import service
-    return service.portfolio_status()
+    return service.portfolio_status(filters, include_risk)
 
 
-def bottlenecks() -> list[StepBottleneck]:
+def offer_timeline(filters: DashboardFilters, include_risk: bool = False) -> OfferTimeline:
+    """One bar per lot from opening to J120, with the simulated signature band."""
+    from modules.insights import service
+    return service.offer_timeline(filters, include_risk)
+
+
+def expiry_watchlist(filters: DashboardFilters, include_risk: bool = False) -> Watchlist:
+    """Open lots by urgency, with the 120-day dial values."""
+    from modules.insights import service
+    return service.expiry_watchlist(filters, include_risk)
+
+
+def signed_plan_vs_reality(filters: DashboardFilters) -> SignedSeries:
+    """Planned, approved and signed tenders per month."""
+    from modules.insights import service
+    return service.signed_plan_vs_reality(filters)
+
+
+def bottlenecks(filters: DashboardFilters) -> StepDurations:
     """Observed duration per step."""
     from modules.insights import service
-    return service.bottlenecks()
+    return service.bottlenecks(filters)
 
 
-def plan_vs_reality() -> list[PlanGap]:
-    """Annual plan months against actual dates."""
+def plan_vs_reality(filters: DashboardFilters) -> PlanGaps:
+    """Annual plan months against actual months, per tender and step."""
     from modules.insights import service
-    return service.plan_vs_reality()
+    return service.plan_vs_reality(filters)
 
 
 def capture(event: Event) -> CaptureOutcome:
@@ -158,4 +380,5 @@ def breakdowns(day_from: date, day_to: date, event_name: str | None = None) -> l
 
 
 def health() -> ModuleHealth:
-    return stub_health(__name__.split('.')[1], SCHEMA, PLANNED)
+    return ModuleHealth(module=__name__.split('.')[1], status="ok", db_schema=SCHEMA,
+                        details={"planned": PLANNED})
