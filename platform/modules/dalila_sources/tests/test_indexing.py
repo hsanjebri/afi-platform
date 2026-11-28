@@ -90,18 +90,51 @@ def _across_cut(before: str, after: str) -> str:
     return head + "\n\n" + after + " " + SEP_FILLER * 50
 
 
-@pytest.mark.parametrize("before,after,value", [
-    ("CIN 1234", "5678", "12345678"),
-    ("telephone +216 20 123", "456", "20 123"),
-    ("Contact M.", "Ahmed Ben Salah", "Ahmed"),
-])
-def test_identifier_across_a_cut_never_indexed(store, before, after, value):
-    add_document(store, text=_across_cut(before, after))
-    indexer = FakeIndexer(store)
-    action = run(store, indexer, GuardsRedactor())
-    assert action in ("indexed", "redaction_unsafe")
-    for doc in indexer.documents:
-        assert value not in doc.text
+def _exact_paragraphs(before: str, after: str) -> str:
+    """Two paragraphs of exactly PIECE_MAX characters: the first ends with `before`, the second starts with `after`."""
+    size = GuardsRedactor.PIECE_MAX
+    first = (SEP_FILLER * (size // len(SEP_FILLER) + 1))[: size - len(before)] + before
+    second = (after + " " + SEP_FILLER * (size // len(SEP_FILLER) + 1))[:size]
+    assert len(first) == len(second) == size
+    return first + "\n\n" + second
+
+
+CUT_CASES = [
+    # (before, after, digit or name fragments of the straddling value that must not survive)
+    pytest.param("telephone +216 20 123", "456 ", ["456", "20 123"], id="audit_phone_exact_paragraphs"),
+    pytest.param("CIN 1234", "5678 ", ["5678", "1234"], id="cin_4_4"),
+    pytest.param("CIN 123", "45678 ", ["45678", "123"], id="cin_3_5"),
+    pytest.param("RNE 123", "4567A ", ["4567A", "123"], id="rne_split"),
+    pytest.param("telephone +216", " 20 123 456 ", ["20 123", "123 456"], id="phone_split_after_prefix"),
+    pytest.param("telephone +216 20", " 123 456 ", ["123 456", "456"], id="phone_split_first_space"),
+    pytest.param("telephone +216 20 123", " 456 ", ["456", "20 123"], id="phone_split_second_space"),
+    pytest.param("Contact M.", "Ahmed Ben Salah ", ["Ahmed", "Salah"], id="honorific_then_name"),
+]
+
+
+@pytest.mark.parametrize("make", [_across_cut, _exact_paragraphs], ids=["filler", "exact"])
+@pytest.mark.parametrize("before,after,fragments", CUT_CASES)
+def test_identifier_across_a_cut_never_indexed(make, before, after, fragments):
+    text = make(before, after)
+    try:
+        out = GuardsRedactor().redact(text)
+    except RedactionUnsafe:
+        return
+    for fragment in fragments:
+        assert fragment not in out
+
+
+def test_raw_window_catches_what_the_pieces_alone_do_not():
+    """The left piece alone redacts only `20 123` (another pattern); the right piece alone shows only `456`."""
+    text = _exact_paragraphs("telephone +216 20 123", "456 ")
+    with pytest.raises(RedactionUnsafe) as caught:
+        GuardsRedactor().redact(text)
+    assert caught.value.reason == "boundary_finding"
+
+
+def test_ordinary_paragraph_cut_is_not_flagged():
+    out = GuardsRedactor().redact(_across_cut("fin du paragraphe.", "Debut du suivant."))
+    assert "Debut du suivant." in out
 
 
 def test_cut_is_checked_with_a_window_on_both_sides(monkeypatch):
@@ -127,8 +160,8 @@ def test_window_width_is_1024_each_side(monkeypatch):
     monkeypatch.setattr(indexing.guards, "redact_personal_data", fake)
     text = _across_cut("fin", "debut")
     GuardsRedactor().redact(text)
-    assert len(seen) == 3  # two pieces, one window
-    assert seen[2] == 2 * GuardsRedactor.BOUNDARY_WINDOW + 2  # the separator is two newlines
+    assert len(seen) == 4  # two pieces, then the raw window and the redacted window
+    assert seen[2] == seen[3] == 2 * GuardsRedactor.BOUNDARY_WINDOW + 2  # the separator is two newlines
     assert GuardsRedactor.BOUNDARY_WINDOW == 1_024 and GuardsRedactor.PIECE_MAX == 200_000
 
 
