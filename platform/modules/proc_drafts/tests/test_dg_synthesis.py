@@ -50,30 +50,30 @@ class World:
         self.tenders: list = []
         self.alerts: list = []
         self.saves: list = []
-        self.tender_risks: dict = {}
-        self.open_raises = False
+        self.steps: dict = {}          # lot id -> remaining bottleneck step of its critical path
+        self.failed_lots: set = set()  # lot ids the batched call reports as failed
+        self.chunk_raises = False      # every batched call raises
+        self.batches: list[list[str]] = []
         self.save_raises = False
         self.calls: list[str] = []
         monkeypatch.setattr(kernel.config, "get_settings", lambda: SimpleNamespace(today=lambda: AS_OF))
-        monkeypatch.setattr(or_contract, "open_lot_risks", self.open_lot_risks)
-        monkeypatch.setattr(or_contract, "tender_risk", self.tender_risk)
+        monkeypatch.setattr(or_contract, "lot_risks_and_steps", self.lot_risks_and_steps)
         monkeypatch.setattr(or_contract, "save_all", self.save_all)
-        monkeypatch.setattr(contracts, "list_tenders", lambda *a, **k: self.tenders)
+        monkeypatch.setattr(contracts, "list_tenders", lambda *a, **k: self.tenders or [
+            tender_lot(r.lot_id, status=r.status) for r in self.risks])
         monkeypatch.setattr(contracts, "list_alerts", lambda as_of=None, *a, **k: self.alerts)
 
-    def open_lot_risks(self, settings=None):
-        if self.open_raises:
-            raise RuntimeError("portfolio failed")
-        return self.risks, None
-
-    def tender_risk(self, n, settings=None):
-        self.calls.append(f"tender_risk:{n}")
-        result = self.tender_risks.get(n, "default")
-        if isinstance(result, Exception):
-            raise result
-        if result == "default":
-            return tender_of([r for r in self.risks if r.n == n])
-        return result
+    def lot_risks_and_steps(self, lot_ids, settings=None, lots=None, as_of=None):
+        self.batches.append(list(lot_ids))
+        if self.chunk_raises:
+            raise RuntimeError("batch failed")
+        by_id = {r.lot_id: r for r in self.risks}
+        found = [x for x in lot_ids if x in by_id and x not in self.failed_lots]
+        return SimpleNamespace(
+            lots=[SimpleNamespace(lot_id=x, risk=by_id[x], critical_path=SimpleNamespace(
+                lot_id=x, remaining_bottleneck_step=self.steps.get(x))) for x in found],
+            failed=[SimpleNamespace(lot_id=x, error="RuntimeError") for x in lot_ids if x not in found],
+            run_info=SimpleNamespace(as_of=AS_OF))
 
     def save_all(self, threshold=0.5, settings=None):
         if self.save_raises:
@@ -91,13 +91,6 @@ def lot_risk(lot_id, risk=0.8, days_left=20, flags=(), step="opening", status="p
     return or_contract.LotRisk(lot_id=lot_id, n=n, lot=None, status=status, j120=J120, days_left=days_left,
                                risk=risk, simulated=simulated, current_step=step, elapsed_days=None,
                                flags=list(flags))
-
-
-def tender_of(lots, steps=None):
-    """A TenderRisk-shaped result: the lots and one critical path per lot with the given remaining step."""
-    steps = steps or {}
-    return SimpleNamespace(lots=list(lots), critical_paths=[
-        SimpleNamespace(lot_id=r.lot_id, remaining_bottleneck_step=steps.get(r.lot_id)) for r in lots])
 
 
 def tender_lot(lot_id, status="published", **over):
@@ -173,28 +166,41 @@ def test_uncomputed_lot_listed_never_numbered(s, world):
     assert "AO 1, lot 2" in text(draft)
 
 
-def test_failure_falls_back_per_tender(s, world):
-    world.open_raises = True
-    world.tenders = [tender_lot(x) for x in ("1.1", "1.2", "2.1", "2.2", "3.1", "3.2", "4.1")]
-    world.tenders.append(tender_lot("9.1", status="signed"))
-    healthy = lot_risk("3.1", 0.9)
-    world.tender_risks = {1: RuntimeError("boom"), 2: None, 3: tender_of([healthy]),
-                          4: tender_of([lot_risk("4.1", 0.2)])}
+def test_failing_lot_is_uncomputed_and_its_sibling_computed(s, world):
+    world.risks = [lot_risk("1.1", 0.9), lot_risk("1.2", 0.8), lot_risk("2.1", 0.7), lot_risk("9.1", 0.9, status="signed")]
+    world.failed_lots = {"1.1"}
     draft = make(s)
-    assert ids(draft) == ["3.1"]
-    assert draft.fields["uncomputed"] == ["AO 1, lot 1", "AO 1, lot 2", "AO 2, lot 1", "AO 2, lot 2", "AO 3, lot 2"]
-    assert draft.fields["open_lots"] == 7
-    assert draft.fields["critical"][0]["risk_display"] == healthy.risk_display
-    assert "tender_risk:9" not in world.calls  # a closed tender is not asked for
+    assert ids(draft) == ["1.2", "2.1"]
+    assert draft.fields["uncomputed"] == ["AO 1, lot 1"]
+    assert draft.fields["uncomputed_total"] == 1
+    assert draft.fields["open_lots"] == 3
+    assert world.batches == [["1.1", "1.2", "2.1"]]   # one call; a closed lot is not asked for
 
 
-def test_failure_reuses_tender_risk_results_for_the_step(s, world):
-    world.open_raises = True
-    world.tenders = [tender_lot("3.1")]
-    world.tender_risks = {3: tender_of([lot_risk("3.1", 0.9)], steps={"3.1": "board_date"})}
+def test_failing_chunk_makes_only_its_lots_uncomputed(s, world, monkeypatch):
+    monkeypatch.setattr(or_contract, "MAX_LOTS_PER_CALL", 2)
+    world.risks = [lot_risk(f"{i}.1", 0.9) for i in (1, 2, 3, 4, 5)]
+    real = world.lot_risks_and_steps
+
+    def flaky(lot_ids, *a, **k):
+        if lot_ids[0] == "3.1":
+            world.batches.append(list(lot_ids))
+            raise RuntimeError("batch failed")
+        return real(lot_ids, *a, **k)
+
+    monkeypatch.setattr(or_contract, "lot_risks_and_steps", flaky)
     draft = make(s)
-    assert draft.fields["critical"][0]["step"] == "conseil d'administration"
-    assert world.calls.count("tender_risk:3") == 1
+    assert ids(draft) == ["1.1", "2.1", "5.1"]
+    assert draft.fields["uncomputed"] == ["AO 3, lot 1", "AO 4, lot 1"]
+    assert world.batches == [["1.1", "2.1"], ["3.1", "4.1"], ["5.1"]]   # sorted ids, no retry
+
+
+def test_every_call_failing_makes_all_lots_uncomputed(s, world):
+    world.risks = [lot_risk("1.1", 0.9), lot_risk("2.1", 0.9)]
+    world.chunk_raises = True
+    draft = make(s)
+    assert ids(draft) == [] and draft.fields["uncomputed"] == ["AO 1, lot 1", "AO 2, lot 1"]
+    assert draft.fields["open_lots"] == 2
 
 
 def test_uncomputed_capped_with_count(s, world):
@@ -212,12 +218,7 @@ def test_uncomputed_capped_with_count(s, world):
 def test_blocking_step_from_critical_path_then_current_step_then_undetermined(s, world):
     world.risks = [lot_risk("1.1", 0.9, step="opening"), lot_risk("2.1", 0.8, step="opening"),
                    lot_risk("3.1", 0.7, step=None), lot_risk("4.1", 0.6, step="evaluation_report")]
-    world.tender_risks = {
-        1: tender_of([world.risks[0]], steps={"1.1": "board_date"}),     # critical path wins
-        2: tender_of([world.risks[1]]),                                    # no remaining step: current step
-        3: tender_of([world.risks[2]]),                                    # nothing: undetermined
-        4: RuntimeError("boom"),                                           # tender_risk raises: current step
-    }
+    world.steps = {"1.1": "board_date"}      # critical path wins; the others have no remaining step
     steps = {x["lot_id"]: x["step"] for x in make(s).fields["critical"]}
     assert steps == {"1.1": "conseil d'administration", "2.1": "ouverture des offres",
                      "3.1": "étape non déterminée", "4.1": "évaluation des offres"}
@@ -521,10 +522,8 @@ def test_may_read_by_kind():
 # ---- audit round: behaviours pinned after review -----------------------------------------------------
 
 
-def test_fallback_lot_with_no_risk_is_uncomputed(s, world):
-    world.open_raises = True
-    world.tenders = [tender_lot("1.1"), tender_lot("1.2")]
-    world.tender_risks = {1: tender_of([lot_risk("1.1", 0.9), lot_risk("1.2", None, flags=["missing_j120"])])}
+def test_answered_lot_with_no_risk_is_uncomputed(s, world):
+    world.risks = [lot_risk("1.1", 0.9), lot_risk("1.2", None, flags=["missing_j120"])]
     draft = make(s)
     assert ids(draft) == ["1.1"]
     assert draft.fields["uncomputed_total"] == 1

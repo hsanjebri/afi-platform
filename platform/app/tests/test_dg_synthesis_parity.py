@@ -82,7 +82,7 @@ def test_synthesis_uncomputed_equal_briefing():
 
 def _invented_tender():
     """Two open lots; the first carries a signature date although the lot is still open: an inconsistent record that
-    makes the portfolio risk computation raise."""
+    makes the risk computation of that lot raise."""
     return [lot(INVENTED, "under_evaluation", 1, opening=-30, signature_date=-60),
             lot(INVENTED, "under_evaluation", 2, opening=-20, j120=60)]
 
@@ -90,15 +90,16 @@ def _invented_tender():
 def test_failure_case_lists_equal_briefing(monkeypatch):
     lots = contracts.list_tenders() + _invented_tender()
     monkeypatch.setattr(contracts, "list_tenders", lambda *args, **kwargs: lots)
-    with pytest.raises(Exception):
-        or_contract.open_lot_risks(synthesis.OR_SETTINGS)    # the portfolio call fails: the fallback is exercised
+    batch = or_contract.lot_risks_and_steps(["900.1", "900.2"], synthesis.OR_SETTINGS, lots=lots)
+    assert [f.lot_id for f in batch.failed] == ["900.1"]     # the failing lot alone is reported
+    assert [x.lot_id for x in batch.lots] == ["900.2"]
     fields = synthesis.build_fields(_as_of())
     critical, uncomputed = _briefing()
-    # both lots of the invented tender are non-computable, in the briefing and in the synthesis
-    assert {"AO 900, lot 1", "AO 900, lot 2"} <= set(uncomputed)
-    assert {"AO 900, lot 1", "AO 900, lot 2"} <= set(fields["uncomputed"])
-    assert len(fields["critical"]) >= 5            # the other tenders keep their risk through the fallback
-    assert not any(e["lot"].startswith("AO 900") for e in fields["critical"])
+    # only the failing lot is non-computable, in the briefing and in the synthesis; its sibling is computed
+    assert "AO 900, lot 1" in uncomputed and "AO 900, lot 2" not in uncomputed
+    assert "AO 900, lot 1" in fields["uncomputed"] and "AO 900, lot 2" not in fields["uncomputed"]
+    assert len(fields["critical"]) >= 5            # the other tenders keep their risk
+    assert not any(e["lot"] == "AO 900, lot 1" for e in fields["critical"])
     _assert_lists_equal_briefing(fields)
     assert [m["label"] for m in critical][:synthesis.MAX_LINES] == [e["lot"] for e in fields["critical"]]
 

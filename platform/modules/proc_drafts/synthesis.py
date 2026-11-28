@@ -92,53 +92,43 @@ def _iso(value: date | None) -> str | None:
     return None if value is None else value.isoformat()
 
 
-def _open_lots(or_contract, tenders) -> tuple[list[tuple[str, int, Any]], dict[int, Any], int]:
-    """(lot id, tender n, LotRisk or None) for every open lot, the `tender_risk` results got on the way and the
-    number of open lots. A None risk marks a lot whose risk cannot be computed. Same sequence as the briefing."""
-    try:
-        risks, _ = or_contract.open_lot_risks(OR_SETTINGS)
-        opened = [(r.lot_id, r.n, r if r.risk is not None else None) for r in risks
-                  if r.status in or_contract.OPEN_STATUSES]
-        return opened, {}, len(opened)
-    except Exception:
-        pass
-    by_tender: dict[int, list[str]] = {}
+def _open_lots(or_contract, tenders) -> list[tuple[str, int, Any, str | None]]:
+    """(lot id, tender n, LotRisk or None, blocking step) for every open lot, from one `proc_or` call per chunk of
+    at most MAX_LOTS_PER_CALL lots, in the briefing's order. A None risk marks a lot whose risk cannot be computed:
+    a failing lot, or a failing chunk, affects only the lots it holds. All chunks share one portfolio and one date."""
+    tender_of: dict[str, int] = {}
     for lot in tenders:
         if lot.status in or_contract.OPEN_STATUSES:
-            by_tender.setdefault(lot.n, []).append(lot.id)
-    cache: dict[int, Any] = {}
-    opened = []
-    for n, ids in by_tender.items():
+            tender_of.setdefault(lot.id, lot.n)
+    ids = sorted(tender_of, key=_lot_sort_key)
+    opened: list[tuple[str, int, Any, str | None]] = []
+    as_of: date | None = None
+    for start in range(0, len(ids), or_contract.MAX_LOTS_PER_CALL):
+        chunk = ids[start:start + or_contract.MAX_LOTS_PER_CALL]
+        answered: dict[str, Any] = {}
         try:
-            tender = or_contract.tender_risk(n, OR_SETTINGS)
+            batch = or_contract.lot_risks_and_steps(chunk, OR_SETTINGS, lots=tenders, as_of=as_of)
+            answered = {x.lot_id: x for x in batch.lots}
+            if as_of is None:
+                as_of = batch.run_info.as_of
         except Exception:
-            tender = None
-        cache[n] = tender
-        known = {r.lot_id: r for r in tender.lots} if tender is not None else {}
-        for lot_id in ids:
-            risk = known.get(lot_id)
-            opened.append((lot_id, n, risk if risk is not None and risk.risk is not None else None))
-    return opened, cache, len(opened)
+            pass                       # the chunk's lots are non-computable; no retry
+        for lot_id in chunk:
+            found = answered.get(lot_id)
+            if found is not None and found.risk.risk is not None:
+                path = found.critical_path
+                step = path.remaining_bottleneck_step if path is not None and path.remaining_bottleneck_step else None
+                opened.append((lot_id, tender_of[lot_id], found.risk, step or found.risk.current_step or None))
+            else:
+                opened.append((lot_id, tender_of[lot_id], None, None))
+    return opened
 
 
 def _is_critical(risk) -> bool:
     return risk.risk is not None and (risk.risk >= CRITICAL_THRESHOLD or "expired" in risk.flags)
 
 
-def _blocking_step(or_contract, risk, cache: dict[int, Any]) -> str:
-    if risk.n not in cache:
-        try:
-            cache[risk.n] = or_contract.tender_risk(risk.n, OR_SETTINGS)
-        except Exception:
-            cache[risk.n] = None
-    tender = cache[risk.n]
-    step = None
-    if tender is not None:
-        for path in tender.critical_paths:
-            if path.lot_id == risk.lot_id and path.remaining_bottleneck_step:
-                step = path.remaining_bottleneck_step
-                break
-    step = step or risk.current_step
+def _step_text(step: str | None) -> str:
     return STEP_FR.get(step, step.replace("_", " ")) if step else STEP_UNDETERMINED_FR
 
 
@@ -195,9 +185,11 @@ def build_fields(as_of: date) -> dict[str, Any]:
         tenders = contracts.list_tenders()
     except Exception:
         raise DraftRejected(UNAVAILABLE) from None
-    opened, cache, open_total = _open_lots(or_contract, tenders)
-    computed = [risk for _, _, risk in opened if risk is not None]
-    uncomputed = sorted(((lot_id, n) for lot_id, n, risk in opened if risk is None),
+    opened = _open_lots(or_contract, tenders)
+    open_total = len(opened)
+    step_of = {lot_id: step for lot_id, _, risk, step in opened if risk is not None}
+    computed = [risk for _, _, risk, _ in opened if risk is not None]
+    uncomputed = sorted(((lot_id, n) for lot_id, n, risk, _ in opened if risk is None),
                         key=lambda item: _lot_sort_key(item[0]))
     critical = sorted((r for r in computed if _is_critical(r)),
                       key=lambda r: (-r.risk, r.days_left if r.days_left is not None else 10 ** 9,
@@ -205,7 +197,7 @@ def build_fields(as_of: date) -> dict[str, Any]:
     shown = critical[:MAX_LINES]
     listed = [{"lot_id": r.lot_id, "lot": _label(r.n, r.lot_id), "risk_display": r.risk_display,
                "simulated": r.simulated, "expired": "expired" in r.flags, "j120": _iso(r.j120),
-               "days_left": r.days_left, "step": _blocking_step(or_contract, r, cache)} for r in shown]
+               "days_left": r.days_left, "step": _step_text(step_of.get(r.lot_id))} for r in shown]
     try:
         alerts = contracts.list_alerts(as_of)
     except Exception:
