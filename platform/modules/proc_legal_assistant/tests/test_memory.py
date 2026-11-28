@@ -146,6 +146,20 @@ def test_amount_tender_is_answered_statelessly(question):
     assert "5000" not in raw_of(cid)
 
 
+@pytest.mark.parametrize("question", ["No, tender 5000 dinars.", "tender 5000 TND", "Non, le marché 5000 DT.",
+                                      "lot 300 dinars"])
+def test_currency_filtered_reference_is_stateless_en_fr(question):
+    cid = start()
+    before = state_of(cid)
+    sections_before = before.sections
+    answer = turn(question, cid)
+    assert comparable(answer) == comparable(turn(question, owner=None))
+    assert answer.conversation_id == cid
+    assert state_of(cid) == before and state_of(cid).tender == 12
+    assert state_of(cid).sections == sections_before
+    assert "5000" not in raw_of(cid) and "300" not in raw_of(cid)
+
+
 def test_arabizi_correction_has_no_amount_problem():
     cid = start()
     answer = turn("la, 9asdi el safka 15", cid)

@@ -7,6 +7,7 @@ from modules.agent.contract import run
 from modules.proc_legal_assistant import facts as facts_module
 from modules.proc_legal_assistant import memory
 from modules.proc_legal_assistant import notes as notes_module
+from modules.proc_legal_assistant.languages import question_is_english, reply_language
 from modules.proc_legal_assistant.models import AnswerConflict, AskRequest, AssistantAnswer, Section, SelectedNote
 from modules.proc_legal_assistant.nature import NatureResult, resolve
 from modules.proc_legal_assistant.parsing import Parsed, TargetRef, parse
@@ -26,10 +27,10 @@ def _today() -> date:
     return datetime.now(ZoneInfo(TIMEZONE)).date()
 
 
-def _needs(request: AskRequest, reason: str, **fields: object) -> AssistantAnswer:
+def _needs(lang: str, reason: str, **fields: object) -> AssistantAnswer:
     """A question back to the person: no fact, no model call."""
-    return AssistantAnswer(outcome="needs_input", reason=reason, language=request.language,
-                           prompt=text(f"needs_{reason}", request.language, **fields))
+    return AssistantAnswer(outcome="needs_input", reason=reason, language=lang,
+                           prompt=text(f"needs_{reason}", lang, **fields))
 
 
 def ask(request: AskRequest, *, can_read_risk: bool, as_of: date | None = None, ports: Ports | None = None,
@@ -38,39 +39,40 @@ def ask(request: AskRequest, *, can_read_risk: bool, as_of: date | None = None, 
 
     `owner_id` (the signed-in user) turns conversation memory on; `None` means no memory and no conversation id."""
     ports = ports or default_ports()
-    parsed = parse(request.question, ports.normalize_article_key)
+    english = question_is_english(request.question)
+    parsed = parse(request.question, ports.normalize_article_key, english_amounts=english)
     turn = memory.open_turn(request, parsed, owner_id)
+    lang = reply_language(turn.language, english, request.language)
     if turn.ask_reason:
-        return turn.close(_needs(request, turn.ask_reason))
-    answer = _answer(request, turn.parsed, turn.remembered_nature, turn.required_procedure,
+        return turn.close(_needs(lang, turn.ask_reason))
+    answer = _answer(request, lang, turn.parsed, turn.remembered_nature, turn.required_procedure,
                      can_read_risk=can_read_risk, as_of=as_of, ports=ports, runner=runner)
     return turn.close(answer)
 
 
-def _answer(request: AskRequest, parsed: Parsed, remembered_nature: NatureResult | None, required_procedure: bool, *,
+def _answer(request: AskRequest, lang: str, parsed: Parsed, remembered_nature: NatureResult | None, required_procedure: bool, *,
             can_read_risk: bool, as_of: date | None, ports: Ports, runner) -> AssistantAnswer:
-    lang = request.language
     today = as_of or _today()
     if parsed.amount_problem:
-        return _needs(request, parsed.amount_problem)
+        return _needs(lang, parsed.amount_problem)
 
     screen = TargetRef(tender=request.tender, lot=request.lot) if request.tender or request.lot else None
     target = resolve_target(parsed.targets, screen, ports.get_tender)
     if isinstance(target, TargetProblem):
-        return _needs(request, target.reason, **({"reference": target.ref} if target.reason == "target_unknown" else {}))
+        return _needs(lang, target.reason, **({"reference": target.ref} if target.reason == "target_unknown" else {}))
     tender_target: Target | None = target
 
     if required_procedure and parsed.amount is None:
-        return _needs(request, "amount_missing")
+        return _needs(lang, "amount_missing")
 
     nature = resolve(request.question, tender_target.lot.kind if tender_target else None)
     if remembered_nature is not None and tender_target is None and nature.nature is None:
         nature = remembered_nature
     if parsed.amount is not None:
         if nature.nature is None:
-            return _needs(request, "nature_unknown")
+            return _needs(lang, "nature_unknown")
         if nature.category is None:
-            return _needs(request, "category_unknown")
+            return _needs(lang, "category_unknown")
 
     sections: list[Section] = []
     if tender_target:

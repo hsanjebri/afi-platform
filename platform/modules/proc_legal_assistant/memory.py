@@ -32,6 +32,7 @@ class LegalTurn:
     ask_reason: str | None = None
     remembered_nature: NatureResult | None = None
     required_procedure: bool = False
+    language: str | None = None  # the explicit language the person asked for, if any
 
     @property
     def active(self) -> bool:
@@ -69,8 +70,10 @@ class LegalTurn:
             return self.state
 
 
-def _amount_target(question: str, parsed: Parsed) -> bool:
-    """R11: a tender or lot value the legal parser returned that the question writes as an amount."""
+def _amount_target(question: str, parsed: Parsed, cues: conversation.Cues) -> bool:
+    """R11: a tender or lot value the question writes as an amount, whether the parser kept it or the cues saw it."""
+    if cues.reference_amount:
+        return True
     for target in parsed.targets:
         for value in (target.tender, target.lot):
             if value is not None and conversation.is_amount(question, value):
@@ -104,20 +107,20 @@ def _named(request: AskRequest, parsed: Parsed, cues: conversation.Cues) -> Name
     nature = nature_module.resolve(request.question, None)
     return Named(tenders=tuple(dict.fromkeys(tenders)), lot=distinct_lots[0] if len(distinct_lots) == 1 else None,
                  article=articles[0] if len(articles) == 1 else None, article_count=len(articles),
-                 nature=nature.nature, category=nature.category if nature.nature else None)
+                 nature=nature.nature, category=nature.category if nature.nature else None, language=cues.language)
 
 
 def open_turn(request: AskRequest, parsed: Parsed, owner_id: str | None) -> LegalTurn:
     """Steps 1 to 7 of the legal turn; `owner_id=None` changes nothing and saves nothing."""
+    question = request.question
+    cues = conversation.read_cues(question)
     if owner_id is None:
-        return LegalTurn(parsed=parsed)
+        return LegalTurn(parsed=parsed, language=cues.language)
     turn = conversation.begin(ASSISTANT, owner_id, request.conversation_id)
     base = LegalTurn(parsed=parsed, owner_id=owner_id, conversation_id=turn.conversation_id,
-                     continued=turn.continued, state=turn.state)
-    question = request.question
-    if _amount_target(question, parsed):  # R11: as today, no inheritance, no save
+                     continued=turn.continued, state=turn.state, language=cues.language)
+    if _amount_target(question, parsed, cues):  # R11: as today, no inheritance, no save
         return base
-    cues = conversation.read_cues(question)
     repaired = _repair_amount(parsed, cues)
     named = _named(request, repaired, cues)
     res = conversation.resolve(turn.state, cues, named)
@@ -125,6 +128,7 @@ def open_turn(request: AskRequest, parsed: Parsed, owner_id: str | None) -> Lega
         return base
     refs = res.references
     base.references = refs
+    base.language = refs.language
     base.saving = True
     base.parsed = repaired
     if res.missing_tender:
