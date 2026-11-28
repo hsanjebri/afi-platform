@@ -2,6 +2,13 @@
 # Every value below comes from AFI's use case 2 spec (CC_AFI_assistant AI vérifiée, 13 Nov 2026),
 # AFI's own tracking-sheet formulas, or AFI's late-penalty note. Nothing is invented.
 # status: active | to_confirm (legal text to check against the consolidated decree) | inactive (waiting for AFI's internal document)
+#
+# A legal rule is active only through a recorded confirmation, never through this file. To activate one:
+# fill the values only the decree holds (citation article, reading, bounds_inclusive, procedures) from the
+# consolidated text, commit the change, load the text with `rassed import-legal`, then a person records
+# what was read with `rassed confirm-rule`. Editing any value of a rule voids its confirmation.
+# Each legal rule carries `citation: {text: <key of source_texts>, article: "<article>"}` (article null when unknown).
+# committee_routing (end of file) is empty: no committee competence threshold is held yet.
 
 source_texts:
   decree: "Décret n° 2014-1039 du 13 mars 2014, modifié notamment par le décret gouvernemental n° 2018-416 du 11 mai 2018"
@@ -10,15 +17,21 @@ source_texts:
   penalty_note: "غرامات التأخير.docx"
 
 simplified_procedure_thresholds:   # article 50, estimated value including tax (TTC), in TND
+  id: article_50_thresholds
+  kind: legal
   source: "Art. 50 (as quoted in the AFI spec, section IV)"
   status: to_confirm               # spec asks to check the consolidated version and lower/upper rules
-  bounds_inclusive: to_confirm     # the spec does not say whether the bounds are inclusive
+  bounds_inclusive: to_confirm     # the spec does not say whether the bounds are inclusive; once read: {lower: true|false, upper: true|false}
   categories:
     works:                         {min: 200000, max: 500000}
     it_telecom_studies_and_supplies: {min: 100000, max: 200000}
     other_supplies_and_services:   {min: 100000, max: 300000}
     other_studies:                 {min: 50000,  max: 100000}
   never_decide_from_title_only: true
+  citation: {text: decree, article: "50"}
+  procedure_in_range: simplified
+  procedure_below_min: to_confirm
+  procedure_above_max: to_confirm
 
 deadlines:
   - id: simplified_commission_invitation
@@ -27,6 +40,7 @@ deadlines:
     trigger: offer_opening_date
     rule: "invite members at least 3 working days before opening"
     days: -3
+    citation: {text: decree, article: "51"}
     day_type: working
     status: to_confirm
   - id: simplified_publicity_period
@@ -34,12 +48,14 @@ deadlines:
     source: "Art. 51"
     rule: "reasonable period set by the public buyer; no uniform value"
     days: null
-    status: active
+    citation: {text: decree, article: "51"}
+    status: to_confirm   # a legal rule is active only through a recorded confirmation
   - id: tender_publication_period
     kind: legal
     source: "Art. 53 (amended version)"
     rule: "general rule and possible reduction for justified urgency; read the consolidated version"
     days: null
+    citation: {text: decree, article: "53"}
     status: to_confirm
   - id: opening_commission_invitation
     kind: legal
@@ -47,6 +63,7 @@ deadlines:
     trigger: offer_opening_date
     rule: "convene members at least 3 days before opening"
     days: -3
+    citation: {text: decree, article: "58"}
     day_type: calendar
     status: to_confirm
   - id: missing_documents_period
@@ -54,12 +71,14 @@ deadlines:
     source: "Art. 60"
     rule: "period set by the opening commission according to the nature of the contract"
     days: null
-    status: active
+    citation: {text: decree, article: "60"}
+    status: to_confirm   # a legal rule is active only through a recorded confirmation
   - id: control_commission_opinion
     kind: legal
     source: "Art. 72"
     trigger: complete_file_received_by_commission
     days: 20
+    citation: {text: decree, article: "72"}
     day_type: calendar
     status: to_confirm
   - id: works_statement_acceptance
@@ -67,24 +86,28 @@ deadlines:
     source: "Art. 101"
     trigger: provisional_statement_received
     days: 8
+    citation: {text: decree, article: "101"}
     status: to_confirm
   - id: supplies_services_acceptance
     kind: legal
     source: "Art. 101"
     trigger: delivery
     days: 15
+    citation: {text: decree, article: "101"}
     status: to_confirm
   - id: payment_refusal_notice
     kind: legal
     source: "Art. 102"
     trigger: acceptance
     days: 15
+    citation: {text: decree, article: "102"}
     status: to_confirm
   - id: payment_order
     kind: legal
     source: "Art. 103"
     trigger: rights_established_or_file_regularized
     days: 30
+    citation: {text: decree, article: "103"}
     special_case_days: 45
     status: to_confirm
   - id: payment_by_accountant
@@ -92,18 +115,21 @@ deadlines:
     source: "Art. 103"
     trigger: payment_order_received
     days: 15
+    citation: {text: decree, article: "103"}
     status: to_confirm
   - id: final_settlement_submission
     kind: legal
     source: "Art. 104"
     trigger: final_acceptance
     days: 90
+    citation: {text: decree, article: "104"}
     status: to_confirm
   - id: final_settlement_review
     kind: legal
     source: "Art. 104"
     trigger: all_documents_received_by_commission
     days: 20
+    citation: {text: decree, article: "104"}
     status: to_confirm
 
   # AFI internal rules found in the tracking-sheet formulas (not legal deadlines)
@@ -115,12 +141,12 @@ deadlines:
     milestones: {j60: 61, j90: 91, j120_minus_45: 76}
     status: active
   - id: offer_validity_legal_120
-    kind: legal          # hidden until article and version are filled and status is active
+    kind: legal          # hidden until its citation resolves in the legal corpus and a person has confirmed it
     source: "Procurement decree: article and version to confirm"
-    article: null        # to fill from the consolidated decree text
-    version: null        # e.g. the consolidated version read, with its date
     trigger: offer_opening_date
     days: 120
+    citation: {text: decree, article: null}   # article to fill from the consolidated decree text
+    reading: to_confirm   # period (the decree sets 120 days) | ceiling (the decree caps what the tender documents set)
     day_type: calendar
     status: to_confirm
   - id: evaluation_target
@@ -148,3 +174,7 @@ late_penalty:
   applies_without_prior_notice: true
   human_validation_required: true
   notes: "Does not prevent claims for damages; AFI keeps the right to terminate the contract."
+
+committee_routing: []   # no committee competence threshold is held yet; each future entry is a legal rule:
+                        # {id, kind: legal, source, citation: {text, article}, status: to_confirm, stage,
+                        #  routes: [{committee, categories: [..], min_ttc, max_ttc, bounds_inclusive: {lower, upper}}]}
