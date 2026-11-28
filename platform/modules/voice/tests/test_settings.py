@@ -9,7 +9,7 @@ from modules.voice.voices import DEFAULT_VOICES_FILE
 ENV_NAMES = [
     "VOICE_KEEP_AUDIO", "VOICE_DATA_LEVEL", "VOICE_RECOGNITION_LOCALE", "VOICE_MAX_UTTERANCE_S",
     "VOICE_MIN_SPEECH_MS", "VOICE_END_SILENCE_MS", "VOICE_ENERGY_THRESHOLD", "VOICE_RESPONDER_TIMEOUT_S",
-    "VOICE_PUBLISH_TIMEOUT_S", "VOICE_CANCEL_GRACE_S", "VOICE_MAX_REPLY_CHARS", "VOICE_STT_TASK",
+    "VOICE_PUBLISH_TIMEOUT_S", "VOICE_CANCEL_GRACE_S", "VOICE_CONSENT_TIMEOUT_S", "VOICE_MAX_REPLY_CHARS", "VOICE_STT_TASK",
     "VOICE_TTS_TASK", "VOICE_CONSENT_NOTICE_VERSION", "VOICE_VOICES_FILE", "VOICE_LIVEKIT_URL",
     "VOICE_LIVEKIT_API_KEY", "VOICE_LIVEKIT_API_SECRET", "LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET",
 ]
@@ -43,7 +43,7 @@ def test_blank_values_are_unset(monkeypatch):
     blanks = {
         "VOICE_KEEP_AUDIO": "", "VOICE_DATA_LEVEL": " ", "VOICE_RECOGNITION_LOCALE": "", "VOICE_MAX_UTTERANCE_S": "  ",
         "VOICE_MIN_SPEECH_MS": "", "VOICE_END_SILENCE_MS": "", "VOICE_ENERGY_THRESHOLD": "",
-        "VOICE_RESPONDER_TIMEOUT_S": "", "VOICE_PUBLISH_TIMEOUT_S": "", "VOICE_CANCEL_GRACE_S": "",
+        "VOICE_RESPONDER_TIMEOUT_S": "", "VOICE_PUBLISH_TIMEOUT_S": "", "VOICE_CANCEL_GRACE_S": "", "VOICE_CONSENT_TIMEOUT_S": " ",
         "VOICE_MAX_REPLY_CHARS": "", "VOICE_STT_TASK": "", "VOICE_TTS_TASK": "",
         "VOICE_CONSENT_NOTICE_VERSION": "", "VOICE_VOICES_FILE": "", "VOICE_LIVEKIT_URL": "",
         "VOICE_LIVEKIT_API_KEY": "\t", "VOICE_LIVEKIT_API_SECRET": "",
@@ -70,6 +70,7 @@ def test_defaults():
     assert s.recognition_locale == "ar-TN"
     assert (s.max_utterance_s, s.min_speech_ms, s.end_silence_ms, s.energy_threshold) == (30, 300, 700, 500)
     assert (s.responder_timeout_s, s.publish_timeout_s, s.cancel_grace_s) == (20, 5, 2)
+    assert s.consent_timeout_s == 10
     assert s.max_reply_chars == 600
     assert (s.stt_task, s.tts_task) == ("voice.transcribe", "voice.speak")
     assert s.consent_notice_version == "v1"
@@ -102,6 +103,13 @@ def test_cancel_grace_bounds():
     _bounds("cancel_grace_s", 0, 10, 0.01)
     _bounds("responder_timeout_s", 0, 120, 0.01)
     _bounds("publish_timeout_s", 0, 30, 0.01)
+
+
+def test_consent_timeout_bounds_and_blank(monkeypatch):
+    _bounds("consent_timeout_s", 0, 60, 0.01)
+    monkeypatch.setenv("VOICE_CONSENT_TIMEOUT_S", "")
+    assert make().consent_timeout_s == 10
+    assert make(consent_timeout_s=" ").consent_timeout_s == 10
 
 
 def test_livekit_secrets_not_in_repr(caplog):

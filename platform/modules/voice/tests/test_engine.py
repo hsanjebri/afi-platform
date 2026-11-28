@@ -3,6 +3,7 @@ import threading
 import pytest
 
 from modules.inference import contract as inference
+from modules.language import contract as language_module
 from modules.voice import contract as voice
 from modules.voice.audio import wav_to_pcm
 from modules.voice.tests import fakes
@@ -314,3 +315,18 @@ def test_concurrent_turn_is_busy(monkeypatch):
     release.set()
     thread.join(5)
     assert box["result"].outcome == "spoken"
+
+
+def test_language_detection_failure_logs_the_class_name_only(monkeypatch, caplog):
+    patch_inference(monkeypatch)
+
+    def failing(text, *, level=None, use_model=True):
+        raise ValueError(text)  # the message is the transcript
+
+    monkeypatch.setattr(language_module, "detect", failing)
+    session, _ = make_session()
+    result = voice.handle_utterance(session, clip())
+    assert result.outcome == "text_only" and result.language is None
+    assert "ValueError" in caplog.text
+    assert all(TRANSCRIPT_TEXT not in record.getMessage() and TRANSCRIPT_TEXT not in str(record.__dict__)
+               for record in caplog.records)

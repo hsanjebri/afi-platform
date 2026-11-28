@@ -19,6 +19,7 @@ class FakeRoom:
         self.closed = False
         self.confirm_close = True  # False: close() never resolves wait_closed (a port that hangs on disconnect)
         self.close_calls = 0
+        self.close_error: BaseException | None = None  # close() raises it (after the port is marked closed)
         self.discard_calls = 0
         self.closed_event = asyncio.Event()
         self._scripts: dict[str, list[Any]] = {}
@@ -107,6 +108,8 @@ class FakeRoom:
             self.delivered.append(final)
         if self.confirm_close:
             self.closed_event.set()
+        if self.close_error is not None:
+            raise self.close_error
 
     async def wait_closed(self) -> None:
         await self.closed_event.wait()

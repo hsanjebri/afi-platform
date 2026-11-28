@@ -4,6 +4,7 @@ import importlib
 import json
 import sys
 import threading
+import time
 from contextlib import asynccontextmanager
 
 import pytest
@@ -633,4 +634,221 @@ def test_livekit_adapter_import_without_sdk(monkeypatch):
     async def scenario():
         with pytest.raises(voice.VoiceError, match=r"\.\[voice\]"):
             await voice.livekit_entrypoint(object())
+    run(scenario)
+
+
+# ---- audit findings: binding by consent, liberal revocation, bounded waits, unstarted cancellation ----
+
+def test_revocation_is_recorded_even_when_close_raises():
+    async def scenario():
+        room = FakeRoom()
+        room.close_error = RuntimeError("transport broke")
+        async with started(room=room) as rig:
+            await rig.consent()
+            rig.revoke()
+            assert rig.sink.state is State.ENDED and rig.sink.end_reason == "revoked"
+            await until(lambda: not rig.sink._background)
+            assert actions(rig.session_id) == ["voice.consent_granted", "voice.consent_revoked"]
+    run(scenario)
+
+
+def test_audio_never_binds_and_the_consenting_participant_is_bound(_speech):
+    async def scenario():
+        async with started() as rig:
+            rig.speak(BOB)  # bob speaks first: his audio is discarded and binds nothing
+            assert rig.sink.state is State.AWAITING and rig.sink.session is None
+            assert rig.sink.discarded_frames > 0
+            await rig.consent(ALICE)  # alice consents: she is bound and the gate opens for her
+            assert rig.sink.state is State.OPEN
+            before = rig.sink.discarded_frames
+            rig.speak(BOB)
+            assert rig.sink.discarded_frames > before and _speech.transcribe_requests == []
+            rig.speak(ALICE)
+            await until(lambda: len(_speech.transcribe_requests) == 1)
+            await rig.turn_done()
+    run(scenario)
+
+
+def test_consent_from_a_participant_who_is_not_bound_is_ignored(monkeypatch, _speech):
+    calls = []
+    real = voice.record_consent
+
+    def counting(session, consent):
+        calls.append(consent)
+        return real(session, consent)
+
+    monkeypatch.setattr(voice, "record_consent", counting)
+
+    async def scenario():
+        async with started() as rig:
+            await rig.consent(ALICE)
+            rig.room.deliver_data(BOB, TOPIC_CONSENT, CONSENT)
+            rig.speak(BOB)
+            assert len(calls) == 1 and rig.sink.state is State.OPEN
+            assert _speech.transcribe_requests == []
+            assert actions(rig.session_id) == ["voice.consent_granted"]
+    run(scenario)
+
+
+@pytest.mark.parametrize("payload", [b"", b"{}", b'{"extra": 1}', b'{"reason": "bye"}', b"not json", b"[1, 2]",
+                                     b"\xff\xfe", b"x" * 5000])
+def test_any_revoke_message_from_the_bound_participant_revokes(payload):
+    async def scenario():
+        async with started() as rig:
+            await rig.consent()
+            rig.room.deliver_data(ALICE, TOPIC_REVOKE, payload)
+            assert rig.sink.state is State.ENDED and rig.sink.end_reason == "revoked"
+    run(scenario)
+
+
+def test_revoke_from_a_participant_who_is_not_bound_is_ignored():
+    async def scenario():
+        async with started() as rig:
+            await rig.consent(ALICE)
+            rig.room.deliver_data(BOB, TOPIC_REVOKE, b"")
+            rig.room.deliver_data(BOB, TOPIC_REVOKE, {})
+            assert rig.sink.state is State.OPEN and not rig.room.closed
+    run(scenario)
+
+
+def test_revoke_before_anyone_is_bound_ends_nothing():
+    async def scenario():
+        async with started() as rig:
+            rig.room.deliver_data(ALICE, TOPIC_REVOKE, b"")
+            rig.room.deliver_data(ALICE, TOPIC_REVOKE, {})
+            assert rig.sink.state is State.AWAITING and rig.sink.session is None and not rig.room.closed
+    run(scenario)
+
+
+def test_consent_write_that_does_not_resolve_ends_the_session_and_a_late_success_cannot_open_it(monkeypatch):
+    async def scenario():
+        async with started(consent_timeout_s=0.3) as rig:
+            gate = delayed_audit(monkeypatch)
+            rig.gates.append(gate)
+            rig.room.deliver_data(ALICE, TOPIC_CONSENT, CONSENT)
+            await until(gate.entered.is_set)
+            await until(lambda: rig.sink.state is State.ENDED, timeout=3.0)
+            assert rig.sink.end_reason == "consent_failed" and rig.room.closed
+            assert rig.room.discard_calls == 0
+            gate.set()  # the write now succeeds, late
+            await until(lambda: not rig.sink._background)
+            assert rig.sink.state is State.ENDED and rig.sink.end_reason == "consent_failed"
+            assert voice.phase(rig.sink.session) == "ended"
+            assert rig.room.discard_calls == 0
+            states = [m.get("state") for m in rig.room.messages(TOPIC_STATUS)]
+            assert states == ["ended"]
+    run(scenario)
+
+
+def test_a_hung_consent_write_cannot_keep_run_room_from_returning(monkeypatch):
+    monkeypatch.setattr(room_module, "DRAIN_TIMEOUT_S", 0.5)
+
+    async def scenario():
+        room = FakeRoom()
+        async with started(room=room, consent_timeout_s=0.3, cancel_grace_s=0.3) as rig:
+            gate = delayed_audit(monkeypatch)
+            rig.gates.append(gate)
+            room.deliver_data(ALICE, TOPIC_CONSENT, CONSENT)
+            await until(gate.entered.is_set)
+            await asyncio.wait_for(rig.task, 5)  # the write is still hung: the room returns anyway
+            assert not gate.is_set()
+    run(scenario)
+
+
+class _CancelSendsAtBirth:
+    """A loop proxy: a delivery task is cancelled the moment it is created, before its first step."""
+
+    def __init__(self, loop) -> None:
+        self._loop = loop
+
+    def create_task(self, coro, **kwargs):
+        task = self._loop.create_task(coro, **kwargs)
+        if "runner" in coro.__qualname__:
+            task.cancel()
+        return task
+
+    def __getattr__(self, name):
+        return getattr(self._loop, name)
+
+
+def test_cancelled_send_that_never_started_is_not_an_unconfirmed_cancellation(monkeypatch):
+    results = []
+    real = voice.handle_utterance
+    room = FakeRoom()
+
+    def recording(session, clip):
+        result = real(session, clip)
+        results.append(result.outcome)
+        return result
+
+    monkeypatch.setattr(voice, "handle_utterance", recording)
+
+    async def scenario():
+        loop = asyncio.get_running_loop()
+        async with started(room=room, publish_timeout_s=0.1, cancel_grace_s=1.0) as rig:
+            await rig.consent()
+            monkeypatch.setattr(rig.sink, "_loop", _CancelSendsAtBirth(loop))
+            real_transcribe = inference.transcribe
+
+            def stall_then_transcribe(request):
+                # the loop is busy when the transcript send arrives, so the send times out before it starts;
+                # then it is cancelled before its first step
+                loop.call_soon_threadsafe(time.sleep, 0.4)
+                return real_transcribe(request)
+
+            monkeypatch.setattr(inference, "transcribe", stall_then_transcribe)
+            rig.speak()
+            await rig.turn_done()
+            assert results == ["publish_failed"]
+            assert rig.sink.state is State.OPEN and not room.closed and rig.sink.end_reason is None
+            assert TOPIC_TRANSCRIPT not in room.topics()
+    run(scenario)
+
+
+def test_consent_with_consent_false_records_nothing(monkeypatch):
+    calls = []
+    monkeypatch.setattr(voice, "record_consent", lambda session, consent: calls.append(consent))
+
+    async def scenario():
+        async with started() as rig:
+            rig.room.deliver_data(ALICE, TOPIC_CONSENT, {"consent": False, "notice_version": "v1"})
+            assert rig.sink.state is State.AWAITING and rig.sink.session is None and calls == []
+    run(scenario)
+
+
+def test_odd_length_frame_while_open_is_discarded_and_the_session_stays_open(_speech):
+    async def scenario():
+        async with started() as rig:
+            await rig.consent()
+            before = rig.sink.discarded_frames
+            rig.room.deliver_audio(ALICE, tone(20)[:-1], 16000)
+            assert rig.sink.discarded_frames == before + 1
+            assert rig.sink.state is State.OPEN and not rig.room.closed
+            assert _speech.transcribe_requests == []
+    run(scenario)
+
+
+def test_well_formed_consent_over_the_size_limit_is_ignored(monkeypatch):
+    calls = []
+    monkeypatch.setattr(voice, "record_consent", lambda session, consent: calls.append(consent))
+    payload = json.dumps(CONSENT).encode() + b" " * 1100  # valid JSON and a valid payload, only too large
+    assert len(payload) > room_module.MAX_PAYLOAD_BYTES
+
+    async def scenario():
+        async with started() as rig:
+            rig.room.deliver_data(ALICE, TOPIC_CONSENT, payload)
+            assert rig.sink.state is State.AWAITING and rig.sink.session is None and calls == []
+    run(scenario)
+
+
+def test_room_segmenter_honours_the_utterance_cap(_speech):
+    async def scenario():
+        async with started(max_utterance_s=1) as rig:
+            await rig.consent()
+            for frame in split_frames(tone(1500), 16000, 20):  # continuous tone, no silence at all
+                rig.room.deliver_audio(ALICE, frame, 16000)
+            await until(lambda: len(_speech.transcribe_requests) == 1)
+            wav = _speech.transcribe_requests[0].audio
+            assert len(wav) == 44 + 16000 * 2  # exactly the 1 s cap
+            await rig.turn_done()
     run(scenario)

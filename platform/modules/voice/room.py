@@ -3,12 +3,13 @@
 The transport adapter calls `RoomSession.on_audio`, `on_data` and `on_participant_left` from the event loop
 thread. They never await and never block: they judge, schedule and return. Nothing is buffered for a later
 decision. A session ends for good on revocation, disconnect, a failed consent record, an unconfirmed send
-cancellation or a fatal error; ending cancels every pending delivery and closes the port.
+cancellation or a fatal error; ending cancels every pending delivery and closes the port. The participant whose consent is accepted is the
+bound one; audio never binds.
 
 Client protocol (to_confirm; payloads are UTF-8 JSON of at most 1024 bytes, parsed strictly, anything else is
 ignored and only its topic is logged; client data never sets the level, the locale, the actor or a task):
   in  afi.voice.consent     {"consent": true, "notice_version": "<v>"}
-  in  afi.voice.revoke      {}
+  in  afi.voice.revoke      any payload, from the bound participant: it always revokes
   out afi.voice.transcript  {"type": "transcript", "session_id", "text", "language"}
   out afi.voice.reply       {"type": "reply", "session_id", "text", "language", "spoken", "notice", "notice_text"}
   out afi.voice.status      {"type": "status", "state", "outcome"?, "notice"?, "text"?}
@@ -64,10 +65,6 @@ class _ConsentPayload(BaseModel):
     notice_version: str
 
 
-class _RevokePayload(BaseModel):
-    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
-
-
 def _encode(payload: dict[str, Any]) -> bytes:
     return json.dumps(payload, ensure_ascii=False).encode("utf-8")
 
@@ -107,27 +104,44 @@ class RoomPublisher:
     def _send(self, make_coro: Callable[[], Coroutine[Any, Any, None]], still_open: voice.StillOpen) -> None:
         sink = self._sink
         settings = sink._settings
-        done = threading.Event()
+        done = threading.Event()  # set when the delivery task is finished, even one cancelled before its first step
+        result: concurrent.futures.Future[None] = concurrent.futures.Future()
+        tasks: list[asyncio.Task] = []
 
         async def runner() -> None:
-            task = asyncio.current_task()
-            sink._pending.add(task)  # type: ignore[arg-type]
-            try:
-                if not still_open():
-                    raise voice.TurnCancelled("not open")
-                await make_coro()
-            finally:
-                sink._pending.discard(task)  # type: ignore[arg-type]
-                done.set()
+            if not still_open():
+                raise voice.TurnCancelled("not open")
+            await make_coro()
 
-        coro = runner()
+        def finished(task: asyncio.Task) -> None:
+            sink._pending.discard(task)
+            done.set()
+            try:
+                if task.cancelled():
+                    result.cancel()
+                elif task.exception() is not None:
+                    result.set_exception(task.exception())  # type: ignore[arg-type]
+                else:
+                    result.set_result(None)
+            except concurrent.futures.InvalidStateError:  # the caller already gave up on it
+                pass
+
+        def start() -> None:
+            task = sink._loop.create_task(runner())
+            tasks.append(task)
+            sink._pending.add(task)
+            task.add_done_callback(finished)
+
+        def cancel_task() -> None:
+            for task in tasks:
+                task.cancel()
+
         try:
-            fut = asyncio.run_coroutine_threadsafe(coro, sink._loop)
+            sink._loop.call_soon_threadsafe(start)
         except RuntimeError:  # the loop is closed
-            coro.close()
             raise voice.PublishFailed("the room loop is closed") from None
         try:
-            fut.result(timeout=settings.publish_timeout_s)
+            result.result(timeout=settings.publish_timeout_s)
             return
         except (concurrent.futures.CancelledError, asyncio.CancelledError, voice.TransportClosed):
             raise voice.TurnCancelled("the delivery was cancelled") from None
@@ -138,7 +152,12 @@ class RoomPublisher:
         except Exception:
             raise voice.PublishFailed("the delivery failed") from None
         # timed out: cancel it, and confirm the cancellation before anything else can start
-        if not fut.cancel() and fut.done() and not fut.cancelled() and fut.exception() is None:
+        if result.cancel():
+            try:
+                sink._loop.call_soon_threadsafe(cancel_task)
+            except RuntimeError:
+                pass
+        elif result.done() and not result.cancelled() and result.exception() is None:
             return  # it completed just as the timeout fired
         if done.wait(settings.cancel_grace_s):
             raise voice.PublishFailed("the delivery timed out")
@@ -177,6 +196,7 @@ class RoomSession:
         self.discarded_frames = 0
         self._bound: str | None = None
         self._attempt: object | None = None
+        self._consent_timer: asyncio.TimerHandle | None = None
         self._pending: set[asyncio.Task] = set()  # delivery tasks, cancelled at the end
         self._background: set[asyncio.Task] = set()  # consent write, turn, audit write: drained by run_room
         self._ended = asyncio.Event()
@@ -186,8 +206,6 @@ class RoomSession:
 
     def on_audio(self, participant: str, pcm: bytes, sample_rate: int) -> None:
         try:
-            if self.state is State.AWAITING and self._bound is None:
-                self._bind(participant)
             if (self.state is not State.OPEN or participant != self._bound
                     or sample_rate != self._segmenter.sample_rate or len(pcm) % 2):
                 self.discarded_frames += 1  # judged here and now: never buffered for a later decision
@@ -206,7 +224,7 @@ class RoomSession:
             if topic == TOPIC_CONSENT:
                 self._on_consent(participant, payload)
             elif topic == TOPIC_REVOKE:
-                if participant == self._bound and _parse(_RevokePayload, payload) is not None:
+                if participant == self._bound:  # whatever the payload: stopping is always the safe side
                     self._end("revoked")
             else:
                 logger.info("ignored client data topic=%s", topic[:64])
@@ -240,11 +258,19 @@ class RoomSession:
                                 given_at=datetime.now(UTC))
         task = self._spawn(asyncio.to_thread(voice.record_consent, self.session, consent))
         task.add_done_callback(lambda done: self._on_grant_done(attempt, done))
+        self._consent_timer = self._loop.call_later(self._settings.consent_timeout_s, self._on_consent_timeout, attempt)
+
+    def _on_consent_timeout(self, attempt: object) -> None:
+        """The consent record did not resolve in time: the session ends and a late success cannot open it."""
+        if self.state is State.RECORDING and attempt is self._attempt:
+            self._end("consent_failed")
 
     def _on_grant_done(self, attempt: object, task: asyncio.Task) -> None:
+        succeeded = not task.cancelled() and task.exception() is None  # also marks a late failure as retrieved
+        if self._consent_timer is not None:
+            self._consent_timer.cancel()
         if self.state is State.ENDED:
             return
-        succeeded = not task.cancelled() and task.exception() is None
         if self.state is State.RECORDING and attempt is self._attempt and succeeded:
             self.state = State.OPEN
             self._segmenter.reset()
@@ -295,6 +321,8 @@ class RoomSession:
             return
         self.state = State.ENDED
         self.end_reason = reason
+        if self._consent_timer is not None:
+            self._consent_timer.cancel()
         try:
             if self.session is not None:
                 voice.end_session(self.session, reason)
@@ -308,6 +336,9 @@ class RoomSession:
                 final = (TOPIC_STATUS, _encode({"type": "status", "state": "ended", "notice": "session_ended",
                                                 "text": text}))
             self._room.close(final=final)
+        except Exception as error:
+            logger.warning("room end error=%s", type(error).__name__)
+        try:  # the audit entry never depends on the transport closing cleanly
             if self.session is not None:
                 self._spawn(asyncio.to_thread(voice.record_revocation, self.session)).add_done_callback(
                     self._log_background_failure)
