@@ -48,6 +48,15 @@ _MARK_AFTER = re.compile(r"^\s*(?:dt|tnd|dinars?|ttc|د\.ت|دينار|دنان�
 _MARK_BEFORE = re.compile(r"(?:^|\s)(?:dt|tnd|dinars?|ttc|د\.ت|دينار|دنانير)\s*:?\s*$")
 _YEAR = re.compile(r"(?:19|20)\d{2}")
 
+# a word right after a number that scales it; Arabic forms are written as `normalise` leaves them
+_THOUSANDS = ("mille", "milliers?", "k", "thousands?", "alf", "alef", "alaf", "laf", "الف", "الاف")
+_MILLIONS = ("millions?", "malyoun", "malioun", "mlayen", "مليون", "ملايين")
+# thousands or millions of dinars depending on who writes: a person decides, never a guess
+_UNCLEAR_SCALE = ("mdt", "md", "milliards?", "mil", "مليار", "bn")
+_MULTIPLIER_AFTER = re.compile(
+    rf"^\s*(?:(?P<thousand>{'|'.join(_THOUSANDS)})|(?P<million>{'|'.join(_MILLIONS)})"
+    rf"|(?P<unclear>{'|'.join(_UNCLEAR_SCALE)}))(?!\w)")
+
 _ARABIC_SEPARATORS = str.maketrans({"٫": ",", "٬": " "})
 
 
@@ -88,14 +97,33 @@ def _to_decimal(integer: str, tail: str, english_amounts: bool = False, unsure: 
     return Decimal(whole + "".join(d for _, d in groups) + "." + last_digits)
 
 
+def _scaled(value: Decimal, factor: int) -> Decimal | str:
+    """The exact product of a number token and its multiplier word, whole when it comes out whole."""
+    product = value * factor
+    if product.as_tuple().exponent < -MAX_DECIMALS:  # type: ignore[operator]
+        return "amount_too_precise"
+    return product.quantize(Decimal(1)) if product == product.to_integral_value() else product.normalize()
+
+
+def _value(m: re.Match[str], scale: re.Match[str] | None, english_amounts: bool, unsure: bool) -> Decimal | str:
+    """The value of a number token, scaled by the word that follows it; an unclear scale is a problem, never x1."""
+    value = _to_decimal(m.group("int"), m.group("tail"), english_amounts, unsure)
+    if scale is None or isinstance(value, str):
+        return value
+    if scale.group("unclear") or " " in m.group("int"):  # "350 000 mille": the grouping and the word disagree
+        return "amount_ambiguous"
+    return _scaled(value, 1_000 if scale.group("thousand") else 1_000_000)
+
+
 def _amount(text: str, english_amounts: bool = False, unsure: bool = False) -> tuple[Decimal | None, str | None]:
     marked: list[Decimal | str] = []
     plain: list[Decimal | str] = []
     for m in _NUMBER.finditer(text):
-        is_marked = bool(_MARK_AFTER.match(text[m.end():]) or _MARK_BEFORE.search(text[:m.start()]))
+        scale = _MULTIPLIER_AFTER.match(text[m.end():])
+        is_marked = bool(scale or _MARK_AFTER.match(text[m.end():]) or _MARK_BEFORE.search(text[:m.start()]))
         if not is_marked and not m.group("tail") and _YEAR.fullmatch(m.group("int")):
             continue
-        (marked if is_marked else plain).append(_to_decimal(m.group("int"), m.group("tail"), english_amounts, unsure))
+        (marked if is_marked else plain).append(_value(m, scale, english_amounts, unsure))
     candidates = marked or plain
     if not candidates:
         return None, None
