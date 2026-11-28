@@ -1,7 +1,7 @@
 # Super admin seed: "exists wins" over a weak configured password
 
 - **Issue:** #106
-- **Status:** Draft (revised after audit round 1)
+- **Status:** Draft (revised after audit round 2)
 - **Kind / product:** foundations · platform
 - **Modules touched:** `platform/modules/identity`, `platform/app/tests`, `README.md`
 - **Plan item:** none (follow-up of #7)
@@ -168,8 +168,8 @@ Rules this change guarantees, each with a test that fails if it is broken:
   and name are valid, the repository is read before the password is judged. An unavailable or
   unmigrated database therefore surfaces its own error (connection error or `SchemaNotMigrated`)
   instead of the policy refusal or "Configuration incomplète". Start-up is refused in both cases.
-  Documented in the README line; not tested beyond the existing SQL adapter tests, since the error is
-  the adapter's own.
+  The service never wraps or swallows that error. Documented in the README line. Test:
+  `test_seed_surfaces_database_error_before_judging_the_password`.
 
 What "nothing else changes" means here, deliberately: e-mail and display-name validation still refuse
 start-up when a super administrator exists, and password-only configuration is still refused. Only
@@ -287,9 +287,17 @@ password when none exists).
     - Add `test_seed_exists_under_another_email`: with a super administrator (the `add_admin` e-mail),
       configured e-mail a different valid address, weak password → `"exists"`, no second account.
     - Add `test_seed_reports_exists_when_super_admin_appears_after_the_read`: a `MemoryRepository`
-      subclass defined in the test whose `has_super_admin()` returns `False` and whose
-      `seed_super_admin(record)` returns `False` without storing; configured valid e-mail and
-      `ADMIN_PASSWORD` → `"exists"`, no exception.
+      subclass defined in the test that appends each call's name to a `calls` list, whose
+      `has_super_admin()` returns `False` and whose `seed_super_admin(record)` returns `False` without
+      storing; configured valid e-mail and `ADMIN_PASSWORD` → `"exists"`, no exception, and
+      `calls == ["has_super_admin", "seed_super_admin"]` (the read happened exactly once, before the insert).
+    - Add `test_seed_surfaces_database_error_before_judging_the_password`: a test-local exception
+      `DatabaseDown(Exception)` and a stub repository (counting calls) whose `has_super_admin()` raises it
+      and whose every other attribute raises `AssertionError`. Parametrized over password `""`,
+      `"x" * (MIN_PASSWORD_LENGTH - 1)` and `ADMIN_PASSWORD`, with valid e-mail `"root@example.test"`:
+      `pytest.raises(DatabaseDown)` (not `SeedRefused`, not `AssertionError`), `has_super_admin` called
+      once. A further case in the same test (or a sibling test): e-mail `"not-an-email"` with each of the
+      three passwords and the same stub → `SeedRefused`, and the stub was called zero times.
     - Add `test_seed_exists_path_logs_nothing`: `caplog.set_level(logging.DEBUG)`, with a super
       administrator, configured weak password with a recognisable fake value; assert `"exists"`, no record
       in `caplog.records` whose `name` starts with `"modules.identity"`, and the fake value not in `caplog.text`.
@@ -312,8 +320,11 @@ password when none exists).
     that the variable name appears.
 - **Tests:** every "with a super administrator" weak or blank-password test raises `SeedRefused` today
   and passes after; the patched-`passwords` test reaches `check_policy` today. The race test fails today
-  only because the stub's `has_super_admin` is never called (it still yields `"exists"` through
-  `seed_super_admin`); it is kept to guard R6 against a future reorder. The "without", "invalid e-mail"
+  on its `calls` assertion alone: today's service returns `"exists"` through `seed_super_admin` but never
+  calls `has_super_admin`. The database-error test fails today: with a blank or weak password today's
+  service raises `SeedRefused` before any repository call, and with a valid password it never calls
+  `has_super_admin` and reaches the stub's `seed_super_admin` (`AssertionError`). Its invalid-e-mail
+  case passes before and after. The "without", "invalid e-mail"
   and "unchanged rule" tests pass before and after, which is the point (R1, R2): they fail if the
   reorder breaks today's behaviour.
 - **Done when:** from `platform/`,
@@ -345,7 +356,8 @@ Commands, from `platform/` with the venv `$HOME/.cache/afi-venvs/issue-106-super
 - `pytest -rs` for the whole suite.
 
 No test needs AFI's data. Nothing needs browser QA: there is no screen. R7 (database precedence) is
-documented, not tested at service level.
+tested at service level with a stub that raises from `has_super_admin()`; the real adapter errors
+(connection failure, `SchemaNotMigrated`) are the adapter's own and covered by its existing tests.
 
 ## Edge cases
 
@@ -457,3 +469,23 @@ Round 1, both on Codex `gpt-6.1-sol`, effort `max`.
 - **Raised and rejected:** none.
 - **Could not be checked:** Codex did not run the proposed tests (not yet written), the SQL integration
   tests, the full suite or Docker. It ran the existing identity tests and `lint-imports`, all green.
+
+Round 2 (final), both on Codex `gpt-6.1-sol`, effort `max`.
+
+- **Audit verdict:** SOUND WITH FIXES.
+- **Red team verdict:** SOUND WITH FIXES. No blocker in either.
+- **Raised and fixed:**
+  - Both reports: R7 had no service test, so a change that wrapped a database error into `SeedRefused`
+    would pass every listed test. Added `test_seed_surfaces_database_error_before_judging_the_password`
+    (dispatcher ruling 1): a stub whose `has_super_admin()` raises a test-local `DatabaseDown`; with a
+    valid e-mail and a blank, weak or valid password, that error surfaces unchanged; with an invalid
+    e-mail, `SeedRefused` is raised and the stub is never called. R7 and the test strategy now cite it.
+  - Both reports: the race test's "fails today" claim was false; Codex reproduced it passing on today's
+    code with zero `has_super_admin` calls. The test now records calls and asserts
+    `["has_super_admin", "seed_super_admin"]` (ruling 2), which fails today, and the U2 Tests paragraph
+    says why.
+- **Raised and accepted as is:** audit, U1 lists six files against the five-file guideline; two are a
+  fixture and a hook each. Accepted by the dispatcher (ruling 3).
+- **Raised and rejected:** none.
+- **Could not be checked:** as in round 1. Codex ran the existing identity tests and the three import
+  contracts read-only, all green; it could not run unwritten tests, SQL integration, the full suite or Docker.
