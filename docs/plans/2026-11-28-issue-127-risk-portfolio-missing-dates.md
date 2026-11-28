@@ -514,3 +514,9 @@ commit `c8fb422`.
 - **Raised and rejected:** none.
 - **Could not be checked:** nothing reported; both reviewers confirmed the dispatch
   waves' ordering and that the change merges cleanly with PR #138.
+
+### Decision-maker rulings after audit round 2 (final; these win over older text)
+
+- **R2-1 (audit, major): `platform/app/demo.py` is a consumer of `Outcome`.** It indexes `OUTCOME_FR[r.outcome]`, which would raise `KeyError('unknown')`. U3's file list gains `platform/app/demo.py` (add `"unknown"` to `OUTCOME_FR`, French wording "inconnu (J120 manquant)") and one test (in the existing demo/CLI backtest tests, or a new `platform/app/tests/test_demo_backtest_unknown.py`) proving the backtest report prints a row with outcome `unknown` without raising.
+- **R2-2 (red team, minor): do not invent the cause.** `j120 is None` does not imply a missing opening date. Wherever U3 states a reason for `unknown`, it says "J120 manquant" (missing J120), never "date d'ouverture manquante".
+- **R2-3 (red team, minor): state the backtest guarantee at its real coverage.** The two shapes reported in the issue become `not_launched` in snapshot reconstruction and never reach `outcome_of`'s guard. The guarantee is restated as: "a lot that is still open after snapshot reconstruction and has no J120 gets outcome `unknown` and is left out of the Brier score and the confusion matrix; the backtest never raises for it". U3's regression test builds exactly that shape (an open lot with an opening date and no J120) and also keeps a test that the issue's two shapes go through the backtest without raising.
