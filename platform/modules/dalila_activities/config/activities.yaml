@@ -1,0 +1,202 @@
+# Vocabulaire des activités et indices de statut pour la lecture des cahiers des charges de zone.
+#
+# STATUT : to_confirm. Aucun document AFI disponible ne contient de classification des activités et la base
+# n'en contient pas non plus. Les familles ci-dessous reprennent les secteurs industriels des statistiques de la
+# promotion industrielle tunisienne (plus la logistique et le stockage) ; elles sont une graine à valider, pas une
+# nomenclature d'AFI. La liste d'AFI (ou des codes NAT) remplace cette graine sans changement de code.
+#
+# Les identifiants (id) sont des clés stables : les tables confirmées d'une zone les citent. Les modifier invalide
+# les confirmations existantes (l'empreinte du vocabulaire change).
+#
+# Les indices (cues) sont des préfixes normalisés (minuscules, sans accents, apostrophe droite), cherchés en début
+# de mot. Les termes sont comparés après normalisation, mot entier ; aucun terme n'est un mot générique seul
+# (« industrie », « activité ») et aucun terme n'appartient à deux familles. Indices en français uniquement.
+version: 1
+status: to_confirm
+
+# Types de documents qui sont des cahiers des charges (l'autre type importé, plan_lotissement, n'en est pas un).
+specification_doc_types: [cahier_charges]
+
+cues:
+  forbidden:
+    - interdi
+    - prohib
+    - ne sont pas autoris
+    - n'est pas autoris
+    - non autoris
+    - ne sont pas admis
+    - n'est pas admis
+    - non admis
+    - ne peut etre implant
+    - ne peuvent etre implant
+    - exclu
+  allowed:
+    - autoris
+    - admis
+    - permis
+    - peut etre implant
+    - peuvent etre implant
+  conditional:
+    - sous reserve
+    - a condition
+    - a la condition
+    - sauf
+    - soumis a autorisation
+    - soumise a autorisation
+    - soumises a autorisation
+    - soumis a l'avis
+    - moyennant
+  adjacency:
+    - voisin
+    - contigu
+    - adjacent
+    - mitoyen
+    - a proximite
+    - distance
+    - eloign
+
+entries:
+  - id: agro_food
+    label_fr: Industries agroalimentaires
+    label_ar: الصناعات الغذائية
+    terms:
+      - industrie agroalimentaire
+      - industries agroalimentaires
+      - agroalimentaire
+      - agroalimentaires
+      - conserverie
+      - conserveries
+      - huilerie
+      - huileries
+      - laiterie
+      - laiteries
+      - minoterie
+      - minoteries
+      - abattoir
+      - abattoirs
+
+  - id: building_materials
+    label_fr: Matériaux de construction, céramique et verre
+    label_ar: مواد البناء والخزف والزجاج
+    terms:
+      - matériaux de construction
+      - cimenterie
+      - cimenteries
+      - briqueterie
+      - briqueteries
+      - céramique
+      - céramiques
+      - verrerie
+      - verreries
+      - industrie du verre
+      - industries du verre
+
+  - id: mechanical_metal
+    label_fr: Industries mécaniques et métalliques
+    label_ar: الصناعات الميكانيكية والمعدنية
+    terms:
+      - industrie mécanique
+      - industries mécaniques
+      - industrie métallique
+      - industries métalliques
+      - construction métallique
+      - constructions métalliques
+      - chaudronnerie
+      - chaudronneries
+      - fonderie
+      - fonderies
+      - métallurgie
+      - sidérurgie
+      - usinage
+
+  - id: electrical_electronic
+    label_fr: Industries électriques, électroniques et électroménagers
+    label_ar: الصناعات الكهربائية والإلكترونية والكهرومنزلية
+    terms:
+      - industrie électrique
+      - industries électriques
+      - industrie électronique
+      - industries électroniques
+      - électroménager
+      - appareils électroménagers
+      - composants électroniques
+      - câblerie
+      - câbleries
+
+  - id: chemical
+    label_fr: Industries chimiques
+    label_ar: الصناعات الكيميائية
+    terms:
+      - industrie chimique
+      - industries chimiques
+      - produit chimique
+      - produits chimiques
+      - pétrochimie
+      - engrais
+      - détergents
+
+  - id: textile_clothing
+    label_fr: Textile et habillement
+    label_ar: النسيج والملابس
+    terms:
+      - industrie textile
+      - industries textiles
+      - textile
+      - textiles
+      - habillement
+      - confection
+      - confections
+      - filature
+      - filatures
+      - tissage
+      - teinturerie
+      - teintureries
+      - bonneterie
+      - bonneteries
+
+  - id: leather_footwear
+    label_fr: Cuir et chaussures
+    label_ar: الجلود والأحذية
+    terms:
+      - industrie du cuir
+      - industries du cuir
+      - cuir
+      - cuirs
+      - chaussure
+      - chaussures
+      - tannerie
+      - tanneries
+      - maroquinerie
+      - maroquineries
+
+  - id: miscellaneous_industry
+    label_fr: Industries diverses
+    label_ar: الصناعات المتنوعة
+    terms:
+      - industrie diverse
+      - industries diverses
+      - menuiserie
+      - menuiseries
+      - imprimerie
+      - imprimeries
+      - papeterie
+      - papeteries
+      - emballage
+      - emballages
+      - industrie du bois
+      - industries du bois
+      - fabrication de meubles
+
+  - id: logistics_storage
+    label_fr: Logistique et stockage
+    label_ar: اللوجستيك والتخزين
+    terms:
+      - activités logistiques
+      - plateforme logistique
+      - plateformes logistiques
+      - logistique
+      - entrepôt
+      - entrepôts
+      - entreposage
+      - stockage
+      - transport de marchandises
