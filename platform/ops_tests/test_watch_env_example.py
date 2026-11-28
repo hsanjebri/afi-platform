@@ -9,7 +9,7 @@ from modules.proc_watch.settings import WatchSettings
 REPO = Path(__file__).resolve().parents[2]
 
 FIELDS = ("enabled", "listing_url", "page_param", "max_pages", "run_seconds", "fetch_seconds",
-          "read_seconds", "page_bytes", "stale_hours", "store")
+          "read_seconds", "page_bytes", "stale_hours", "summary_seconds", "max_summaries", "store")
 
 
 def template_problems(text: str) -> list[str]:

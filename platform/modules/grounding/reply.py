@@ -9,7 +9,7 @@ import unicodedata
 from collections.abc import Sequence
 
 from modules.agent.contract import Fact
-from modules.proc_assistant import numerals
+from modules.grounding import numerals
 
 SEPARATORS = numerals.SEPARATORS
 

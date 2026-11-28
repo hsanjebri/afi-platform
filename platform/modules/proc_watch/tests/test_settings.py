@@ -8,7 +8,7 @@ from kernel.config import REPO_ROOT
 from modules.proc_watch.settings import WatchSettings, get_watch_settings
 
 FIELDS = ("enabled", "listing_url", "page_param", "max_pages", "run_seconds", "fetch_seconds",
-          "read_seconds", "page_bytes", "stale_hours", "store")
+          "read_seconds", "page_bytes", "stale_hours", "summary_seconds", "max_summaries", "store")
 
 
 @pytest.fixture(autouse=True)
@@ -103,7 +103,26 @@ def test_bounds():
         accepted(store="redis")
 
 
+def test_summary_settings_defaults_and_bounds(monkeypatch):
+    s = build()
+    assert s.summary_seconds == 20 and s.max_summaries == 20
+    for bad in (0, 61):
+        with pytest.raises(ValidationError):
+            accepted(summary_seconds=bad)
+    assert accepted(summary_seconds=1).summary_seconds == 1 and accepted(summary_seconds=60).summary_seconds == 60
+    with pytest.raises(ValidationError):
+        accepted(max_summaries=201)
+    with pytest.raises(ValidationError):
+        accepted(max_summaries=-1)
+    assert accepted(max_summaries=0).max_summaries == 0 and accepted(max_summaries=200).max_summaries == 200
+    monkeypatch.setenv("WATCH_SUMMARY_SECONDS", "")
+    monkeypatch.setenv("WATCH_MAX_SUMMARIES", "")
+    s = WatchSettings(_env_file=None)
+    assert s.summary_seconds == 20 and s.max_summaries == 20
+
+
 def test_conftest_keeps_the_watch_off():
     source = (REPO_ROOT / "platform" / "conftest.py").read_text(encoding="utf-8")
     assert 'os.environ["WATCH_STORE"] = "memory"' in source
     assert 'os.environ["WATCH_ENABLED"] = "false"' in source
+    assert 'os.environ["WATCH_MAX_SUMMARIES"] = "0"' in source

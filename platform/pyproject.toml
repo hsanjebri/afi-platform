@@ -55,6 +55,7 @@ include = ["app*", "kernel*", "modules*"]
 "modules.dalila_tools" = ["config/*.yaml"]
 "modules.dalila_activities" = ["config/*.yaml"]
 "modules.dalila_ontology" = ["vocabulary/*.ttl", "vocabulary/*.yaml", "queries/*.rq", "probes/*.ttl", "probes/*.json"]
+"modules.dalila_semantic" = ["queries/*.rq"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
@@ -88,6 +89,8 @@ modules = [
     "modules.proc_legal_assistant",
     "modules.dalila_activities",
     "modules.dalila_ontology",
+    "modules.grounding",
+    "modules.dalila_semantic",
     "modules.ocr",
 ]
 ignore_imports = ["modules.** -> modules.*.contract"]  # the one allowed door between modules

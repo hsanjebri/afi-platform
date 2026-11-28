@@ -2,7 +2,8 @@
 
 The watch reads a listing and records what it finds as pending items. It never loads a text into the legal corpus,
 never changes a rule and never decides: only the legal administrator accepts or rejects an item, and each decision
-is audited. No model is called; the digest copies stored values field for field.
+is audited. The digest copies the verbatim fields by code; an optional summary is model-written, checked against
+the source and labelled generated and to be validated.
 
 Rows rejected at parse time are counted in the run's `failures` by class name: a run that read something it could
 not store is `partial`. Health treats `partial` as ok; only `failed` or a stale run degrades it.
@@ -41,6 +42,7 @@ from modules.proc_watch.contract import (
     WatchItem,
     WatchListing,
 )
+from modules.proc_watch import summary
 from modules.proc_watch.portal import parse_listing, plan_urls
 from modules.proc_watch.settings import WatchSettings, get_watch_settings
 from modules.proc_watch.store import WatchStore
@@ -88,7 +90,8 @@ def _build_fetcher(settings: WatchSettings) -> Fetcher:
 
 # ---- one run -------------------------------------------------------------------------
 def run_watch(*, fetcher: Fetcher | None = None, clock: Callable[[], float] = time.monotonic,
-              now: datetime | None = None, store: WatchStore | None = None) -> RunReport:
+              now: datetime | None = None, store: WatchStore | None = None,
+              summariser: summary.Summariser | None = None) -> RunReport:
     settings = get_watch_settings()
     started = _moment(now)
     if not settings.enabled or not settings.listing_url:
@@ -102,14 +105,18 @@ def run_watch(*, fetcher: Fetcher | None = None, clock: Callable[[], float] = ti
         failures: Counter[str] = Counter()
         planned = plan_urls(settings)
         crashed = False
+        created: list[WatchItem] = []
+        deadline = clock() + settings.run_seconds
         try:
             if fetcher is None:
                 fetcher = _build_fetcher(settings)
-            deadline = clock() + settings.run_seconds
-            _read_pages(st, fetcher, settings, planned, run_id, started, clock, deadline, counts, failures)
+            _read_pages(st, fetcher, settings, planned, run_id, started, clock, deadline, counts, failures,
+                        created)
         except Exception as exc:  # an unexpected error ends the run as failed, never leaves it running
             crashed = True
             failures[type(exc).__name__] += 1
+        _summarise_new(st, created, summariser or summary.model_summary, settings, clock, deadline, counts,
+                       _moment(now))
         if crashed:
             status = "failed"
         elif not failures:
@@ -121,17 +128,21 @@ def run_watch(*, fetcher: Fetcher | None = None, clock: Callable[[], float] = ti
             pages_planned=len(planned), pages_read=counts["pages_read"], rows_seen=counts["rows_seen"],
             items_new=counts["items_new"], items_known=counts["items_known"],
             items_failed=counts["items_failed"], changes_noted=counts["changes_noted"],
-            failures=dict(failures))
+            summaries_kept=counts["summaries_kept"], summaries_refused=counts["summaries_refused"],
+            summaries_unavailable=counts["summaries_unavailable"],
+            summaries_skipped=counts["summaries_skipped"], failures=dict(failures))
         st.finish_run(run_id, report)
     log.info("proc_watch run: run_id=%s status=%s pages=%s/%s rows=%s new=%s known=%s failed=%s changes=%s "
-             "failures=%s", run_id, status, report.pages_read, report.pages_planned, report.rows_seen,
-             report.items_new, report.items_known, report.items_failed, report.changes_noted, report.failures)
+             "summaries=%s/%s/%s/%s failures=%s", run_id, status, report.pages_read, report.pages_planned,
+             report.rows_seen, report.items_new, report.items_known, report.items_failed, report.changes_noted,
+             report.summaries_kept, report.summaries_refused, report.summaries_unavailable,
+             report.summaries_skipped, report.failures)
     return report
 
 
 def _read_pages(st: WatchStore, fetcher: Fetcher, settings: WatchSettings, planned: list[str], run_id: int,
                 at: datetime, clock: Callable[[], float], deadline: float, counts: Counter,
-                failures: Counter) -> None:
+                failures: Counter, created: list[WatchItem]) -> None:
     for url in planned:
         if clock() >= deadline:
             failures[RunDeadline.__name__] += 1
@@ -147,20 +158,22 @@ def _read_pages(st: WatchStore, fetcher: Fetcher, settings: WatchSettings, plann
         for name, number in page.rejected.items():
             failures[name] += number
         for entry in page.entries:
-            _store_entry(st, entry, run_id, at, counts, failures)
+            _store_entry(st, entry, run_id, at, counts, failures, created)
         if page.rows_seen == 0:
             return  # only a page with no recognised row ends the listing early
 
 
-def _store_entry(st: WatchStore, entry, run_id: int, at: datetime, counts: Counter, failures: Counter) -> None:
+def _store_entry(st: WatchStore, entry, run_id: int, at: datetime, counts: Counter, failures: Counter,
+                 created: list[WatchItem]) -> None:
     try:
-        item, created = st.insert_item(entry, run_id, at)
-        counts["items_new" if created else "items_known"] += 1
+        item, was_new = st.insert_item(entry, run_id, at)
+        counts["items_new" if was_new else "items_known"] += 1
     except Exception as exc:
         counts["items_failed"] += 1
         failures[type(exc).__name__] += 1
         return
-    if created:
+    if was_new:
+        created.append(item)
         return
     try:
         for field in _COMPARED_FIELDS:
@@ -173,6 +186,53 @@ def _store_entry(st: WatchStore, entry, run_id: int, at: datetime, counts: Count
         failures[type(exc).__name__] += 1
 
 
+def _summarise_new(st: WatchStore, created: list[WatchItem], summariser: summary.Summariser,
+                   settings: WatchSettings, clock: Callable[[], float], deadline: float, counts: Counter,
+                   at: datetime) -> None:
+    """Summaries for the items created in this run; they never change the status and never raise."""
+    counted = 0
+
+    def count(name: str) -> None:
+        nonlocal counted
+        counts[name] += 1
+        counted += 1
+
+    try:
+        stopped = False
+        attempts = 0
+        with summary.SummaryPhase() as phase:
+            for item in created:
+                try:
+                    remaining = deadline - clock()  # read once: the same value checks and bounds the wait
+                    if stopped or attempts >= settings.max_summaries or remaining <= 0:
+                        count("summaries_skipped")
+                        continue
+                    attempts += 1
+                    fields = summary.source_fields(item)
+                    raw, outcome = phase.ask("\n".join(fields), summariser,
+                                             min(settings.summary_seconds, remaining))
+                    if outcome == "timeout":
+                        stopped = True
+                        count("summaries_unavailable")
+                    elif outcome == "unavailable" or raw is None:
+                        count("summaries_unavailable")
+                    else:
+                        text, verdict = summary.check_reply(raw, fields)
+                        if verdict == "refused" or text is None:
+                            count("summaries_refused")
+                        elif st.insert_summary(item.id, text, at):
+                            count("summaries_kept")
+                        else:
+                            count("summaries_unavailable")
+                except Exception as exc:
+                    log.info("proc_watch summary failed: %s", type(exc).__name__)
+                    count("summaries_unavailable")
+    except Exception as exc:
+        log.info("proc_watch summary phase failed: %s", type(exc).__name__)
+    for _ in range(len(created) - counted):
+        counts["summaries_unavailable"] += 1
+
+
 # ---- reading -------------------------------------------------------------------------
 def latest_digest(*, store: WatchStore | None = None) -> RunDigest | None:
     st = _use(store)
@@ -180,7 +240,7 @@ def latest_digest(*, store: WatchStore | None = None) -> RunDigest | None:
     if last is None or last.run_id is None:
         return None
     entries = [DigestEntry(item_id=i.id, title=i.title, reference=i.reference,
-                           published_on_text=i.published_on_text, link=i.link)
+                           published_on_text=i.published_on_text, link=i.link, summary=i.summary)
                for i in st.items_first_seen_in(last.run_id)]
     return RunDigest(run_id=last.run_id, finished_at=last.finished_at or last.started_at,
                      new_count=len(entries), entries=entries)

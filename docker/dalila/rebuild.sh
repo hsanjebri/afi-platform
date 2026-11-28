@@ -88,11 +88,16 @@ IMPORT_STATUS=$?
 set -e
 
 # 4. Ontology: only after a validated import, while the lock is still held. A failure here only warns: the import
-#    stays committed and its exit status is kept.
+#    stays committed and its exit status is kept. The concept index follows the ontology, with the same rule.
 if [ "$IMPORT_STATUS" -eq 0 ]; then
   if ! { dc up -d --wait fuseki \
     && dc run --rm --no-deps -T api python -m modules.dalila_ontology rebuild; }; then
     echo "import validé ; ontologie non chargée : relancer docker compose run --rm api python -m modules.dalila_ontology rebuild" >&2
+  else
+    # Concept index: only after the ontology rebuild succeeded. A failure here only warns, like the ontology step.
+    if ! dc run --rm --no-deps -T api python -m modules.dalila_semantic sync; then
+      echo "ontologie chargée ; index des concepts non mis à jour : relancer docker compose run --rm api python -m modules.dalila_semantic sync" >&2
+    fi
   fi
 fi
 

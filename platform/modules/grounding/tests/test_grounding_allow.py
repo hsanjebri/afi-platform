@@ -3,7 +3,7 @@
 import pytest
 
 from modules.agent.contract import Fact
-from modules.proc_assistant.grounding import grounding_problems
+from modules.grounding.reply import grounding_problems
 
 FACT_LINES = [
     "AO 901, lot 1 : risque 62 % (simulé), étape bloquante : évaluation",

@@ -14,7 +14,9 @@ from kernel.testing import guarded_engine, temporary_database
 from modules.proc_watch.adapters import sql
 from modules.proc_watch.adapters.memory import MemoryWatchStore
 from modules.proc_watch.adapters.sql import SqlWatchStore
-from modules.proc_watch.contract import Actor, ItemNotFound, PortalEntry, RunReport, StoreRefused
+from modules.proc_watch.contract import (
+    Actor, ItemNotFound, ItemSummary, PortalEntry, RunReport, StoreRefused, SUMMARY_LABEL_AR, SUMMARY_LABEL_FR,
+)
 from modules.proc_watch.store import WatchStore
 
 NOW = datetime(2026, 11, 28, 8, 0, tzinfo=UTC)
@@ -27,7 +29,8 @@ needs_db = [pytest.mark.integration, pytest.mark.skipif(not db_available(), reas
 
 # Raw statements the triggers refuse (all with SQLSTATE 42501), with the trigger's message and the triggers
 # that produce the refusal (a cascading TRUNCATE reaches the tables that reference the first one).
-_ITEMS_TRUNCATE = [("items_no_truncate", "items"), ("item_changes_no_truncate", "item_changes")]
+_ITEMS_TRUNCATE = [("items_no_truncate", "items"), ("item_changes_no_truncate", "item_changes"),
+                   ("summaries_no_truncate", "summaries")]
 _ALL_TRUNCATE = [("runs_no_truncate", "runs"), *_ITEMS_TRUNCATE]
 _CHANGES = ("item_changes_immutable", "item_changes")
 REFUSED = [
@@ -40,6 +43,9 @@ REFUSED = [
     ("DELETE FROM proc_watch.item_changes", "proc_watch.item_changes refuses DELETE"),
     ("TRUNCATE proc_watch.item_changes", "proc_watch.item_changes refuses TRUNCATE"),
     ("UPDATE proc_watch.item_changes SET value = 'x'", "proc_watch.item_changes refuses UPDATE"),
+    ("DELETE FROM proc_watch.summaries", "proc_watch.summaries refuses DELETE"),
+    ("UPDATE proc_watch.summaries SET text = 'réécrit'", "proc_watch.summaries refuses UPDATE"),
+    ("TRUNCATE proc_watch.summaries", "proc_watch.summaries refuses TRUNCATE"),
     ("DELETE FROM proc_watch.runs", "proc_watch.runs refuses DELETE"),
     ("TRUNCATE proc_watch.runs CASCADE", "proc_watch.runs refuses TRUNCATE"),
     ("UPDATE proc_watch.runs SET status = 'failed'", "proc_watch.runs: a finished run is immutable"),
@@ -52,9 +58,12 @@ TRIGGERS = {
     REFUSED[4][0]: [_CHANGES],
     REFUSED[5][0]: [("item_changes_no_truncate", "item_changes")],
     REFUSED[6][0]: [_CHANGES],
-    REFUSED[7][0]: [("runs_no_delete", "runs")],
-    REFUSED[8][0]: _ALL_TRUNCATE,
-    REFUSED[9][0]: [("runs_update_guard", "runs")],
+    REFUSED[7][0]: [("summaries_immutable", "summaries")],
+    REFUSED[8][0]: [("summaries_immutable", "summaries")],
+    REFUSED[9][0]: [("summaries_no_truncate", "summaries")],
+    REFUSED[10][0]: [("runs_no_delete", "runs")],
+    REFUSED[11][0]: _ALL_TRUNCATE,
+    REFUSED[12][0]: [("runs_update_guard", "runs")],
 }
 
 
@@ -170,6 +179,80 @@ def test_decided_item_is_immutable(store):
     assert store.get_item(item.id).changes[0].value == "Titre revu"
 
 
+def test_summary_is_write_once(store):
+    run = store.start_run(NOW)
+    item, _ = store.insert_item(entry(), run, NOW)
+    assert store.insert_summary(item.id, "Premier résumé.", NOW) is True
+    assert store.insert_summary(item.id, "Second résumé.", LATER) is False
+    kept = store.get_item(item.id).summary
+    assert (kept.text, kept.created_at) == ("Premier résumé.", NOW)
+
+
+def test_summary_appears_on_every_item_read(store):
+    run = store.start_run(NOW)
+    with_summary, _ = store.insert_item(entry(1), run, NOW)
+    without, _ = store.insert_item(entry(2), run, NOW)
+    assert with_summary.summary is None  # nothing stored yet
+    store.insert_summary(with_summary.id, "Résumé.", NOW)
+    expected = ItemSummary(text="Résumé.", created_at=NOW)
+    assert store.get_item(with_summary.id).summary == expected
+    assert store.get_item(without.id).summary is None
+    listed = {i.id: i.summary for i in store.list_items(None, 10)}
+    assert listed == {with_summary.id: expected, without.id: None}
+    assert {i.id: i.summary for i in store.items_first_seen_in(run)} == listed
+    again, created = store.insert_item(entry(1), run, LATER)  # a known link read back through insert_item
+    assert (created, again.summary) == (False, expected)
+    decided = store.decide(with_summary.id, "accepted", ADMIN, "ok", LATER)
+    assert decided.summary == expected  # a decision keeps the summary
+    assert store.get_item(with_summary.id).summary == expected
+    label = store.get_item(with_summary.id).summary
+    assert (label.generated, label.review, label.label_fr, label.label_ar) == \
+        (True, "à valider", SUMMARY_LABEL_FR, SUMMARY_LABEL_AR)
+
+
+def test_summary_leaves_item_fields_unchanged(store):
+    run = store.start_run(NOW)
+    item, _ = store.insert_item(entry(), run, NOW)
+    store.note_change(item.id, "title", "Titre revu", run, NOW)
+    before = store.get_item(item.id)
+    store.insert_summary(item.id, "Résumé.", LATER)
+    after = store.get_item(item.id)
+    assert after.model_copy(update={"summary": None}) == before
+    assert after.summary is not None
+    assert store.latest_value(item.id, "title") == "Titre revu"
+
+
+def test_summary_for_unknown_item_is_refused(store):
+    with pytest.raises(StoreRefused):
+        store.insert_summary(9999, "Résumé.", NOW)
+
+
+@pytest.mark.parametrize("text", ["", "x" * 601])
+def test_summary_text_outside_one_to_600_characters_is_refused(store, text):
+    run = store.start_run(NOW)
+    item, _ = store.insert_item(entry(), run, NOW)
+    with pytest.raises(StoreRefused):
+        store.insert_summary(item.id, text, NOW)
+    assert store.get_item(item.id).summary is None
+    assert store.insert_summary(item.id, "x" * 600, NOW) is True
+
+
+def test_run_report_keeps_summary_counters(store):
+    run = store.start_run(NOW)
+    assert store.last_run().summaries_kept == 0
+    store.finish_run(run, report(run, items_new=10, summaries_kept=4, summaries_refused=3,
+                                 summaries_unavailable=2, summaries_skipped=1))
+    done = store.last_finished_run()
+    assert (done.summaries_kept, done.summaries_refused, done.summaries_unavailable, done.summaries_skipped) == \
+        (4, 3, 2, 1)
+    assert store.last_run() == done
+
+
+def test_negative_summary_counter_is_refused():
+    with pytest.raises(ValueError):
+        RunReport(status="ok", started_at=NOW, summaries_kept=-1)
+
+
 def test_run_lock_is_exclusive(store):
     with store.run_lock() as first:
         assert first is True
@@ -230,11 +313,12 @@ def test_memory_store_hands_out_copies():
 @pytest.mark.skipif(not db_available(), reason="PostgreSQL not reachable")
 class TestSql:
     def _seed(self, sql_store):
-        """One run, one pending item with a change, plus a decided item and a finished run."""
+        """One run, one pending item with a change and a summary, plus a decided item and a finished run."""
         run = sql_store.start_run(NOW)
         item, _ = sql_store.insert_item(entry(1), run, NOW)
         decided, _ = sql_store.insert_item(entry(2), run, NOW)
         sql_store.note_change(item.id, "title", "Titre revu", run, NOW)
+        sql_store.insert_summary(item.id, "Résumé.", NOW)
         sql_store.decide(decided.id, "accepted", ADMIN, "ok", LATER)
         sql_store.finish_run(run, report(run))
         return item.id, decided.id
@@ -345,6 +429,20 @@ class TestSql:
             thread.join(timeout=30)
         assert mine is True and results == [False]
         assert _try_lock(sql_store) is True  # released when the block ends
+
+    def test_sql_refuses_summary_update_and_delete(self, sql_store, engine):
+        item_id, _ = self._seed(sql_store)
+        for statement in ("UPDATE proc_watch.summaries SET text = 'réécrit' WHERE item_id = :id",
+                          "DELETE FROM proc_watch.summaries WHERE item_id = :id",
+                          "TRUNCATE proc_watch.summaries"):
+            with pytest.raises(DBAPIError) as refused, engine.begin() as conn:
+                conn.execute(text(statement), {"id": item_id})
+            assert refused.value.orig.sqlstate == "42501", statement
+        assert sql_store.get_item(item_id).summary.text == "Résumé."
+        assert sql_store.insert_summary(item_id, "Autre.", LATER) is False
+        with pytest.raises(DBAPIError) as refused, engine.begin() as conn:  # the table checks the length itself
+            conn.execute(text("INSERT INTO proc_watch.summaries VALUES (:id, '', now())"), {"id": item_id + 100})
+        assert refused.value.orig.sqlstate in {"23503", "23514"}
 
     def test_migration_matches_adapter_tables(self, engine):
         for table in sql.metadata.tables.values():

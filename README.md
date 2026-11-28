@@ -260,9 +260,11 @@ déclarer ses fonctions dans `contract.py`, l'ajouter à `MODULES` et au contrat
 | `proc_legal` | ✅ construit, testé : corpus par article et version, consultation exacte, recherche citée ; **aucun texte réel livré** (fixtures fictives), à charger avec `rassed import-legal`, voir `platform/modules/proc_legal/README.md` |
 | `proc_assistant` (agent de briefing du DG) | 🚧 en cours : contrat et route `POST /assistant/briefing` en place, réponses rédigées sous contrôle du code ; locales uniquement (données confidentielles) |
 | `dalila_data` | ✅ construit et testé ; l'import du dump a besoin de Docker, voir « Données Dalila » ci-dessous |
-| `proc_watch` (veille réglementaire) | ✅ construit, testé sur pages fictives ; **désactivée par défaut**, balisage du portail supposé et non confirmé, à activer par une personne, voir `platform/modules/proc_watch/README.md` |
+| `proc_watch` (veille réglementaire) | ✅ construit, testé sur pages fictives ; **désactivée par défaut**, balisage du portail supposé et non confirmé, à activer par une personne ; résumé facultatif par avis, écrit par un modèle local, gardé seulement si le contrôle `grounding` le confirme, étiqueté « à valider » (`WATCH_MAX_SUMMARIES`, `WATCH_SUMMARY_SECONDS`), voir `platform/modules/proc_watch/README.md` |
+| `grounding` (contrôle des textes de modèle) | ✅ module pur : contrôle d'une réponse contre des faits (briefing) et d'un texte contre un texte source (résumés de la veille), voir `platform/modules/grounding/README.md` |
 | `dalila_sources` (lecteur de sources de Dalila) | ✅ construit, testé hors réseau : sources configurées seulement, barrière anti-injection, retrait des données personnelles avant indexation ; **un passage réel contre les vrais sites reste à faire par une personne** |
 | `dalila_activities` (activités autorisées et interdites d'une zone) | ✅ construit, testé sur documents inventés : lecture des cahiers des charges, lignes « à valider », confirmation par un `dalila_admin` au journal d'audit, deux contrôles cités ; **les 25 cahiers des charges ne sont pas dans le dépôt : lecture et vérification à la main par une personne restent à faire** |
+| `dalila_semantic` (compréhension des mots du visiteur, requêtes SPARQL validées, recherche de connaissances) | ✅ construit, testé hors modèles réels : index construit par `python -m modules.dalila_semantic sync`, modèles locaux uniquement, données personnelles retirées avant chaque appel de modèle ; la table de connaissances du dump est hors périmètre (#171) |
 | `ocr` | contrat typé et santé ; lecture des documents scannés par Tesseract dans la plateforme, arabe et français, dans un processus séparé borné en temps et en mémoire, aucun appel de modèle ; résultats « à vérifier » |
 | `guards`, `insights` | ébauches : contrat typé, `health()` = `stub` |
 | `web/`, `mobile/`, `widget/` | espaces réservés |
@@ -336,6 +338,8 @@ des charges ne sont pas dans le dépôt. Détails, limites et suites : `platform
 | `WATCH_READ_SECONDS` | durée maximale d'une lecture réseau (jusqu'à 60, au plus `WATCH_FETCH_SECONDS`) | `10` |
 | `WATCH_PAGE_BYTES` | taille maximale d'une page, en octets (10 000 à 10 000 000) | `2000000` |
 | `WATCH_STALE_HOURS` | au-delà de ce délai sans passage, `/health/proc_watch` est dégradé (1 à 168) | `36` |
+| `WATCH_SUMMARY_SECONDS` | attente maximale d'un résumé généré, en secondes (1 à 60) | `20` |
+| `WATCH_MAX_SUMMARIES` | nombre maximal de résumés générés par passage (0 à 200) ; `0` = aucun résumé | `20` |
 | `WATCH_STORE` | `db` (schéma `proc_watch`) ou `memory` (un seul processus, tests) | `db` (la suite de tests force `memory`) |
 | `EVENTS_TRANSPORT` | `redis` (flux partagé entre processus) ou `memory` (un seul processus, tests) | `redis` (la suite de tests force `memory`) |
 | `EVENTS_STREAM` | nom du flux Redis du bus ; `<flux>:dead` et `<flux>:failures` en dérivent | `afi:events` |
