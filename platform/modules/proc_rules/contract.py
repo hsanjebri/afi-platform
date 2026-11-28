@@ -1,6 +1,8 @@
 """proc_rules public contract: rule calculations returning kernel.results.RuleResult."""
 from kernel.health import ModuleHealth
 from kernel.results import RuleResult
+from modules.proc_rules.citations import CitationState, citation_state, effective_status
+from modules.proc_rules.confirmations import RuleConfirmation
 from modules.proc_rules.models import AlertLevel, AlertPolicy, DayType, DeadlineRule, DeadlineType, Suspension
 from modules.proc_rules.service import (
     add_days, alert_level, alert_policy, article_50_check, days_left, deadline_for, evaluation_target,
@@ -9,10 +11,11 @@ from modules.proc_rules.service import (
 
 SCHEMA = "proc_rules"  # reserved: the catalogue is YAML for now
 
-__all__ = ["SCHEMA", "AlertLevel", "AlertPolicy", "DayType", "DeadlineRule", "DeadlineType", "ModuleHealth",
-           "RuleResult", "Suspension", "add_days", "alert_level", "alert_policy", "article_50_check",
-           "days_left", "deadline_for", "evaluation_target", "get_deadline", "health", "is_working_day",
-           "j120_milestones", "late_penalty", "legal_offer_validity", "parse_rate"]
+__all__ = ["SCHEMA", "AlertLevel", "AlertPolicy", "CitationState", "DayType", "DeadlineRule", "DeadlineType",
+           "ModuleHealth", "RuleConfirmation", "RuleResult", "Suspension", "add_days", "alert_level", "alert_policy",
+           "article_50_check", "citation_state", "days_left", "deadline_for", "effective_status",
+           "evaluation_target", "get_deadline", "health", "is_working_day", "j120_milestones", "late_penalty",
+           "legal_offer_validity", "parse_rate"]
 
 
 def health() -> ModuleHealth:
