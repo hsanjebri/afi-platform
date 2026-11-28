@@ -18,10 +18,16 @@ sh docker/dalila/rebuild.sh
 À lancer depuis la racine du dépôt. Il faut Docker et le dump à son emplacement (`DALILA_DUMP_FILE`, par défaut
 `data/dalila/afi.sql`). Deux étapes :
 
-- étape A (Docker) : MariaDB jetable charge le dump sans le modifier, puis pgloader le copie dans le schéma de
-  passage `dalila_data_staging` ;
+- étape A (Docker, services dans `docker/dalila/import.compose.yml`, images épinglées par empreinte) : MariaDB jetable
+  charge le dump sans le modifier, puis pgloader le copie dans le schéma de passage `dalila_data_staging` ;
 - étape B (notre code, `python -m modules.dalila_data rebuild`) : contrôle la structure, analyse chaque valeur en
   Python, puis remplace les tables typées dans une seule transaction.
+
+Le mot de passe de la base jetable est généré à chaque lancement et jamais affiché ; une valeur donnée dans
+`DALILA_MARIADB_PASSWORD` est gardée si elle ne contient que des lettres et des chiffres, refusée sinon (code 1). Le dump
+doit être lisible par les autres (`chmod o+r <dump>`) : l'import s'exécute sous l'uid 10001 et MariaDB lit le fichier
+sous son propre utilisateur ; sinon le script s'arrête avant tout appel à Docker (code 1). Avec une étiquette d'images
+par copie du dépôt, exporter d'abord `export $(scripts/docker/checkout-env.sh)`.
 
 ### Codes de sortie
 
@@ -36,7 +42,8 @@ Après le commit, plus rien ne fait échouer la commande : un nettoyage qui éch
 et le code reste 0. Seule exception : le processus tué entre le commit et la sortie, qui ne rend aucun code.
 
 Limite : `sh docker/dalila/rebuild.sh` est la seule façon prise en charge de lancer un import. Démarrer directement
-le service `dalila-import` avec Compose saute le verrou du script : l'étape de chargement pourrait vider le schéma de
+le service `dalila-import` avec Compose demande les deux fichiers (`-f docker-compose.yml -f docker/dalila/import.compose.yml`)
+et `DALILA_MARIADB_PASSWORD`, et saute le verrou du script : l'étape de chargement pourrait vider le schéma de
 passage sous un import en cours, qui échouerait alors avec les tables inchangées.
 
 ### Garanties
