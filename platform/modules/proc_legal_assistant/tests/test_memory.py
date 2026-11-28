@@ -8,40 +8,10 @@ import pytest
 from modules.proc_conversation import contract as conversation
 from modules.proc_legal_assistant import models
 from modules.proc_legal_assistant.models import AskRequest
-from modules.proc_legal_assistant.notes import NONE_ROUTE
 from modules.proc_legal_assistant.service import ask
-from modules.proc_legal_assistant.tests.test_service import AS_OF, ForbiddenRunner, lot, make_ports, reply
-
-OWNER = "user1"
-
-
-class Always:
-    """A runner that always picks no note."""
-    def __call__(self, spec, request):
-        return reply(NONE_ROUTE)
-
-
-def ports_with_tenders():
-    lots = {12: [lot(), lot(id="12.2", lot_index=2)], 5000: [lot(id="5000.1", n=5000)], 15: [lot(id="15.1", n=15)], 20: [lot(id="20.1", n=20)]}
-    base, calls = make_ports()
-    return replace(base, get_tender=lambda n: lots.get(n, [])), calls
-
-
-PORTS = ports_with_tenders()[0]
-
-
-def turn(question, cid=None, owner=OWNER, runner=None, ports=PORTS, **fields):
-    return ask(AskRequest(question=question, conversation_id=cid, **fields), can_read_risk=False, as_of=AS_OF,
-               ports=ports, runner=runner or Always(), owner_id=owner)
-
-
-def state_of(cid, owner=OWNER):
-    return conversation.begin("legal", owner, cid).state
-
-
-def raw_of(cid):
-    return state_of(cid).model_dump_json()
-
+from modules.proc_legal_assistant.tests.legal_helpers import (  # noqa: F401  (re-exported for the other test files)
+    AS_OF, OWNER, PORTS, Always, ForbiddenRunner, lot, make_ports, ports_with_tenders, raw_of, reply, state_of, turn,
+)
 
 def start(question="Où en est le marché 12 ?", **fields):
     answer = turn(question, **fields)

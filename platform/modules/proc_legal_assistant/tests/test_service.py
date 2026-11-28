@@ -1,77 +1,13 @@
-from dataclasses import replace
-from datetime import date, datetime
-
-import pytest
+from datetime import date
 
 from kernel.results import RuleResult
-from modules.agent.contract import AgentReply
 from modules.proc_legal_assistant import service
-from modules.proc_legal_assistant.models import AskRequest
 from modules.proc_legal_assistant.notes import BY_ID, NONE_ROUTE
-from modules.proc_legal_assistant.ports import default_ports
 from modules.proc_legal_assistant.service import ask
-from modules.proc_contracts.contract import TenderLot
 from modules.proc_legal import contract as legal
-
-AS_OF = date(2026, 6, 1)
-FR_TEXT = "Phrase inventée pour un test."
-
-
-class Runner:
-    def __init__(self, *replies):
-        self.replies = list(replies)
-        self.calls = []
-
-    def __call__(self, spec, request):
-        self.calls.append((spec, request))
-        item = self.replies.pop(0)
-        if isinstance(item, Exception):
-            raise item
-        return item
-
-
-class ForbiddenRunner:
-    def __call__(self, spec, request):
-        raise AssertionError("the model must not be called")
-
-
-def reply(route=None, outcome="out_of_scope", text="x"):
-    return AgentReply(text=text, outcome=outcome, route=route)
-
-
-def lot(**fields):
-    base = dict(id="12.1", n=12, lot_index=1, status="published", kind="works", opening=datetime(2026, 3, 2))
-    return TenderLot(**{**base, **fields})
-
-
-class Risk:
-    risk_display = "12 % (simulé)"
-
-
-def make_ports(**overrides):
-    calls = {"risk": [], "search": []}
-
-    def tender_risk(n):
-        calls["risk"].append(n)
-        return Risk()
-
-    def search(question, **kwargs):
-        calls["search"].append((question, kwargs))
-        return []
-
-    base = replace(default_ports(), list_texts=lambda: [], get_article=lambda *a, **k: None,
-                   get_tender=lambda n: [lot()] if n == 12 else [], tender_risk=tender_risk, search=search)
-    return replace(base, **overrides), calls
-
-
-def request(question, **fields):
-    return AskRequest(question=question, **fields)
-
-
-def go(question, runner=None, can_read_risk=False, ports=None, **fields):
-    ports = ports or make_ports()[0]
-    return ask(request(question, **fields), can_read_risk=can_read_risk, as_of=AS_OF, ports=ports,
-               runner=runner or Runner(reply(NONE_ROUTE)))
+from modules.proc_legal_assistant.tests.legal_helpers import (  # noqa: F401  (re-exported for the other test files)
+    AS_OF, FR_TEXT, ForbiddenRunner, Risk, Runner, go, lot, make_ports, reply, request,
+)
 
 
 def test_nature_unknown_asks_without_model_call():
