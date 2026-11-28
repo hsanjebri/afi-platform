@@ -363,7 +363,32 @@ def test_every_page_fetch_of_the_run_passes_follow_false():
 
     module._request = fake_request
     config = {"admin_email": "a@example.com", "admin_password": "x", "user_email": "u@example.com",
-              "user_password": "y", "texts": {"rassed": ["T"], "dalila": ["D"]}}
+              "user_password": "y", "texts": {"rassed": ["T"], "ar_rassed": ["T"], "dalila": ["D"]}}
     module.run(config)
-    assert len(web_calls) == 3
+    assert len(web_calls) == 4
     assert all(follow is False for _, follow in web_calls)
+
+
+def test_marker_inventory_counts_chart_elements_inside_the_marker_only():
+    inventory = load_pages_module().marker_inventory
+    html = (
+        '<html><body><svg><rect/><text>outside</text></svg>'
+        '<script>self.__next_f.push(["<text data-testid=\\"overrun-108\\">+9 j</text>"])</script>'
+        '<div data-testid="rassed-dashboard">'
+        '<template><svg><rect></rect></svg></template>'
+        '<figure data-testid="chart-timeline"><svg><rect></rect><rect></rect><path d="M0"></path>'
+        '<text data-testid="overrun-108"> +3   j </text><template><rect></rect></template></svg></figure>'
+        '<p data-testid="ledger-total">21 lots</p>'
+        '</div><svg><circle></circle></svg></body></html>'
+    )
+    found = inventory(html, "rassed-dashboard")
+    assert set(found) == {"chart-timeline", "overrun-108", "ledger-total"}
+    timeline = found["chart-timeline"]
+    assert (timeline.counts["svg"], timeline.counts["rect"], timeline.counts["path"], timeline.counts["text"]) \
+        == (1, 2, 1, 1)
+    assert timeline.counts["circle"] == 0 and timeline.counts["polyline"] == 0
+    assert found["overrun-108"].text == "+3 j" and found["overrun-108"].counts["text"] == 1
+    assert found["ledger-total"].text == "21 lots"
+    # no marker, or only a serialized payload: nothing is found
+    assert inventory("<body><p data-testid=\"ledger-total\">21</p></body>", "rassed-dashboard") == {}
+    assert inventory('<body><script>"data-testid":"rassed-dashboard"</script></body>', "rassed-dashboard") == {}

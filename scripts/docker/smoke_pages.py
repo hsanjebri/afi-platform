@@ -9,6 +9,7 @@ import json
 import sys
 import urllib.error
 import urllib.request
+from dataclasses import dataclass, field
 from html.parser import HTMLParser
 
 API = "http://127.0.0.1:8000"
@@ -81,6 +82,115 @@ def rendered_has_marker(html: str, testid: str, texts: list[str]) -> bool:
     if not parser.found or not content:
         return False
     return all(" ".join(text.split()) in content for text in texts)
+
+
+COUNTED = ("svg", "rect", "path", "line", "polyline", "circle", "text")
+
+
+@dataclass
+class Inventory:
+    """What one nested data-testid element holds: counts of chart tags (itself included) and its text."""
+    counts: dict[str, int] = field(default_factory=lambda: dict.fromkeys(COUNTED, 0))
+    texts: list[str] = field(default_factory=list)
+
+    @property
+    def text(self) -> str:
+        return " ".join(" ".join(self.texts).split())
+
+
+class _InventoryParser(HTMLParser):
+    """Inside the marker element only (script, style and template ignored), records for each nested data-testid
+    the chart tags and the text it contains."""
+
+    def __init__(self, testid: str) -> None:
+        super().__init__(convert_charrefs=True)
+        self.testid = testid
+        self.ignored_depth = 0
+        self.stack: list[tuple[str, bool, str | None]] = []  # (tag, is the marker, nested testid)
+        self.marker_depth = 0
+        self.found: dict[str, Inventory] = {}
+
+    def _active(self) -> list[Inventory]:
+        return [self.found[name] for _, _, name in self.stack if name is not None]
+
+    def _open(self, tag, attrs, closed: bool) -> None:
+        testid = dict(attrs).get("data-testid")
+        is_marker = testid == self.testid
+        nested = testid if testid and self.marker_depth and not is_marker else None
+        if nested is not None:
+            self.found.setdefault(nested, Inventory())
+        if not closed:
+            self.stack.append((tag, is_marker, nested))
+            if is_marker:
+                self.marker_depth += 1
+        elif nested is not None:
+            self.stack.append((tag, False, nested))
+        if self.marker_depth and tag in COUNTED:
+            for inventory in self._active():
+                inventory.counts[tag] += 1
+        if closed and nested is not None:
+            self.stack.pop()
+
+    def handle_starttag(self, tag, attrs):
+        if tag in IGNORED:
+            self.ignored_depth += 1
+        elif not self.ignored_depth and tag not in VOID:
+            self._open(tag, attrs, closed=False)
+
+    def handle_startendtag(self, tag, attrs):
+        if tag not in IGNORED and not self.ignored_depth and tag not in VOID:
+            self._open(tag, attrs, closed=True)
+
+    def handle_endtag(self, tag):
+        if tag in IGNORED:
+            self.ignored_depth = max(0, self.ignored_depth - 1)
+            return
+        if self.ignored_depth or tag in VOID:
+            return
+        for index in range(len(self.stack) - 1, -1, -1):
+            if self.stack[index][0] == tag:
+                self.marker_depth -= sum(1 for _, was_marker, _ in self.stack[index:] if was_marker)
+                del self.stack[index:]
+                break
+
+    def handle_data(self, data):
+        if self.marker_depth and not self.ignored_depth:
+            for inventory in self._active():
+                inventory.texts.append(data)
+
+
+def marker_inventory(html: str, testid: str) -> dict[str, Inventory]:
+    """Nested data-testid value -> chart tag counts and text, for the elements inside the marker element only."""
+    parser = _InventoryParser(testid)
+    try:
+        parser.feed(html)
+        parser.close()
+    except Exception:
+        return {}
+    return parser.found
+
+
+def _inventory_problem(html: str, testid: str, nested: list[str], atleast: dict[str, dict[str, int]],
+                       contains: dict[str, str]) -> str:
+    """Empty when every nested testid is present with its minimum tag counts and known text."""
+    found = marker_inventory(html, testid)
+    missing = [name for name in nested if name not in found]
+    if missing:
+        return "nested test ids absent: " + ", ".join(missing)
+    for name, minimums in atleast.items():
+        for tag, count in minimums.items():
+            if found[name].counts[tag] < count:
+                return f"{name} holds too few {tag}"
+    for name, text in contains.items():
+        if text not in found[name].text:
+            return f"{name} does not show its known value"
+    return ""
+
+
+NESTED = ["chart-timeline", "chart-signed", "chart-durations", "chart-plan-gap", "watchlist", "ledger-total",
+          "overrun-108"]
+AT_LEAST = {"chart-timeline": {"svg": 1, "rect": 1, "text": 1}, "chart-signed": {"svg": 1, "polyline": 1}}
+KNOWN = {"ledger-total": "21", "overrun-108": "3"}
 
 
 WEB_SESSION_COOKIE = "afi_web_session"  # must equal SESSION_COOKIE in web/lib/auth/cookie.ts
@@ -163,9 +273,17 @@ def run(config: dict) -> bool:
     ok = True
     status, _, html = _request(f"{WEB}/fr/rassed", cookie=web_cookie, follow=False)
     ok &= _check("rassed page status", status == 200, f"status {status}")
+    problem = _inventory_problem(html, "rassed-dashboard", NESTED, AT_LEAST, KNOWN) if status == 200 else "no page"
     ok &= _check("rassed page rendered with data",
-                 status == 200 and rendered_has_marker(html, "rassed-dashboard", texts["rassed"]),
-                 "marker or texts absent from the rendered body")
+                 status == 200 and rendered_has_marker(html, "rassed-dashboard", texts["rassed"]) and not problem,
+                 problem or "marker or texts absent from the rendered body")
+    status, _, html = _request(f"{WEB}/ar/rassed", cookie=web_cookie, follow=False)
+    ok &= _check("ar rassed page status", status == 200, f"status {status}")
+    problem = _inventory_problem(html, "rassed-dashboard", NESTED, AT_LEAST, KNOWN) if status == 200 else "no page"
+    ok &= _check("ar rassed page rendered with data",
+                 status == 200 and 'dir="rtl"' in html
+                 and rendered_has_marker(html, "rassed-dashboard", texts["ar_rassed"]) and not problem,
+                 problem or "direction, marker or texts absent from the rendered body")
     status, _, html = _request(f"{WEB}/fr/dalila", cookie=web_cookie, follow=False)
     ok &= _check("dalila page status", status == 200, f"status {status}")
     ok &= _check("dalila page rendered",
