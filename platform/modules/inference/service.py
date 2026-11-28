@@ -392,6 +392,7 @@ def _speak_metric(spec: TaskSpec, model: ModelEntry, cost: Decimal | None, balan
         metrics_log.info("speak_cost task=%s model=%s cost_tnd=%s balance_tnd=%s",
                          spec.task, model.id, cost, balance)
 
+
 def _read_image_attempt(rt: Runtime, request: ReadImageRequest, spec: TaskSpec, gated: GateResult,
                         protection: CallProtection, build) -> Callable[[ModelEntry, Budget], _Done]:
     def attempt(model: ModelEntry, budget: Budget) -> _Done:
