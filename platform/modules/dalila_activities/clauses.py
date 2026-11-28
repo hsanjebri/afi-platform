@@ -18,7 +18,7 @@ _BLANK_LINE = re.compile(r"\n[^\S\n]*\n")
 _LIST_ITEM = re.compile(
     r"^[^\S\n]*(?:[-•*–]|(?:[0-9]{1,3}|[A-Za-z]|[IVX]{1,4})[.)])[^\S\n]", re.MULTILINE)
 _SEMICOLON = re.compile(r";")
-_SENTENCE_END = re.compile(r"\.[^\S\n]+(?=[A-ZÀ-ÖØ-Þ0-9])")
+_SENTENCE_END = re.compile(r"\.(?:[^\S\n]+|[^\S\n]*\n[^\S\n]*)(?=[A-ZÀ-ÖØ-Þ0-9])")
 
 
 class PageProposal(BaseModel):
