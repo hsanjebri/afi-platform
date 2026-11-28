@@ -33,17 +33,20 @@ _NUMBER_WORD = rf"(?:(?:{_alts('n°', 'no.', 'no', 'numéro', 'numero', 'number'
 _SUFFIXES = _alts("bis", "ter", "quater", "quinquies", "sexies", "septies", "octies", "nonies", "decies", "مكرر")
 
 _ARTICLE = re.compile(
-    rf"(?<!\w)(?:{_alts('article', 'art.', 'art', 'الفصل', 'فصل')})\s*{_NUMBER_WORD}"
+    rf"(?<!\w)(?:{_alts('article', 'art.', 'art', 'el fasl', 'l fasl', 'lfasl', 'fasl', 'الفصل', 'فصل')})\s*{_NUMBER_WORD}"
     rf"(?P<num>\d{{1,4}}(?:\.\d{{1,3}})*)(?:\s*(?P<suf>{_SUFFIXES})(?!\w))?(?![\d])")
 _TENDER = re.compile(
-    rf"(?<!\w)(?:{_alts('ao', 'marché', 'طلب العروض', 'طلب عروض', 'الصفقة')}"
+    rf"(?<!\w)(?:{_alts('ao', 'marché', 'el safka', 'safka', 'safqa', 'sa9a', 'sfa9a', 'طلب العروض', 'طلب عروض', 'الصفقة')}"
     rf"|appels? d'offres?|tenders?|calls? for tenders?)\s*{_NUMBER_WORD}"
     r"(?P<t>[1-9]\d{0,3})(?:[./](?P<l>[1-9]\d?)(?!\d))?(?!\d|[/\-]\d|[.,]\d| \d{3}(?!\d))")
 _LOT = re.compile(
-    rf"(?<!\w)(?:{_alts('lot', 'القسط', 'قسط')})\s*{_NUMBER_WORD}(?P<l>[1-9]\d{{0,2}})(?!\d)")
+    rf"(?<!\w)(?:{_alts('lot', '9ist', 'qist', 'القسط', 'قسط')})\s*{_NUMBER_WORD}(?P<l>[1-9]\d{{0,2}})(?!\d)")
 
 _NUMBER = re.compile(
-    r"(?<![\d/\-.,])(?P<int>\d{1,3}(?: \d{3})+(?!\d)|\d+)(?P<tail>(?:[.,]\d+)*)(?![/\-]\d)")
+    r"(?<![\d/\-.,])(?:(?<![a-z])|(?<=(?<![a-z])dt)|(?<=(?<![a-z])tnd))(?P<int>\d{1,3}(?: \d{3})+(?!\d)|\d+)(?P<tail>(?:[.,]\d+)*)(?![/\-]\d)")
+# a digit beside a Latin letter is a letter of an arabizi word (mta3, 9adeh, 3la) or an ordinal (1er), not a number;
+# only a unit glued to the number keeps it one (350k, 350dt, dt350: the lookbehind of `_NUMBER` lets dt and tnd through)
+_GLUED_UNIT = re.compile(r"^(?:k|dt|tnd|ttc|dinars?|mille)(?![a-z])")
 _MARK_AFTER = re.compile(r"^\s*(?:dt|tnd|dinars?|ttc|د\.ت|دينار|دنانير)(?!\w)")
 _MARK_BEFORE = re.compile(r"(?:^|\s)(?:dt|tnd|dinars?|ttc|د\.ت|دينار|دنانير)\s*:?\s*$")
 _YEAR = re.compile(r"(?:19|20)\d{2}")
@@ -97,6 +100,12 @@ def _to_decimal(integer: str, tail: str, english_amounts: bool = False, unsure: 
     return Decimal(whole + "".join(d for _, d in groups) + "." + last_digits)
 
 
+def _is_number(text: str, m: re.Match[str]) -> bool:
+    """False when the digits run into a Latin word (1er, 3la); a Latin letter before them is refused by `_NUMBER`."""
+    after = text[m.end():]
+    return not ("a" <= after[:1] <= "z" and not _GLUED_UNIT.match(after))
+
+
 def _scaled(value: Decimal, factor: int) -> Decimal | str:
     """The exact product of a number token and its multiplier word, whole when it comes out whole."""
     product = value * factor
@@ -119,6 +128,8 @@ def _amount(text: str, english_amounts: bool = False, unsure: bool = False) -> t
     marked: list[Decimal | str] = []
     plain: list[Decimal | str] = []
     for m in _NUMBER.finditer(text):
+        if not _is_number(text, m):
+            continue
         scale = _MULTIPLIER_AFTER.match(text[m.end():])
         is_marked = bool(scale or _MARK_AFTER.match(text[m.end():]) or _MARK_BEFORE.search(text[:m.start()]))
         if not is_marked and not m.group("tail") and _YEAR.fullmatch(m.group("int")):
