@@ -173,6 +173,7 @@ _HEALTH = ("inference", "language", "voice", "retrieval", "guards", "identity", 
 LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("GET", "/"): "public",
     ("GET", "/health"): "public",
+    ("GET", "/ready"): "public",
     **{("GET", f"/health/{m}"): "public" for m in _HEALTH},
     ("POST", "/auth/login"): "public",
     ("POST", "/auth/invitations/accept"): "public",
@@ -221,8 +222,8 @@ LITERAL_ROLE_ROUTES = [
 
 def test_literal_matrix_equals_policy():
     assert set(ROLES) == _ALL_BUSINESS | {"super_admin"}
-    # 17 public: "/", "/health", 15 modules; then tender location (#51): 2, plan matching (#52): 3
-    assert len(LITERAL_MATRIX) == 17 + 2 + 2 + 1 + 6 + 2 + 6 + 1 + 2 + 7 + 5 + 2 + 3
+    # 18 public: "/", "/health", "/ready", 15 modules; then tender location (#51): 2, plan matching (#52): 3
+    assert len(LITERAL_MATRIX) == 18 + 2 + 2 + 1 + 6 + 2 + 6 + 1 + 2 + 7 + 5 + 2 + 3
     assert set(LITERAL_MATRIX) == set(POLICY)
     for key, expected in LITERAL_MATRIX.items():
         assert POLICY[key] == expected, key

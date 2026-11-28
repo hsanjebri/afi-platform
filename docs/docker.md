@@ -1,0 +1,288 @@
+# Pile Docker
+
+Ce document décrit la pile Compose complète (base, Redis, API, worker, voix, web, Fuseki), les images, la
+commande unique de chargement des données, les contrôles de santé, les scripts de construction et de test,
+et les limites connues. Aucune donnée AFI et aucun secret ne se trouvent dans les images ni dans ce document.
+
+## Démarrer depuis une machine propre
+
+```bash
+cp .env.example .env
+docker compose up -d --wait
+```
+
+`--wait` rend la main quand tous les services de longue durée sont sains. Services démarrés :
+
+| Service | Rôle | Port publié (hôte) |
+| --- | --- | --- |
+| `postgres` | PostgreSQL + pgvector (image `afi-postgres`) | 5433 |
+| `redis` | Redis (événements, Celery) | 6379 |
+| `fuseki` | Apache Jena Fuseki, service nu (voir plus bas) | aucun |
+| `migrate` | exécute les migrations puis s'arrête (une fois) | aucun |
+| `api` | API FastAPI | 8000 |
+| `worker` | Celery avec le planificateur (alertes à 07:00, heure de Tunis) | aucun |
+| `voice` | ébauche du point d'entrée voix | aucun |
+| `web` | interface Next.js | 3000 |
+
+Le service `load` n'est pas démarré par `up` : il appartient au profil `tools` et se lance à la demande.
+
+Adresses : interface web http://localhost:3000, API http://localhost:8000 (`/health`, `/ready`).
+
+La pile atteint l'état sain **sans aucune clé de fournisseur de modèle** : `LUNAROUTE_API_KEY` et les autres
+variables d'inférence restent vides dans `.env.example`. Sans fournisseur, les fonctions qui demandent un
+modèle de langage (formulation des réponses, explications en langage naturel) ne sont pas disponibles.
+Les calculs (délais, pénalités, risques) viennent du code et fonctionnent sans modèle. Sans super
+administrateur (`IDENTITY_SUPERADMIN_EMAIL` et `IDENTITY_SUPERADMIN_PASSWORD` vides), personne ne peut se
+connecter tant que ces deux variables ne sont pas renseignées dans `.env`.
+
+Arrêt :
+
+```bash
+docker compose down
+docker compose down -v
+```
+
+La seconde forme supprime aussi les volumes (base, Fuseki) : les données chargées sont perdues.
+
+## Variables
+
+Toutes sont facultatives ; les valeurs par défaut sont celles de `.env.example`.
+
+| Variable | Défaut | Effet |
+| --- | --- | --- |
+| `AFI_IMAGE_TAG` | `dev` | étiquette des images construites : `afi-platform`, `afi-postgres`, `afi-web` |
+| `COMPOSE_PROJECT_NAME` | nom du dossier | nom du projet Compose (conteneurs, réseau, volumes) |
+| `AFI_BIND_ADDRESS` | `127.0.0.1` | adresse d'écoute des ports publiés ; `127.0.0.1` = ce poste seulement |
+| `POSTGRES_HOST_PORT` | `5433` | port hôte de PostgreSQL |
+| `REDIS_HOST_PORT` | `6379` | port hôte de Redis |
+| `API_HOST_PORT` | `8000` | port hôte de l'API |
+| `WEB_HOST_PORT` | `3000` | port hôte de l'interface web |
+| `AFI_DATA_DIR` | `./data/rassed` | dossier monté en lecture seule dans `load` seulement |
+| `AFI_ENV_FILE` | `.env` | fichier de configuration lu à l'exécution par les services de la plateforme |
+| `FUSEKI_ADMIN_PASSWORD` | vide | mot de passe admin de Fuseki ; vide = 16 octets aléatoires à chaque démarrage, jamais affichés ; sinon lettres et chiffres seulement |
+
+Le seul mot de passe par défaut du fichier Compose lui-même est `afi_local` (base locale, port lié à
+`127.0.0.1`), utilisé quand `POSTGRES_PASSWORD` n'est pas défini. Mais après `cp .env.example .env`, le mot de
+passe PostgreSQL est la valeur d'exemple de ce fichier, `change_me` : un mot de passe de remplissage, à changer
+dans `.env` pour tout usage hors d'un poste local.
+
+Régler `AFI_BIND_ADDRESS` sur une adresse autre que de bouclage expose au réseau Redis (qui n'a pas de mot de passe) et PostgreSQL (avec le mot de passe local de remplissage).
+
+### Une étiquette et un nom de projet par copie du dépôt
+
+Avec l'étiquette par défaut `dev`, deux copies du dépôt qui construisent en même temps écrasaient
+chacune les images de l'autre. `scripts/docker/checkout-env.sh` affiche une étiquette et un nom de projet
+propres à la copie (stables pour elle, distincts entre deux copies) :
+
+```bash
+scripts/docker/checkout-env.sh
+export $(scripts/docker/checkout-env.sh)
+```
+
+Il affiche `AFI_IMAGE_TAG=<nom>-<hash8>` et `COMPOSE_PROJECT_NAME=afi-<nom>-<hash8>`, où `<hash8>` vient du
+chemin réel de la copie. Un dossier peut être passé en argument : `scripts/docker/checkout-env.sh <dossier>`.
+
+## Charger les données
+
+Une seule commande :
+
+```bash
+docker compose run --rm load
+```
+
+Options (ajoutées après `load`) :
+
+| Option | Effet |
+| --- | --- |
+| `--json` | résultat en JSON : `origin`, `form`, `provenance`, `as_of`, `tender_lots`, `plan_items` |
+| `--data-dir <dossier>` | dossier à lire dans le conteneur (défaut : `/srv/afi-data`, où `AFI_DATA_DIR` est monté) |
+
+Exemple : `docker compose run --rm load --json`.
+
+### Ce qui est chargé
+
+La commande charge ce qui existe : le suivi des appels d'offres et le plan annuel de Rassed. Les données de
+Dalila n'ont pas encore de chargeur ni de tables : elles arrivent avec une autre demande (n° 25).
+
+Le dossier monté (`AFI_DATA_DIR`) détermine la forme, d'après les fichiers seulement, dans cet ordre :
+
+1. `clean/tenders_2026.json` et `clean/plan_2026.json` présents : forme **clean**, chargée telle quelle ;
+2. sinon `raw/suivi_ao_2026.xlsx` et `raw/plan_previsionnel_2026.xlsx` présents : forme **raw**. Les deux
+   classeurs sont copiés dans un dossier temporaire, `clean/` y est régénéré, puis chargé ; le dossier monté
+   n'est jamais écrit ;
+3. sinon, si un seul de ces quatre fichiers existe : le dossier est **ambigu**, code de sortie 3 ;
+4. sinon : un **jeu synthétique** est généré, puis chargé.
+
+L'origine est indépendante de la forme : « synthétique » si le dossier contient `SYNTHETIC.md` ou si le jeu est
+généré, « AFI » sinon. Un jeu synthétique est toujours présenté comme « jeu synthétique (simulé), aucune
+donnée AFI ». La sortie ne contient que des libellés et des comptes, jamais une ligne de données.
+
+Pour utiliser les fichiers d'AFI, indiquez leur dossier dans `.env` (`AFI_DATA_DIR=<dossier>`) ou dans
+l'environnement avant la commande. Le dossier est monté en lecture seule.
+
+### Idempotence
+
+Relancer la commande donne le même état : le chargement remplace les tables en une seule transaction.
+
+### Refus d'une base qui n'est pas celle de la pile
+
+La commande refuse d'écrire dans une base qui n'est pas celle de la pile. Elle le sait grâce à un marqueur
+(`afi.stack = 'compose'`) inscrit dans le catalogue de PostgreSQL (`pg_db_role_setting`) par le script
+d'initialisation de l'image `afi-postgres`, **une seule fois, à la création du volume**. La commande lit ce
+catalogue, jamais un réglage de session, qu'une option de connexion pourrait imiter. Elle refuse aussi toute
+option de connexion (`options` ou `service` dans l'URL, `PGOPTIONS`, `PGSERVICE`).
+
+Un volume créé avant l'existence du marqueur est refusé (code 2). Deux issues :
+
+```bash
+docker compose exec postgres psql -U afi -d afi -c "ALTER DATABASE afi SET afi.stack = 'compose'"
+docker compose down -v
+```
+
+La première adopte la base existante, depuis le conteneur de la pile ; la seconde repart d'un volume neuf
+(données perdues).
+
+### Codes de sortie
+
+| Code | Sens |
+| --- | --- |
+| 0 | chargé |
+| 1 | erreur (par exemple migrations non faites) |
+| 2 | ce n'est pas la base de la pile (marqueur absent) |
+| 3 | dossier de données ambigu (un fichier de la paire manque) |
+| 4 | options de connexion refusées |
+
+## Ce que contiennent les images
+
+- **Aucune donnée AFI et aucun secret**, dans aucune image.
+- L'image `afi-platform` contient le code, le **catalogue de règles** (`data/rassed/rules`) et les **jeux
+  d'évaluation inventés** (`eval`). Raison : le catalogue est une configuration qui se comporte comme du code,
+  interprétée par `proc_rules`, versionnée et testée avec lui ; les jeux d'évaluation sont lus par
+  `python -m app.evaluation` et ses tests, et sont inventés.
+- Les fichiers d'AFI ne sont montés qu'au service `load`, en lecture seule. Aucun autre service ne monte un
+  dossier de l'hôte.
+- Chaque contexte de construction (racine pour la plateforme, `web`, `docker/postgres`) a un fichier
+  `.dockerignore` en liste d'autorisation : il commence par `*`, admet des chemins nommés, et termine par un
+  bloc qui exclut partout les secrets (`.env`, `*.pem`, `*.key`, clés privées, `.git`). Les Dockerfile ne
+  copient que des chemins nommés.
+- Les images de la plateforme et du web s'exécutent sans être root. La configuration se fait à l'exécution
+  (`${AFI_ENV_FILE:-.env}`), jamais à la construction : aucun argument de construction.
+- Les images externes (Redis, Fuseki) sont figées par condensat (digest).
+
+## Santé des services
+
+`/health` et `/ready` ont deux sens :
+
+- `GET /health` : l'API répond, avec le détail de chaque module ; toujours 200.
+- `GET /ready` : l'API est prête à servir. Sans session. Réponse 200 `{"ready": true, "failed": []}` ou
+  503 `{"ready": false, "failed": [...]}`, avec des noms pris dans `database`, `migrations`, `redis`,
+  `modules`, `timeout`. Il vérifie : la base répond ; les migrations de chaque propriétaire sont à la
+  dernière révision ; Redis répond ; aucun module n'est en état `down`. Les contrôles sont bornés dans le temps
+  et un résultat est réutilisé 2 secondes.
+
+Ce que vérifie chaque service :
+
+| Service | Contrôle |
+| --- | --- |
+| `postgres` | `pg_isready` par TCP (l'initialisation n'écoute que sur le socket, elle ne passe donc pas) |
+| `redis` | `redis-cli ping` |
+| `fuseki` | `/$/ping` |
+| `api` | `python -m app.healthcheck api` : `/ready` répond 200 |
+| `worker` | `python -m app.healthcheck worker` : une tâche vide envoyée au worker revient avec « pong », et la base répond ; un simple ping de contrôle Celery n'est pas utilisé car il répond même quand le worker ne consomme plus |
+| `voice` | `python -m app.healthcheck voice` : `GET http://127.0.0.1:8001/health` répond 200 en 3 secondes au plus (sans suivre de redirection), puis Redis répond à un `PING` (1 seconde de délai) ; il n'interroge ni la base ni les modules |
+| `web` | `/api/health` répond 200 seulement si `/ready` de l'API répond 200 |
+
+`migrate` et `load` n'ont pas de contrôle de santé : ce sont des commandes qui se terminent.
+
+## Fuseki
+
+Service nu : volume `fusekidata`, aucun port publié, aucune donnée, et aucun module ne l'utilise encore. Son
+image vient d'un éditeur tiers (`secoresearch/fuseki`), figée par condensat. Le mot de passe admin est
+`FUSEKI_ADMIN_PASSWORD`, ou un mot de passe aléatoire non affiché.
+
+## Construire et tester
+
+```bash
+scripts/docker/build-images.sh
+scripts/docker/build-images.sh --print-tag
+scripts/docker/smoke.sh
+scripts/docker/smoke.sh --no-build
+```
+
+- `scripts/docker/build-images.sh` : vérifie les contextes, construit les trois images
+  (`afi-platform`, `afi-postgres`, `afi-web`), puis les inspecte : utilisateur non root, `/srv/data` ne contient
+  que `rassed/rules`, aucun `.env*`, `*.pem` ou `*.key` sous `/srv` ou `/app`, aucun mot de secret dans
+  l'historique des couches. Options : `--tag <étiquette>`, `--print-tag` (affiche l'étiquette et sort sans
+  appeler Docker). Codes : 0 conforme, 1 échec, 4 Docker indisponible.
+- `scripts/docker/check-contexts.sh` : la vérification des contextes. Elle construit, dans un dossier
+  temporaire à côté du dépôt, un squelette avec les vrais fichiers `.dockerignore` et Dockerfile et un leurre
+  à chaque chemin de `scripts/docker/context-probe-paths.txt`. Elle garantit qu'aucun chemin interdit (secrets
+  imbriqués, données AFI, état local) n'entre dans un contexte et que les chemins attendus y entrent (preuve
+  que le contrôle n'est pas vide). Le dépôt réel n'est jamais envoyé au constructeur, et le contenu de `data/`
+  n'est jamais lu. Codes : 0 conforme, 1 violation, 4 Docker indisponible.
+- `scripts/docker/smoke.sh` : prouve le chemin d'une machine propre et que les deux produits s'affichent.
+  Options : `--no-build` (n'utilise que les images déjà construites, aux mêmes étiquettes que
+  `build-images.sh` ; une image absente donne `IMAGE ABSENT: <image>` et le code 1), `--keep` (ne démonte rien
+  et affiche la commande de démontage), `--print-tag` et `--print-env` (affichent l'étiquette ou
+  l'environnement retenu et sortent sans appeler Docker). Il tourne **dans un projet à lui**
+  (`afi-smoke-<8 caractères hexadécimaux aléatoires>`, affiché en premier ; `COMPOSE_PROJECT_NAME` est ignoré),
+  avec un **dossier de données vide** à lui, créé à côté du dépôt (`AFI_DATA_DIR` de l'environnement est
+  ignoré, `data/rassed` n'est jamais lu), et il refuse de démarrer si ce projet existe déjà. Il ne
+  supprime que son propre projet, après avoir vérifié qu'un volume marqueur porte son jeton aléatoire ;
+  sinon il affiche `TEARDOWN REFUSED` et ne supprime rien. Étapes (une ligne `PASS <étape>` ou `FAIL <étape>:
+  <raison>` chacune) : `images`, `project guard`, `start`, `health`, `published ports`, `load twice`,
+  `refusals`, `products`, `logs`. Il démarre la pile avec la configuration vide de `.env.example`, vérifie la
+  santé et `/widget.js`, vérifie que les ports publiés sont sur `127.0.0.1`, charge le jeu synthétique
+  (21 lots, origine `synthetic`, provenance `generated`) deux fois, vérifie le refus d'une base sans marqueur
+  (code 2) et celui d'une option de connexion forgée (code 4). Il se connecte ensuite avec un compte qu'il
+  crée lui-même : il recrée `api` avec un super administrateur au mot de passe aléatoire, invite
+  `smoke-user@example.com` avec un rôle Rassed et un rôle Dalila, accepte l'invitation, se connecte comme cet
+  utilisateur et vérifie que `/fr/rassed` (avec ses 21 lots) et `/fr/dalila` s'affichent dans le code rendu,
+  et que `/fr/rassed` sans session redirige. Les identifiants ne passent jamais en argument de commande, et les
+  journaux sont cherchés pour les deux mots de passe. Les comptes disparaissent avec le projet, et le fichier
+  d'environnement temporaire est effacé à la sortie. Dernière ligne : `SMOKE OK` ou `SMOKE KO: <étape>`.
+  Codes : 0 conforme, 1 échec, 4 Docker indisponible.
+  Sans `--no-build`, le script construit avec l'étiquette par défaut (`dev` si `AFI_IMAGE_TAG` n'est pas défini) et remplace donc les images locales `afi-*:dev`.
+
+## Docker Desktop depuis WSL
+
+Quand le client est `docker.exe` (Docker Desktop appelé depuis WSL), une variable exportée dans le shell
+n'atteint Compose que si elle figure dans `WSLENV`. Les scripts de `scripts/docker/` s'en chargent. Pour vos
+propres commandes, ajoutez-les, par exemple :
+
+```bash
+export WSLENV="${WSLENV:+$WSLENV:}AFI_IMAGE_TAG:COMPOSE_PROJECT_NAME"
+```
+
+## Intégration continue : à ajouter par le propriétaire du dépôt
+
+La modification du workflow ne fait pas partie de cette branche (l'automatisation n'avait pas la permission
+d'écrire dans `.github/workflows/`). **Bloc pour le propriétaire du dépôt** : à ajouter sous `jobs:` dans
+`.github/workflows/tests.yml`.
+
+```yaml
+  images:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build every image (contexts checked on a decoy skeleton, no data, non-root)
+        run: scripts/docker/build-images.sh
+      - name: Start the stack, load the synthetic set, sign in, check both products, tear down
+        run: scripts/docker/smoke.sh --no-build
+```
+
+Les deux étapes retiennent la même étiquette (`dev`, la variable étant absente) : le test de fumée essaie
+les images qui viennent d'être construites et inspectées.
+
+## Limites connues
+
+- La construction de l'image web demande un accès réseau (npm et polices Google). À l'exécution, le serveur
+  n'appelle que `API_URL`.
+- Les dépendances Python et un paquet système ne sont pas verrouillés : deux constructions à des dates
+  différentes peuvent différer.
+- `web/public/widget.js` est un substitut (un commentaire, servi à `/widget.js`) ; le vrai paquet du widget
+  est un travail à part.
+- Le chargement des données de Dalila arrive avec une autre demande (n° 25) ; `load` ne charge que le suivi
+  des appels d'offres et le plan annuel de Rassed.
+- L'application mobile est livrée hors d'une image.
+- Fuseki n'est utilisé par aucun module pour l'instant.

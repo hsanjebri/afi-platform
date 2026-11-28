@@ -6,8 +6,9 @@ from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 
+from app import readiness
 from app.access import enforce_access
 from app.bus import connected
 from kernel.health import ModuleHealth
@@ -72,6 +73,16 @@ def health() -> dict:
     statuses = {name: module_health(name).status for name in MODULES}
     bad = any(s in ("down", "degraded") for s in statuses.values())
     return {"status": "degraded" if bad else "ok", "modules": statuses}
+
+
+_readiness = readiness.Readiness(lambda: {n: module_health(n).status for n in MODULES})
+
+
+@app.get("/ready", tags=["health"])
+async def ready() -> JSONResponse:
+    """Ready to serve: database, migrations at head, Redis and no module down. Fixed names only, no detail."""
+    result = await _readiness.result()
+    return JSONResponse(result, status_code=200 if result["ready"] else 503)
 
 
 @app.get("/", include_in_schema=False)
