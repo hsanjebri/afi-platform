@@ -75,7 +75,7 @@ describe("briefing sources", () => {
   });
 
   it("the tab list holds the briefing", () => {
-    expect(read("../components/rassed-tabs.tsx")).toContain('{ href: "/rassed/briefing", key: "briefing" }');
+    expect(read("../components/rassed-tabs.tsx")).toContain('{ href: "/rassed/briefing", key: "briefing", icon: "sparkle" }');
   });
 
   it("access.py lets DRAFT_EDITORS create the synthesis", () => {

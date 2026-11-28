@@ -1,6 +1,9 @@
 import type { CSSProperties } from "react";
 import { getLocale, getTranslations } from "next-intl/server";
 import { Counter } from "@/components/counter";
+import { SessionCalendar } from "@/components/rassed/session-calendar";
+import { Link } from "@/i18n/navigation";
+import { calendarEvents, monthOf, parseMonth } from "@/lib/calendar";
 import { apiPost } from "@/lib/api";
 import { lotNumber } from "@/lib/dashboard";
 import {
@@ -20,7 +23,9 @@ import { WhatIfPanel } from "./what-if-panel";
  * The session planner: the commission and board plan as it runs today (first come, first served) beside the
  * plan proposed by the optimiser, on one time axis, then a what-if. Proposals only: a person books sessions.
  */
-export default async function SessionPlanner() {
+export default async function SessionPlanner({ searchParams }: PageProps<"/[locale]/rassed/seances">) {
+  const raw = await searchParams;
+  const view = raw.view === "timeline" ? "timeline" : "month";
   const locale = await getLocale();
   const t = await getTranslations();
   const res = await apiPost<ScheduleResult>("/or/schedule", {});
@@ -35,6 +40,7 @@ export default async function SessionPlanner() {
   }
 
   const schedule = res.data;
+  const month = parseMonth(raw.m) ?? monthOf(schedule.run.as_of);
   const rows = planRows(schedule);
   const s = summarizePlans(schedule, rows);
   const axis = axisFor(schedule.run.as_of, rows);
@@ -116,8 +122,30 @@ export default async function SessionPlanner() {
         </div>
       </section>
 
+      {view === "month" && (
+        <SessionCalendar
+          events={calendarEvents(schedule)}
+          month={month}
+          today={schedule.run.as_of}
+          locale={locale === "ar" ? "ar" : "fr"}
+          t={t as unknown as (key: string, values?: Record<string, string | number>) => string}
+          lotName={lotName}
+        />
+      )}
+
+      {view === "timeline" && (
       <section className="panel plan-panel">
-        <h2>{t("seances.timelineTitle")}</h2>
+        <div className="plan-panel-head">
+          <h2>{t("seances.timelineTitle")}</h2>
+          <nav className="cal-views" aria-label={t("seances.calendar.views")}>
+            <Link href={{ pathname: "/rassed/seances", query: { m: month } }} className="cal-btn">
+              {t("seances.calendar.month")}
+            </Link>
+            <span className="cal-btn is-active" aria-current="page">
+              {t("seances.calendar.timeline")}
+            </span>
+          </nav>
+        </div>
         <p className="plan-lede">
           {s.saved > 0
             ? t("seances.ledeSaved", { saved: s.saved, moved: s.moved })
@@ -187,6 +215,7 @@ export default async function SessionPlanner() {
         )}
         <p className="plan-simulated">{t("seances.simulated")}</p>
       </section>
+      )}
 
       <WhatIfPanel
         asOf={schedule.run.as_of}

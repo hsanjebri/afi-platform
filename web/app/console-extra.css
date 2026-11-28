@@ -1,0 +1,879 @@
+/*
+ * Console extras (kata w6gb): collapsible sidebar (menu button), filter toolbar, what-if scenario cards.
+ * Loaded last.
+ */
+
+/* =========================== Menu button and collapsed sidebar =========================== */
+.sidebar-toggle {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 2.6rem;
+  height: 2.6rem;
+  margin-inline-end: 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--white);
+  color: var(--ink);
+  cursor: pointer;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease;
+}
+
+@media (hover: hover) {
+  .sidebar-toggle:hover {
+    background: var(--canvas);
+    border-color: #cfd5dc;
+  }
+}
+
+.topbar {
+  justify-content: flex-start;
+}
+
+.topbar-tools {
+  margin-inline-start: auto;
+}
+
+.console {
+  transition: grid-template-columns 220ms var(--ease-out);
+}
+
+.console.is-collapsed {
+  grid-template-columns: 5.25rem minmax(0, 1fr);
+}
+
+.console.is-collapsed .sidebar {
+  padding-inline: 0.75rem;
+}
+
+.console.is-collapsed .sidebar-brand {
+  justify-content: center;
+  padding-inline: 0;
+}
+
+.console.is-collapsed .sidebar-brand .afi-logo {
+  height: 2.5rem;
+}
+
+.console.is-collapsed :is(.brand-text, .sidebar-group, .user-text, .sidebar nav a span) {
+  display: none;
+}
+
+.console.is-collapsed .sidebar nav a {
+  justify-content: center;
+  padding: 0;
+  min-height: 3rem;
+}
+
+.console.is-collapsed .sidebar nav a[aria-current="page"]::before {
+  display: none;
+}
+
+.console.is-collapsed .sidebar-foot {
+  flex-direction: column;
+  padding: 0.6rem 0.3rem;
+}
+
+.console.is-collapsed .sign-out {
+  margin-inline-start: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .console {
+    transition: none;
+  }
+}
+
+@media (max-width: 60rem) {
+  .sidebar-toggle {
+    display: none;
+  }
+}
+
+/* =========================== Filter toolbar =========================== */
+.dashboard .filter-bar {
+  position: relative;
+  padding: 1.1rem 1.5rem 1.25rem;
+}
+
+.dashboard .filter-bar fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 1rem 1.25rem;
+}
+
+/* The legend becomes the card title on its own line, with a funnel icon */
+.dashboard .filter-bar legend {
+  float: inline-start;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  margin: 0 0 0.25rem;
+  padding: 0;
+  font-size: 1rem;
+  font-weight: 800;
+  color: var(--ink);
+}
+
+.dashboard .filter-bar legend::before {
+  content: "";
+  width: 2rem;
+  height: 2rem;
+  border-radius: 8px;
+  background:
+    var(--afi-navy)
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='white'%3E%3Cpath d='M6 13H18V11H6M3 6V8H21V6M10 18H14V16H10V18Z'/%3E%3C/svg%3E")
+    center / 18px no-repeat;
+}
+
+.dashboard .filter-fields {
+  flex: 1 1 40rem;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10.5rem, 1fr));
+  gap: 0.85rem 1rem;
+}
+
+.dashboard .filter-fields label {
+  display: grid;
+  gap: 0.35rem;
+  color: var(--ink-faint);
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.console .dashboard .filter-fields :is(select, input) {
+  width: 100%;
+  min-width: 0;
+  min-height: 2.6rem;
+  border-color: #e3e7ec;
+  background-color: var(--canvas);
+  font-size: 0.85rem;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.dashboard .filter-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+}
+
+.console .dashboard .filter-actions button {
+  min-height: 2.6rem;
+  padding-inline: 1.3rem;
+}
+
+/* Reset as a light button next to Apply */
+.dashboard .filter-actions a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.6rem;
+  padding: 0 1rem;
+  border-radius: 6px;
+  background: #eceef1;
+  color: var(--ink);
+  font-size: 0.82rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+@media (hover: hover) {
+  .dashboard .filter-actions a:hover {
+    background: #e1e4e8;
+  }
+}
+
+/* The count as a pill at the top end of the card */
+.dashboard .filter-count {
+  position: absolute;
+  inset-block-start: 1.15rem;
+  inset-inline-end: 1.5rem;
+  margin: 0;
+  padding: 0.3rem 0.75rem;
+  border: 0;
+  border-radius: 999px;
+  background: var(--badge-navy-bg);
+  color: var(--badge-navy-fg);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.dashboard :is(.filter-undated, .filter-invalid) {
+  margin: 0.85rem 0 0;
+}
+
+/* =========================== What-if scenario cards =========================== */
+.workspace .wi {
+  display: grid;
+  gap: 1.25rem;
+}
+
+.wi-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.9rem;
+}
+
+.wi-head-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 10px;
+  background: var(--badge-orange-bg);
+  color: var(--afi-orange);
+}
+
+.workspace .wi-head h2 {
+  margin: 0 0 0.15rem;
+  font-size: 1.1rem;
+  font-weight: 800;
+}
+
+.workspace .wi-head p {
+  margin: 0;
+  font-size: 0.85rem;
+}
+
+.wi-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(15rem, 0.8fr);
+  gap: 1rem;
+}
+
+.workspace .wi-card,
+.wi-run {
+  display: grid;
+  align-content: start;
+  gap: 0.7rem;
+  margin: 0;
+  padding: 1.1rem 1.2rem;
+  border: 1px solid #e6e9ed;
+  border-radius: var(--radius-panel);
+  background: var(--white);
+  min-width: 0;
+}
+
+.wi-card-title {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  float: inline-start;
+  width: 100%;
+  padding: 0;
+  color: var(--ink);
+  font-size: 0.9rem;
+  font-weight: 800;
+}
+
+.wi-card-title .console-icon {
+  color: var(--afi-navy);
+}
+
+.wi-sub {
+  color: var(--ink-faint);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+/* Session kind: a segmented control */
+.wi-segment {
+  display: flex;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--canvas);
+}
+
+.wi-seg {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  min-height: 2.1rem;
+  padding: 0 0.6rem;
+  border-radius: 6px;
+  color: var(--ink-soft);
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-align: center;
+  cursor: pointer;
+}
+
+.wi-seg.is-on {
+  background: var(--white);
+  color: var(--afi-navy);
+  box-shadow: 0 1px 2px rgba(23, 89, 139, 0.14);
+}
+
+/* Values: chips */
+.wi-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.wi-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.2rem;
+  padding: 0 0.9rem;
+  border: 1px solid #dfe3e8;
+  border-radius: 999px;
+  background: var(--white);
+  color: var(--ink);
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease;
+}
+
+@media (hover: hover) {
+  .wi-chip:hover {
+    border-color: var(--afi-navy);
+  }
+}
+
+.wi-chip.is-on {
+  background: var(--afi-navy);
+  border-color: var(--afi-navy);
+  color: var(--white);
+}
+
+/* Radios stay in the accessibility tree and keep keyboard focus; only their circle is hidden */
+:is(.wi-chip, .wi-seg) input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+:is(.wi-chip, .wi-seg):has(input:focus-visible) {
+  outline: 2px solid var(--ochre);
+  outline-offset: 2px;
+}
+
+/* Run column: the scenario in words, the button, a reset link */
+.wi-run {
+  background: linear-gradient(160deg, #f5f9fc, #ffffff 70%);
+}
+
+.wi-scenario {
+  margin: 0;
+  min-height: 2.6rem;
+  color: var(--ink);
+  font-size: 0.88rem;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.console .workspace .wi-go {
+  width: 100%;
+  min-height: 2.9rem;
+  font-size: 0.9rem;
+}
+
+.wi-reset {
+  justify-self: center;
+  padding: 0.2rem 0.4rem;
+  border: 0;
+  background: none;
+  color: var(--ochre);
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* Results */
+.wi-result {
+  display: grid;
+  gap: 1rem;
+  padding-block-start: 1.1rem;
+  border-block-start: 1px solid #edf0f3;
+}
+
+.wi-result-title {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 0.82rem;
+}
+
+.wi-kpis {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.75rem;
+  margin: 0;
+}
+
+.wi-kpis div {
+  padding: 0.9rem 1.1rem;
+  border-radius: var(--radius-panel);
+  background: var(--canvas);
+}
+
+.wi-kpis div.is-good {
+  background: var(--badge-green-bg);
+}
+
+.wi-kpis dt {
+  color: var(--ink-soft);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.wi-kpis dd {
+  margin: 0.2rem 0 0;
+  color: var(--ink);
+  font-size: 1.4rem;
+  font-weight: 800;
+}
+
+.wi-kpis div.is-good dd {
+  color: var(--badge-green-fg);
+}
+
+/* How it works: three numbered steps (a real sequence) */
+.wi-steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wi-steps li {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+  padding: 0.75rem 0.9rem;
+  border-radius: var(--radius-panel);
+  background: var(--canvas);
+  color: var(--ink-soft);
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+
+.wi-step-num {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 1.6rem;
+  height: 1.6rem;
+  border-radius: 50%;
+  background: var(--afi-navy);
+  color: var(--white);
+  font-size: 0.78rem;
+  font-weight: 800;
+}
+
+.wi-help {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 0.78rem;
+  line-height: 1.45;
+}
+
+@media (max-width: 72rem) {
+  .wi-body,
+  .wi-kpis,
+  .wi-steps {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* =========================== Briefing DG =========================== */
+.workspace .brief {
+  display: grid;
+  gap: 1.5rem;
+}
+
+.brief-hero {
+  display: flex;
+  align-items: center;
+  gap: 1.1rem;
+  padding: 1.6rem 1.85rem;
+  border-radius: 14px;
+  background: linear-gradient(115deg, var(--afi-navy-deep) 0%, var(--afi-navy) 55%, var(--afi-teal) 100%);
+  color: var(--white);
+}
+
+.brief-hero-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 3.5rem;
+  height: 3.5rem;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.workspace .brief-hero h2 {
+  margin: 0 0 0.25rem;
+  color: var(--white);
+  font-size: 1.5rem;
+  font-weight: 800;
+}
+
+.brief-hero p {
+  margin: 0;
+  max-width: 75ch;
+  color: rgba(255, 255, 255, 0.85);
+  font-size: 0.9rem;
+}
+
+.brief-body,
+.brief-ask {
+  display: grid;
+  gap: 1.25rem;
+}
+
+.workspace .brief-section-title {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin: 0;
+  color: var(--ink);
+  font-size: 0.95rem;
+  font-weight: 800;
+}
+
+.brief-suggestions {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+.brief-card {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: 0.5rem;
+  padding: 1.15rem 1.2rem;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background: var(--white);
+  color: var(--ink);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition:
+    border-color 150ms ease,
+    transform 150ms var(--ease-out),
+    box-shadow 150ms ease;
+}
+
+@media (hover: hover) {
+  .brief-card:hover {
+    border-color: var(--afi-navy);
+    box-shadow: 0 6px 18px rgba(23, 89, 139, 0.1);
+  }
+}
+
+.brief-card:active {
+  transform: scale(0.99);
+}
+
+/* The suggestion cards are submit buttons: undo the generic primary-button look */
+.console .workspace .brief-card {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  justify-content: stretch;
+  text-align: start;
+  min-height: 9.5rem;
+  padding: 1.15rem 1.2rem;
+  border: 1px solid #e6e9ed;
+  border-radius: 12px;
+  background: var(--white);
+  color: var(--ink);
+  font-size: inherit;
+  font-weight: 400;
+  line-height: 1.4;
+}
+
+@media (hover: hover) {
+  .console .workspace .brief-card:hover {
+    background: var(--white);
+    border-color: var(--afi-navy);
+  }
+}
+
+.brief-card:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+.brief-card-icon {
+  display: grid;
+  place-items: center;
+  width: 2.6rem;
+  height: 2.6rem;
+  border-radius: 10px;
+  background: var(--badge-navy-bg);
+  color: var(--afi-navy);
+}
+
+.brief-card:nth-child(1) .brief-card-icon {
+  background: var(--badge-red-bg);
+  color: var(--afi-red);
+}
+
+.brief-card:nth-child(2) .brief-card-icon {
+  background: var(--badge-orange-bg);
+  color: var(--afi-orange);
+}
+
+.brief-card:nth-child(3) .brief-card-icon {
+  background: var(--badge-green-bg);
+  color: var(--afi-green);
+}
+
+.brief-card-text {
+  font-size: 0.92rem;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.brief-card-hint {
+  color: var(--ink-faint);
+  font-size: 0.76rem;
+  line-height: 1.4;
+}
+
+/* Composer */
+.workspace .brief-composer {
+  display: grid;
+  gap: 0.6rem;
+  padding: 1.1rem 1.25rem;
+}
+
+.workspace .brief-composer-label {
+  color: var(--ink);
+  font-size: 0.9rem;
+  font-weight: 800;
+}
+
+.brief-composer-row {
+  display: flex;
+  align-items: stretch;
+  gap: 0.6rem;
+}
+
+.console .workspace .brief-composer-row textarea {
+  flex: 1;
+  min-height: 3rem;
+  padding: 0.8rem 1rem;
+  border-radius: 10px;
+  background: var(--canvas);
+  font-size: 0.92rem;
+  resize: none;
+}
+
+.console .workspace .brief-send {
+  min-height: 3rem;
+  padding-inline: 1.3rem;
+  border-radius: 10px;
+}
+
+.brief-thinking {
+  justify-self: start;
+  padding: 1rem 1.4rem;
+}
+
+/* Answer */
+.workspace .brief-answer-card {
+  display: grid;
+  gap: 0.85rem;
+}
+
+.brief-answer-card [data-testid="briefing-answer"] > p:first-child {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 0.85rem;
+}
+
+.brief-answer-card [data-testid="briefing-answer"] > p:nth-child(2) {
+  margin: 0.4rem 0 0.75rem;
+  padding: 0.75rem 1rem;
+  border-radius: var(--radius-panel);
+  background: var(--badge-navy-bg);
+  color: var(--badge-navy-fg);
+  font-size: 1rem;
+  font-weight: 800;
+}
+
+.brief-answer-card ul {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  border: 1px solid #e8ebef;
+  border-radius: 10px;
+  list-style: none;
+  overflow: hidden;
+}
+
+.brief-answer-card li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35rem 0.75rem;
+  padding: 0.7rem 1rem;
+  border-block-start: 1px solid #edf0f3;
+  color: var(--ink-soft);
+  font-size: 0.85rem;
+}
+
+.brief-answer-card li:first-child {
+  border-block-start: 0;
+}
+
+.brief-answer-card li:nth-child(even) {
+  background: #fafbfc;
+}
+
+.brief-lot {
+  flex: none;
+  min-width: 7rem;
+  padding: 2px 9px;
+  border-radius: 6px;
+  background: var(--afi-navy);
+  color: var(--white);
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-align: center;
+}
+
+.brief-line {
+  flex: 1 1 20rem;
+  color: var(--ink);
+}
+
+[data-testid="briefing-caption"] {
+  justify-self: start;
+  width: fit-content;
+  margin: 0.75rem 0 0;
+  padding: 3px 9px;
+  border-radius: 6px;
+  background: var(--badge-grey-bg);
+  color: var(--badge-grey-fg);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+/* Synthesis: a document card */
+.workspace .brief-synthesis {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem 1.25rem;
+  border: 1px dashed #c9d8e6;
+  background: linear-gradient(120deg, #ffffff 60%, #f2f8fc 100%);
+}
+
+.brief-doc-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 3.4rem;
+  height: 3.4rem;
+  border-radius: 12px;
+  background: var(--badge-navy-bg);
+  color: var(--afi-navy);
+}
+
+.brief-synthesis-body {
+  flex: 1 1 22rem;
+  display: grid;
+  gap: 0.35rem;
+}
+
+.workspace .brief-synthesis h3 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 800;
+}
+
+.brief-synthesis p {
+  margin: 0;
+}
+
+.brief-draft {
+  display: grid;
+  gap: 0.4rem;
+}
+
+.brief-draft-ready {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  color: var(--afi-green);
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.brief-draft-title {
+  color: var(--ink);
+  font-size: 0.9rem;
+}
+
+.brief-download {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin-block-start: 0.35rem;
+  min-height: 2.5rem;
+  padding: 0 1.1rem;
+  border-radius: 6px;
+  background: var(--afi-navy);
+  color: var(--white);
+  font-size: 0.85rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.console .workspace .brief-prepare {
+  min-height: 2.9rem;
+  padding-inline: 1.5rem;
+}
+
+.brief-foot {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0;
+  color: var(--afi-green);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+@media (max-width: 72rem) {
+  .brief-suggestions {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 40rem) {
+  .brief-suggestions {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .brief-composer-row {
+    flex-direction: column;
+  }
+}

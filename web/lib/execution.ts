@@ -65,6 +65,28 @@ export interface SampleContract {
   subject: string;
 }
 
+/** One line of GET /execution/penalties: a sample contract with its penalty as of a day (all figures from proc_execution). */
+export interface PenaltyLine {
+  contract: SampleContract & {
+    tender_label: string;
+    amount_excl_vat: string;
+    due: string;
+    physical_progress: string | null;
+  };
+  state: "on_time" | "in_progress" | "late_ongoing" | "late_delivered";
+  days_late: number;
+  penalty: string;
+  capped: boolean;
+}
+
+/** GET /execution/exposure: the sum of the current penalties, computed by proc_execution. */
+export interface Exposure {
+  total: string;
+  late_contracts: number;
+  capped_contracts: number;
+  contracts: number;
+}
+
 export type AnalysisQuery =
   | { mode: "ref"; ref: string }
   | { mode: "typed"; progress: number; time: number; financial: number | null }

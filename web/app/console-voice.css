@@ -1,0 +1,488 @@
+/*
+ * Director General voice dock (#61, screen side): floating mic button, panel with consent, push-to-talk mic,
+ * listening waveform and the commands that drive the screen. Loaded last.
+ */
+
+.voice-fab {
+  position: fixed;
+  inset-block-end: 1.5rem;
+  inset-inline-end: 1.5rem;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  width: 3.75rem;
+  height: 3.75rem;
+  border: 0;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--afi-navy), var(--afi-teal));
+  color: var(--white);
+  box-shadow: 0 10px 28px rgba(23, 89, 139, 0.35);
+  cursor: pointer;
+  transition:
+    transform 160ms var(--ease-out),
+    box-shadow 160ms ease;
+}
+
+@media (hover: hover) {
+  .voice-fab:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 14px 32px rgba(23, 89, 139, 0.42);
+  }
+}
+
+.voice-fab.is-open .console-icon {
+  transform: rotate(45deg);
+}
+
+.voice-panel {
+  position: fixed;
+  inset-block-end: 6.25rem;
+  inset-inline-end: 1.5rem;
+  z-index: 40;
+  display: grid;
+  gap: 1rem;
+  width: min(25rem, calc(100vw - 2rem));
+  max-height: calc(100vh - 8rem);
+  overflow-y: auto;
+  padding: 1.25rem;
+  border: 1px solid #e3e7ec;
+  border-radius: 18px;
+  background: var(--white);
+  box-shadow: 0 20px 50px rgba(16, 42, 67, 0.22);
+  animation: voice-in 200ms var(--ease-out);
+}
+
+@keyframes voice-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+  }
+}
+
+.voice-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+}
+
+.voice-head-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 10px;
+  background: var(--badge-navy-bg);
+  color: var(--afi-navy);
+}
+
+.voice-panel h2 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 1.05rem;
+  font-weight: 800;
+}
+
+.voice-head p {
+  margin: 0.15rem 0 0;
+  color: var(--ink-soft);
+  font-size: 0.8rem;
+}
+
+.voice-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  justify-self: start;
+  margin: 0;
+  padding: 0.3rem 0.7rem;
+  border-radius: 999px;
+  background: var(--badge-orange-bg);
+  color: var(--badge-orange-fg);
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.voice-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+/* Consent */
+.voice-consent {
+  display: grid;
+  gap: 0.6rem;
+  padding: 1rem;
+  border-radius: 12px;
+  background: var(--canvas);
+}
+
+.voice-panel h3 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 0.88rem;
+  font-weight: 800;
+}
+
+.voice-consent p {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 0.8rem;
+  line-height: 1.5;
+}
+
+.console .voice-consent .button {
+  justify-self: start;
+  min-height: 2.5rem;
+  padding: 0 1.1rem;
+  border: 0;
+  border-radius: 6px;
+  background: var(--afi-navy);
+  color: var(--white);
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* Stage: the big mic, the waveform, the phase */
+.voice-stage {
+  display: grid;
+  justify-items: center;
+  gap: 0.7rem;
+  padding: 0.75rem 0 0.25rem;
+}
+
+.voice-mic {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 5.5rem;
+  height: 5.5rem;
+  border: 0;
+  border-radius: 50%;
+  background: var(--afi-navy);
+  color: var(--white);
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  transition:
+    transform 140ms var(--ease-out),
+    background-color 160ms ease;
+}
+
+.voice-mic:active,
+.voice-mic.phase-listening {
+  transform: scale(1.06);
+  background: var(--afi-red);
+}
+
+.voice-mic:focus-visible {
+  outline: 3px solid var(--afi-light-blue);
+  outline-offset: 4px;
+}
+
+.voice-ring {
+  position: absolute;
+  inset: -8px;
+  border: 3px solid var(--afi-light-blue);
+  border-radius: 50%;
+  opacity: 0;
+}
+
+.voice-mic.phase-listening .voice-ring {
+  border-color: var(--afi-red);
+  animation: voice-ring 1.2s ease-out infinite;
+}
+
+.voice-mic.phase-thinking .voice-ring {
+  opacity: 1;
+  border-color: var(--afi-light-blue) transparent;
+  animation: voice-spin 0.9s linear infinite;
+}
+
+@keyframes voice-ring {
+  from {
+    opacity: 0.85;
+    transform: scale(0.95);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.4);
+  }
+}
+
+@keyframes voice-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.voice-wave {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 1.75rem;
+}
+
+.voice-wave span {
+  width: 4px;
+  height: 6px;
+  border-radius: 4px;
+  background: #c9d3dd;
+  transition: background-color 150ms ease;
+}
+
+.voice-wave[data-active="true"] span {
+  background: var(--afi-navy);
+  animation: voice-bar 0.9s ease-in-out infinite;
+}
+
+@keyframes voice-bar {
+  0%,
+  100% {
+    height: 6px;
+  }
+  50% {
+    height: 26px;
+  }
+}
+
+.voice-phase {
+  margin: 0;
+  color: var(--ink);
+  font-size: 0.88rem;
+  font-weight: 700;
+  text-align: center;
+}
+
+.voice-heard {
+  margin: 0;
+  padding: 0.55rem 0.85rem;
+  border-radius: 12px;
+  background: #eaf1f8;
+  color: var(--ink);
+  font-size: 0.85rem;
+}
+
+.voice-heard span {
+  color: var(--ink-soft);
+  font-weight: 600;
+}
+
+/* Commands */
+.voice-commands {
+  display: grid;
+  gap: 0.6rem;
+  padding-block-start: 0.85rem;
+  border-block-start: 1px solid #edf0f3;
+}
+
+.voice-commands ul {
+  display: grid;
+  gap: 0.45rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.voice-command {
+  display: grid;
+  gap: 0.15rem;
+  width: 100%;
+  padding: 0.7rem 0.85rem;
+  border: 1px solid #e6e9ed;
+  border-radius: 10px;
+  background: var(--white);
+  color: var(--ink);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition:
+    border-color 150ms ease,
+    background-color 150ms ease;
+}
+
+@media (hover: hover) {
+  .voice-command:hover {
+    border-color: var(--afi-navy);
+    background: #f7fafd;
+  }
+}
+
+.voice-command-text {
+  font-size: 0.86rem;
+  font-weight: 700;
+}
+
+.voice-command-hint {
+  color: var(--ink-faint);
+  font-size: 0.74rem;
+}
+
+.voice-note {
+  margin: 0;
+  color: var(--ink-faint);
+  font-size: 0.7rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .voice-panel,
+  .voice-mic.phase-listening .voice-ring,
+  .voice-mic.phase-thinking .voice-ring,
+  .voice-wave[data-active="true"] span {
+    animation: none;
+  }
+
+  .voice-wave[data-active="true"] span {
+    height: 16px;
+  }
+}
+
+/* =========================== Dictation mic in a composer (legal assistant) =========================== */
+.vmic {
+  position: relative;
+  display: inline-flex;
+}
+
+.console .workspace .vmic-btn {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 2.5rem;
+  min-height: 0;
+  height: 2.5rem;
+  padding: 0;
+  border: 1px solid #e3e7ec;
+  border-radius: 50%;
+  background: var(--white);
+  color: var(--afi-navy);
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease,
+    transform 120ms var(--ease-out);
+}
+
+@media (hover: hover) {
+  .console .workspace .vmic-btn:hover {
+    background: var(--badge-navy-bg);
+    border-color: var(--afi-navy);
+  }
+}
+
+.console .workspace .vmic-btn.phase-listening {
+  transform: scale(1.08);
+  background: var(--afi-red);
+  border-color: var(--afi-red);
+  color: var(--white);
+  box-shadow: 0 0 0 6px rgba(233, 78, 27, 0.18);
+}
+
+.vmic-bars {
+  position: absolute;
+  inset-block-end: -0.9rem;
+  display: flex;
+  gap: 2px;
+}
+
+.vmic-bars span {
+  width: 3px;
+  height: 4px;
+  border-radius: 3px;
+  background: var(--afi-red);
+  animation: voice-bar-small 0.8s ease-in-out infinite;
+}
+
+.vmic-bars span:nth-child(2) {
+  animation-delay: 0.12s;
+}
+
+.vmic-bars span:nth-child(3) {
+  animation-delay: 0.24s;
+}
+
+@keyframes voice-bar-small {
+  0%,
+  100% {
+    height: 4px;
+  }
+  50% {
+    height: 10px;
+  }
+}
+
+/* Popover above the mic: consent once per session, or a short status */
+.vmic-pop {
+  position: absolute;
+  inset-block-end: calc(100% + 0.75rem);
+  inset-inline-start: 50%;
+  z-index: 30;
+  display: grid;
+  gap: 0.45rem;
+  width: 19rem;
+  padding: 0.9rem 1rem;
+  border: 1px solid #e3e7ec;
+  border-radius: 12px;
+  background: var(--white);
+  box-shadow: 0 14px 34px rgba(16, 42, 67, 0.18);
+  color: var(--ink-soft);
+  font-size: 0.78rem;
+  line-height: 1.5;
+  translate: -50% 0;
+  animation: voice-in 160ms var(--ease-out);
+}
+
+html[dir="rtl"] .vmic-pop {
+  translate: 50% 0;
+}
+
+.vmic-pop strong {
+  color: var(--ink);
+  font-size: 0.85rem;
+}
+
+.vmic-note {
+  width: 16rem;
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.vmic-pop-actions {
+  display: flex;
+  gap: 0.5rem;
+  margin-block-start: 0.2rem;
+}
+
+.console .workspace :is(.vmic-accept, .vmic-cancel) {
+  min-height: 2.1rem;
+  padding: 0 0.85rem;
+  border-radius: 6px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.console .workspace .vmic-accept {
+  border: 0;
+  background: var(--afi-navy);
+  color: var(--white);
+}
+
+.console .workspace .vmic-cancel {
+  border: 1px solid #e3e7ec;
+  background: var(--white);
+  color: var(--ink);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vmic-bars span,
+  .vmic-pop {
+    animation: none;
+  }
+}

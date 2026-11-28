@@ -1,4 +1,5 @@
 import { getLocale, getTranslations } from "next-intl/server";
+import { ConsoleIcon } from "@/components/console-icons";
 import { Link } from "@/i18n/navigation";
 import { ApiUnavailable, apiGet } from "@/lib/api";
 import { lotNumber } from "@/lib/dashboard";
@@ -26,6 +27,7 @@ export default async function SaveTender({ params }: PageProps<"/[locale]/rassed
   const fail = (title: string, body: string) => (
     <div className="save">
       <Link href="/rassed" className="save-back">
+        <ConsoleIcon name="back" size={18} />
         {t("save.back")}
       </Link>
       <section className="panel panel-empty" role="status">
@@ -63,12 +65,19 @@ export default async function SaveTender({ params }: PageProps<"/[locale]/rassed
       <bdi dir="ltr">{riskPercent(risk, simulated)}</bdi>
     </span>
   );
+  // The same risk as a thin bar (decorative: the chip beside it carries the value)
+  const meter = (risk: number | null) => (
+    <span className={`risk-meter risk-${riskTone(risk)}`} aria-hidden="true">
+      <span style={{ width: `${Math.round(Math.max(0, Math.min(1, risk ?? 0)) * 100)}%` }} />
+    </span>
+  );
   const ordered = orderResults(results);
   const threshold = Math.round((results[0]?.threshold ?? 0.5) * 100);
 
   return (
     <div className="save">
       <Link href="/rassed" className="save-back">
+        <ConsoleIcon name="back" size={18} />
         {t("save.back")}
       </Link>
       <header className="save-head">
@@ -85,6 +94,7 @@ export default async function SaveTender({ params }: PageProps<"/[locale]/rassed
             <h3 id={`lot-${r.lot_id}`}>{lotName(r)}</h3>
             <span className="save-now">
               {t("save.riskNow")} {chip(r.current_risk, r.current_simulated)}
+              {meter(r.current_risk)}
               <span className="risk-basis">{r.current_simulated ? t("save.basisSimulated") : t("save.basisObserved")}</span>
             </span>
           </div>
@@ -105,6 +115,7 @@ export default async function SaveTender({ params }: PageProps<"/[locale]/rassed
                   <span className="save-after">
                     <span className="save-after-label">{t("save.riskAfter")}</span>
                     {chip(o.risk, true)}
+                    {meter(o.risk)}
                     {o.signature_p50 && <span className="save-date">{t("save.signatureAround", { date: day(o.signature_p50) })}</span>}
                   </span>
                 </li>
@@ -114,7 +125,10 @@ export default async function SaveTender({ params }: PageProps<"/[locale]/rassed
 
           {hasAlternatives(r) && (
             <div className="save-alternatives">
-              <h4>{t("save.alternativesTitle")}</h4>
+              <h4>
+                <ConsoleIcon name="idea" size={20} />
+                {t("save.alternativesTitle")}
+              </h4>
               <ul>
                 {r.alternatives.map((text) => {
                   const key = alternativeKey(text);

@@ -78,6 +78,9 @@ export function DurationsChart({ durations, locale, t }: DurationsChartProps) {
       >
         <title id="durations-chart-title">{t("durations.title")}</title>
         <desc id="durations-chart-desc">{heading}</desc>
+        {quarterTicks(axisMax).map((tick) => (
+          <line key={tick} className="grid" x1={x(tick)} x2={x(tick)} y1={TOP} y2={axisY - 12} />
+        ))}
         {durations.steps.map((s, index) => (
           <StepRow
             key={s.step}
@@ -96,7 +99,7 @@ export function DurationsChart({ durations, locale, t }: DurationsChartProps) {
             countX={countX}
           />
         ))}
-        {[0, axisMax].map((tick) => (
+        {quarterTicks(axisMax).map((tick) => (
           <text key={tick} className="tick" x={x(tick)} y={axisY} textAnchor="middle">
             {num(tick)}
           </text>
@@ -123,6 +126,12 @@ export function DurationsChart({ durations, locale, t }: DurationsChartProps) {
       />
     </figure>
   );
+}
+
+/** Zero, the quarters and the top of the axis when they fall on whole days; else only the ends. */
+function quarterTicks(axisMax: number): number[] {
+  const step = axisMax / 4;
+  return Number.isInteger(step) ? [0, step, step * 2, step * 3, axisMax] : [0, axisMax];
 }
 
 type StepRowProps = {

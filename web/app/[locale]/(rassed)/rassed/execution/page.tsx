@@ -1,4 +1,5 @@
 import type { CSSProperties } from "react";
+import { ConsoleIcon } from "@/components/console-icons";
 import { getLocale, getTranslations } from "next-intl/server";
 import { Link } from "@/i18n/navigation";
 import { ApiUnavailable, apiGet, apiPost } from "@/lib/api";
@@ -9,9 +10,18 @@ import {
   ruler,
   statusTone,
   type ExecutionAnalysis,
+  type Exposure,
+  type PenaltyLine,
   type SampleContract,
 } from "@/lib/execution";
 import { formatDate } from "@/lib/format";
+
+/** One-click scenarios for the empty state: typed figures only, analysed by the API like any other. */
+const EXAMPLES: ReadonlyArray<{ p: string; t: string; f?: string }> = [
+  { p: "40", t: "65" },
+  { p: "80", t: "75", f: "70" },
+  { p: "30", t: "90", f: "60" },
+];
 
 /** The three inputs the API may report missing, so the Arabic screen can name them too. */
 const MISSING_KEYS: Record<string, string> = {
@@ -31,8 +41,12 @@ export default async function ExecutionAnalysisScreen({ searchParams }: PageProp
   const query = parseQuery(await searchParams);
 
   let samples: SampleContract[];
+  let lines: PenaltyLine[];
+  let exposure: Exposure | null = null;
   try {
-    const lines = await apiGet<{ contract: SampleContract }[]>("/execution/penalties");
+    lines = await apiGet<PenaltyLine[]>("/execution/penalties");
+    lines.sort((a, b) => a.contract.ref.localeCompare(b.contract.ref));
+    exposure = await apiGet<Exposure>("/execution/exposure").catch(() => null);
     samples = lines.map((l) => ({ ref: l.contract.ref, subject: l.contract.subject })).sort((a, b) => a.ref.localeCompare(b.ref));
   } catch (error) {
     if (!(error instanceof ApiUnavailable)) throw error;
@@ -76,44 +90,160 @@ export default async function ExecutionAnalysisScreen({ searchParams }: PageProp
         <p className="exec-lede">{t("lede")}</p>
       </header>
 
-      <div className="exec-grid">
-        <aside className="panel exec-ask" aria-label={t("askLabel")}>
-          <h3>
-            {t("samplesTitle")} <span className="sample-tag">{t("simulated")}</span>
-          </h3>
-          <ul className="exec-samples">
-            {samples.map((s) => (
-              <li key={s.ref}>
-                <Link
-                  href={{ pathname: "/rassed/execution", query: { ref: s.ref } }}
-                  aria-current={selected === s.ref ? "true" : undefined}
-                >
-                  <bdi className="exec-ref">{s.ref}</bdi>
-                  <span lang="fr">{s.subject}</span>
-                </Link>
-              </li>
-            ))}
-          </ul>
+      <section className="panel exec-portfolio" aria-labelledby="exec-portfolio-title">
+        <div className="exec-portfolio-head">
+          <div>
+            <h3 id="exec-portfolio-title">
+              {t("portfolio.title")} <span className="sample-tag">{t("simulated")}</span>
+            </h3>
+            <p className="muted">{t("portfolio.lede")}</p>
+          </div>
+          {exposure && (
+            <dl className="exec-kpis">
+              <div className="kpi-navy">
+                <dt>{t("portfolio.contracts")}</dt>
+                <dd>{exposure.contracts}</dd>
+              </div>
+              <div className="kpi-orange">
+                <dt>{t("portfolio.late")}</dt>
+                <dd>{exposure.late_contracts}</dd>
+              </div>
+              <div className="kpi-red">
+                <dt>{t("portfolio.exposure")}</dt>
+                <dd dir="ltr">{money(exposure.total, locale)}</dd>
+              </div>
+              <div className="kpi-blue">
+                <dt>{t("portfolio.capped")}</dt>
+                <dd>{exposure.capped_contracts}</dd>
+              </div>
+            </dl>
+          )}
+        </div>
+        <div className="exec-table-wrap">
+          <table className="exec-table">
+            <thead>
+              <tr>
+                <th scope="col">{t("portfolio.columns.contract")}</th>
+                <th scope="col">{t("portfolio.columns.amount")}</th>
+                <th scope="col">{t("portfolio.columns.progress")}</th>
+                <th scope="col">{t("portfolio.columns.due")}</th>
+                <th scope="col">{t("portfolio.columns.state")}</th>
+                <th scope="col">{t("portfolio.columns.penalty")}</th>
+                <th scope="col">
+                  <span className="visually-hidden">{t("portfolio.analyse")}</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {lines.map((l) => {
+                const progress = l.contract.physical_progress === null ? null : Math.max(0, Math.min(100, Number(l.contract.physical_progress)));
+                const isSelected = selected === l.contract.ref;
+                return (
+                  <tr key={l.contract.ref} className={`state-${l.state}${isSelected ? " is-selected" : ""}`}>
+                    <td>
+                      <span className="exec-cell-contract">
+                        <span className="exec-avatar" aria-hidden="true">
+                          <ConsoleIcon name="contract" size={18} />
+                        </span>
+                        <span>
+                          <bdi className="exec-ref">{l.contract.ref}</bdi>
+                          <span className="exec-subject" lang="fr">
+                            {l.contract.subject}
+                          </span>
+                        </span>
+                      </span>
+                    </td>
+                    <td dir="ltr" className="num">
+                      {money(l.contract.amount_excl_vat, locale)}
+                    </td>
+                    <td>
+                      {progress === null ? (
+                        <span className="muted">{t("portfolio.noProgress")}</span>
+                      ) : (
+                        <span className="exec-progress">
+                          <span className="exec-progress-value" dir="ltr">
+                            {decimal(String(progress), locale)} %
+                          </span>
+                          <span className="exec-progress-track" aria-hidden="true">
+                            <span style={{ width: `${progress}%` }} />
+                          </span>
+                        </span>
+                      )}
+                    </td>
+                    <td>
+                      {day(l.contract.due)}
+                      <span className="exec-late-days">{t("portfolio.daysLate", { n: l.days_late })}</span>
+                    </td>
+                    <td>
+                      <span className={`exec-state state-${l.state}`}>{t(`portfolio.state.${l.state}`)}</span>
+                    </td>
+                    <td dir="ltr" className="num">
+                      {money(l.penalty, locale)}
+                      {l.capped && <span className="exec-capped"> {t("capped")}</span>}
+                    </td>
+                    <td className="exec-row-action">
+                      {isSelected ? (
+                        <span className="exec-selected">{t("portfolio.selected")}</span>
+                      ) : (
+                        <Link href={{ pathname: "/rassed/execution", query: { ref: l.contract.ref } }} className="ack-open">
+                          {t("portfolio.analyse")}
+                        </Link>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </section>
 
-          <h3>{t("typedTitle")}</h3>
+      <div className="exec-grid">
+        <div className="exec-side">
+        <section className="panel exec-typed" aria-labelledby="exec-typed-title">
+          <div className="exec-typed-head">
+            <span className="exec-card-icon" aria-hidden="true">
+              <ConsoleIcon name="progress" size={22} />
+            </span>
+            <div>
+              <h3 id="exec-typed-title">{t("typedTitle")}</h3>
+              <p className="muted">{t("typedLede")}</p>
+            </div>
+          </div>
           <form className="exec-form" method="get">
-            <label>
-              <span>{t("fieldProgress")}</span>
-              <input name="p" inputMode="decimal" required pattern="\d{1,3}([.,]\d{1,2})?" defaultValue={typed?.progress ?? ""} dir="ltr" />
-            </label>
-            <label>
-              <span>{t("fieldTime")}</span>
-              <input name="t" inputMode="decimal" required pattern="\d{1,3}([.,]\d{1,2})?" defaultValue={typed?.time ?? ""} dir="ltr" />
-            </label>
-            <label>
-              <span>{t("fieldFinancial")}</span>
-              <input name="f" inputMode="decimal" pattern="\d{1,3}([.,]\d{1,2})?" defaultValue={typed?.financial ?? ""} dir="ltr" />
-            </label>
-            <button type="submit" className="button">
+            {(
+              [
+                { name: "p", label: t("fieldProgress"), hint: t("hintProgress"), value: typed?.progress, required: true },
+                { name: "t", label: t("fieldTime"), hint: t("hintTime"), value: typed?.time, required: true },
+                { name: "f", label: t("fieldFinancial"), hint: t("hintFinancial"), value: typed?.financial ?? undefined, required: false },
+              ] as const
+            ).map((field) => (
+              <label key={field.name} className="exec-field">
+                <span className="exec-field-label">{field.label}</span>
+                <span className="exec-field-input">
+                  <input
+                    name={field.name}
+                    inputMode="decimal"
+                    required={field.required}
+                    pattern="\d{1,3}([.,]\d{1,2})?"
+                    defaultValue={field.value ?? ""}
+                    placeholder="0"
+                    dir="ltr"
+                  />
+                  <span className="exec-field-suffix" aria-hidden="true">
+                    %
+                  </span>
+                </span>
+                <span className="exec-field-hint">{field.hint}</span>
+              </label>
+            ))}
+            <button type="submit" className="button exec-submit">
+              <ConsoleIcon name="execution" size={18} />
               {t("analyse")}
             </button>
           </form>
-        </aside>
+        </section>
+        </div>
 
         <section className="panel exec-result" aria-live="polite">
           {problem && (
@@ -124,8 +254,24 @@ export default async function ExecutionAnalysisScreen({ searchParams }: PageProp
           )}
           {!problem && !analysis && (
             <div className="exec-empty">
+              <span className="exec-empty-icon" aria-hidden="true">
+                <ConsoleIcon name="execution" size={34} />
+              </span>
               <h3>{t("emptyTitle")}</h3>
               <p>{t("emptyBody")}</p>
+              <p className="exec-examples-title">{t("examplesTitle")}</p>
+              <ul className="exec-examples">
+                {EXAMPLES.map((e) => (
+                  <li key={`${e.p}-${e.t}-${e.f ?? ""}`}>
+                    <Link
+                      href={{ pathname: "/rassed/execution", query: e.f ? { p: e.p, t: e.t, f: e.f } : { p: e.p, t: e.t } }}
+                      className="exec-example"
+                    >
+                      {e.f ? t("exampleFin", { p: e.p, t: e.t, f: e.f }) : t("example", { p: e.p, t: e.t })}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
             </div>
           )}
           {analysis && <Result a={analysis} locale={locale} t={t} pct={pct} day={day} samples={samples} />}
@@ -172,6 +318,8 @@ function Result({
         </div>
       </div>
 
+      <div className="exec-body">
+      <div className="exec-main">
       <figure className="ruler" aria-label={t("rulerAria", { progress: pct(a.physical_progress), time: pct(a.time_consumed) })}>
         <div className="ruler-track">
           <div className="ruler-plan" style={{ width: `${r.end}%` }} />
@@ -193,6 +341,12 @@ function Result({
           {a.projected_total_pct && <span className="key key-projected">{t("legendProjected", { v: pct(a.projected_total_pct) })}</span>}
         </figcaption>
       </figure>
+
+      <div className="exec-bars">
+        <Bar label={t("fieldProgress")} value={a.physical_progress} tone={tone} pct={pct} />
+        <Bar label={t("fieldTime")} value={a.time_consumed} tone="time" pct={pct} />
+        {a.financial_progress !== null && <Bar label={t("financial")} value={a.financial_progress} tone="money" pct={pct} />}
+      </div>
 
       <dl className="exec-figures">
         <div>
@@ -252,8 +406,16 @@ function Result({
         {t(`rule.${a.status}`)} <span className="exec-internal">{t("internal")}</span>
       </p>
 
+      </div>
+
+      <div className="exec-aside">
       <div className="exec-exposure">
-        <h4>{t("exposureTitle")}</h4>
+        <h4>
+          <span className="exec-card-icon" aria-hidden="true">
+            <ConsoleIcon name="money" size={20} />
+          </span>
+          {t("exposureTitle")}
+        </h4>
         {a.exposure.penalty !== null ? (
           <>
             <p>
@@ -273,7 +435,12 @@ function Result({
 
       {a.recommendations.length > 0 && (
         <div className="exec-recos">
-          <h4>{t("recommendationsTitle")}</h4>
+          <h4>
+            <span className="exec-card-icon" aria-hidden="true">
+              <ConsoleIcon name="idea" size={20} />
+            </span>
+            {t("recommendationsTitle")}
+          </h4>
           <ul>
             {a.recommendations.map((rec) => (
               <li key={rec.code}>
@@ -284,7 +451,26 @@ function Result({
         </div>
       )}
 
+      </div>
+      </div>
+
       <p className="exec-foot">{t("foot")}</p>
     </>
+  );
+}
+
+/** One figure as a labelled progress bar (template style); the width is capped at 100 % of the track. */
+function Bar({ label, value, tone, pct }: { label: string; value: string; tone: string; pct: (v: string) => string }) {
+  const width = Math.max(0, Math.min(100, Number(value)));
+  return (
+    <div className={`exec-bar bar-${tone}`}>
+      <div className="exec-bar-head">
+        <span>{label}</span>
+        <strong dir="ltr">{pct(value)}</strong>
+      </div>
+      <div className="exec-bar-track">
+        <span style={{ width: `${width}%` }} />
+      </div>
+    </div>
   );
 }
