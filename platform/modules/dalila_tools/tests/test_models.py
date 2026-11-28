@@ -171,6 +171,39 @@ def test_input_validation_accepts_boundaries():
     assert m.LotSearchInput(limit=1).limit == 1
 
 
+def _number_fields():
+    for name, (inp, _out) in TOOLS.items():
+        for field, info in inp.model_fields.items():
+            args = [a for a in typing.get_args(info.annotation) if a is not type(None)]
+            base = args[0] if isinstance(info.annotation, types.UnionType) and len(args) == 1 else info.annotation
+            if base in (int, Decimal):
+                yield name, inp, field, base
+
+
+def test_every_number_input_refuses_a_string_and_a_boolean():
+    seen = 0
+    for name, inp, field, base in _number_fields():
+        required = {f: "zone" if f == "by" else 1 for f, i in inp.model_fields.items() if i.is_required() and f != field}
+        good = Decimal("1") if base is Decimal else 1
+        inp(**required, **{field: good})
+        for bad in (True, "012", "1"):
+            with pytest.raises(ValidationError):
+                inp(**required, **{field: bad})
+        seen += 1
+    assert seen >= 20
+
+
+def test_zone_code_refuses_a_string_and_a_boolean():
+    for bad in ("012", True):
+        with pytest.raises(ValidationError):
+            m.ZoneProximityInput(zone_code=bad)
+    assert m.ZoneProximityInput(zone_code=12).zone_code == 12
+
+
+def test_tool_level_is_internal():
+    assert m.TOOL_LEVEL == "internal"
+
+
 def _ref(i: int = 1) -> m.RowRef:
     return m.RowRef(table="lots", column="lot_id", value=str(i))
 

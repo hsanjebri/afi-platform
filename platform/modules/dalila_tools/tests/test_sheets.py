@@ -274,6 +274,9 @@ def test_sheet_proximity_matches_zone_proximity():
         direct = proximity.zone_proximity(ZoneProximityInput(zone_code=ZONE))
     assert sheet.proximity == direct.kinds
     assert [k.kind for k in sheet.proximity] == ["port", "airport", "station"]
+    station = sheet.proximity[2]  # no station row: a stated zero aggregate
+    assert station.unknown_reason == "no_amenity_row" and station.absence_source.aggregate.count == 0
+    assert station.absence_source.aggregate.filter == f"zone_amenities with zone_code = {ZONE} and amenity_id = 3"
 
 
 def test_documents_hide_the_storage_file_name():

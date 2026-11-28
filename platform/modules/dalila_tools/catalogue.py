@@ -116,6 +116,8 @@ class Catalogue(_Model):
             if entry.id in seen:
                 raise ValueError(f"entries: duplicate id {entry.id}")
             seen.add(entry.id)
+            if entry.kind == "qualification" and (entry.benefit_fr is not None or entry.benefit_ar is not None):
+                raise ValueError(f"entries.{entry.id}: a qualification entry has no benefit; benefits are for incentives")
             if entry.status == "active":
                 cite = entry.citation
                 if cite is None or not (cite.text.strip() and cite.article.strip() and cite.version.strip()):

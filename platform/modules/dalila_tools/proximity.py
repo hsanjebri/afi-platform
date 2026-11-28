@@ -43,15 +43,18 @@ def _amenity_fact(row: ZoneAmenity, config: ToolsConfig) -> DistanceFact:
     return DistanceFact(status="unknown", unknown_reason=reason, recorded_unit=stored_unit, sources=ref)
 
 
-def kind_proximity(rows: Sequence[ZoneAmenity], kind: str, config: ToolsConfig) -> KindProximity:
+def kind_proximity(rows: Sequence[ZoneAmenity], kind: str, config: ToolsConfig, *, zone_code: int) -> KindProximity:
     """The facilities of one zone for one kind. `rows` are the zone's amenity rows (rows of another amenity id are
-    ignored). Known distances come first, ascending, then unknown ones; ties by row id. Nothing is merged."""
+    ignored). `zone_code` words the stated zero aggregate of a mapped kind with no row. Known distances come first, ascending, then unknown ones; ties by row id. Nothing is merged."""
     amenity_id = config.amenities.amenity_id_for(kind)
     if amenity_id is None:
         return KindProximity(kind=kind, unknown_reason="no_mapping")  # type: ignore[arg-type]
     mine = [row for row in rows if row.amenity_id == amenity_id]
     if not mine:
-        return KindProximity(kind=kind, amenity_id=amenity_id, unknown_reason="no_amenity_row")  # type: ignore[arg-type]
+        absence = provenance.aggregate(
+            "zone_amenities", f"zone_amenities with zone_code = {zone_code} and amenity_id = {amenity_id}", 0)
+        return KindProximity(kind=kind, amenity_id=amenity_id, unknown_reason="no_amenity_row",  # type: ignore[arg-type]
+                             absence_source=absence)
     pairs = [(row, _amenity_fact(row, config)) for row in mine]
     known = sorted((p for p in pairs if p[1].status == "known"), key=lambda p: (p[1].km, p[0].id))
     unknown = sorted((p for p in pairs if p[1].status != "known"), key=lambda p: p[0].id)
@@ -155,7 +158,7 @@ def _kinds_for(kind: str | None) -> tuple[str, ...]:
 def _kinds_of_zone(zone_code: int, kinds: Collection[str], config: ToolsConfig) -> list[KindProximity]:
     ids = [i for i in (config.amenities.amenity_id_for(k) for k in kinds) if i is not None]
     rows = service.reads().list_zone_amenities([zone_code], ids) if ids else []
-    return [kind_proximity(rows, k, config) for k in kinds]
+    return [kind_proximity(rows, k, config, zone_code=zone_code) for k in kinds]
 
 
 def zone_proximity(query: ZoneProximityInput) -> ProximityResult:

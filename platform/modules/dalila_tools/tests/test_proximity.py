@@ -75,9 +75,9 @@ def _run(fn, fake):
 # ---- amenities ------------------------------------------------------------------------------------------------
 
 def test_recorded_distance_with_facility_name():
-    result = proximity.kind_proximity([amenity(9, distance="12.50", label_fr="  Port A ")], "port", CONFIG)
+    result = proximity.kind_proximity([amenity(9, distance="12.50", label_fr="  Port A ", label_ar=" ميناء ")], "port", CONFIG, zone_code=7)
     (facility,) = result.facilities
-    assert facility.facility_name_fr == "Port A"
+    assert facility.facility_name_fr == "Port A" and facility.facility_name_ar == "ميناء"
     assert facility.distance.km == Decimal("12.50") and str(facility.distance.km) == "12.50"
     assert facility.distance.method == "as_recorded" and facility.distance.status == "known"
     assert facility.distance.sources == [RowRef(table="zone_amenities", column="id", value="9")]
@@ -89,7 +89,7 @@ def test_amenity_facts_are_never_geodesic():
     for kind in DISTANCE_KINDS:
         rows += [amenity(10 + i, CONFIG.amenities.amenity_id_for(kind)) for i in range(2)]
     for kind in DISTANCE_KINDS:
-        for facility in proximity.kind_proximity(rows, kind, CONFIG).facilities:
+        for facility in proximity.kind_proximity(rows, kind, CONFIG, zone_code=7).facilities:
             assert facility.distance.method in ("as_recorded", None)
             assert facility.distance.measured_from is None
 
@@ -107,7 +107,7 @@ def test_amenity_facts_are_never_geodesic():
 ])
 def test_amenity_unknown_reasons(case, rows, reason, facility_reason):
     config = _config_without("port") if case == "no_mapping" else CONFIG
-    result = proximity.kind_proximity(rows, "port", config)
+    result = proximity.kind_proximity(rows, "port", config, zone_code=7)
     assert result.unknown_reason == reason and result.nearest_km is None
     if case == "no_mapping":
         assert result.amenity_id is None
@@ -120,32 +120,50 @@ def test_amenity_unknown_reasons(case, rows, reason, facility_reason):
         assert result.facilities == []
 
 
+def test_absence_is_a_stated_zero_aggregate():
+    for rows in ([], [amenity(1, AIRPORT, zone_code=7)]):
+        result = proximity.kind_proximity(rows, "port", CONFIG, zone_code=7)
+        assert result.unknown_reason == "no_amenity_row" and result.sources == []
+        aggregate = result.absence_source.aggregate
+        assert result.absence_source.rows == []
+        assert (aggregate.table, aggregate.count) == ("zone_amenities", 0)
+        assert aggregate.filter == f"zone_amenities with zone_code = 7 and amenity_id = {PORT}"
+    other_zone = proximity.kind_proximity([], "airport", CONFIG, zone_code=12)
+    assert other_zone.absence_source.aggregate.filter == f"zone_amenities with zone_code = 12 and amenity_id = {AIRPORT}"
+
+
+def test_no_mapping_and_present_rows_carry_no_absence_citation():
+    assert proximity.kind_proximity([], "port", _config_without("port"), zone_code=7).absence_source is None
+    present = proximity.kind_proximity([amenity(1), amenity(2, distance=None)], "port", CONFIG, zone_code=7)
+    assert present.absence_source is None and present.sources
+
+
 def test_unit_with_surrounding_spaces_is_accepted_and_nothing_converted():
-    result = proximity.kind_proximity([amenity(1, unit=" km ", distance="4")], "port", CONFIG)
+    result = proximity.kind_proximity([amenity(1, unit=" km ", distance="4")], "port", CONFIG, zone_code=7)
     assert result.nearest_km == Decimal("4") and result.facilities[0].distance.recorded_unit == " km "
-    meters = proximity.kind_proximity([amenity(1, unit="m", distance="4000")], "port", CONFIG)
+    meters = proximity.kind_proximity([amenity(1, unit="m", distance="4000")], "port", CONFIG, zone_code=7)
     assert meters.nearest_km is None and meters.facilities[0].distance.km is None
 
 
 def test_zero_recorded_is_kept():
-    result = proximity.kind_proximity([amenity(1, distance="0")], "port", CONFIG)
+    result = proximity.kind_proximity([amenity(1, distance="0")], "port", CONFIG, zone_code=7)
     assert result.nearest_km == Decimal("0") and result.facilities[0].distance.status == "known"
 
 
 def test_label_variants_are_not_merged():
     rows = [amenity(1, label_fr="Port de Radès"), amenity(2, label_fr="Port de Rades ", distance="13"),
             amenity(3, label_fr="port de rades", distance="14"), amenity(4, label_fr="  ", distance="15")]
-    facilities = proximity.kind_proximity(rows, "port", CONFIG).facilities
+    facilities = proximity.kind_proximity(rows, "port", CONFIG, zone_code=7).facilities
     assert [f.facility_name_fr for f in facilities] == ["Port de Radès", "Port de Rades", "port de rades", None]
     assert [f.distance.sources[0].value for f in facilities] == ["1", "2", "3", "4"]
-    same = proximity.kind_proximity([amenity(1, label_fr="Port A"), amenity(2, label_fr="Port A")], "port", CONFIG)
+    same = proximity.kind_proximity([amenity(1, label_fr="Port A"), amenity(2, label_fr="Port A")], "port", CONFIG, zone_code=7)
     assert len(same.facilities) == 2
 
 
 def test_several_rows_ordered_nearest_first():
     rows = [amenity(5, distance=None), amenity(4, distance="9"), amenity(3, distance="2"), amenity(2, distance="9"),
             amenity(1, unit="m")]
-    result = proximity.kind_proximity(rows, "port", CONFIG)
+    result = proximity.kind_proximity(rows, "port", CONFIG, zone_code=7)
     assert [f.distance.sources[0].value for f in result.facilities] == ["3", "2", "4", "1", "5"]
     assert result.nearest_km == Decimal("2")
     assert [r.value for r in result.sources] == ["3", "2", "4", "1", "5"]
@@ -223,9 +241,9 @@ def test_service_unknown_reasons(kwargs, reason):
 
 def test_outside_box_drops_the_value():
     box = CONFIG.services.plausibility_box
-    edge = GeoPoint(lon=box.max_lon, lat=box.min_lat)
-    _, on_edge = proximity.service_facts(svc(service_point=edge, geodesic=1000.0), CONFIG)
-    assert on_edge.status == "known" and on_edge.km == Decimal("1.00")
+    for edge in (GeoPoint(lon=box.max_lon, lat=box.min_lat), GeoPoint(lon=box.min_lon, lat=box.max_lat)):
+        _, on_edge = proximity.service_facts(svc(service_point=edge, geodesic=1000.0), CONFIG)
+        assert on_edge.status == "known" and on_edge.km == Decimal("1.00")
     for outside in (GeoPoint(lon=box.max_lon + 0.0001, lat=box.min_lat), GeoPoint(lon=box.min_lon, lat=box.max_lat + 0.0001),
                     GeoPoint(lon=box.min_lon - 0.0001, lat=box.min_lat), GeoPoint(lon=box.min_lon, lat=box.min_lat - 0.0001)):
         _, line = proximity.service_facts(svc(service_point=outside, geodesic=1000.0), CONFIG)
