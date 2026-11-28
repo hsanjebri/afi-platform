@@ -67,10 +67,18 @@ class VersionConflict(LegalError):
         super().__init__(f"Conflit de version : {reason}")
 
 
-class SearchUnavailable(LegalError):
+class CorpusUnavailable(LegalError):
+    """The corpus store cannot be reached or read; carries the error class name only."""
+
     def __init__(self, error_class: str):
         self.error_class = error_class
-        super().__init__(f"Recherche indisponible : {error_class}")
+        super().__init__(f"Corpus indisponible : {error_class}")
+
+
+class SearchUnavailable(CorpusUnavailable):
+    def __init__(self, error_class: str):
+        self.error_class = error_class
+        LegalError.__init__(self, f"Recherche indisponible : {error_class}")
 
 
 def _check_string(value, key: str | None = None) -> None:
@@ -246,10 +254,14 @@ def load_source_file(path: Path | str) -> tuple[LegalSource, int]:
     return sources.load_source_file(path)
 
 
-def import_source(source: LegalSource, preamble_chars: int = 0) -> ImportReport:
-    """The only write path of the corpus."""
+def import_source(source: LegalSource, preamble_chars: int = 0, *, actor: str | None = None) -> ImportReport:
+    """The only write path of the corpus.
+
+    Raises SourceRefused (future effective date), VersionConflict, CorpusUnavailable, ValueError (invalid actor)
+    before anything is stored; AuditWriteFailed after the commit (re-run the same import to complete the audit trail).
+    """
     from modules.proc_legal import service
-    return service.import_source(source, preamble_chars)
+    return service.import_source(source, preamble_chars, actor=actor)
 
 
 def list_texts() -> list[LegalText]:

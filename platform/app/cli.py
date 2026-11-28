@@ -144,6 +144,7 @@ def _record_step(args: argparse.Namespace) -> int:
 DEMO_DATA_OUT = Path("data/rassed/demo")
 
 def _import_legal(args: argparse.Namespace) -> int:
+    from modules.audit.contract import AuditWriteFailed
     from modules.proc_legal import contract as legal
     failed = 0
     for path in args.paths:
@@ -153,10 +154,14 @@ def _import_legal(args: argparse.Namespace) -> int:
                 print(f"{path} : Refusé : texte fictif, ajouter --fictitious", file=sys.stderr)
                 failed += 1
                 continue
-            report = legal.import_source(source, preamble_chars)
+            report = legal.import_source(source, preamble_chars, actor=args.by)
             print(report.model_dump_json())
         except (legal.SourceRefused, legal.VersionConflict) as e:
             print(f"{path} : Refusé : {e.reason}", file=sys.stderr)
+            failed += 1
+        except AuditWriteFailed as e:
+            print(f"{path} : Échec : {type(e).__name__} ; texte enregistré, relancer la même commande "
+                  "pour compléter le journal", file=sys.stderr)
             failed += 1
         except Exception as e:  # class name only: a message could carry legal text
             print(f"{path} : Échec : {type(e).__name__}", file=sys.stderr)
@@ -321,6 +326,7 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("import-legal", help="load legal text files (YAML) into the versioned corpus")
     p.add_argument("paths", nargs="+", type=Path, help="one YAML file per text, version and language")
     p.add_argument("--fictitious", action="store_true", help="allow files marked fictitious (test texts)")
+    p.add_argument("--by", default=None, help="the person running the import (audit); system when omitted")
     p.set_defaults(func=_import_legal)
 
     p = sub.add_parser("rules-status", help="effective status of every rule and what is missing (read only)")
