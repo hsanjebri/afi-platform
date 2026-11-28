@@ -193,7 +193,8 @@ _PLAN = frozenset({"procurement_officer", "committee_secretariat", "director_gen
 _HEALTH = ("inference", "language", "voice", "retrieval", "guards", "identity", "audit", "insights", "ocr",
            "proc_importers", "proc_rules", "proc_legal", "proc_contracts", "proc_or", "proc_drafts",
            "proc_execution", "proc_assistant", "dalila_data", "proc_watch", "dalila_sources",
-           "dalila_activities", "dalila_ontology", "dalila_semantic", "dalila_conversation")
+           "dalila_activities", "dalila_ontology", "dalila_semantic", "dalila_conversation",
+           "dalila_widget")
 LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("GET", "/"): "public",
     ("GET", "/health"): "public",
@@ -271,6 +272,10 @@ LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("POST", "/dalila/conversation"): "public",
     ("POST", "/dalila/conversation/resume"): "public",
     ("DELETE", "/dalila/conversation/{conversation_id}"): "public",
+    ("POST", "/dalila/widget/ask"): "public",
+    ("OPTIONS", "/dalila/widget/ask"): "public",
+    ("POST", "/carte/chatbot"): "public",
+    ("OPTIONS", "/carte/chatbot"): "public",
 }
 LITERAL_ROLE_ROUTES = [
     key for key, rule in sorted(LITERAL_MATRIX.items()) if isinstance(rule, frozenset) and key[1] != "/admin/invitations"
@@ -279,7 +284,7 @@ LITERAL_ROLE_ROUTES = [
 
 def test_literal_matrix_equals_policy():
     assert set(ROLES) == _ALL_BUSINESS | {"super_admin"}
-    assert len(LITERAL_MATRIX) == len(POLICY) == 99  # main (#30 conversation) + dalila map (#198) routes
+    assert len(LITERAL_MATRIX) == len(POLICY) == 99 + 5  # main (#30 conversation) + dalila map (#198) routes; dalila widget: its public health route and 4 public routes (POST and OPTIONS on 2 paths)
     assert set(LITERAL_MATRIX) == set(POLICY)
     for key, expected in LITERAL_MATRIX.items():
         assert POLICY[key] == expected, key
