@@ -314,6 +314,18 @@ fails if it breaks. Test files ending in `_tools.py` need the system packages (s
   at build time, and no child environment sets `TESSDATA_PREFIX`.
   Tests: `ops_tests/test_ocr_packages.py::test_platform_image_installs_ocr_tools_at_build_time`,
   `::test_ci_installs_the_same_tools`, `test_runner.py::test_child_environment_is_exactly_five_keys`.
+- **R10, a fragmented layout is always flagged for review** (added after a build finding, see the
+  U7 amendment). A page on which Tesseract put parts of one visual line into different lines (two line
+  groups whose vertical overlap is at least half the smaller height, `2 * overlap >= min(h1, h2)`, and
+  whose horizontal ranges do not overlap) has `needs_review = True` whatever its confidence, and a
+  document needs review when any page does or its confidence is below `LOW_CONFIDENCE`. Arabic pages
+  are read with the page segmentation mode `TESSERACT_PSM`, chosen once by measurement on full
+  document pages and fixed in code.
+  Tests: `test_tesseract_parse.py::test_split_line_marks_page_for_review`,
+  `::test_split_boundary_is_half_the_smaller_height`, `::test_stacked_lines_are_not_split`,
+  `::test_document_needs_review_if_any_page_does`,
+  `test_tesseract_engine_tools.py::test_single_short_line_page_is_flagged_for_review`,
+  `::test_arabic_document_page_reads_back`.
 
 **No route.** No HTTP route and no `POLICY` row other than the automatic `GET /health/ocr`.
 
@@ -687,6 +699,83 @@ uses fake tools.
 - **Done when:** `cd platform && pytest modules/ocr -rs` is green locally; the container tests pass in
   the image.
 
+#### U7 amendment: Arabic page segmentation (build finding)
+
+Measured in the branch image (Tesseract 5.3.0): a page holding **one short Arabic line** (2480 × 3508,
+48 px Amiri) reads back with CER 0.87 under `--psm 3` and `--psm 6`, the line split into three
+out-of-order segments; `--psm 7` reads it exactly. French reads perfectly. The bound stays at 0.20.
+Two things were wrong in the spec, and one guarantee was missing:
+
+1. **The test page was not representative.** AFI's scans are full pages of text; a single short line
+   on an empty A4 page is the case Tesseract's page layout analysis handles worst. The Arabic and
+   French quality tests now read a **document page**: `render_page(" ".join([FICTITIOUS_AR] * 12), "ara")`
+   (and the same with `FICTITIOUS_FR`), which `render_page` already wraps into a block of about eight to
+   ten full-width lines with 1.6 line spacing. No change to `synthetic.py` is needed (U4 stays as
+   committed); the paragraph is built in the test file.
+2. **The page segmentation mode is chosen once, by measurement, then fixed in code.** `--psm 7` is
+   not an option (it reads one line only, and real pages have many). In the container, on the two
+   document pages (seed 0, no degradation), measure the CER for `--psm 3`, `4` and `6`. Use `3` if it
+   meets both bounds (Arabic ≤ 0.20, French ≤ 0.05); otherwise the lowest of `4`, `6` that meets both.
+   Record the chosen value as the constant `TESSERACT_PSM` in `tesseract.py`, and the measured table
+   (mode, Arabic CER, French CER) in the docstring of `test_tesseract_engine_tools.py`. If no mode
+   meets both bounds, stop and report the table: the planner will then decide between a lower
+   expectation for Arabic, stated as a rule, and another engine setting. Do not loosen the bound.
+3. **New rule R10, a fragmented layout is always flagged for review.** Word confidences cannot see a
+   wrong reading order: each fragment of the garbled line can be read with a high confidence. So, by
+   code and whatever the confidence: a page on which Tesseract put parts of **one visual line** into
+   different lines is marked `needs_review`. Computed from the TSV geometry: group the kept word rows
+   by `(block_num, par_num, line_num)`; for each group take `top = min(top)`,
+   `bottom = max(top + height)`, `left = min(left)`, `right = max(left + width)`; two groups are
+   *split parts of one line* when their vertical overlap `min(bottom) - max(top)` is at least half
+   the smaller of their two heights, compared exactly with integers (`2 * overlap >= min(h1, h2)`),
+   and their horizontal ranges do not overlap. Two side-by-side columns also trigger it; reading order
+   across columns is exactly what a person must check, so this is accepted.
+   The document's `needs_review` is `True` when any page needs review or the document confidence is
+   below `LOW_CONFIDENCE`.
+
+**Code changes, all in U7's files:**
+
+- `platform/modules/ocr/tesseract.py`:
+  - `Word` keeps the geometry: `block`, `par`, `line`, `left`, `top`, `width`, `height` (integers
+    parsed from TSV columns 2, 3, 4, 6, 7, 8, 9; non-integer values are `unreadable_output`, as for
+    the confidence).
+  - `has_split_line(words) -> bool` (the R10 rule above, pure; the number of line groups is at most
+    the number of words, which `tool_output_bytes` already bounds).
+  - `needs_review(confidence, empty, split=False) -> bool`: `empty or split or confidence < LOW_CONFIDENCE`;
+    `read_page` passes `split=has_split_line(words)`.
+  - `document_needs_review(pages) -> bool`: any page `needs_review`, or
+    `document_confidence(pages) < LOW_CONFIDENCE`. U8 (worker) must use this for the answer's
+    `needs_review`; nothing else computes it.
+  - `TESSERACT_PSM` constant used by `read_page` in place of the literal `"3"`.
+- `platform/modules/ocr/tests/test_tesseract_parse.py` (no system package, handcrafted TSV):
+  `test_split_line_marks_page_for_review` (one visual line split into three line groups with
+  confidences of 95: `needs_review` is `True`, confidence stays high),
+  `test_stacked_lines_are_not_split` (a normal ten-line paragraph: `False`),
+  `test_split_boundary_is_half_the_smaller_height` (overlap exactly half: split; one pixel less: not),
+  `test_side_by_side_without_vertical_overlap_is_not_split`,
+  `test_document_needs_review_if_any_page_does` (two pages, one split, document confidence 90:
+  `True`), `test_document_needs_review_below_low_confidence`,
+  `test_non_integer_geometry_is_unreadable`; existing tests keep passing with the extended `Word`.
+- `platform/modules/ocr/tests/test_tesseract_engine_tools.py` (container):
+  - `test_arabic_clean_page_reads_back` becomes `test_arabic_document_page_reads_back` (document
+    page, CER ≤ 0.20 with `TESSERACT_PSM`), and `test_french_clean_page_reads_back` becomes
+    `test_french_document_page_reads_back` (CER ≤ 0.05).
+  - New `test_single_short_line_page_is_flagged_for_review`: the page that failed (one Arabic sentence,
+    2480 × 3508, 48 px) read with `TESSERACT_PSM`. If its CER is above 0.20, the page must have
+    `needs_review` set; the assertion message prints the CER, the confidence and the split flag. This
+    is the check that a garbled read never comes back unflagged.
+  - **Deviations accepted:** `test_degradation_lowers_confidence` on a smaller page (1240 × 600, 32 px,
+    blur 2.5, noise 60, rotation 3°), because the full degraded page takes about 60 s per read, which is
+    a test-time cost, not a property under test; `test_languages_requested_are_used` asserts the script
+    of the read (`ara` read is arabic, `fra`-only read is not) rather than a CER.
+- **Depends on:** U7 as built (no other unit). **Files:** the three U7 files above, nothing else.
+- **Effect on later units:** U8 calls `tesseract.document_needs_review(pages)` for the answer.
+  U9's `test_real_french_and_arabic_scan_end_to_end` uses document pages (the same
+  `" ".join([...] * 12)` paragraphs) for the rendered PNG and PDF.
+- **Done when:** `cd platform && pytest modules/ocr -rs` is green locally, and
+  `pytest modules/ocr/tests/test_tesseract_engine_tools.py -rs` passes in the image with the chosen
+  `TESSERACT_PSM`, its measured table recorded.
+
 ### U8: the OCR worker process
 
 - **Module:** `platform/modules/ocr`
@@ -700,8 +789,8 @@ uses fake tools.
     `deadline = monotonic() + seconds_left`; Tesseract missing gives `unavailable/tool_missing`;
     `probe(..., timeout_s=min(probe_timeout_s, time left), output_cap=limits.tool_output_bytes)`;
     `prepare_pages`; `read_page` for each page, checking the deadline before each; write `result.json`
-    (`WorkerResult` with pages, `document_confidence(pages)` and the document `needs_review`, all
-    computed by `tesseract.py`); on any `OcrError` write `error.json` with its kind, reason and page; on
+    (`WorkerResult` with pages, `document_confidence(pages)` and `document_needs_review(pages)`, all
+    computed by `tesseract.py`, see the U7 amendment); on any `OcrError` write `error.json` with its kind, reason and page; on
     any other exception write `error.json` `failed/tool_failed` and exit 1; never print anything.
   - `if __name__ == "__main__": sys.exit(main(Path(sys.argv[1])))`.
 - **Tests, no system package** (`test_worker.py`, the worker run as a real subprocess with fake tools
@@ -833,6 +922,8 @@ installed in the container, started through the image's entrypoint so `tini` is 
   with huge metadata (`pdfinfo` output above `tool_output_bytes`: `unreadable_output`).
 - Metadata carrying text (TIFF tags, PNG text, XMP, EXIF, JPEG comment, PDF Info): never logged (R7).
 - A blank page; a page of only digits (`script = none`); exactly 4/5 and 1/5 Arabic letters.
+- A single short Arabic line on an otherwise empty page, read as out-of-order fragments: flagged for
+  review by R10 even when each fragment has a high confidence; two side-by-side columns: flagged too.
 - A page whose text exceeds `max_page_chars` (cut, `truncated`).
 - A tool or the worker writing past `worker_file_bytes` or allocating past `worker_memory_bytes`.
 - The deadline expiring during the probe, a decode, a tool, or between pages.
@@ -1023,3 +1114,16 @@ Round 2 (final), Codex `gpt-6.1-sol`, effort `max`, read-only, on commit `315cdf
 - **Could not be checked:** as round 1, plus whether every deployment target honours the image's
   `ENTRYPOINT` (Railway runs the image as built; a platform that overrides the entrypoint would lose
   `tini`, which `test_no_zombie_accumulates_in_the_image` cannot see outside the container run).
+
+Build finding (no audit round), U7 container test `test_arabic_clean_page_reads_back`:
+
+- **Measured:** Arabic CER 0.87 (bound 0.20) on a single short line on an A4 page with `--psm 3` and
+  `--psm 6`, the line split into three out-of-order fragments; `--psm 7` exact; French CER 0.00.
+- **Decided:** the bound is kept. The quality tests now read full document pages (a wrapped paragraph
+  of eight to ten lines), as AFI's scans are; the page segmentation mode becomes the constant
+  `TESSERACT_PSM`, chosen once by measuring modes 3, 4 and 6 on those pages (3 if it meets both
+  bounds, else the lowest of 4 and 6 that does, else stop and report). A new rule, R10, flags for
+  review any page whose layout analysis split one visual line, whatever its word confidences, since a
+  wrong reading order cannot show in a confidence; the failing single-line page is kept as a test that
+  must come back flagged. Two implementer deviations accepted (smaller degraded page, script check
+  for the language test). All changes are in U7's three files; `synthetic.py` is unchanged.
