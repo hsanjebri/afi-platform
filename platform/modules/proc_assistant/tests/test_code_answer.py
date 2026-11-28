@@ -21,7 +21,7 @@ def test_every_text_has_both_languages():
     assert set(TEXTS) == {"fallback", "no_model", "rejected", "data_unavailable", "draft_prepared"}
     for key, by_language in TEXTS.items():
         assert by_language["fr"].strip() and by_language["ar"].strip(), key
-    assert "aucun modèle local disponible" in TEXTS["no_model"]["fr"].lower()
+    assert "pas de modèle local disponible" in TEXTS["no_model"]["fr"].lower()
     assert "projet à valider" in TEXTS["draft_prepared"]["fr"]
     assert set(HEADER_KEYS) == {"fallback", "no_model", "rejected"}
 

@@ -10,7 +10,7 @@ TEXTS: dict[str, dict[str, str]] = {
         "ar": "هذا هو الجواب الذي أعده النظام آليا انطلاقا من بيانات الصفقات.",
     },
     "no_model": {
-        "fr": "Aucun modèle local disponible ; voici les marchés à risque établis par le code.",
+        "fr": "Pas de modèle local disponible ; voici les marchés à risque établis par le code.",
         "ar": "لا يوجد نموذج محلي متاح ؛ هذه هي الصفقات المعرضة للخطر كما أعدها النظام آليا.",
     },
     "rejected": {
@@ -22,7 +22,7 @@ TEXTS: dict[str, dict[str, str]] = {
         "ar": "بيانات الصفقات غير متاحة.",
     },
     "draft_prepared": {
-        "fr": "Un projet de relance est prêt, « projet à valider » : une personne doit le valider, rien n'est envoyé.",
+        "fr": "Le projet de relance est prêt, « projet à valider » : une personne doit le valider, rien n'est envoyé.",
         "ar": "تم إعداد مشروع تذكير « مشروع للمصادقة » : يجب أن يصادق عليه شخص، ولم يُرسل أي شيء.",
     },
 }
