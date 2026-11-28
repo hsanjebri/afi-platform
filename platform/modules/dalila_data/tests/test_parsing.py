@@ -309,6 +309,35 @@ def test_kml_empty_or_missing_rings():
     assert parse_kml(no_outer) == unparsable("no_outer_ring")
 
 
+def _raw_polygon(*boundaries: str) -> str:
+    return f"<Placemark><Polygon>{''.join(boundaries)}</Polygon></Placemark>"
+
+
+def _boundary(tag: str, *rings: str) -> str:
+    body = "".join(f"<LinearRing><coordinates>{ring}</coordinates></LinearRing>" for ring in rings)
+    return f"<{tag}>{body}</{tag}>"
+
+
+def test_kml_two_outer_boundaries_are_not_truncated():
+    text = kml_document(_raw_polygon(_boundary("outerBoundaryIs", BIG), _boundary("outerBoundaryIs", OTHER)))
+    assert parse_kml(text) == unparsable("multiple_outer_rings")
+
+
+def test_kml_boundary_with_two_rings_is_not_truncated():
+    outer_two = kml_document(_raw_polygon(_boundary("outerBoundaryIs", BIG, OTHER)))
+    assert parse_kml(outer_two) == unparsable("multiple_boundary_rings")
+    inner_two = kml_document(_raw_polygon(
+        _boundary("outerBoundaryIs", BIG), _boundary("innerBoundaryIs", HOLE, "6,6 8,6 8,8 6,8 6,6")))
+    assert parse_kml(inner_two) == unparsable("multiple_boundary_rings")
+
+
+def test_kml_empty_inner_boundary_is_unparsable_not_skipped():
+    text = kml_document(_raw_polygon(_boundary("outerBoundaryIs", BIG), "<innerBoundaryIs></innerBoundaryIs>"))
+    assert parse_kml(text) == unparsable("empty_boundary")
+    with_hole = kml_document(_raw_polygon(_boundary("outerBoundaryIs", BIG), _boundary("innerBoundaryIs", HOLE)))
+    assert parse_kml(with_hole).status == "ok"
+
+
 @pytest.mark.parametrize("text", ["<kml><Document></kml>", "not xml at all", "<kml>", "<a></b>"])
 def test_kml_malformed_xml_is_unparsable(text):
     assert parse_kml(text) == unparsable("bad_xml")
@@ -425,6 +454,9 @@ def test_every_reason_the_parsers_report_is_a_listed_kind():
         parse_kml("<kml/>"),
         parse_kml("<kml><Polygon/></kml>"),
         parse_kml(kml_document(kml_polygon(" "))),
+        parse_kml(kml_document(_raw_polygon(_boundary("outerBoundaryIs", BIG, OTHER)))),
+        parse_kml(kml_document(_raw_polygon(_boundary("outerBoundaryIs", BIG), _boundary("outerBoundaryIs", OTHER)))),
+        parse_kml(kml_document(_raw_polygon(_boundary("outerBoundaryIs", BIG), "<innerBoundaryIs/>"))),
         parse_kml("x" * (KML_MAX_CHARS + 1)),
     ]
     reasons = {o.reason for o in outcomes}
