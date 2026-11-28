@@ -10,7 +10,7 @@ from datetime import datetime
 import psycopg.errors
 from sqlalchemy import (
     BigInteger, CheckConstraint, Column, Date, DateTime, Engine, ForeignKey, Identity, Index, Integer, MetaData,
-    Table, Text, UniqueConstraint, and_, delete, func, insert, select, text, update,
+    Table, Text, UniqueConstraint, and_, func, insert, select, text, update,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -231,12 +231,3 @@ class SqlWatchStore:
                 .values(status=decision, decided_by_id=actor.id, decided_by_name=actor.name, decided_at=at,
                         decision_note=note).returning(*items.c)).first()
             return None if row is None else _items_with_changes(conn, [row])[0]
-
-    # Probes standing for a raw UPDATE or DELETE on the table: the triggers refuse them (StoreRefused).
-    def raw_update(self, item_id: int, **values) -> None:
-        with _guard(), self.engine.begin() as conn:
-            conn.execute(update(items).where(items.c.id == item_id).values(**values))
-
-    def raw_delete(self, item_id: int) -> None:
-        with _guard(), self.engine.begin() as conn:
-            conn.execute(delete(items).where(items.c.id == item_id))

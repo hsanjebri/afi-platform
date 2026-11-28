@@ -23,9 +23,6 @@ from modules.proc_watch.contract import (
     WatchItem,
 )
 
-_DATA_FIELDS = frozenset({"link", "title", "reference", "published_on_text", "published_on", "excerpt",
-                          "first_seen_at", "run_id", "id"})
-
 
 class MemoryWatchStore:
     def __init__(self) -> None:
@@ -128,16 +125,3 @@ class MemoryWatchStore:
                                               "decided_by": actor.name, "decided_at": at, "decision_note": note})
             self._items[item_id] = decided.model_dump_json()
             return self._load(item_id)
-
-    # Probes standing for a raw UPDATE or DELETE on the table: the SQL triggers refuse them, so does this store.
-    def raw_update(self, item_id: int, **values) -> None:
-        with self._lock:
-            item = self._load(item_id)
-            if item is None:
-                return
-            if item.status != "pending" or _DATA_FIELDS & values.keys():
-                raise StoreRefused()
-            self._items[item_id] = item.model_copy(update=values).model_dump_json()
-
-    def raw_delete(self, item_id: int) -> None:
-        raise StoreRefused()
