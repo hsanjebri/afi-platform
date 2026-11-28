@@ -1,7 +1,7 @@
 # Language wiring tests: one decision order, and a hermetic subprocess
 
 - **Issue:** #111
-- **Status:** Draft
+- **Status:** Approved (audit round 1 applied)
 - **Kind / product:** foundations · platform (bug)
 - **Modules touched:** `platform/modules/inference`, `platform/modules/language`
 - **Plan item:** none (follow-up to #98, wiring guards into inference)
@@ -173,7 +173,20 @@ host's ports and `.env` cannot change the outcome:
 - `LUNAROUTE_BASE_URL`, `LUNAROUTE_API_KEY` and `OLLAMA_BASE_URL` are set to empty strings. Blank
   means unset (`platform/kernel/config.py:65-66,112`), and an explicit env value beats `.env`.
 - `EVENTS_TRANSPORT=memory` and `AUDIT_STORE=memory` are explicit, not inherited from the parent.
-- The script prints whether the pins took effect, and the test asserts it.
+- Every libpq variable is dropped: every inherited key starting with `PG` (`PGHOST`, `PGHOSTADDR`,
+  `PGPORT`, `PGSERVICE`, `PGPASSFILE`, and the rest). The guards engine passes no host address or port
+  (`platform/modules/guards/store.py:167-186`), so an inherited `PGHOSTADDR` could otherwise select
+  TCP despite the Unix-socket host.
+- Every setting the call path reads is pinned as an explicit environment variable, which beats `.env`.
+  The list is enumerated from `kernel.config.InferenceSettings.model_fields`, not written by hand:
+  every field annotated `int` or `float` (the `guards_*`, `live_*`, `background_*`, `cache_*` and
+  `meter_*` budgets) is pinned to its declared default, except `guards_breaker_s`, which is pinned to
+  600. The non-numeric fields on the path are pinned too: `allow_fake`, `registry_file`,
+  `cache_enabled`, `meter`, `local_hosts` (empty), and the three provider fields (blank).
+- The child prints the effective values it loaded (from `kernel.config.get_settings()`) for every pinned
+  field, plus the database URL and whether any `PG*` variable is present. The test asserts that each
+  equals its pin. A `.env` that sets a budget, a provider or a URL therefore fails the test instead of
+  changing an outcome. No kernel change.
 
 The rejected alternative is a memory backend for the guards store selected by an env switch. It would
 add a production setting that can silently drop the egress log, which #6 requires to fail closed. The
@@ -217,18 +230,30 @@ cases are unaffected. This is stated in the docstring, not changed.
      Approach. Update the `GuardRunner` sentence (`:10-11`) to say "one `GuardRunner` per lane". No
      issue numbers in code or comments.
   4. `tests/test_guards_wiring.py`: `World.set_runner` (`:135-137`) gains `lane: str = "both"`
-     (`"store"`, `"scan"` or `"both"`). It closes and replaces `rt.guard_runner`, `rt.scan_runner` or
-     both with fresh runners using the given parameters. `World.block_worker` (`:139-155`) gains
-     `lane: str = "scan"` and blocks the only worker of that lane's runner. Then go through every use
-     of `set_runner`, `block_worker`, `rt.guard_runner.run` and `rt.guard_runner.breaker_open()` in
-     the file (at least `:628-660`, `:850-870` and the F1 `induce` helper at `:920-945` with its tests).
-     Point each one at the lane the behaviour under test uses: pre-flight and scan causes (redaction
-     hang, busy pre-flight, the "breaker" cause of F1) on `rt.scan_runner`; record, digest,
-     pseudonymise and restore causes on `rt.guard_runner`. Keep every existing assertion's meaning; do
-     not delete a test.
-  5. `tests/test_protection.py` (`Env`, `:60-71`): also install `self.rt.scan_runner` as a separate
-     `GuardRunner(workers, timeout_s, breaker_s)`, and fix any test there that asserts on the scan
-     lane through `self.runner`.
+     (`"store"`, `"scan"` or `"both"`). For each lane it replaces, it first **closes the runner being
+     replaced**, then installs a fresh `GuardRunner` with the given parameters, so no pool is left
+     alive. `World.block_worker` (`:139-155`) gains `lane: str = "scan"` and blocks the only worker of
+     that lane's runner. Then go through every use of `set_runner`, `block_worker`,
+     `rt.guard_runner.run` and `rt.guard_runner.breaker_open()` in the file (at least `:628-660`,
+     `:850-870`, and the F1 `induce` helper at `:920-945` with its tests). Point each one at the lane the
+     behaviour under test uses: pre-flight and scan causes (redaction hang, busy pre-flight, the
+     "breaker" cause of F1) on `rt.scan_runner`; record, digest, pseudonymise and restore causes on
+     `rt.guard_runner`. Do not delete a test. One assertion changes meaning on purpose, as follows.
+  4a. `test_breaker_opens_and_local_still_serves` (`:850-868`). Today `:863` asserts that *every*
+     guards counter is unchanged after the store breaker opens; after the split, the second call is
+     scanned again. Replace `:863` with two explicit assertions against the snapshot `before`:
+     - the store-lane counters are unchanged: `digest`, `record`, `pseudonymise`, `restore`;
+     - the scan lane ran again: `redact` and `scan` are each strictly greater.
+     The counter names are those of `tests/guards_double.py:77-135`. Keep `:864`. At `:868`, take a new
+     snapshot after the second call and assert the local-only call leaves *all* counters equal to
+     it: a local chain never calls guards on either lane. Add `rt.scan_runner.breaker_open() is False`
+     after `:857`.
+  5. `tests/test_protection.py` (`Env`, `:60-71`, `close` at `:83-86`). `build_runtime` at `:66`
+     already built both runners, so **close `self.rt.guard_runner` and `self.rt.scan_runner` before
+     replacing them** (today `:66-71` leaks the original pool). Then install `self.runner` as
+     `rt.guard_runner` and a separate `self.scan_runner = GuardRunner(workers, timeout_s, breaker_s)` as
+     `rt.scan_runner`. `Env.close` closes both. Fix any test in the file that asserts on the scan lane
+     through `self.runner`.
   6. `tests/test_runtime.py` (`:127-163`): assert that `rt.scan_runner` is a `GuardRunner` distinct
      from `rt.guard_runner`, that `describe()` reports `"guards_scan"` without text, and that shutdown
      closes both.
@@ -248,6 +273,11 @@ cases are unaffected. This is stated in the docstring, not changed.
     timeout_s=0.3)`, `guards.hang_scan_s = 5`; a clean external call raises `NoModelAvailable` within
     `BOUND`, sends nothing, `rt.scan_runner.breaker_open()` is true, `rt.guard_runner.breaker_open()`
     is false. This is the fail-closed direction of the new lane.
+  - In `tests/test_protection.py`, `test_env_teardown_leaves_no_guards_threads`. Snapshot the alive
+    threads whose name starts with `inference-guards-` (`protection.py:130`). Build an `Env`, run one
+    job on each lane, and call `close()`. Join every thread that was not in the snapshot, with a 2 s
+    timeout each, then assert none is alive. **Fails before:** the runner built at `:66` is never
+    closed.
 - **Done when:** `cd platform && lint-imports && pytest modules/inference -rs` is green, and
   `pytest modules/inference/tests/test_guards_wiring.py -k "later_scan_finding"` fails on `2cc12d5`
   (checked with `git stash` of the non-test changes, or by reasoning recorded in the report if stash
@@ -263,19 +293,41 @@ cases are unaffected. This is stated in the docstring, not changed.
 - **Change:**
   1. `test_inference_wiring.py`: add module constants `UNREACHABLE_DATABASE_URL =
      "postgresql+psycopg://afi@/afi?host=/nonexistent-afi-test/no-postgres"` and
-     `UNREACHABLE_REDIS_URL = "unix:///nonexistent-afi-test/no-redis.sock"`. In `_run` (`:52-69`),
-     drop `DATABASE_URL`, `REDIS_URL`, `RASSED_DATABASE_URL`, `RASSED_REDIS_URL` and every key starting
-     with `INFERENCE_`, `LUNAROUTE_` or `OLLAMA_` from the copied environment. Then set
-     `DATABASE_URL`, `REDIS_URL` to the constants; `LUNAROUTE_BASE_URL`, `LUNAROUTE_API_KEY`,
-     `OLLAMA_BASE_URL` to `""`; `EVENTS_TRANSPORT=memory`; `AUDIT_STORE=memory`;
-     `INFERENCE_GUARDS_BREAKER_S=600`, so the store breaker cannot close between two calls of one
-     script on a slow machine; plus the four existing `INFERENCE_*` pins. Give `_run` an optional
-     `script` parameter, defaulting to `_SCRIPT`.
-  2. Every script also prints `"pinned"`, computed in the child from
-     `kernel.config.get_settings()`: `database_url == UNREACHABLE_DATABASE_URL`, and
-     `inference.lunaroute_base_url is None and inference.ollama_base_url is None`. `kernel` is shared
-     infrastructure, so language may import it. `_run` asserts `out["pinned"] is True` on every run.
-     This is the hermeticity test: it fails if a later edit drops a pin, or if `.env` wins.
+     `UNREACHABLE_REDIS_URL = "unix:///nonexistent-afi-test/no-redis.sock"`.
+     In `_run` (`:52-69`), drop these from the copied environment: `DATABASE_URL`, `REDIS_URL`,
+     `RASSED_DATABASE_URL`, `RASSED_REDIS_URL`; every key starting with `INFERENCE_`, `LUNAROUTE_` or
+     `OLLAMA_`; and **every key starting with `PG`**, which covers every libpq variable.
+     Then set:
+     - `DATABASE_URL` and `REDIS_URL` to the constants;
+     - `LUNAROUTE_BASE_URL`, `LUNAROUTE_API_KEY` and `OLLAMA_BASE_URL` to `""`;
+     - `EVENTS_TRANSPORT=memory` and `AUDIT_STORE=memory`;
+     - the four existing `INFERENCE_*` pins (`:57-61`), plus `INFERENCE_LOCAL_HOSTS=""`;
+     - **the budget pins**. A module-level helper `_budget_pins()` builds them from
+       `kernel.config.InferenceSettings.model_fields`: every field whose annotation is `int` or `float`
+       becomes `INFERENCE_<NAME>` set to `str(field.default)`, except `guards_breaker_s`, which is
+       `"600"` so the store breaker cannot close between two calls of one script on a slow machine. It
+       is enumerated, not a hand list, so a budget added later is pinned automatically. A unit test,
+       `test_budget_pins_cover_every_numeric_inference_setting`, asserts that the pins include every
+       `live_*`, `background_*` and `guards_*` field and that each value parses back to the default
+       (600 for the breaker).
+
+     Give `_run` an optional `script` parameter, defaulting to `_SCRIPT`.
+  2. Every script ends by printing an `"effective"` object, computed in the child from
+     `kernel.config.get_settings()`:
+     - `database_url`, `redis_url`;
+     - for every pinned inference field, the value loaded;
+     - `lunaroute_base_url`, `ollama_base_url`, and whether `lunaroute_api_key` is None;
+     - `pg_env`: the sorted list of environment keys starting with `PG`.
+
+     The pinned field names reach the child in the script prefix, the way `LEVEL` and `REPLY` do.
+     `_run` asserts on every run that:
+     - every effective value equals its pin (numbers compared after `float()`);
+     - the URLs equal the constants;
+     - the provider fields are None;
+     - `pg_env == []`.
+
+     `kernel` is shared infrastructure, so language may import it. This is the hermeticity test: it
+     fails if a later edit drops a pin, or if `.env` or an inherited variable wins.
   3. Rewrite the module docstring (`:1-5`) to say what is true: no network, no PostgreSQL, no Redis,
      because the subprocess pins both URLs to addresses that fail at once without a network, blanks
      the provider settings, and asserts the pins took effect.
@@ -297,7 +349,8 @@ cases are unaffected. This is stated in the docstring, not changed.
      is `blocked`; any other inference failure (egress record not written, provider unavailable) is
      `unavailable`; `timeout` only when this module's budget runs out before inference answers; `busy`
      when no slot is free. No code change in this file.
-- **Tests:** the new test above, plus the `pinned` assertion in every existing test of the file.
+- **Tests:** the new test above, `test_budget_pins_cover_every_numeric_inference_setting`, and the
+  `effective` assertions in every existing test of the file.
 - **Done when:** `cd platform && lint-imports && pytest modules/language -rs` is green, and the file
   passes 20 consecutive runs (see Verification).
 
@@ -337,8 +390,12 @@ cases are unaffected. This is stated in the docstring, not changed.
 - A pseudonymising task with the store down: `unavailable`, by design (see Approach).
 - The breaker closing mid-script on a very slow machine: prevented in the language test by
   `INFERENCE_GUARDS_BREAKER_S=600`. In-process tests use the runtime clock.
-- A developer `.env` that sets the database or provider keys: overridden by explicit env values,
-  and detected by the `pinned` assertion.
+- A developer `.env` that sets the database, a provider key or any inference budget: overridden by
+  explicit env values, and detected by the `effective` assertions.
+- An inherited libpq variable (`PGHOSTADDR`, `PGPORT`, `PGSERVICE`...): dropped, and detected by the
+  `pg_env == []` assertion.
+- A test that replaces a guards runner: closes the one it replaces, on both lanes, and
+  `test_env_teardown_leaves_no_guards_threads` catches a leak.
 
 ## Project rules
 
@@ -405,15 +462,17 @@ Searched all tests under `platform/`. Findings:
 
 1. From `platform/`: `lint-imports`, then `pytest modules/inference modules/guards modules/language -rs`,
    then the full `pytest -rs`.
-2. Twenty consecutive runs of the language file, **with port 5433 closed**:
-   `for i in $(seq 20); do pytest -p no:cacheprovider modules/language/tests/test_inference_wiring.py -q || break; done`.
+2. Twenty consecutive runs of the language file, **with port 5433 closed**, in a subshell that exits
+   non-zero on the first failure:
+   `( for i in $(seq 20); do pytest -p no:cacheprovider modules/language/tests/test_inference_wiring.py -q || exit 1; done )`.
+   (`|| break` would hide a failure, since `break` returns success.)
 3. The same twenty, **with 5433 held** by a throwaway PostgreSQL started for the purpose (unique
    container name, `--rm`, stopped afterwards; for example the project `afi-postgres:dev` image with
    user `afi`, password `afi_local`, database `afi`, on `-p 5433:5432`), both unmigrated and migrated.
    The results must be identical to step 2, which proves the file no longer reads 5433.
 4. CI on the pull request is green.
 5. After merge, a regression looks like any language status in this file other than the asserted one,
-   or a `pinned` assertion failure.
+   or an `effective` assertion failure.
 
 ## Out of scope
 
@@ -423,3 +482,42 @@ Searched all tests under `platform/`. Findings:
 - Making collection-time `db_available()` probes faster on hosts that drop loopback connects
   (recorded above, outside the three modules).
 - Pseudonymising tasks with the store down (fail closed as today, documented).
+
+## Design review
+
+Round 1 on Codex (`gpt-6.1-sol`, effort `max`), both runs read-only on plan commit b3772ff. Both runs
+confirmed that the runner split keeps every external send fail-closed: scan, then egress record, then
+send. The decision-maker ruled on the findings ("Ruling after audit round 1" on the issue); no round 2.
+
+- **Audit verdict:** SOUND WITH FIXES
+- **Red team verdict:** SOUND WITH FIXES
+- **Raised and fixed:**
+  - *`.env` still controls timing* (audit and red team, major). Stripping `INFERENCE_*` from the
+    inherited environment does not stop `.env` from setting `INFERENCE_GUARDS_TIMEOUT_S` or the
+    `INFERENCE_LIVE_*` budgets (`kernel/config.py:73`). The red team showed tiny live budgets turning a
+    fake-provider `rejected` into `unavailable`, with the old `pinned` check still true. Now (ruling 1)
+    every numeric inference setting is pinned as an explicit env variable, enumerated from
+    `InferenceSettings.model_fields`, with the breaker at 600. The child prints the effective values,
+    and the test asserts each equals its pin. A unit test checks that the enumeration covers every
+    `live_*`, `background_*` and `guards_*` field. No kernel change. (Rule 2, U2.1-2.)
+  - *libpq variables leak* (red team, major). An inherited `PGHOSTADDR` or `PGPORT` survives the scrub,
+    and the guards engine does not override them (`guards/store.py:167-186`), so the "missing socket"
+    URL is not guaranteed to stay off the network. Now (ruling 2) every `PG*` key is dropped, and the
+    child reports `pg_env`, asserted empty. (Rule 2, U2.1-2.)
+  - *An assertion contradicts the split* (audit, major). `test_guards_wiring.py:863` asserts every
+    guards counter is unchanged after the store breaker opens, but the fix makes the next call scan
+    again. The plan's "keep every assertion's meaning" was wrong here. Now (ruling 3) U1.4a replaces it
+    with two explicit assertions: the store-lane counters are unchanged, and the scan-lane counters
+    grew. `:868` is re-snapshotted after the second call, so the local-only call touches neither lane.
+  - *Fixture replacement leaks a pool* (audit, major). `test_protection.py:66` builds a runtime, then
+    replaces its runner without closing it, and the plan would have leaked the new scan runner the
+    same way. Now (ruling 4) U1.4 and U1.5 close every replaced runner on both lanes, and
+    `test_env_teardown_leaves_no_guards_threads` asserts no guards thread survives `Env.close()`.
+  - *The repeat loop masks failure* (audit, minor). `|| break` exits 0. Now (ruling 5) the loop runs in
+    a subshell with `|| exit 1`. (Verification, step 2.)
+- **Raised and rejected:** none.
+- **Could not be checked:** both runs noted that the post-implementation tests, the repetition matrix
+  with 5433 closed and held, and CI cannot be verified before the build. They remain the Done-when of
+  U1 and U2 and of the Verification section. The audit confirmed `lint-imports` passes on the base
+  (three contracts, cache disabled).
+
