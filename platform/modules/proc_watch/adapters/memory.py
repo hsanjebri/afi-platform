@@ -10,12 +10,15 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime
 
+from pydantic import ValidationError
+
 from modules.proc_watch.contract import (
     Actor,
     ChangeField,
     Decision,
     ItemChange,
     ItemNotFound,
+    ItemSummary,
     ItemStatus,
     PortalEntry,
     RunReport,
@@ -30,6 +33,7 @@ class MemoryWatchStore:
         self._run_lock = threading.Lock()
         self._items: dict[int, str] = {}
         self._runs: dict[int, str] = {}
+        self._summaries: dict[int, str] = {}
 
     @contextmanager
     def run_lock(self) -> Iterator[bool]:
@@ -67,7 +71,25 @@ class MemoryWatchStore:
 
     def _load(self, item_id: int) -> WatchItem | None:
         raw = self._items.get(item_id)
-        return None if raw is None else WatchItem.model_validate_json(raw)
+        if raw is None:
+            return None
+        item = WatchItem.model_validate_json(raw)
+        summary = self._summaries.get(item_id)
+        return item.model_copy(
+            update={"summary": None if summary is None else ItemSummary.model_validate_json(summary)})
+
+    def insert_summary(self, item_id: int, text: str, at: datetime) -> bool:
+        try:
+            summary = ItemSummary(text=text, created_at=at)
+        except ValidationError:  # an empty or too long text: the SQL check refuses it too
+            raise StoreRefused() from None
+        with self._lock:
+            if item_id not in self._items:
+                raise StoreRefused()
+            if item_id in self._summaries:
+                return False
+            self._summaries[item_id] = summary.model_dump_json()
+            return True
 
     def insert_item(self, entry: PortalEntry, run_id: int, at: datetime) -> tuple[WatchItem, bool]:
         with self._lock:

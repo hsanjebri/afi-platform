@@ -35,6 +35,8 @@ os.environ["RULES_STORE"] = "memory"
 # nor the regulatory watch items, and the watch never reads the portal during the suite
 os.environ["WATCH_STORE"] = "memory"
 os.environ["WATCH_ENABLED"] = "false"
+# no summary call in the suite: tests exercising summaries set WATCH_MAX_SUMMARIES themselves
+os.environ["WATCH_MAX_SUMMARIES"] = "0"
 # nor web sources of the reader
 os.environ["DALILA_SOURCES_STORE"] = "memory"
 # nor activity rows of the zone specifications

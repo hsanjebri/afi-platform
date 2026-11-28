@@ -8,7 +8,8 @@ import logging
 
 from kernel.health import ModuleHealth
 from modules.agent import contract as agent
-from modules.proc_assistant import briefing, code_answer, execution_figures, grounding, languages, tools
+from modules.grounding import contract as grounding
+from modules.proc_assistant import briefing, code_answer, execution_figures, languages, tools
 from modules.proc_assistant.contract import (
     BriefingReply, BriefingRequest, DraftRef, ReminderAlertNotFound, ReminderNotAllowed, ReminderRejected,
 )

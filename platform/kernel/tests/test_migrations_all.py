@@ -48,7 +48,7 @@ EXPECTED_RELATIONS: dict[str, set[str]] = {
     "proc_rules": {"alembic_version", "rule_confirmations"},
     "proc_drafts": {"alembic_version", "drafts", "draft_events"},
     "proc_execution": {"alembic_version", "deliveries"},
-    "proc_watch": {"alembic_version", "items", "item_changes", "runs"},
+    "proc_watch": {"alembic_version", "items", "item_changes", "runs", "summaries"},
     "guards": {"alembic_version", "pseudonym_scopes", "pseudonym_entries", "pseudonym_issues",
                "pseudonym_issue_entries", "egress_log", "digest_key"},
     "insights": {"alembic_version", "events", "daily_summary"},

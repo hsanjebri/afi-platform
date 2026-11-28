@@ -335,6 +335,8 @@ des charges ne sont pas dans le dépôt. Détails, limites et suites : `platform
 | `WATCH_READ_SECONDS` | durée maximale d'une lecture réseau (jusqu'à 60, au plus `WATCH_FETCH_SECONDS`) | `10` |
 | `WATCH_PAGE_BYTES` | taille maximale d'une page, en octets (10 000 à 10 000 000) | `2000000` |
 | `WATCH_STALE_HOURS` | au-delà de ce délai sans passage, `/health/proc_watch` est dégradé (1 à 168) | `36` |
+| `WATCH_SUMMARY_SECONDS` | attente maximale d'un résumé généré, en secondes (1 à 60) | `20` |
+| `WATCH_MAX_SUMMARIES` | nombre maximal de résumés générés par passage (0 à 200) ; `0` = aucun résumé | `20` |
 | `WATCH_STORE` | `db` (schéma `proc_watch`) ou `memory` (un seul processus, tests) | `db` (la suite de tests force `memory`) |
 | `EVENTS_TRANSPORT` | `redis` (flux partagé entre processus) ou `memory` (un seul processus, tests) | `redis` (la suite de tests force `memory`) |
 | `EVENTS_STREAM` | nom du flux Redis du bus ; `<flux>:dead` et `<flux>:failures` en dérivent | `afi:events` |

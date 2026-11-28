@@ -10,8 +10,9 @@ from pydantic import ValidationError
 
 from modules.agent import contract as agent
 from modules.agent.contract import TRACING_ENV_VARS, AgentReply, Fact, Step
+from modules.grounding import contract as grounding
 from modules.inference.contract import CallUsage, GenerateResult
-from modules.proc_assistant import briefing, code_answer, grounding, service, tools
+from modules.proc_assistant import briefing, code_answer, service, tools
 from modules.proc_assistant.contract import BriefingRequest
 from modules.proc_assistant.tools import BriefingLine, BriefingOutput
 from modules.proc_drafts import contract as drafts
