@@ -35,6 +35,9 @@ _ORDERING_OPS = ("gte", "gt", "lte", "lt")
 _LIST_OPS = ("in", "not_in")
 # proc_legal has no `contractual` label and no rank that allows `internal`: no repo format exists for either.
 _LABELS_WITHOUT_REPO_FORMAT = ("internal", "contractual")
+# The codes of these two zone fields are uninterpreted: AFI has not written what each value means, so no rule may
+# test them until a written mapping is cited and this guard is lifted (a conscious change, with its own issue).
+_FIELDS_NEEDING_AFI_MAPPING = ("zone.regional_development", "zone.zone_type")
 _TEXT_ID_RE = re.compile(TEXT_ID_PATTERN)
 Kind = Literal["incentive", "qualification"]
 
@@ -138,6 +141,11 @@ class Catalogue(_Model):
                     raise ValueError(f"entries.{entry.id}: citation article is not a canonical article key")
             if entry.status != "inactive" and not entry.conditions:
                 raise ValueError(f"entries.{entry.id}: an entry needs at least one condition")
+            if entry.status != "inactive":
+                for cond in entry.conditions:
+                    if cond.field in _FIELDS_NEEDING_AFI_MAPPING:
+                        raise ValueError(f"entries.{entry.id}.conditions: {cond.field} holds codes whose meaning AFI "
+                                         "has not written; a rule cannot test it yet")
             try:
                 conditions = [_normalise(c) for c in entry.conditions]
             except ValueError as exc:

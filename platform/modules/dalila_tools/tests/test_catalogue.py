@@ -176,7 +176,7 @@ def test_sector_equality_is_exact_and_in_works(tmp_path):
     (cond("project.investment_amount", "gte", "5"), {}),
     (cond("project.direct_jobs", "gte", 5), {}),
     (cond("project.area_needed", "lt", 5), {}),
-    (cond("zone.regional_development", "eq", 1), {}),
+    (cond("zone.governorate_id", "eq", 1), {}),
 ])
 def test_missing_value_is_unknown_never_assumed(tmp_path, condition, profile):
     cat = only(tmp_path, conditions=[condition])
@@ -265,18 +265,15 @@ def test_digest_and_status_follow_the_file(tmp_path):
 
 def test_zone_conditions_read_the_zone_and_cite_it(tmp_path):
     cat, ref = load(tmp_path, [entry(conditions=[
-        cond("zone.regional_development", "eq", 2), cond("zone.governorate_id", "in", [5, 6]),
-        cond("zone.zone_type", "gte", 1)])])
-    zones = {7: zone(7, regional_development=2, governorate_id=6, zone_type=1),
-             8: zone(8, regional_development=1, governorate_id=6, zone_type=1),
-             9: zone(9, regional_development=2)}
+        cond("zone.governorate_id", "in", [5, 6]), cond("zone.governorate_id", "ne", 5)])])
+    zones = {7: zone(7, governorate_id=6), 8: zone(8, governorate_id=5), 9: zone(9)}
     with catalogue.use_catalogue(cat, ref), service.use_reads(FakeReads(zones)):
         ok = catalogue.check_incentives(ProjectProfileInput(zone_code=7))
         no = catalogue.check_incentives(ProjectProfileInput(zone_code=8))
         part = catalogue.check_incentives(ProjectProfileInput(zone_code=9))
         none = catalogue.check_incentives(ProjectProfileInput())
     assert ok.evaluations[0].outcome == "applies"
-    assert [c.actual for c in ok.evaluations[0].checks] == ["2", "6", "1"]
+    assert [c.actual for c in ok.evaluations[0].checks] == ["6", "6"]
     assert [(s.table, s.column, s.value) for s in ok.sources] == [("zones", "code", "7")]
     assert ok.data_version is not None and ok.data_version.run_id == "r1"
     assert no.evaluations[0].outcome == "does_not_apply"
@@ -286,8 +283,8 @@ def test_zone_conditions_read_the_zone_and_cite_it(tmp_path):
 
 @pytest.mark.parametrize("zone_code,reason", [(1, "zone_hidden"), (99, "not_found")])
 def test_hidden_zone_refused(tmp_path, zone_code, reason):
-    cat, ref = load(tmp_path, [entry(conditions=[cond("zone.zone_type", "eq", 1)])])
-    with catalogue.use_catalogue(cat, ref), service.use_reads(FakeReads({1: zone(1, visible=False, zone_type=1)})):
+    cat, ref = load(tmp_path, [entry(conditions=[cond("zone.governorate_id", "eq", 1)])])
+    with catalogue.use_catalogue(cat, ref), service.use_reads(FakeReads({1: zone(1, visible=False, governorate_id=1)})):
         for tool in (catalogue.check_incentives, catalogue.qualify_project):
             with pytest.raises(SubjectNotFound) as err:
                 tool(ProjectProfileInput(zone_code=zone_code))
