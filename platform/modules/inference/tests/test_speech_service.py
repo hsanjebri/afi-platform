@@ -685,17 +685,9 @@ def test_speak_cost_metric_logged_as_numbers_without_text(tmp_path, caplog):
     assert DERJA not in line and "youssef" not in line
 
 
-def test_speak_cost_metric_survives_the_default_log_level(tmp_path):
-    """api and worker configure no logging: the root stays at WARNING, so the INFO metric must not be lost."""
-    metric_logger = logging.getLogger("modules.inference.metrics")
-    lines: list[str] = []
-
-    class Capture(logging.Handler):
-        def emit(self, record: logging.LogRecord) -> None:
-            lines.append(record.getMessage())
-
-    capture = Capture(level=logging.INFO)
-    metric_logger.addHandler(capture)
+def test_speak_cost_metric_reaches_stderr_with_no_logging_configured(tmp_path, capsys):
+    """api and worker configure no logging: the root stays at WARNING with no handler, so the metric
+    channel itself must emit the line; no test-installed handler may be what makes it visible."""
     root = logging.getLogger()
     previous_level = root.level
     root.setLevel(logging.WARNING)  # the interpreter default, which nothing overrides in api or worker
@@ -705,10 +697,9 @@ def test_speak_cost_metric_survives_the_default_log_level(tmp_path):
             speak(derja_tts())
     finally:
         root.setLevel(previous_level)
-        metric_logger.removeHandler(capture)
-    assert len(lines) == 1
-    assert lines[0].startswith("speak_cost task=voice.speak model=tapra.tts")
-    assert "cost_tnd=0.034" in lines[0] and "balance_tnd=1.966" in lines[0]
+    err = capsys.readouterr().err
+    assert "speak_cost task=voice.speak model=tapra.tts" in err
+    assert "cost_tnd=0.034" in err and "balance_tnd=1.966" in err
 
 
 def test_tapra_quota_with_azure_down_is_no_model_available(tmp_path):
