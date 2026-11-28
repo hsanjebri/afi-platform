@@ -52,6 +52,7 @@ include = ["app*", "kernel*", "modules*"]
 "modules.inference" = ["registry.yaml"]
 "modules.voice" = ["voices.yaml"]
 "modules.dalila_tools" = ["config/*.yaml"]
+"modules.dalila_activities" = ["config/*.yaml"]
 "modules.dalila_ontology" = ["vocabulary/*.ttl", "vocabulary/*.yaml", "queries/*.rq", "probes/*.ttl", "probes/*.json"]
 
 [tool.pytest.ini_options]
@@ -83,6 +84,7 @@ modules = [
     "modules.dalila_sources",
     "modules.dalila_tools", "modules.proc_watch",
     "modules.proc_legal_assistant",
+    "modules.dalila_activities",
     "modules.dalila_ontology",
 ]
 ignore_imports = ["modules.** -> modules.*.contract"]  # the one allowed door between modules

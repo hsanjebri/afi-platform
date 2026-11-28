@@ -1,7 +1,9 @@
+import Link from "next/link";
 import type { AppLocale } from "@/i18n/routing";
 import { dialArc, dialPoint, type Dir } from "@/lib/chart-scale";
 import { formatDate, formatNumber } from "@/lib/format";
 import { headingValues, type Watchlist as WatchlistData, type WatchRow } from "@/lib/rassed-dashboard";
+import { offersSaveLink } from "@/lib/save";
 
 import { DataTable, type DataTableRow } from "./data-table";
 import "./watchlist.css";
@@ -140,6 +142,11 @@ export function Watchlist({ watchlist, locale, t }: WatchlistProps) {
                   </span>
                 ) : null}
                 {riskText(row, t) ? <span className="watch-risk">{riskText(row, t)}</span> : null}
+                {offersSaveLink(row) ? (
+                  <Link href={`/${locale}/rassed/sauver/${row.n}`} className="risk-save">
+                    {t("save.link")}
+                  </Link>
+                ) : null}
               </div>
             </li>
           ))}

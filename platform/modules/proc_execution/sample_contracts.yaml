@@ -2,10 +2,14 @@
 # contracts are INVENTED by the team to demonstrate penalties end to end. Every result built on them is labelled
 # "simulé" / "exemple". No real contract, supplier, amount or date appears here.
 # Days late are calendar days after the contractual end date, minus suspension days, as each contract's CCAP sets.
+# Every contract and every payment carries `label: simulé`; the loader refuses a row without it. Payments are amounts
+# excluding VAT paid to the holder (advance, interim and final statements); a payment dated after the as-of day is
+# not counted yet. This file lives in the module, never in data/rassed/ (AFI's real data).
 label: "Données d'exécution d'exemple (simulé)"
 source: "CCAP d'exemple : pénalité = montant HT × taux journalier × jours de retard, plafond 5 % (note AFI)"
 contracts:
   - ref: S-01
+    label: simulé
     tender_label: "AO exemple 1"
     subject: "Travaux de voirie, zone d'exemple A"
     amount_excl_vat: 1200000
@@ -13,7 +17,12 @@ contracts:
     due: 2026-06-30
     delivered: 2026-07-20
     suspension_days: 0
+    payments:
+      - {paid_on: 2026-03-15, amount_excl_vat: 240000, label: simulé}
+      - {paid_on: 2026-05-31, amount_excl_vat: 480000, label: simulé}
+      - {paid_on: 2026-08-10, amount_excl_vat: 360000, label: simulé}
   - ref: S-02
+    label: simulé
     tender_label: "AO exemple 2"
     subject: "Fourniture de candélabres, zone d'exemple B"
     amount_excl_vat: 350000
@@ -21,7 +30,11 @@ contracts:
     due: 2026-09-15
     delivered: 2026-09-10
     suspension_days: 0
+    payments:
+      - {paid_on: 2026-07-01, amount_excl_vat: 105000, label: simulé}
+      - {paid_on: 2026-10-05, amount_excl_vat: 245000, label: simulé}
   - ref: S-03
+    label: simulé
     tender_label: "AO exemple 3"
     subject: "Étude géotechnique, zone d'exemple C"
     amount_excl_vat: 180000
@@ -29,7 +42,11 @@ contracts:
     due: 2026-08-31
     delivered: 2026-11-05
     suspension_days: 0
+    payments:
+      - {paid_on: 2026-06-30, amount_excl_vat: 54000, label: simulé}
+      - {paid_on: 2026-11-15, amount_excl_vat: 120000, label: simulé}
   - ref: S-04
+    label: simulé
     tender_label: "AO exemple 4"
     subject: "Assainissement, zone d'exemple D"
     amount_excl_vat: 2500000
@@ -37,7 +54,11 @@ contracts:
     due: 2026-10-31
     delivered: null
     suspension_days: 0
+    payments:
+      - {paid_on: 2026-04-30, amount_excl_vat: 500000, label: simulé}
+      - {paid_on: 2026-08-31, amount_excl_vat: 1000000, label: simulé}
   - ref: S-05
+    label: simulé
     tender_label: "AO exemple 5"
     subject: "Réseau informatique du siège (exemple)"
     amount_excl_vat: 95000
@@ -45,7 +66,10 @@ contracts:
     due: 2027-01-31
     delivered: null
     suspension_days: 0
+    payments:
+      - {paid_on: 2026-12-15, amount_excl_vat: 28500, label: simulé}
   - ref: S-06
+    label: simulé
     tender_label: "AO exemple 6"
     subject: "Clôture et portail, zone d'exemple E"
     amount_excl_vat: 760000
@@ -53,3 +77,5 @@ contracts:
     due: 2026-11-20
     delivered: null
     suspension_days: 5
+    payments:
+      - {paid_on: 2026-09-30, amount_excl_vat: 228000, label: simulé}

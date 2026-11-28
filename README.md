@@ -261,6 +261,7 @@ déclarer ses fonctions dans `contract.py`, l'ajouter à `MODULES` et au contrat
 | `dalila_data` | ✅ construit et testé ; l'import du dump a besoin de Docker, voir « Données Dalila » ci-dessous |
 | `proc_watch` (veille réglementaire) | ✅ construit, testé sur pages fictives ; **désactivée par défaut**, balisage du portail supposé et non confirmé, à activer par une personne, voir `platform/modules/proc_watch/README.md` |
 | `dalila_sources` (lecteur de sources de Dalila) | ✅ construit, testé hors réseau : sources configurées seulement, barrière anti-injection, retrait des données personnelles avant indexation ; **un passage réel contre les vrais sites reste à faire par une personne** |
+| `dalila_activities` (activités autorisées et interdites d'une zone) | ✅ construit, testé sur documents inventés : lecture des cahiers des charges, lignes « à valider », confirmation par un `dalila_admin` au journal d'audit, deux contrôles cités ; **les 25 cahiers des charges ne sont pas dans le dépôt : lecture et vérification à la main par une personne restent à faire** |
 | `guards`, `insights` | ébauches : contrat typé, `health()` = `stub` |
 | `web/`, `mobile/`, `widget/` | espaces réservés |
 
@@ -307,6 +308,13 @@ barrière de code (pas un modèle) la relit en français, en anglais et en arabe
 recherche tant qu'un `dalila_admin` ne l'a pas confirmée (décision au journal d'audit). Les données personnelles sont
 retirées avant l'indexation, dans les limites de `guards`. Détails, limites et lecture d'un rapport :
 `platform/modules/dalila_sources/README.md`.
+
+**Règles d'activité de Dalila (`dalila_activities`).** Le module lit les cahiers des charges des zones placés dans
+`DALILA_ACTIVITIES_DOCUMENTS_DIR` (`python -m modules.dalila_activities extract --zone N`), propose des lignes « à valider »
+qui citent la page et la phrase exacte, et ne répond aux contrôles « activité permise ? » et « voisins ? » qu'après la
+confirmation du tableau par un `dalila_admin` (décision au journal d'audit). Aucun modèle n'est appelé ; le contrôle de
+voisinage répond « indéterminé » tant qu'aucune source non personnelle des activités voisines n'existe. Les 25 cahiers
+des charges ne sont pas dans le dépôt. Détails, limites et suites : `platform/modules/dalila_activities/README.md`.
 
 ## Variables d'environnement
 

@@ -3838,3 +3838,210 @@ html[dir="rtl"] .plan-simulated {
 .whatif-kind input {
   accent-color: var(--afi-blue);
 }
+
+/* ---------- What would save this tender (#86) ---------- */
+.risk-chip {
+  display: inline-block;
+  min-width: 4.5rem;
+  padding: 1px var(--space-2);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  color: #fff;
+}
+
+.risk-high {
+  background: #b83a12; /* --afi-red darkened: white text at 5.8:1 */
+}
+
+.risk-watch {
+  background: #a04e12; /* --afi-orange darkened: 5.8:1 */
+}
+
+.risk-low {
+  background: #007a2f; /* --afi-green darkened: 5.5:1 */
+}
+
+.risk-none {
+  min-width: 0;
+  font-weight: 600;
+  color: var(--text-muted);
+  background: none;
+  border: 1px dashed var(--plot-line);
+}
+
+.risk-basis {
+  font-style: italic;
+}
+
+html[dir="rtl"] .risk-basis {
+  font-style: normal; /* no slanted Arabic */
+}
+
+.risk-save {
+  font-weight: 600;
+  color: var(--ochre);
+}
+
+.save {
+  display: grid;
+  gap: var(--space-6);
+  max-width: 64rem;
+}
+
+.save-back {
+  justify-self: start;
+  font-size: var(--step--1);
+  color: var(--ochre);
+}
+
+.save-head h2 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--step-2);
+  color: var(--fir);
+}
+
+.save-lede {
+  margin: 0;
+  max-width: 68ch;
+  color: var(--text-muted);
+}
+
+.save-lot-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-6);
+}
+
+.save-lot-head h3 {
+  margin: 0;
+  font-size: var(--step-1);
+  color: var(--fir);
+}
+
+.save-now {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  font-size: var(--step--1);
+  color: var(--text-muted);
+}
+
+.save-verdict {
+  margin: var(--space-3) 0 var(--space-4);
+  font-weight: 500;
+}
+
+.status-cannot_save,
+.status-expired {
+  border-block-start-color: var(--boundary);
+}
+
+.status-cannot_save .save-verdict,
+.status-expired .save-verdict {
+  color: var(--boundary);
+}
+
+.status-saved {
+  border-block-start-color: var(--afi-green);
+}
+
+.save-options {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-3);
+}
+
+.save-option {
+  display: grid;
+  grid-template-columns: 9rem minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  background: var(--paper);
+  border-inline-start: 3px solid var(--afi-green);
+}
+
+.save-options-attempt .save-option {
+  border-inline-start-color: var(--boundary);
+}
+
+.save-option-name {
+  font-size: var(--step--1);
+  font-weight: 700;
+  color: var(--fir);
+}
+
+.save-actions {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: var(--space-1);
+}
+
+.save-after {
+  display: grid;
+  justify-items: end;
+  gap: 2px;
+  font-size: var(--step--1);
+  color: var(--text-muted);
+}
+
+.save-after .risk-chip {
+  font-size: var(--step-0);
+}
+
+.save-date {
+  white-space: nowrap;
+}
+
+.save-alternatives {
+  margin-block-start: var(--space-4);
+  padding: var(--space-4);
+  border: 1px dashed var(--plot-line);
+}
+
+.save-alternatives h4 {
+  margin: 0 0 var(--space-2);
+  color: var(--fir);
+}
+
+.save-alternatives ul {
+  margin: 0;
+  padding-inline-start: var(--space-6);
+  display: grid;
+  gap: var(--space-1);
+}
+
+.save-alt-label,
+.save-count {
+  margin: var(--space-3) 0 0;
+  font-size: var(--step--1);
+  color: var(--text-muted);
+}
+
+.save-simulated {
+  margin: 0;
+  font-size: var(--step--1);
+  font-style: italic;
+  color: var(--text-muted);
+}
+
+html[dir="rtl"] .save-simulated {
+  font-style: normal;
+}
+
+@media (max-width: 48rem) {
+  .save-option {
+    grid-template-columns: 1fr;
+  }
+
+  .save-after {
+    justify-items: start;
+  }
+}
