@@ -3,6 +3,7 @@
 import { apiPost } from "@/lib/api";
 import {
   buildRequest,
+  buildResume,
   isReply,
   type Reply,
 } from "@/lib/dalila-conversation";
@@ -29,6 +30,7 @@ export async function converse(_previous: TurnState, form: FormData): Promise<Tu
   const body = buildRequest({
     deviceId: String(form.get("device_id") ?? ""),
     conversationId: typeof conversationId === "string" && conversationId !== "" ? conversationId : null,
+    language: form.get("language") === "ar" ? "ar" : "fr",
     text: typeof text === "string" ? text : null,
     choice: typeof choice === "string" ? choice : null,
   });
@@ -42,5 +44,27 @@ export async function converse(_previous: TurnState, form: FormData): Promise<Tu
     return { reply: result.data, error: null, text: "" };
   } catch {
     return { reply: null, error: "unavailable", text: body.text ?? "" };
+  }
+}
+
+/**
+ * Open a kept conversation again: the screen sends its locale and the ids it remembers, never a text.
+ * The API redraws the current step by code and never calls the model.
+ */
+export async function resume(_previous: TurnState, form: FormData): Promise<TurnState> {
+  const conversationId = form.get("conversation_id");
+  const body = buildResume({
+    deviceId: String(form.get("device_id") ?? ""),
+    conversationId: typeof conversationId === "string" ? conversationId : null,
+    language: form.get("language") === "ar" ? "ar" : "fr",
+  });
+  if (body === null) return { ...INITIAL_TURN, error: "invalid" };
+  try {
+    const result = await apiPost<unknown>("/dalila/conversation/resume", body);
+    if (!result.ok) return { reply: null, error: result.status === 422 ? "invalid" : "unavailable", text: "" };
+    if (!isReply(result.data)) return { reply: null, error: "unavailable", text: "" };
+    return { reply: result.data, error: null, text: "" };
+  } catch {
+    return { reply: null, error: "unavailable", text: "" };
   }
 }

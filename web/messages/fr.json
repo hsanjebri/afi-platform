@@ -49,6 +49,7 @@
       "title": "Trouver un terrain",
       "lede": "Choisissez un gouvernorat, une zone et une surface : Dalila classe les lots enregistrés par l’AFI. Chaque valeur est calculée par le code.",
       "start": "Commencer",
+      "resuming": "Reprise de la conversation…",
       "choicesLabel": "Vos choix",
       "areaLabel": "Surface souhaitée",
       "areaNote": "L’unité de surface n’est pas documentée par l’AFI : le classement compare les surfaces telles qu’enregistrées.",

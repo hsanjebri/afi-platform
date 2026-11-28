@@ -4,6 +4,7 @@ import { useActionState, useEffect, useId, useState } from "react";
 import { useTranslations } from "next-intl";
 import { ChoiceButtons } from "@/components/dalila/choice-buttons";
 import { RankedLots } from "@/components/dalila/ranked-lots";
+import { resumeKept } from "@/components/dalila/resume";
 import { TagChips } from "@/components/dalila/tag-chip";
 import type { AppLocale } from "@/i18n/routing";
 import {
@@ -16,7 +17,7 @@ import {
   type ConversationState,
   type Reply,
 } from "@/lib/dalila-conversation";
-import { converse, INITIAL_TURN } from "@/app/[locale]/(dalila)/dalila/actions";
+import { converse, INITIAL_TURN, resume } from "@/app/[locale]/(dalila)/dalila/actions";
 
 type Translate = (key: string, values?: Record<string, string | number>) => string;
 
@@ -36,13 +37,34 @@ export function Conversation({
   const [state, action, pending] = useActionState(converse, INITIAL_TURN);
   const [screen, setScreen] = useState<ConversationState>({ ...INITIAL, reply: initialReply });
   const [device, setDevice] = useState("");
+  const [resuming, setResuming] = useState(false);
   const areaId = useId();
 
   useEffect(() => {
-    setDevice(deviceId(window.localStorage));
-    const kept = keptConversation(window.localStorage);
-    if (kept !== null) setScreen((current) => ({ ...current, conversationId: kept }));
-  }, []);
+    const storage = window.localStorage;
+    const known = deviceId(storage);
+    setDevice(known);
+    if (keptConversation(storage) === null) return;
+    // one attempt per mount: a store failure gives a new id, never a retry loop
+    let alive = true;
+    setResuming(true);
+    resumeKept({
+      storage,
+      deviceId: known,
+      language: locale === "ar" ? "ar" : "fr",
+      action: (form) => resume(INITIAL_TURN, form),
+    })
+      .then((fresh) => {
+        if (alive && fresh !== null) setScreen((current) => applyReply(current, fresh));
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (alive) setResuming(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [locale]);
 
   useEffect(() => {
     if (state.reply === null) return;
@@ -62,10 +84,17 @@ export function Conversation({
       <form action={action} className="panel">
         <input type="hidden" name="device_id" value={device} />
         <input type="hidden" name="conversation_id" value={screen.conversationId ?? ""} />
+        <input type="hidden" name="language" value={language} />
         {reply === null ? (
-          <button type="submit" name="choice" value="flow:restart" className="ack-submit" disabled={!device}>
-            {t("start")}
-          </button>
+          resuming ? (
+            <p className="reply-text" role="status">
+              {t("resuming")}
+            </p>
+          ) : (
+            <button type="submit" name="choice" value="flow:restart" className="ack-submit" disabled={!device}>
+              {t("start")}
+            </button>
+          )
         ) : (
           <>
             <p className="reply-text" data-model-written={reply.model_written}>

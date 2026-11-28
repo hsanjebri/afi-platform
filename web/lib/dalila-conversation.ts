@@ -67,6 +67,14 @@ export interface RequestBody {
   conversation_id?: string;
   text?: string;
   choice?: string;
+  language: Lang;
+}
+
+/** As `ResumeRequest`: opening a kept conversation, no text and no button. */
+export interface ResumeBody {
+  device_id: string;
+  conversation_id: string;
+  language: Lang;
 }
 
 export const DEVICE_ID_PATTERN = /^[A-Za-z0-9_-]{16,64}$/;
@@ -109,13 +117,14 @@ export function rememberConversation(storage: Pick<Storage, "setItem" | "removeI
 export function buildRequest(input: {
   deviceId: string;
   conversationId: string | null;
+  language: Lang;
   text?: string | null;
   choice?: string | null;
 }): RequestBody | null {
   const text = (input.text ?? "").trim();
   const choice = (input.choice ?? "").trim();
   if ((text === "") === (choice === "")) return null;
-  const body: RequestBody = { device_id: input.deviceId };
+  const body: RequestBody = { device_id: input.deviceId, language: input.language };
   if (input.conversationId !== null) body.conversation_id = input.conversationId;
   if (text !== "") {
     if (text.length > TEXT_MAX) return null;
@@ -124,6 +133,17 @@ export function buildRequest(input: {
     body.choice = choice;
   }
   return body;
+}
+
+/** Opening a kept conversation: `null` when either id would be refused by the API. */
+export function buildResume(input: {
+  deviceId: string;
+  conversationId: string | null;
+  language: Lang;
+}): ResumeBody | null {
+  if (!DEVICE_ID_PATTERN.test(input.deviceId)) return null;
+  if (input.conversationId === null || !CONVERSATION_ID_PATTERN.test(input.conversationId)) return null;
+  return { device_id: input.deviceId, conversation_id: input.conversationId, language: input.language };
 }
 
 /** The next state of the screen after a reply: the conversation id is kept, the step and cards replaced. */

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   applyReply,
   buildRequest,
+  buildResume,
   CONVERSATION_ID_PATTERN,
   DEVICE_ID_PATTERN,
   DEVICE_STORAGE_KEY,
@@ -88,31 +89,68 @@ describe("device identity", () => {
 
 describe("buildRequest", () => {
   it("sends exactly one of text and choice", () => {
-    expect(buildRequest({ deviceId: "d".repeat(16), conversationId: null, text: "5000" })).toEqual({
+    expect(buildRequest({ deviceId: "d".repeat(16), conversationId: null, language: "fr", text: "5000" })).toEqual({
       device_id: "d".repeat(16),
+      language: "fr",
       text: "5000",
     });
-    expect(buildRequest({ deviceId: "d".repeat(16), conversationId: null, choice: "zone:any" })).toEqual({
+    expect(
+      buildRequest({ deviceId: "d".repeat(16), conversationId: null, language: "fr", choice: "zone:any" }),
+    ).toEqual({
       device_id: "d".repeat(16),
+      language: "fr",
       choice: "zone:any",
     });
   });
 
+  it("carries the screen locale for fr and ar", () => {
+    const fr = buildRequest({ deviceId: "d".repeat(16), conversationId: null, language: "fr", text: "5000" });
+    const ar = buildRequest({ deviceId: "d".repeat(16), conversationId: null, language: "ar", text: "5000" });
+    expect(fr?.language).toBe("fr");
+    expect(ar?.language).toBe("ar");
+  });
+
   it("refuses both, neither, and a text over the limit", () => {
     const deviceId16 = "d".repeat(16);
-    expect(buildRequest({ deviceId: deviceId16, conversationId: null, text: "5000", choice: "zone:any" })).toBeNull();
-    expect(buildRequest({ deviceId: deviceId16, conversationId: null, text: "   " })).toBeNull();
-    expect(buildRequest({ deviceId: deviceId16, conversationId: null })).toBeNull();
-    expect(buildRequest({ deviceId: deviceId16, conversationId: null, text: "1".repeat(TEXT_MAX + 1) })).toBeNull();
+    expect(
+      buildRequest({ deviceId: deviceId16, conversationId: null, language: "fr", text: "5000", choice: "zone:any" }),
+    ).toBeNull();
+    expect(buildRequest({ deviceId: deviceId16, conversationId: null, language: "fr", text: "   " })).toBeNull();
+    expect(buildRequest({ deviceId: deviceId16, conversationId: null, language: "fr" })).toBeNull();
+    expect(
+      buildRequest({ deviceId: deviceId16, conversationId: null, language: "fr", text: "1".repeat(TEXT_MAX + 1) }),
+    ).toBeNull();
   });
 
   it("trims the text and forwards the conversation id", () => {
     const body = buildRequest({
       deviceId: "d".repeat(16),
       conversationId: REPLY.conversation_id,
+      language: "ar",
       text: "  5000 m2  ",
     });
-    expect(body).toEqual({ device_id: "d".repeat(16), conversation_id: REPLY.conversation_id, text: "5000 m2" });
+    expect(body).toEqual({
+      device_id: "d".repeat(16),
+      conversation_id: REPLY.conversation_id,
+      language: "ar",
+      text: "5000 m2",
+    });
+  });
+});
+
+describe("buildResume", () => {
+  it("returns the body for the smallest accepted device id", () => {
+    expect(buildResume({ deviceId: "d".repeat(16), conversationId: REPLY.conversation_id, language: "ar" })).toEqual({
+      device_id: "d".repeat(16),
+      conversation_id: REPLY.conversation_id,
+      language: "ar",
+    });
+  });
+
+  it("refuses a 15-character device id (the boundary) and a bad conversation id", () => {
+    expect(buildResume({ deviceId: "d".repeat(15), conversationId: REPLY.conversation_id, language: "fr" })).toBeNull();
+    expect(buildResume({ deviceId: "d".repeat(16), conversationId: null, language: "fr" })).toBeNull();
+    expect(buildResume({ deviceId: "d".repeat(16), conversationId: "not-hex", language: "fr" })).toBeNull();
   });
 });
 
