@@ -1,4 +1,4 @@
-"""Which language the legal answer is written in: a confident English question wins, otherwise the screen decides."""
+"""Which language the legal answer is written in: a confident English or Tunisian question wins, otherwise the screen decides."""
 import logging
 
 from modules.language import contract as language
@@ -21,8 +21,13 @@ def question_is_english(question: str) -> bool:
     return confident_language(question) == "en"
 
 
-def reply_language(chosen: str | None, english: bool, screen: str) -> str:
-    """An explicit choice of the person first (`aeb` is answered in Arabic), then confident English, then the screen."""
+def reply_language(chosen: str | None, detected: str | None, screen: str) -> str:
+    """The explicit choice of the person first (`aeb` is answered in Arabic), then a confident English question,
+    then a confident Tunisian one in any script (answered in Arabic, from the code's Arabic templates), then the screen.
+
+    `detected` is the confident detection of `confident_language`: None when detection is not confident."""
     if chosen is not None:
         return "ar" if chosen == "aeb" else chosen
-    return "en" if english else screen
+    if detected == "en":
+        return "en"
+    return "ar" if detected == "aeb" else screen

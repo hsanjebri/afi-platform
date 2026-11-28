@@ -8,23 +8,35 @@ from modules.proc_legal_assistant.models import Category, Nature
 from modules.proc_legal_assistant.texts import normalise
 
 
-def _lexicon(*patterns: str) -> re.Pattern[str]:
-    """Whole words, with the Arabic one-letter prefixes and the definite article allowed."""
+# arabizi proclitics: el (the), l, w (and), b (with), bel, lel; written glued or spaced
+_LATIN_PREFIX = r"(?:(?:bel|lel|el|l|w|b)\s?)?"
+
+
+def _lexicon(*patterns: str, arabizi: tuple[str, ...] = ()) -> re.Pattern[str]:
+    """Whole words, with the Arabic one-letter prefixes and the definite article allowed.
+
+    `arabizi` words (Tunisian in Latin letters, digits for some letters) also take the Latin proclitics."""
     body = "|".join(normalise(p) for p in patterns)
-    return re.compile(rf"(?<!\w)(?:وال|بال|لل|ال|و|ب|ل)?(?:{body})(?!\w)")
+    latin = f"|{_LATIN_PREFIX}(?:{'|'.join(normalise(p) for p in arabizi)})" if arabizi else ""
+    return re.compile(rf"(?<!\w)(?:(?:وال|بال|لل|ال|و|ب|ل)?(?:{body}){latin})(?!\w)")
 
 
 _NATURES: dict[Nature, re.Pattern[str]] = {
-    "works": _lexicon("travaux", "works", "أشغال"),
-    "supplies": _lexicon("fournitures?", "acquisitions?", "supplies", "supply", "goods", "تزويد", "اقتناء"),
+    "works": _lexicon("travaux", "works", "أشغال", arabizi=("achghal", "ashghal", "a4ghal")),
+    "supplies": _lexicon("fournitures?", "acquisitions?", "supplies", "supply", "goods", "تزويد", "اقتناء",
+                      arabizi=("tazwid", "tazwed", "i9tina", "e9tina", "iqtina", "eqtina")),
     # "service" alone names an organisational unit ("service des marchés"): only unambiguous forms count
-    "services": _lexicon("prestations?", "marché de services?", r"services d(?:e|u|es)(?!\w)", r"services d'\w+", "خدمات"),
-    "studies": _lexicon("études?", "studies", "study", "consultancy", "consulting", "دراسة", "دراسات"),
+    "services": _lexicon("prestations?", "marché de services?", r"services d(?:e|u|es)(?!\w)", r"services d'\w+", "خدمات",
+                       arabizi=("khadamet", "khadamat", "5adamet", "5adamat")),
+    "studies": _lexicon("études?", "studies", "study", "consultancy", "consulting", "دراسة", "دراسات",
+                      arabizi=("dirasa", "dirasat", "derasa", "drasa", "dirasset", "drasset")),
 }
 # the bare plural names the services nature only in a confidently English question ("les services concernés" is French)
 _ENGLISH_SERVICES = _lexicon("services")
-_NON_IT = _lexicon("non informatiques?", "hors informatique", r"non[- ]it", r"non[- ]computer", "غير إعلامية")
-_IT = _lexicon("informatiques?", r"télécom\w*", "logiciels?", "computer", "software", "information technology", "ict", "إعلامية", "اتصالات")
+_NON_IT = _lexicon("non informatiques?", "hors informatique", r"non[- ]it", r"non[- ]computer", "غير إعلامية",
+                    arabizi=("(?:mouch|moch|mech|ghir|8ir) (?:i3lamia|e3lamia|i3lamiya|informatique)",))
+_IT = _lexicon("informatiques?", r"télécom\w*", "logiciels?", "computer", "software", "information technology", "ict", "إعلامية", "اتصالات",
+             arabizi=("i3lamia", "e3lamia", "i3lamiya", "ittisalat", "itisalet"))
 
 _TENDER_KINDS: dict[str, Nature] = {"works": "works", "study": "studies"}
 
