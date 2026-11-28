@@ -170,6 +170,11 @@ def _read_source(store: SourcesStore, fetcher, inspect: Callable, settings: Dali
                 open_findings=codes if state == "flagged" else [])
             previous_state = None
         else:
+            # A decision may have been committed since the find: read the version again right before the write so a
+            # confirmation or a rejection is never overwritten by the state computed from the older read.
+            existing = store.get_document(existing.id)
+            state = _decide_state(existing, verdict.flagged, codes)
+            keep_source = source_text if state == "flagged" else None
             document_id, previous_state = existing.id, existing.state
             latest = existing.last_decision
             if (state == "flagged" and previous_state != "flagged" and latest is not None

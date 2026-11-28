@@ -3,6 +3,8 @@
 The whole file is refused when anything in it is wrong. Messages carry the problem code and the entry position only,
 never a URL or any other content of the file.
 """
+import os
+import stat
 from pathlib import Path
 
 import yaml
@@ -17,6 +19,8 @@ SUPPORTED_VERSION = 1
 
 def _read(path: Path) -> bytes:
     try:
+        if not stat.S_ISREG(os.stat(path).st_mode):  # follows a symlink: a link to a regular file is allowed
+            raise SourceConfigInvalid("unreadable")
         with path.open("rb") as handle:
             data = handle.read(MAX_FILE_BYTES + 1)
     except OSError:
