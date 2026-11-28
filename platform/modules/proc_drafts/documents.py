@@ -281,6 +281,7 @@ REASON_FR = {
     "no_rule_in_catalogue": "aucune règle au catalogue",
     "planned_opening_unknown": "date d'ouverture prévue non renseignée",
     "holidays_unknown_for_year": "jours fériés de l'année non connus",
+    "procedure_to_confirm": "procédure à confirmer",
 }
 PLAN_CHECK_FR = {"found": "ligne trouvée au plan annuel", "not_found": "aucune ligne trouvée au plan annuel",
                  "to_decide": "plusieurs lignes proches : à trancher par une personne",
@@ -293,7 +294,10 @@ def _step_due(step: dict) -> str:
     else:
         reason = REASON_FR.get(step.get("reason_if_none") or "", step.get("reason_if_none") or "")
         text = f"{TO_CONFIRM} ({reason})" if reason else TO_CONFIRM
-    return f"{text} — {SIMULATED}" if SIMULATED in (step.get("flags") or []) else text
+    flags = step.get("flags") or []
+    if any(f.startswith("holidays_unknown_for_year") for f in flags) and step.get("due"):
+        text += f" ({REASON_FR['holidays_unknown_for_year']})"
+    return f"{text} — {SIMULATED}" if "simulated" in flags else text
 
 
 def _preparation_checklist(doc, f: dict) -> None:

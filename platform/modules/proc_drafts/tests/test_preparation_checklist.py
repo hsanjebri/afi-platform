@@ -42,7 +42,7 @@ def steps():
         {"step": "approval", "due": None, "rule_id": None, "label": "recommendation", "flags": [],
          "reason_if_none": "no_rule_in_catalogue"},
         {"step": "j120", "due": "2027-04-22", "rule_id": "offer_validity_j120", "label": "contractual",
-         "flags": ["simulé"], "reason_if_none": None},
+         "flags": ["simulated"], "reason_if_none": None},
     ]
 
 
@@ -150,3 +150,12 @@ def test_same_target_returns_existing(s, trail):
 def test_audit_never_holds_the_estimate(s, trail):
     make(s)
     assert "153456" not in repr([e.model_dump(mode="json") for e in trail])
+
+
+def test_unknown_holidays_and_undetermined_procedure_are_shown(s):
+    rows = steps()
+    rows[1] = {**rows[1], "due": "2028-05-10", "flags": ["to_confirm", "holidays_unknown_for_year:2028"]}
+    rows[2] = {**rows[2], "due": None, "reason_if_none": "procedure_to_confirm"}
+    lines = text_of(make(s, steps=rows)).splitlines()
+    assert "10/05/2028 (jours fériés de l'année non connus)" in lines
+    assert lines[lines.index("Ouverture des plis") + 1] == "à confirmer (procédure à confirmer)"
