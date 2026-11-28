@@ -4,6 +4,7 @@ through the guards contract, the fingerprint of what retrieval holds, and `recon
 `reconcile_source` is the only place that calls retrieval for this module. Nothing fetched is logged or put in an
 exception message here: errors carry a reason code or a class name only.
 """
+import difflib
 import hashlib
 import json
 import re
@@ -85,6 +86,15 @@ class Redactor(Protocol):
         ...
 
 
+def _removal_touches(raw: str, redacted: str, cut_start: int, cut_end: int) -> bool:
+    """True when a span of `raw` that redaction replaced touches or crosses [cut_start, cut_end)."""
+    matcher = difflib.SequenceMatcher(None, raw, redacted, autojunk=False)
+    for tag, i1, i2, _j1, _j2 in matcher.get_opcodes():
+        if tag != "equal" and i1 <= cut_end and i2 >= cut_start:
+            return True
+    return False
+
+
 class GuardsRedactor:
     """Redaction through `guards.redact_personal_data`, cut only at blank-line paragraph boundaries."""
 
@@ -116,6 +126,23 @@ class GuardsRedactor:
             redacted = [guards.redact_personal_data(p).text for p in pieces]
         except Exception as exc:
             raise RedactionFailed(type(exc).__name__) from None
+        # The raw text on both sides of each cut, before any per-piece redaction: a value split by a cut is only seen
+        # whole here. Any removal in the raw window that touches or crosses the cut makes the document unsafe.
+        raw_cuts: list[tuple[int, int]] = []  # (start, end) of each cut separator in the original text
+        offset = 0
+        for i, piece in enumerate(pieces[:-1]):
+            offset += len(piece)
+            raw_cuts.append((offset, offset + len(cuts[i])))
+            offset += len(cuts[i])
+        for start, end in raw_cuts:
+            lo = max(0, start - self.BOUNDARY_WINDOW)
+            window = text[lo: end + self.BOUNDARY_WINDOW]
+            try:
+                result = guards.redact_personal_data(window)
+            except Exception as exc:
+                raise RedactionFailed(type(exc).__name__) from None
+            if result.removed and _removal_touches(window, result.text, start - lo, end - lo):
+                raise RedactionUnsafe("boundary_finding")
         out: list[str] = []
         spans: list[tuple[int, int]] = []  # (start, end) of each cut separator in the joined text
         offset = 0
