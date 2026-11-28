@@ -82,12 +82,11 @@ describe("health route", () => {
 });
 
 describe("static files", () => {
-  it("widget placeholder is small and has no code or URL", () => {
+  it("widget script is served from public, under 32 KB, holds no absolute URL and no key", () => {
     const text = readFileSync(new URL("../public/widget.js", import.meta.url), "utf8");
-    expect(Buffer.byteLength(text)).toBeLessThan(1024);
-    const code = text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").trim();
-    expect(code).toBe("");
+    expect(Buffer.byteLength(text)).toBeLessThan(32 * 1024);
     expect(text).not.toMatch(/https?:\/\//);
+    expect(text).not.toMatch(/dlw_[0-9a-f]{12}_/);
   });
 
   it("product pages carry their test ids", () => {
