@@ -1,12 +1,16 @@
 """proc_contracts public contract: tender lots, annual plan items, life-cycle events, alerts."""
+from collections.abc import Sequence
 from datetime import date, datetime
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from pydantic import BaseModel
 
 from kernel.health import ModuleHealth
 from modules.audit.contract import ActorKind
 from modules.identity.contract import SessionRef
+
+if TYPE_CHECKING:
+    from modules.proc_contracts.notify import Notifier
 
 SCHEMA = "proc_contracts"
 
@@ -476,6 +480,35 @@ class NotifyTestResult(BaseModel):
     role: str
     sent: bool
     reason: str | None = None        # not_configured | no_chat_for_role | HTTP 401 | ConnectError ...
+
+
+class FileSender(Protocol):
+    """Port: sends one file with a text caption to the chat configured for a role. Separate from `Notifier`,
+    which stays text-only."""
+    channel: str
+
+    def roles(self) -> frozenset[str]: ...
+    def send_document(self, role: str, filename: str, data: bytes, mime_type: str, caption: str) -> None: ...
+
+
+class BriefingDelivery(BaseModel):
+    """What happened to the morning briefing on its way to the roles. Never carries the text or the audio."""
+    configured: bool
+    channel: Literal["telegram"] = "telegram"
+    sent: list[str] = []             # roles reached
+    failed: dict[str, str] = {}      # role -> safe reason (class name / "HTTP 4xx"), never a token
+    kind: Literal["audio", "text", "none"] = "none"
+
+
+def send_briefing(text: str, roles: Sequence[str] = ("director_general",), *, audio: bytes | None = None,
+                  filename: str = "briefing.wav", mime_type: str = "audio/wav",
+                  sender: FileSender | None = None, notifier: "Notifier | None" = None) -> BriefingDelivery:
+    """Send the morning briefing to `roles`: the audio file with `text` as caption when audio is given, else
+    `text` alone. Not configured: `configured=False` and nothing is tried. Nothing else is sent; the caller
+    adds the BF18 sentence."""
+    from modules.proc_contracts import deliver
+    return deliver.send_briefing(text, roles, audio=audio, filename=filename, mime_type=mime_type,
+                                 sender=sender, notifier=notifier)
 
 
 def notify_alerts(as_of: date | None = None) -> NotificationReport:
