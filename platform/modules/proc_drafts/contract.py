@@ -1,0 +1,162 @@
+"""proc_drafts: the trust gate (#50). Every action with an outside effect waits here as a draft marked
+« projet à valider » until a qualified person validates, edits or discards it (BF18).
+
+Rules kept by this module:
+- A draft is filled by code from facts computed elsewhere (alerts, penalties). No model call is made here, so a
+  confidential document is produced without any data leaving AFI.
+- A person may change only the wording fields of a draft (recipient, subject, an extra paragraph). Computed values
+  (dates, days, amounts, rates) are never editable: they come from code.
+- Validating marks a draft as ready for a person to sign and send. Nothing in Rassed sends, signs, notifies, awards,
+  eliminates or pays: there is no such tool, and none may be added here.
+- Every creation, edit and decision is kept in the draft's history and written to the audit trail.
+"""
+from datetime import datetime
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field
+
+from kernel.health import ModuleHealth
+
+SCHEMA = "proc_drafts"  # PostgreSQL schema owned by this module
+
+DRAFT_LABEL = "projet à valider"
+MAX_LIMIT = 500
+MAX_TEXT_LENGTH = 2000  # an editable wording field, in characters
+
+DraftKind = Literal["reminder_letter", "penalty_letter"]
+DraftStatus = Literal["pending", "validated", "discarded"]
+DraftAction = Literal["created", "edited", "validated", "discarded"]
+
+DRAFT_KINDS: tuple[DraftKind, ...] = ("reminder_letter", "penalty_letter")
+
+# identity role names (strings, as proc_contracts does for alert audiences)
+EDITOR_ROLES = frozenset({"procurement_officer", "committee_secretariat", "director_general"})
+VALIDATOR_ROLES = frozenset({"procurement_officer", "director_general"})
+
+# The wording a person may change, per kind; every other field is computed by code and refused on edit.
+EDITABLE_FIELDS: dict[DraftKind, frozenset[str]] = {
+    "reminder_letter": frozenset({"recipient", "subject", "extra_paragraph"}),
+    "penalty_letter": frozenset({"recipient", "supplier", "subject", "extra_paragraph"}),
+}
+# The fields code must provide when it creates a draft, per kind.
+REQUIRED_FIELDS: dict[DraftKind, frozenset[str]] = {
+    "reminder_letter": frozenset({"tender_label", "milestone_label", "due", "days_left", "level_label",
+                                  "rule_kind", "source"}),
+    "penalty_letter": frozenset({"contract_ref", "tender_label", "due", "delivered", "days_late",
+                                 "amount_excl_vat", "daily_rate", "penalty", "cap", "capped", "formula",
+                                 "source", "sample"}),
+}
+
+
+class Actor(BaseModel):
+    """Who acts: an identity user id and the name shown in the history."""
+    id: str = Field(min_length=1)
+    name: str = Field(min_length=1)
+
+
+class DraftCalculation(BaseModel):
+    """The computation a draft rests on, as the audit trail records it."""
+    name: str = Field(min_length=1)
+    version: str = Field(min_length=1)
+    inputs: dict[str, Any] = Field(default_factory=dict)
+    output: Any = None
+
+
+class Draft(BaseModel):
+    id: int | None = None
+    kind: DraftKind
+    target: str = Field(min_length=1, max_length=200)  # what it is about, e.g. "alert:12", "contract:S-01"
+    title: str = Field(min_length=1, max_length=300)   # French, for the list
+    fields: dict[str, Any]
+    calculation: DraftCalculation | None = None
+    status: DraftStatus = "pending"
+    label: str = DRAFT_LABEL
+    version: int = 1                                   # +1 on every change
+    created_by: str                                    # "system" or a user id
+    created_at: datetime
+    decided_by: str | None = None                      # name of the person who validated or discarded
+    decided_at: datetime | None = None
+    decision_note: str | None = None
+
+
+class DraftEvent(BaseModel):
+    id: int | None = None
+    draft_id: int | None = None
+    at: datetime
+    action: DraftAction
+    actor: str | None = None                           # name; None for the system
+    note: str | None = None
+    version: int
+
+
+class DraftWithHistory(BaseModel):
+    draft: Draft
+    history: list[DraftEvent]
+
+
+class DraftError(Exception):
+    """Base error of the trust gate; messages are French and hold no field value."""
+
+
+class DraftNotFound(DraftError):
+    pass
+
+
+class DraftRejected(DraftError):
+    """The change is not allowed: wrong status, a computed field, a missing field or a concurrent change."""
+
+
+def create_draft(kind: DraftKind, target: str, title: str, fields: dict[str, Any], *,
+                 created_by: str = "system", calculation: DraftCalculation | None = None,
+                 now: datetime | None = None) -> Draft:
+    """Store a pending draft filled by code. One pending draft per (kind, target): the existing one is returned."""
+    from modules.proc_drafts import service
+    return service.create_draft(kind, target, title, fields, created_by=created_by, calculation=calculation,
+                                now=now)
+
+
+def get_draft(draft_id: int) -> DraftWithHistory | None:
+    from modules.proc_drafts import service
+    return service.get_draft(draft_id)
+
+
+def list_drafts(status: DraftStatus | None = None, kind: DraftKind | None = None, target: str | None = None,
+                limit: int = 100) -> list[Draft]:
+    """Newest first."""
+    from modules.proc_drafts import service
+    return service.list_drafts(status, kind, target, limit)
+
+
+def edit_draft(draft_id: int, changes: dict[str, str], actor: Actor, *, note: str | None = None,
+               now: datetime | None = None) -> Draft:
+    """Change wording fields of a pending draft; computed fields are refused."""
+    from modules.proc_drafts import service
+    return service.edit_draft(draft_id, changes, actor, note=note, now=now)
+
+
+def validate_draft(draft_id: int, actor: Actor, *, note: str | None = None, now: datetime | None = None) -> Draft:
+    """A qualified person validates: the draft is ready for a person to sign and send. Nothing is sent."""
+    from modules.proc_drafts import service
+    return service.decide(draft_id, "validated", actor, note=note, now=now)
+
+
+def discard_draft(draft_id: int, actor: Actor, *, note: str | None = None, now: datetime | None = None) -> Draft:
+    from modules.proc_drafts import service
+    return service.decide(draft_id, "discarded", actor, note=note, now=now)
+
+
+def render_document(draft_id: int) -> tuple[str, bytes]:
+    """(file name, .docx bytes) of a draft, built by code; marked « projet à valider » until validated."""
+    from modules.proc_drafts import service
+    return service.render_document(draft_id)
+
+
+def reminder_from_alert(alert_id: int, *, created_by: str = "system") -> Draft:
+    """A reminder letter draft from a stored J120 / checkpoint / art. 72 alert, filled by code."""
+    from modules.proc_drafts import service
+    return service.reminder_from_alert(alert_id, created_by=created_by)
+
+
+def health() -> ModuleHealth:
+    from modules.proc_drafts import service
+    return service.health()
