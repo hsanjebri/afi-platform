@@ -110,6 +110,20 @@ def test_redirect_not_followed(fake):
     assert len(fake.requests) == 1
 
 
+def test_redirect_target_receives_no_request(fake):
+    target = FakeFuseki().start()
+    try:
+        target.replies = [Reply(body=b'{"head": {}, "boolean": true}')]
+        fake.replies = [Reply(status=302, location=f"{target.base_url}/sparql")]
+        with pytest.raises(StoreUnavailable) as info:
+            _store(fake).query(SELECT, max_rows=10)
+        assert info.value.reason == "bad_status"
+        assert len(fake.requests) == 1
+        assert target.requests == []
+    finally:
+        target.stop()
+
+
 def test_oversized_response_refused(fake, monkeypatch):
     monkeypatch.setattr(fuseki_module, "MAX_RESPONSE_BYTES", 1000)
     fake.replies = [Reply(body=b" " * 5000 + b'{"head": {}, "boolean": true}')]

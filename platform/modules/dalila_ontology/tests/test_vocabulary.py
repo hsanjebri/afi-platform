@@ -89,6 +89,34 @@ def test_class_missing_alt_in_one_variety_rejected(tmp_path):
     assert error.value.rule == "alt_missing_in_a_variety"
 
 
+def test_individual_missing_pref_in_one_variety_rejected(tmp_path):
+    raw = _raw()
+    del raw["individuals"]["port"]["pref"]["tr"]
+    with pytest.raises(VocabularyError) as error:
+        _load_raw(raw, tmp_path)
+    assert error.value.rule == "pref_missing_in_a_variety"
+    assert "port" in str(error.value)
+
+
+@pytest.mark.parametrize("variety", ["fr", "ar", "en", "aeb-Latn"])
+def test_individual_missing_alt_in_required_variety_rejected(tmp_path, variety):
+    raw = _raw()
+    del raw["individuals"]["port"]["alt"][variety]
+    with pytest.raises(VocabularyError) as error:
+        _load_raw(raw, tmp_path)
+    assert error.value.rule == "alt_missing_in_fr_ar_en_arabizi"
+    assert "port" in str(error.value)
+
+
+def test_duplicate_alt_label_on_one_resource_and_variety_rejected(tmp_path):
+    raw = _raw()
+    raw["classes"]["Zone"]["alt"]["fr"].append("Zone  Industrielle")
+    with pytest.raises(VocabularyError) as error:
+        _load_raw(raw, tmp_path)
+    assert error.value.rule == "duplicate_alt_label"
+    assert "Zone" in str(error.value)
+
+
 def test_two_pref_labels_same_language_rejected(tmp_path):
     raw = _raw()
     raw["classes"]["Zone"]["pref"]["fr"] = ["zone", "secteur géographique"]
