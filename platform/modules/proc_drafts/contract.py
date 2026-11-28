@@ -4,8 +4,9 @@
 Rules kept by this module:
 - Six kinds of draft exist: reminder_letter, penalty_letter, opening_checklist (the list the commission checks at the
   offer-opening session), opening_minutes (the minutes of that session), dg_synthesis (the one-page synthesis for
-  the Director General), preparation_checklist (the checklist of a tender being prepared, #161) and weekly_brief
-  (the Monday brief, prepared every Monday by a scheduled job). Blanks are shown, never guessed.
+  the Director General), preparation_checklist (the checklist of a tender being prepared, #161), weekly_brief
+  (the Monday brief, prepared every Monday by a scheduled job) and formal_notice (the « mise en demeure » drawn
+  from the execution analysis). Blanks are shown, never guessed.
 - A draft is filled by code from facts computed elsewhere (alerts, penalties, tenders). No model call is made here, so a
   confidential document is produced without any data leaving AFI.
 - A person may change only the wording fields of a draft (recipient, subject, an extra paragraph). Computed values
@@ -28,12 +29,12 @@ MAX_LIMIT = 500
 MAX_TEXT_LENGTH = 2000  # an editable wording field, in characters
 
 DraftKind = Literal["reminder_letter", "penalty_letter", "opening_checklist", "opening_minutes", "dg_synthesis",
-                    "preparation_checklist", "weekly_brief"]
+                    "preparation_checklist", "weekly_brief", "formal_notice"]
 DraftStatus = Literal["pending", "validated", "discarded"]
 DraftAction = Literal["created", "edited", "validated", "discarded"]
 
 DRAFT_KINDS: tuple[DraftKind, ...] = ("reminder_letter", "penalty_letter", "opening_checklist", "opening_minutes",
-                                      "dg_synthesis", "preparation_checklist", "weekly_brief")
+                                      "dg_synthesis", "preparation_checklist", "weekly_brief", "formal_notice")
 
 # identity role names (strings, as proc_contracts does for alert audiences)
 EDITOR_ROLES = frozenset({"procurement_officer", "committee_secretariat", "director_general"})
@@ -50,7 +51,11 @@ EDITABLE_FIELDS: dict[DraftKind, frozenset[str]] = {
     "opening_minutes": frozenset({"observations"}),
     "dg_synthesis": frozenset({"observations"}),
     "preparation_checklist": frozenset({"observations"}),
+<<<<<<< HEAD
     "weekly_brief": frozenset({"observations"}),
+=======
+    "formal_notice": frozenset({"recipient", "supplier", "subject", "extra_paragraph"}),
+>>>>>>> c5daa90 (proc_drafts: formal_notice kind, migration 0005 (#165))
 }
 # The facts both opening documents hold; a None value means "not held" and is shown as a blank.
 _OPENING_FACTS = frozenset({"tender_n", "tender_label", "reference", "object", "nature", "opening", "opening_time",
@@ -72,6 +77,7 @@ REQUIRED_FIELDS: dict[DraftKind, frozenset[str]] = {
                                         "delivery_by", "planned_opening", "budget_line", "in_plan_declared",
                                         "plan_check", "procedure", "committee", "steps", "documents", "citations",
                                         "skipped", "as_of"}),
+<<<<<<< HEAD
     # The Monday brief: the week is Monday..Sunday; every figure is copied from the dashboard's phase 2 charts and
     # from the synthesis, never recomputed here. Sample and simulated sections carry the « simulé » label.
     "weekly_brief": frozenset({
@@ -85,6 +91,15 @@ REQUIRED_FIELDS: dict[DraftKind, frozenset[str]] = {
         "committed_total", "paid_total", "budget_undated",
         "sample_label", "simulated_label",
     }),
+=======
+    # exposure: dict (days, penalty, cap, capped, formula, missing, message; amounts as strings);
+    # recommendations: list of {code, text}; recommended: the analysis itself lists a formal notice
+    "formal_notice": frozenset({"contract_ref", "tender_label", "as_of", "time_consumed", "physical_progress",
+                                "gap_points", "status", "status_label", "status_rule", "threshold_kind",
+                                "threshold_note", "projected_delay_days", "projected_end", "contractual_end",
+                                "contractual_late", "days_past_end", "exposure", "recommendations", "recommended",
+                                "source", "sample"}),
+>>>>>>> c5daa90 (proc_drafts: formal_notice kind, migration 0005 (#165))
 }
 # Kinds only some roles may read; a kind absent here keeps the roles of the route.
 KIND_READERS: dict[DraftKind, frozenset[str]] = {"dg_synthesis": SYNTHESIS_READER_ROLES,
@@ -233,11 +248,18 @@ def dg_synthesis(*, created_by: str = "system", now: datetime | None = None) -> 
     return synthesis.dg_synthesis(created_by, now)
 
 
+<<<<<<< HEAD
 def weekly_brief(*, created_by: str = "system", now: datetime | None = None) -> Draft:
     """The Monday brief draft (« projet à valider »), filled by code from insights.rassed_phase_two and the DG
     synthesis figures. Nothing is sent. Raises DraftRejected when tender data is unavailable."""
     from modules.proc_drafts import weekly
     return weekly.weekly_brief(created_by, now)
+=======
+def fingerprint(fields: dict[str, Any]) -> str:
+    """Short stable hash of computed facts, for a draft target that changes when the facts change (#160, #165)."""
+    from modules.proc_drafts import synthesis
+    return synthesis.fingerprint(fields)
+>>>>>>> c5daa90 (proc_drafts: formal_notice kind, migration 0005 (#165))
 
 
 def health() -> ModuleHealth:
