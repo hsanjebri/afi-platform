@@ -2,8 +2,9 @@
 « projet à valider » until a qualified person validates, edits or discards it (BF18).
 
 Rules kept by this module:
-- Four kinds of draft exist: reminder_letter, penalty_letter, opening_checklist (the list the commission checks at the
-  offer-opening session) and opening_minutes (the minutes of that session). Blanks are shown, never guessed.
+- Five kinds of draft exist: reminder_letter, penalty_letter, opening_checklist (the list the commission checks at the
+  offer-opening session), opening_minutes (the minutes of that session) and dg_synthesis (the one-page synthesis for
+  the Director General). Blanks are shown, never guessed.
 - A draft is filled by code from facts computed elsewhere (alerts, penalties, tenders). No model call is made here, so a
   confidential document is produced without any data leaving AFI.
 - A person may change only the wording fields of a draft (recipient, subject, an extra paragraph). Computed values
@@ -25,15 +26,18 @@ DRAFT_LABEL = "projet à valider"
 MAX_LIMIT = 500
 MAX_TEXT_LENGTH = 2000  # an editable wording field, in characters
 
-DraftKind = Literal["reminder_letter", "penalty_letter", "opening_checklist", "opening_minutes"]
+DraftKind = Literal["reminder_letter", "penalty_letter", "opening_checklist", "opening_minutes", "dg_synthesis"]
 DraftStatus = Literal["pending", "validated", "discarded"]
 DraftAction = Literal["created", "edited", "validated", "discarded"]
 
-DRAFT_KINDS: tuple[DraftKind, ...] = ("reminder_letter", "penalty_letter", "opening_checklist", "opening_minutes")
+DRAFT_KINDS: tuple[DraftKind, ...] = ("reminder_letter", "penalty_letter", "opening_checklist", "opening_minutes",
+                                      "dg_synthesis")
 
 # identity role names (strings, as proc_contracts does for alert audiences)
 EDITOR_ROLES = frozenset({"procurement_officer", "committee_secretariat", "director_general"})
 VALIDATOR_ROLES = frozenset({"procurement_officer", "director_general"})
+# A synthesis holds risk scores: only these roles read one (a copy of the dashboard's risk readers, pinned by a test).
+SYNTHESIS_READER_ROLES = frozenset({"procurement_officer", "committee_secretariat", "director_general"})
 
 # The wording a person may change, per kind; every other field is computed by code and refused on edit.
 EDITABLE_FIELDS: dict[DraftKind, frozenset[str]] = {
@@ -41,6 +45,7 @@ EDITABLE_FIELDS: dict[DraftKind, frozenset[str]] = {
     "penalty_letter": frozenset({"recipient", "supplier", "subject", "extra_paragraph"}),
     "opening_checklist": frozenset({"observations"}),
     "opening_minutes": frozenset({"observations"}),
+    "dg_synthesis": frozenset({"observations"}),
 }
 # The facts both opening documents hold; a None value means "not held" and is shown as a blank.
 _OPENING_FACTS = frozenset({"tender_n", "tender_label", "reference", "object", "nature", "opening", "opening_time",
@@ -54,7 +59,19 @@ REQUIRED_FIELDS: dict[DraftKind, frozenset[str]] = {
                                  "source", "sample"}),
     "opening_checklist": _OPENING_FACTS | {"checks"},
     "opening_minutes": _OPENING_FACTS,
+    "dg_synthesis": frozenset({"as_of", "open_lots", "critical_total", "critical", "not_listed", "uncomputed_total",
+                               "uncomputed", "alerts_total", "alerts_urgent", "alerts", "recommendations",
+                               "recommendations_note"}),
 }
+# Kinds only some roles may read; a kind absent here keeps the roles of the route.
+KIND_READERS: dict[DraftKind, frozenset[str]] = {"dg_synthesis": SYNTHESIS_READER_ROLES}
+
+
+def may_read(kind: DraftKind, roles) -> bool:
+    """Whether a user holding these roles may read a draft of this kind (the route decides for the other kinds)."""
+    allowed = KIND_READERS.get(kind)
+    return allowed is None or bool(allowed & set(roles))
+
 
 
 class Actor(BaseModel):
@@ -182,6 +199,13 @@ def opening_minutes_from_tender(tender_n: int, *, created_by: str = "system",
     """The minutes draft of a tender's opening session; refused while a lot's opening is still in the future."""
     from modules.proc_drafts import service
     return service.opening_minutes_from_tender(tender_n, created_by=created_by, now=now)
+
+
+def dg_synthesis(*, created_by: str = "system", now: datetime | None = None) -> Draft:
+    """The one-page synthesis draft for the Director General, filled by code from the risk and alert figures.
+    Raises DraftRejected when the tender data is unavailable."""
+    from modules.proc_drafts import synthesis
+    return synthesis.dg_synthesis(created_by, now)
 
 
 def health() -> ModuleHealth:

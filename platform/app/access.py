@@ -86,6 +86,7 @@ POLICY: dict[tuple[str, str], Rule] = {
     ("POST", "/drafts/reminders"): DRAFT_EDITORS,
     ("POST", "/drafts/opening-checklists"): DRAFT_EDITORS,
     ("POST", "/drafts/opening-minutes"): DRAFT_EDITORS,
+    ("POST", "/drafts/dg-syntheses"): DRAFT_EDITORS,
     ("POST", "/drafts/{draft_id}/edit"): DRAFT_EDITORS,
     ("POST", "/drafts/{draft_id}/validate"): DRAFT_VALIDATORS,
     ("POST", "/drafts/{draft_id}/discard"): DRAFT_VALIDATORS,

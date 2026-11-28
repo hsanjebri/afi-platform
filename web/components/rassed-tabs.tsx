@@ -10,6 +10,7 @@ const TABS = [
   { href: "/rassed/projets", key: "drafts" },
   { href: "/rassed/execution", key: "execution" },
   { href: "/rassed/legal", key: "legal" },
+  { href: "/rassed/briefing", key: "briefing" },
 ] as const;
 
 /** The screens inside Rassed. */

@@ -4,7 +4,13 @@
  * proc_drafts; this file mirrors them for the screen only, and tests read proc_drafts to keep them equal.
  */
 
-export const DRAFT_KINDS = ["reminder_letter", "penalty_letter", "opening_checklist", "opening_minutes"] as const;
+export const DRAFT_KINDS = [
+  "reminder_letter",
+  "penalty_letter",
+  "opening_checklist",
+  "opening_minutes",
+  "dg_synthesis",
+] as const;
 export type DraftKind = (typeof DRAFT_KINDS)[number];
 export const DRAFT_STATUSES = ["pending", "validated", "discarded"] as const;
 export type DraftStatus = (typeof DRAFT_STATUSES)[number];
@@ -17,6 +23,7 @@ export const EDITABLE_FIELDS: Record<DraftKind, readonly string[]> = {
   penalty_letter: ["recipient", "supplier", "subject", "extra_paragraph"],
   opening_checklist: ["observations"],
   opening_minutes: ["observations"],
+  dg_synthesis: ["observations"],
 };
 
 export const MAX_TEXT_LENGTH = 2000;
