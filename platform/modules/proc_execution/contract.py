@@ -26,6 +26,13 @@ STATE_FR: dict[str, str] = {"on_time": "à temps", "in_progress": "en cours, dan
 RECORDER_ROLES = frozenset({"procurement_officer", "technical"})
 
 
+class Payment(BaseModel):
+    """A payment to the holder (advance, interim or final statement), excluding VAT. Sample data only (« simulé »)."""
+    paid_on: date
+    amount_excl_vat: Decimal = Field(gt=0)
+    label: str = SAMPLE_LABEL
+
+
 class ExecutionContract(BaseModel):
     ref: str
     tender_label: str
@@ -36,7 +43,13 @@ class ExecutionContract(BaseModel):
     delivered: date | None = None         # actual delivery: recorded by a person, else the sample's value
     delivered_source: Literal["sample", "recorded"] | None = None
     suspension_days: int = Field(0, ge=0)
+    payments: list[Payment] = []          # sample payments, oldest first
     sample: bool = True
+    label: str = SAMPLE_LABEL
+
+    def paid(self, as_of: date) -> Decimal:
+        """Total paid on or before `as_of` (a payment dated later is not counted yet)."""
+        return sum((p.amount_excl_vat for p in self.payments if p.paid_on <= as_of), Decimal("0"))
 
 
 class PenaltyLine(BaseModel):

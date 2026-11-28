@@ -15,8 +15,8 @@ from kernel.config import get_settings
 from kernel.health import ModuleHealth
 from modules.audit import contract as audit
 from modules.proc_execution.contract import (
-    MAX_NOTE_LENGTH, SCHEMA, STATE_FR, ContractNotFound, Delivery, DeliveryRejected, ExecutionContract, Exposure,
-    PenaltyLine,
+    MAX_NOTE_LENGTH, SAMPLE_LABEL, SCHEMA, STATE_FR, ContractNotFound, Delivery, DeliveryRejected, ExecutionContract,
+    Exposure, Payment, PenaltyLine,
 )
 from modules.proc_rules import contract as rules
 
@@ -60,20 +60,43 @@ def _reset_memory_store() -> None:
         _memory = None
 
 
-@lru_cache(maxsize=1)
-def _sample() -> tuple[str, tuple[ExecutionContract, ...]]:
-    data = yaml.safe_load(SAMPLE_FILE.read_text(encoding="utf-8"))
-    contracts = tuple(
-        ExecutionContract(ref=c["ref"], tender_label=c["tender_label"], subject=c["subject"],
-                          amount_excl_vat=Decimal(str(c["amount_excl_vat"])), daily_rate=str(c["daily_rate"]),
-                          due=c["due"], delivered=c.get("delivered"),
-                          delivered_source="sample" if c.get("delivered") else None,
-                          suspension_days=int(c.get("suspension_days") or 0))
-        for c in data["contracts"])
+class SampleDataError(ValueError):
+    """The sample file breaks a rule of #57 (label, payments, duplicates)."""
+
+
+def _row_label(row: dict, where: str) -> str:
+    if row.get("label") != SAMPLE_LABEL:
+        raise SampleDataError(f"{where}: every sample row must carry label: {SAMPLE_LABEL}")
+    return SAMPLE_LABEL
+
+
+def parse_sample(data: dict) -> tuple[str, tuple[ExecutionContract, ...]]:
+    """Check and build the sample contracts: every contract and payment labelled « simulé », payments in date
+    order and never above the contract amount, unique refs."""
+    contracts = []
+    for c in data["contracts"]:
+        _row_label(c, f"contract {c.get('ref')}")
+        payments = [Payment(paid_on=p["paid_on"], amount_excl_vat=Decimal(str(p["amount_excl_vat"])),
+                            label=_row_label(p, f"payment of {c['ref']}")) for p in c.get("payments") or []]
+        if [p.paid_on for p in payments] != sorted(p.paid_on for p in payments):
+            raise SampleDataError(f"contract {c['ref']}: payments must be in date order")
+        amount = Decimal(str(c["amount_excl_vat"]))
+        if sum((p.amount_excl_vat for p in payments), Decimal("0")) > amount:
+            raise SampleDataError(f"contract {c['ref']}: payments exceed the contract amount")
+        contracts.append(ExecutionContract(
+            ref=c["ref"], tender_label=c["tender_label"], subject=c["subject"], amount_excl_vat=amount,
+            daily_rate=str(c["daily_rate"]), due=c["due"], delivered=c.get("delivered"),
+            delivered_source="sample" if c.get("delivered") else None,
+            suspension_days=int(c.get("suspension_days") or 0), payments=payments))
     refs = [c.ref for c in contracts]
     if len(refs) != len(set(refs)):
-        raise ValueError("duplicate contract ref in sample_contracts.yaml")
-    return str(data["source"]), contracts
+        raise SampleDataError("duplicate contract ref in sample_contracts.yaml")
+    return str(data["source"]), tuple(contracts)
+
+
+@lru_cache(maxsize=1)
+def _sample() -> tuple[str, tuple[ExecutionContract, ...]]:
+    return parse_sample(yaml.safe_load(SAMPLE_FILE.read_text(encoding="utf-8")))
 
 
 def sample_source() -> str:
