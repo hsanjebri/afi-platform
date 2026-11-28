@@ -100,11 +100,14 @@ casseraient `test_models_are_frozen_and_refuse_unknown_fields`) : `map_views.py`
   (paramétré) et point manquant ; refus zone masquée/inconnue pour les deux routes de zone ; jointure des
   empreintes 0/1/2 + orpheline (comptes numériques) ; `state_code` brut ; contour absent ou non `ok` ;
   refus de `lot_detail` (4 raisons, paramétré) ; `proximity.scope == "zone"` ; `DataNotImported` sur les 4
-  lectures ; toutes les citations dans `EXPOSED_TABLES`.
+  lectures ; `lot_detail` réessaie une fois quand les `run_id` de la fiche et de la proximité diffèrent puis
+  lève `DataChanged` (faux à `run_ids` réglables, comptes d'appels numériques) ; toutes les citations dans
+  `EXPOSED_TABLES`.
 - `test_end_to_end.py` : lecture de carte sur les données synthétiques (codes `[1,3,4,5,7,8]`, zones 3/4 sans
   centre, orphelines, lots 11/12 sans empreinte, zone 3 sans lot).
 - `platform/app/tests/test_api_dalila_map.py` : les 4 routes sur les données synthétiques en base temporaire ;
-  404 inconnu/masqué, raisons de refus des lots, 422, 503 sans import, 403 hors lecteurs, 401 sans session ;
+  404 inconnu/masqué, raisons de refus des lots, 422, 503 sans import, 503 `data_changed` sur les 4 routes
+  (paramétré), 403 hors lecteurs, 401 sans session ;
   aucun champ ni valeur personnelle dans les corps ; le contrôle de fuite mord sur un faux corps.
 - `platform/modules/dalila_tools/tests/test_real_map.py` (marqueur `dalila_dump`) : zones visibles seulement,
   chaque zone visible répond, la jointure des empreintes rend compte de toutes les empreintes, centre
