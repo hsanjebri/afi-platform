@@ -6,12 +6,16 @@ is audited. No model is called; the digest copies stored values field for field.
 
 Rows rejected at parse time are counted in the run's `failures` by class name: a run that read something it could
 not store is `partial`. Health treats `partial` as ok; only `failed` or a stale run degrades it.
+
+Known limit: items first seen in a run killed by the worker's hard time limit stay in a `running` run and appear in
+no digest (the digest follows the last finished run); health reports such a run as degraded.
 """
 from __future__ import annotations
 
 import logging
 import threading
 import time
+import unicodedata
 from collections import Counter
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -214,13 +218,22 @@ def _record(event: audit.AuditEvent) -> None:
         raise DecisionNotAudited() from None
 
 
+def _refused_character(char: str) -> bool:
+    """A control character other than tab and newline, or a lone surrogate (NUL is a control character)."""
+    return char not in "\t\n" and unicodedata.category(char) in ("Cc", "Cs")
+
+
 def decide_item(item_id: int, decision: Decision, actor: Actor, *, note: str | None = None,
                 now: datetime | None = None, store: WatchStore | None = None) -> WatchItem:
     """Accept or reject a pending item. Only an actor holding the legal administrator role decides."""
     if not VALIDATOR_ROLES & actor.roles:
         raise PermissionError("Seul l'administrateur juridique peut valider un avis.")
+    if note is not None:
+        note = note.replace("\r\n", "\n").replace("\r", "\n")  # a line break is text: stored as a newline only
     if note is not None and len(note) > MAX_NOTE_LENGTH:
         raise ValueError(f"La note ne peut pas dépasser {MAX_NOTE_LENGTH} caractères.")
+    if note is not None and any(_refused_character(c) for c in note):
+        raise ValueError("La note contient un caractère non autorisé.")
     st = _use(store)
     item = st.get_item(item_id)
     if item is None:

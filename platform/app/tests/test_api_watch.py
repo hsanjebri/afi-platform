@@ -151,10 +151,14 @@ def test_unknown_item_is_404(monkeypatch):
     assert r.status_code == 404 and r.json()["detail"] == "Élément de veille introuvable."
 
 
-@pytest.mark.parametrize("body", [
-    {}, {"decision": "applied"}, {"decision": "accepted", "extra": 1}, {"decision": "accepted", "note": "x" * 2001},
-    {"decision": "accepted", "note": 5},
-])
+BAD_BODIES = [
+    {"extra": "zorbles"}, {"decision": "zorbles"}, {"decision": "accepted", "extra": "zorbles"},
+    {"decision": "accepted", "note": "zorbles" * 400}, {"decision": "accepted", "note": ["zorbles"]},
+    {"decision": "accepted", "note": {"k": "zorbles"}},
+]
+
+
+@pytest.mark.parametrize("body", BAD_BODIES)
 def test_bad_body_is_422(monkeypatch, body):
     client, _ = as_roles(monkeypatch, "legal_admin")
     target = items(client)["items"][0]["id"]
@@ -181,3 +185,151 @@ def test_health_is_public_and_reports_disabled(monkeypatch):
     get_watch_settings.cache_clear()
     r = TestClient(app).get("/health/proc_watch")
     assert r.status_code == 200 and r.json()["details"]["enabled"] is False
+
+
+# Each layer of the role check on its own: the access-policy guard is opened to every role inside the test, so the
+# route's own check and the actor built from the session are what answer.
+DECISION_ROUTE = ("POST", "/watch/items/{item_id}/decision")
+
+
+def open_policy(monkeypatch):
+    from app import access
+    monkeypatch.setitem(access.POLICY, DECISION_ROUTE, frozenset(ROLES))
+
+
+def pending_ids(client):
+    return {i["id"] for i in items(client)["items"] if i["status"] == "pending"}
+
+
+@pytest.mark.parametrize("role", sorted(set(ROLES) - {"legal_admin"}))
+def test_route_refuses_a_reader_role_without_the_policy_guard(monkeypatch, role):
+    open_policy(monkeypatch)
+    client, _ = as_roles(monkeypatch, role)
+    target = items(client)["items"][0]["id"] if role in READERS else 1
+    calls = []
+    monkeypatch.setattr(service, "decide_item", lambda *a, **k: calls.append(a))
+    r = client.post(f"/watch/items/{target}/decision", json={"decision": "accepted"})
+    assert r.status_code == 403 and calls == []  # refused by the route itself, before the service
+    assert audit.list_events(module="proc_watch") == []
+
+
+def test_actor_roles_come_only_from_the_session_user(monkeypatch):
+    open_policy(monkeypatch)
+    client, user = as_roles(monkeypatch, "procurement_officer")
+    target = items(client)["items"][0]["id"]
+    seen = []
+    real = service.decide_item
+
+    def spy(item_id, decision, actor, **kwargs):
+        seen.append(actor)
+        return real(item_id, decision, actor, **kwargs)
+
+    monkeypatch.setattr(service, "decide_item", spy)
+    # skip the route's own check so the actor reaches the service: the service refuses on the roles it was given
+    from modules.proc_watch.adapters import http
+    monkeypatch.setattr(http, "VALIDATOR_ROLES", frozenset({"procurement_officer"}))
+    r = client.post(f"/watch/items/{target}/decision", json={"decision": "accepted"})
+    assert r.status_code == 403
+    assert len(seen) == 1 and seen[0].roles == frozenset({"procurement_officer"}) and seen[0].id == user.id
+    admin, _ = as_roles(monkeypatch, "legal_admin")
+    assert pending_ids(admin) >= {target}
+    assert audit.list_events(module="proc_watch") == []
+
+
+def test_request_without_a_session_is_401_even_if_the_guard_lets_it_through(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import access
+    monkeypatch.setitem(access.POLICY, DECISION_ROUTE, access.PUBLIC)
+    client = TestClient(app, base_url="https://localhost")
+    r = client.post("/watch/items/1/decision", json={"decision": "accepted"})
+    assert r.status_code == 401
+    assert audit.list_events(module="proc_watch") == []
+
+
+@pytest.mark.parametrize("note", ["a\x00b", "a\ud800b", "a\x01b", "a\x07b", "a\x7fb", "a\x1bb"],
+                         ids=["nul", "lone_surrogate", "soh", "bell", "del", "escape"])
+def test_note_with_nul_surrogate_or_control_character_is_422(monkeypatch, note):
+    import json
+    client, _ = as_roles(monkeypatch, "legal_admin")
+    target = items(client)["items"][0]["id"]
+    before = pending_ids(client)
+    reached = []  # refused at validation: the service is never called
+    monkeypatch.setattr(service, "decide_item", lambda *a, **k: reached.append(a))
+    r = client.post(f"/watch/items/{target}/decision", content=json.dumps({"decision": "accepted", "note": note}),
+                    headers={"content-type": "application/json"})
+    assert r.status_code == 422 and reached == []
+    assert pending_ids(client) == before and audit.list_events(module="proc_watch") == []
+
+
+def test_note_with_tab_and_newline_is_accepted(monkeypatch):
+    client, _ = as_roles(monkeypatch, "legal_admin")
+    target = items(client)["items"][0]["id"]
+    r = client.post(f"/watch/items/{target}/decision", json={"decision": "accepted", "note": "ligne 1\n\tligne 2"})
+    assert r.status_code == 200 and r.json()["decision_note"] == "ligne 1\n\tligne 2"
+
+
+@pytest.mark.parametrize("sent", ["ligne 1\r\nligne 2", "ligne 1\rligne 2", "ligne 1\r\n\rligne 2"],
+                         ids=["crlf", "lone_cr", "crlf_then_cr"])
+def test_note_with_carriage_return_is_accepted_and_stored_with_newlines_only(monkeypatch, sent):
+    client, _ = as_roles(monkeypatch, "legal_admin")
+    target = items(client)["items"][0]["id"]
+    r = client.post(f"/watch/items/{target}/decision", json={"decision": "accepted", "note": sent})
+    assert r.status_code == 200
+    expected = sent.replace("\r\n", "\n").replace("\r", "\n")
+    assert r.json()["decision_note"] == expected and "\r" not in r.json()["decision_note"]
+
+
+def test_note_text_is_in_no_log_record_and_not_in_the_audit_entry(monkeypatch, caplog):
+    import logging
+    client, _ = as_roles(monkeypatch, "legal_admin")
+    target = items(client)["items"][0]["id"]
+    note = "zorbles-confidentiel-note-9137"
+    with caplog.at_level(logging.DEBUG):
+        logging.getLogger().setLevel(logging.DEBUG)
+        r = client.post(f"/watch/items/{target}/decision", json={"decision": "rejected", "note": note})
+    assert r.status_code == 200 and r.json()["decision_note"] == note
+    assert caplog.records, "the capture saw no record at all"
+    for record in caplog.records:
+        assert note not in record.getMessage() and note not in str(record.args) and note not in caplog.text
+    events = audit.list_events(f"watch_item:{target}", module="proc_watch")
+    assert len(events) == 1 and note not in events[0].model_dump_json()
+
+
+def _unredacted_handler(monkeypatch):
+    """The framework's own 422 handler, which echoes the submitted value: puts the redaction out of the way."""
+    from fastapi.exception_handlers import request_validation_exception_handler
+    from fastapi.exceptions import RequestValidationError
+    monkeypatch.setitem(app.exception_handlers, RequestValidationError, request_validation_exception_handler)
+    monkeypatch.setattr(app, "middleware_stack", None)  # the handler table is read when the stack is built
+
+
+@pytest.mark.parametrize("body", BAD_BODIES)
+def test_bad_body_echo_check_can_fail(monkeypatch, body):
+    client, _ = as_roles(monkeypatch, "legal_admin")
+    target = items(client)["items"][0]["id"]
+    _unredacted_handler(monkeypatch)
+    r = client.post(f"/watch/items/{target}/decision", json=body)
+    assert r.status_code == 422 and "zorbles" in r.text  # without the redaction the value comes back
+
+
+@pytest.mark.parametrize("bad", ["\x00", "\ud800", "\x01", "\x7f", "\x07"], ids=["nul", "surrogate", "soh", "del", "bell"])
+def test_refused_note_text_is_not_in_the_422_body(monkeypatch, bad):
+    import json
+    client, _ = as_roles(monkeypatch, "legal_admin")
+    target = items(client)["items"][0]["id"]
+    note = f"zorbles-secret-note{bad}"
+    reached = []
+    monkeypatch.setattr(service, "decide_item", lambda *a, **k: reached.append(a))
+    r = client.post(f"/watch/items/{target}/decision", content=json.dumps({"decision": "accepted", "note": note}),
+                    headers={"content-type": "application/json"})
+    assert r.status_code == 422 and reached == []
+    assert "zorbles" not in r.text and "secret" not in r.text
+    assert all(e["loc"][:2] == ["body", "note"] for e in r.json()["detail"])
+    if bad != "\ud800":  # a lone surrogate is refused by the framework's own parsing; the others by the body model
+        assert [e["type"] for e in r.json()["detail"]] == ["value_error"]
+    if bad == "\ud800":
+        return  # the framework's own handler cannot even encode a lone surrogate in its echo
+    _unredacted_handler(monkeypatch)
+    again = client.post(f"/watch/items/{target}/decision", content=json.dumps({"decision": "accepted", "note": note}),
+                        headers={"content-type": "application/json"})
+    assert again.status_code == 422 and "zorbles-secret-note" in again.text  # the check can fail
