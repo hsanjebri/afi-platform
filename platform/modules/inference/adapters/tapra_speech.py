@@ -74,10 +74,16 @@ def parse_retry_after(value: str | None) -> float | None:
 
 
 def _wav_ok(audio: bytes) -> bool:
+    """A mono 16-bit 16 kHz WAV that carries every frame its header declares: a header alone is silence."""
     try:
         with wave.open(io.BytesIO(audio), "rb") as clip:
-            return (clip.getnchannels() == 1 and clip.getsampwidth() == 2
-                    and clip.getframerate() == TAPRA_SAMPLE_RATE)
+            if (clip.getnchannels() != 1 or clip.getsampwidth() != 2
+                    or clip.getframerate() != TAPRA_SAMPLE_RATE):
+                return False
+            frames = clip.getnframes()
+            if frames <= 0:
+                return False
+            return len(clip.readframes(frames)) == frames * clip.getsampwidth() * clip.getnchannels()
     except (wave.Error, EOFError):
         return False
 

@@ -220,6 +220,26 @@ def test_wrong_sample_rate_is_invalid_response():
     assert exc.value.kind == "invalid_response"
 
 
+def test_header_only_wav_is_invalid_response():
+    # 44 bytes of header, zero frames: a WAV that is valid metadata and pure silence.
+    body = wav(frames=0)
+    assert len(body) == 44
+    with FakeHTTPServer(Respond(200, body=body)) as server:
+        with pytest.raises(ProviderError) as exc:
+            adapter(server).speak(speak_call(), budget())
+    assert exc.value.kind == "invalid_response"
+
+
+def test_truncated_wav_is_invalid_response():
+    # The header still declares 160 frames; the body stops after 80.
+    body = wav()[:44 + 80 * 2]
+    assert len(body) < len(wav())
+    with FakeHTTPServer(Respond(200, body=body)) as server:
+        with pytest.raises(ProviderError) as exc:
+            adapter(server).speak(speak_call(), budget())
+    assert exc.value.kind == "invalid_response"
+
+
 def test_oversize_body_is_invalid_response():
     body = b"RIFF" + b"\x00" * (4_194_304 + 8)
     with FakeHTTPServer(Respond(200, body=body)) as server:
