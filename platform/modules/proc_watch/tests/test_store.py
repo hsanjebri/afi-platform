@@ -6,7 +6,7 @@ from datetime import UTC, date, datetime, timedelta
 import pytest
 from sqlalchemy import Engine, Table, inspect, text
 from sqlalchemy.dialects import postgresql
-from sqlalchemy.exc import DataError
+from sqlalchemy.exc import DataError, DBAPIError
 
 from kernel import migrations
 from kernel.db import db_available
@@ -15,6 +15,7 @@ from modules.proc_watch.adapters import sql
 from modules.proc_watch.adapters.memory import MemoryWatchStore
 from modules.proc_watch.adapters.sql import SqlWatchStore
 from modules.proc_watch.contract import Actor, ItemNotFound, PortalEntry, RunReport, StoreRefused
+from modules.proc_watch.store import WatchStore
 
 NOW = datetime(2026, 11, 28, 8, 0, tzinfo=UTC)
 LATER = NOW + timedelta(hours=1)
@@ -22,6 +23,39 @@ ADMIN = Actor(id="u-admin", name="Administrateur juridique")
 OTHER = Actor(id="u-other", name="Autre administrateur")
 
 needs_db = [pytest.mark.integration, pytest.mark.skipif(not db_available(), reason="PostgreSQL not reachable")]
+
+
+# Raw statements the triggers refuse (all with SQLSTATE 42501), with the trigger's message and the triggers
+# that produce the refusal (a cascading TRUNCATE reaches the tables that reference the first one).
+_ITEMS_TRUNCATE = [("items_no_truncate", "items"), ("item_changes_no_truncate", "item_changes")]
+_ALL_TRUNCATE = [("runs_no_truncate", "runs"), *_ITEMS_TRUNCATE]
+_CHANGES = ("item_changes_immutable", "item_changes")
+REFUSED = [
+    ("DELETE FROM proc_watch.items WHERE id = :decided", "proc_watch.items refuses DELETE"),
+    ("TRUNCATE proc_watch.items CASCADE", "proc_watch.items refuses TRUNCATE"),
+    ("UPDATE proc_watch.items SET decision_note = 'réécrit' WHERE id = :decided",
+     "proc_watch.items: a decided item is immutable"),
+    ("UPDATE proc_watch.items SET status = 'rejected' WHERE id = :decided",
+     "proc_watch.items: a decided item is immutable"),
+    ("DELETE FROM proc_watch.item_changes", "proc_watch.item_changes refuses DELETE"),
+    ("TRUNCATE proc_watch.item_changes", "proc_watch.item_changes refuses TRUNCATE"),
+    ("UPDATE proc_watch.item_changes SET value = 'x'", "proc_watch.item_changes refuses UPDATE"),
+    ("DELETE FROM proc_watch.runs", "proc_watch.runs refuses DELETE"),
+    ("TRUNCATE proc_watch.runs CASCADE", "proc_watch.runs refuses TRUNCATE"),
+    ("UPDATE proc_watch.runs SET status = 'failed'", "proc_watch.runs: a finished run is immutable"),
+]
+TRIGGERS = {
+    REFUSED[0][0]: [("items_no_delete", "items")],
+    REFUSED[1][0]: _ITEMS_TRUNCATE,
+    REFUSED[2][0]: [("items_update_guard", "items")],
+    REFUSED[3][0]: [("items_update_guard", "items")],
+    REFUSED[4][0]: [_CHANGES],
+    REFUSED[5][0]: [("item_changes_no_truncate", "item_changes")],
+    REFUSED[6][0]: [_CHANGES],
+    REFUSED[7][0]: [("runs_no_delete", "runs")],
+    REFUSED[8][0]: _ALL_TRUNCATE,
+    REFUSED[9][0]: [("runs_update_guard", "runs")],
+}
 
 
 @pytest.fixture
@@ -132,23 +166,8 @@ def test_decided_item_is_immutable(store):
     assert store.decide(item.id, "accepted", OTHER, "encore", LATER) is None
     kept = store.get_item(item.id)
     assert (kept.status, kept.decided_by_id, kept.decision_note) == ("accepted", "u-admin", "ok")
-    with pytest.raises(StoreRefused):
-        store.raw_update(item.id, decision_note="réécrit")
-    with pytest.raises(StoreRefused):
-        store.raw_update(item.id, status="pending")
     store.note_change(item.id, "title", "Titre revu", run, LATER)  # a change note can still be appended
     assert store.get_item(item.id).changes[0].value == "Titre revu"
-
-
-def test_pending_item_data_fields_are_immutable(store):
-    run = store.start_run(NOW)
-    item, _ = store.insert_item(entry(), run, NOW)
-    for field, value in [("title", "Autre"), ("reference", "X"), ("published_on_text", "2026-01-01"),
-                         ("published_on", date(2026, 1, 1)), ("excerpt", "Autre"),
-                         ("link", "https://portal.example.test/other"), ("first_seen_at", LATER), ("run_id", 99)]:
-        with pytest.raises(StoreRefused):
-            store.raw_update(item.id, **{field: value})
-    assert store.get_item(item.id) == item
 
 
 def test_run_lock_is_exclusive(store):
@@ -179,12 +198,29 @@ def test_finish_run_only_from_running(store):
     assert store.last_run().run_id == second and store.last_finished_run().run_id == run
 
 
-def test_items_are_never_deleted(store):
+@pytest.mark.parametrize("cls", [MemoryWatchStore, SqlWatchStore])
+def test_store_exposes_no_way_to_update_or_delete_an_item(cls):
+    public = {name for name in dir(cls) if not name.startswith("_") and callable(getattr(cls, name))}
+    assert public == set(WatchStore.__protocol_attrs__)
+    assert not {n for n in public if n.startswith(("raw", "update", "delete", "remove", "truncate", "purge"))}
+
+
+def test_memory_store_hands_out_copies():
+    store = MemoryWatchStore()
     run = store.start_run(NOW)
     item, _ = store.insert_item(entry(), run, NOW)
-    with pytest.raises(StoreRefused):
-        store.raw_delete(item.id)
-    assert store.get_item(item.id) is not None
+    store.note_change(item.id, "title", "Titre revu", run, NOW)
+    store.decide(item.id, "accepted", ADMIN, "ok", LATER)
+    for got in (store.get_item(item.id), store.list_items(None, 50)[0], store.items_first_seen_in(run)[0]):
+        got.title = "Modifié"
+        got.status = "pending"
+        got.decision_note = "réécrit"
+        got.changes.append(got.changes[0].model_copy(update={"value": "ajouté"}))
+        got.changes[0].value = "réécrit"
+    kept = store.get_item(item.id)
+    assert (kept.title, kept.status, kept.decision_note) == ("Avis fictif 1", "accepted", "ok")
+    assert [c.value for c in kept.changes] == ["Titre revu"]
+    assert store.count_pending() == 0
 
 
 # ---- SQL only -----------------------------------------------------------------------
@@ -193,26 +229,56 @@ def test_items_are_never_deleted(store):
 @pytest.mark.integration
 @pytest.mark.skipif(not db_available(), reason="PostgreSQL not reachable")
 class TestSql:
-    def test_rows_refuse_delete_and_truncate(self, sql_store, engine):
+    def _seed(self, sql_store):
+        """One run, one pending item with a change, plus a decided item and a finished run."""
         run = sql_store.start_run(NOW)
-        item, _ = sql_store.insert_item(entry(), run, NOW)
+        item, _ = sql_store.insert_item(entry(1), run, NOW)
+        decided, _ = sql_store.insert_item(entry(2), run, NOW)
         sql_store.note_change(item.id, "title", "Titre revu", run, NOW)
+        sql_store.decide(decided.id, "accepted", ADMIN, "ok", LATER)
         sql_store.finish_run(run, report(run))
-        statements = [
-            "DELETE FROM proc_watch.items", "TRUNCATE proc_watch.items CASCADE",
-            "DELETE FROM proc_watch.item_changes", "TRUNCATE proc_watch.item_changes",
-            "UPDATE proc_watch.item_changes SET value = 'x'",
-            "DELETE FROM proc_watch.runs", "TRUNCATE proc_watch.runs CASCADE",
-            "UPDATE proc_watch.runs SET status = 'failed'",
-        ]
-        for statement in statements:
-            with pytest.raises(Exception) as refused, engine.begin() as conn:
-                conn.execute(text(statement))
-            assert "InsufficientPrivilege" in type(refused.value.orig).__name__, statement
+        return item.id, decided.id
+
+    def _counts(self, engine):
         with engine.connect() as conn:
-            counts = [conn.execute(text(f"SELECT count(*) FROM proc_watch.{t}")).scalar_one()
-                      for t in ("items", "item_changes", "runs")]
-        assert counts == [1, 1, 1]
+            return [conn.execute(text(f"SELECT count(*) FROM proc_watch.{t}")).scalar_one()
+                    for t in ("items", "item_changes", "runs")]
+
+    @pytest.mark.parametrize("statement, message", REFUSED)
+    def test_triggers_refuse_raw_statements(self, sql_store, engine, statement, message):
+        item_id, decided_id = self._seed(sql_store)
+        before = self._counts(engine)
+        with pytest.raises(DBAPIError) as refused, engine.begin() as conn:
+            conn.execute(text(statement), {"pending": item_id, "decided": decided_id})
+        assert refused.value.orig.sqlstate == "42501", statement
+        assert refused.value.orig.diag.message_primary == message, statement
+        assert self._counts(engine) == before == [2, 1, 1]
+        kept = sql_store.get_item(decided_id)
+        assert (kept.status, kept.decision_note, kept.title) == ("accepted", "ok", "Avis fictif 2")
+        assert sql_store.get_item(item_id).title == "Avis fictif 1"
+
+    @pytest.mark.parametrize("statement, message", REFUSED)
+    def test_each_refusal_comes_from_its_trigger(self, sql_store, engine, statement, message):
+        """Drop the triggers inside one transaction: the same statement then goes through (rolled back after)."""
+        item_id, decided_id = self._seed(sql_store)
+        with engine.connect() as conn:
+            for trigger, table in TRIGGERS[statement]:
+                conn.execute(text(f"DROP TRIGGER {trigger} ON proc_watch.{table}"))
+            conn.execute(text(statement), {"pending": item_id, "decided": decided_id})  # no refusal now
+            conn.rollback()
+        assert self._counts(engine) == [2, 1, 1]
+
+    @pytest.mark.parametrize("assignment", [
+        "title = 'Autre'", "reference = 'X'", "published_on_text = '2026-01-01'", "published_on = '2026-01-01'",
+        "excerpt = 'Autre'", "link = 'https://portal.example.test/other'", "first_seen_at = now()", "run_id = 99"])
+    def test_pending_item_data_fields_are_immutable(self, sql_store, engine, assignment):
+        item_id, _ = self._seed(sql_store)
+        before = sql_store.get_item(item_id)
+        with pytest.raises(DBAPIError) as refused, engine.begin() as conn:
+            conn.execute(text(f"UPDATE proc_watch.items SET {assignment} WHERE id = :id"), {"id": item_id})
+        assert refused.value.orig.sqlstate == "42501"
+        assert refused.value.orig.diag.message_primary == "proc_watch.items: the data fields are immutable"
+        assert sql_store.get_item(item_id) == before
 
     def test_concurrent_same_link_is_one_item(self, sql_store):
         run = sql_store.start_run(NOW)
@@ -235,23 +301,32 @@ class TestSql:
         assert len(sql_store.list_items(None, 50)) == 1
 
     def test_concurrent_decisions_one_wins(self, sql_store):
-        run = sql_store.start_run(NOW)
-        item, _ = sql_store.insert_item(entry(), run, NOW)
-        barrier = threading.Barrier(2)
-        results = {}
+        for round_ in range(5):
+            run = sql_store.start_run(NOW)
+            item, _ = sql_store.insert_item(entry(round_ + 1), run, NOW)
+            barrier = threading.Barrier(2)
+            results, errors = {}, []
 
-        def decide(name, decision, actor):
-            barrier.wait(timeout=10)
-            results[name] = sql_store.decide(item.id, decision, actor, name, LATER)
+            def decide(name, decision, actor):
+                try:
+                    barrier.wait(timeout=10)
+                    results[name] = sql_store.decide(item.id, decision, actor, name, LATER)
+                except Exception as exc:  # noqa: BLE001
+                    errors.append(exc)
 
-        threads = [threading.Thread(target=decide, args=("a", "accepted", ADMIN)),
-                   threading.Thread(target=decide, args=("b", "rejected", OTHER))]
-        [t.start() for t in threads]
-        [t.join(timeout=30) for t in threads]
-        winners = [k for k, v in results.items() if v is not None]
-        assert len(winners) == 1
-        kept = sql_store.get_item(item.id)
-        assert kept.decision_note == winners[0] and kept.status == results[winners[0]].status
+            threads = [threading.Thread(target=decide, args=("a", "accepted", ADMIN)),
+                       threading.Thread(target=decide, args=("b", "rejected", OTHER))]
+            [t.start() for t in threads]
+            [t.join(timeout=30) for t in threads]
+            assert errors == []
+            assert sorted(results) == ["a", "b"]
+            winners = [k for k, v in results.items() if v is not None]
+            assert len(winners) == 1  # exactly one decision is applied, the other gets None
+            loser = "b" if winners[0] == "a" else "a"
+            assert results[loser] is None
+            kept = sql_store.get_item(item.id)
+            assert kept.decision_note == winners[0] and kept.status == results[winners[0]].status
+            assert kept.decided_by_id == ("u-admin" if winners[0] == "a" else "u-other")
 
     def test_failed_insert_leaves_other_items_intact(self, sql_store):
         run = sql_store.start_run(NOW)
