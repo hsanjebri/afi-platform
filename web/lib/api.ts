@@ -79,3 +79,16 @@ export async function apiPostNoContent(path: string, body: unknown): Promise<Pos
   if (!res.ok) return { ok: false, status: res.status };
   return { ok: true };
 }
+
+/**
+ * GET a file from the platform API on the server (a Word draft), for a route handler to pass on. Returns the
+ * API's response as is, or null when the API could not be reached. The browser never calls the API directly.
+ */
+export async function apiDownload(path: string): Promise<Response | null> {
+  const { url, headers } = await target(path);
+  try {
+    return await fetch(url, { cache: "no-store", headers });
+  } catch {
+    return null;
+  }
+}

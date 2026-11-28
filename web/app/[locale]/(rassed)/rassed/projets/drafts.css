@@ -1,0 +1,354 @@
+/* ---------- Drafts to validate, the trust gate (#50) ---------- */
+.drafts {
+  display: grid;
+  gap: var(--space-6);
+  max-width: 68rem;
+}
+
+.draft-pagehead h2,
+.draft-head h2 {
+  margin: 0;
+  font-size: var(--step-2);
+  color: var(--fir);
+}
+
+.draft-head {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.draft-meta,
+.drafts-meta {
+  margin: 0;
+  font-size: var(--step--1);
+  color: var(--text-muted);
+}
+
+.draft-meta a,
+.drafts-meta a {
+  color: var(--ochre);
+  font-weight: 600;
+}
+
+/* The stamp a draft carries until a person decides: an inked frame, tilted like a rubber stamp on paper */
+.draft-stamp {
+  justify-self: start;
+  display: inline-block;
+  padding: 2px var(--space-2);
+  font-size: var(--step--1);
+  font-weight: 700;
+  border: 2px solid currentcolor;
+  border-radius: var(--radius-control);
+  white-space: nowrap;
+}
+
+.stamp-pending {
+  color: #a04e12;
+  transform: rotate(-2deg);
+}
+
+.stamp-validated {
+  color: #007a2f;
+}
+
+.stamp-discarded {
+  color: var(--text-muted);
+}
+
+.drafts-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  padding-block-end: var(--space-2);
+  border-block-end: 1px solid var(--plot-line);
+  font-weight: 600;
+}
+
+.drafts-filter a {
+  color: var(--text-muted);
+  text-decoration: none;
+  padding-block-end: var(--space-1);
+}
+
+.drafts-filter a[aria-current="page"] {
+  color: var(--fir);
+  border-block-end: 3px solid var(--fir);
+}
+
+.drafts-list {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  background: var(--white);
+  border: 1px solid var(--plot-line);
+}
+
+.drafts-row {
+  display: grid;
+  grid-template-columns: 9.5rem minmax(0, 1fr);
+  gap: var(--space-1) var(--space-4);
+  align-items: baseline;
+  padding: var(--space-4);
+  border-block-end: 1px solid var(--afi-grey-1);
+}
+
+.drafts-row:last-child {
+  border-block-end: 0;
+}
+
+.drafts-row .drafts-meta {
+  grid-column: 2;
+}
+
+.drafts-title {
+  font-weight: 700;
+  color: var(--fir);
+}
+
+.drafts-h3 {
+  margin: 0 0 var(--space-3);
+  font-size: var(--step-0);
+  color: var(--fir);
+}
+
+.draft-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: var(--space-6);
+  align-items: start;
+}
+
+@media (max-width: 52rem) {
+  .draft-grid,
+  .drafts-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .drafts-row .drafts-meta {
+    grid-column: 1;
+  }
+}
+
+.draft-facts {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: var(--step--1);
+}
+
+.draft-facts div {
+  display: grid;
+  grid-template-columns: minmax(8rem, 1fr) minmax(0, 2fr);
+  gap: var(--space-3);
+  padding-block-end: var(--space-2);
+  border-block-end: 1px solid var(--afi-grey-1);
+}
+
+.draft-facts dt {
+  font-weight: 700;
+}
+
+.draft-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.draft-facts ul {
+  margin: 0;
+  padding-inline-start: var(--space-4);
+}
+
+.draft-blank {
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+html[dir="rtl"] .draft-blank {
+  font-style: normal;
+}
+
+.draft-small {
+  margin: var(--space-3) 0 0;
+  font-size: var(--step--1);
+  color: var(--text-muted);
+}
+
+.draft-edit,
+.draft-confirm,
+.draft-prepare {
+  display: grid;
+  gap: var(--space-2);
+  font-size: var(--step--1);
+}
+
+.draft-field {
+  display: grid;
+  gap: var(--space-1);
+  font-weight: 600;
+}
+
+.draft-field textarea,
+.draft-note,
+.draft-confirm textarea,
+.draft-prepare select,
+.draft-prepare input {
+  font: inherit;
+  font-weight: 400;
+  padding: var(--space-2);
+  border: 1px solid var(--plot-line);
+  border-radius: var(--radius-control);
+  background: var(--white);
+}
+
+.draft-field textarea {
+  resize: vertical;
+}
+
+.draft-prepare {
+  grid-template-columns: max-content minmax(0, 18rem);
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.draft-prepare .draft-btn,
+.draft-prepare .draft-error {
+  grid-column: 1 / -1;
+}
+
+.draft-confirm {
+  padding: var(--space-4);
+  background: var(--paper);
+  border-inline-start: 3px solid var(--fir);
+}
+
+.draft-confirm-text {
+  margin: 0;
+  font-size: var(--step-0);
+  font-weight: 700;
+  color: var(--fir);
+}
+
+.draft-explain {
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.draft-error {
+  margin: 0;
+  color: var(--boundary);
+  font-weight: 600;
+}
+
+.draft-actions,
+.draft-decide {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.draft-btn,
+.draft-primary {
+  justify-self: start;
+  font: inherit;
+  font-size: var(--step--1);
+  font-weight: 700;
+  padding: var(--space-2) var(--space-4);
+  border: 1.5px solid var(--fir);
+  border-radius: var(--radius-control);
+  background: var(--white);
+  color: var(--fir);
+  cursor: pointer;
+  transition:
+    background-color 150ms ease,
+    transform 160ms var(--ease-out);
+}
+
+.draft-primary {
+  background: var(--fir);
+  color: var(--on-fir);
+}
+
+.draft-btn.draft-discard {
+  border-color: var(--text-muted);
+  color: var(--text-muted);
+}
+
+.draft-btn:active,
+.draft-primary:active {
+  transform: scale(0.97);
+}
+
+.draft-btn:disabled,
+.draft-primary:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+.draft-link {
+  font: inherit;
+  font-weight: 600;
+  color: var(--ochre);
+  background: none;
+  border: 0;
+  padding: 0;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.draft-download {
+  display: inline-block;
+  margin-block-start: var(--space-4);
+  font-size: var(--step--1);
+  font-weight: 700;
+  color: var(--ochre);
+}
+
+.draft-done {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-inline-start: 3px solid #007a2f;
+  background: #eef7f1;
+  font-weight: 600;
+}
+
+.draft-log {
+  font-size: var(--step--1);
+}
+
+.draft-log summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--fir);
+}
+
+.draft-log ol {
+  display: grid;
+  gap: var(--space-2);
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.draft-log li {
+  display: grid;
+  padding-inline-start: var(--space-3);
+  border-inline-start: 2px solid var(--plot-line);
+}
+
+.draft-log-what {
+  font-weight: 600;
+}
+
+.draft-log-meta,
+.draft-log-note {
+  color: var(--text-muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stamp-pending {
+    transform: none;
+  }
+}
