@@ -28,6 +28,9 @@ os.environ["AUDIT_STORE"] = "memory"
 os.environ["DRAFTS_STORE"] = "memory"
 # nor recorded delivery dates
 os.environ["EXECUTION_STORE"] = "memory"
+# the suite never sends a real Telegram message, whatever a developer .env holds
+os.environ["TELEGRAM_BOT_TOKEN"] = ""
+os.environ["TELEGRAM_CHAT_IDS"] = ""
 
 _REAL_SETTINGS = pytest.StashKey[object]()
 _SYNTHETIC_DIR = pytest.StashKey[Path]()

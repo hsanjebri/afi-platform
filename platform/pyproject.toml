@@ -27,6 +27,7 @@ dependencies = [
     "packaging>=23",            # needed by kombu's redis transport (celery worker)
     "h11>=0.14",
     "python-docx>=1.1",         # Word drafts filled by code, never by a model (proc_drafts)
+    "httpx>=0.27",              # Telegram alert notifications (proc_contracts.adapters.telegram)
 ]
 
 [project.optional-dependencies]
