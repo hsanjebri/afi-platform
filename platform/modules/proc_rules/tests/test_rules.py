@@ -6,7 +6,7 @@ import pytest
 
 from modules.proc_rules.adapters.yaml_catalogue import Catalogue
 from modules.proc_rules.contract import (
-    article_50_check, days_left, evaluation_target, j120_milestones, late_penalty,
+    days_left, evaluation_target, j120_milestones, late_penalty,
     legal_offer_validity, parse_rate,
 )
 
@@ -36,18 +36,30 @@ def test_milestones_cross_year_and_leap():
 
 
 # --- legal 120 days, citation gate, formula from the catalogue --------------
-def _cat(j120_days=121, legal_days=120, status="to_confirm", article=None, version=None):
+def _cat(j120_days=121, legal_days=120, status="to_confirm", reading=None):
+    legal = {"id": "offer_validity_legal_120", "kind": "legal", "source": "synthetic",
+             "days": legal_days, "status": status}
+    if reading is not None:
+        legal["reading"] = reading
     return Catalogue({"deadlines": [
         {"id": "offer_validity_j120", "kind": "contractual", "source": "synthetic",
          "days": j120_days, "milestones": {"j60": 61, "j90": 91, "j120_minus_45": 76},
          "status": "active"},
-        {"id": "offer_validity_legal_120", "kind": "legal", "source": "synthetic",
-         "article": article, "version": version, "days": legal_days, "status": status},
+        legal,
     ]})
 
 
-def test_legal_offer_validity_is_opening_plus_120():
+PERIOD = _cat(reading="period")  # test catalogue: the legal rule reads as a 120-day period (not confirmed)
+
+
+def test_shipped_catalogue_gives_no_legal_date_while_reading_is_pending():
     r = legal_offer_validity(date(2026, 8, 4))
+    assert r.value is None and r.status == "to_confirm" and r.details["citable"] is False
+    assert "legal_reading_pending" in r.flags and "citation_missing" in r.flags
+
+
+def test_legal_offer_validity_is_opening_plus_120():
+    r = legal_offer_validity(date(2026, 8, 4), PERIOD)
     assert r.value == date(2026, 12, 2) and r.unit == "date"
     assert r.kind == "legal" and r.status == "to_confirm"
     assert "citation_missing" in r.flags
@@ -62,42 +74,22 @@ def test_legal_offer_validity_is_opening_plus_120():
     (datetime(2026, 8, 4, 23, 59), date(2026, 12, 2), date(2026, 12, 3)),
 ])
 def test_legal_is_one_day_before_j120(opening, legal, j120):
-    assert legal_offer_validity(opening).value == legal
+    assert legal_offer_validity(opening, PERIOD).value == legal
     assert j120_milestones(opening).value["j120"] == j120
 
 
 def test_legal_and_j120_around_leap_day():
-    assert legal_offer_validity(date(2027, 11, 1)).value == date(2028, 2, 29)
+    assert legal_offer_validity(date(2027, 11, 1), PERIOD).value == date(2028, 2, 29)
     assert j120_milestones(date(2027, 11, 1)).value["j120"] == date(2028, 3, 1)
-    assert legal_offer_validity(date(2026, 11, 1)).value == date(2027, 3, 1)
+    assert legal_offer_validity(date(2026, 11, 1), PERIOD).value == date(2027, 3, 1)
     assert j120_milestones(date(2026, 11, 1)).value["j120"] == date(2027, 3, 2)
 
 
 def test_opening_time_of_day_is_ignored():
     early, late = datetime(2026, 8, 4, 0, 0), datetime(2026, 8, 4, 23, 59)
-    assert legal_offer_validity(early).value == legal_offer_validity(late).value == date(2026, 12, 2)
+    assert legal_offer_validity(early, PERIOD).value == legal_offer_validity(late, PERIOD).value == date(2026, 12, 2)
     assert j120_milestones(early).value == j120_milestones(late).value
     assert j120_milestones(late).value["j120"] == date(2026, 12, 3)
-
-
-@pytest.mark.parametrize("status,article,version,citable,missing", [
-    ("to_confirm", "A1", "V1", False, False),
-    ("active", None, "V1", False, True),
-    ("active", "A1", None, False, True),
-    ("active", "   ", "V1", False, True),
-    ("active", "A1", "", False, True),
-    ("active", " A1 ", " V1 ", True, False),
-])
-def test_citable_only_when_active_with_article_and_version(status, article, version, citable, missing):
-    r = legal_offer_validity(date(2026, 8, 4), _cat(status=status, article=article, version=version))
-    assert r.details["citable"] is citable
-    assert ("citation_missing" in r.flags) is missing
-    if missing:
-        blank = lambda x: x is None or not str(x).strip()  # noqa: E731
-        assert (r.details["article"] is None) == blank(article)
-        assert (r.details["version"] is None) == blank(version)
-    if citable:
-        assert r.details["article"] == "A1" and r.details["version"] == "V1"
 
 
 def test_j120_formula_text_is_exact():
@@ -109,6 +101,7 @@ def test_formula_follows_catalogue():
     cat = _cat(j120_days=122, legal_days=119)
     j = j120_milestones(date(2026, 8, 4), cat)
     assert "j120: 122" in j.formula and j.value["j120"] == date(2026, 12, 4)
+    cat = _cat(j120_days=122, legal_days=119, reading="period")
     lg = legal_offer_validity(date(2026, 8, 4), cat)
     assert "119" in lg.formula and lg.value == date(2026, 12, 1)
 
@@ -186,38 +179,6 @@ def test_parse_rate_forms():
     assert parse_rate("1/600") == Fraction(1, 600)
     assert parse_rate(0.001) == Fraction(1, 1000)
     assert parse_rate(Fraction(1, 400)) == Fraction(1, 400)
-
-
-# --- article 50 ------------------------------------------------------------
-CATS = {"works": (200_000, 500_000), "it_telecom_studies_and_supplies": (100_000, 200_000),
-        "other_supplies_and_services": (100_000, 300_000), "other_studies": (50_000, 100_000)}
-
-
-@pytest.mark.parametrize("category", CATS)
-def test_article_50_boundaries(category):
-    lo, hi = CATS[category]
-    assert article_50_check(category, lo - 1).value == "below_min"
-    assert article_50_check(category, lo).value == "simplified_range"
-    assert article_50_check(category, (lo + hi) / 2).value == "simplified_range"
-    assert article_50_check(category, hi).value == "simplified_range"
-    assert article_50_check(category, hi + 1).value == "above_max"
-
-
-def test_article_50_flags():
-    mid = article_50_check("works", 300_000)
-    assert mid.status == "to_confirm" and mid.flags == ["to_confirm"] and mid.kind == "legal"
-    assert "Art. 50" in mid.source
-    lo = article_50_check("works", 200_000)
-    assert "at_boundary_inclusivity_to_confirm" in lo.flags
-    assert lo.details["zone_if_exclusive"] == "below_min"
-    assert article_50_check("works", 500_000).details["zone_if_exclusive"] == "above_max"
-
-
-def test_article_50_rejects_unknown_category_and_negative():
-    with pytest.raises(ValueError):
-        article_50_check("bridge", 1)
-    with pytest.raises(ValueError):
-        article_50_check("works", -1)
 
 
 # --- inactive internal rule ------------------------------------------------

@@ -636,9 +636,44 @@ def sync_alerts(as_of: date | None = None, repo: Repository | None = None) -> Al
     return AlertSyncReport(as_of=as_of, active=len(active), published=published, by_level=by_level, **counts)
 
 
+STATUS_WORDS = ("active", "to_confirm", "inactive")
+
+
+def _alert_label(alert: StoredAlert) -> str:
+    """The lot label the stored message opens with (the row keeps no separate label)."""
+    head, sep, _ = alert.message.partition(" : ")
+    return head if sep else f"AO {alert.n}"
+
+
+def _current_view(alert: StoredAlert) -> StoredAlert:
+    """The alert as the rules read now: a legal reference or an `active` legal status stored earlier is shown
+    only while the rule still reads active and citable. Fails closed; nothing is written."""
+    update: dict = {}
+    ref = alert.legal_reference
+    if ref is not None:
+        try:
+            state = rules.citation_state(ref.rule_id)
+            keep = (state.status == "active" and state.reading == "period"
+                    and state.article == ref.article and state.version == ref.version)
+        except Exception:  # noqa: BLE001 - store, corpus or catalogue error: no reference
+            keep = False
+        if not keep:
+            update["legal_reference"] = None
+            update["message"] = _message(_alert_label(alert), alert.milestone, alert.level, alert.days_left, alert.due)
+    if alert.kind == "legal":
+        try:
+            status = rules.effective_status(alert.rule_id)
+        except Exception:  # noqa: BLE001
+            status = "to_confirm"
+        if status != alert.rule_status:
+            update["rule_status"] = status
+        update["flags"] = sorted({status if f in STATUS_WORDS else f for f in alert.flags})
+    return alert.model_copy(update=update) if update else alert
+
+
 def list_stored_alerts(status: AlertStatus | None = None, level: AlertLevel | None = None,
                        n: int | None = None, repo: Repository | None = None) -> list[StoredAlert]:
-    found = [a for a in (repo or repository()).list_stored_alerts()
+    found = [_current_view(a) for a in (repo or repository()).list_stored_alerts()
              if (status is None or a.status == status) and (level is None or a.level == level)
              and (n is None or a.n == n)]
     return sorted(found, key=lambda a: (STATUS_ORDER[a.status], SEVERITY[a.level], a.days_left, a.n, a.lot_id))
@@ -672,7 +707,7 @@ def acknowledge_alert(alert_id: int, by: str, note: str | None = None, repo: Rep
     bus.publish(Event("proc_contracts.alert_acknowledged", _alert_payload(saved) | _session_keys(session, actor_kind),
                       "proc_contracts"))
     repair_audit_trail(repo, alert_ids=[saved.id], event_ids=[], fresh_history_ids=frozenset(r.id for r in rows))
-    return saved
+    return _current_view(saved)
 
 
 # ---- audit trail ----------------------------------------------------------------------
@@ -683,7 +718,8 @@ def repair_audit_trail(repo: Repository | None = None, *, alert_ids: list[int] |
     """Write the audit entries missing for committed history rows and recorded steps (None = all).
 
     A history row is `repaired: false` only when its id is in `fresh_history_ids`, i.e. written by the call that
-    inserted it; every other row is read from the alert as it is now."""
+    inserted it; every other row is read from the alert as it is now. Entries are built from the alert's current
+    view (what the API returns), so a reference or status the rules no longer hold is never written."""
     repo = repo or repository()
     candidates: list[tuple[str, object]] = []        # (dedupe key, builder)
     for alert in repo.list_stored_alerts():
@@ -692,7 +728,7 @@ def repair_audit_trail(repo: Repository | None = None, *, alert_ids: list[int] |
         for row in sorted(repo.alert_history(alert.id), key=lambda r: r.id):
             candidates.append((audit_trail.alert_history_key(row.id),
                                lambda alert=alert, row=row: audit_trail.alert_history_event(
-                                   alert, row, repaired=row.id not in fresh_history_ids)))
+                                   _current_view(alert), row, repaired=row.id not in fresh_history_ids)))
     for rec in sorted(repo.list_events(), key=lambda r: r.id or 0):
         if rec.id is None or (event_ids is not None and rec.id not in event_ids):
             continue

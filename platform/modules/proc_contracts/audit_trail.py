@@ -42,6 +42,9 @@ def _utc(moment: datetime) -> datetime:
 
 
 def alert_history_event(alert: StoredAlert, row: AlertHistoryEntry, repaired: bool) -> audit.AuditEvent:
+    """`alert` must be the current view of the alert (what the API returns), never the raw stored row: an entry
+    written or repaired now never cites a legal reference or an `active` status the rules no longer hold. An entry
+    already written keeps what was true when it was written; a repair after a voiding writes the demoted view."""
     at = _utc(row.at)
     sources = [audit.SourceRef(kind="record", ref=f"alert:{alert.id}"),
                audit.SourceRef(kind="record", ref=f"lot:{alert.lot_id}"),
