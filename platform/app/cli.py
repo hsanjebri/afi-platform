@@ -129,6 +129,26 @@ def _record_step(args: argparse.Namespace) -> int:
 
 DEMO_DATA_OUT = Path("data/rassed/demo")
 
+def _import_legal(args: argparse.Namespace) -> int:
+    from modules.proc_legal import contract as legal
+    failed = 0
+    for path in args.paths:
+        try:
+            source, preamble_chars = legal.load_source_file(path)
+            if source.fictitious and not args.fictitious:
+                print("Refusé : texte fictif, ajouter --fictitious", file=sys.stderr)
+                failed += 1
+                continue
+            report = legal.import_source(source, preamble_chars)
+            print(report.model_dump_json())
+        except (legal.SourceRefused, legal.VersionConflict) as e:
+            print(f"Refusé : {e.reason}", file=sys.stderr)
+            failed += 1
+        except Exception as e:  # class name only: a message could carry legal text
+            print(f"Échec : {type(e).__name__}", file=sys.stderr)
+            failed += 1
+    return 2 if failed else 0
+
 
 def main(argv: list[str] | None = None) -> int:
     sys.stdout.reconfigure(encoding="utf-8")  # Arabic/French labels on Windows consoles
@@ -194,6 +214,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--correction", action="store_true", help="replace a date already recorded")
     p.add_argument("--note", default=None)
     p.set_defaults(func=_record_step)
+
+    p = sub.add_parser("import-legal", help="load legal text files (YAML) into the versioned corpus")
+    p.add_argument("paths", nargs="+", type=Path, help="one YAML file per text, version and language")
+    p.add_argument("--fictitious", action="store_true", help="allow files marked fictitious (test texts)")
+    p.set_defaults(func=_import_legal)
 
     args = parser.parse_args(argv)
     from app.bus import connected
