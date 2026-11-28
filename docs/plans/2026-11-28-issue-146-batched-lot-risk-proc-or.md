@@ -1,7 +1,7 @@
 # One proc_or call for the risk and blocking step of many lots
 
 - **Issue:** #146 (kata `qrcc`)
-- **Status:** Draft
+- **Status:** Draft (audited: SOUND WITH FIXES, fixes applied; awaiting human approval)
 - **Kind / product:** features · rassed (labels on the issue: `enhancement`, `rassed`, `wave-3`)
 - **Modules touched:** `platform/modules/proc_or`, `platform/modules/proc_assistant` (`tools.py`, its tests,
   one line of its `README.md`), `platform/app/tests/test_briefing_end_to_end.py`
@@ -191,14 +191,17 @@ one context and the bound is enforceable at the contract.
 - **G6 A failing lot does not fail the call**, and its log line holds the lot id and the class name only:
   `test_a_failing_lot_is_reported_not_raised` (same file).
 - **G7 One proc_or call for the whole list.** `lots_at_risk` over ten at-risk lots of four tenders makes exactly
-  one `lot_risks_and_steps` call holding every open lot id, and no `tender_risk` or `open_lot_risks` call:
+  one `lot_risks_and_steps` call holding every open lot id, and no `tender_risk` or `open_lot_risks` call. The
+  two legacy functions are replaced by recorders that log every call (any arguments) and never raise, so a
+  call swallowed by a `try` in `tools` is still seen; the recorded list must be empty:
   `modules/proc_assistant/tests/test_tools.py::test_at_risk_makes_one_proc_or_call`.
 - **G8 Code-side split at the bound.** `MAX_LOTS_PER_CALL` open lots make one call; `MAX_LOTS_PER_CALL + 1` make
   two, of sizes `MAX_LOTS_PER_CALL` and 1, covering every open id once, the second carrying the first's
-  `run_info.as_of` and the same `lots` list; zero open lots make no call:
-  `test_tools.py::test_open_lots_are_split_at_the_bound`.
-- **G9 A failed chunk is listed, not retried.** A raising call lists its lots "non calculable" and is not
-  retried; a lot in `failed` is listed "non calculable":
+  `run_info.as_of` and the same `lots` list; zero open lots make no call; in every case exactly one call per
+  chunk and no legacy call recorded: `test_tools.py::test_open_lots_are_split_at_the_bound`.
+- **G9 A failed chunk is listed, not retried.** A raising call lists its lots "non calculable", is not
+  retried, and is not followed by any legacy call (the recorded list stays empty); a lot in `failed` is listed
+  "non calculable":
   `test_tools.py::test_failed_call_lists_its_lots_without_retry`.
 - **G10 The briefing shows the per-tender figures.** On invented lots with the real `proc_or`, each at-risk line
   equals the line built from `tender_risk(n)` for the same lot (risk display and blocking step):
@@ -290,9 +293,12 @@ one context and the bound is enforceable at the contract.
       `self.raise_batch` makes the call raise. Record every call `(list(lot_ids), lots, as_of)` in
       `self.batch_calls`. Return `run_info()` as `run_info`. Remove `portfolio` and `raise_portfolio`; keep
       `tender` and `raise_tender` for `tender_status`.
-    - `world` fixture: patch `or_contract.lot_risks_and_steps` with `w.batch`, `or_contract.tender_risk` with
-      `w.tender`, `or_contract.open_lot_risks` with a function raising `AssertionError` (nothing may call it),
-      and `contracts.list_tenders` with a lazy lambda returning one `TenderLot(id, n, lot_index, status)` per
+    - `world` fixture: patch `or_contract.lot_risks_and_steps` with `w.batch`; patch `or_contract.tender_risk`
+      with a recorder that appends `("tender_risk", args, kwargs)` to `w.legacy_calls` and then returns
+      `w.tender(*args, **kwargs)`; patch `or_contract.open_lot_risks` with a recorder that appends
+      `("open_lot_risks", args, kwargs)` to `w.legacy_calls` and returns `([], run_info())`. Neither recorder
+      raises on its own (a raise could be swallowed by a `try` in `tools` and hide the call). Patch
+      `contracts.list_tenders` with a lazy lambda returning one `TenderLot(id, n, lot_index, status)` per
       entry of `w.risks` at call time. Tests that patch `list_tenders` themselves keep doing so; make each of
       them consistent with the lots its assertions expect.
     - Rewrite `test_blocking_step_prefers_remaining_bottleneck` (`:137`) on the batch fake: path step wins;
@@ -305,13 +311,16 @@ one context and the bound is enforceable at the contract.
     - Keep `test_missing_json_source_raises_inside_tool_only` (`:221`): `list_tenders` raising still raises.
     - Replace `test_tender_risk_called_once_per_tender` (`:646`) with `test_at_risk_makes_one_proc_or_call`
       (G7: ten at-risk lots over four tenders, exactly one `batch_calls` entry whose ids are all ten in
-      `_lot_sort_key` order, `tender_risk` spy sees no call from `lots_at_risk`), keeping its `tender_status`
-      part (one `tender_risk` call, `[1]`).
+      `_lot_sort_key` order, and `w.legacy_calls == []` after `lots_at_risk`), keeping its `tender_status` part:
+      after clearing, `tender_status(tender=1)` leaves exactly one `legacy_calls` entry, `tender_risk` with 1.
     - Add `test_open_lots_are_split_at_the_bound` (G8) using the real `MAX_LOTS_PER_CALL`: open lots with
       risk `0.1` (not at risk, so lines stay small); cases 0, `MAX`, `MAX + 1`. Check call count, chunk sizes,
       that the union of requested ids is every open id once, that the second call's `as_of` is the first
-      call's `run_info.as_of` and both calls got the same `lots` object, and the summary says
+      call's `run_info.as_of` and both calls got the same `lots` object, that `len(batch_calls)` equals the
+      number of chunks (0, 1, 2) and `w.legacy_calls == []` in each case, and the summary says
       `sur MAX+1 ouverts`.
+    - In `test_failed_call_lists_its_lots_without_retry`, also assert `len(batch_calls) == 1` and
+      `w.legacy_calls == []` after the raising call.
     - Add `test_at_risk_lines_equal_the_per_tender_call` (G10): with the real `proc_or`, `invented_lots()`
       (`:232`) plus two open computable lots of one tender, `tools.OR_SETTINGS = ORSettings(n_runs=100)`,
       `tools.AT_RISK_THRESHOLD = 0.0` (every computed lot is shown), `contracts.list_plan` patched to `[]`, the
@@ -322,10 +331,19 @@ one context and the bound is enforceable at the contract.
       lines. Do not import `modules.proc_or.service` (import-linter forbids it from `proc_assistant`).
   - `app/tests/test_briefing_end_to_end.py`: in the `World` (`:116-131`) add a `batch` method built like the
     unit fake (paths with `remaining_bottleneck_step="under_evaluation"`, as `tender` builds them today, so the
-    asserted lines do not change); in the fixture (`:133-151`) patch `or_contract.lot_risks_and_steps` with it
-    and make `contracts.list_tenders` lazy: the confidential `901.1` lot exactly as today, plus a bare
-    `TenderLot(id, n, status)` for every other entry of `w.risks`. Keep the `open_lot_risks` and `tender_risk`
-    patches only if a test still needs them. Every test in the file keeps its assertions.
+    asserted lines do not change). In the shared `world` fixture (`:133-151`) patch
+    `or_contract.lot_risks_and_steps` with it and **leave `contracts.list_tenders` exactly as today** (the single
+    confidential open lot `901.1`), so `open_portfolio` still counts one open lot and
+    `test_portfolio_summary_only_answer_is_accepted` (`:287-293`, asserting « 1 lot ouvert » at `:291`) is
+    untouched. Add a second fixture, `at_risk_world`, which takes `world` and re-patches
+    `contracts.list_tenders` with a lazy lambda returning the confidential `901.1` lot exactly as today plus a
+    bare `TenderLot(id, n, status)` for every other entry of `w.risks` at call time. Switch to `at_risk_world`
+    only the tests whose assertions need an at-risk line for a lot other than `901.1`: at least
+    `test_at_risk_answer_lists_risk_and_blocking_step` (`:209`, asserts the `902` line « risque 81 % » at `:218`)
+    and `test_many_non_computable_tenders_fit_the_fact_budget` (`:448`); run the file on the unchanged fixture
+    first and switch exactly the tests that fail for that reason, naming them in the report. No test may use
+    both an open-lot count and `at_risk_world`; no assertion in the file changes. Keep the `open_lot_risks` and
+    `tender_risk` patches only if a test still needs them.
 - **Tests:** G7, G8, G9, G10 above, the rewritten `test_blocking_step_prefers_remaining_bottleneck`, and every
   existing test of both files green.
 - **Done when:** `cd platform && pytest modules/proc_assistant app/tests/test_briefing_end_to_end.py -rs`,
@@ -427,8 +445,23 @@ no screen change.
 Filled in by the planner after the Codex audit and red team (`gpt-6.1-sol`, effort `max`), before anything is
 built.
 
-- **Audit verdict:**
-- **Red team verdict:**
+- **Audit verdict:** SOUND WITH FIXES (one round; `gpt-6.1-sol`, effort `max`).
+- **Red team verdict:** SOUND WITH FIXES (one round; `gpt-6.1-sol`, effort `max`).
 - **Raised and fixed:**
-- **Raised and rejected:**
-- **Could not be checked:**
+  - Both runs: the U2 instruction to make the end-to-end fixture's `list_tenders` return a lot for every
+    `World` risk adds a second open lot (`902`), so `open_portfolio` would say « 2 lots ouverts » and break
+    `test_portfolio_summary_only_answer_is_accepted` (`app/tests/test_briefing_end_to_end.py:291`, « 1 lot
+    ouvert »), while the plan also required every assertion to stay. Fixed per the coordinator's ruling
+    (first option): the shared `world` fixture keeps `list_tenders` exactly as today; a separate
+    `at_risk_world` fixture adds the other lots, used only by the at-risk tests that need them. No assertion
+    in that file changes.
+  - Audit: the guard on `open_lot_risks` raised `AssertionError` without recording, and `tools` wraps proc_or
+    calls in `try`, so a leftover legacy call could be swallowed and G7 still pass. Fixed per the ruling: both
+    `open_lot_risks` and `tender_risk` are replaced in the `world` fixture by recorders that log every call
+    (any arguments) and never raise; G7, G8 and G9 assert the recorded list is empty for the at-risk tool, and
+    G8 asserts exactly one call to `lot_risks_and_steps` per chunk.
+- **Raised and rejected:** none.
+- **Could not be checked:** neither run could execute the planned functions or tests (they do not exist
+  yet) nor the full `pytest` (its session setup writes synthetic files, outside a read-only review); the
+  audit ran `lint-imports --no-cache` on the base and it passed. #147's exact file list could not be checked
+  (its plan was not available); the only overlap this plan names is `proc_assistant/README.md:79`.
