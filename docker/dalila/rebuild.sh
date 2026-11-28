@@ -87,5 +87,14 @@ dc run --rm dalila-import
 IMPORT_STATUS=$?
 set -e
 
-# 4. The trap cleans up and exits with IMPORT_STATUS.
+# 4. Ontology: only after a validated import, while the lock is still held. A failure here only warns: the import
+#    stays committed and its exit status is kept.
+if [ "$IMPORT_STATUS" -eq 0 ]; then
+  if ! { dc up -d --wait fuseki \
+    && dc run --rm --no-deps -T api python -m modules.dalila_ontology rebuild; }; then
+    echo "import validé ; ontologie non chargée : relancer docker compose run --rm api python -m modules.dalila_ontology rebuild" >&2
+  fi
+fi
+
+# 5. The trap cleans up and exits with IMPORT_STATUS.
 exit "$IMPORT_STATUS"
