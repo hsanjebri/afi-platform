@@ -3,6 +3,7 @@
 Rows are plain mappings keyed like the columns of `adapters/sql.py`, so both stores build the contract models
 through the same functions.
 """
+import hashlib
 import threading
 import uuid
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
@@ -64,7 +65,7 @@ class SourcesStore(Protocol):
     def upsert_sources(self, specs: Sequence[SourceSpec], at: datetime) -> None: ...
     def deactivate_missing(self, active_ids: Collection[str], at: datetime) -> list[str]: ...
 
-    def find_document(self, source_id: str, body_sha256: str) -> DocumentDetail | None: ...
+    def find_document(self, source_id: str, fetched_url: str, body_sha256: str) -> DocumentDetail | None: ...
     def insert_document(self, *, source_id: str, fetched_url: str, body_sha256: str, content_sha256: str,
                         text: str, source_text: str | None, fetched_at: datetime, final_url: str,
                         gate_version: str, findings: Sequence[GateFinding], state: DocumentState,
@@ -174,6 +175,11 @@ def new_id() -> str:
     return str(uuid.uuid4())
 
 
+def url_sha256(url: str) -> str:
+    """The hash that keys a document's link: a URL has no length bound, so the unique key holds its digest."""
+    return hashlib.sha256(url.encode("utf-8")).hexdigest()
+
+
 # ---- in-memory store ------------------------------------------------------------------------------------------
 
 class MemorySourcesStore:
@@ -275,10 +281,12 @@ class MemorySourcesStore:
             return changed
 
     # documents
-    def find_document(self, source_id, body_sha256) -> DocumentDetail | None:
+    def find_document(self, source_id, fetched_url, body_sha256) -> DocumentDetail | None:
+        digest = url_sha256(fetched_url)
         with self._lock:
             for doc in self._documents.values():
-                if doc["source_id"] == source_id and doc["body_sha256"] == body_sha256:
+                if (doc["source_id"] == source_id and doc["fetched_url_sha256"] == digest
+                        and doc["fetched_url"] == fetched_url and doc["body_sha256"] == body_sha256):
                     return self._detail(doc["id"])
             return None
 
@@ -287,13 +295,14 @@ class MemorySourcesStore:
         with self._lock:
             if source_id not in self._sources:
                 raise KeyError(source_id)
-            if any(d["source_id"] == source_id and d["body_sha256"] == body_sha256
-                   for d in self._documents.values()):
+            digest = url_sha256(fetched_url)
+            if any(d["source_id"] == source_id and d["fetched_url_sha256"] == digest
+                   and d["body_sha256"] == body_sha256 for d in self._documents.values()):
                 raise DocumentExists("document exists")
             doc_id = new_id()
             self._documents[doc_id] = dict(
-                id=doc_id, source_id=source_id, fetched_url=fetched_url, body_sha256=body_sha256,
-                content_sha256=content_sha256, text=text, source_text=source_text, char_count=len(text),
+                id=doc_id, source_id=source_id, fetched_url=fetched_url, fetched_url_sha256=digest,
+                body_sha256=body_sha256, content_sha256=content_sha256, text=text, source_text=source_text, char_count=len(text),
                 fetched_at=fetched_at, final_url=final_url, gate_version=gate_version,
                 findings=[f.model_dump() for f in findings], state=state, review_round=1,
                 open_findings=list(open_findings))
