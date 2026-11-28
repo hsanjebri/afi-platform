@@ -11,7 +11,14 @@ T = TypeVar("T")
 
 
 def _version() -> DataVersion:
-    report = service.reads().last_import()
+    try:
+        report = service.reads().last_import()
+    except RuntimeError as exc:
+        # dalila_data raises a plain RuntimeError when its schema was never migrated: that is "no import" too,
+        # so the map routes answer their documented 503 instead of a 500 (any other RuntimeError propagates)
+        if "is not migrated" in str(exc):
+            raise DataNotImported("the Dalila data schema is not migrated") from None
+        raise
     if report is None:
         raise DataNotImported("no Dalila import is recorded")
     return DataVersion(run_id=report.run_id, content_digest=report.content_sha256, finished_at=report.finished_at)

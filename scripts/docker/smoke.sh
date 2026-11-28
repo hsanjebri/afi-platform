@@ -298,7 +298,7 @@ print(json.dumps({
     "texts": {
         "rassed": rassed_texts(fr),
         "ar_rassed": rassed_texts(ar),
-        "dalila": [fr["pages"]["dalila"]],
+        "dalila": [fr["dalila"]["conversation"]["title"]],  # the guided conversation screen (#30) replaced the placeholder
     },
 }))
 ')"
