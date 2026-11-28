@@ -65,9 +65,13 @@ class Env:
                                 cache_enabled=False, meter="off", ollama_base_url=ollama_url)
         self.rt = build_runtime(Settings(_env_file=None, inference=inf))
         self.guards = guards
+        self.rt.guard_runner.close()  # build_runtime already built both lanes; do not leak them
+        self.rt.scan_runner.close()
         self.runner = GuardRunner(workers, timeout_s, breaker_s)
+        self.scan_runner = GuardRunner(workers, timeout_s, breaker_s)
         self.rt.guards = guards
         self.rt.guard_runner = self.runner
+        self.rt.scan_runner = self.scan_runner
 
     def model(self, model_id):
         return next(m for m in self.rt.registry.chain("proc.t") if m.id == model_id)
@@ -83,6 +87,7 @@ class Env:
     def close(self):
         self.guards.release.set()
         self.runner.close()
+        self.scan_runner.close()
         shutdown(self.rt)
 
 
@@ -410,12 +415,12 @@ def test_preflight_failure_kinds(env, case):
         e.guards.hang_redact_s = 5.0
     elif case == "busy":
         started = threading.Event()
-        threading.Thread(target=lambda: e.runner.run(lambda: (started.set(), release.wait(3)),
+        threading.Thread(target=lambda: e.scan_runner.run(lambda: (started.set(), release.wait(3)),
                                                      call_deadline=e.rt.clock() + 60), daemon=True).start()
         assert started.wait(2)
     elif case == "breaker":
         with pytest.raises(ProviderError):
-            e.runner.run(lambda: (_ for _ in ()).throw(GuardsUnavailable("x")), call_deadline=e.rt.clock() + 60)
+            e.scan_runner.run(lambda: (_ for _ in ()).throw(GuardsUnavailable("x")), call_deadline=e.rt.clock() + 60)
     elif case == "redaction_refused":
         e.guards.refuse_redact = True
     else:
@@ -510,7 +515,7 @@ def test_amount_without_pseudonymisation_is_scan_refused(env):
         cp.prepare(e.model("ext1"), e.budget(), build)
     assert info.value.kind == "scan_refused" and not info.value.retryable
     assert cp.refusal() == ("confidential", "internal")
-    assert not e.runner.breaker_open()
+    assert not e.scan_runner.breaker_open() and not e.runner.breaker_open()
     assert cp.cache_write_allowed()
 
 
@@ -825,7 +830,7 @@ def test_scan_refusal_does_not_open_breaker(env):
     cp.preflight([e.model("ext1")], build)
     with pytest.raises(ProviderError):
         cp.prepare(e.model("ext1"), e.budget(), build)
-    assert not e.runner.breaker_open()
+    assert not e.scan_runner.breaker_open() and not e.runner.breaker_open()
 
 
 def test_errors_carry_no_text_or_cause(env):
@@ -858,3 +863,16 @@ def test_nothing_in_prepared_or_preflight_repr_or_logs(env, caplog):
     seen = repr(pf) + repr(p) + repr(build(e.model("ext1"), ("hello",))) + caplog.text
     for marker in (CIN, AMOUNT, BIDDER, "hello"):
         assert marker not in seen
+
+
+def test_env_teardown_leaves_no_guards_threads(tmp_path):
+    before = {t for t in threading.enumerate() if t.name.startswith("inference-guards-")}
+    e = Env(tmp_path, SpyGuards())
+    deadline = e.rt.clock() + 5
+    assert e.runner.run(lambda: 1, call_deadline=deadline) == 1
+    assert e.scan_runner.run(lambda: 2, call_deadline=deadline) == 2
+    e.close()
+    mine = [t for t in threading.enumerate() if t.name.startswith("inference-guards-") and t not in before]
+    for t in mine:
+        t.join(2)
+    assert not any(t.is_alive() for t in mine)
