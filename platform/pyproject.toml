@@ -75,7 +75,7 @@ modules = [
     "modules.proc_importers", "modules.proc_rules", "modules.proc_legal",
     "modules.proc_contracts", "modules.proc_or", "modules.proc_drafts",
     "modules.proc_execution", "modules.agent", "modules.proc_assistant", "modules.dalila_data",
-    "modules.dalila_tools",
+    "modules.dalila_tools", "modules.proc_watch",
 ]
 ignore_imports = ["modules.** -> modules.*.contract"]  # the one allowed door between modules
 
