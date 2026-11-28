@@ -213,6 +213,17 @@ def test_non_wav_200_is_invalid_response():
     assert exc.value.kind == "invalid_response"
 
 
+@pytest.mark.parametrize("body", [b"RIFF not a wav", wav(frames=0), wav()[:44 + 80 * 2]])
+def test_paid_2xx_with_unusable_audio_keeps_charged_amounts(body):
+    # Tapra bills the 2xx whatever the body is: the two headers must reach the caller with the error.
+    headers = [("X-Tapra-Cost-Tnd", "0.034"), ("X-Tapra-Balance-Tnd", "1.966")]
+    with FakeHTTPServer(Respond(200, headers, body)) as server:
+        with pytest.raises(ProviderError) as exc:
+            adapter(server).speak(speak_call(), budget())
+    assert exc.value.kind == "invalid_response"
+    assert (exc.value.cost_tnd, exc.value.balance_tnd) == (Decimal("0.034"), Decimal("1.966"))
+
+
 def test_wrong_sample_rate_is_invalid_response():
     with FakeHTTPServer(Respond(200, body=wav(rate=8000))) as server:
         with pytest.raises(ProviderError) as exc:

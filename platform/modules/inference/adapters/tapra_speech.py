@@ -52,8 +52,9 @@ def _client() -> ProviderError:
     return ProviderError("client")
 
 
-def _invalid(status: int | None = None) -> ProviderError:
-    return ProviderError("invalid_response", status)
+def _invalid(status: int | None = None, cost: Decimal | None = None,
+             balance: Decimal | None = None) -> ProviderError:
+    return ProviderError("invalid_response", status, cost_tnd=cost, balance_tnd=balance)
 
 
 def parse_tnd(value: str | None) -> Decimal | None:
@@ -156,17 +157,21 @@ class TapraSpeechAdapter:
             error = _status_error(status, response)
             response.close()
             raise error
+        cost: Decimal | None = None
+        balance: Decimal | None = None
         try:
             with response:
                 cost = parse_tnd(response.header(COST_HEADER))
                 balance = parse_tnd(response.header(BALANCE_HEADER))
                 audio = response.read(MAX_AUDIO_BYTES)
-        except ProviderError:
+        except ProviderError as exc:
+            # The 2xx was billed before its body failed: keep the amounts on the error that travels.
+            exc.cost_tnd, exc.balance_tnd = cost, balance
             raise
         except Exception:  # noqa: BLE001 - an unreadable body is a kind, never content
-            raise _invalid(status) from None
+            raise _invalid(status, cost, balance) from None
         if not _wav_ok(audio):
-            raise _invalid(status)
+            raise _invalid(status, cost, balance)
         return SpeakReply(audio=audio, mime_type="audio/wav", cost_tnd=cost, balance_tnd=balance)
 
     def transcribe(self, call: TranscribeCall, budget: Budget) -> TranscribeReply:

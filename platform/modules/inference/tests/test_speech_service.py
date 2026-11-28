@@ -702,6 +702,24 @@ def test_speak_cost_metric_reaches_stderr_with_no_logging_configured(tmp_path, c
     assert "cost_tnd=0.034" in err and "balance_tnd=1.966" in err
 
 
+def test_charged_unusable_wav_still_logs_the_cost_metric(tmp_path, caplog):
+    """Tapra bills a 2xx even when the WAV is malformed: the cost line must survive the failure."""
+    caplog.set_level(logging.DEBUG, logger="modules.inference.metrics")
+    headers = [("X-Tapra-Cost-Tnd", "0.034"), ("X-Tapra-Balance-Tnd", "1.966")]
+    with FakeHTTPServer(Respond(200, headers, b"RIFF not a wav")) as server:
+        http = GuardedHttpClient(is_local=lambda host, addresses: True)
+        tapra = TapraSpeechAdapter(SecretStr(TAPRA_KEY), http, base_url=server.url)
+        with speech_runtime(tmp_path, models=_fallback_models("tapra-speak-v1"), tasks=_fallback_tasks(),
+                            adapters={"azure": azure_down(), "tapra": tapra}) as world:
+            with pytest.raises(NoModelAvailable):
+                speak(derja_tts())
+            rows = world.rows()
+    lines = [r.getMessage() for r in caplog.records if r.name == "modules.inference.metrics"]
+    assert any("speak_cost task=voice.speak model=tapra.tts" in line and "cost_tnd=0.034" in line
+               and "balance_tnd=1.966" in line for line in lines)
+    assert [r.error_kind for r in rows if r.outcome == "failed"] == ["not_configured", "invalid_response"]
+
+
 def test_tapra_quota_with_azure_down_is_no_model_available(tmp_path):
     tapra = FakeAdapter({"tapra-name": ["fail:quota"]})
     with speech_runtime(tmp_path, models=_fallback_models(), tasks=_fallback_tasks(),

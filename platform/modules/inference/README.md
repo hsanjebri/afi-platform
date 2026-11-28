@@ -83,9 +83,11 @@ passe au modèle suivant sans dormir. Une réponse 2xx doit être un WAV mono 16
 
 Le coût et le solde (`X-Tapra-Cost-Tnd`, `X-Tapra-Balance-Tnd`) sont lus dans l'adaptateur et écrits
 en une ligne de métrique `speak_cost task=… model=… cost_tnd=… balance_tnd=…` sur le logger
-`modules.inference.metrics`, fixé à `INFO` : la ligne sort même là où rien ne configure le logging
-(la racine reste à `WARNING` par défaut dans `api` et `worker`) ; jamais le texte, jamais la voix. Le
-compteur `inference.calls` garde `cost_usd` à 0 pour la parole : persister le TND demande une migration
+`modules.inference.metrics` ; jamais le texte, jamais la voix. Ce canal installe son propre handler
+(stderr, niveau `INFO`) : la ligne sort même là où rien ne configure le logging, la racine restant à
+`WARNING` par défaut dans `api` et `worker`. Un 2xx facturé dont le WAV est illisible (`invalid_response`)
+garde son coût et son solde sur l'erreur, et la ligne de métrique est écrite quand même. Le compteur
+`inference.calls` garde `cost_usd` à 0 pour la parole : persister le TND demande une migration
 séparée.
 
 Décisions ouvertes (une personne tranche) : l'habilitation reste `internal` le temps de connaître la

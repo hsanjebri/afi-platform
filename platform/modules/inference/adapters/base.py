@@ -25,13 +25,18 @@ RETRYABLE: frozenset[str] = frozenset({"connect", "timeout", "rate_limited", "se
 class ProviderError(Exception):
     """A provider call failed. Only a kind and a status: no free-text message.
 
-    `retry_after_s` is the delay a 429 asked for; it never appears in the text or the args."""
+    `retry_after_s` is the delay a 429 asked for; it never appears in the text or the args.
+    `cost_tnd` and `balance_tnd` carry what the provider charged and what it left on the account when
+    it billed the request but the reply could not be used; they never appear in the text either."""
 
-    def __init__(self, kind: ErrorKind, status: int | None = None, *, retry_after_s: float | None = None):
+    def __init__(self, kind: ErrorKind, status: int | None = None, *, retry_after_s: float | None = None,
+                 cost_tnd: Decimal | None = None, balance_tnd: Decimal | None = None):
         super().__init__(kind, status)
         self.kind = kind
         self.status = status
         self.retry_after_s = retry_after_s
+        self.cost_tnd = cost_tnd
+        self.balance_tnd = balance_tnd
 
     @property
     def retryable(self) -> bool:
