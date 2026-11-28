@@ -1,7 +1,7 @@
 # Legal corpus safeguards: audited imports, future versions refused, 503 on store failure, unstorable text refused
 
 - **Issue:** #152
-- **Status:** Draft
+- **Status:** Draft, revised after audit round 1
 - **Kind / product:** features · rassed
 - **Modules touched:** `platform/modules/proc_legal`, `platform/app/cli.py` (the `import-legal` command only)
 - **Plan item:** follow-up to R1-07 (`docs/PLAN.md:154`) · phase 1 · wave 2
@@ -173,12 +173,18 @@ depends on the same zone.
 `SearchUnavailable` is re-parented to `CorpusUnavailable`, keeping its constructor, attribute and message. A route
 can then catch the base, and existing `except SearchUnavailable` code keeps working.
 
-In `adapters/sql.py`, `_guard` wraps `SQLAlchemyError`, `psycopg.Error` and `OSError`, keeps the existing
-`UndefinedTable` mapping to `RuntimeError(NOT_MIGRATED)`, and raises `CorpusUnavailable(type(exc).__name__)` outside
-the `except` block, so neither `__cause__` nor `__context__` holds the driver error. The `SQLAlchemyError` family
-includes `DBAPIError` and `ArgumentError`. `index_lock` calls `_guard(lambda: self.engine.connect())`, so engine
-construction is guarded too. Exceptions raised by the resolver, such as `VersionConflict`, are not in these classes
-and pass through unchanged.
+In `adapters/sql.py`, `_guard` wraps `SQLAlchemyError`, `psycopg.Error` and `OSError`. It raises
+`CorpusUnavailable(type(exc).__name__)` outside the `except` block, so neither `__cause__` nor `__context__` holds
+the driver error.
+
+- The `SQLAlchemyError` family includes `DBAPIError`, `IntegrityError` and `ArgumentError`.
+- A missing schema is a database failure too. A `DBAPIError` whose `orig` is `UndefinedTable` becomes
+  `CorpusUnavailable("StoreNotMigrated")`, so the routes answer 503 and the CLI prints `Échec : CorpusUnavailable`.
+  `RuntimeError(NOT_MIGRATED)` and the `NOT_MIGRATED` constant are removed. `health` reports `StoreNotMigrated`,
+  which keeps the diagnostic.
+- `index_lock` calls `_guard(lambda: self.engine.connect())`, so engine construction is guarded too.
+- Exceptions raised by the resolver, such as `VersionConflict`, are not in these classes and pass through
+  unchanged.
 
 In `service.py`:
 
@@ -199,25 +205,43 @@ output.* Tests: `test_sql_store_failure_becomes_corpus_unavailable`, `test_route
 `test_cli_store_failure_prints_type_only`. Each carries the fake DSN `postgresql://afi:fake-secret@db.example:5432/afi`
 in the injected error.
 
-**R4. Unstorable values refused at load, before anything else.** In `sources.py`, a new
-`_refuse_unstorable(doc)` walks the parsed document right after `yaml.safe_load`, before the mapping check, `_lf`,
-key normalisation and the body splitter. It checks every mapping key and every value, recursively through dicts and
-lists:
+**R4. Unstorable values refused at load, before anything else.** Two steps in `sources.py`, both before the mapping
+check, `_lf`, key normalisation and the body splitter.
 
-- a `str` containing NUL, or one that does not encode as UTF-8, gives `SourceRefused("unsupported_character")`;
-- a `float` that is not finite gives `SourceRefused("non_finite_number")`.
+1. **A strict loader that refuses every explicit tag.** `_StrictLoader(yaml.SafeLoader)` overrides
+   `compose_node(self, parent, index)`. It peeks the next event, and if `getattr(event, "tag", None) is not None` it
+   refuses, before calling `super().compose_node(...)`. In PyYAML an untagged scalar, plain or quoted, and an
+   untagged mapping or sequence carry `tag=None`. Any explicit tag carries a value: `!!binary` gives
+   `tag:yaml.org,2002:binary`, `! x` gives `"!"`, and `!!python/...`, `!!str`, `!!set` and custom `!foo` all carry
+   one. All of them are refused, with no exception: none of the fixtures uses a tag. The refusal is raised outside
+   the YAML `except` blocks, as `SourceRefused("unsupported_value")`. `load_source_file` calls
+   `yaml.load(text, Loader=_StrictLoader)` in place of `yaml.safe_load(text)`. This closes the `!!binary` bypass: a
+   `bytes` value would otherwise skip `_check_string`, and pydantic would turn it into a str holding NUL.
+2. **A walk with a type allowlist.** `_refuse_unstorable(doc)` checks every mapping key and every value, recursively
+   through dicts and lists. In order:
+   - a value whose type is not one of `str`, `int`, `float`, `bool`, `None`, `date` (which includes `datetime`),
+     `list` or `dict` gives `SourceRefused("unsupported_value")`. This covers `bytes`, `set` and any constructed
+     object, should a future loader change let one through;
+   - a `str` containing NUL, or one that does not encode as UTF-8, gives `SourceRefused("unsupported_character")`;
+   - a `float` that is not finite gives `SourceRefused("non_finite_number")`.
 
-Neither refusal carries a key or a value. The decode step splits its reasons: `UnicodeDecodeError` gives
+No refusal carries a key or a value. The decode step splits its reasons: `UnicodeDecodeError` gives
 `SourceRefused("not_utf8")`, and `OSError` keeps `"unreadable"`. `content_hash` passes `allow_nan=False`, which does
 not change the hash of any valid source.
 
-Sources stay YAML. A file written as JSON is read by the same parser, because PyYAML accepts JSON's syntax, so
-`"\u0000"` in a JSON file is a NUL after parsing and is refused by the walk. A bare JSON `NaN` or `Infinity` token
-is a plain YAML string, not a number. It is refused by the typed field it lands in (`invalid_source` or `bad_key`)
-and can never reach storage as a number. A test pins this.
+Sources stay YAML. A file written as JSON is read by the same parser, because PyYAML accepts JSON's syntax. So
+`"\u0000"` in a JSON file is a NUL after parsing, and the walk refuses it.
 
-Rule: *`load_source_file` returns only sources whose every string is storable and whose every number is finite, and
-it makes no store or index call.* Tests: U2 and `test_cli_json_escaped_nul_refused_before_import`.
+**"NaN" as text stays valid.** A bare `NaN`, `Infinity` or `-Infinity` token, written in JSON style or unquoted in
+YAML, is a plain YAML string, not a number. As a string it is legitimate text and loads unchanged wherever a string
+is expected: an article whose text is `NaN` loads with text `"NaN"`. Only real non-finite numbers are refused: YAML
+floats such as `.nan`, `.inf`, `-.inf` and `1.0e+999`. Where such a string lands in a typed field, that field's own
+validation applies as today, for example `invalid_source` for an effective date of `NaN` and `bad_key` for an
+article key of `NaN`. The issue's "non-finite numbers" means numbers, and a word is not one.
+
+Rule: *`load_source_file` returns only sources parsed without any explicit tag, whose every value has an allowed
+type, whose every string is storable and whose every number is finite, and it makes no store or index call.* Tests:
+U2 and `test_cli_json_escaped_nul_refused_before_import`.
 
 Rejected alternative: a second strict JSON loader with `parse_constant`. It would add a second source format the
 CLI and README do not have. The walk over the parsed document covers both syntaxes with one rule.
@@ -235,7 +259,8 @@ by `conftest.py`). Nothing needs Postgres, and no test may skip: CI sets `AFI_TE
 - **Depends on:** none
 - **Files:** `modules/proc_legal/contract.py`, `modules/proc_legal/service.py`, `modules/proc_legal/adapters/sql.py`,
   `modules/proc_legal/tests/test_import_safeguards.py` (new), `modules/proc_legal/tests/test_store_unavailable.py`
-  (new).
+  (new), `modules/proc_legal/tests/test_store.py` (two existing integration tests updated). Six files: five are
+  small, and the two test files are new and self-contained.
 - **Change:**
   - `contract.py`:
     - add `class CorpusUnavailable(LegalError)` with `__init__(self, error_class: str)`, `self.error_class`, message
@@ -261,11 +286,21 @@ by `conftest.py`). Nothing needs Postgres, and no test may skip: CI sets `AFI_TE
       from None`. `SearchUnavailable` itself is a `CorpusUnavailable`, so re-raise it unchanged.
     - `health`: on `CorpusUnavailable`, report `e.error_class`.
   - `adapters/sql.py`:
-    - `_guard` also catches `(SQLAlchemyError, psycopg.Error, OSError)`. Keep the `UndefinedTable` branch first and
-      unchanged. Record the class name in a local, and raise `CorpusUnavailable(name)` after the `try` block, in the
-      same no-cause style as the existing `missing` flag;
+    - `_guard` catches `(SQLAlchemyError, psycopg.Error, OSError)`. It records a name in a local: `"StoreNotMigrated"`
+      for a `DBAPIError` whose `type(exc.orig).__name__ == "UndefinedTable"`, otherwise `type(exc).__name__`. It
+      raises `CorpusUnavailable(name)` after the `try` block, in the same no-cause style as the existing `missing`
+      flag;
+    - delete `NOT_MIGRATED` (`sql.py:76`) and the `RuntimeError` it fed (`:138`). `grep -rn NOT_MIGRATED` must
+      return nothing after the change; only `test_store.py:13` imports it today;
     - `index_lock` uses `_guard(lambda: self.engine.connect())`;
     - import `CorpusUnavailable` from `modules.proc_legal.contract`.
+  - `tests/test_store.py`, both tests carrying `@integration` and running on CI's Postgres:
+    - `test_sql_store_not_migrated_message` (`:261-273`): rename it `test_sql_store_not_migrated_is_unavailable`,
+      expect `CorpusUnavailable` with `error_class == "StoreNotMigrated"`, keep the `__cause__`/`__context__` assertion,
+      and drop the `NOT_MIGRATED` import (`:13`);
+    - `test_failed_insert_leaves_no_partial_rows` (`:117-122`, `pytest.raises(DBAPIError)` at `:121`): `pytest.raises(CorpusUnavailable)`, with
+      `error_class == "IntegrityError"`. The assertion that all four tables hold 0 rows stays. Keep the
+      `DBAPIError` import: `:142` and `:159` still use it on raw connections, outside the store.
 - **Tests,** all failing before the change. `test_import_safeguards.py` uses `MemoryCorpusStore` and a recording
   index, as `test_service.py:77-91` does. It builds sources in code like `versions_source` (`test_service.py:91`),
   and pins the clock with `monkeypatch.setattr(service, "_now", lambda: <aware UTC datetime>)`:
@@ -317,6 +352,10 @@ by `conftest.py`). Nothing needs Postgres, and no test may skip: CI sets `AFI_TE
   - `test_engine_construction_error_is_wrapped`: patch `modules.proc_legal.adapters.sql.get_engine` to raise
     `sqlalchemy.exc.ArgumentError("Could not parse SQLAlchemy URL from string '<fake DSN>'")`. Every method above,
     `index_lock` included, raises `CorpusUnavailable("ArgumentError")` with no DSN.
+  - `test_missing_schema_is_corpus_unavailable`: the fake engine raises
+    `sqlalchemy.exc.ProgrammingError("SELECT ...", {}, psycopg.errors.UndefinedTable('relation "proc_legal.texts"
+    does not exist'))`. Every method above raises `CorpusUnavailable("StoreNotMigrated")`, with no cause, no context
+    and no `proc_legal.texts` in the message. `health().details["error"] == "StoreNotMigrated"`.
   - `test_guard_passes_resolver_errors_through`: `_guard` re-raises `VersionConflict` and `ValueError` unchanged.
   - `test_service_reads_raise_corpus_unavailable`: with `monkeypatch.setattr(service, "store", lambda:
     SqlCorpusStore(engine=FakeEngine(err)))`, `list_texts()` and `get_article(...)` raise `CorpusUnavailable`.
@@ -325,9 +364,9 @@ by `conftest.py`). Nothing needs Postgres, and no test may skip: CI sets `AFI_TE
   - `test_health_reports_store_failure_class`: `health().status == "down"` and
     `details["error"] == "OperationalError"`, with no DSN anywhere in the details.
   - `test_search_unavailable_message_unchanged`: `str(SearchUnavailable("X")) == "Recherche indisponible : X"`.
-- **Done when:** `pytest modules/proc_legal -rs` and `lint-imports` are green. The existing
-  `test_store.py::test_sql_store_not_migrated_message` (integration) still expects `RuntimeError`, and the existing
-  `test_service.py:512` health test still sees `"ConnectionError"`.
+- **Done when:** `pytest modules/proc_legal -rs` and `lint-imports` are green, with `DATABASE_URL` set so that the
+  updated integration tests in `test_store.py` run. The existing `test_service.py:512` health test still sees
+  `"ConnectionError"`, and `test_sql_concurrent_conflicting_imports` still sees `VersionConflict`.
 
 ### U2: unstorable values refused at load
 
@@ -335,8 +374,12 @@ by `conftest.py`). Nothing needs Postgres, and no test may skip: CI sets `AFI_TE
 - **Depends on:** none. It uses the existing `SourceRefused`.
 - **Files:** `modules/proc_legal/sources.py`, `modules/proc_legal/tests/test_sources.py`.
 - **Change:**
-  - add `_refuse_unstorable(value)`, as in R4. Call it immediately after `yaml.safe_load` succeeds, before
-    `isinstance(doc, dict)`;
+  - add `_StrictLoader(yaml.SafeLoader)`, as in R4 step 1. Replace `yaml.safe_load(text)` with
+    `yaml.load(text, Loader=_StrictLoader)`. An explicit tag sets a local flag that is raised as
+    `SourceRefused("unsupported_value")` after the `try`, so no YAML error is chained. The existing `ReaderError` and
+    `YAMLError` branches are kept, and the flag check runs first;
+  - add `_refuse_unstorable(value)`, as in R4 step 2: the type allowlist first, then strings, then floats. Call it
+    immediately after the load succeeds, before `isinstance(doc, dict)`;
   - in the decode step, catch `UnicodeDecodeError` as `SourceRefused("not_utf8")`, and keep `OSError` as
     `SourceRefused("unreadable")`;
   - `content_hash`: `allow_nan=False`. Keep `sort_keys`, `ensure_ascii=False` and `separators` unchanged.
@@ -353,12 +396,25 @@ by `conftest.py`). Nothing needs Postgres, and no test may skip: CI sets `AFI_TE
   - `test_non_finite_numbers_refused`, parametrised over the values `.nan`, `.NaN`, `.inf`, `-.inf`, `+.inf` and
     `1.0e+999`, placed as an article key, as the title, in an extra field and inside a list. All give
     `non_finite_number`.
+  - `test_binary_tag_refused`, parametrised over a `!!binary YQBi` value (bytes `a\x00b`) placed as the title, as an
+    article heading and as an article text. All give `unsupported_value`, with `key is None` and no `\x00` in
+    `str(error)`. Fails before the change: loading succeeds today.
+  - `test_every_explicit_tag_refused`, parametrised over `!!str x`, `! x`, `!!set {a}`, `!!python/tuple [1]`,
+    `!foo x`, and a tagged mapping and sequence. All give `unsupported_value`.
+  - `test_walk_refuses_disallowed_types`: a direct unit test of `sources._refuse_unstorable`. `b"x"`, `{1, 2}`, a
+    `bytearray`, an `object()`, and each of them nested in a dict and a list, give `unsupported_value`. `str`, `int`,
+    `float(1.5)`, `True`, `None`, `date`, `datetime`, `list` and `dict` values pass.
+  - `test_nan_word_as_text_loads`: an article whose text is a bare `NaN` (unquoted YAML) loads with text `"NaN"`.
+    So do `Infinity` and `-Infinity`, and a JSON-written source with `"text": "NaN"`.
   - `test_json_bare_nan_token_is_not_a_number`: JSON `"effective_date": NaN` gives `invalid_source`, and
-    `"key": NaN` inside an article gives `bad_key`. Neither stores anything.
+    `"key": NaN` inside an article gives `bad_key`. These are the typed fields' own rules, unchanged.
   - `test_non_utf8_bytes_refused`, parametrised over a latin-1 `é`, encoded surrogate bytes `b"\xed\xa0\x80"`, a
     UTF-16 BOM file, and a truncated `b"\xc3"`. All give `not_utf8`.
   - Update `test_invalid_yaml_and_unreadable_file` (`test_sources.py:128-132`): the latin-1 case now expects
     `not_utf8`, and the missing-file case (`:135`) still expects `unreadable`.
+  - Update `test_yaml_escaped_nul_and_surrogate_refused` (`test_sources.py:100-113`): the last assertion,
+    `error.value.key == "1"` (`:113`), becomes `error.value.key is None`. The walk now refuses before any article
+    context exists, and R4 says no refusal carries a key. The reason assertions stay `unsupported_character`.
   - `test_numeric_yaml_key_is_accepted`, `test_utf8_bom_is_accepted_and_removed`, `test_each_fixture_loads` and
     `test_hash_stable_and_sensitive` must pass unchanged. The last proves that `allow_nan=False` does not move any
     hash.
@@ -385,6 +441,10 @@ by `conftest.py`). Nothing needs Postgres, and no test may skip: CI sets `AFI_TE
     the fake DSN and a SQL statement. Assert status 503, `r.json() == {"detail": <the fixed text for that route>}`,
     and `"fake-secret"`, `"db.example"`, `"postgresql"`, `"SELECT"`, `"OperationalError"` and `"ArgumentError"`
     absent from `r.text`.
+  - `test_routes_503_when_schema_missing`, parametrised over the three routes. The fake engine raises
+    `ProgrammingError` wrapping `psycopg.errors.UndefinedTable('relation "proc_legal.texts" does not exist')`. Each
+    route answers 503 with exactly the route's fixed body, with no `proc_legal.texts`, `UndefinedTable` or
+    `StoreNotMigrated` in `r.text`. Before the change these answered 500.
   - `test_routes_unchanged_when_store_works`: after importing a fixture, `/legal/texts` and one article answer 200.
 - **Done when:** `pytest app/tests/test_api_legal.py app/tests/test_api_legal_unavailable.py -rs` is green. The
   existing `test_api_legal.py` 503 test (`:92`) is unchanged.
@@ -420,6 +480,11 @@ by `conftest.py`). Nothing needs Postgres, and no test may skip: CI sets `AFI_TE
   - `test_cli_store_failure_prints_type_only`: the store is the fake SQL store raising `OperationalError` with the
     fake DSN. Exit code 2, `Échec : CorpusUnavailable` on stderr, and `"fake-secret"`, `"db.example"`,
     `"postgresql"` and `"SELECT"` absent from stdout and stderr.
+  - `test_cli_missing_schema_prints_type_only`: the fake SQL store raises `ProgrammingError` wrapping
+    `psycopg.errors.UndefinedTable`. Exit code 2, `Échec : CorpusUnavailable`, with no `proc_legal.texts` or
+    `UndefinedTable` in the output.
+  - `test_cli_tagged_source_refused_before_import`: a source whose title is `!!binary YQBi`, with
+    `legal.import_source` replaced by a spy. Exit code 2, `Refusé : unsupported_value`, the spy is never called.
   - `test_cli_audit_failure_keeps_text_and_rerun_completes`: `audit.record` is patched to raise `AuditWriteFailed`,
     as in `app/tests/test_cli_rules.py:153-164`. Exit code 2, stderr holds `AuditWriteFailed` and
     `relancer la même commande`, and the text is stored. Restore; the second run exits 0 with status `unchanged`,
@@ -435,10 +500,13 @@ by `conftest.py`). Nothing needs Postgres, and no test may skip: CI sets `AFI_TE
 - **Change**, in French, without inventing data:
   - "Charger le corpus" (`README.md:17`): `--by`; the audit entry (key, counts only, written after the commit,
     re-run to complete); the refusal of a version effective after today in Tunis; the new reasons `not_utf8`,
-    `non_finite_number` and `effective_date_in_future`.
+    `unsupported_value` (any explicit YAML tag, or a value of a type other than text, number, boolean, null, date,
+    list or mapping), `non_finite_number` (`.nan`, `.inf`; the word `NaN` as text stays valid) and
+    `effective_date_in_future`.
   - "Versions immuables" (`:81`): "latest" is always a version in force when it was imported. Versions stored
     before this change are not re-checked.
-  - "Routes (lecture seule) et rôles" (`:124`): 503 with a fixed message when the store fails.
+  - "Routes (lecture seule) et rôles" (`:124`): 503 with a fixed message when the store fails or the schema is not
+    migrated.
   - "Tests" (`:134`): the new test files.
 - **Done when:** the README states the four rules and no test changes.
 
@@ -446,7 +514,7 @@ by `conftest.py`). Nothing needs Postgres, and no test may skip: CI sets `AFI_TE
 
 | Wave | Units | Why these can run together |
 | --- | --- | --- |
-| 1 | U1, U2 | No dependency between them. U1 owns `contract.py`, `service.py`, `adapters/sql.py` and two new tests; U2 owns `sources.py` and `test_sources.py`. No shared file. |
+| 1 | U1, U2 | No dependency between them. U1 owns `contract.py`, `service.py`, `adapters/sql.py`, `tests/test_store.py` and two new tests; U2 owns `sources.py` and `tests/test_sources.py`. No shared file. |
 | 2 | U3, U4, U5 | All depend only on wave 1. U3 owns `adapters/http.py` and one new app test; U4 owns `app/cli.py` and two CLI test files; U5 owns `README.md`. No shared file. |
 
 None of the shared, often-conflicting files is touched: `app/access.py`, `app/tests/test_access.py`, `app/api.py`
@@ -460,8 +528,11 @@ and `pyproject.toml` stay unchanged. No route, dependency or import-linter contr
 - Commands from `platform/`: `lint-imports`, then `pytest -rs` with `AFI_TESTS_FORBID_SKIPS=1`. Every new test is
   memory-only or uses the fake engine, so none is skipped and none needs Postgres or AFI data.
 - The existing integration tests in `test_store.py`, which run on CI's Postgres, check that the wrapping changes
-  nothing on a healthy database: `test_sql_reimport_writes_nothing`, `test_sql_concurrent_conflicting_imports`
-  (it still sees `VersionConflict`) and `test_sql_store_not_migrated_message` (still `RuntimeError`).
+  nothing on a healthy database: `test_sql_reimport_writes_nothing` and `test_sql_concurrent_conflicting_imports`
+  (it still sees `VersionConflict`). Two are updated by U1 to pin the new rule on a real database:
+  `test_sql_store_not_migrated_is_unavailable` (a missing schema gives `CorpusUnavailable("StoreNotMigrated")`) and
+  `test_failed_insert_leaves_no_partial_rows` (`CorpusUnavailable("IntegrityError")`, with zero rows in all four
+  tables).
 - The time-zone behaviour is tested through the injected `_now` only. No test depends on the real date, so the
   suite does not rot as time passes. The fixtures are dated 2019 and 2020.
 - Not covered deterministically: a real Postgres outage. The fake engine raises the same exception classes, and the
@@ -483,10 +554,15 @@ and `pyproject.toml` stay unchanged. No route, dependency or import-linter contr
 - A store failure during `write`: the transaction rolls back, nothing is stored, no audit entry is written, and the
   CLI prints `Échec : CorpusUnavailable`.
 - A malformed `DATABASE_URL`: `ArgumentError` is wrapped, so its quoted URL never reaches a message.
-- A non-migrated schema: it stays `RuntimeError(NOT_MIGRATED)` with the migration hint (see Risks).
+- A non-migrated schema: `CorpusUnavailable("StoreNotMigrated")`. Routes answer 503 with the fixed body, the CLI
+  prints `Échec : CorpusUnavailable`, and health reports `StoreNotMigrated`.
+- A failing insert (an integrity error): `CorpusUnavailable("IntegrityError")`, with the transaction rolled back.
 - A NUL inside a YAML mapping key, a preamble or an article key: `unsupported_character` (previously silent or
-  `bad_key`).
+  `bad_key`). The refusal carries no key, so the existing `key == "1"` assertion becomes `key is None` (U2).
+- `!!binary` anywhere, or any other explicit tag, `!!str` included: `unsupported_value`. Previously a `!!binary`
+  holding NUL loaded.
 - `.nan` as an article key: `non_finite_number` (previously `bad_key`). An integer key such as `50` stays accepted.
+- The word `NaN`, `Infinity` or `-Infinity` as article text, unquoted or quoted: valid text, loaded unchanged.
 - A blank or NUL-bearing `--by`: `ValueError` before any write. The CLI prints `Échec : ValueError` for that file.
 
 ## Project rules
@@ -528,6 +604,12 @@ and `pyproject.toml` stay unchanged. No route, dependency or import-linter contr
   unchanged.
 - Screens: no `web/` screen calls `/legal/*`. `web/lib/assistant.ts:122` maps any 5xx to "unavailable".
 - Schema and events: none. No migration, no event, no job.
+- Health and readiness: `proc_legal` health on a missing schema now reports `error: "StoreNotMigrated"` (was
+  `RuntimeError`). `app/tests/test_readiness.py:147` only asserts that no class name or DSN leaks from the readiness
+  body, so it is unaffected.
+- Source authors: any explicit YAML tag is now refused. No fixture under `modules/proc_legal/tests/fixtures/` and no
+  YAML written by a test in `modules/proc_legal/tests/` or `app/tests/test_cli_import_legal.py` uses one (checked by
+  grep for `!!`).
 - Audit consumers: `rassed audit` (`app/cli.py:79`, `list_events`/`render_line`) now shows the import entries.
 
 ## Risks and open questions
@@ -542,9 +624,6 @@ and `pyproject.toml` stay unchanged. No route, dependency or import-linter contr
   details to counts. Assumption: acceptable, and the README documents it.
 - Non-blocking, versions already stored with a future date. They are neither removed nor hidden. The rule applies to
   imports from now on, as the issue states.
-- Non-blocking, a non-migrated schema. It stays `RuntimeError(NOT_MIGRATED)`, so routes answer 500 for a deployment
-  that skipped migrations. This keeps `test_sql_store_not_migrated_message`. Readiness (`app/api.py:95`) already
-  reports it. Moving it to 503 is a one-line follow-up if wanted.
 - Non-blocking, the JSON format. Sources stay YAML, and JSON text is read through the YAML parser. A dedicated
   `.json` loader is out of scope.
 
@@ -568,8 +647,50 @@ and `pyproject.toml` stay unchanged. No route, dependency or import-linter contr
 - A full re-index command, and the Arabic full-text limitation (unchanged from #48's plan).
 - A shared kernel clock or a shared "unavailable" error across modules. Each module defines its own today, and
   unifying them is a separate refactor.
-- A 503 mapping for a non-migrated schema.
 
 ## Design review
 
-To be filled in by the planner after the Codex audit and red team.
+Round 1, Codex `gpt-6.1-sol` at effort `max`, both runs read-only and valid. The coordinator's rulings after the
+round are posted on #152 under "Ruling after audit round 1". They are applied as written.
+
+- **Audit verdict:** SOUND WITH FIXES.
+- **Red team verdict:** DO NOT IMPLEMENT.
+
+**Raised and fixed:**
+
+1. **`!!binary` bypassed the NUL check** (audit major, red team blocker). `text: !!binary YQBi` parses as `bytes`.
+   `bytes` skip `_check_string`, and pydantic then turns them into a str holding NUL. The walk only checked `str`
+   and `float`. R4 now has two steps:
+   - a strict loader refuses every explicit tag, `!!binary`, `!!python/...`, `!!str`, `!` and custom tags alike,
+     as `unsupported_value`. The PyYAML event model was checked: untagged scalars carry `tag=None`, and explicit
+     tags never do;
+   - the walk refuses any value whose type is not `str`, `int`, `float`, `bool`, `None`, `date`, `list` or `dict`,
+     also as `unsupported_value`.
+
+   Named tests: `test_binary_tag_refused` (title, heading, article text), `test_every_explicit_tag_refused`,
+   `test_walk_refuses_disallowed_types` and `test_cli_tagged_source_refused_before_import`.
+2. **A missing schema still answered 500** (audit major, red team major). It is a database failure, so it is now
+   `CorpusUnavailable("StoreNotMigrated")`: 503 with the fixed body on routes, the error type only in the CLI, and
+   `StoreNotMigrated` in health. `NOT_MIGRATED` and its `RuntimeError` are removed. The integration test that pinned
+   the `RuntimeError` is renamed and updated in U1 (`test_sql_store_not_migrated_is_unavailable`). New named tests:
+   `test_missing_schema_is_corpus_unavailable` (U1), `test_routes_503_when_schema_missing` (U3) and
+   `test_cli_missing_schema_prints_type_only` (U4). The non-blocking risk and the out-of-scope line that kept the 500
+   are deleted.
+3. **`test_store.py` was not owned by any unit** (audit major, red team major).
+   `test_failed_insert_leaves_no_partial_rows` expected `DBAPIError`. `tests/test_store.py` joins U1's file list.
+   That test now expects `CorpusUnavailable` with `error_class == "IntegrityError"`, and still asserts zero rows in
+   all four tables. The waves remain free of shared files.
+4. **An existing `test_sources.py` assertion conflicted** (audit major). `test_yaml_escaped_nul_and_surrogate_refused`
+   asserts `error.key == "1"`, but the walk refuses before any article context exists. U2 now updates that assertion
+   to `key is None`, in line with R4's "no refusal carries a key".
+5. **Bare JSON `NaN` and `Infinity` in text fields** (red team major). The red team showed that they load as strings
+   in string fields; the plan had said typed fields refuse them. The coordinator ruled that such words are valid text
+   and that only real non-finite numbers are refused. R4 now says so plainly, the false claim is removed, and
+   `test_nan_word_as_text_loads` pins that an article whose text is `NaN` (or `Infinity`, `-Infinity`, or a JSON
+   `"NaN"`) loads unchanged.
+
+**Raised and rejected:** none. Every finding was valid against the round-1 plan.
+
+**Could not be checked:** Codex could not run the planned tests, which do not exist yet, or the PostgreSQL and Docker
+scenarios, under its read-only sandbox. Baseline `lint-imports` passed, and the 65 existing contract tests passed.
+The `!!binary` bypass was reproduced in memory by both runs.
