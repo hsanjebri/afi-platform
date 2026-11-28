@@ -1,18 +1,24 @@
 """Guided tender preparation. `prepare` is a pure read: it merges the answer of the turn, then either asks the next
 missing item or builds the prepared answer from the contracts of the other modules. The estimated amount is
 confidential: it travels in the input the client sends back, it is never stored here, logged or audited, and no model
-is ever called."""
+is ever called. `create_checklist` is the one write, an explicit call that stores a pending draft « projet à valider »."""
+import hashlib
 from datetime import date
+from decimal import Decimal
 
 from kernel.config import get_settings
 from modules.proc_contracts import contract as contracts
+from modules.proc_drafts import contract as drafts
 from modules.proc_legal_assistant import contract as legal
 from modules.proc_preparation import sequence, steps
 from modules.proc_preparation.models import (
     DocumentItem, Missing, PreparationAnswer, PreparationInput, PreparationSentence, Problem,
 )
-from modules.proc_preparation.texts import doc_title, skipped_text, t
+from modules.proc_preparation.texts import doc_title, nature_name, skipped_text, t
 from modules.proc_rules import contract as rules
+
+CALCULATION = "preparation_checklist"
+CALCULATION_VERSION = "1"
 
 
 def _extract(req: PreparationInput) -> tuple[PreparationInput, Problem | None]:
@@ -110,3 +116,42 @@ def _prepared(state: PreparationInput, today: date) -> PreparationAnswer:
         procedure_outcome=answer.procedure_outcome, procedure=answer.procedure, committee=answer.committee,
         steps=steps.build_steps(state.planned_opening, answer.procedure), documents=_documents(state.nature, lang),
         plan_check=check)
+
+
+def checklist_target(req: PreparationInput, created_by: str, as_of: date) -> str:
+    """One stable target per preparation, so the same preparation never makes a second draft."""
+    key = "|".join([" ".join(req.question.lower().split()), str(req.nature), created_by, as_of.isoformat()])
+    return "preparation:" + hashlib.sha1(key.encode("utf-8"), usedforsecurity=False).hexdigest()[:12]
+
+
+def create_checklist(req: PreparationInput, *, created_by: str, as_of: date | None = None) -> drafts.Draft:
+    """Store the checklist draft of a complete preparation, in French, « projet à valider ».
+    Raises ValueError("preparation_incomplete") unless every item is given or skipped. Nothing is sent or launched."""
+    today = as_of or get_settings().today()
+    answer = prepare(req.model_copy(update={"language": "fr"}), as_of=today)
+    if answer.outcome != "prepared":
+        raise ValueError("preparation_incomplete")
+    s = answer.state
+    assert s.nature is not None and s.estimated_ttc is not None
+    category = legal.category_of(s.nature, s.it)
+    fields = {
+        "object": s.question, "nature": s.nature, "category": category,
+        "estimated_ttc": format(s.estimated_ttc, "f"),  # the one place the estimate is kept
+        "quantity": s.quantity, "lots": s.lots,
+        "delivery_by": s.delivery_by.isoformat() if s.delivery_by else None,
+        "planned_opening": s.planned_opening.isoformat() if s.planned_opening else None,
+        "budget_line": s.budget_line, "in_plan_declared": s.in_plan,
+        "plan_check": answer.plan_check.model_dump(mode="json") if answer.plan_check else None,
+        "procedure": answer.procedure, "committee": answer.committee,
+        "steps": [x.model_dump(mode="json") for x in answer.steps],
+        "documents": [x.model_dump(mode="json") for x in answer.documents],
+        "citations": [c.model_dump(mode="json", exclude={"excerpt"}) for c in answer.citations],
+        "skipped": list(s.skipped), "as_of": today.isoformat(),
+    }
+    title = f"Préparation d'un marché de {nature_name(s.nature, 'fr').lower()} — {today.day:02d}/{today.month:02d}/{today.year}"
+    calculation = drafts.DraftCalculation(  # the audit trail holds no estimate and no amount
+        name=CALCULATION, version=CALCULATION_VERSION, inputs={"nature": s.nature, "category": category,
+                                                               "as_of": today.isoformat()},
+        output={"procedure": answer.procedure, "committee": answer.committee, "steps": len(answer.steps)})
+    return drafts.create_draft("preparation_checklist", checklist_target(s, created_by, today), title, fields,
+                               created_by=created_by, calculation=calculation)
