@@ -131,6 +131,8 @@ def _penalty(doc, f: dict) -> None:
         ("Calcul", str(f["formula"])),
         ("Plafond (5 % du montant)", _money(f["cap"])),
         ("Pénalité retenue", _money(f["penalty"]) + (" (plafonnée)" if f["capped"] else "")),
+        *((("Déjà payé", _money(f["paid"])), ("Reste à payer", _money(f["remaining_to_pay"])))
+          if "remaining_to_pay" in f else ()),
     ):
         cells = table.add_row().cells
         cells[0].text, cells[1].text = label, value

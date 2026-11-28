@@ -15,8 +15,8 @@ from kernel.config import get_settings
 from kernel.health import ModuleHealth
 from modules.audit import contract as audit
 from modules.proc_execution.contract import (
-    MAX_NOTE_LENGTH, SCHEMA, STATE_FR, ContractNotFound, Delivery, DeliveryRejected, ExecutionContract, Exposure,
-    PenaltyLine,
+    MAX_NOTE_LENGTH, SAMPLE_LABEL, SCHEMA, STATE_FR, ContractNotFound, Delivery, DeliveryRejected, ExecutionContract,
+    Exposure, Payment, PenaltyLine,
 )
 from modules.proc_rules import contract as rules
 
@@ -60,20 +60,43 @@ def _reset_memory_store() -> None:
         _memory = None
 
 
-@lru_cache(maxsize=1)
-def _sample() -> tuple[str, tuple[ExecutionContract, ...]]:
-    data = yaml.safe_load(SAMPLE_FILE.read_text(encoding="utf-8"))
-    contracts = tuple(
-        ExecutionContract(ref=c["ref"], tender_label=c["tender_label"], subject=c["subject"],
-                          amount_excl_vat=Decimal(str(c["amount_excl_vat"])), daily_rate=str(c["daily_rate"]),
-                          due=c["due"], delivered=c.get("delivered"),
-                          delivered_source="sample" if c.get("delivered") else None,
-                          suspension_days=int(c.get("suspension_days") or 0))
-        for c in data["contracts"])
+class SampleDataError(ValueError):
+    """The sample file breaks a rule of #57 (label, payments, duplicates)."""
+
+
+def _row_label(row: dict, where: str) -> str:
+    if row.get("label") != SAMPLE_LABEL:
+        raise SampleDataError(f"{where}: every sample row must carry label: {SAMPLE_LABEL}")
+    return SAMPLE_LABEL
+
+
+def parse_sample(data: dict) -> tuple[str, tuple[ExecutionContract, ...]]:
+    """Check and build the sample contracts: every contract and payment labelled « simulé », payments in date
+    order and never above the contract amount, unique refs."""
+    contracts = []
+    for c in data["contracts"]:
+        _row_label(c, f"contract {c.get('ref')}")
+        payments = [Payment(paid_on=p["paid_on"], amount_excl_vat=Decimal(str(p["amount_excl_vat"])),
+                            label=_row_label(p, f"payment of {c['ref']}")) for p in c.get("payments") or []]
+        if [p.paid_on for p in payments] != sorted(p.paid_on for p in payments):
+            raise SampleDataError(f"contract {c['ref']}: payments must be in date order")
+        amount = Decimal(str(c["amount_excl_vat"]))
+        if sum((p.amount_excl_vat for p in payments), Decimal("0")) > amount:
+            raise SampleDataError(f"contract {c['ref']}: payments exceed the contract amount")
+        contracts.append(ExecutionContract(
+            ref=c["ref"], tender_label=c["tender_label"], subject=c["subject"], amount_excl_vat=amount,
+            daily_rate=str(c["daily_rate"]), due=c["due"], delivered=c.get("delivered"),
+            delivered_source="sample" if c.get("delivered") else None,
+            suspension_days=int(c.get("suspension_days") or 0), payments=payments))
     refs = [c.ref for c in contracts]
     if len(refs) != len(set(refs)):
-        raise ValueError("duplicate contract ref in sample_contracts.yaml")
-    return str(data["source"]), contracts
+        raise SampleDataError("duplicate contract ref in sample_contracts.yaml")
+    return str(data["source"]), tuple(contracts)
+
+
+@lru_cache(maxsize=1)
+def _sample() -> tuple[str, tuple[ExecutionContract, ...]]:
+    return parse_sample(yaml.safe_load(SAMPLE_FILE.read_text(encoding="utf-8")))
 
 
 def sample_source() -> str:
@@ -112,9 +135,14 @@ def line_for(c: ExecutionContract, as_of: date) -> PenaltyLine:
     flags = list(r.flags) + ["sample_data"]
     if c.delivered is None and days_late > 0:
         flags.append("still_running")  # grows each day until a person records the delivery
+    paid = c.paid(as_of)
+    remaining = max(Decimal("0"), c.amount_excl_vat - paid)
+    beyond = max(Decimal("0"), penalty - remaining)
+    if beyond > 0:
+        flags.append("penalty_exceeds_remaining_payments")
     return PenaltyLine(contract=c, as_of=as_of, state=state, state_label=STATE_FR[state], days_late=days_late,
                        penalty=penalty, uncapped=uncapped, cap=cap, capped=bool(r.details["capped"]),
-                       formula=formula, rule_id=r.rule_id, source=f"{r.source} ; {sample_source()}", flags=flags)
+                       paid=paid, remaining_to_pay=remaining, beyond_remaining=beyond, formula=formula, rule_id=r.rule_id, source=f"{r.source} ; {sample_source()}", flags=flags)
 
 
 def penalty_lines(as_of: date | None = None, store: DeliveryStore | None = None) -> list[PenaltyLine]:
@@ -136,7 +164,10 @@ def exposure(as_of: date | None = None, store: DeliveryStore | None = None) -> E
     for x in lines:
         by_state[x.state] = by_state.get(x.state, Decimal("0")) + x.penalty
     return Exposure(as_of=_as_of(as_of), total=sum((x.penalty for x in lines), Decimal("0")),
-                    by_state=by_state, late_contracts=sum(1 for x in lines if x.days_late > 0),
+                    by_state=by_state, paid=sum((x.paid for x in lines), Decimal("0")),
+                    remaining_to_pay=sum((x.remaining_to_pay for x in lines), Decimal("0")),
+                    beyond_remaining=sum((x.beyond_remaining for x in lines), Decimal("0")),
+                    late_contracts=sum(1 for x in lines if x.days_late > 0),
                     capped_contracts=sum(1 for x in lines if x.capped), contracts=len(lines))
 
 
@@ -188,12 +219,19 @@ def penalty_letter(ref: str, *, created_by: str, as_of: date | None = None, stor
         "delivered": (c.delivered or line.as_of).isoformat(), "days_late": line.days_late,
         "amount_excl_vat": str(c.amount_excl_vat), "daily_rate": c.daily_rate, "penalty": str(line.penalty),
         "cap": str(line.cap), "capped": line.capped, "formula": line.formula, "source": line.source,
+        "paid": str(line.paid), "remaining_to_pay": str(line.remaining_to_pay),
+        "beyond_remaining": str(line.beyond_remaining),
         "sample": True, "recipient": "Service des marchés", "supplier": f"Titulaire du marché {c.ref}",
         "subject": f"Pénalités de retard, marché {c.ref}", "extra_paragraph": "",
     }
+    notes = []
     if c.delivered is None:
-        fields["extra_paragraph"] = (f"L'exécution n'est pas encore constatée : retard compté jusqu'au "
-                                     f"{line.as_of.strftime('%d/%m/%Y')}.")
+        notes.append(f"L'exécution n'est pas encore constatée : retard compté jusqu'au "
+                     f"{line.as_of.strftime('%d/%m/%Y')}.")
+    if line.beyond_remaining > 0:
+        notes.append(f"Le reste à payer ({_fmt(line.remaining_to_pay)} TND) ne couvre pas la pénalité : "
+                     f"{_fmt(line.beyond_remaining)} TND restent à recouvrer, à décider par l'AFI.")
+    fields["extra_paragraph"] = " ".join(notes)
     calc = drafts.DraftCalculation(name="late_penalty", version="sample",
                                    inputs={"contract": c.ref, "days_late": line.days_late,
                                            "daily_rate": c.daily_rate},
