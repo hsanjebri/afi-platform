@@ -5,10 +5,13 @@ cap minus a reserve kept for the demonstration day; switching `use_reserve` on (
 calls run up to the full cap. A refused call is not counted. The counter lives in Redis so every
 process shares it; when Redis cannot be reached the process falls back to its own memory counter
 (it may then admit more calls than the cap: the provider's own refusal still sends the call to the
-next model). Nothing here holds a payload or a key.
+next model). After a Redis failure a breaker keeps the memory counter in use for `breaker_s`, so an
+unreachable Redis costs one timeout per window, never one per call (#207). Nothing here holds a
+payload or a key.
 """
 import logging
 import threading
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Protocol
@@ -71,8 +74,9 @@ class RedisCounter:
 
 class MonthlyQuota:
     def __init__(self, model_id: str, monthly_calls: int, reserve_calls: int, use_reserve: bool,
-                 counter: Counter, *, now: Callable[[], datetime] = lambda: datetime.now(UTC)):
-        if monthly_calls < 0 or reserve_calls < 0:
+                 counter: Counter, *, now: Callable[[], datetime] = lambda: datetime.now(UTC),
+                 breaker_s: float = 30.0, clock: Callable[[], float] = time.monotonic):
+        if monthly_calls < 0 or reserve_calls < 0 or breaker_s < 0:
             raise ValueError("quota figures must be non-negative")
         self.model_id = model_id
         self.monthly_calls = monthly_calls
@@ -81,6 +85,9 @@ class MonthlyQuota:
         self._counter = counter
         self._fallback = MemoryCounter()
         self._now = now
+        self._breaker_s = breaker_s
+        self._clock = clock
+        self._open_until = float("-inf")  # while the clock is before this, Redis is not tried
 
     @property
     def limit(self) -> int:
@@ -91,10 +98,14 @@ class MonthlyQuota:
         return f"{KEY_PREFIX}{self.model_id}:{self._now():%Y-%m}"
 
     def _call(self, op: str, key: str) -> int:
+        if self._clock() < self._open_until:
+            return getattr(self._fallback, op)(key)
         try:
             return getattr(self._counter, op)(key)
         except Exception as error:  # noqa: BLE001 - a counter failure must not stop the call path
-            log.warning("quota counter unavailable model=%s error=%s", self.model_id, type(error).__name__)
+            self._open_until = self._clock() + self._breaker_s
+            log.warning("quota counter unavailable model=%s error=%s breaker_s=%s", self.model_id,
+                        type(error).__name__, self._breaker_s)
             return getattr(self._fallback, op)(key)
 
     def used(self) -> int:
