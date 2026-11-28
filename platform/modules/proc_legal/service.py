@@ -3,11 +3,13 @@
 Facts come from the store, never from a model: no generation call, article text is returned verbatim.
 """
 import threading
-from datetime import date
+from datetime import UTC, date, datetime
+from zoneinfo import ZoneInfo
 
 from kernel.config import get_settings
 from kernel.data_levels import DataLevel
 from kernel.health import ModuleHealth
+from modules.audit import contract as audit
 from modules.proc_legal import sources
 from modules.proc_legal.articles import normalize_article_key
 from modules.proc_legal.contract import (
@@ -15,12 +17,14 @@ from modules.proc_legal.contract import (
     SCHEMA,
     ArticleLookup,
     ArticleText,
+    CorpusUnavailable,
     ImportReport,
     LegalHit,
     LegalSource,
     LegalText,
     LegalVersion,
     SearchUnavailable,
+    SourceRefused,
     VersionConflict,
     VersionLanguage,
 )
@@ -28,6 +32,9 @@ from modules.proc_legal.search_index import Entry, MemoryIndex, RetrievalIndex, 
 from modules.proc_legal.store import CorpusStore
 from modules.proc_legal.types import DocMeta, NewRows, StoredArticle, TextState, VersionState
 
+TIMEZONE = "Africa/Tunis"
+AUDIT_KEY = "proc_legal.import:{text_id}:{version}:{language}"
+MAX_ACTOR = 200
 MAX_K = 50  # retrieval has no paging: the ceiling of one request
 
 _memory_store = None
@@ -86,6 +93,38 @@ def _unindexed(state: TextState, language: str) -> bool:
 
 
 # ---- import -------------------------------------------------------------------------
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _tunis_today(now: datetime) -> date:
+    return now.astimezone(ZoneInfo(TIMEZONE)).date()
+
+
+def _check_actor(actor: str | None) -> None:
+    if actor is None:
+        return
+    bad = not actor.strip() or len(actor) > MAX_ACTOR or "\x00" in actor
+    if not bad:
+        try:
+            actor.encode("utf-8")
+        except UnicodeEncodeError:
+            bad = True
+    if bad:
+        raise ValueError("invalid_actor")
+
+
+def _import_event(source: LegalSource, preamble_chars: int, actor: str | None, now: datetime) -> audit.AuditEvent:
+    return audit.AuditEvent(
+        dedupe_key=AUDIT_KEY.format(text_id=source.text_id, version=source.version, language=source.language),
+        at=now, actor=actor if actor is not None else "system",
+        actor_kind="user" if actor is not None else "system",
+        module="proc_legal", action="proc_legal.version_imported",
+        target=f"legal:{source.text_id}:{source.version}:{source.language}",
+        sources=[audit.SourceRef(kind="document", ref=source.text_id, version=source.version)],
+        details={"articles": len(source.articles), "preamble_chars": preamble_chars})
+
+
 def _resolver(source: LegalSource, digest: str):
     def resolve(state: TextState | None) -> NewRows | None:
         if state is None:
@@ -108,9 +147,17 @@ def _resolver(source: LegalSource, digest: str):
     return resolve
 
 
-def import_source(source: LegalSource, preamble_chars: int = 0, *, store: CorpusStore | None = None,
-                  index: SearchIndex | None = None) -> ImportReport:
-    """The only write path. Raises VersionConflict; an indexing failure never fails the import."""
+def import_source(source: LegalSource, preamble_chars: int = 0, *, actor: str | None = None,
+                  store: CorpusStore | None = None, index: SearchIndex | None = None) -> ImportReport:
+    """The only write path. Raises VersionConflict; an indexing failure never fails the import.
+
+    The corpus commits first, the audit entry follows; AuditWriteFailed leaves the version stored and a re-run of
+    the same import writes the missing entry.
+    """
+    _check_actor(actor)
+    now = _now()
+    if source.effective_date > _tunis_today(now):
+        raise SourceRefused("effective_date_in_future")
     st = _use_store(store)
     ix = _use_index(index)
     digest = sources.content_hash(source)
@@ -123,6 +170,7 @@ def import_source(source: LegalSource, preamble_chars: int = 0, *, store: Corpus
             sync_index(source.text_id, source.language, store=st, index=ix)
         except Exception as e:  # class name only: messages could carry text
             indexed, error = False, type(e).__name__
+    audit.record(_import_event(source, preamble_chars, actor, now))
     return ImportReport(text_id=source.text_id, version=source.version, language=source.language, status=status,
                         articles=len(source.articles), preamble_chars=preamble_chars, indexed=indexed,
                         index_error=error)
@@ -217,26 +265,31 @@ def search(query: str, k: int = 5, language: str | None = None, text_id: str | N
            all_versions: bool = False, level: DataLevel | None = None, *, store: CorpusStore | None = None,
            index: SearchIndex | None = None) -> list[LegalHit]:
     st = _use_store(store)
-    # 1. coverage, from the store's own state
-    if text_id is not None:
-        found = st.state(text_id)
-        states = [found] if found is not None else []
-    else:
-        states = st.states()
-    covered: dict[tuple[str, str, str], tuple[TextState, VersionState]] = {}
-    for state in states:
-        for lang in LANGUAGES:
-            if language is not None and lang != language:
-                continue
-            current = _current_version(state, lang)
-            for ver in state.versions.values():
-                if lang in ver.languages and (all_versions or ver.version == current):
-                    covered[(state.text_id, ver.version, lang)] = (state, ver)
-    if not covered:
-        return []
-    # 2. completeness: never a silently incomplete answer
-    if any(ver.languages[lang].indexed_at is None for (_, _, lang), (_, ver) in covered.items()):
-        raise SearchUnavailable("index_incomplete")
+    try:
+        # 1. coverage, from the store's own state
+        if text_id is not None:
+            found = st.state(text_id)
+            states = [found] if found is not None else []
+        else:
+            states = st.states()
+        covered: dict[tuple[str, str, str], tuple[TextState, VersionState]] = {}
+        for state in states:
+            for lang in LANGUAGES:
+                if language is not None and lang != language:
+                    continue
+                current = _current_version(state, lang)
+                for ver in state.versions.values():
+                    if lang in ver.languages and (all_versions or ver.version == current):
+                        covered[(state.text_id, ver.version, lang)] = (state, ver)
+        if not covered:
+            return []
+        # 2. completeness: never a silently incomplete answer
+        if any(ver.languages[lang].indexed_at is None for (_, _, lang), (_, ver) in covered.items()):
+            raise SearchUnavailable("index_incomplete")
+    except SearchUnavailable:
+        raise
+    except CorpusUnavailable as e:
+        raise SearchUnavailable(e.error_class) from None
     ix = _use_index(index)
     extra = {"level": level} if level is not None else {}
 
@@ -298,6 +351,9 @@ def health() -> ModuleHealth:
             "corpus": corpus,
         }
         return ModuleHealth(module="proc_legal", status="ok", db_schema=SCHEMA, details=details)
+    except CorpusUnavailable as e:
+        return ModuleHealth(module="proc_legal", status="down", db_schema=SCHEMA,
+                            details={"store": name, "error": e.error_class})
     except Exception as e:  # class name only: messages can carry connection strings
         return ModuleHealth(module="proc_legal", status="down", db_schema=SCHEMA,
                             details={"store": name, "error": type(e).__name__})

@@ -21,14 +21,42 @@ les consultations et les recherches ne renvoient rien** (`GET /health` indique `
 3. Lancer, depuis `platform/` :
 
    ```
-   rassed import-legal decret_v2018_fr.yaml decret_v2018_ar.yaml guide_onmp_fr.yaml
+   rassed import-legal decret_v2018_fr.yaml decret_v2018_ar.yaml guide_onmp_fr.yaml --by op-017
    ```
+
+   `--by` (facultatif) prend l'identifiant de l'opérateur qui lance l'import (comme dans le module `identity`), jamais un nom ; sans lui, l'acteur journalisé est `system`.
 
 La commande traite chaque fichier à part : un fichier refusé n'arrête pas les suivants, et le code de sortie
 est 2 si au moins un fichier a échoué. Elle affiche un rapport JSON par fichier (`status` : `imported` ou
 `unchanged`, `articles`, `indexed`, `index_error`). Un refus affiche `Refusé : <motif>`, tout autre échec
 `Échec : <nom de classe>` : jamais le contenu d'un fichier. Un fichier marqué fictif est refusé sans l'option
 `--fictitious` (réservée aux essais).
+
+### Les quatre garde-fous du chargement
+
+1. **Import journalisé.** Chaque import réussi (nouveau ou `unchanged`) écrit une entrée dans le journal d'audit
+   (module `audit`), **après** l'enregistrement dans la base. Clé de dédoublonnage
+   `proc_legal.import:<text_id>:<version>:<langue>` : une seule entrée par texte, version et langue, quel que soit
+   le nombre de relances. L'acteur est la valeur de `--by` (type `user`), sinon `system` (type `system`) ; un acteur
+   vide, de plus de 200 caractères ou contenant NUL est refusé (`ValueError("invalid_actor")`) avant tout
+   enregistrement. L'entrée ne porte que des comptes (`articles`, `preamble_chars`) et la référence du texte,
+   jamais de contenu. Si l'écriture du journal échoue, la version reste enregistrée mais la commande échoue
+   (`Échec : AuditWriteFailed`, code 2) : **relancer la même commande** écrit l'entrée manquante, sans doublon.
+2. **Version future refusée.** Une version dont la date d'effet est postérieure à aujourd'hui est refusée
+   (`effective_date_in_future`) avant tout enregistrement. « Aujourd'hui » se calcule à l'heure de Tunis
+   (`Africa/Tunis`), pas en UTC : une version datée du jour même est acceptée, y compris juste après minuit à Tunis.
+3. **Panne du stockage sans détail.** Une panne de la base, un schéma absent (migrations non appliquées,
+   classe `StoreNotMigrated`) ou une URL de base invalide deviennent `CorpusUnavailable(<nom de classe>)` : les
+   routes répondent **503** avec un message fixe, la commande répond `Échec : CorpusUnavailable`. Ni DSN, ni SQL,
+   ni paramètres, ni texte juridique n'apparaissent dans une réponse, un journal ou une sortie.
+4. **Lecture stricte des sources.** Sont refusés : toute étiquette YAML explicite (`!!python/...`, `!!str`, etc.,
+   `unsupported_value`) ; tout type de valeur autre que texte, nombre, booléen, nul, date, liste ou dictionnaire
+   (`unsupported_value`) ; un NUL ou un substitut isolé dans un texte (`unsupported_character`) ; un nombre non
+   fini, `.nan` ou `.inf` (`non_finite_number`) ; un fichier qui n'est pas en UTF-8 (`not_utf8`). Le mot `NaN`
+   écrit comme **texte** (`"NaN"`) reste valide. Un refus ne cite jamais la valeur fautive.
+
+**Suite hors périmètre** : l'assistant juridique (recherche dans le corpus) verra désormais
+`CorpusUnavailable` quand le stockage tombe ; son traitement reste à faire dans un travail séparé.
 
 ### Format d'un fichier source (exemple inventé)
 
@@ -84,7 +112,10 @@ Une version est identifiée par `(text_id, version)` ; chaque langue est import�
 (SHA-256). Réimporter le même contenu ne change rien (`unchanged`). Un contenu différent sous la même version
 est refusé (`content_differs`), ainsi qu'un rang différent (`rank_differs`), des champs de version différents
 entre deux langues (`version_fields_differ`) ou une date d'effet déjà prise (`effective_date_taken`). Une
-correction se publie comme **nouvelle version**. En PostgreSQL, des déclencheurs refusent `UPDATE` et `DELETE`
+correction se publie comme **nouvelle version**. Comme toute version enregistrée a une date d'effet au plus égale
+à la date du jour à Tunis au moment de l'import, la version « la plus récente » (consultation sans `version` ni
+`at`) est toujours une version déjà en vigueur à l'import. Les versions enregistrées avant ce garde-fou ne sont
+pas revérifiées. En PostgreSQL, des déclencheurs refusent `UPDATE` et `DELETE`
 sur les tables du corpus.
 
 ## Consultation et recherche
@@ -131,7 +162,12 @@ Rôles autorisés : ceux de la lecture des AO (`READ_TENDERS`) et `legal_admin`.
 
 Aucune route n'écrit : le chargement se fait uniquement par `rassed import-legal`.
 
+Si le stockage tombe ou si le schéma n'est pas migré, chaque route répond **503** avec un message fixe, sans
+détail (voir garde-fou 3). La recherche répond aussi 503 quand l'index est incomplet.
+
 ## Tests
 
-`pytest modules/proc_legal app/tests/test_cli_import_legal.py app/tests/test_legal_through_retrieval.py` ; le
-dernier a besoin de PostgreSQL et traverse le vrai module `retrieval` avec l'embedder factice déterministe.
+`pytest modules/proc_legal app/tests/test_cli_import_legal.py app/tests/test_cli_import_legal_safeguards.py
+app/tests/test_api_legal_unavailable.py app/tests/test_legal_through_retrieval.py` ; les garde-fous sont couverts
+par `modules/proc_legal/tests/test_import_safeguards.py`, `test_store_unavailable.py` et les deux fichiers
+`*_safeguards.py` / `*_unavailable.py` de `app/tests/`. `test_legal_through_retrieval.py` a besoin de PostgreSQL et traverse le vrai module `retrieval` avec l'embedder factice déterministe.

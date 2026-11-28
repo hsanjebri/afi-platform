@@ -29,3 +29,22 @@ Ces données restent dans le module, séparées des données réelles de l'AFI (
 - La date de livraison réelle est saisie et confirmée par une personne (BF18).
 - Le courrier de pénalités est préparé dans `proc_drafts` comme « projet à valider » : rien n'est
   envoyé, signé ni retenu depuis Rassed.
+
+## Analyse de l'exécution (#159)
+
+`contract.analyse` (chiffres saisis) et `contract.analyse_contract` (marché d'exemple) comparent
+l'avancement physique au délai consommé. Tout est calculé par le code, en arithmétique exacte :
+
+- délai consommé : saisi, ou calculé depuis l'ordre de service, la durée contractuelle et le jour,
+  moins les suspensions validées (document daté et validateur, comptées par `proc_rules`) ;
+- écart = délai − avancement (points), indice = avancement ÷ délai, durée projetée = délai ÷
+  avancement × durée contractuelle ;
+- retard projeté arrondi à l'entier **inférieur** (aucun jour de pénalité inventé), pénalité par la
+  règle plafonnée `late_penalty` (5 %), ou « montant non calculable » avec les données manquantes ;
+- statut selon des seuils **internes, à valider par l'AFI** : dans les temps (avancement ≥ délai),
+  à surveiller (écart ≤ 10 points), retard significatif (≤ 25), critique (> 25, ou aucun avancement
+  alors que le délai court) ;
+- pistes tirées d'un catalogue fixe, étiquetées « recommandation » : ce ne sont pas des décisions.
+
+Routes : `POST /execution/analysis`, `GET /execution/contracts/{ref}/analysis`. Écran :
+`/rassed/execution` (français et arabe).

@@ -1,0 +1,290 @@
+import type { CSSProperties } from "react";
+import { getLocale, getTranslations } from "next-intl/server";
+import { Link } from "@/i18n/navigation";
+import { ApiUnavailable, apiGet, apiPost } from "@/lib/api";
+import {
+  decimal,
+  money,
+  parseQuery,
+  ruler,
+  statusTone,
+  type ExecutionAnalysis,
+  type SampleContract,
+} from "@/lib/execution";
+import { formatDate } from "@/lib/format";
+
+/** The three inputs the API may report missing, so the Arabic screen can name them too. */
+const MISSING_KEYS: Record<string, string> = {
+  "montant du marché": "amount",
+  "taux journalier de pénalité": "rate",
+  "durée contractuelle": "duration",
+};
+
+/**
+ * Execution analysis (#159): physical progress versus time consumed, on a sample contract (« simulé ») or on
+ * figures a person types. Every figure, the internal status and the recommendations come from proc_execution;
+ * the screen decides nothing and sends nothing.
+ */
+export default async function ExecutionAnalysisScreen({ searchParams }: PageProps<"/[locale]/rassed/execution">) {
+  const locale = (await getLocale()) as "fr" | "ar";
+  const t = await getTranslations("execution");
+  const query = parseQuery(await searchParams);
+
+  let samples: SampleContract[];
+  try {
+    const lines = await apiGet<{ contract: SampleContract }[]>("/execution/penalties");
+    samples = lines.map((l) => ({ ref: l.contract.ref, subject: l.contract.subject })).sort((a, b) => a.ref.localeCompare(b.ref));
+  } catch (error) {
+    if (!(error instanceof ApiUnavailable)) throw error;
+    const forbidden = error.status === 403;
+    return (
+      <section className="panel panel-empty" role="status">
+        <h2>{forbidden ? t("forbiddenTitle") : t("unavailableTitle")}</h2>
+        <p>{forbidden ? t("forbiddenBody") : t("unavailableBody")}</p>
+      </section>
+    );
+  }
+
+  let analysis: ExecutionAnalysis | null = null;
+  let problem: "refused" | "notFound" | "unavailable" | null = query.mode === "invalid" ? "refused" : null;
+  if (query.mode === "ref") {
+    try {
+      analysis = await apiGet<ExecutionAnalysis>(`/execution/contracts/${query.ref}/analysis`);
+    } catch (error) {
+      if (!(error instanceof ApiUnavailable)) throw error;
+      problem = error.status === 404 ? "notFound" : error.status === 422 ? "refused" : "unavailable";
+    }
+  } else if (query.mode === "typed") {
+    const r = await apiPost<ExecutionAnalysis>("/execution/analysis", {
+      physical_progress: query.progress,
+      time_consumed: query.time,
+      financial_progress: query.financial,
+    });
+    if (r.ok) analysis = r.data;
+    else problem = r.status === 422 ? "refused" : "unavailable";
+  }
+
+  const selected = query.mode === "ref" ? query.ref : null;
+  const typed = query.mode === "typed" ? query : null;
+  const pct = (v: string) => `${decimal(v, locale)} %`;
+  const day = (iso: string) => formatDate(iso, locale);
+
+  return (
+    <div className="exec">
+      <header className="exec-head">
+        <h2>{t("title")}</h2>
+        <p className="exec-lede">{t("lede")}</p>
+      </header>
+
+      <div className="exec-grid">
+        <aside className="panel exec-ask" aria-label={t("askLabel")}>
+          <h3>
+            {t("samplesTitle")} <span className="sample-tag">{t("simulated")}</span>
+          </h3>
+          <ul className="exec-samples">
+            {samples.map((s) => (
+              <li key={s.ref}>
+                <Link
+                  href={{ pathname: "/rassed/execution", query: { ref: s.ref } }}
+                  aria-current={selected === s.ref ? "true" : undefined}
+                >
+                  <bdi className="exec-ref">{s.ref}</bdi>
+                  <span lang="fr">{s.subject}</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+
+          <h3>{t("typedTitle")}</h3>
+          <form className="exec-form" method="get">
+            <label>
+              <span>{t("fieldProgress")}</span>
+              <input name="p" inputMode="decimal" required pattern="\d{1,3}([.,]\d{1,2})?" defaultValue={typed?.progress ?? ""} dir="ltr" />
+            </label>
+            <label>
+              <span>{t("fieldTime")}</span>
+              <input name="t" inputMode="decimal" required pattern="\d{1,3}([.,]\d{1,2})?" defaultValue={typed?.time ?? ""} dir="ltr" />
+            </label>
+            <label>
+              <span>{t("fieldFinancial")}</span>
+              <input name="f" inputMode="decimal" pattern="\d{1,3}([.,]\d{1,2})?" defaultValue={typed?.financial ?? ""} dir="ltr" />
+            </label>
+            <button type="submit" className="button">
+              {t("analyse")}
+            </button>
+          </form>
+        </aside>
+
+        <section className="panel exec-result" aria-live="polite">
+          {problem && (
+            <div role="alert" className="exec-problem">
+              <h3>{t(`problem.${problem}Title`)}</h3>
+              <p>{t(`problem.${problem}Body`)}</p>
+            </div>
+          )}
+          {!problem && !analysis && (
+            <div className="exec-empty">
+              <h3>{t("emptyTitle")}</h3>
+              <p>{t("emptyBody")}</p>
+            </div>
+          )}
+          {analysis && <Result a={analysis} locale={locale} t={t} pct={pct} day={day} samples={samples} />}
+        </section>
+      </div>
+    </div>
+  );
+}
+
+type T = Awaited<ReturnType<typeof getTranslations<"execution">>>;
+
+function Result({
+  a,
+  locale,
+  t,
+  pct,
+  day,
+  samples,
+}: {
+  a: ExecutionAnalysis;
+  locale: "fr" | "ar";
+  t: T;
+  pct: (v: string) => string;
+  day: (iso: string) => string;
+  samples: SampleContract[];
+}) {
+  const tone = statusTone(a.status);
+  const r = ruler(a);
+  const subject = samples.find((s) => s.ref === a.contract_ref)?.subject;
+  const missing = a.exposure.missing.map((m) => (MISSING_KEYS[m] ? t(`missing.${MISSING_KEYS[m]}`) : m));
+  const at = (v: number): CSSProperties => ({ insetInlineStart: `${v}%` });
+
+  return (
+    <>
+      <div className="exec-result-head">
+        <div>
+          <h3>{a.contract_ref ? <bdi>{a.contract_ref}</bdi> : t("typedHeading")}</h3>
+          {subject && <p lang="fr">{subject}</p>}
+          {a.as_of && <p className="exec-asof">{t("asOf", { date: day(a.as_of) })}</p>}
+        </div>
+        <div className="exec-badges">
+          {a.label && <span className="sample-tag">{t("simulated")}</span>}
+          <span className={`exec-status tone-${tone}`}>{t(`status.${a.status}`)}</span>
+        </div>
+      </div>
+
+      <figure className="ruler" aria-label={t("rulerAria", { progress: pct(a.physical_progress), time: pct(a.time_consumed) })}>
+        <div className="ruler-track">
+          <div className="ruler-plan" style={{ width: `${r.end}%` }} />
+          {r.projected !== null && r.projected > r.end && (
+            <div className="ruler-projected" style={{ ...at(r.end), width: `${r.projected - r.end}%` }} />
+          )}
+          <div className={`ruler-progress tone-${tone}`} style={{ width: `${r.progress}%` }} />
+          {r.gap && <div className="ruler-gap" style={{ ...at(r.gap.from), width: `${r.gap.to - r.gap.from}%` }} />}
+          <div className="ruler-end" style={at(r.end)}>
+            <span>{t("rulerEnd")}</span>
+          </div>
+          <div className="ruler-time" style={at(r.time)}>
+            <span dir="ltr">{pct(a.time_consumed)}</span>
+          </div>
+        </div>
+        <figcaption className="ruler-legend">
+          <span className={`key key-progress tone-${tone}`}>{t("legendProgress", { v: pct(a.physical_progress) })}</span>
+          <span className="key key-time">{t("legendTime", { v: pct(a.time_consumed) })}</span>
+          {a.projected_total_pct && <span className="key key-projected">{t("legendProjected", { v: pct(a.projected_total_pct) })}</span>}
+        </figcaption>
+      </figure>
+
+      <dl className="exec-figures">
+        <div>
+          <dt>{t("gap")}</dt>
+          <dd dir="ltr">{t("points", { v: decimal(a.gap_points, locale) })}</dd>
+        </div>
+        <div>
+          <dt>{t("index")}</dt>
+          <dd dir="ltr">{a.progress_index === null ? "—" : decimal(a.progress_index, locale)}</dd>
+        </div>
+        <div>
+          <dt>{t("projectedTotal")}</dt>
+          <dd>
+            {a.projected_total_pct === null
+              ? "—"
+              : t("projectedTotalValue", { v: pct(a.projected_total_pct), over: pct(a.projected_overrun_pct ?? "0") })}
+          </dd>
+        </div>
+        <div>
+          <dt>{t("projectedDelay")}</dt>
+          <dd>{a.projected_delay_days === null ? "—" : t("days", { n: a.projected_delay_days })}</dd>
+        </div>
+        {a.contractual_end && (
+          <div>
+            <dt>{t("contractualEnd")}</dt>
+            <dd>
+              {day(a.contractual_end)}
+              {a.suspended_days > 0 && <span className="exec-note"> {t("suspended", { n: a.suspended_days })}</span>}
+            </dd>
+          </div>
+        )}
+        {a.projected_end && (
+          <div>
+            <dt>{t("projectedEnd")}</dt>
+            <dd>{day(a.projected_end)}</dd>
+          </div>
+        )}
+        {a.financial_progress !== null && (
+          <div>
+            <dt>{t("financial")}</dt>
+            <dd>
+              {pct(a.financial_progress)}
+              {a.payment_signal && <span className="exec-note"> {t(`payment.${a.payment_signal}`)}</span>}
+            </dd>
+          </div>
+        )}
+      </dl>
+
+      {a.progress_index === null && <p className="exec-note">{t("noIndex")}</p>}
+      {Number(a.physical_progress) === 0 && Number(a.time_consumed) > 0 && <p className="exec-note">{t("noExtrapolation")}</p>}
+
+      {a.contractual_late && (
+        <p className="exec-late">{a.days_past_end ? t("lateDays", { n: a.days_past_end }) : t("late")}</p>
+      )}
+
+      <p className="exec-rule">
+        {t(`rule.${a.status}`)} <span className="exec-internal">{t("internal")}</span>
+      </p>
+
+      <div className="exec-exposure">
+        <h4>{t("exposureTitle")}</h4>
+        {a.exposure.penalty !== null ? (
+          <>
+            <p>
+              {t("exposureValue", { days: a.exposure.days ?? 0, amount: money(a.exposure.penalty, locale) })}
+              {a.exposure.capped && <strong> {t("capped")}</strong>}
+            </p>
+            {a.exposure.formula && (
+              <p className="exec-formula" dir="ltr" lang="fr">
+                {a.exposure.formula}
+              </p>
+            )}
+          </>
+        ) : (
+          <p>{t("exposureMissing", { missing: missing.join(locale === "ar" ? "، " : ", ") })}</p>
+        )}
+      </div>
+
+      {a.recommendations.length > 0 && (
+        <div className="exec-recos">
+          <h4>{t("recommendationsTitle")}</h4>
+          <ul>
+            {a.recommendations.map((rec) => (
+              <li key={rec.code}>
+                <span className="reco-tag">{t("recommendationTag")}</span> {t(`reco.${rec.code}`)}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      <p className="exec-foot">{t("foot")}</p>
+    </>
+  );
+}

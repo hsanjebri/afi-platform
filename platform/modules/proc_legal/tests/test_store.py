@@ -10,8 +10,8 @@ from sqlalchemy.exc import DBAPIError
 from kernel import migrations
 from kernel.testing import guarded_engine, temporary_database
 from modules.proc_legal.adapters.memory import MemoryCorpusStore
-from modules.proc_legal.adapters.sql import NOT_MIGRATED, SqlCorpusStore
-from modules.proc_legal.contract import LegalSource, SourceArticle, VersionConflict
+from modules.proc_legal.adapters.sql import SqlCorpusStore
+from modules.proc_legal.contract import CorpusUnavailable, LegalSource, SourceArticle, VersionConflict
 from modules.proc_legal.types import NewRows, TextState
 
 integration = pytest.mark.integration
@@ -118,8 +118,9 @@ def test_resolve_exception_writes_nothing(store):
 def test_failed_insert_leaves_no_partial_rows(engine):
     """A failing insert (NULL hash) is rolled back with the text, version and language rows already written."""
     store = SqlCorpusStore(engine)
-    with pytest.raises(DBAPIError):
+    with pytest.raises(CorpusUnavailable) as info:
         put(store, source(), digest=None)
+    assert info.value.error_class == "IntegrityError"
     assert [count(engine, t) for t in ("texts", "versions", "version_languages", "articles")] == [0, 0, 0, 0]
 
 
@@ -259,16 +260,16 @@ def test_sql_concurrent_conflicting_imports(engine):
 
 
 @integration
-def test_sql_store_not_migrated_message():
+def test_sql_store_not_migrated_is_unavailable():
     with temporary_database() as url:
         eng = guarded_engine(url)
         try:
             store = SqlCorpusStore(eng)
             for call in (store.states, lambda: store.state("t"), lambda: put(store, source()),
                          lambda: store.mark_indexed("t", "fr", ["v1"], "m"), store.ping):
-                with pytest.raises(RuntimeError) as info:
+                with pytest.raises(CorpusUnavailable) as info:
                     call()
-                assert str(info.value) == NOT_MIGRATED
+                assert info.value.error_class == "StoreNotMigrated"
                 assert info.value.__cause__ is None and info.value.__context__ is None
         finally:
             eng.dispose()
