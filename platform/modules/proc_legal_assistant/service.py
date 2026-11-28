@@ -5,10 +5,11 @@ from zoneinfo import ZoneInfo
 from kernel.health import ModuleHealth, stub_health
 from modules.agent.contract import run
 from modules.proc_legal_assistant import facts as facts_module
+from modules.proc_legal_assistant import memory
 from modules.proc_legal_assistant import notes as notes_module
 from modules.proc_legal_assistant.models import AnswerConflict, AskRequest, AssistantAnswer, Section, SelectedNote
-from modules.proc_legal_assistant.nature import resolve
-from modules.proc_legal_assistant.parsing import TargetRef, parse
+from modules.proc_legal_assistant.nature import NatureResult, resolve
+from modules.proc_legal_assistant.parsing import Parsed, TargetRef, parse
 from modules.proc_legal_assistant.ports import Ports, default_ports
 from modules.proc_legal_assistant.targets import Target, TargetProblem, resolve_target
 from modules.proc_legal_assistant.texts import text
@@ -32,12 +33,24 @@ def _needs(request: AskRequest, reason: str, **fields: object) -> AssistantAnswe
 
 
 def ask(request: AskRequest, *, can_read_risk: bool, as_of: date | None = None, ports: Ports | None = None,
-        runner=None) -> AssistantAnswer:
-    """Answer one question from code-owned facts; read only. Unknown nature or target means asking."""
-    lang = request.language
-    today = as_of or _today()
+        runner=None, owner_id: str | None = None) -> AssistantAnswer:
+    """Answer one question from code-owned facts; read only. Unknown nature or target means asking.
+
+    `owner_id` (the signed-in user) turns conversation memory on; `None` means no memory and no conversation id."""
     ports = ports or default_ports()
     parsed = parse(request.question, ports.normalize_article_key)
+    turn = memory.open_turn(request, parsed, owner_id)
+    if turn.ask_reason:
+        return turn.close(_needs(request, turn.ask_reason))
+    answer = _answer(request, turn.parsed, turn.remembered_nature, turn.required_procedure,
+                     can_read_risk=can_read_risk, as_of=as_of, ports=ports, runner=runner)
+    return turn.close(answer)
+
+
+def _answer(request: AskRequest, parsed: Parsed, remembered_nature: NatureResult | None, required_procedure: bool, *,
+            can_read_risk: bool, as_of: date | None, ports: Ports, runner) -> AssistantAnswer:
+    lang = request.language
+    today = as_of or _today()
     if parsed.amount_problem:
         return _needs(request, parsed.amount_problem)
 
@@ -47,7 +60,12 @@ def ask(request: AskRequest, *, can_read_risk: bool, as_of: date | None = None, 
         return _needs(request, target.reason, **({"reference": target.ref} if target.reason == "target_unknown" else {}))
     tender_target: Target | None = target
 
+    if required_procedure and parsed.amount is None:
+        return _needs(request, "amount_missing")
+
     nature = resolve(request.question, tender_target.lot.kind if tender_target else None)
+    if remembered_nature is not None and tender_target is None and nature.nature is None:
+        nature = remembered_nature
     if parsed.amount is not None:
         if nature.nature is None:
             return _needs(request, "nature_unknown")
@@ -90,6 +108,8 @@ def ask(request: AskRequest, *, can_read_risk: bool, as_of: date | None = None, 
     remarks = list(facts.remarks)
     if status == "unavailable":
         remarks.append(text("remark_notes_unavailable", lang))
+    if nature.source == "conversation" and parsed.amount is not None:
+        remarks.append(text("remark_nature_from_conversation", lang))
     remarks.append(text("remark_humans_decide", lang))
     return AssistantAnswer(
         outcome="answered", language=lang, sections=sections, sentences=facts.sentences, citations=facts.citations,
