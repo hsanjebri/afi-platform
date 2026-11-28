@@ -1,7 +1,7 @@
 # Super admin seed: "exists wins" over a weak configured password
 
 - **Issue:** #106
-- **Status:** Draft
+- **Status:** Draft (revised after audit round 1)
 - **Kind / product:** foundations · platform
 - **Modules touched:** `platform/modules/identity`, `platform/app/tests`, `README.md`
 - **Plan item:** none (follow-up of #7)
@@ -22,7 +22,10 @@ the policy only when no super administrator exists yet. Once one exists, the con
 not examined at all and start-up proceeds. The dispatcher's scope rulings, also binding: with no super
 administrator a weak password still refuses start-up with the same message as today; with one, no
 policy check, no hashing, no comparison, and no log line about the configured value or its strength;
-the pinning test is replaced by its opposite; nothing else in identity changes.
+the pinning test is replaced by its opposite; nothing else in identity changes. After audit round 1 the
+dispatcher added five more rulings, applied below (see Design review): e-mail first on every path,
+no mixed-role fixture, a service-level race test, a truly empty SQL store in the empty-repository
+test, and database precedence accepted and documented.
 
 This is a small change. One reader traced the code; the explorer fan-out was skipped on purpose.
 
@@ -33,18 +36,23 @@ All paths are relative to the worktree root.
 - `platform/modules/identity/service.py:155-179`: `ensure_super_admin`. Order today:
   - presence flags from settings (`:157-159`);
   - both empty: warning, `"not_configured"`, no repository touched (`:160-162`);
-  - exactly one set: `SeedRefused("Configuration incomplète: ...")` (`:163-164`), before any repository call;
-  - email, display name and `passwords.check_policy(password)` in one `try`, each failure wrapped as
-    `SeedRefused(f"Configuration du super administrateur refusée: {exc}")` (`:165-170`);
+  - exactly one set: `SeedRefused("Configuration incomplète: ...")` (`:163-164`), before any
+    repository call and before any e-mail validation;
+  - e-mail (`_normalise_email`, `service.py:44-48`, message "Adresse e-mail invalide."), display name
+    (`_check_display_name`, `service.py:51-55`) and `passwords.check_policy(password)` in one `try`, each
+    failure wrapped as `SeedRefused(f"Configuration du super administrateur refusée: {exc}")` (`:165-170`);
   - only then the repository is resolved (`:171`), the record built with
     `passwords.hash_password(password)` (`:174`) and `repo.seed_super_admin(record)` called (`:176`),
     whose `False` maps to `"exists"` (`:179`) and whose `AccountConflict` maps to a `SeedRefused` (`:177-178`).
 - `platform/modules/identity/passwords.py:30-36`: `check_policy` rejects a length outside
   `[MIN_PASSWORD_LENGTH, MAX_PASSWORD_LENGTH]`, then a whitespace-only value. Constants are inclusive,
-  `platform/modules/identity/contract.py:17-18`. `hash_password` is `passwords.py:17`,
-  `verify_password` `passwords.py:21`. The service reaches all three through the module attribute
-  (`service.py:8` `from modules.identity import passwords`), so tests can monkeypatch them.
-- `platform/modules/identity/settings.py:10-23`: email is `str`, password `SecretStr`, both default to
+  `platform/modules/identity/contract.py:17-18`; `MAX_DISPLAY_NAME_LENGTH` is `contract.py:20`.
+  `hash_password` is `passwords.py:17`, `verify_password` `passwords.py:21`. The service reaches all
+  three through the module attribute (`service.py:8` `from modules.identity import passwords`), so tests
+  can monkeypatch them.
+- `platform/modules/identity/contract.py:33-37`: `_check_roles` forbids `super_admin` combined with any
+  other role, so no valid `User` holds both.
+- `platform/modules/identity/settings.py:10-23`: e-mail is `str`, password `SecretStr`, both default to
   `""`, no validator on either. Settings load never fails because of the seed; empty and missing are the
   same thing (`""`).
 - `platform/modules/identity/repository.py:39-40`: `seed_super_admin` is the **only** way to learn
@@ -56,20 +64,24 @@ All paths are relative to the worktree root.
   `pg_advisory_xact_lock(hashtext('identity.seed_super_admin'))`, then a scan of `users.c.roles`).
 - `platform/modules/identity/contract.py:172-175`: the public `ensure_super_admin(*, now=None)` calls
   the service with no repository. Only production caller: the FastAPI lifespan,
-  `platform/app/api.py:55-58`, which logs the outcome string only; an unhandled `SeedRefused` aborts start-up.
+  `platform/app/api.py:55-58`, which logs the outcome string only; an unhandled exception aborts start-up.
 - Logging in the seed: one warning, `service.py:161`, only on "not configured". Logger name
   `modules.identity.service` (`service.py:28`).
 - Tests pinning today's behaviour, `platform/modules/identity/tests/test_service.py`:
-  `test_seed_not_configured_touches_nothing` (`:279`, uses `Boom`, a repository whose every attribute
-  raises), `test_seed_creates_then_exists` (`:284`), `test_seed_is_idempotent` (`:293`),
-  `test_seed_refuses_half_configuration` (`:306`, empty repo), `test_seed_refuses_email_of_business_account`
-  (`:313`), `test_seed_refuses_weak_password` (`:321`), and the test to replace,
-  `test_seed_with_weak_password_is_refused_even_when_super_admin_exists` (`:329`).
+  `add_admin(repo)` helper (`:53`), `Boom` (`:57`, a repository whose every attribute raises),
+  `test_seed_not_configured_touches_nothing` (`:279`), `test_seed_creates_then_exists` (`:284`),
+  `test_seed_is_idempotent` (`:293`), `test_seed_refuses_half_configuration` (`:306`, empty repo),
+  `test_seed_refuses_email_of_business_account` (`:313`), `test_seed_refuses_weak_password` (`:321`),
+  and the test to replace, `test_seed_with_weak_password_is_refused_even_when_super_admin_exists` (`:329`).
   `test_secrets_never_logged` (`:375`) seeds a weak password on a fresh repository only.
-- Repository contract tests: `platform/modules/identity/tests/repository_contract.py:70-80`, run for
-  memory (`test_memory_repository.py`) and SQL (`test_sql_repository.py`, needs Postgres). Helper
+- Repository contract tests: `platform/modules/identity/tests/repository_contract.py:44` (class
+  `RepositoryContract`), seed tests `:70-80`. Subclassed by
+  `platform/modules/identity/tests/test_memory_repository.py:7-10` (fixture `repo` returns an empty
+  `MemoryRepository`) and `platform/modules/identity/tests/test_sql_repository.py:55-59` (fixture `repo`
+  **always inserts a business user `u0`** for foreign keys, so it is never empty). Helper
   `user_record(uid, email, roles, **kw)` (`repository_contract.py:23`) forwards `**kw` to `User`, so
-  `active=False` works.
+  `active=False` works. The SQL `engine` fixture is `test_sql_repository.py:24-25`; the repository-level
+  concurrent-seed test is `test_sql_repository.py:97-101`.
 - App-level start-up tests, `platform/app/tests/test_access.py`: `test_startup_seeds_super_admin`
   (`:147`, two `TestClient` starts on one `use_memory_identity` repository),
   `test_startup_without_configuration_starts` (`:160`), `test_startup_refuses_half_configuration` (`:169`).
@@ -80,7 +92,10 @@ All paths are relative to the worktree root.
 **What does not exist**
 
 - No read-only "does a super administrator exist" method on `Repository`, memory or SQL.
+- No empty-store fixture for the SQL repository contract, and no generic way in the contract to count
+  stored users.
 - No test that the policy check, hashing or verification is skipped; nothing patches `passwords.*`.
+- No service-level test of the read-then-insert race.
 - No app-level test of start-up with a weak configured password, in either direction.
 - No test pinning "a super administrator exists under a different e-mail than the configured one".
 - No other `Repository` implementation anywhere in the repo (grep for `seed_super_admin` finds only
@@ -90,44 +105,75 @@ All paths are relative to the worktree root.
 
 Add one read-only repository method, `has_super_admin() -> bool`, with exactly the existence rule
 `seed_super_admin` already uses, and reorder `ensure_super_admin` so that the configured password is
-looked at only after the repository has said no super administrator exists.
+looked at only after the configured e-mail and display name have been validated **and** the repository
+has said no super administrator exists.
 
 New order of `ensure_super_admin` (the code is the spec; messages are today's, byte for byte):
 
 1. Read the settings and the presence flags `has_email`, `has_password` exactly as today.
 2. Both absent: today's warning, return `"not_configured"`, no repository call. Unchanged.
-3. Password set, e-mail absent: raise today's `"Configuration incomplète: ..."`. Unchanged, no repository call.
-4. E-mail set, password absent: resolve the repository; if `has_super_admin()` return `"exists"`;
-   otherwise raise today's `"Configuration incomplète: ..."`.
-5. Both set: validate the e-mail and the display name exactly as today (same wrapping message).
+3. Password set, e-mail absent: raise today's `"Configuration incomplète: ..."`. Unchanged, no
+   repository call (there is no e-mail to validate).
+4. E-mail set, password absent (empty or whitespace-only):
+   a. validate the e-mail and the display name; if either fails, raise today's
+      `"Configuration incomplète: ..."` (this is today's message for this input, whatever the e-mail);
+      no repository call;
+   b. resolve the repository; if `has_super_admin()` return `"exists"`;
+   c. otherwise raise today's `"Configuration incomplète: ..."`.
+5. Both set: validate the e-mail and the display name exactly as today (same wrapping message,
+   `"Configuration du super administrateur refusée: <e-mail or name error>"`); no repository call on failure.
 6. Resolve the repository; if `has_super_admin()` return `"exists"`.
 7. Otherwise `passwords.check_policy(password)`, wrapped exactly as today; then build the record with
-   `hash_password`, call `seed_super_admin`, map `AccountConflict` and the boolean as today.
+   `hash_password`, call `seed_super_admin`, map `AccountConflict` to today's refusal, `True` to
+   `"created"` and `False` to `"exists"`.
+
+Why step 4a raises the "incomplète" message rather than the e-mail error: with no super administrator,
+today's answer to "invalid e-mail, blank password" is "Configuration incomplète" (the half-configuration
+check runs first, `service.py:163-164`); keeping it preserves R1 exactly, and the same message with a
+super administrator present still refuses start-up as ruling 1 requires. Once a password is set, the
+next start reports the e-mail error itself (step 5).
 
 Rules this change guarantees, each with a test that fails if it is broken:
 
-- **R1. With no super administrator, every input gives today's outcome and today's message.** Tests:
-  `test_seed_refuses_weak_password` (tightened to the exact message), the boundary tests below, the
-  half-configuration tests, `test_seed_refuses_email_of_business_account`.
-- **R2. With a super administrator, the configured password is never passed to `check_policy`,
-  `hash_password` or `verify_password`, `seed_super_admin` is not called, and the outcome is
-  `"exists"`.** The only use of the password before the existence check is today's presence test
-  (`bool(password.strip())`), which decides between "not configured", "half configured" and
-  "configured". Test: `test_seed_ignores_configured_password_when_super_admin_exists`.
-- **R3. The seed path that finds an existing super administrator emits no log record from
+- **R1. When the database answers, every input with no super administrator gives today's outcome and
+  today's message.** Tests: `test_seed_refuses_weak_password` (tightened to the exact message),
+  `test_seed_password_policy_boundaries` (the "without" rows),
+  `test_seed_empty_password_without_super_admin_is_refused`,
+  `test_seed_invalid_email_is_refused_before_the_repository` (the "empty" store rows),
+  `test_seed_refuses_half_configuration`, `test_seed_refuses_email_of_business_account`.
+- **R2. E-mail first.** The configured e-mail and display name are validated before the repository is
+  consulted on every path where an e-mail is set, blank password included; an invalid one refuses
+  start-up whether or not a super administrator exists. Tests:
+  `test_seed_invalid_email_is_refused_before_the_repository` (runs against `Boom()`, so any repository
+  call fails the test, against a repository holding a super administrator, and against an empty one),
+  `test_seed_invalid_display_name_is_refused_before_the_repository`.
+- **R3. With a super administrator and a valid e-mail and name, the configured password is never
+  passed to `check_policy`, `hash_password` or `verify_password`, `seed_super_admin` is not called, and
+  the outcome is `"exists"`.** The only use of the password before the existence check is today's
+  presence test (`bool(password.strip())`), which decides between "not configured", "half configured"
+  and "configured". Test: `test_seed_ignores_configured_password_when_super_admin_exists`.
+- **R4. The seed path that finds an existing super administrator emits no log record from
   `modules.identity`, and the configured value appears in no log.** Test:
   `test_seed_exists_path_logs_nothing`.
-- **R4. `has_super_admin()` agrees with `seed_super_admin`'s existence rule** (role-based, regardless
-  of e-mail and `active`) on both adapters. Tests in `repository_contract.py`.
-- **R5. `seed_super_admin` remains the atomic authority.** `has_super_admin()` is a read before it, not
-  a replacement: if a super administrator appears between the read and the insert, `seed_super_admin`
-  returns `False` and the outcome is `"exists"`, as today. Covered by the unchanged
-  `test_sql_repository.py:100-101` concurrency test and `test_seed_creates_then_exists`.
+- **R5. `has_super_admin()` is read-only and agrees with `seed_super_admin`'s existence rule**
+  (role-based, regardless of e-mail and `active`, for any number of super administrators) on both
+  adapters. Tests: the `has_super_admin` tests in `repository_contract.py`, including a truly empty
+  store whose user count is checked before and after.
+- **R6. `seed_super_admin` remains the atomic authority.** If a super administrator appears between the
+  read and the insert, `has_super_admin()` said `False`, `seed_super_admin` returns `False`, and the
+  outcome is `"exists"` with no error. Test:
+  `test_seed_reports_exists_when_super_admin_appears_after_the_read` (service level), plus the
+  unchanged repository-level concurrency test `test_sql_repository.py:97-101`.
+- **R7. Database precedence (accepted by the dispatcher).** Whenever an e-mail is set and the e-mail
+  and name are valid, the repository is read before the password is judged. An unavailable or
+  unmigrated database therefore surfaces its own error (connection error or `SchemaNotMigrated`)
+  instead of the policy refusal or "Configuration incomplète". Start-up is refused in both cases.
+  Documented in the README line; not tested beyond the existing SQL adapter tests, since the error is
+  the adapter's own.
 
-What "nothing else changes" means here, deliberately: e-mail and display-name validation still run
-before the existence check when both values are set (an invalid e-mail refuses start-up even when a
-super administrator exists, as today), and password-only configuration is still refused. Only the
-password's treatment moves. See the non-blocking question below.
+What "nothing else changes" means here, deliberately: e-mail and display-name validation still refuse
+start-up when a super administrator exists, and password-only configuration is still refused. Only
+the password's treatment moves.
 
 Rejected: reordering without a new method (impossible: the only existence signal inserts), and
 calling `seed_super_admin` with a placeholder hash (it would create an account with an unusable
@@ -140,8 +186,10 @@ password when none exists).
 - **Module:** `platform/modules/identity`
 - **Depends on:** none
 - **Files:** `platform/modules/identity/repository.py`, `platform/modules/identity/adapters/memory.py`,
-  `platform/modules/identity/adapters/sql.py`, `platform/modules/identity/tests/repository_contract.py`.
-  Exhaustive.
+  `platform/modules/identity/adapters/sql.py`, `platform/modules/identity/tests/repository_contract.py`,
+  `platform/modules/identity/tests/test_memory_repository.py`,
+  `platform/modules/identity/tests/test_sql_repository.py`. Exhaustive. Six files, but the two test
+  subclasses each gain only a fixture and a one-line hook.
 - **Change:**
   - `repository.py`: add to the `Repository` protocol, next to `seed_super_admin`:
     `def has_super_admin(self) -> bool:` with docstring "Read only: True if any user holds super_admin,
@@ -152,17 +200,33 @@ password when none exists).
     under `self._lock`.
   - `adapters/sql.py`: add a module-level `_super_admin_exists(conn) -> bool` holding the existing scan
     (`any("super_admin" in roles for roles in conn.execute(select(users.c.roles)).scalars())`); use it in
-    `seed_super_admin` (keep the advisory lock and order there unchanged); add
+    `seed_super_admin` (keep the advisory lock and the order there unchanged); add
     `has_super_admin(self) -> bool` as `with _migrated(), self.engine.connect() as conn: return _super_admin_exists(conn)`.
     No advisory lock on the read. No schema change, no migration.
-  - `tests/repository_contract.py`, in the `# seed` section of `RepositoryContract`:
-    - `test_has_super_admin_false_when_empty`: empty repository returns `False`, and the repository is
-      still empty afterwards (`get_user` of any id is `None`).
-    - `test_has_super_admin_ignores_other_roles`: a user with `("finance",)` only, returns `False`.
-    - `test_has_super_admin_true_after_seed`: after `seed_super_admin(...)` is `True`, `has_super_admin()` is `True`.
-    - `test_has_super_admin_counts_an_inactive_super_admin`: `add_user(user_record("s1", ..., ("super_admin",), active=False))`;
-      `has_super_admin()` is `True` and `seed_super_admin` of another record returns `False` (same rule).
-    - `test_has_super_admin_counts_a_super_admin_holding_several_roles`: roles `("finance", "super_admin")`, `True`.
+  - `tests/repository_contract.py`:
+    - Update the module docstring: subclasses provide two fixtures, `repo` (may hold setup rows) and
+      `empty_repo` (a repository with no stored user at all), and implement
+      `stored_user_count(self, repo) -> int`.
+    - Declare `stored_user_count` on `RepositoryContract` raising `NotImplementedError`.
+    - In the `# seed` section, add (users built only with `user_record`, so every stored user is one
+      the domain model allows; no user combines `super_admin` with another role):
+      - `test_has_super_admin_false_on_an_empty_store(self, empty_repo)`: `stored_user_count == 0`,
+        `has_super_admin()` is `False`, `stored_user_count == 0` afterwards.
+      - `test_has_super_admin_ignores_other_roles(self, empty_repo)`: add one `("finance",)` user and
+        one `("director_general",)` user; `has_super_admin()` is `False`; `stored_user_count == 2` afterwards.
+      - `test_has_super_admin_true_after_seed(self, repo)`: after `seed_super_admin(...)` is `True`,
+        `has_super_admin()` is `True`.
+      - `test_has_super_admin_counts_an_inactive_super_admin(self, repo)`: `add_user(user_record("s1",
+        "root@example.test", ("super_admin",), active=False))`; `has_super_admin()` is `True` and
+        `seed_super_admin` of another super-admin record returns `False` (same rule).
+      - `test_has_super_admin_with_several_super_admins_and_emails(self, repo)`: add two
+        `("super_admin",)` users under two different e-mails via `add_user`; `has_super_admin()` is
+        `True`; `stored_user_count` is unchanged by the call.
+  - `tests/test_memory_repository.py`: add fixture `empty_repo` returning `MemoryRepository()` and
+    `stored_user_count` returning `len(repo._users)`.
+  - `tests/test_sql_repository.py`, in `TestSqlRepository`: add fixture `empty_repo(self, engine)`
+    returning `SqlRepository(engine)` with **no** `add_user` call, and `stored_user_count(self, repo)`
+    returning `SELECT count(*) FROM identity.users` through `repo.engine`. Leave the `repo` fixture as is.
 - **Tests:** the five tests above fail before (no method) and pass after, on both adapters.
 - **Done when:** from `platform/`, with the test `DATABASE_URL` set,
   `pytest modules/identity/tests/test_memory_repository.py modules/identity/tests/test_sql_repository.py -rs`
@@ -177,63 +241,81 @@ password when none exists).
 - **Change:**
   - `service.py`: rewrite the body of `ensure_super_admin` to the seven steps in the Approach. Keep the
     signature, the three outcomes, every message string and the `from None` on each re-raise. Name the
-    repeated messages once as module constants (for example `_SEED_INCOMPLETE`, and a helper or prefix
-    constant for `"Configuration du super administrateur refusée: "`) so step 3 and step 4 cannot drift.
-    Resolve the repository with `repo = repo or repository()` at most once. No new log call.
-  - `tests/test_service.py`:
+    repeated messages once as module constants (for example `_SEED_INCOMPLETE` and `_SEED_REFUSED_PREFIX`
+    for `"Configuration du super administrateur refusée: "`) so the steps cannot drift. Resolve the
+    repository with `repo = repo or repository()` at most once, and only after the e-mail and name
+    checks have passed. No new log call.
+  - `tests/test_service.py` (import `MIN_PASSWORD_LENGTH`, `MAX_PASSWORD_LENGTH`,
+    `MAX_DISPLAY_NAME_LENGTH` from `modules.identity.contract`; "with a super administrator" always
+    means `add_admin(repo)` beforehand):
     - Delete `test_seed_with_weak_password_is_refused_even_when_super_admin_exists`.
     - Tighten `test_seed_refuses_weak_password` to assert the exact message,
       `f"Configuration du super administrateur refusée: Le mot de passe doit contenir entre {MIN_PASSWORD_LENGTH} et {MAX_PASSWORD_LENGTH} caractères."`,
-      built from the constants in `modules.identity.contract` (import them), not a copied literal number.
+      built from the constants, not a copied literal number.
     - Add `test_seed_ignores_configured_password_when_super_admin_exists`: seed with `ADMIN_PASSWORD`
-      ("created"), snapshot the record; switch the configured password to a value one character shorter
-      than `MIN_PASSWORD_LENGTH`; monkeypatch `service.passwords.check_policy`,
-      `service.passwords.hash_password` and `service.passwords.verify_password` to raise
-      `AssertionError`, and `repo.seed_super_admin` to raise `AssertionError`; assert the outcome is
-      `"exists"`, the record (including its password hash) is equal to the snapshot and the repository
-      holds one user. The app-level test below covers sign-in with the original password.
-    - Add `test_seed_password_policy_boundaries`, parametrized over
-      `(length, super_admin_exists, expected)`:
-      `MIN_PASSWORD_LENGTH` without super admin → `"created"`;
+      ("created"), snapshot the record; switch the configured password to `"x" * (MIN_PASSWORD_LENGTH - 1)`;
+      monkeypatch `service.passwords.check_policy`, `service.passwords.hash_password` and
+      `service.passwords.verify_password` to raise `AssertionError`, and `repo.seed_super_admin` to raise
+      `AssertionError`; assert the outcome is `"exists"`, the record (including its hash) equals the
+      snapshot, and the repository holds one user.
+    - Add `test_seed_password_policy_boundaries`, parametrized over `(length, super_admin, expected)`:
+      `MIN_PASSWORD_LENGTH` without → `"created"`;
       `MIN_PASSWORD_LENGTH - 1` without → `SeedRefused` with the exact message above, repository empty;
-      `MIN_PASSWORD_LENGTH` with → `"exists"`, record unchanged;
-      `MIN_PASSWORD_LENGTH - 1` with → `"exists"`, record unchanged;
-      `MAX_PASSWORD_LENGTH + 1` with → `"exists"`. Build passwords as `"x" * length`. "With" means a
-      super administrator added beforehand by `add_admin(repo)` (`test_service.py`, the `add_admin` helper).
-    - Add `test_seed_empty_password_with_super_admin_exists`: parametrized over `""` and a
-      whitespace-only value, e-mail set, `add_admin(repo)` beforehand → `"exists"`, one user.
-    - Add `test_seed_empty_password_without_super_admin_is_refused`: same values, empty repository →
-      `SeedRefused` whose message equals today's `"Configuration incomplète: IDENTITY_SUPERADMIN_EMAIL et IDENTITY_SUPERADMIN_PASSWORD vont ensemble."`,
+      `MIN_PASSWORD_LENGTH` with → `"exists"`, admin record unchanged, one user;
+      `MIN_PASSWORD_LENGTH - 1` with → `"exists"`, admin record unchanged, one user;
+      `MAX_PASSWORD_LENGTH + 1` with → `"exists"`. Passwords are `"x" * length`, e-mail
+      `"root@example.test"`.
+    - Add `test_seed_empty_password_with_super_admin_exists`: parametrized over `""` and `"   "`, valid
+      e-mail → `"exists"`, one user.
+    - Add `test_seed_empty_password_without_super_admin_is_refused`: same two values, empty repository →
+      `SeedRefused` whose message equals today's
+      `"Configuration incomplète: IDENTITY_SUPERADMIN_EMAIL et IDENTITY_SUPERADMIN_PASSWORD vont ensemble."`,
       repository empty.
+    - Add `test_seed_invalid_email_is_refused_before_the_repository`, parametrized over
+      `password in ("", "   ", "x" * (MIN_PASSWORD_LENGTH - 1), ADMIN_PASSWORD)` and
+      `store in ("boom", "with_super_admin", "empty")`, e-mail `"not-an-email"`:
+      always `SeedRefused` (never `AssertionError` from `Boom`, never `"exists"`); the message equals
+      the "Configuration incomplète" message for the two blank passwords, and equals
+      `"Configuration du super administrateur refusée: Adresse e-mail invalide."` for the two nonblank
+      ones; for the stores holding a repository, its contents are unchanged.
+    - Add `test_seed_invalid_display_name_is_refused_before_the_repository`: e-mail valid,
+      `superadmin_name="x" * (MAX_DISPLAY_NAME_LENGTH + 1)`, parametrized over password `""` and
+      `ADMIN_PASSWORD`, `Boom()` repository → `SeedRefused`; message "Configuration incomplète" for the
+      blank password, starting with `"Configuration du super administrateur refusée: "` for the other.
     - Add `test_seed_password_only_still_refused_when_super_admin_exists`: e-mail empty, password set,
-      `add_admin(repo)` → `SeedRefused` with the "Configuration incomplète" message (unchanged rule).
-    - Add `test_seed_invalid_email_still_refused_when_super_admin_exists`: e-mail `"not-an-email"`,
-      weak password, `add_admin(repo)` → `SeedRefused` whose message starts with
-      `"Configuration du super administrateur refusée: "` and contains the e-mail error, not the
-      password error (unchanged rule; e-mail validation precedes the existence check).
-    - Add `test_seed_exists_under_another_email`: `add_admin(repo)` (its e-mail), configured e-mail is a
-      different valid address with a weak password → `"exists"`, no second account.
-    - Add `test_seed_exists_path_logs_nothing`: `caplog.set_level(logging.DEBUG)`, `add_admin(repo)`,
-      configured weak password with a recognisable fake value; assert `"exists"`, no record in
-      `caplog.records` whose `name` starts with `"modules.identity"`, and the fake value not in `caplog.text`.
+      with a super administrator → `SeedRefused` with the "Configuration incomplète" message (unchanged rule).
+    - Add `test_seed_exists_under_another_email`: with a super administrator (the `add_admin` e-mail),
+      configured e-mail a different valid address, weak password → `"exists"`, no second account.
+    - Add `test_seed_reports_exists_when_super_admin_appears_after_the_read`: a `MemoryRepository`
+      subclass defined in the test whose `has_super_admin()` returns `False` and whose
+      `seed_super_admin(record)` returns `False` without storing; configured valid e-mail and
+      `ADMIN_PASSWORD` → `"exists"`, no exception.
+    - Add `test_seed_exists_path_logs_nothing`: `caplog.set_level(logging.DEBUG)`, with a super
+      administrator, configured weak password with a recognisable fake value; assert `"exists"`, no record
+      in `caplog.records` whose `name` starts with `"modules.identity"`, and the fake value not in `caplog.text`.
     - Add `test_seed_not_configured_with_super_admin_touches_nothing`: both empty, `Boom()` repository →
       `"not_configured"` (pins step 2 after the reorder).
-  - `platform/app/tests/test_access.py`, next to the start-up tests:
+  - `platform/app/tests/test_access.py`, next to the start-up tests (import `MIN_PASSWORD_LENGTH` from
+    `modules.identity.contract`):
     - `test_startup_proceeds_with_weak_password_when_super_admin_exists`: `use_memory_identity`, start
       once with `DEFAULT_PASSWORD` (creates), then set `IDENTITY_SUPERADMIN_PASSWORD` to
       `"x" * (MIN_PASSWORD_LENGTH - 1)`, `get_identity_settings.cache_clear()`, start again: `/health`
       answers 200, sign-in with `DEFAULT_PASSWORD` still works, exactly one super administrator.
-      Import `MIN_PASSWORD_LENGTH` from `modules.identity.contract`.
-    - `test_startup_refuses_weak_password_without_super_admin`: fresh `use_memory_identity`, same weak
+    - `test_startup_refuses_weak_password_without_super_admin`: fresh `use_memory_identity`, the same weak
       value with an e-mail, `pytest.raises(SeedRefused)` through `TestClient(app)`, the weak value not in
       the message, repository empty.
   - `README.md:351`: change the description cell to
     "mot de passe de ce compte (12 caractères au moins, vérifié seulement à la création) ; jamais
-    versionné, ignoré (même sa longueur) si un compte `super_admin` existe déjà". Keep the table shape;
-    `test_settings_documented.py` only checks that the variable name appears.
-- **Tests:** every new test above fails before the change (the "with super admin" weak and empty cases
-  raise `SeedRefused` today; the patched-`passwords` test reaches `check_policy`) and passes after;
-  the "without super admin" and "unchanged rule" tests pass before and after, which is the point (R1).
+    versionné, ignoré (même sa longueur) si un compte `super_admin` existe déjà ; l'e-mail est vérifié
+    d'abord, puis la base est lue avant le mot de passe : une base indisponible ou non migrée empêche le
+    démarrage avec sa propre erreur". Keep the table shape; `test_settings_documented.py` only checks
+    that the variable name appears.
+- **Tests:** every "with a super administrator" weak or blank-password test raises `SeedRefused` today
+  and passes after; the patched-`passwords` test reaches `check_policy` today. The race test fails today
+  only because the stub's `has_super_admin` is never called (it still yields `"exists"` through
+  `seed_super_admin`); it is kept to guard R6 against a future reorder. The "without", "invalid e-mail"
+  and "unchanged rule" tests pass before and after, which is the point (R1, R2): they fail if the
+  reorder breaks today's behaviour.
 - **Done when:** from `platform/`,
   `pytest modules/identity/tests/test_service.py app/tests/test_access.py -rs` is green, then
   `pytest modules/identity -rs` and `lint-imports`.
@@ -247,11 +329,12 @@ password when none exists).
 
 ## Test strategy
 
-The spec is the user's ruling and the dispatcher's four scope rulings; the tests above transcribe each
-ruling as an input/outcome pair (configured length or emptiness × super administrator present or not),
-written against the observable outcome (`"exists"`, `"created"`, the exact `SeedRefused` message,
-repository contents, captured logs), not against the new order of statements. The boundary pair
-`MIN_PASSWORD_LENGTH` / `MIN_PASSWORD_LENGTH - 1` is tested on both sides of the existence split.
+The spec is the user's ruling and the dispatcher's scope rulings; the tests above transcribe each
+ruling as an input/outcome pair (configured e-mail validity × password length or blankness × super
+administrator present or not), written against the observable outcome (`"exists"`, `"created"`, the
+exact `SeedRefused` message, repository contents, captured logs, a repository that fails on any call),
+not against the new order of statements. The boundary pair `MIN_PASSWORD_LENGTH` /
+`MIN_PASSWORD_LENGTH - 1` is tested on both sides of the existence split.
 
 Commands, from `platform/` with the venv `$HOME/.cache/afi-venvs/issue-106-super-admin-seed-exists-wins`,
 `DATABASE_URL=postgresql+psycopg://afi:afi@localhost:5471/mvp106`, `REDIS_URL=redis://localhost:6401/4`:
@@ -261,25 +344,28 @@ Commands, from `platform/` with the venv `$HOME/.cache/afi-venvs/issue-106-super
 - `lint-imports`;
 - `pytest -rs` for the whole suite.
 
-No test needs AFI's data. Nothing needs browser QA: there is no screen.
+No test needs AFI's data. Nothing needs browser QA: there is no screen. R7 (database precedence) is
+documented, not tested at service level.
 
 ## Edge cases
 
 - Password exactly `MIN_PASSWORD_LENGTH` and one short, with and without a super administrator.
 - Password longer than `MAX_PASSWORD_LENGTH` with a super administrator: ignored, `"exists"`.
-- Empty and whitespace-only password with an e-mail: `"exists"` with a super administrator,
+- Empty and whitespace-only password with a valid e-mail: `"exists"` with a super administrator,
   "Configuration incomplète" without.
+- Invalid e-mail (or display name) with a blank password: "Configuration incomplète", with or without a
+  super administrator, repository not consulted. With a nonblank password: today's e-mail (or name)
+  error, with or without a super administrator, repository not consulted.
 - Password set, e-mail empty: refused in both cases (unchanged).
 - Both empty: `"not_configured"` and no repository call, with or without a super administrator.
-- Super administrator inactive, or holding other roles too, or under another e-mail: still counts.
+- Super administrator inactive, several super administrators, or one under another e-mail: still counts.
 - Configured e-mail held by a business account, weak password, no super administrator: policy message
   first, as today (policy precedes the insert). With a super administrator: `"exists"` (as
   `seed_super_admin` already answered before its e-mail check).
 - Two API processes starting at once with no super administrator: both read `False`, both reach
-  `seed_super_admin`; the advisory lock lets one insert, the other gets `False` → `"exists"` (R5).
-- Behaviour shift worth knowing: with e-mail set and password empty, the seed now opens the repository
-  before refusing. If the database is down, start-up fails with the database error instead of
-  "Configuration incomplète". Both refuse start-up; accepted.
+  `seed_super_admin`; the advisory lock lets one insert, the other gets `False` → `"exists"` (R6).
+- Database unavailable or unmigrated with an e-mail set and valid: its own error refuses start-up,
+  instead of the policy refusal or "Configuration incomplète" (R7, accepted).
 
 ## Project rules
 
@@ -293,17 +379,19 @@ No test needs AFI's data. Nothing needs browser QA: there is no screen.
   (protocol and adapters); `contract.py` does not change. The app test imports
   `modules.identity.contract` and `modules.identity.testing`, as its neighbours already do
   (`platform/app/tests/test_access.py:11-14`). `lint-imports` stays green.
-- **Citations, languages.** Not touched; messages are unchanged French strings.
+- **Citations, languages.** Not touched; messages are unchanged French strings. The README line is French.
 
 ## Interaction surface
 
 - **Callers of `ensure_super_admin`**: only `platform/modules/identity/contract.py:172-175` and the
   lifespan `platform/app/api.py:55-58`. Signature and outcomes unchanged; the lifespan now logs
-  `"exists"` where it used to crash on a weak configured password.
+  `"exists"` where it used to crash on a weak or blank configured password with a valid e-mail.
 - **`Repository` protocol**: gains `has_super_admin`. Its only implementations are
   `adapters/memory.py` and `adapters/sql.py` (grep `seed_super_admin`: no other implementer, no fake in
-  `app/tests`). `Boom` in `test_service.py` raises on any attribute, which is what
-  `test_seed_not_configured_touches_nothing` wants.
+  `app/tests`). `Boom` in `test_service.py` raises on any attribute, which is what the "touches nothing"
+  and "e-mail first" tests want.
+- **Repository contract**: gains the `empty_repo` fixture and the `stored_user_count` hook; both
+  subclasses (memory and SQL) are updated in U1, and there is no third subclass.
 - **Schema**: none. **Roles**: none. **Events and jobs**: none (only the API lifespan seeds; no worker
   or CLI call). **Screens**: none.
 - **Docs**: `README.md:351` updated. `.env.example:37-40` and `docs/docker.md:34-36` say nothing about
@@ -314,15 +402,9 @@ No test needs AFI's data. Nothing needs browser QA: there is no screen.
 ## Risks and open questions
 
 - No `BLOCKING` question.
-- Non-blocking: should "exists wins" also cover the e-mail and display name (an invalid configured
-  e-mail, or password-only configuration, while a super administrator exists)? Proceeding on scope
-  ruling 4 ("nothing else in identity changes"): they still refuse start-up, pinned by
-  `test_seed_invalid_email_still_refused_when_super_admin_exists` and
-  `test_seed_password_only_still_refused_when_super_admin_exists`. Changing that later is a one-line
-  reorder plus flipping those two tests.
 - Non-blocking: ruling 3's "empty or missing configured value" is read as the password (e-mail set,
-  password empty). Missing e-mail with a password set stays refused, as above.
-- Open blocker issues: none (#7 is merged).
+  password blank). Missing e-mail with a password set stays refused.
+- Open blocker issues: none (#7 is closed).
 
 ## Verification
 
@@ -330,19 +412,48 @@ No test needs AFI's data. Nothing needs browser QA: there is no screen.
 2. Real path, with Docker Compose: start the stack with a strong configured password (super
    administrator created, log line `Super administrateur: created`); stop; set
    `IDENTITY_SUPERADMIN_PASSWORD` in `.env` to a value shorter than the minimum; start again: the API
-   starts, logs `Super administrateur: exists`, and sign-in works with the original password. On an empty
-   database, the same short value refuses start-up with the policy message.
+   starts, logs `Super administrateur: exists`, and sign-in works with the original password. Set the
+   e-mail to an invalid value: start-up is refused. On an empty database, the short password refuses
+   start-up with the policy message.
 3. A regression after merge would show as the API refusing to start on a weak configured password while
-   the users table already holds a `super_admin`, or as an argon2 hash being computed at every start.
+   the users table already holds a `super_admin`, as an invalid configured e-mail being accepted, or as
+   an argon2 hash being computed at every start.
 
 ## Out of scope
 
 - Rotating the super administrator's password from the environment (the environment is ignored once
   the account exists; password change goes through the app).
-- Any change to e-mail or display-name validation timing (see the non-blocking question).
+- Any change to e-mail or display-name validation itself.
 - `.env.example` and `docs/docker.md` wording.
 
 ## Design review
 
-Filled in by the planner after the Codex audit and red team (`gpt-6.1-sol`, effort `max`), before
-anything is built.
+Round 1, both on Codex `gpt-6.1-sol`, effort `max`.
+
+- **Audit verdict:** DO NOT IMPLEMENT.
+- **Red team verdict:** SOUND WITH FIXES.
+- **Raised and fixed:**
+  - Both reports: invalid e-mail bypass. The first plan's step 4 returned `"exists"` before validating
+    the e-mail when the password was blank, so an invalid e-mail with a super administrator present
+    started the API; the invalid-e-mail test used a nonblank password and missed it. Now (dispatcher
+    ruling 1): e-mail and display name are validated before the existence check on every path where an
+    e-mail is set (step 4a, step 5); new rule R2; `test_seed_invalid_email_is_refused_before_the_repository`
+    covers blank, whitespace, weak and valid passwords against `Boom()`, a store with a super
+    administrator and an empty store, and a display-name twin covers the name. To keep R1 exact, the
+    blank-password path raises today's "Configuration incomplète" message on an invalid e-mail.
+  - Both reports: the mixed-role fixture `("finance", "super_admin")` cannot be built,
+    `contract.py:33-37` forbids it. Removed (ruling 2); replaced by several super administrators under
+    different e-mails, an inactive one, and other roles only.
+  - Audit: the claimed race coverage did not exercise the service. Added
+    `test_seed_reports_exists_when_super_admin_appears_after_the_read` (ruling 3); R6 cites it.
+  - Audit: the SQL `repo` fixture always inserts a business user (`test_sql_repository.py:55-59`), so
+    the "empty repository" test was not empty and the no-write check was a lookup of an unknown id.
+    Added an `empty_repo` fixture and a `stored_user_count` hook to both contract subclasses (ruling 4),
+    which adds `test_memory_repository.py` and `test_sql_repository.py` to U1's file list.
+  - Red team: with both values set and a weak password, the new database read also precedes the policy
+    check, so R1's unconditional "same message" was wrong for a down or unmigrated database. Accepted by
+    the dispatcher (ruling 5): R1 now reads "when the database answers", the precedence is stated as R7,
+    and the README line documents it.
+- **Raised and rejected:** none.
+- **Could not be checked:** Codex did not run the proposed tests (not yet written), the SQL integration
+  tests, the full suite or Docker. It ran the existing identity tests and `lint-imports`, all green.
