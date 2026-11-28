@@ -10,7 +10,7 @@ from typing import Literal
 from modules.agent import contract as agent
 from modules.dalila_conversation import choices, flow, gate, memory, parse, render, tags
 from modules.dalila_conversation.contract import (
-    RANKED_TOP, ConverseReply, ConverseRequest, DialogueState, Outcome,
+    RANKED_TOP, ConverseReply, ConverseRequest, DialogueState, Outcome, ResumeRequest,
 )
 from modules.dalila_conversation.spec import build_spec
 from modules.dalila_conversation.texts import DALILA_TEXTS, RANK_QUESTION, TEXTS
@@ -204,6 +204,13 @@ def _advance(state: DialogueState, conversation_id: str) -> tuple[DialogueState,
     )
 
 
+def _with_language(state: DialogueState, language: str | None) -> DialogueState:
+    """The state carrying the screen locale; `None` keeps the stored one."""
+    if language is None:
+        return state
+    return state.model_copy(update={"language": language, "script": "arabic" if language == "ar" else "latin"})
+
+
 def _turn(request: ConverseRequest, state: DialogueState,
           conversation_id: str) -> tuple[DialogueState, ConverseReply]:
     """One turn of the flow.
@@ -212,9 +219,7 @@ def _turn(request: ConverseRequest, state: DialogueState,
     reply text follows the labels on the screen. Typed-text detection still converts Arabizi digits for parsing but
     does not change the language in that case. `None` keeps the stored or detected one.
     """
-    if request.language is not None:
-        state = state.model_copy(update={
-            "language": request.language, "script": "arabic" if request.language == "ar" else "latin"})
+    state = _with_language(state, request.language)
     if request.text is not None:
         reply_language, script, text = _language_of(request.text)
         if request.language is None and reply_language is not None and script is not None:
@@ -234,6 +239,24 @@ def _turn(request: ConverseRequest, state: DialogueState,
     except flow.TransitionRefused:
         return state, _question(state, conversation_id, "restate")
     return _advance(moved, conversation_id)
+
+
+def resume(request: ResumeRequest) -> ConverseReply:
+    """The current step of a kept conversation, redrawn by code; never calls the model, never raises."""
+    state, conversation_id = memory.begin(request.device_id, request.conversation_id)
+    state = _with_language(state, request.language)
+    try:
+        if state.step == "ranked":
+            state, reply = _ranked_by_code(state, conversation_id)
+        elif state.step == "done":
+            state, reply = _done(state, conversation_id)
+        else:
+            state, reply = _advance(state, conversation_id)
+    except Exception as exc:
+        log.warning("resume failed: %s", type(exc).__name__)
+        reply = _unavailable(state, conversation_id)
+    memory.save(request.device_id, reply.conversation_id, state)
+    return reply
 
 
 def converse(request: ConverseRequest) -> ConverseReply:

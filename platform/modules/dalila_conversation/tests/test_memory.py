@@ -125,3 +125,18 @@ def test_only_state_stored_no_text(fresh):
     assert raw is not None
     assert set(json.loads(raw)) == set(DialogueState.model_fields)
     assert "Ahmed" not in raw and "5000" not in raw.split('"requested_area"')[0]
+
+
+def test_resume_refreshes_idle_expiry(fresh):
+    from modules.dalila_conversation import service
+    from modules.dalila_conversation.contract import ResumeRequest
+
+    device = "device-0123456789ab"
+    conversation_id = "e" * 32
+    memory.save(device, conversation_id, DialogueState(step="area", governorate_id=10, zone_code=1))
+    fresh.now += _ttl() - 0.001
+    reply = service.resume(ResumeRequest(device_id=device, conversation_id=conversation_id))
+    assert reply.step == "area"
+    fresh.now += 0.002      # past the first expiry, before the one the resume wrote
+    state, same_id = memory.begin(device, conversation_id)
+    assert (state.step, same_id) == ("area", conversation_id)

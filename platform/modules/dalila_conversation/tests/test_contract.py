@@ -97,3 +97,14 @@ def test_converse_request_refuses_unknown_language():
     assert _request(choice="flow:restart", language="ar").language == "ar"
     with pytest.raises(ValidationError):
         _request(choice="flow:restart", language="en")
+
+
+def test_health_lists_contract_functions_only():
+    import inspect
+
+    from modules.dalila_conversation import contract
+
+    defined = {name for name, value in vars(contract).items()
+               if inspect.isfunction(value) and value.__module__ == contract.__name__} - {"health"}
+    assert defined == {"converse", "resume", "forget"}
+    assert set(contract.health().details["functions"]) == defined

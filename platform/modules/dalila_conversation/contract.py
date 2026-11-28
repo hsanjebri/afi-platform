@@ -100,6 +100,15 @@ class ConverseRequest(BaseModel):
         return self
 
 
+class ResumeRequest(BaseModel):
+    """Opening a kept conversation: the screen's ids and locale, no text and no button."""
+    model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
+
+    device_id: str = Field(pattern=DEVICE_ID_PATTERN)
+    conversation_id: str = Field(pattern=CONVERSATION_ID_PATTERN)
+    language: Literal["fr", "ar"] | None = None   # the screen locale; None keeps the stored one
+
+
 class ConverseReply(BaseModel):
     """What the screen shows: a code-written text, code-built cards, buttons and tags. No price, no date."""
     model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
@@ -123,6 +132,16 @@ def converse(request: ConverseRequest) -> ConverseReply:
     return service.converse(request)
 
 
+def resume(request: ResumeRequest) -> ConverseReply:
+    """The reply of the current step of a kept conversation; never calls the model.
+
+    An unknown or expired id gives a fresh conversation with a new id (as `memory.begin`), so a stale browser can
+    never resume someone else's state.
+    """
+    from modules.dalila_conversation import service
+    return service.resume(request)
+
+
 def forget(device_id: str, conversation_id: str) -> None:
     """Erase the dialogue state of this device and conversation; unknown keys are ignored."""
     from modules.dalila_conversation import memory
@@ -132,4 +151,4 @@ def forget(device_id: str, conversation_id: str) -> None:
 def health() -> ModuleHealth:
     """Module status: `ok` (the state lives in a store, no schema of its own)."""
     return ModuleHealth(module="dalila_conversation", status="ok", db_schema=SCHEMA,
-                        details={"functions": ["converse", "forget", "next_state", "read_area"]})
+                        details={"functions": ["converse", "resume", "forget"]})
