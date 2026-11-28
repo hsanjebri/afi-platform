@@ -22,6 +22,18 @@ BriefingTopic = Literal["at_risk", "tender", "save_tender", "save_all", "schedul
                         "execution_status"]
 ReplyLanguage = Literal["fr", "ar", "aeb", "en"]
 
+# Who reads offer-expiry risk and decision-model outputs in the briefing (#162). Kept equal to
+# `GET /tenders/{n}/risk` (`app/access.py`), `insights` and the legal assistant by a test in `app/tests`.
+RISK_READERS: frozenset[str] = frozenset({"procurement_officer", "committee_secretariat", "director_general"})
+# The topics whose tool emits risk or a PLANNING-only decision-model output; every other topic is open to the
+# briefing's whole audience.
+RISK_TOPICS: frozenset[str] = frozenset({"at_risk", "tender", "save_tender", "save_all", "what_if", "schedule"})
+
+
+def can_read_risk(roles: Collection[str]) -> bool:
+    """True when at least one role is in `RISK_READERS`; an empty collection is False."""
+    return bool(frozenset(roles) & RISK_READERS)
+
 
 class _AssistantModel(BaseModel):
     model_config = ConfigDict(extra="forbid")

@@ -95,7 +95,7 @@ def stub(monkeypatch, outcome="answered", text=CLEAN, route="at_risk", facts=Non
 
 
 def ask(question=QUESTION, **kw):
-    return service.brief(BriefingRequest(question=question, **kw), actor_id="u1", actor_roles=frozenset({"finance"}))
+    return service.brief(BriefingRequest(question=question, **kw), actor_id="u1", actor_roles=frozenset({"director_general"}))
 
 
 def rendered(header_key, language="fr"):
@@ -189,7 +189,7 @@ def test_every_code_text_passes_the_grounding_check(key, language):
 BRIEFING_TEXTS = [(f"TEXTS.{k}", v) for k, v in briefing.TEXTS.items()]
 BRIEFING_TEXTS += [(f"{name}", table) for name, table in (
     ("OUT_OF_SCOPE", briefing.OUT_OF_SCOPE), ("REMINDER_HELP", briefing.REMINDER_HELP),
-    ("DRAFT_FAILED", briefing.DRAFT_FAILED))]
+    ("DRAFT_FAILED", briefing.DRAFT_FAILED), ("RISK_RESERVED", briefing.RISK_RESERVED))]
 
 
 @pytest.mark.parametrize("language", ["fr", "ar"])
@@ -275,7 +275,7 @@ def test_tunisian_runs_as_arabic_with_the_tunisian_prompt(monkeypatch):
     reply = ask(QUESTION, language="aeb")
     [(spec, request)] = seen
     assert reply.language == "aeb" and request.language == "ar" and request.context == {"language": "ar", **NO_FIGURES}
-    assert spec.system_prompt == briefing.build_spec("aeb").system_prompt != briefing.build_spec("ar").system_prompt
+    assert spec.system_prompt == briefing.build_spec("aeb", can_read_risk=True).system_prompt != briefing.build_spec("ar", can_read_risk=True).system_prompt
 
 
 def test_topic_only_request_sends_the_topic_question_and_one_route(monkeypatch):
@@ -370,7 +370,7 @@ def test_unexpected_drafts_error_never_escapes_brief(monkeypatch, caplog, error,
 def run_graph(monkeypatch, models, request):
     use_models(monkeypatch, models)
     monkeypatch.setattr(tools, "lots_at_risk", lambda language: OUTPUT)
-    return service.brief(request, actor_id="u1", actor_roles=frozenset())
+    return service.brief(request, actor_id="u1", actor_roles=frozenset({"director_general"}))
 
 
 def generated(text):
@@ -418,7 +418,7 @@ def test_real_graph_tool_failure_gives_tool_failed(monkeypatch):
     models = FakeModels()
     use_models(monkeypatch, models)
     monkeypatch.setattr(tools, "lots_at_risk", missing)
-    reply = service.brief(BriefingRequest(topic="at_risk"), actor_id="u1", actor_roles=frozenset())
+    reply = service.brief(BriefingRequest(topic="at_risk"), actor_id="u1", actor_roles=frozenset({"director_general"}))
     assert reply.outcome == "tool_failed" and reply.model_written is False
     assert models.generate_requests == []
 
