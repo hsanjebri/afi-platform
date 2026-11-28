@@ -345,3 +345,48 @@ def test_zone_amenities_batch(src):
     assert [a.label_fr for a in src.list_zone_amenities([2])] == ["  Port B  "]  # as stored, not trimmed
     assert src.list_zone_amenities([1])[0].distance == Decimal("2.50")
     assert src.list_zone_amenities([1, 4, 2]) == [a for z in (1, 2, 4) for a in src.list_zone_amenities([z])]
+
+
+# lots built so that the id order disagrees with the zone order and with the lot-number order
+# (id, zone, number): the search order is zone_code, lot_number, lot_id
+ORDER_LOTS = ((601, 8, "A1"), (602, 7, "B2"), (603, 7, "A1"), (604, 7, "A1"))
+
+
+@pytest.fixture(scope="module")
+def order_src():
+    with temporary_database() as url:
+        eng = guarded_engine(url)
+        try:
+            migrations.upgrade(engine=eng)
+            with eng.begin() as conn:
+                for code in (7, 8):
+                    conn.execute(text(f"""INSERT INTO {SCHEMA}.zones (code, governorate_id, visible, sanitized,
+                                              location_status) VALUES (:c, 10, true, false, 'missing')"""), dict(c=code))
+                for lot_id, zone, number in ORDER_LOTS:
+                    conn.execute(text(f"""INSERT INTO {SCHEMA}.lots (lot_id, zone_code_raw, zone_code, lot_number,
+                                              state_code, nature_code, step_code, area_subdivided)
+                                          VALUES (:i, :r, :z, :n, 1, 1, 1, 500)"""),
+                                 dict(i=lot_id, r=str(lot_id), z=zone, n=number))
+                    conn.execute(text(f"INSERT INTO {SCHEMA}.lot_holders (lot_id, promoter, project) VALUES (:i, 'p', 'p')"),
+                                 dict(i=lot_id))
+            yield ImportedSchemaSource(eng)
+        finally:
+            eng.dispose()
+
+
+def test_search_order_is_zone_then_lot_number_then_lot_id(order_src):
+    # id order would give 601 602 603 604; zone first puts zone 7 before 601, lot number puts 603/604 before 602,
+    # and the lot id breaks the tie between 603 and 604
+    assert _ids(order_src.search_lots(LotFilter())) == [603, 604, 602, 601]
+    assert _ids(order_src.search_lots(LotFilter(zone_codes=[7, 8]), limit=3)) == [603, 604, 602]
+
+
+def test_service_and_subject_points_only_when_status_is_ok(src):
+    # the stored geometry exists in both rows (the fixture inserts a point whatever the status)
+    pharmacy = _by_category(src.zone_service_distances([1]))["pharmacy"]
+    assert pharmacy.service_point_status == "invalid" and pharmacy.service_point is None
+    zone_row = _by_category(src.zone_service_distances([2]))["bank"]
+    assert zone_row.subject_point_status == "invalid" and zone_row.subject_point is None
+    assert zone_row.service_point_status == "ok" and zone_row.service_point is not None
+    for d in src.lot_service_distances([102]):  # invalid footprint with a stored centroid
+        assert d.subject_point_status == "invalid" and d.subject_point is None
