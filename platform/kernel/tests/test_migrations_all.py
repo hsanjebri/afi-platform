@@ -37,6 +37,8 @@ EXPECTED_RELATIONS: dict[str, set[str]] = {
                     "zone_services", "zone_amenities", "zone_documents", "zone_indicators", "chatbot_logs",
                     "chatbot_needs", "chatbot_reports", "chatbot_knowledge", "chatbot_sources", "import_runs",
                     "import_issues"},
+    "dalila_activities": {"alembic_version", "zone_locks", "documents", "pages", "activity_rows", "confirmations",
+                          "confirmed_rows"},
     "identity": {"alembic_version", "users", "invitations", "sessions"},
     "inference": {"alembic_version", "calls"},
     "retrieval": {"alembic_version", "chunks"},
