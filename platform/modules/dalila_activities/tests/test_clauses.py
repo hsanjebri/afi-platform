@@ -211,6 +211,23 @@ def test_blank_lines_and_sentences_split():
     assert [flat[s:e] for s, e in segment(flat)] == [flat]
 
 
+def test_sentence_end_then_line_break_cuts_like_a_space(vocab):
+    text = "Les tanneries sont interdites dans la zone.\nLes entrepôts sont autorisés dans la zone."
+    assert [text[s:e] for s, e in segment(text)] == [
+        "Les tanneries sont interdites dans la zone.", "Les entrepôts sont autorisés dans la zone."]
+    p = rows_of(vocab, text)
+    assert triples(p) == [("activity", "leather_footwear", None, "forbidden"),
+                          ("activity", "logistics_storage", None, "allowed")]
+    assert p.skipped == {}
+    spaced = "Les tanneries sont interdites dans la zone. \n  Les entrepôts sont autorisés dans la zone."
+    assert triples(rows_of(vocab, spaced)) == triples(p)
+
+
+def test_line_break_inside_a_sentence_does_not_cut():
+    text = "Les entrepôts sont autorisés\ndans la zone nord\navec une surface limitée."
+    assert [text[s:e] for s, e in segment(text)] == [text]
+
+
 # ---------------------------------------------------------------- linear time
 
 def _cpu(fn, *args) -> float:
