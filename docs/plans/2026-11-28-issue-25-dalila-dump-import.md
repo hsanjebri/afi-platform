@@ -59,7 +59,8 @@ only (table and column names, types, formats); no value from it appears here, in
   files are absent, so `afi_data` cannot gate a Dalila check.
 - Docker image: `.dockerignore:5` excludes `data/dalila/`; `platform/Dockerfile` copies `app`, `kernel`,
   `modules`, `scripts`, `data/rassed/rules`, `eval` only (no `docker-compose.yml`, no `docker/`). The image tests
-  (`.claude/skills/implement-plan/image-tests.sh`) run `pytest -rs` with `AFI_TESTS_FORBID_SKIPS=1` inside the
+  (`/home/godsliker/AFI/.claude/skills/implement-plan/image-tests.sh`, in the main checkout, run by the dispatcher)
+  run `pytest -rs` with `AFI_TESTS_FORBID_SKIPS=1` inside the
   `api` container, which has no MariaDB, no pgloader and no Docker CLI.
 - Settings: `platform/kernel/config.py:155-170` `Settings`; `platform/kernel/tests/test_config.py:47-52` asserts the
   exact field set and is already stale on `main` (it lacks `drafts_store`, `execution_store`; open PR #114 fixes
@@ -130,9 +131,30 @@ services that `docker compose up` never starts:
 3. `dalila-import` (the platform image) runs `python -m modules.dalila_data rebuild --source-file
    /srv/data/dalila/afi.sql` after pgloader completed successfully: stage B, below.
 
-The one command is `sh docker/dalila/rebuild.sh` from the repository root. It builds the platform image, runs
-`dalila-import` (compose starts its dependencies), and on exit, success or not, removes the MariaDB and pgloader
-containers and runs `python -m modules.dalila_data drop-staging`. Its exit code is the import's.
+The one command is `sh docker/dalila/rebuild.sh` from the repository root. In order:
+
+1. **Lock first.** `mkdir "$LOCK"` where `LOCK=${TMPDIR:-/tmp}/afi-dalila-import-<project>.lock` and `<project>` is
+   `${COMPOSE_PROJECT_NAME:-<basename of the repository root>}` (the compose project, hence the database). If the
+   directory exists, the script prints `another Dalila import is running (lock <path>, pid <n>)`, adds `stale: remove
+   <path> if no import is running` when that pid is not alive, and exits 3 **before any docker call**: no container,
+   no staging, no table is touched. Otherwise it writes its pid into the lock and installs the `EXIT` trap. The lock
+   is removed by the trap as its very last action, so it covers stage A, stage B and cleanup.
+2. Builds the platform image, starts `postgres` (`up -d --wait`), and runs `python -m modules.dalila_data
+   drop-staging` to remove any staging a previous run left behind.
+3. Runs `dalila-import` (compose starts MariaDB, pgloader and `migrate` as its dependencies) and keeps its exit status.
+4. The trap removes the MariaDB and pgloader containers and runs `drop-staging` again. A cleanup step that fails
+   prints `warning: <step> failed; the next run cleans it up` and does not change the exit status.
+
+**Exit status of the command and of `python -m modules.dalila_data rebuild`:** 0 means the new data is committed;
+1 means the run failed and the Dalila tables are unchanged; 3 means another import holds the lock and nothing was
+touched. Once stage B has committed, nothing that follows (printing, dropping staging, removing containers) can turn
+the exit non-zero: those failures are warnings, and the next run's step 2 removes leftover staging. The one case
+outside this rule is the process being killed by a signal between commit and exit; `report` then shows the new run.
+
+Inside Python, the CLI's `rebuild` and `drop-staging` take a session-level `pg_try_advisory_lock(hashtext(
+'dalila_data.import'))` on a dedicated connection for their whole duration and exit 3 at once if it is held, so a
+direct `docker compose run dalila-import ...` that bypasses the script still cannot overlap another stage B or drop
+staging under it. Nothing waits on a lock anywhere.
 
 pgloader stays, per ruling 25-1. Nothing seen so far makes it unworkable (MariaDB 10.11 with password auth over
 TCP, a few MB of data, no exotic types). The load file cannot be exercised by an implementer, only by the
@@ -140,9 +162,11 @@ dispatcher's Docker run, so its exact syntax is the main residual risk (see Risk
 
 **Stage B, our code, unit tested.** `rebuild(engine, *, source_sha256=None)` in `build.py`:
 
-1. Opens one transaction, `SET LOCAL TimeZone = 'UTC'`, takes `pg_advisory_xact_lock(hashtext('dalila_data.rebuild'))`.
+1. Opens one transaction and `SET LOCAL TimeZone = 'UTC'` (the caller, the CLI, already holds the import lock).
 2. Checks the staging layout against `STAGING_LAYOUT` (all 13 tables, every column name). A missing table or column
-   aborts.
+   aborts. A column whose `information_schema.columns.data_type` differs from the layout's is not fatal: it is
+   written to `import_issues` as `staging_type_differs` with source key `<table>.<column>` and counted, so the
+   dispatcher's real run shows whether `STAGING_LAYOUT` matches what pgloader produced.
 3. Reads every staging column as `::text` and parses it in Python, so stage B does not depend on pgloader's casting
    choices (a `tinyint(1)` arriving as `boolean` or `smallint` parses the same).
 4. Validates hard invariants (below), then `DELETE`s every typed table of the module and inserts the new rows,
@@ -171,6 +195,17 @@ dispatcher's Docker run, so its exact syntax is the main residual risk (see Risk
   other text keeps `zone_code` NULL, its raw text in `zone_code_raw`, and an issue `zone_ref_not_numeric`. A numeric
   code absent from `zones` is loaded and counted as `zone_ref_unknown`. Typed tables carry no foreign key between
   them, so these rows are never dropped.
+- **Normalised-key collisions are never resolved by choice.** Normalisation happens only for zone references held
+  as text (`lots.ZONE_ID`, `lots_kml.ZONE_ID`, `zone_indicateurs.zone_id`); every other zone key is an integer in the
+  source and is used as it is. Where a lookup must be single-valued, rows whose distinct raw references normalise to
+  the same key are all withheld from that key: their `zone_code` stays NULL (raw text kept), each gets an issue
+  `zone_ref_collision` and the report counts them. The single-valued keys are: `zone_indicators` by zone (two rows
+  with raw `"7"` and `"007"` both lose `zone_code`, so `zone_indicators(7)` is None); `lots` by (zone, `lot_number`)
+  (two lots with raw `"7"` and `"007"` and the same lot number both lose `zone_code`, so neither is listed for zone
+  7; `get_lot` by id still returns them); `lot_footprints` by (zone, `lot_number`) for outlines without a lot, same
+  rule. Integer keys that must be unique (`zones.code_zone`, `zone_kml.zone_id`, (`code_zone`,`categorie`) in
+  `zone_services`) abort the run on a duplicate (G4); `zone_amenities` and `zone_documents` are lists per zone, where
+  several rows per zone are legitimate and no collision exists.
 
 **Typed tables** (migration `dalila_data_0002_tables`; English column names; geometry in SRID 4326):
 
@@ -180,7 +215,7 @@ dispatcher's Docker run, so its exact syntax is the main residual risk (see Risk
 | `zone_outlines` | `zone_kml` | `zone_code` bigint PK [zone_id], `outline` MultiPolygon, `outline_status`, `outline_issue` | internal |
 | `lots` | `lots` | `lot_id` int PK, `zone_code_raw` text NOT NULL [ZONE_ID], `zone_code` bigint, `lot_number` text [LOT_NUM], `lot_count` [LOT_NBR], `area_subdivided` [LOT_SUP_LOTIS], `area_staked` [LOT_SUP_PIQ], `area_sold` [LOT_SUP_VENDU], `nature_code`, `initial_state_code`, `state_code`, `valid_code`, `step_code` [LOT_NATURE, LOT_ETAT_INIT, LOT_ETAT, LOT_VALID, LOT_ETAPE], `contract_date` date, `release_granted` bool [MAIN_LEVEE], `release_date` date, `investment_id` [LOT_INV_ID], `otc_number` text, `otc_area` int; unique (`zone_code_raw`, `lot_number`) | internal |
 | `lot_holders` | `lots` | `lot_id` int PK, `file_ref` [LOT_DOSSIER], `contract_ref` [LOT_CONTRAT_REF], `promoter` [LOT_PROMOTEUR], `project` [LOT_PROJET] | personal |
-| `lot_footprints` | `lots_kml` | `zone_code_raw`, `lot_number` (PK pair), `lot_id` int NULL, `footprint` Polygon, `centroid` Point (status `ok` only), `footprint_status`, `footprint_issue`; GIST index on `footprint` | internal |
+| `lot_footprints` | `lots_kml` | `zone_code_raw`, `lot_number` (PK pair), `zone_code` bigint NULL (normalised, collision rule), `lot_id` int NULL, `footprint` Polygon, `centroid` Point (status `ok` only), `footprint_status`, `footprint_issue`; GIST index on `footprint` | internal |
 | `zone_services` | `zone_services` | `id` bigint PK, `zone_code`, `category` [categorie], `name` [nom], `location` Point [lng, lat], `location_status`, `location_issue`, `distance_km` numeric(7,2), `source`, `manual` bool [manuel], `created_at`, `updated_at`; unique (`zone_code`, `category`) | internal |
 | `zone_amenities` | `zone_commodites` | `id` int PK, `zone_code`, `amenity_id` [com_id], `label_ar`, `label_fr`, `distance` numeric(10,2) [zc_distance], `unit` [zc_unite], `value`, `created_at`, `updated_at` | internal |
 | `zone_documents` | `zone_documents` | `id` bigint PK, `zone_code` [zone_id], `doc_type` [type], `file_name` [fichier], `original_name` [nom_original], `created_at`, `updated_at` | internal |
@@ -207,8 +242,7 @@ Pydantic models; lists sorted deterministically):
 - Functions: `list_zones(*, visible_only: bool = False) -> list[Zone]` (by `code`); `get_zone(code: int) -> Zone |
   None`; `list_lots(zone_code: int | None = None, *, state_codes: Collection[int] | None = None) -> list[Lot]` (by
   `zone_code`, `lot_number`, `lot_id`); `get_lot(lot_id: int) -> Lot | None`; `lot_footprints(zone_code: int) ->
-  list[Footprint]` (outlines whose lot belongs to the zone, plus unmatched outlines whose `zone_code_raw` parses to
-  it); `zone_outline(code: int) -> ZoneOutline | None`; `zone_services(zone_code: int) -> list[ZoneService]`;
+  list[Footprint]` (outlines whose lot has that `zone_code`, plus unmatched outlines whose own `zone_code` is it); `zone_outline(code: int) -> ZoneOutline | None`; `zone_services(zone_code: int) -> list[ZoneService]`;
   `zone_amenities(zone_code: int) -> list[ZoneAmenity]`; `zone_documents(zone_code: int) -> list[ZoneDocument]`;
   `zone_indicators(zone_code: int) -> ZoneIndicator | None`; `last_import() -> ImportReport | None`;
   `load_synthetic(engine) -> ImportReport` (test helper for consumers: writes the synthetic staging set into the
@@ -229,8 +263,9 @@ are touched by open PRs #114 and #115). Fields: `source`, `dump_file: Path = Pat
 **Rules this plan guarantees, each with the test that fails if broken** (test files under
 `platform/modules/dalila_data/tests/` unless stated):
 
-- **G1 Atomic.** A rebuild that fails at any point leaves every typed table, `import_issues` and `import_runs`
-  exactly as before. `test_build.py::test_failed_validation_keeps_previous_state`,
+- **G1 Atomic, and what the exit status means.** A non-zero exit means the Dalila tables (typed tables,
+  `import_issues`, `import_runs`) are unchanged; a rebuild that fails at any point before commit rolls back. After
+  commit, cleanup failures are warnings with exit 0 (see Exit status above). `test_build.py::test_failed_validation_keeps_previous_state`,
   `test_build.py::test_failure_mid_write_keeps_previous_state`.
 - **G2 Readers keep the previous state until commit.** `test_build.py::test_readers_see_previous_state_until_commit`.
 - **G3 Repeatable.** Two rebuilds from the same staging rows give identical typed tables and the same
@@ -238,11 +273,23 @@ are touched by open PRs #114 and #115). Fields: `source`, `dump_file: Path = Pat
   `test_build.py::test_rebuild_twice_same_content`.
 - **G4 No wipe by an empty or wrong staging.** A missing staging schema, table or column, an empty `zones` or
   `lots`, a duplicate key (`zones.code_zone`, `lots.LOT_ID`, (`ZONE_ID`,`LOT_NUM`) in `lots` or `lots_kml`,
-  (`code_zone`,`categorie`) in `zone_services`) or an unparsable key aborts before any delete.
+  (`code_zone`,`categorie`) in `zone_services`, `zone_kml.zone_id`, the `id` of any table that has one) or an
+  unparsable key aborts before any delete.
   `test_build.py::test_refuses_bad_staging` (parametrised per case).
-- **G5 Staging never outlives the command.** `python -m modules.dalila_data rebuild` drops `dalila_data_staging`
-  after success and after failure (unless `--keep-staging`); `rebuild.sh` also calls `drop-staging` on exit.
-  `test_cli.py::test_cli_drops_staging_after_success_and_failure`, `test_stage_a_files.py::test_rebuild_script_cleans_up`.
+- **G5 Staging never outlives the command, and a leftover is removed by the next run.** `python -m
+  modules.dalila_data rebuild` drops `dalila_data_staging` after success and after failure (unless
+  `--keep-staging`); `rebuild.sh` runs `drop-staging` before stage A and again on exit.
+  `test_cli.py::test_cli_drops_staging_after_success_and_failure`,
+  `test_cli.py::test_cleanup_failure_after_commit_exits_zero_with_warning`,
+  `test_stage_a_files.py::test_script_drops_leftover_staging_before_stage_a`,
+  `test_stage_a_files.py::test_script_exit_follows_import_not_cleanup`.
+- **G12 One import at a time, refused not queued.** A second `rebuild.sh` while one runs exits 3 before any docker
+  call; a second CLI `rebuild` or `drop-staging` while the database lock is held exits 3 without touching staging
+  or tables. `test_stage_a_files.py::test_script_refuses_when_locked_and_touches_nothing`,
+  `test_stage_a_files.py::test_script_holds_lock_for_its_whole_life`,
+  `test_cli.py::test_cli_refuses_while_import_lock_is_held`.
+- **G13 Normalised keys never collide silently.** `test_build.py::test_normalised_zone_ref_collisions_are_withheld`,
+  `test_cli.py::test_collisions_are_not_exposed_by_the_contract`.
 - **G6 Counts only.** The CLI, the report, error messages raised by this module, and `import_issues` hold table
   names, column names, kinds, keys and counts, never a row's text. Database errors are printed by exception type
   only. `test_cli.py::test_cli_output_never_contains_row_values` (sentinel strings in synthetic rows, success and
@@ -287,10 +334,17 @@ Paths are relative to the repository root. "Exhaustive" means the implementer to
     dump_file` when relative).
   - `staging.py`: `STAGING_SCHEMA = "dalila_data_staging"`; `StagingColumn(name: str, pg_type: str)`;
     `STAGING_LAYOUT: Mapping[str, tuple[StagingColumn, ...]]` for the 13 source tables, column names lowercased as
-    pgloader writes them (`LOT_ID` becomes `lot_id`, `zone_devReg` becomes `zone_devreg`), in source order, with the
-    PostgreSQL type the load file produces (int becomes `integer`, int unsigned and bigint `bigint`, bigint unsigned
-    `numeric`, tinyint any width `smallint`, decimal(p,s) `numeric(p,s)`, varchar/text/mediumtext/longtext `text`,
-    date `date`, timestamp `timestamp with time zone`). The column lists come from the dump's `CREATE TABLE` blocks
+    pgloader writes them (`LOT_ID` becomes `lot_id`, `zone_devReg` becomes `zone_devreg`), in source order, with
+    `pg_type` the `information_schema.columns.data_type` that the pinned pgloader (v3.6.7 default MySQL cast rules,
+    `src/sources/mysql/mysql-cast-rules.lisp` at tag v3.6.7) produces, plus the load file's single explicit cast
+    (tinyint to smallint). The plan keeps pgloader's defaults rather than casting everything, to keep the load file
+    small: `int(n)` with n >= 10 and `int unsigned` give `bigint` (auto-increment ones become `bigserial`, still
+    `bigint`), `int(n)` with n < 10 gives `integer`, `bigint` gives `bigint`, `bigint unsigned` gives `numeric`,
+    `tinyint` of any width gives `smallint`, `decimal(p,s)` gives `numeric`, `varchar(n)` gives `character varying`
+    (length kept), `text`/`mediumtext`/`longtext` give `text`, `date` gives `date`, `timestamp` gives `timestamp with
+    time zone`. This one mapping, `MYSQL_TO_STAGING_TYPE` in `staging.py`, is used by the layout, by the synthetic
+    staging writer and by U6's check. Stage B reads every column as text, so a wrong guess here costs only a
+    `staging_type_differs` issue on the real run, never a failure. The column lists come from the dump's `CREATE TABLE` blocks
     (read the DDL lines only, never the INSERT lines); U10's test checks them against the file.
   - `service.py`: `_source_name()` and `source()` (lazy import of `modules.dalila_data.adapters.imported`, which U8
     writes; raise `RuntimeError` naming the setting for an unknown value); `health()`: `ModuleHealth(module=
@@ -310,7 +364,7 @@ Paths are relative to the repository root. "Exhaustive" means the implementer to
   - `test_source_setting`: default `imported`; `DalilaSettings(source="mariadb")` raises `ValidationError`;
     `DALILA_SOURCE` env is read.
   - `test_staging_layout_covers_the_thirteen_tables`: exact table-name set; column names lowercase and unique per
-    table; every `pg_type` from the allowed set above.
+    table; every `pg_type` is a value of `MYSQL_TO_STAGING_TYPE`.
   - `test_health_down_reports_type_only`: with `get_engine` patched to raise an error whose message holds a URL,
     status `down`, details only `{"error": "<TypeName>"}`.
 - **Done when:** `cd platform && lint-imports && pytest modules/dalila_data/tests/test_contract.py app/tests/test_architecture.py -rs` is green.
@@ -330,7 +384,7 @@ Paths are relative to the repository root. "Exhaustive" means the implementer to
     the source get `autoincrement=False`; geometry columns added with `op.execute('ALTER TABLE dalila_data.<t> ADD
     COLUMN <c> public.geometry(<Polygon|MultiPolygon|Point>, 4326)')`; GIST indexes on `lot_footprints.footprint`,
     `lot_footprints.centroid`, `zones.location`, `zone_services.location`; btree indexes on `lots(zone_code)`,
-    `lot_footprints(lot_id)`, `zone_services(zone_code)`, `zone_amenities(zone_code)`,
+    `lot_footprints(lot_id)`, `lot_footprints(zone_code)`, `zone_services(zone_code)`, `zone_amenities(zone_code)`,
     `zone_documents(zone_code)`; CHECK constraints on every `*_status` column. Downgrade drops the tables in
     reverse order. No foreign keys.
   - `test_migrations_all.py`: insert, directly after the `"audit": ...` line of `EXPECTED_RELATIONS`, one entry
@@ -434,12 +488,16 @@ Paths are relative to the repository root. "Exhaustive" means the implementer to
     `modules/dalila_data/build.py` does the rest.
   - `docker/dalila/zz_ready.sql`: `CREATE DATABASE dalila_ready;` and a comment saying it runs after `afi.sql` and
     marks the end of the load.
-  - `docker/dalila/rebuild.sh` (POSIX sh, always invoked as `sh docker/dalila/rebuild.sh`): `set -eu`; `cd` to
-    the repository root from the script's location; a `cleanup` function run by `trap ... EXIT` that removes
-    `dalila-mariadb` and `dalila-pgloader` (`docker compose --profile dalila-import rm --stop --force -v ...`) and
-    runs `docker compose --profile dalila-import run --rm --no-deps dalila-import python -m modules.dalila_data
-    drop-staging`, both with `|| true`; then `docker compose --profile dalila-import build dalila-import` and
-    `docker compose --profile dalila-import run --rm dalila-import`. A comment says pgloader's own log may quote a
+  - `docker/dalila/rebuild.sh` (POSIX sh, always invoked as `sh docker/dalila/rebuild.sh`), steps 1 to 4 of the
+    Approach exactly: `set -eu`; `cd` to the repository root from the script's location; the `mkdir` lock (refusal
+    message and exit 3 before any `docker` call; pid written into `$LOCK/pid`); `trap cleanup EXIT` installed only
+    after the lock is taken; `docker compose --profile dalila-import build dalila-import`; `docker compose up -d
+    --wait postgres`; `docker compose --profile dalila-import run --rm --no-deps dalila-import python -m
+    modules.dalila_data drop-staging` (leftovers); `docker compose --profile dalila-import run --rm dalila-import`
+    with its status kept in a variable (`set +e` around it). `cleanup` removes `dalila-mariadb` and `dalila-pgloader`
+    (`docker compose --profile dalila-import rm --stop --force -v ...`) and runs the same `drop-staging`, each
+    failure printing a `warning:` line; then removes the lock and exits with the kept status. The script calls
+    `docker` only through the name `docker` on `PATH` (no absolute path), so tests can stub it. A comment says pgloader's own log may quote a
     rejected row, so its output is never pasted into an issue.
 - **Tests:** `test_stage_a_files.py`, every test marked `dalila_dump` and skipping (with that marker) when the file
   it reads is absent (the Docker image has none of them):
@@ -451,8 +509,18 @@ Paths are relative to the repository root. "Exhaustive" means the implementer to
   - `test_load_file_targets_staging_and_stops_on_error`: `staging.load` contains `on error stop`, the rename to
     `dalila_data_staging`, the `DROP SCHEMA IF EXISTS dalila_data_staging` before load, and the tinyint cast; it
     names `STAGING_SCHEMA` from `staging.py` (no second spelling).
-  - `test_rebuild_script_cleans_up`: `rebuild.sh` has `set -eu`, a `trap` on `EXIT`, calls `drop-staging`, and
-    removes both stage A containers.
+  - Script behaviour, without Docker: each test runs `sh docker/dalila/rebuild.sh` in a subprocess with `PATH`
+    starting with a temporary folder holding a stub `docker` script that appends its arguments (and whether the lock
+    directory exists) to a log file and exits with a status chosen per call pattern through environment variables;
+    `TMPDIR` points to a temporary folder so the lock lives there.
+    - `test_script_refuses_when_locked_and_touches_nothing` (G12): the lock directory pre-exists; exit 3, stderr
+      names the lock, the stub log is empty, the lock directory is still there afterwards.
+    - `test_script_holds_lock_for_its_whole_life` (G12): every stub call saw the lock present, and the lock is gone
+      after exit.
+    - `test_script_drops_leftover_staging_before_stage_a` (G5): a `drop-staging` call precedes the `run --rm
+      dalila-import` call without a command override.
+    - `test_script_exit_follows_import_not_cleanup` (G1): import call 0 and cleanup calls 1 gives exit 0 and
+      `warning:` lines; import call 1 gives exit 1; cleanup ran in both cases.
 - **Done when:** `cd platform && pytest modules/dalila_data/tests/test_stage_a_files.py -rs` is green and
   `sh -n ../docker/dalila/rebuild.sh` exits 0.
 
@@ -465,8 +533,8 @@ Paths are relative to the repository root. "Exhaustive" means the implementer to
   - `test_dump_layout.py`, marked `dalila_dump`, skipping when `dump_path()` is absent: reads the dump line by line
     and keeps only the lines between `CREATE TABLE` and the closing `)` of each block (never an INSERT line); parses
     table and column names and MySQL types; asserts the table set equals `STAGING_LAYOUT` and, per table, the
-    lowercased column names in order equal the layout, and each MySQL type maps to the layout's `pg_type` by the
-    U1 mapping. On failure it reports table and column names only. A second test,
+    lowercased column names in order equal the layout, and each MySQL type (with width and `unsigned`) maps to the
+    layout's `pg_type` through `MYSQL_TO_STAGING_TYPE`. On failure it reports table and column names only. A second test,
     `test_dump_is_not_modified_by_tests`, records the file's sha256 at module start and checks it again at the end.
   - `README.md`: one row for `dalila_data` in the module table and a short French section "Données Dalila"
     giving the command `sh docker/dalila/rebuild.sh`, what it needs (Docker, the dump at its path), what it
@@ -483,29 +551,34 @@ Paths are relative to the repository root. "Exhaustive" means the implementer to
 - **Module:** `platform/modules/dalila_data`
 - **Depends on:** U1 (layout, models), U2 (tables), U3 (parsers)
 - **Files:** `platform/modules/dalila_data/build.py`, `platform/modules/dalila_data/synthetic.py`,
-  `platform/modules/dalila_data/tests/conftest.py`, `platform/modules/dalila_data/tests/test_build.py`.
+  `platform/modules/dalila_data/tests/test_build.py`. No `conftest.py` anywhere in this module: each test file that
+  needs a database defines its own fixture (the three-line pattern of `guards/tests/test_store.py:23-31`), so no
+  unit's tests collect a file another unit of the same wave is writing.
 - **Change:**
   - `synthetic.py`: `SyntheticSet` (dict of table name to list of row dicts keyed by staging column names) and
     `default_set() -> SyntheticSet` with invented rows covering: a zone with a valid point, one with empty
     coordinate strings, one with a zero placeholder, one with non-numeric text; `zone_show` 0, 1 and 2; a
     `datecreation` of three characters; lots with a numeric zone reference, a zero-padded one, one with a trailing
-    letter, one pointing to an unknown numeric zone; lot outlines that are a valid square, an open ring, a ring of 3
+    letter, one pointing to an unknown numeric zone, and a colliding pair (raw `"7"` and `"007"`, same lot number,
+    zone 7 present in `zones`); two indicators with raw `"7"` and `"007"` plus one with raw `"008"` alone; lot outlines that are a valid square, an open ring, a ring of 3
     tuples, an out-of-range ring, a self-intersecting bow-tie, 3D tuples with e-notation Z, one outline whose pair
     has no lot, and one lot without an outline; services with NULL coordinates and out-of-range ones; an amenity of
-    an unknown zone; documents; one indicator with a text zone id; `zone_kml` with one valid polygon document, one
+    an unknown zone; documents; `zone_kml` with one valid polygon document, one
     holding a `<!DOCTYPE`, and one point-only document; one invented row per conversation table. Every free-text
     value contains the sentinel `SYNTH-SENTINEL` so G6 can search for it. Coordinates near (1.0, 1.0) and names like
     `Zone synthétique A`: nothing resembling AFI data. `create_staging(conn, data: SyntheticSet, schema=
-    STAGING_SCHEMA)` creates the schema and tables from `STAGING_LAYOUT` (`pg_type` per column) and inserts the
+    STAGING_SCHEMA)` creates the schema and tables from `STAGING_LAYOUT` (`pg_type` per column, `character varying`
+    created as `varchar`) and inserts the
     rows; a `flags_as_boolean=True` option creates the tinyint(1) columns as `boolean` instead, to prove stage B is
     indifferent to the cast.
   - `build.py`: `StagingError(Exception)` (messages: table, column, count; never a value);
     `rebuild(engine, *, source_sha256: str | None = None, _before_commit: Callable[[Connection], None] | None =
-    None) -> ImportReport` doing steps 1 to 5 of the Approach; `drop_staging(engine)`; `content_digest(conn) ->
+    None) -> ImportReport` doing steps 1 to 5 of the Approach, including the normalised-key collision rule and the
+    `staging_type_differs` issues; `drop_staging(engine)`; `content_digest(conn) ->
     str` (sha256 over every typed table except `import_runs` and `import_issues`, rows in primary-key order,
     geometry as `ST_AsEWKB` hex); hard invariants of G4 checked before the first `DELETE`. `_before_commit` is a
     test hook called inside the transaction after all writes.
-  - `tests/conftest.py`: fixtures `migrated_engine` (temporary database, `migrations.upgrade`, `guarded_engine`) and
+  - In `test_build.py`: fixtures `migrated_engine` (temporary database, `migrations.upgrade`, `guarded_engine`) and
     `staged(migrated_engine)` (writes `default_set()` to staging and yields the engine); the `needs_db` marks.
 - **Tests:** `test_build.py` (integration):
   - `test_rebuild_builds_every_table`: row counts per typed table equal the synthetic set's; `lot_holders` holds the
@@ -517,6 +590,11 @@ Paths are relative to the repository root. "Exhaustive" means the implementer to
     unmatched (`lot_id` NULL) and is counted.
   - `test_zone_references`: zero-padded becomes the integer, trailing letter keeps NULL plus issue, unknown numeric
     kept and counted.
+  - `test_normalised_zone_ref_collisions_are_withheld` (G13): both `"7"`/`"007"` indicators and both colliding lots
+    have `zone_code` NULL and one `zone_ref_collision` issue each; `"008"` alone becomes 8; the report counts the
+    collisions; removing either row of a pair from staging makes the other one get zone 7.
+  - `test_staging_type_difference_is_reported_not_fatal`: with `flags_as_boolean=True` the run succeeds, the
+    content digest equals the default run's, and one `staging_type_differs` issue exists per boolean column.
   - `test_rebuild_twice_same_content` (G3), `test_flags_cast_as_boolean_give_same_content` (same digest with
     `flags_as_boolean=True`).
   - `test_failed_validation_keeps_previous_state` (G1, G4): build once, then stage an empty `zones`, then a missing
@@ -562,7 +640,7 @@ Paths are relative to the repository root. "Exhaustive" means the implementer to
 ### U9: The command, the consumer test helper, end to end
 
 - **Module:** `platform/modules/dalila_data`
-- **Depends on:** U7 (`rebuild`, `synthetic`, fixtures), U8 (reads)
+- **Depends on:** U7 (`rebuild`, `synthetic`), U8 (reads)
 - **Files:** `platform/modules/dalila_data/__main__.py`, `platform/modules/dalila_data/contract.py` (add
   `load_synthetic` only), `platform/modules/dalila_data/tests/test_cli.py`,
   `platform/modules/dalila_data/tests/test_real_import.py`.
@@ -572,8 +650,12 @@ Paths are relative to the repository root. "Exhaustive" means the implementer to
     [--database-url URL]` (hashes the file if given, calls `build.rebuild`, prints one line per table `rows <table>
     <n>` and per issue kind `issue <kind> <n>`, then `content <sha256>`; drops staging in a `finally` unless
     `--keep-staging`); `drop-staging [--database-url]`; `report [--database-url]` (prints the last run's counts).
-    On failure prints `rebuild failed: <ExcType>` plus, for `StagingError` only, its message; never the URL,
-    never a database error's text; exit 1. `raise SystemExit(main())` under `if __name__ == "__main__"`.
+    `rebuild` and `drop-staging` first take `pg_try_advisory_lock(hashtext('dalila_data.import'))` on a dedicated
+    connection held until they return; if it is not granted they print `another Dalila import is running` and
+    return 3 without any other statement. Before commit, a failure prints `rebuild failed: <ExcType>` plus, for
+    `StagingError` only, its message (never the URL, never a database error's text) and returns 1. After
+    `build.rebuild` returned (committed), every later step is wrapped: a failure prints `warning: <step> failed
+    (<ExcType>); the next run cleans it up` to stderr and the exit stays 0. `raise SystemExit(main())` under `if __name__ == "__main__"`.
   - `contract.py`: `load_synthetic(engine) -> ImportReport`: `synthetic.create_staging(...)`, `build.rebuild(engine)`,
     `build.drop_staging(engine)`. Docstring: for tests on temporary databases.
 - **Tests:**
@@ -586,10 +668,23 @@ Paths are relative to the repository root. "Exhaustive" means the implementer to
     range, whose PostgreSQL error text would quote the value); no `SYNTH-SENTINEL`, no such id, no `postgresql`
     URL);
     `test_source_file_is_only_hashed` (G9; a temporary file's bytes and mtime are unchanged and `source_sha256`
-    equals its sha256); `test_report_prints_counts`; `test_load_synthetic_for_consumers`.
-  - `test_real_import.py`, marked `dalila_dump`: on the configured database (read only, like
-    `test_migrations_all.py::test_configured_database_matches_migrations`), skips with that marker when
-    `contract.last_import()` is None; otherwise asserts the stored `content_sha256` equals `content_digest` recomputed,
+    equals its sha256); `test_report_prints_counts`; `test_load_synthetic_for_consumers`;
+    `test_cli_refuses_while_import_lock_is_held` (G12: a second connection holds the advisory lock; `rebuild` and
+    `drop-staging` each return 3 within a second, the staging schema written before is still there, the typed
+    tables' digest is unchanged; fails if the try-lock is removed or replaced by a waiting lock);
+    `test_cleanup_failure_after_commit_exits_zero_with_warning` (G1, G5: `build.drop_staging` patched to raise after
+    commit; exit 0, stderr has `warning:`, `contract.list_zones()` shows the new rows, staging still exists; then,
+    with the patch removed, `main(["drop-staging", ...])` removes it); `test_collisions_are_not_exposed_by_the_contract` (G13:
+    `zone_indicators(7)` is None, `list_lots(7)` holds neither colliding lot, `get_lot` returns both with
+    `zone_code` None); `test_real_import_check_skips_cleanly` (runs `pytest modules/dalila_data/tests/
+    test_real_import.py` in a subprocess with `AFI_TESTS_FORBID_SKIPS=1`, parametrised over a `DATABASE_URL` to a
+    closed port, an unmigrated temporary database, and a migrated temporary database without import: exit 0 and
+    every test reported skipped).
+  - `test_real_import.py`, `pytestmark = pytest.mark.dalila_dump` (so every skip carries the accepted keyword): on
+    the configured database, read only. A module-scoped fixture, evaluated inside each test's setup and depending on
+    no other fixture or test, skips (a) when `kernel.db.db_available()` is false, (b) when
+    `SELECT to_regclass('dalila_data.import_runs')` is NULL (unmigrated), (c) when `contract.last_import()` is None;
+    it never migrates or writes. Otherwise it asserts the stored `content_sha256` equals `content_digest` recomputed,
     every `EXPOSED_TABLES` count in the report is present, at least one lot outline is `ok`, and prints counts per
     table and per issue kind (counts only).
 - **Done when:** `cd platform && lint-imports && pytest modules/dalila_data -rs` is green.
@@ -611,7 +706,7 @@ Paths are relative to the repository root. "Exhaustive" means the implementer to
 | --- | --- | --- |
 | 1 | U1, U4 | No dependency. U1 owns the new module files and `platform/pyproject.toml`; U4 owns the two skip-gate files. |
 | 2 | U2, U3, U5, U6 | Each needs only U1 (and U4 for U5, U6). Files disjoint: migrations and `test_migrations_all.py`; `parsing.py`; compose, `docker/dalila/*`; `README.md`, `.env.example`; each its own test file. |
-| 3 | U7, U8, U10 | U7 needs U1-U3, U8 needs U1-U2, U10 needs U1-U2. Files disjoint: `build.py`, `synthetic.py`, `tests/conftest.py`; `adapters/*`; `app/api.py`, `app/access.py`. U8's tests build their own fixture so they do not need U7's conftest. |
+| 3 | U7, U8, U10 | U7 needs U1-U3, U8 needs U1-U2, U10 needs U1-U2. Files disjoint: `build.py`, `synthetic.py`, `test_build.py`; `adapters/*`, `test_imported_source.py`; `app/api.py`, `app/access.py`. The module has no `conftest.py` in any wave, so no unit collects a file another unit writes. |
 | 4 | U9 | Needs U7 and U8; the only second editor of `contract.py`, after U1. |
 
 ## Test strategy
@@ -628,6 +723,8 @@ Paths are relative to the repository root. "Exhaustive" means the implementer to
     checked out, so U5's and U6's tests run; `test_real_import.py` skips (no import on CI's database), which the
     gate accepts after U4. In the image tests all of them skip under the accepted marker (files kept out by
     `.dockerignore` and the Dockerfile).
+- **Script behaviour** (lock, cleanup order, exit status) is tested without Docker by running `rebuild.sh` against
+  a stub `docker` on `PATH` (U5); these tests run in CI and skip in the image under `dalila_dump`.
 - **Stage A** is not reachable by CI or the image tests (no MariaDB, no pgloader, no Docker inside the container).
   It is exercised by the dispatcher running the one command on the host (Verification 2 and 3). This is ruling
   25-1's split, stated so nobody expects CI to cover it.
@@ -636,8 +733,10 @@ Paths are relative to the repository root. "Exhaustive" means the implementer to
 ## Edge cases
 
 - First run on a migrated, empty schema: `last_import()` is None, health `ok` with `imported: False`.
-- Same dump twice: identical typed tables and digest (G3); a second command run while the first holds the advisory
-  lock waits for it.
+- Same dump twice: identical typed tables and digest (G3). A second command started while one runs is refused
+  with exit 3 and touches nothing (G12).
+- Two raw zone references normalising to the same zone where a lookup is single-valued: both withheld (G13).
+- Cleanup fails after commit: exit 0 with a warning; the next run removes the leftover staging (G1, G5).
 - Staging left behind by a crashed run: the next pgloader run drops it before loading; `rebuild.sh` drops it on
   exit; `rebuild` refuses a staging schema that lacks a table or column.
 - Empty source tables (`zone_kml`, `zone_indicateurs` today): built as empty tables, counted as 0, no error.
@@ -706,16 +805,25 @@ Paths are relative to the repository root. "Exhaustive" means the implementer to
 
 ## Verification
 
-1. Gates, from `platform/`: `lint-imports` and `AFI_TESTS_FORBID_SKIPS=1 pytest -rs`; then the image tests
-   (`/dockerize-local`), where only `dalila_dump` items may skip.
+1. Gates, from `platform/`, after rebasing the branch on `origin/main`: `lint-imports` and
+   `AFI_TESTS_FORBID_SKIPS=1 pytest -rs`; then the image tests (`/dockerize-local`, script
+   `/home/godsliker/AFI/.claude/skills/implement-plan/image-tests.sh` in the main checkout, run by the
+   dispatcher), where only `dalila_dump` items may skip. No unit touches `platform/kernel/tests/test_config.py`,
+   which already fails on `main` (`test_shared_settings_have_no_product_prefix`, missing `drafts_store` and
+   `execution_store`; PR #114 fixes it). If #114 is still unmerged at gate time, that single failure is reported
+   by name together with the proof that it fails on untouched `origin/main` (the same test run in a clean checkout
+   of `origin/main`), and is not fixed here.
 2. The one command, by the dispatcher on the host, twice: `docker compose up -d --wait postgres`, then
    `sh docker/dalila/rebuild.sh`; expect exit 0, `rows ...`, `issue ...` and `content <sha>` lines; run it again
-   and expect the same `content` line. Then `docker compose run --rm --no-deps dalila-import python -m
+   and expect the same `content` line, and no `issue staging_type_differs` line (if one appears, correct
+   `MYSQL_TO_STAGING_TYPE` for the columns named in `import_issues`). Then `docker compose run --rm --no-deps dalila-import python -m
    modules.dalila_data report`, and check no `dalila_data_staging` schema remains and no `dalila-mariadb` container
    is left (`docker compose --profile dalila-import ps -a`).
-3. Failure path: `DALILA_DUMP_FILE=<an invented, deliberately broken .sql file outside the repo> sh
+3. Concurrency: start the command, and while it runs start it again in a second shell; the second exits 3 at once
+   with the lock message, and the first finishes normally.
+4. Failure path: `DALILA_DUMP_FILE=<an invented, deliberately broken .sql file outside the repo> sh
    docker/dalila/rebuild.sh` exits non-zero; `report` still shows the previous `content` line; no staging schema.
-4. Regression signals after merge: `/health` degraded because of `dalila_data`; `test_migrations_all` failing on a
+5. Regression signals after merge: `/health` degraded because of `dalila_data`; `test_migrations_all` failing on a
    leftover staging schema; a `dalila_dump` test failing in CI after a new dump is dropped in (layout changed).
 
 ## Out of scope
@@ -726,4 +834,50 @@ Domain tools and spatial queries (#26), activity rules and OCR (#27), ontology (
 
 ## Design review
 
-Filled in by the planner after the Codex audit and red team.
+Round 1, Codex `gpt-6.1-sol` at effort `max`, read only, on commit `06e70c5`. Rulings on the findings came from the
+decision-maker through the dispatching session and are applied as given.
+
+- **Audit verdict:** SOUND WITH FIXES
+- **Red team verdict:** SOUND WITH FIXES
+- **Raised and fixed:**
+  - Hidden wave-3 dependency (audit): U8 would collect U7's `tests/conftest.py` during the same wave. Fixed by
+    structure: the module has no `conftest.py` at all; every test file that needs a database defines its own
+    fixture (U7 holds `migrated_engine` and `staged` in `test_build.py`). Waves unchanged.
+  - Lock starts too late (audit and red team): stage A and cleanup ran outside any lock, and the plan claimed a second
+    run waits. Now `rebuild.sh` takes a `mkdir` lock before its first docker call and releases it as the last step
+    of its exit trap; a second invocation exits 3 at once and touches nothing. The CLI's `rebuild` and
+    `drop-staging` take a non-waiting session advisory lock and exit 3 if it is held. The "waits" claim is gone.
+    New rule G12, tests `test_script_refuses_when_locked_and_touches_nothing`,
+    `test_script_holds_lock_for_its_whole_life`, `test_cli_refuses_while_import_lock_is_held`.
+  - Failure after commit (red team): a cleanup error after stage B committed gave a non-zero exit. G1 now reads "a
+    non-zero exit means the Dalila tables are unchanged"; post-commit failures are warnings with exit 0, and the
+    script drops leftover staging before stage A. Tests `test_cleanup_failure_after_commit_exits_zero_with_warning`,
+    `test_script_drops_leftover_staging_before_stage_a`, `test_script_exit_follows_import_not_cleanup`. The single
+    case outside the rule (a signal killing the process between commit and exit) is stated.
+  - Indicator lookup not single-valued (red team): raw `"7"` and `"007"` both normalise to zone 7. Rule G13: rows
+    whose distinct raw references collide on a single-valued key are all withheld from that key (`zone_code` NULL),
+    each gets a `zone_ref_collision` issue, and the report counts them. Applied to indicators, lots (zone, lot
+    number) and unmatched outlines (zone, lot number); the other tables were checked and either use integer keys
+    that abort on duplicates (zones, outlines, services) or are lists (amenities, documents). `lot_footprints`
+    gains a `zone_code` column. Tests `test_normalised_zone_ref_collisions_are_withheld`,
+    `test_collisions_are_not_exposed_by_the_contract`.
+  - Staging types (audit): the layout assumed `int` to `integer` and `varchar` to `text`, unlike pgloader v3.6.7.
+    The plan keeps pgloader's defaults (only `tinyint` is cast) and declares the mapping it really produces in one
+    place, `MYSQL_TO_STAGING_TYPE`, used by the layout, the synthetic writer and U6's check. Stage B still reads
+    text; a mismatch on the real run is recorded as `staging_type_differs` (names only), not a failure, and
+    Verification step 2 checks there is none. Test `test_staging_type_difference_is_reported_not_fatal`.
+  - Real-import check depended on test order (red team): it now skips under `dalila_dump` when the database is
+    unreachable, unmigrated, or holds no import, through a fixture that depends on nothing else and never writes.
+    Test `test_real_import_check_skips_cleanly` runs it alone in a subprocess against those three databases with
+    the skip gate on.
+  - Final gate prerequisite (audit): `kernel/tests/test_config.py` already fails on `main`. No unit touches it; the
+    gate runs after a rebase on `origin/main`, and if PR #114 is still unmerged that one failure is reported by name
+    with proof it fails on untouched `origin/main` (Verification 1).
+  - Image-tests path (audit could not find it): referred to as
+    `/home/godsliker/AFI/.claude/skills/implement-plan/image-tests.sh`, in the main checkout, run by the dispatcher.
+- **Raised and rejected:**
+  - U1 has eight files (audit). Kept, per the decision-maker: small skeleton files with one owner. Splitting would
+    put two units into the same new package in wave 1 for no gain.
+- **Could not be checked:** runtime behaviour (nothing is built yet), the pgloader image tag and load-file syntax,
+  and the MariaDB healthcheck (Docker registry access was blocked for the reviewers). These are covered by the
+  dispatcher's Verification steps 2 to 4.
