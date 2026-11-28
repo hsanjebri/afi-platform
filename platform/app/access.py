@@ -31,6 +31,8 @@ SOURCE_REVIEWERS: frozenset[Role] = frozenset({"dalila_admin"})
 # who confirms the activity rules of a zone, and who may read and check them
 ACTIVITY_REVIEWERS: frozenset[Role] = frozenset({"dalila_admin"})
 ACTIVITY_READERS: frozenset[Role] = frozenset({"dalila_admin", "afi_agent"})
+# AFI's whole tracking table: confidential, bulk
+EXPORT_TRACKING: frozenset[Role] = frozenset({"procurement_officer", "director_general"})
 
 # the modules of app.api.MODULES (kept in step by a test): each has a public GET /health/{module}
 _HEALTH_MODULES = (
@@ -101,6 +103,7 @@ POLICY: dict[tuple[str, str], Rule] = {
     ("GET", "/legal/texts/{text_id}/articles/{article}"): READ_TENDERS | {"legal_admin"},
     ("GET", "/legal/search"): READ_TENDERS | {"legal_admin"},
     ("GET", "/dashboard/rassed"): READ_TENDERS,
+    ("GET", "/exports/tracking"): EXPORT_TRACKING,
     # the briefing: reading roles; a reminder draft is decided inside the contract from the roles
     ("POST", "/assistant/briefing"): READ_TENDERS,
     ("GET", "/watch/items"): WATCH_READERS,
