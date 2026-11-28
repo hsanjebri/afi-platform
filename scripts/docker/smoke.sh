@@ -258,13 +258,23 @@ config="$(SMOKE_ADMIN_EMAIL="$ADMIN_EMAIL" SMOKE_USER_EMAIL="$USER_EMAIL" SMOKE_
   python3 -I -c '
 import json, os
 fr = json.load(open("web/messages/fr.json", encoding="utf-8"))
+ar = json.load(open("web/messages/ar.json", encoding="utf-8"))
+TITLES = ("timeline", "signed", "durations", "planGap", "watchlist")
+
+
+def rassed_texts(m):
+    return [m["dashboard"]["inProgress"], m["dashboard"]["ofTotal"].replace("{total}", "21")] \
+        + [m["charts"][name]["title"] for name in TITLES] + [m["charts"]["simulated"]]
+
+
 print(json.dumps({
     "admin_email": os.environ["SMOKE_ADMIN_EMAIL"],
     "admin_password": os.environ["SMOKE_ADMIN_PW"],
     "user_email": os.environ["SMOKE_USER_EMAIL"],
     "user_password": os.environ["SMOKE_USER_PW"],
     "texts": {
-        "rassed": [fr["dashboard"]["inProgress"], fr["dashboard"]["ofTotal"].replace("{total}", "21")],
+        "rassed": rassed_texts(fr),
+        "ar_rassed": rassed_texts(ar),
         "dalila": [fr["pages"]["dalila"]],
     },
 }))
@@ -279,7 +289,7 @@ printf '%s\n' "$pages_out" | grep -E '^(PASS|FAIL) ' || true
 if printf '%s\n' "$pages_out" | grep -q '^FAIL '; then
   fail "a product page check failed"
 fi
-[ "$(printf '%s\n' "$pages_out" | grep -c '^PASS ')" -eq 9 ] || fail "the page checks did not all run"
+[ "$(printf '%s\n' "$pages_out" | grep -c '^PASS ')" -eq 11 ] || fail "the page checks did not all run"
 pass
 
 # --- 8. journaux -----------------------------------------------------------------------------------------------
