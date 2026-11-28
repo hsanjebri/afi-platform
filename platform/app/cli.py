@@ -159,6 +159,8 @@ MISSING_FR = {
     "fictitious_version": "version fictive du corpus",
     "not_a_legal_text": "le texte cité n'est pas un texte juridique",
     "citation_unverifiable": "citation non vérifiable (erreur de lecture)",
+    "citation_text_unbound": "texte cité non désigné dans le catalogue",
+    "kind_invalid": "nature de la règle mal écrite",
 }
 
 

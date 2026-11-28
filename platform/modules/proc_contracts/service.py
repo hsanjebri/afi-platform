@@ -718,7 +718,8 @@ def repair_audit_trail(repo: Repository | None = None, *, alert_ids: list[int] |
     """Write the audit entries missing for committed history rows and recorded steps (None = all).
 
     A history row is `repaired: false` only when its id is in `fresh_history_ids`, i.e. written by the call that
-    inserted it; every other row is read from the alert as it is now."""
+    inserted it; every other row is read from the alert as it is now. Entries are built from the alert's current
+    view (what the API returns), so a reference or status the rules no longer hold is never written."""
     repo = repo or repository()
     candidates: list[tuple[str, object]] = []        # (dedupe key, builder)
     for alert in repo.list_stored_alerts():
@@ -727,7 +728,7 @@ def repair_audit_trail(repo: Repository | None = None, *, alert_ids: list[int] |
         for row in sorted(repo.alert_history(alert.id), key=lambda r: r.id):
             candidates.append((audit_trail.alert_history_key(row.id),
                                lambda alert=alert, row=row: audit_trail.alert_history_event(
-                                   alert, row, repaired=row.id not in fresh_history_ids)))
+                                   _current_view(alert), row, repaired=row.id not in fresh_history_ids)))
     for rec in sorted(repo.list_events(), key=lambda r: r.id or 0):
         if rec.id is None or (event_ids is not None and rec.id not in event_ids):
             continue

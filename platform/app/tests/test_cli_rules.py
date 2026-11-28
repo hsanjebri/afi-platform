@@ -88,7 +88,7 @@ def test_rules_status_lists_every_rule_without_active_legal(capsys):
         if state.kind == "legal":
             assert f"effectif : {state.status}" in line_of(out, state.rule_id)
             assert state.status != "active"
-    assert "citation_text_unbound" in line_of(out, RULE)  # shipped: the decree is not bound to a corpus text yet
+    assert "texte cité non désigné dans le catalogue" in line_of(out, RULE)  # shipped: the decree is not bound to a corpus text yet
     invented_text()  # a person binds the decree to a loaded text: what is missing is now the confirmation
     assert main(["rules-status", "--rule", RULE]) == 0
     assert "manque : aucune confirmation enregistrée" in capsys.readouterr().out
@@ -203,3 +203,17 @@ def test_confirm_rule_refuses_invisible_or_machine_names(capsys, who):
     assert confirm(text_id, version, "--attest", by=who) == 2
     assert "Refusé : confirmer_not_a_person" in capsys.readouterr().err
     assert rules.citation_state(RULE).status == "to_confirm"
+
+
+def test_rules_status_prints_no_raw_code_for_any_missing_reason(capsys, monkeypatch):
+    """Every reason the citation state can produce has a French text: iterate over the `Missing` literal."""
+    import typing
+    reasons = typing.get_args(typing.get_args(rules.CitationState.model_fields["missing"].annotation)[0])
+    assert {"citation_text_unbound", "kind_invalid"} <= set(reasons)
+    base = rules.citation_state(RULE)
+    monkeypatch.setattr(rules, "list_rule_states", lambda cat=None: [base.model_copy(update={"missing": list(reasons)})])
+    assert main(["rules-status"]) == 0
+    line = line_of(capsys.readouterr().out, RULE)
+    for reason in reasons:
+        assert reason not in line
+    assert "texte cité non désigné dans le catalogue" in line and "nature de la règle mal écrite" in line
