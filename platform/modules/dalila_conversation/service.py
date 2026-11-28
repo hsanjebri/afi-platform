@@ -112,41 +112,66 @@ def _ranking_context(state: DialogueState) -> dict:
     }
 
 
-def _ranked(state: DialogueState, conversation_id: str) -> tuple[DialogueState, ConverseReply]:
-    """The ranking step: one agent call, the tool output copied by code, the gate on the introduction."""
-    context = _ranking_context(state)
-    reply = agent.run(build_spec(state.language), agent.AgentRequest(
-        question=RANK_QUESTION[state.language], language=state.language, level=TOOL_LEVEL, context=context))
-    ranking = reply.outputs.get("rank_lots")
-    if not isinstance(ranking, RankingResult):
-        # the agent did not reach the tool (model down or refused): code calls the same read-only tool once, so the
-        # cards are still shown; there is no agent output to diverge from
+def _ranked_by_code(state: DialogueState, conversation_id: str, *, ranking: RankingResult | None = None,
+                    outcome: Outcome | None = None) -> tuple[DialogueState, ConverseReply]:
+    """The ranked step drawn by code alone: cards, honest count text, no model call.
+
+    Used by a thin zone (fewer than `RANKED_TOP` candidates) and by a resumed conversation, so one path writes the
+    count texts. `shown_lot_ids` is refreshed from the ranking the cards come from.
+    """
+    if ranking is None:
         try:
-            ranking = tools.rank_lots(**context)
+            ranking = tools.rank_lots(**_ranking_context(state))
         except Exception as exc:
             log.warning("ranking unavailable: %s", type(exc).__name__)
             return state, _unavailable(state, conversation_id)
     ranked = render.ranked_views(ranking)
     count = ranking.candidates
     state = state.model_copy(update={"shown_lot_ids": tuple(view.lot_id for view in ranked)})
+    if count == 0:
+        text = render.code_text(state.language, "none_found")
+    elif count < RANKED_TOP:
+        text = render.code_text(state.language, "fewer_than_three", count)
+    else:
+        text = render.code_text(state.language, "intro_fallback")
+    effective = outcome or ("fallback" if count >= RANKED_TOP else _count_outcome(count))
+    return state, ConverseReply(
+        conversation_id=conversation_id, step="ranked", text=text, tags=tags.for_reply(state, ranked),
+        choices=_safe_choices(state, widen=count == 0), ranked=ranked, candidates=count, outcome=effective,
+        model_written=False,
+    )
+
+
+def _ranked(state: DialogueState, conversation_id: str) -> tuple[DialogueState, ConverseReply]:
+    """The ranking step: code ranks first; the model writes only for three candidates or more, behind the gate."""
+    context = _ranking_context(state)
+    try:
+        ranking = tools.rank_lots(**context)
+    except Exception as exc:
+        log.warning("ranking unavailable: %s", type(exc).__name__)
+        return state, _unavailable(state, conversation_id)
+    count = ranking.candidates
+    if count < RANKED_TOP:
+        # no model call at all: the words would be thrown away and the facts already come from the code
+        return _ranked_by_code(state, conversation_id, ranking=ranking)
+    reply = agent.run(build_spec(state.language), agent.AgentRequest(
+        question=RANK_QUESTION[state.language], language=state.language, level=TOOL_LEVEL, context=context))
+    agent_ranking = reply.outputs.get("rank_lots")
+    if not isinstance(agent_ranking, RankingResult):
+        agent_ranking = None
+    ranked = render.ranked_views(ranking)
+    state = state.model_copy(update={"shown_lot_ids": tuple(view.lot_id for view in ranked)})
     model_written = reply.outcome == "answered" and bool(reply.text.strip())
     intro = reply.text if model_written else render.code_text(state.language, "intro_fallback")
     if model_written:
         intro = _rewrite(intro, state)
-    problems = gate.gate_problems(intro, reply, ranking, ranked) if model_written else []
+    problems = gate.gate_problems(intro, reply, ranking, agent_ranking) if model_written else []
     if problems:
         log.info("introduction refused: %s", ",".join(problems))
         intro, model_written = render.code_text(state.language, "intro_fallback"), False
-    outcome = _count_outcome(count)
-    if count == 0:
-        text, model_written = render.code_text(state.language, "none_found"), False
-    elif count < RANKED_TOP:
-        text, model_written = render.code_text(state.language, "fewer_than_three", count), False
-    else:
-        text = intro
-    effective = "fallback" if problems else outcome
+    effective = "fallback" if problems else _count_outcome(count)
     return state, ConverseReply(
-        conversation_id=conversation_id, step="ranked", text=text, tags=tags.for_reply(state, ranked),
+        conversation_id=conversation_id, step="ranked", text=intro, tags=tags.for_reply(state, ranked),
         choices=_safe_choices(state, widen=count == 0), ranked=ranked, candidates=count, outcome=effective,
         model_written=model_written, grounding_problems=problems,
     )

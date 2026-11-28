@@ -3,7 +3,7 @@ import pytest
 
 from modules.dalila_conversation import memory, service
 from modules.dalila_conversation.contract import RANKED_TOP, ConverseRequest, DialogueState
-from modules.dalila_conversation.tests.conversation_helpers import DEVICE, failure_agent, stub_agent, using, world
+from modules.dalila_conversation.tests.conversation_helpers import DEVICE, stub_agent, using, world
 from modules.dalila_tools import contract as tools
 
 CONTEXT = {"zone_code": 1, "governorate_id": 10, "state_code": None, "nature_code": None, "min_area": None,
@@ -38,10 +38,38 @@ def test_four_candidates_show_three_cards_and_the_true_count(monkeypatch):
 
 
 def test_two_candidates_say_two_without_padding(monkeypatch):
-    failure_agent(monkeypatch)      # the model is down: the honest count is written by code
+    calls = stub_agent(monkeypatch)
     reply = turn(monkeypatch, zone_code=2)
     assert (reply.outcome, reply.candidates, len(reply.ranked)) == ("fewer_than_three", 2, 2)
     assert "2" in reply.text and reply.model_written is False
+    assert calls["count"] == 0      # a thin zone never calls the model
+
+
+def test_two_candidates_bad_intro_keeps_fewer_than_three(monkeypatch):
+    calls = stub_agent(monkeypatch, text="Le lot 2001 fait 4000 m2.")
+    reply = turn(monkeypatch, zone_code=2)
+    assert (reply.outcome, reply.candidates) == ("fewer_than_three", 2)
+    assert reply.grounding_problems == []
+    assert "2" in reply.text and reply.model_written is False
+    assert calls["count"] == 0
+
+
+def test_zero_candidates_bad_intro_keeps_none_found(monkeypatch):
+    calls = stub_agent(monkeypatch, text="Le lot 2001 fait 4000 m2.")
+    memory.save(DEVICE, "b" * 32, DialogueState(step="area", governorate_id=20, zone_code=4, language="fr",
+                                                script="latin"))
+    with using(world()):
+        reply = service.converse(ConverseRequest(device_id=DEVICE, conversation_id="b" * 32, text="5000"))
+    assert (reply.outcome, reply.candidates) == ("none_found", 0)
+    assert reply.grounding_problems == []
+    assert calls["count"] == 0
+
+
+def test_three_candidates_call_the_model_once(monkeypatch):
+    calls = stub_agent(monkeypatch)
+    reply = turn(monkeypatch, zone_code=3, governorate_id=20)
+    assert (reply.outcome, reply.candidates) == ("ranked", 3)
+    assert calls["count"] == 1
 
 
 def test_zero_candidates_widen_the_request(monkeypatch):
