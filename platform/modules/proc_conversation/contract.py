@@ -18,7 +18,7 @@ BriefingTopicRef = Literal["at_risk", "tender", "save_tender", "save_all", "sche
 LegalSectionRef = Literal["tender", "article", "procedure", "search"]
 NatureRef = Literal["works", "supplies", "services", "studies"]
 CategoryRef = Literal["works", "it_telecom_studies_and_supplies", "other_supplies_and_services", "other_studies"]
-LanguageRef = Literal["fr", "ar", "aeb"]
+LanguageRef = Literal["fr", "ar", "aeb", "en"]
 
 CONVERSATION_ID_PATTERN = r"^[A-Za-z0-9_-]{22}$"
 OWNER_ID_PATTERN = r"^[A-Za-z0-9_-]{1,64}$"
@@ -73,6 +73,7 @@ class Cues(BaseModel):
     has_percent: bool = False   # a percentage (#159): its own class, never an amount nor a bare number
     has_amount: bool = False
     has_bare: bool = False
+    reference_amount: bool = False  # an amount run sits right after a tender or lot keyword; its value is not carried
     language: LanguageRef | None = None
 
 
