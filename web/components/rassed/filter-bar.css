@@ -1,0 +1,75 @@
+.filter-bar {
+  display: grid;
+  gap: 0.5rem;
+  margin-block: 1rem;
+}
+
+.filter-bar fieldset {
+  border: 1px solid var(--plot-line);
+  background: var(--white);
+  padding: 0.75rem 1rem;
+}
+
+.filter-bar legend {
+  color: var(--fir);
+  font-weight: 700;
+  padding-inline: 0.25rem;
+}
+
+.filter-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 1rem;
+}
+
+.filter-fields label {
+  display: grid;
+  gap: 0.25rem;
+  font-size: 0.875rem;
+  color: var(--text-muted);
+}
+
+.filter-fields select,
+.filter-fields input {
+  min-height: 2.25rem;
+  padding-inline: 0.5rem;
+  border: 1px solid var(--plot-line);
+  background: var(--white);
+  color: var(--text);
+  font: inherit;
+}
+
+.filter-actions {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  margin-block-start: 0.75rem;
+}
+
+.filter-actions button {
+  min-height: 2.25rem;
+  padding-inline: 1rem;
+  border: 0;
+  background: var(--fir);
+  color: var(--on-fir);
+  font: inherit;
+  cursor: pointer;
+}
+
+.filter-actions a {
+  color: var(--ochre);
+}
+
+.filter-count,
+.filter-undated {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--text-muted);
+}
+
+.filter-invalid {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--boundary);
+  font-weight: 700;
+}

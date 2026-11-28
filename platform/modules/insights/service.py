@@ -1,4 +1,4 @@
-"""insights implementation: event capture, nightly summaries and breakdowns; dashboard views not built yet (stub)."""
+"""insights implementation: event capture, nightly summaries, breakdowns and the Rassed dashboard views."""
 import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -11,30 +11,51 @@ from kernel.events import Event
 from modules.insights import projection
 from modules.insights import store as sql_store
 from modules.insights.contract import (
-    CAPTURED_EVENTS, BreakdownRow, CapturedEvent, CaptureOutcome, CaptureStore, SummaryRebuild,
+    CAPTURED_EVENTS, BreakdownRow, CapturedEvent, CaptureOutcome, CaptureStore, DashboardFilters, OfferTimeline,
+    PlanGaps, RassedDashboard, SignedSeries, StepDurations, Summary, SummaryRebuild, Watchlist,
 )
 
 log = logging.getLogger(__name__)
 
 
-def _planned(fn: str):
-    raise NotImplementedError(f"insights.{fn} is planned, not built yet")
+def rassed_dashboard(filters: DashboardFilters, include_risk: bool) -> RassedDashboard:
+    from modules.insights import dashboard
+    return dashboard.rassed_dashboard(filters, include_risk)
 
 
-def expiry_watchlist(within_days):
-    _planned("expiry_watchlist")
+def portfolio_status(filters: DashboardFilters, include_risk: bool = False) -> Summary:
+    from modules.insights import dashboard_timeline
+    return dashboard_timeline.build_summary(_load(filters, include_risk))
 
 
-def portfolio_status():
-    _planned("portfolio_status")
+def offer_timeline(filters: DashboardFilters, include_risk: bool = False) -> OfferTimeline:
+    from modules.insights import dashboard_timeline
+    return dashboard_timeline.build_timeline(_load(filters, include_risk))
 
 
-def bottlenecks():
-    _planned("bottlenecks")
+def expiry_watchlist(filters: DashboardFilters, include_risk: bool = False) -> Watchlist:
+    from modules.insights import dashboard_timeline
+    return dashboard_timeline.build_watchlist(_load(filters, include_risk))
 
 
-def plan_vs_reality():
-    _planned("plan_vs_reality")
+def signed_plan_vs_reality(filters: DashboardFilters) -> SignedSeries:
+    from modules.insights import dashboard_plan
+    return dashboard_plan.build_signed(_load(filters, False))
+
+
+def bottlenecks(filters: DashboardFilters) -> StepDurations:
+    from modules.insights import dashboard_plan
+    return dashboard_plan.build_durations(_load(filters, False))
+
+
+def plan_vs_reality(filters: DashboardFilters) -> PlanGaps:
+    from modules.insights import dashboard_plan
+    return dashboard_plan.build_plan_gaps(_load(filters, False))
+
+
+def _load(filters: DashboardFilters, include_risk: bool):
+    from modules.insights import dashboard_context
+    return dashboard_context.load_context(filters, include_risk=include_risk)
 
 
 # --- event capture, nightly summaries, breakdowns --------------------------------------------------------------

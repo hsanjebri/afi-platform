@@ -80,6 +80,7 @@ POLICY: dict[tuple[str, str], Rule] = {
     ("GET", "/legal/texts"): READ_TENDERS | {"legal_admin"},
     ("GET", "/legal/texts/{text_id}/articles/{article}"): READ_TENDERS | {"legal_admin"},
     ("GET", "/legal/search"): READ_TENDERS | {"legal_admin"},
+    ("GET", "/dashboard/rassed"): READ_TENDERS,
     # the briefing: reading roles; a reminder draft is decided inside the contract from the roles
     ("POST", "/assistant/briefing"): READ_TENDERS,
 }

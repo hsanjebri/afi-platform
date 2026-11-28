@@ -268,5 +268,194 @@
     "emptyResolvedTitle": "Aucune alerte close",
     "emptyResolvedBody": "Les alertes closes par la synchronisation quotidienne apparaîtront ici.",
     "foot": "Les alertes sont levées et closes chaque matin par la plateforme, à partir des règles du catalogue. Une prise en compte n’envoie rien et n’approuve rien."
+  },
+  "charts": {
+    "simulated": "simulé",
+    "observed": "observé",
+    "restricted": "Réservé aux rôles de planification",
+    "riskNotComputed": "risque non calculé",
+    "reasons": {
+      "missing_dates": "dates manquantes",
+      "simulation_failed": "simulation en échec",
+      "no_planned_month": "mois prévu absent",
+      "not_started": "étape pas encore commencée"
+    },
+    "unknown": "inconnu",
+    "seeData": "Voir les données",
+    "snapshot": "Simulation du {date}, graine {seed}, {draws} tirages.",
+    "filters": {
+      "title": "Filtres",
+      "period": "Période",
+      "start": "Du mois",
+      "end": "Au mois",
+      "zone": "Zone",
+      "procedure": "Procédure",
+      "directorate": "Direction",
+      "step": "Étape",
+      "all": "Tous",
+      "unset": "Non renseigné",
+      "apply": "Appliquer",
+      "reset": "Réinitialiser",
+      "invalid": "Filtre ignoré, valeur non valide",
+      "selected": "{selected} lots sur {total}",
+      "undated": "{count, plural, one {# lot sans dates exclu des graphiques} other {# lots sans dates exclus des graphiques}}"
+    },
+    "procedure": {
+      "ordinary": "Ordinaire",
+      "simplified": "Simplifiée",
+      "framework": "Accord-cadre"
+    },
+    "steps": {
+      "opening": "Ouverture des plis",
+      "sent_for_evaluation": "Envoi à l’évaluation",
+      "evaluation_report": "Rapport d’évaluation",
+      "commission_submission": "Saisine de la commission",
+      "board_date": "Date de la commission",
+      "signature_date": "Signature",
+      "launch": "Lancement",
+      "open_offers": "Ouverture des offres",
+      "purchasing_commission": "Commission d’achat",
+      "send_to_markets_commission": "Envoi à la commission des marchés"
+    },
+    "timeline": {
+      "title": "Validité des offres, jusqu’au J120",
+      "caption": "Dépassement = jours après le J120 ; jours restants = jours avant le J120 ; l’un des deux est toujours nul.",
+      "today": "Aujourd’hui",
+      "opening": "Ouverture",
+      "j120": "J120",
+      "band": "Signature probable (simulé) avant le J120",
+      "bandAfter": "Signature probable (simulé) après le J120",
+      "overrun": "+{days} j",
+      "expiredTag": "expiré",
+      "undatedTitle": "Lots sans dates, hors du graphique",
+      "columns": {
+        "lot": "Lot",
+        "opening": "Ouverture",
+        "j120": "J120",
+        "daysLeft": "Jours restants",
+        "overrunDays": "Dépassement (jours)",
+        "p10": "P10",
+        "p50": "P50",
+        "p90": "P90",
+        "risk": "Risque de dépasser le J120",
+        "reason": "Remarque"
+      }
+    },
+    "signed": {
+      "title": "Marchés signés, prévu et réalisé",
+      "planned": "Prévu",
+      "approved": "Approuvé",
+      "signed": "Signé",
+      "unitNote": "Nombre cumulé de lots par mois, mois du plan annuel et dates de suivi AFI.",
+      "consultationsExcluded": "{count, plural, one {# consultation exclue du plan} other {# consultations exclues du plan}}",
+      "withoutMonth": "{count, plural, one {# ligne du plan sans mois prévu} other {# lignes du plan sans mois prévu}}",
+      "withoutPublishMonth": "{count, plural, one {# ligne du plan sans mois de publication} other {# lignes du plan sans mois de publication}}",
+      "unlinkedExcluded": "{count, plural, one {# ligne du plan sans lien avec le suivi, exclue} other {# lignes du plan sans lien avec le suivi, exclues}}",
+      "approvedWithoutSignature": "{count, plural, one {# lot approuvé sans date de signature suivie} other {# lots approuvés sans date de signature suivie}}",
+      "columns": {
+        "month": "Mois",
+        "planned": "Prévu",
+        "approved": "Approuvé",
+        "signed": "Signé",
+        "plannedCum": "Prévu cumulé",
+        "approvedCum": "Approuvé cumulé",
+        "signedCum": "Signé cumulé"
+      }
+    },
+    "durations": {
+      "title": "Durée par étape",
+      "cases": "{count, plural, one {# cas} other {# cas}}",
+      "caption": "Un cas est un passage daté de l’étape par un marché.",
+      "range": "de {min} à {max} jours",
+      "anomalies": "Durées négatives écartées",
+      "columns": {
+        "step": "Étape",
+        "cases": "Cas",
+        "min": "Min",
+        "p25": "P25",
+        "median": "Médiane",
+        "p75": "P75",
+        "max": "Max",
+        "values": "Valeurs (jours)"
+      }
+    },
+    "planGap": {
+      "title": "Plan annuel contre réalité",
+      "stepSelector": "Étape comparée",
+      "late": "en retard",
+      "early": "en avance",
+      "onTime": "à l’heure",
+      "missingPlanned": "{count, plural, one {# ligne sans mois prévu} other {# lignes sans mois prévu}}",
+      "missingActual": "{count, plural, one {# ligne dont l’étape n’a jamais été atteinte} other {# lignes dont l’étape n’a jamais été atteinte}}",
+      "overdueNotStarted": "{count, plural, one {# étape prévue, pas encore commencée} other {# étapes prévues, pas encore commencées}}",
+      "monthsLate": "{months, plural, one {+# mois} other {+# mois}}",
+      "columns": {
+        "n": "AO",
+        "planned": "Mois prévu",
+        "actual": "Mois réel",
+        "gap": "Écart (mois)",
+        "reason": "Remarque"
+      }
+    },
+    "watchlist": {
+      "title": "À surveiller, J120",
+      "daysLeft": "dans {days} j",
+      "overdueBy": "expiré depuis {days} j",
+      "dialLabel": "{elapsed} jours écoulés sur {window}",
+      "bands": {
+        "safe": "dans les temps",
+        "watch": "à surveiller",
+        "critical": "critique",
+        "expired": "expiré",
+        "unknown": "inconnu"
+      },
+      "nextMilestone": "Prochain point : {date}",
+      "undatedTitle": "Lots sans dates, non évalués",
+      "footer": "{shown} sur {total}",
+      "columns": {
+        "lot": "Lot",
+        "opening": "Ouverture",
+        "j120": "J120",
+        "daysLeft": "Jours restants",
+        "overrunDays": "Dépassement (jours)",
+        "band": "Niveau",
+        "risk": "Risque",
+        "reason": "Remarque"
+      }
+    },
+    "ledger": {
+      "missingDates": "{count, plural, one {# lot sans dates} other {# lots sans dates}}"
+    },
+    "headings": {
+      "timeline": {
+        "empty": "Aucun lot à afficher pour ces filtres.",
+        "onlyUndated": "Aucun lot daté : {undated, plural, one {# lot n’a pas de dates suivies} other {# lots n’ont pas de dates suivies}}.",
+        "expired": "{expired, plural, one {# offre a expiré} other {# offres ont expiré}} sur {total, plural, one {# lot daté} other {# lots datés}}.",
+        "atRisk": "{atRisk, plural, one {# lot risque} other {# lots risquent}} de dépasser le J120 (simulé), sur {total, plural, one {# lot daté} other {# lots datés}}.",
+        "allWithin": "Aucune offre expirée ni à risque (simulé), sur {total, plural, one {# lot daté} other {# lots datés}}.",
+        "noneExpired": "Aucune offre expirée, sur {total, plural, one {# lot daté} other {# lots datés}}."
+      },
+      "signed": {
+        "empty": "Aucun lot prévu, approuvé ou signé sur cette période.",
+        "noTrackedLots": "Aucun lot suivi pour ces filtres ; {plannedToDate, plural, one {# lot prévu} other {# lots prévus}} jusqu’à {atMonth}.",
+        "noSignatureDates": "{approved, plural, one {# lot approuvé} other {# lots approuvés}}, aucune date de signature suivie ; {plannedToDate, plural, one {# lot prévu} other {# lots prévus}} jusqu’à {atMonth}.",
+        "progress": "{signed, plural, one {# lot signé} other {# lots signés}} sur {plannedToDate, plural, one {# prévu} other {# prévus}} jusqu’à {atMonth}."
+      },
+      "durations": {
+        "empty": "Aucune durée observée.",
+        "allThin": "{cases, plural, one {# cas observé} other {# cas observés}} : trop peu pour une médiane fiable.",
+        "slowest": "Étape la plus longue : {step}, médiane de {median, plural, one {# jour} other {# jours}} sur {cases, plural, one {# cas} other {# cas}}."
+      },
+      "planGap": {
+        "empty": "Aucune ligne pour l’étape « {step} ».",
+        "late": "{late, plural, one {# ligne en retard} other {# lignes en retard}} sur {total, plural, one {# ligne} other {# lignes}}, étape « {step} ».",
+        "noneLate": "Aucun retard sur {total, plural, one {# ligne} other {# lignes}}, étape « {step} »."
+      },
+      "watchlist": {
+        "empty": "Aucun lot à surveiller.",
+        "onlyUndated": "Aucun lot daté : {undated, plural, one {# lot n’a pas de dates suivies} other {# lots n’ont pas de dates suivies}}.",
+        "count": "{shown, plural, one {# lot affiché} other {# lots affichés}} sur {total, plural, one {# lot daté} other {# lots datés}} ; {undated, plural, one {# lot sans dates} other {# lots sans dates}}."
+      }
+    }
   }
 }
