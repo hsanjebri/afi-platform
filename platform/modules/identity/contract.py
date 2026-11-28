@@ -192,6 +192,18 @@ class SessionRefKeyMissing(RuntimeError):
     """SESSION_REF_KEY is missing or too short: no session reference can be issued."""
 
 
+VISITOR_REF_DOMAIN = "dalila:"  # domain separation: a visitor reference never equals a signed-in one
+
+
+def visitor_session_ref(conversation_id: str) -> SessionRef:
+    """HMAC-SHA256(SESSION_REF_KEY, "dalila:" + conversation_id) with the key fingerprint, for an anonymous visitor.
+
+    Raises ValueError for an id that is not 32 lowercase hexadecimal characters, SessionRefKeyMissing without a key.
+    """
+    from modules.identity import session_refs
+    return session_refs.visitor_session_ref(conversation_id)
+
+
 def session_ref(request: Request) -> SessionRef | None:
     """A keyed reference to the signed-in session for analytics; never the cookie token nor the stored session key.
 
