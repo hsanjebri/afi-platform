@@ -139,3 +139,9 @@ def test_fingerprint_contract_delegate_matches_synthesis():
 
 def test_formal_notice_is_readable_by_every_draft_reader():
     assert all(drafts.may_read(KIND, [role]) for role in ("finance", "technical", "procurement_officer"))
+
+
+def test_renderer_makes_no_model_call_and_computes_no_penalty():
+    from pathlib import Path
+    source = Path(documents.__file__).read_text(encoding="utf-8")
+    assert "inference" not in source and "late_penalty" not in source

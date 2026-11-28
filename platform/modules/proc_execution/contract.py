@@ -114,6 +114,10 @@ PAYMENT_GAP_TOLERANCE = Decimal("5")
 THRESHOLD_KIND = "interne"
 THRESHOLD_NOTE = "Seuils internes, à valider par l'AFI : ils ne sont pas une règle légale."
 
+# Formal notice (#165), internal rule: a « mise en demeure » may be prepared for a contract not yet delivered whose
+# analysis status is one of these, or whose contractual duration is already used up while the work is unfinished.
+FORMAL_NOTICE_STATUSES: tuple[ExecutionStatus, ...] = ("significant_delay", "critical")
+
 PaymentSignal = Literal["over_payment", "under_payment", "aligned"]
 RecommendationCode = Literal["follow_up", "site_meeting", "check_suspensions", "recovery_schedule",
                              "formal_notice", "check_payments", "record_delivery", "penalty_letter", "close_out"]
@@ -182,6 +186,14 @@ class ExecutionAnalysis(BaseModel):
     messages: list[str] = []                       # French, e.g. why no index
     label: str | None = None                       # « simulé » on sample data
     flags: list[str] = []
+
+
+class FormalNoticeEligibility(BaseModel):
+    """Whether a formal notice may be prepared from this analysis, and why (internal rule, never legal)."""
+    allowed: bool
+    recommended: bool                             # the analysis itself lists a formal notice (labelled recommendation)
+    reason: str                                   # French; shown to the person when refused
+    rule_kind: str = THRESHOLD_KIND
 
 
 class AnalysisRejected(Exception):
@@ -366,6 +378,20 @@ def analyse_contract(ref: str, as_of: date | None = None) -> ExecutionAnalysis:
     """The analysis of a sample contract from its dates, suspensions, reported progress and payments (« simulé »)."""
     from modules.proc_execution import analysis
     return analysis.analyse_contract(ref, as_of)
+
+
+def formal_notice_eligibility(analysis: ExecutionAnalysis, *, delivered: bool) -> FormalNoticeEligibility:
+    """The internal gate for a formal notice: not delivered AND (significant delay, critical, or contractually late)."""
+    from modules.proc_execution import formal_notice as notice
+    return notice.eligibility(analysis, delivered=delivered)
+
+
+def formal_notice(ref: str, *, created_by: str, as_of: date | None = None):
+    """Prepare the formal notice (« mise en demeure ») as a draft in the trust gate; returns the proc_drafts Draft.
+    Raises ContractNotFound (unknown ref), DeliveryRejected (not eligible), AnalysisRejected (no start or progress).
+    The draft stays « projet à valider »: nothing is sent, signed or deducted."""
+    from modules.proc_execution import formal_notice as builder
+    return builder.formal_notice(ref, created_by=created_by, as_of=as_of)
 
 
 def health() -> ModuleHealth:
