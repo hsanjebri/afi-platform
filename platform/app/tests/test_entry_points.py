@@ -6,7 +6,7 @@ from app.worker import celery, ping
 
 def test_voice_entry_point_health():
     body = TestClient(voice_app).get("/health").json()
-    assert body["module"] == "voice" and body["status"] == "stub"
+    assert body["module"] == "voice" and body["status"] == "ok"
 
 
 def test_worker_has_ping_task():
