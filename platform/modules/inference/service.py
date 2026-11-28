@@ -21,6 +21,7 @@ error message or meter row carries a prompt, an option, a reply or a key.
 """
 import itertools
 import json
+import logging
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -66,6 +67,7 @@ from modules.inference.resilience import Attempt, policy_for, run_chain
 from modules.inference.runtime import Runtime, describe, runtime
 
 MAX_TOP_LOGPROBS = 20  # OpenAI-compatible APIs cap top_logprobs here
+metrics_log = logging.getLogger("modules.inference.metrics")
 
 
 @dataclass
@@ -356,11 +358,17 @@ def _transcribe_attempt(rt: Runtime, request: TranscribeRequest, spec: TaskSpec,
 def _speak_attempt(rt: Runtime, request: SpeakRequest, spec: TaskSpec, gated: GateResult,
                    protection: CallProtection, build) -> Callable[[ModelEntry, Budget], _Done]:
     def attempt(model: ModelEntry, budget: Budget) -> _Done:
+        voice = request.provider_voices.get(model.provider, request.voice)
+        adapter = _adapter(rt, model)
+        adapter.check_speak(request.language, voice)  # before the egress record and any send
         out = _outbound(rt, protection, gated, request, model, budget, build)
         call = SpeakCall.model_construct(model_name=model.name, text=out.outbound[0], language=request.language,
-                                         voice=request.voice, priority=spec.priority,
+                                         voice=voice, priority=spec.priority,
                                          require_local=out.require_local)
-        reply = _adapter(rt, model).speak(call, budget)
+        reply = adapter.speak(call, budget)
+        if reply.cost_tnd is not None or reply.balance_tnd is not None:
+            metrics_log.info("speak_cost task=%s model=%s cost_tnd=%s balance_tnd=%s",
+                             spec.task, model.id, reply.cost_tnd, reply.balance_tnd)
         return _Done({"audio": reply.audio, "mime_type": reply.mime_type}, 0, 0)
 
     return attempt
