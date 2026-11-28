@@ -61,8 +61,10 @@ Toutes sont facultatives ; les valeurs par défaut sont celles de `.env.example`
 | `AFI_ENV_FILE` | `.env` | fichier de configuration lu à l'exécution par les services de la plateforme |
 | `FUSEKI_ADMIN_PASSWORD` | vide | mot de passe admin de Fuseki ; vide = 16 octets aléatoires à chaque démarrage, jamais affichés ; sinon lettres et chiffres seulement |
 
-Le seul mot de passe par défaut du fichier Compose est `afi_local`, pour la base locale, avec un port lié à
-`127.0.0.1`. Changez `POSTGRES_PASSWORD` dans `.env` pour tout autre usage.
+Le seul mot de passe par défaut du fichier Compose lui-même est `afi_local` (base locale, port lié à
+`127.0.0.1`), utilisé quand `POSTGRES_PASSWORD` n'est pas défini. Mais après `cp .env.example .env`, le mot de
+passe PostgreSQL est la valeur d'exemple de ce fichier, `change_me` : un mot de passe de remplissage, à changer
+dans `.env` pour tout usage hors d'un poste local.
 
 ### Une étiquette et un nom de projet par copie du dépôt
 
@@ -185,7 +187,7 @@ Ce que vérifie chaque service :
 | `fuseki` | `/$/ping` |
 | `api` | `python -m app.healthcheck api` : `/ready` répond 200 |
 | `worker` | `python -m app.healthcheck worker` : une tâche vide envoyée au worker revient avec « pong », et la base répond ; un simple ping de contrôle Celery n'est pas utilisé car il répond même quand le worker ne consomme plus |
-| `voice` | `python -m app.healthcheck voice` : `/health` répond 200 et Redis répond |
+| `voice` | `python -m app.healthcheck voice` : `GET http://127.0.0.1:8001/health` répond 200 en 3 secondes au plus (sans suivre de redirection), puis Redis répond à un `PING` (1 seconde de délai) ; il n'interroge ni la base ni les modules |
 | `web` | `/api/health` répond 200 seulement si `/ready` de l'API répond 200 |
 
 `migrate` et `load` n'ont pas de contrôle de santé : ce sont des commandes qui se terminent.
@@ -216,15 +218,28 @@ scripts/docker/smoke.sh --no-build
   imbriqués, données AFI, état local) n'entre dans un contexte et que les chemins attendus y entrent (preuve
   que le contrôle n'est pas vide). Le dépôt réel n'est jamais envoyé au constructeur, et le contenu de `data/`
   n'est jamais lu. Codes : 0 conforme, 1 violation, 4 Docker indisponible.
-- `scripts/docker/smoke.sh` : prouve le chemin d'une machine propre. Il démarre la pile avec la configuration
-  vide de `.env.example`, vérifie la santé et l'accès, charge le jeu synthétique (21 lots) deux fois,
-  vérifie le refus d'une base sans marqueur (code 2) et celui d'une option de connexion forgée (code 4), puis
-  crée un super administrateur et un utilisateur, et vérifie que les pages Rassed et Dalila s'affichent.
-  Il tourne **dans un projet à lui** (`afi-smoke-<hexadécimal aléatoire>`), avec un dossier de données vide :
-  il ne touche jamais à votre pile ni à `data/rassed`, et ne supprime que son propre projet (après avoir vérifié
-  un volume marqueur portant son jeton). `--no-build` utilise les images déjà construites (mêmes étiquettes que
-  `build-images.sh`) ; `--keep` conserve le projet et affiche la commande de nettoyage ; `--print-tag` et
-  `--print-env` n'appellent pas Docker.
+- `scripts/docker/smoke.sh` : prouve le chemin d'une machine propre et que les deux produits s'affichent.
+  Options : `--no-build` (n'utilise que les images déjà construites, aux mêmes étiquettes que
+  `build-images.sh` ; une image absente donne `IMAGE ABSENT: <image>` et le code 1), `--keep` (ne démonte rien
+  et affiche la commande de démontage), `--print-tag` et `--print-env` (affichent l'étiquette ou
+  l'environnement retenu et sortent sans appeler Docker). Il tourne **dans un projet à lui**
+  (`afi-smoke-<8 caractères hexadécimaux aléatoires>`, affiché en premier ; `COMPOSE_PROJECT_NAME` est ignoré),
+  avec un **dossier de données vide** à lui, créé à côté du dépôt (`AFI_DATA_DIR` de l'environnement est
+  ignoré, `data/rassed` n'est jamais lu), et il refuse de démarrer si ce projet existe déjà. Il ne
+  supprime que son propre projet, après avoir vérifié qu'un volume marqueur porte son jeton aléatoire ;
+  sinon il affiche `TEARDOWN REFUSED` et ne supprime rien. Étapes (une ligne `PASS <étape>` ou `FAIL <étape>:
+  <raison>` chacune) : `images`, `project guard`, `start`, `health`, `published ports`, `load twice`,
+  `refusals`, `products`, `logs`. Il démarre la pile avec la configuration vide de `.env.example`, vérifie la
+  santé et `/widget.js`, vérifie que les ports publiés sont sur `127.0.0.1`, charge le jeu synthétique
+  (21 lots, origine `synthetic`, provenance `generated`) deux fois, vérifie le refus d'une base sans marqueur
+  (code 2) et celui d'une option de connexion forgée (code 4). Il se connecte ensuite avec un compte qu'il
+  crée lui-même : il recrée `api` avec un super administrateur au mot de passe aléatoire, invite
+  `smoke-user@example.com` avec un rôle Rassed et un rôle Dalila, accepte l'invitation, se connecte comme cet
+  utilisateur et vérifie que `/fr/rassed` (avec ses 21 lots) et `/fr/dalila` s'affichent dans le code rendu,
+  et que `/fr/rassed` sans session redirige. Les identifiants ne passent jamais en argument de commande, et les
+  journaux sont cherchés pour les deux mots de passe. Les comptes disparaissent avec le projet, et le fichier
+  d'environnement temporaire est effacé à la sortie. Dernière ligne : `SMOKE OK` ou `SMOKE KO: <étape>`.
+  Codes : 0 conforme, 1 échec, 4 Docker indisponible.
 
 ## Docker Desktop depuis WSL
 
