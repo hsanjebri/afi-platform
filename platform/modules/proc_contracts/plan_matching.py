@@ -13,6 +13,7 @@ import re
 from dataclasses import dataclass
 from datetime import datetime
 from difflib import SequenceMatcher
+from typing import Callable
 
 # Plan steps that have a dated counterpart in the tracking table. The other plan steps
 # (prepare_specifications, markets_commission_answer, publish_results, notify, start_works) have no date in
@@ -182,3 +183,45 @@ def propose(tracked: list[Tracked], lines: list[Line], taken: dict[int, list[str
         if t.n not in assigned:
             assigned[t.n] = Proposal(t.n, None, None, reasons[t.n])
     return assigned
+
+
+# ---- a purchase not yet tracked (#161) --------------------------------------------
+CLOSE_LINES_GAP = 0.05          # two lines this close to the best one: a person decides which one it is
+_KINDS_OF_NATURE: dict[str, tuple[str, ...]] = {
+    "works": ("works",), "studies": ("study",), "supplies": ("supplies_services",), "services": ("supplies_services",),
+}
+
+
+@dataclass(frozen=True)
+class Lookup:
+    status: str                 # found | not_found | to_decide | plan_not_loaded
+    reason: str | None
+    plan: int | None = None
+    label: str | None = None
+    score: float | None = None
+    gap: float | None = None    # amount_gap in the units of `amount_gap`; None when no estimate or no plan estimate
+
+
+def lookup(lines: list[Line], object_text: str, nature: str, estimate_ttc: float | None = None, *,
+           scorer: Callable[[str | None, str | None], float] = similarity) -> Lookup:
+    """Which plan line a purchase that is not tracked yet would carry out.
+
+    1. no plan line at all: plan_not_loaded; 2. no line of a compatible purchase kind: not_found;
+    3. best title similarity below MIN_SIMILARITY: not_found; 4. a second line within CLOSE_LINES_GAP of the best:
+    to_decide (a person picks); 5. otherwise found. The similarity and the gap are computed here, never guessed."""
+    if not lines:
+        return Lookup("plan_not_loaded", "plan_empty")
+    kinds = _KINDS_OF_NATURE.get(nature, ())
+    same_kind = [ln for ln in lines if ln.kind in kinds]
+    if not same_kind:
+        return Lookup("not_found", "no_line_of_this_kind")
+    ranked = sorted(((scorer(object_text, ln.object), amount_gap(estimate_ttc, ln.estimate_kdt), ln.n, ln)
+                     for ln in same_kind), key=lambda r: (-r[0], r[1], r[2]))
+    best_score, best_gap, _, best = ranked[0]
+    if best_score < MIN_SIMILARITY:
+        return Lookup("not_found", "below_similarity", score=best_score)
+    gap = None if math.isinf(best_gap) else best_gap
+    close = [r for r in ranked[1:] if r[0] >= MIN_SIMILARITY and round(best_score - r[0], 4) <= CLOSE_LINES_GAP]
+    if close:
+        return Lookup("to_decide", "several_close_lines", best.n, best.object, best_score, gap)
+    return Lookup("found", "matched", best.n, best.object, best_score, gap)

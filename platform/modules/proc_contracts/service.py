@@ -1,5 +1,6 @@
 """proc_contracts implementation: store choice, life-cycle events, alerts."""
 from datetime import UTC, date, datetime, time
+from decimal import Decimal
 from typing import Protocol
 
 from kernel.config import get_settings
@@ -8,7 +9,7 @@ from kernel.health import ModuleHealth
 from modules.proc_contracts.contract import (
     EVENT_ORDER, SCHEMA, SEVERITY, STEPS, Alert, AlertChange, AlertHistoryEntry, AlertLevel, AlertNotFound, AlertRejected, AlertStatus,
     AlertSyncReport, AuditRepairReport, Bid, BidRecord, CommitteeSession, CommitteeSessionRecord, EventRejected, LegalReference, LifecycleEvent, LocationChange, LocationRejected,
-    LocationStatus, PhaseRejected, PlanItem, PlanLinkChange, PlanLinkDecision, PlanLinkRejected, PlanMatch, PlanMatchReport,
+    LocationStatus, PhaseRejected, PlanItem, PlanLineCheck, PlanLinkChange, PlanLinkDecision, PlanLinkRejected, PlanMatch, PlanMatchReport,
     RecordedEvent, StepGap, UnmatchedPlanLine, ReplaceReport, StepConflict, StoredAlert, TenderLocation, TenderLot,
     TenderStatus,
 )
@@ -418,6 +419,15 @@ def _tracked(lots: list[TenderLot]) -> list[pm.Tracked]:
 def _lines(plan: list[PlanItem]) -> list[pm.Line]:
     return [pm.Line(n=p.n, object=p.object, kind=pm.purchase_kind(p.object), zone=locate(p.object).zone,
                     estimate_kdt=p.estimated_cost_kdt) for p in plan if p.kind == "tender"]
+
+
+def find_plan_line(object_text: str, nature: str, estimate_ttc: Decimal | None = None,
+                   repo: Repository | None = None) -> PlanLineCheck:
+    """The plan line a purchase not yet tracked would carry out (see plan_matching.lookup)."""
+    plan = (repo or repository()).list_plan()
+    found = pm.lookup(_lines(plan), object_text, nature, float(estimate_ttc) if estimate_ttc is not None else None)
+    return PlanLineCheck(status=found.status, reason=found.reason, plan_n=found.plan, plan_label=found.label,  # type: ignore[arg-type]
+                         score=found.score, amount_gap=found.gap)
 
 
 def step_gaps(item: PlanItem, lots: list[TenderLot]) -> list[StepGap]:
