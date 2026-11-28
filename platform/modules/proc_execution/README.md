@@ -48,3 +48,26 @@ l'avancement physique au délai consommé. Tout est calculé par le code, en ari
 
 Routes : `POST /execution/analysis`, `GET /execution/contracts/{ref}/analysis`. Écran :
 `/rassed/execution` (français et arabe).
+
+## Les sept phases après l'attribution (#68)
+
+Avec les offres et les séances de commission (`proc_contracts`), elles forment les neuf phases du cahier des charges
+(`proc_contracts.contract.SPEC_PHASES`). Chaque phase a sa table en ajout seul (migration `proc_execution_0003`) et son
+modèle typé dans `contract.py` : marché signé (`signed_contracts`), ordres de service, décomptes, avenants, réceptions,
+garanties, règlement définitif (`final_settlements`). `record_phase` enregistre, `phase_history` relit (du plus ancien au
+plus récent), `phase_tables` donne la table de chaque phase.
+
+Règles, toutes en code (aucun modèle) et chacune testée à sa limite :
+
+- rien ne s'écrit sans `confirmed: true` d'une personne nommée (BF18), ni avec une date future ; le marché doit exister
+  (exemple « simulé » ou marché signé enregistré) ; un marché signé a une référence nouvelle ;
+- ordres de service : démarrage, puis arrêt et reprise à tour de rôle, sans date qui recule ;
+- décomptes : paiement après le dépôt, un seul décompte final, total des décomptes au plus égal au montant du marché plus
+  les avenants (contrôle **interne**, arithmétique, pas une règle légale) ;
+- avenants : montant ou délai non nuls, jamais avant la signature du marché enregistré ; **aucun plafond légal** n'est
+  appliqué (il n'est pas dans `rules_draft.yaml`) ;
+- réceptions : provisoire puis définitive, chacune une fois ; garanties : une ligne de mainlevée suppose une garantie du
+  même type émise ; règlement définitif : après la réception définitive, une seule fois, pénalités retenues jamais négatives.
+
+Hors périmètre : routes et écrans (#56), délais des articles 101 à 104 (R2-02), lecture de ces phases par les lignes de
+pénalités (elles lisent encore `start` / `delivered` du fichier d'exemple).
