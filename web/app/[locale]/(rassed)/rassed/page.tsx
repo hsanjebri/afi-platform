@@ -41,20 +41,28 @@ export default async function RassedDashboard({ searchParams }: PageProps<"/[loc
     <div className="dashboard" data-testid="rassed-dashboard">
       <FilterBar filters={data.filters} options={data.options} step={step} invalid={invalid} locale={locale} t={tCharts} />
       <Ledger summary={data.summary} locale={locale} t={tCharts} tDashboard={tDashboard} ariaLabel={t("areaHints.rassed")} />
-      <OfferTimeline
-        series={data.timeline}
-        simulation={data.simulation}
-        riskAccess={data.risk_access}
-        locale={locale}
-        t={tCharts}
-      />
-      <div className="dashboard-columns">
-        <SignedChart series={data.signed} locale={locale} t={t} />
-        <DurationsChart durations={data.durations} locale={locale} t={tCharts} />
-      </div>
-      <div className="dashboard-columns">
-        <PlanGapChart planGaps={data.plan_gaps} step={step} locale={locale} current={raw} t={tCharts} />
-        <Watchlist watchlist={data.watchlist} locale={locale} t={t} />
+      <div className="dash-grid">
+        <div className="tile tile-wide">
+          <OfferTimeline
+            series={data.timeline}
+            simulation={data.simulation}
+            riskAccess={data.risk_access}
+            locale={locale}
+            t={tCharts}
+          />
+        </div>
+        <div className="tile tile-side tile-watch">
+          <Watchlist watchlist={data.watchlist} locale={locale} t={t} />
+        </div>
+        <div className="tile tile-half">
+          <SignedChart series={data.signed} locale={locale} t={t} />
+        </div>
+        <div className="tile tile-half">
+          <DurationsChart durations={data.durations} locale={locale} t={tCharts} />
+        </div>
+        <div className="tile tile-full">
+          <PlanGapChart planGaps={data.plan_gaps} step={step} locale={locale} current={raw} t={tCharts} />
+        </div>
       </div>
       <p className="dashboard-foot">{tDashboard("computed")}</p>
     </div>

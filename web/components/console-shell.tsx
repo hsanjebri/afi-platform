@@ -5,11 +5,36 @@ import { Link, redirect } from "@/i18n/navigation";
 import { canOpen, openAreas, type Area } from "@/lib/access";
 import { AuthUnavailable } from "@/lib/auth";
 import { currentUser } from "@/lib/session";
+import { AfiLogo } from "./afi-logo";
+import { ConsoleIcon } from "./console-icons";
 import { LocaleSwitcher } from "./locale-switcher";
 import { Notice } from "./notice";
 
-/** The console layout shared by every area: area navigation, user, language, sign-out. */
-export async function ConsoleShell({ area, children }: { area: Area; children: ReactNode }) {
+const TIME_ZONE = "Africa/Tunis";
+
+/** Two letters for the avatar: first letters of the first two words of the display name. */
+function initials(name: string): string {
+  const words = name.replace(/\(.*?\)/g, "").trim().split(/\s+/).filter(Boolean);
+  return words
+    .slice(0, 2)
+    .map((word) => word[0]!.toLocaleUpperCase())
+    .join("");
+}
+
+/**
+ * The console layout shared by every area: AFI logo, the area's screens and the other areas in a
+ * white sidebar; a greeting, today's date (Tunis time), the language and the user in the top bar.
+ */
+export async function ConsoleShell({
+  area,
+  screens,
+  children,
+}: {
+  area: Area;
+  /** The area's own screen navigation, shown at the top of the sidebar. */
+  screens?: ReactNode;
+  children: ReactNode;
+}) {
   const locale = await getLocale();
   const t = await getTranslations();
   let user;
@@ -24,32 +49,59 @@ export async function ConsoleShell({ area, children }: { area: Area; children: R
 
   const allowed = canOpen(area, user.roles);
   const roles = new Intl.ListFormat(locale, { type: "conjunction" }).format(user.roles.map((r) => t(`roles.${r}`)));
+  const now = new Date();
+  const hour = Number(new Intl.DateTimeFormat("en-GB", { hour: "numeric", hour12: false, timeZone: TIME_ZONE }).format(now));
+  const greeting = t(hour >= 18 || hour < 4 ? "shell.greetingEvening" : "shell.greetingMorning", {
+    name: user.display_name,
+  });
+  const today = new Intl.DateTimeFormat(locale === "ar" ? "ar-TN" : "fr-FR", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    timeZone: TIME_ZONE,
+  }).format(now);
+  const otherAreas = openAreas(user.roles).filter((a) => a !== area);
+
   return (
     <div className="console">
       <aside className="sidebar">
-        <div className="brand">
-          <span className="brand-name">{t("app.name")}</span>
-          <span className="brand-tagline">{t("app.tagline")}</span>
+        <Link href={`/${area}`} className="sidebar-brand">
+          <AfiLogo alt={t("app.tagline")} />
+        </Link>
+        <div className="sidebar-area">
+          <ConsoleIcon name={area} />
+          <span className="sidebar-area-name">{t(`areas.${area}`)}</span>
         </div>
-        <nav aria-label={t("shell.nav")}>
-          <ul>
-            {openAreas(user.roles).map((a) => (
-              <li key={a}>
-                <Link href={`/${a}`} aria-current={a === area ? "page" : undefined}>
-                  <span className="area-name">{t(`areas.${a}`)}</span>
-                  <span className="area-hint">{t(`areaHints.${a}`)}</span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </nav>
+        {screens}
+        {otherAreas.length > 0 && (
+          <nav className="area-nav" aria-label={t("shell.otherAreas")}>
+            <p className="sidebar-group">{t("shell.otherAreas")}</p>
+            <ul>
+              {otherAreas.map((a) => (
+                <li key={a}>
+                  <Link href={`/${a}`}>
+                    <ConsoleIcon name={a} />
+                    <span>{t(`areas.${a}`)}</span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </nav>
+        )}
         <div className="sidebar-foot">
-          <span className="user-name">{user.display_name}</span>
-          <span className="user-roles">{roles}</span>
-          <form action={signOut}>
+          <span className="avatar" aria-hidden="true">
+            {initials(user.display_name)}
+          </span>
+          <span className="user-text">
+            <span className="user-name">{user.display_name}</span>
+            <span className="user-roles">{roles}</span>
+          </span>
+          <form action={signOut} className="sign-out">
             <input type="hidden" name="locale" value={locale} />
-            <button type="submit" className="button-link">
-              {t("shell.signOut")}
+            <button type="submit" className="icon-button" title={t("shell.signOut")}>
+              <ConsoleIcon name="signOut" size={18} />
+              <span className="visually-hidden">{t("shell.signOut")}</span>
             </button>
           </form>
         </div>
@@ -57,10 +109,17 @@ export async function ConsoleShell({ area, children }: { area: Area; children: R
       <div className="workspace">
         <header className="topbar">
           <div className="topbar-heading">
-            <h1>{t(`areas.${area}`)}</h1>
+            <h1>{greeting}</h1>
             <p>{t(`areaHints.${area}`)}</p>
           </div>
-          <LocaleSwitcher label={t("shell.language")} />
+          <div className="topbar-tools">
+            <span className="date-chip">
+              <ConsoleIcon name="calendar" size={16} />
+              <span className="visually-hidden">{t("shell.today")} : </span>
+              <time dateTime={new Intl.DateTimeFormat("en-CA", { timeZone: TIME_ZONE }).format(now)}>{today}</time>
+            </span>
+            <LocaleSwitcher label={t("shell.language")} />
+          </div>
         </header>
         <main className="content">
           {allowed ? (

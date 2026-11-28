@@ -2,26 +2,38 @@
 
 import { useTranslations } from "next-intl";
 import { Link, usePathname } from "@/i18n/navigation";
+import { ConsoleIcon, type ConsoleIconName } from "./console-icons";
 
-const TABS = [
-  { href: "/rassed", key: "dashboard" },
-  { href: "/rassed/alerts", key: "alerts" },
-  { href: "/rassed/seances", key: "sessions" },
-  { href: "/rassed/execution", key: "execution" },
-  { href: "/rassed/legal", key: "legal" },
-] as const;
+const SCREENS: ReadonlyArray<{ href: string; key: string; icon: ConsoleIconName }> = [
+  { href: "/rassed", key: "dashboard", icon: "dashboard" },
+  { href: "/rassed/alerts", key: "alerts", icon: "alerts" },
+  { href: "/rassed/seances", key: "sessions", icon: "sessions" },
+  { href: "/rassed/execution", key: "execution", icon: "execution" },
+  { href: "/rassed/legal", key: "legal", icon: "legal" },
+];
 
-/** The screens inside Rassed. */
-export function RassedTabs() {
+/** A screen is current on its own path and on the pages below it (/rassed/sauver/5 stays on the dashboard). */
+function isCurrent(pathname: string, href: string): boolean {
+  if (href === "/rassed") return pathname === "/rassed" || pathname.startsWith("/rassed/sauver");
+  return pathname === href || pathname.startsWith(`${href}/`);
+}
+
+/** The screens inside Rassed, listed in the console sidebar. */
+export function RassedNav() {
   const t = useTranslations("rassedNav");
   const pathname = usePathname();
   return (
-    <nav className="area-tabs" aria-label={t("label")}>
-      {TABS.map((tab) => (
-        <Link key={tab.href} href={tab.href} aria-current={pathname === tab.href ? "page" : undefined}>
-          {t(tab.key)}
-        </Link>
-      ))}
+    <nav className="screen-nav" aria-label={t("label")}>
+      <ul>
+        {SCREENS.map((screen) => (
+          <li key={screen.href}>
+            <Link href={screen.href} aria-current={isCurrent(pathname, screen.href) ? "page" : undefined}>
+              <ConsoleIcon name={screen.icon} />
+              <span>{t(screen.key)}</span>
+            </Link>
+          </li>
+        ))}
+      </ul>
     </nav>
   );
 }

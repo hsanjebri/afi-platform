@@ -6,6 +6,7 @@ import { notFound } from "next/navigation";
 import { routing } from "@/i18n/routing";
 import { direction } from "@/lib/locale";
 import "../globals.css";
+import "../console.css";
 
 // AFI brand guide: Arial for Latin text (never replaced). Arabic titles use Monotype Koufi Bold,
 // a paid font; Noto Kufi Arabic stands in for it on the web, Noto Sans Arabic for Arabic body text.

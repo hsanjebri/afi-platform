@@ -1,0 +1,663 @@
+/*
+ * Console refresh (kata w6gb): white sidebar with the AFI logo and icon navigation, top bar with a
+ * greeting and today's date, cool grey canvas, white rounded panels. Same AFI colours as globals.css;
+ * imported right after it, so these rules override the older console rules there.
+ */
+:root {
+  --canvas: #f1f4f8;
+  --line: #e2e8ef;
+  --navy-tint: #e8f0f7;
+  --radius-panel: 12px;
+  --radius-pill: 999px;
+  --topbar-height: 4.75rem;
+}
+
+html {
+  background: var(--canvas);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.console {
+  background: var(--canvas);
+}
+
+/* ---- Sidebar ---- */
+.sidebar {
+  position: sticky;
+  inset-block-start: 0;
+  height: 100vh;
+  overflow-y: auto;
+  gap: var(--space-2);
+  background: var(--white);
+  color: var(--text);
+  padding: 0 var(--space-4) var(--space-4);
+  border-inline-end: 1px solid var(--line);
+}
+
+.sidebar-brand {
+  display: flex;
+  align-items: center;
+  min-height: var(--topbar-height);
+  padding-inline: var(--space-2);
+  margin-block-end: var(--space-2);
+  border-block-end: 1px solid var(--line);
+  text-decoration: none;
+}
+
+.sidebar-brand .afi-logo {
+  height: 3.1rem;
+  width: auto;
+}
+
+.sidebar-area {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-3) var(--space-2);
+  color: var(--fir);
+}
+
+.sidebar-area-name {
+  font-size: var(--step-1);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.sidebar-group {
+  margin: var(--space-6) 0 var(--space-2);
+  padding-inline: var(--space-3);
+  font-size: var(--step--1);
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.sidebar nav ul {
+  gap: 2px;
+}
+
+.sidebar nav a {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 0.6rem var(--space-3);
+  padding-inline-start: var(--space-4);
+  border-radius: 8px;
+  color: var(--text-muted);
+  font-weight: 600;
+  text-decoration: none;
+  transition:
+    background-color 150ms ease,
+    color 150ms ease;
+}
+
+.sidebar nav a .console-icon {
+  flex: none;
+  transition: color 150ms ease;
+}
+
+@media (hover: hover) {
+  .sidebar nav a:hover {
+    background: var(--canvas);
+    color: var(--fir);
+  }
+}
+
+/* Current screen: navy tint, and the plot-corner mark of the AFI parcel plan at its inline start */
+.sidebar nav a[aria-current="page"] {
+  background: var(--navy-tint);
+  color: var(--fir);
+}
+
+.sidebar nav a[aria-current="page"]::before {
+  inset-inline-start: 5px;
+  inset-block-start: 7px;
+  width: 7px;
+  height: 7px;
+  border-block-start: 2.5px solid var(--afi-light-blue);
+  border-inline-start: 2.5px solid var(--afi-light-blue);
+}
+
+.sidebar-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-block-start: auto;
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--canvas);
+}
+
+.avatar {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 2.4rem;
+  height: 2.4rem;
+  border-radius: 50%;
+  background: var(--fir);
+  color: var(--white);
+  font-weight: 700;
+  font-size: var(--step--1);
+}
+
+.user-text {
+  display: grid;
+  min-width: 0;
+  line-height: 1.3;
+}
+
+.user-name {
+  font-size: 0.9rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.user-roles {
+  color: var(--text-muted);
+}
+
+.sign-out {
+  margin-inline-start: auto;
+}
+
+.icon-button {
+  display: grid;
+  place-items: center;
+  width: 2.1rem;
+  height: 2.1rem;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: none;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+html[dir="rtl"] .icon-button .console-icon {
+  transform: scaleX(-1);
+}
+
+@media (hover: hover) {
+  .icon-button:hover {
+    background: var(--white);
+    border-color: var(--line);
+    color: var(--boundary);
+  }
+}
+
+/* ---- Top bar ---- */
+.topbar {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 5;
+  min-height: var(--topbar-height);
+  padding: var(--space-3) var(--space-8);
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(8px);
+  border-block-end: 1px solid var(--line);
+}
+
+.topbar-heading h1 {
+  font-size: var(--step-2);
+  font-weight: 400;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+
+.topbar-heading p {
+  font-size: 0.9rem;
+}
+
+.topbar-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.date-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0.45rem 0.85rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--white);
+  font-size: 0.875rem;
+  white-space: nowrap;
+}
+
+.date-chip .console-icon {
+  color: var(--ochre);
+}
+
+/* Language as a segmented control */
+.topbar .locales {
+  gap: 0;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--canvas);
+}
+
+.topbar .locales a {
+  padding: 0.3rem 0.7rem;
+  border-radius: 6px;
+  font-weight: 600;
+}
+
+.topbar .locales a[aria-current="true"] {
+  background: var(--white);
+  color: var(--fir);
+  box-shadow: 0 1px 2px rgba(23, 89, 139, 0.12);
+}
+
+/* ---- Content and panels ---- */
+.content {
+  width: 100%;
+  max-width: 110rem;
+  padding: var(--space-6) var(--space-8) var(--space-12);
+}
+
+.panel,
+.tile {
+  background: var(--white);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  padding: var(--space-6);
+}
+
+.panel h2 {
+  font-size: 1.1rem;
+}
+
+.refused {
+  border-radius: var(--radius-panel);
+}
+
+/* Other Rassed screens: their key-figure bands and registers take the same panel shape */
+.planner .ledger,
+.register-list {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--white);
+  overflow: hidden;
+}
+
+.planner .ledger .ledger-cell {
+  border-inline-start-color: var(--line);
+}
+
+.tile .durations-heading {
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* ---- Dashboard ---- */
+.dashboard {
+  gap: var(--space-6);
+}
+
+/* Filters: one compact toolbar */
+.dashboard .filter-bar {
+  margin: 0;
+}
+
+.dashboard .filter-bar fieldset {
+  margin: 0;
+  padding: var(--space-4) var(--space-6);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--white);
+}
+
+.dashboard .filter-bar legend {
+  padding: 0 var(--space-1);
+  font-size: 1rem;
+}
+
+.dashboard .filter-fields {
+  align-items: end;
+}
+
+.dashboard .filter-fields :is(select, input) {
+  min-width: 9rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--canvas);
+}
+
+.dashboard .filter-actions button {
+  border-radius: 8px;
+  font-weight: 600;
+}
+
+/* Key figures: no box, straight on the canvas, ruled apart; label first, then the number */
+.dashboard .ledger {
+  background: none;
+  border: 0;
+}
+
+.dashboard .ledger-cell {
+  padding: var(--space-2) var(--space-6);
+  border-inline-start: 1px solid var(--plot-line);
+}
+
+.dashboard .ledger-cell:first-child {
+  padding-inline-start: 0;
+  border-inline-start: 0;
+}
+
+.dashboard .ledger-cell .counter {
+  order: 2;
+  font-size: clamp(2.2rem, 3.6vw, 3rem);
+  letter-spacing: -0.02em;
+}
+
+.dashboard .ledger-label {
+  order: 1;
+  font-size: 0.9rem;
+  color: var(--text-muted);
+}
+
+.dashboard .ledger-hint {
+  order: 3;
+}
+
+/* The one boxed figure: offers already expired, inside the running red boundary */
+.dashboard .ledger-cell-watched {
+  padding: var(--space-4) var(--space-6);
+  border-radius: var(--radius-panel);
+  background: var(--white);
+  border-inline-start-color: transparent;
+}
+
+.dashboard .watch-frame {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.dashboard .watch-frame rect {
+  rx: var(--radius-panel);
+}
+
+.dashboard .ledger-missing {
+  grid-column: 1 / -1;
+  margin: var(--space-2) 0 0;
+}
+
+.dash-grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: var(--space-6);
+  align-items: start;
+}
+
+.tile {
+  min-width: 0;
+}
+
+.tile-wide {
+  grid-column: span 8;
+}
+
+.tile-side {
+  grid-column: span 4;
+}
+
+.tile-half {
+  grid-column: span 6;
+  align-self: stretch;
+}
+
+.tile-full {
+  grid-column: 1 / -1;
+}
+
+/* Panel titles: each chart brings its own caption; give them one voice */
+.tile > * > :is(figcaption, .chart-title, h2):first-child {
+  margin: 0 0 var(--space-1);
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--fir);
+}
+
+/* Captions made of a title plus a sentence: only the title takes the panel-title voice */
+.tile > * > figcaption:has(> strong) {
+  font-size: 0.9rem;
+  font-weight: 400;
+  color: var(--text);
+}
+
+.tile > * > figcaption > strong {
+  font-size: 1.05rem;
+  color: var(--fir);
+}
+
+/* figure.timeline shares its class with the alert-history list in globals.css (60ch, left rule) */
+.tile figure.timeline {
+  display: block;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.tile figure.timeline li::before {
+  content: none;
+}
+
+.tile .tl-rows {
+  max-height: 30rem;
+  border-color: var(--line);
+  border-radius: 8px;
+}
+
+/* .dial also names the landing-page gauge in globals.css (full width, 30px strokes) */
+.watchlist-rows .dial {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  overflow: visible;
+}
+
+.watchlist-rows .dial-track,
+.watchlist-rows .dial-arc {
+  stroke-width: 4;
+  animation: none;
+}
+
+.watchlist-rows .dial-track {
+  stroke: var(--afi-grey-1);
+}
+
+/* Plan gaps across the full width: keep the chart at reading size, flow its notes in columns */
+.tile-full .plan-gap svg {
+  max-width: 52rem;
+}
+
+.tile-full .plan-gap ul {
+  columns: 17rem;
+  column-gap: var(--space-8);
+  margin-block: 0;
+}
+
+/* J120 watchlist beside the timeline: scrolls inside its panel */
+.tile-watch {
+  display: flex;
+  flex-direction: column;
+  max-height: 40rem;
+}
+
+.tile-watch .watchlist {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.tile-watch .watchlist-heading {
+  margin: 0 0 var(--space-3);
+  font-size: 0.875rem;
+  color: var(--text-muted);
+}
+
+.tile-watch .watchlist-rows {
+  overflow-y: auto;
+  min-height: 0;
+  padding-inline-end: var(--space-2);
+}
+
+/* The older 5-column alert-row grid in globals.css must not apply to these two-part rows (dial + text) */
+.watchlist-rows .watch-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-3) 0;
+  border-block-start: 1px solid var(--line);
+  animation: none;
+}
+
+.watchlist-rows .watch-row:first-child {
+  border-block-start: 0;
+}
+
+.watchlist-rows .watch-body {
+  display: grid;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+  font-size: 0.875rem;
+}
+
+.watchlist-rows .watch-band {
+  justify-self: start;
+  padding: 1px var(--space-2);
+  border-radius: var(--radius-pill);
+  font-size: var(--step--1);
+  background: var(--navy-tint);
+  color: var(--fir);
+}
+
+.watchlist-rows :is(.watch-expired, .watch-critical) .watch-band {
+  background: #fdeae3;
+  color: #b8380f;
+}
+
+.watchlist-rows .watch-watch .watch-band {
+  background: #fbefe5;
+  color: #9c4a12;
+}
+
+.watchlist-rows .watch-safe .watch-band {
+  background: #e3f2e8;
+  color: #006b29;
+}
+
+.watchlist-rows .risk-save {
+  margin-block-start: var(--space-1);
+  font-weight: 600;
+}
+
+.tile-watch .watchlist-footer {
+  margin: var(--space-3) 0 0;
+  font-size: var(--step--1);
+  color: var(--text-muted);
+}
+
+@media (max-width: 80rem) {
+  .tile-wide,
+  .tile-side,
+  .tile-half {
+    grid-column: 1 / -1;
+  }
+
+  .tile-watch {
+    max-height: 30rem;
+  }
+}
+
+/* ---- Narrow screens: the sidebar becomes a top strip ---- */
+@media (max-width: 60rem) {
+  .console {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .sidebar {
+    position: static;
+    height: auto;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    padding: 0 var(--space-4);
+    border-inline-end: 0;
+    border-block-end: 1px solid var(--line);
+  }
+
+  .sidebar-brand {
+    min-height: 3.5rem;
+    margin: 0;
+    border: 0;
+  }
+
+  .sidebar-area,
+  .area-nav,
+  .user-text {
+    display: none;
+  }
+
+  .screen-nav {
+    order: 3;
+    width: 100%;
+    overflow-x: auto;
+  }
+
+  .screen-nav ul {
+    display: flex;
+    gap: var(--space-1);
+    padding-block-end: var(--space-2);
+  }
+
+  .screen-nav a {
+    white-space: nowrap;
+  }
+
+  .sidebar-foot {
+    margin: 0 0 0 auto;
+    padding: 0;
+    border: 0;
+    background: none;
+  }
+
+  .topbar {
+    position: static;
+    flex-wrap: wrap;
+    padding: var(--space-4);
+  }
+
+  .content {
+    padding: var(--space-4);
+  }
+
+  .dashboard .ledger-cell {
+    padding-inline: 0;
+    border-inline-start: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar nav a,
+  .sidebar nav a .console-icon {
+    transition: none;
+  }
+}

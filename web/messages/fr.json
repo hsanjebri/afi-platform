@@ -42,7 +42,12 @@
     "noAreaTitle": "Aucun espace disponible",
     "noAreaBody": "Votre compte n'a accès à aucun espace pour le moment. Contactez l'administrateur.",
     "unavailableTitle": "Service indisponible",
-    "unavailableBody": "Le service d'identification ne répond pas. Réessayez dans un instant."
+    "unavailableBody": "Le service d'identification ne répond pas. Réessayez dans un instant.",
+    "greetingMorning": "Bonjour, {name}",
+    "greetingEvening": "Bonsoir, {name}",
+    "today": "Aujourd’hui",
+    "otherAreas": "Autres espaces",
+    "screens": "Écrans"
   },
   "pages": {
     "rassed": "La veille J120, la fiche de chaque appel d’offres et le planning des séances s’afficheront ici.",
