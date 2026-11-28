@@ -12,8 +12,8 @@ from modules.proc_contracts import contract as contracts
 from modules.proc_contracts.contract import PlanItem, TenderLot
 from modules.proc_or import scheduler
 from modules.proc_or.contract import (
-    NEEDS_BOARD, OPEN_STATUSES, Assignment, CurrentPractice, DataAnomaly, LotDelta, LotRisk, LotRiskBatch,
-    LotRiskFailure, ObservedStepDurations, ORSettings, RunInfo, StepDurationSamples, SaveResult, ScheduleRequest,
+    MAX_LOTS_PER_CALL, NEEDS_BOARD, OPEN_STATUSES, Assignment, CurrentPractice, DataAnomaly, LotDelta, LotRisk,
+    LotRiskBatch, LotRiskFailure, LotRiskStep, LotRiskStepBatch, ObservedStepDurations, ORSettings, RunInfo, StepDurationSamples, SaveResult, ScheduleRequest,
     ScheduleResult, Session, SessionLoad, TenderRisk, WhatIfRequest,
     WhatIfResult,
 )
@@ -158,6 +158,31 @@ def lot_risks_for(lot_ids: list[str], s: ORSettings, lots: list[TenderLot] | Non
             log.warning("risk not computed for lot %s: %s", lot_id, type(exc).__name__)
             failed.append(LotRiskFailure(lot_id=lot_id, error=type(exc).__name__))
     return LotRiskBatch(risks=risks, failed=failed, run_info=ctx.run_info())
+
+
+def lot_risks_and_steps(lot_ids: list[str], s: ORSettings, lots: list[TenderLot] | None = None,
+                        as_of: date | None = None) -> LotRiskStepBatch:
+    if len(lot_ids) > MAX_LOTS_PER_CALL:
+        raise ValueError(f"{len(lot_ids)} lot ids asked, at most {MAX_LOTS_PER_CALL} per call")
+    if len(set(lot_ids)) != len(lot_ids):
+        raise ValueError(f"lot ids must be distinct ({len(lot_ids) - len(set(lot_ids))} repeated)")
+    ctx = build_context(s, lots=lots, as_of=as_of)
+    by_id = {t.id: t for t in ctx.lots}
+    out, failed = [], []
+    for lot_id in lot_ids:
+        t = by_id.get(lot_id)
+        if t is None:
+            failed.append(LotRiskFailure(lot_id=lot_id, error="not_found"))
+            continue
+        try:
+            risk = lot_risk(t, ctx.as_of, ctx.settings, ctx.samples, ctx.cal)
+            path = (critical_path(t, ctx.as_of, ctx.settings, ctx.samples, ctx.cal)
+                    if t.status in OPEN_STATUSES else None)
+            out.append(LotRiskStep(lot_id=lot_id, risk=risk, critical_path=path))
+        except Exception as exc:
+            log.warning("risk and step not computed for lot %s: %s", lot_id, type(exc).__name__)
+            failed.append(LotRiskFailure(lot_id=lot_id, error=type(exc).__name__))
+    return LotRiskStepBatch(lots=out, failed=failed, run_info=ctx.run_info())
 
 
 def observed_step_durations(lots: list[TenderLot], as_of: date | None = None) -> ObservedStepDurations:
