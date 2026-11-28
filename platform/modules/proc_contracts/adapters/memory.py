@@ -1,7 +1,9 @@
 """In-memory store (tests, what-if scratch copies). Same interface as the SQL store."""
 from collections.abc import Iterable
 
-from modules.proc_contracts.contract import AlertHistoryEntry, PlanItem, RecordedEvent, StoredAlert, TenderLot
+from modules.proc_contracts.contract import (
+    AlertHistoryEntry, PlanItem, RecordedEvent, StoredAlert, TenderLocation, TenderLot,
+)
 
 
 class InMemoryRepository:
@@ -11,6 +13,7 @@ class InMemoryRepository:
         self.events: list[RecordedEvent] = []
         self.alerts: dict[int, StoredAlert] = {}
         self.history: list[AlertHistoryEntry] = []
+        self.locations: list[TenderLocation] = []
 
     def list_lots(self) -> list[TenderLot]:
         return list(self.lots.values())
@@ -65,3 +68,12 @@ class InMemoryRepository:
         self.lots = {t.id: t for t in lots}
         self.plan = list(plan)
         return {"tender_lots": len(lots), "plan_items": len(plan)}
+
+    # ---- tender locations (#51): append-only ----
+    def list_locations(self) -> list[TenderLocation]:
+        return list(self.locations)
+
+    def add_location(self, location: TenderLocation) -> TenderLocation:
+        saved = location.model_copy(update={"id": len(self.locations) + 1})
+        self.locations.append(saved)
+        return saved

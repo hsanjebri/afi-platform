@@ -8,9 +8,9 @@ from modules.identity import contract as identity
 from modules.identity.contract import SessionRef, SessionRefKeyMissing, User
 from modules.proc_contracts.contract import (
     Alert, AlertHistoryEntry, AlertLevel, AlertNotFound, AlertRejected, AlertStatus, EventRejected,
-    LifecycleEvent, ReadOnlyStore, RecordedEvent, Step, StoredAlert, TenderLot, TenderStatus,
-    acknowledge_alert, get_alert_history, list_alerts, list_events, list_stored_alerts, list_tenders,
-    record_event,
+    LifecycleEvent, LocationChange, LocationRejected, LocationStatus, ReadOnlyStore, RecordedEvent, Step, StoredAlert,
+    TenderLocation, TenderLot, TenderStatus, acknowledge_alert, get_alert_history, list_alerts, list_events,
+    list_stored_alerts, list_tenders, location_history, record_event, set_tender_location,
 )
 
 router = APIRouter(tags=["tenders"])
@@ -27,9 +27,38 @@ def _session(request: Request) -> SessionRef | None:
 
 
 @router.get("/tenders", response_model=list[TenderLot])
-def get_tenders(status: TenderStatus | None = None) -> list[TenderLot]:
-    """One row per tender lot (AFI tracking sheet 2026)."""
-    return list_tenders(status)
+def get_tenders(status: TenderStatus | None = None, zone: str | None = None, governorate: str | None = None,
+                directorate: str | None = None, location_status: LocationStatus | None = None) -> list[TenderLot]:
+    """One row per tender lot (AFI tracking sheet 2026), with its zone, governorate and directorate:
+    validated by a person, else proposed from the object (`location_status`). Filters match exactly."""
+    return list_tenders(status, zone, governorate, directorate, location_status)
+
+
+class LocationIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")   # the actor is the session user, never the body
+
+    zone: str | None = None
+    governorate: str | None = None
+    directorate: str | None = None
+    confirmed: bool = False
+    note: str | None = None
+
+
+@router.put("/tenders/{n}/location", response_model=TenderLocation, tags=["tenders"])
+def put_location(n: int, body: LocationIn, user: User = Depends(identity.current_user)) -> TenderLocation:
+    """A person validates or corrects where tender n is (`confirmed: true`, BF18). Appends a row: the
+    previous validations stay in the history."""
+    try:
+        return set_tender_location(LocationChange(n=n, by=user.id, **body.model_dump()))
+    except LocationRejected as e:
+        raise HTTPException(422, str(e)) from e
+    except ReadOnlyStore as e:
+        raise HTTPException(409, str(e)) from e
+
+
+@router.get("/tenders/{n}/location/history", response_model=list[TenderLocation], tags=["tenders"])
+def get_location_history(n: int) -> list[TenderLocation]:
+    return location_history(n)
 
 
 @router.get("/alerts", response_model=list[Alert], tags=["alerts"])
