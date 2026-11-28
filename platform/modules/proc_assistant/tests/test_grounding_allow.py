@@ -18,7 +18,6 @@ AR_FACT_LINES = [
 
 FRENCH = [
     "Voici la situation du portefeuille.",
-    "Les risques ci-dessous sont simulés.",
     "Le dossier est complet.",
     "Voici une synthèse des marchés suivis.",
     "Nos marchés suivis sont listés ci-dessous.",
@@ -47,7 +46,6 @@ FRENCH = [
 ]
 ARABIC = [
     "هذه وضعية المحفظة الحالية.",
-    "المخاطر المبينة أدناه محاكاة.",
     "الملف مكتمل.",
     "الحماية القانونية للملف",
     "يوم الثلاثاء وفي الأربعاء تجتمع اللجنة.",
@@ -77,7 +75,6 @@ TUNISIAN = [
     "لازم اللجنة تجتمع قبل ما تفوت العرض.",
     "نوصيك تبدا بهاذي الصفقة.",
     "القرار عندك إنت.",
-    "المخاطر هاذي تقدير موش قياس للواقع.",
     "ما نبعثوش حتى حاجة من هنا.",
     "المسودة تستنى مراجعتك.",
     "شوف لوحة القيادة باش تعرف التفاصيل.",
@@ -89,6 +86,16 @@ TUNISIAN = [
 # Measured over-rejections (kept out of the must-pass list, reported to the planner): the adverb « أولا »
 # (firstly) is the ordinal stem `اول`, and « حقيقي » (real) is a measured word.
 MEASURED_OVER_REJECTIONS = ["ننصح بمعالجة هذه الصفقة أولا.", "هذه الأرقام حقيقي."]
+
+# Known over-rejections: ordinary sentences the word rules now reject on purpose (over-rejection stays preferred).
+# Moved here, with the reason, from the must-pass lists above. The label « simulé » lives inside each code-built
+# line, so a model sentence that asserts or denies simulation or measurement is a measured claim.
+KNOWN_OVER_REJECTIONS = [
+    "Les risques ci-dessous sont simulés.",  # simulé: asserts the nature of the risk
+    "المخاطر المبينة أدناه محاكاة.",  # محاكاة: same, Arabic
+    "المخاطر هاذي تقدير موش قياس للواقع.",  # قياس: denies measurement
+    "Le dossier est confirmé et tout est prêt.",  # tout
+]
 
 SENTENCES = [("fr", s) for s in FRENCH] + [("ar", s) for s in ARABIC + TUNISIAN]
 
@@ -114,3 +121,9 @@ def test_list_sizes():
 def test_ordinary_sentences_pass(language, sentence):
     lines = FACT_LINES if language == "fr" else AR_FACT_LINES
     assert grounding_problems(_reply(sentence, lines), _facts(lines)) == []
+
+
+@pytest.mark.parametrize("sentence", KNOWN_OVER_REJECTIONS)
+def test_known_over_rejections_are_still_rejected(sentence):
+    lines = AR_FACT_LINES if any("؀" <= ch <= "ۿ" for ch in sentence) else FACT_LINES
+    assert grounding_problems(_reply(sentence, lines), _facts(lines)) != []
