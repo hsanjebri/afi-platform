@@ -219,3 +219,22 @@ def test_consent_entry_holds_no_personal_data():
     assert set(revoked.details) == {"nonce", "reason"}
     assert granted.actor == "pseudo-7" and granted.actor_kind == "user"
     assert granted.target == "voice_session:s-pd"
+
+
+def test_revocation_gives_up_when_the_grant_write_never_resolves(monkeypatch, caplog):
+    session, _ = make_session(granted=False, session_id="s-hung", consent_timeout_s=0.3)
+    gate = delayed_audit(monkeypatch)
+    consenting, _box = _in_thread(lambda: voice.record_consent(session, consent()))
+    try:
+        assert gate.entered.wait(5)
+        voice.end_session(session, "revoked")
+        revoking, revoke_box = _in_thread(lambda: voice.record_revocation(session))
+        revoking.join(5)  # bounded by the consent timeout, not by the hung write
+        assert not revoking.is_alive() and revoke_box.get("value") is False
+        assert actions("s-hung") == []
+    finally:
+        gate.set()
+        consenting.join(5)
+    assert actions("s-hung") == ["voice.consent_granted"]  # the revocation was given up, never written later
+    assert voice.phase(session) == "ended"
+    assert "s-hung" in caplog.text and "consent_granted" not in caplog.text

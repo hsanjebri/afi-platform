@@ -143,7 +143,10 @@ def record_consent(session: VoiceSession, consent: Consent) -> None:
 
 
 def record_revocation(session: VoiceSession) -> bool:
-    session.grant_resolved.wait()  # background threads only: the gate never waits on this
+    # background threads only: the gate never waits on this, and neither does the wait last forever
+    if not session.grant_resolved.wait(session.settings.consent_timeout_s):
+        logger.warning("session=%s revocation skipped reason=grant_unresolved", session.config.session_id)
+        return False
     with session._state:
         if not session.grant_appended or session.revocation_written:
             return False

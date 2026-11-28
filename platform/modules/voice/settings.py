@@ -28,6 +28,7 @@ class VoiceSettings(BaseSettings):
     responder_timeout_s: float = Field(20, gt=0, le=120)
     publish_timeout_s: float = Field(5, gt=0, le=30)
     cancel_grace_s: float = Field(2, gt=0, le=10)
+    consent_timeout_s: float = Field(10, gt=0, le=60)
 
     max_reply_chars: int = Field(600, ge=1, le=4000)
     stt_task: str = "voice.transcribe"
