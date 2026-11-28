@@ -15,6 +15,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 
 from kernel.config import InferenceSettings, Settings, get_settings
+from modules.inference.adapters.azure_speech import AzureSpeechAdapter
 from modules.inference.adapters.base import Adapter
 from modules.inference.adapters.fake import FakeAdapter
 from modules.inference.adapters.http_client import GuardedHttpClient
@@ -25,7 +26,7 @@ from modules.inference.meter import AsyncMeter, MemorySink, NullMeter, SqlSink
 from modules.inference.protection import ContractGuards, GuardRunner, GuardsPort
 from modules.inference.registry import Registry, load_registry
 
-NOT_BUILT = ["transcribe", "speak"]
+NOT_BUILT: list[str] = []
 
 
 @dataclass
@@ -57,7 +58,8 @@ def build_runtime(
     settings = settings or get_settings()
     inf = settings.inference
     registry = load_registry(inf.registry_path, allow_fake=inf.allow_fake)
-    base_urls: dict[str, str | None] = {"lunaroute": inf.lunaroute_base_url, "ollama": inf.ollama_base_url}
+    base_urls: dict[str, str | None] = {"lunaroute": inf.lunaroute_base_url, "ollama": inf.ollama_base_url,
+                                           "azure": None}
 
     if adapters is None:
         local_hosts = inf.local_host_names
@@ -68,6 +70,7 @@ def build_runtime(
             ),
             "ollama": OpenAICompatAdapter("ollama", inf.ollama_base_url, http, None, require_key=False),
         }
+        adapters["azure"] = AzureSpeechAdapter(inf.azure_speech_region, http, inf.azure_speech_key)
         if inf.allow_fake:
             adapters["fake"] = FakeAdapter()
 
@@ -178,6 +181,8 @@ def describe(rt: Runtime) -> dict:
             "lunaroute": bool(rt.base_urls.get("lunaroute") and s.lunaroute_api_key
                               and s.lunaroute_api_key.get_secret_value().strip()),
             "ollama": bool(rt.base_urls.get("ollama")),
+            "azure": bool(s.azure_speech_region and s.azure_speech_key
+                          and s.azure_speech_key.get_secret_value().strip()),
             "fake": "fake" in rt.adapters,
         },
         "local_destinations": local,

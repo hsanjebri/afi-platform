@@ -30,6 +30,20 @@ models:
     operations: [embed]
     dimensions: 1024
     to_confirm: true
+  - id: azure.stt
+    provider: azure
+    name: short-audio-v1          # provider-side name, to confirm with the key holder
+    clearance: internal
+    operations: [transcribe]
+    enabled: true
+    to_confirm: true
+  - id: azure.tts
+    provider: azure
+    name: neural-tts-v1
+    clearance: internal
+    operations: [speak]
+    enabled: true
+    to_confirm: true
 tasks:
   - {task: proc.legal_qa, operation: generate, priority: live, model: lunaroute.chat, fallbacks: [ollama.chat]}
   - {task: proc.summarise, operation: generate, priority: background, model: lunaroute.chat, fallbacks: [ollama.chat]}
@@ -39,3 +53,5 @@ tasks:
   - {task: language.detect, operation: decide, priority: live, model: lunaroute.chat, fallbacks: [ollama.chat]}
   - {task: language.rewrite_reply, operation: generate, priority: live, model: lunaroute.chat, fallbacks: [ollama.chat]}
   - {task: language.arabizi_refine, operation: generate, priority: live, model: lunaroute.chat, fallbacks: [ollama.chat]}
+  - {task: voice.transcribe, operation: transcribe, priority: live, model: azure.stt, fallbacks: []}
+  - {task: voice.speak, operation: speak, priority: live, model: azure.tts, fallbacks: []}
