@@ -1,0 +1,81 @@
+"""Contract nature and category, from the tender's classification or the question's fixed fr/ar lexicons."""
+import re
+from typing import Literal
+
+from pydantic import BaseModel
+
+from modules.proc_assistant.models import Category, Nature
+from modules.proc_assistant.texts import normalise
+
+
+def _lexicon(*patterns: str) -> re.Pattern[str]:
+    """Whole words, with the Arabic one-letter prefixes and the definite article allowed."""
+    body = "|".join(normalise(p) for p in patterns)
+    return re.compile(rf"(?<!\w)(?:وال|بال|لل|ال|و|ب|ل)?(?:{body})(?!\w)")
+
+
+_NATURES: dict[Nature, re.Pattern[str]] = {
+    "works": _lexicon("travaux", "أشغال"),
+    "supplies": _lexicon("fournitures?", "acquisitions?", "تزويد", "اقتناء"),
+    # "service" alone names an organisational unit ("service des marchés"): only unambiguous forms count
+    "services": _lexicon("prestations?", "marché de services?", r"services d(?:e|u|es)(?!\w)", r"services d'\w+", "خدمات"),
+    "studies": _lexicon("études?", "دراسة", "دراسات"),
+}
+_NON_IT = _lexicon("non informatiques?", "hors informatique", "غير إعلامية")
+_IT = _lexicon("informatiques?", r"télécom\w*", "logiciels?", "إعلامية", "اتصالات")
+
+_TENDER_KINDS: dict[str, Nature] = {"works": "works", "study": "studies"}
+
+
+class NatureResult(BaseModel):
+    nature: Nature | None = None
+    category: Category | None = None
+    source: Literal["tender", "question", "unknown"] = "unknown"
+    question_nature: Nature | None = None
+    tender_nature: Nature | None = None
+
+
+def detect_nature(question: str) -> Nature | None:
+    """The one nature the question names; None when it names none or several."""
+    text = normalise(question)
+    found = [nature for nature, pattern in _NATURES.items() if pattern.search(text)]
+    return found[0] if len(found) == 1 else None
+
+
+def detect_it(question: str) -> bool | None:
+    """True for an IT or telecom marker, False for a non-IT marker, None for none or both."""
+    text = normalise(question)
+    non_it = bool(_NON_IT.search(text))
+    it = bool(_IT.search(_NON_IT.sub(" ", text)))
+    if non_it == it:
+        return None
+    return it
+
+
+def nature_of_tender_kind(kind: str | None) -> Nature | None:
+    """The tracking sheet's kind as a nature; supplies and services share one kind there, so they stay unknown."""
+    return _TENDER_KINDS.get(kind or "")
+
+
+def category_of(nature: Nature | None, it: bool | None) -> Category | None:
+    """The article 50 category; supplies and studies need an IT or non-IT marker."""
+    if nature == "works":
+        return "works"
+    if nature == "services":
+        return "other_supplies_and_services"
+    if nature in ("supplies", "studies") and it is not None:
+        if nature == "supplies":
+            return "it_telecom_studies_and_supplies" if it else "other_supplies_and_services"
+        return "it_telecom_studies_and_supplies" if it else "other_studies"
+    return None
+
+
+def resolve(question: str, tender_kind: str | None = None) -> NatureResult:
+    """The tender's nature wins over the question's; a disagreement shows in both fields."""
+    question_nature = detect_nature(question)
+    tender_nature = nature_of_tender_kind(tender_kind)
+    nature = tender_nature or question_nature
+    source: Literal["tender", "question", "unknown"] = (
+        "tender" if tender_nature else "question" if question_nature else "unknown")
+    return NatureResult(nature=nature, category=category_of(nature, detect_it(question)), source=source,
+                        question_nature=question_nature, tender_nature=tender_nature)
