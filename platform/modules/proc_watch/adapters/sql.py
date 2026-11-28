@@ -19,11 +19,13 @@ from sqlalchemy.exc import IntegrityError, ProgrammingError
 from kernel.db import get_engine
 from modules.proc_watch.contract import (
     SCHEMA,
+    SUMMARY_MAX_CHARS,
     Actor,
     ChangeField,
     Decision,
     ItemChange,
     ItemNotFound,
+    ItemSummary,
     ItemStatus,
     PortalEntry,
     RunReport,
@@ -46,8 +48,16 @@ runs = Table(
     Column("items_known", Integer, nullable=False),
     Column("items_failed", Integer, nullable=False),
     Column("changes_noted", Integer, nullable=False),
+    Column("summaries_kept", Integer, nullable=False, server_default="0"),
+    Column("summaries_refused", Integer, nullable=False, server_default="0"),
+    Column("summaries_unavailable", Integer, nullable=False, server_default="0"),
+    Column("summaries_skipped", Integer, nullable=False, server_default="0"),
     Column("failures", JSONB, nullable=False),
     CheckConstraint("status IN ('running', 'ok', 'partial', 'failed', 'disabled', 'busy')", name="ck_runs_status"),
+    CheckConstraint("summaries_kept >= 0", name="ck_runs_summaries_kept"),
+    CheckConstraint("summaries_refused >= 0", name="ck_runs_summaries_refused"),
+    CheckConstraint("summaries_unavailable >= 0", name="ck_runs_summaries_unavailable"),
+    CheckConstraint("summaries_skipped >= 0", name="ck_runs_summaries_skipped"),
 )
 
 items = Table(
@@ -85,8 +95,17 @@ item_changes = Table(
     Index("ix_item_changes_item_id", "item_id", "id"),
 )
 
+summaries = Table(
+    "summaries", metadata,
+    Column("item_id", BigInteger, ForeignKey(f"{SCHEMA}.items.id"), primary_key=True),
+    Column("text", Text, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    CheckConstraint(f"char_length(text) BETWEEN 1 AND {SUMMARY_MAX_CHARS}", name="ck_summaries_text"),
+)
+
 _RUN_COUNTS = ("pages_planned", "pages_read", "rows_seen", "items_new", "items_known", "items_failed",
-               "changes_noted")
+               "changes_noted", "summaries_kept", "summaries_refused", "summaries_unavailable",
+               "summaries_skipped")
 
 
 @contextmanager
@@ -108,13 +127,13 @@ def _to_run(row) -> RunReport:
                      failures=row.failures, **{k: getattr(row, k) for k in _RUN_COUNTS})
 
 
-def _to_item(row, changes: list[ItemChange]) -> WatchItem:
+def _to_item(row, changes: list[ItemChange], summary: ItemSummary | None = None) -> WatchItem:
     return WatchItem(
         id=row.id, link=row.link, title=row.title, reference=row.reference,
         published_on_text=row.published_on_text, published_on=row.published_on, excerpt=row.excerpt,
         first_seen_at=row.first_seen_at, run_id=row.run_id, status=row.status, changes=changes,
         decided_by_id=row.decided_by_id, decided_by=row.decided_by_name, decided_at=row.decided_at,
-        decision_note=row.decision_note)
+        decision_note=row.decision_note, summary=summary)
 
 
 def _items_with_changes(conn, rows) -> list[WatchItem]:
@@ -123,7 +142,11 @@ def _items_with_changes(conn, rows) -> list[WatchItem]:
         for c in conn.execute(select(item_changes).where(item_changes.c.item_id.in_(list(by_item)))
                               .order_by(item_changes.c.id)):
             by_item[c.item_id].append(ItemChange(field=c.field, value=c.value, seen_at=c.seen_at, run_id=c.run_id))
-    return [_to_item(r, by_item[r.id]) for r in rows]
+    summary_by_item: dict[int, ItemSummary] = {}
+    if by_item:
+        for sm in conn.execute(select(summaries).where(summaries.c.item_id.in_(list(by_item)))):
+            summary_by_item[sm.item_id] = ItemSummary(text=sm.text, created_at=sm.created_at)
+    return [_to_item(r, by_item[r.id], summary_by_item.get(r.id)) for r in rows]
 
 
 class SqlWatchStore:
@@ -217,6 +240,18 @@ class SqlWatchStore:
         with _guard(), self.engine.connect() as conn:
             row = conn.execute(select(items).where(items.c.id == item_id)).first()
             return None if row is None else _items_with_changes(conn, [row])[0]
+
+    def insert_summary(self, item_id: int, text: str, at: datetime) -> bool:
+        try:
+            with _guard(), self.engine.begin() as conn:
+                done = conn.execute(pg_insert(summaries).values(item_id=item_id, text=text, created_at=at)
+                                    .on_conflict_do_nothing(index_elements=["item_id"])
+                                    .returning(summaries.c.item_id)).first()
+        except IntegrityError as exc:  # an unknown item (foreign key) or a text outside 1 to 600 characters
+            if isinstance(exc.orig, (psycopg.errors.ForeignKeyViolation, psycopg.errors.CheckViolation)):
+                raise StoreRefused() from None
+            raise
+        return done is not None
 
     def count_pending(self) -> int:
         with _guard(), self.engine.connect() as conn:

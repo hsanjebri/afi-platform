@@ -10,7 +10,7 @@ from functools import lru_cache
 from typing import NamedTuple
 
 from modules.agent.contract import WHITESPACE_OK
-from modules.proc_assistant import lexicon
+from modules.grounding import lexicon
 
 NUMBER_WORD = "number_word"
 VAGUE_QUANTITY = "vague_quantity"

@@ -22,7 +22,8 @@ nouvel avis à une personne. Elle est **désactivée par défaut** (`WATCH_ENABL
 - Elle n'envoie rien et ne contacte personne.
 - Les pages lues sont des données, jamais des instructions : rien de ce qu'elles contiennent ne change le
   comportement de la veille. Seuls les liens de l'hôte configuré sont retenus.
-- Aucun modèle n'intervient : le résumé du jour (« digest ») est construit par le code.
+- Elle ne remplace **jamais** un champ lu sur le portail : titre, référence, date et lien restent tels quels ; un résumé s'affiche à côté, jamais à la place.
+- Le résumé du jour (« digest ») est construit par le code ; seul le résumé facultatif d'un avis (voir ci-dessous) est écrit par un modèle.
 
 ## Balisage supposé, non confirmé
 
@@ -58,8 +59,29 @@ le corpus reste `rassed import-legal`, lancé par une personne, sur un fichier q
 ## Digest
 
 Le digest du dernier passage terminé liste les éléments vus pour la première fois (titre, référence, date,
-lien). Il est construit par le code, sans modèle, et exposé par `GET /watch/items`. Les résumés écrits par un
-modèle font l'objet d'une demande de suivi séparée ; ils ne font pas partie de ce module.
+lien). Il est construit par le code et exposé par `GET /watch/items`.
+
+## Résumé facultatif d'un avis
+
+Pour chaque nouvel avis, la veille peut demander à un modèle un résumé de une ou deux phrases. C'est un texte
+**généré**, étiqueté « Résumé rédigé par un modèle, à valider » (et son équivalent arabe) ; il ne change ni le
+statut d'un avis, ni ses champs lus, ni le journal d'audit, et il survit à une décision.
+
+- **Quand il est gardé.** Après la lecture des pages (jamais avant, donc jamais au détriment d'une page), pour les
+  seuls avis créés pendant ce passage, dans le délai du passage. Le texte est gardé tel quel (1 à 600 caractères)
+  seulement si le contrôle partagé du module `grounding` (`source_problems`) ne trouve ni quantité, ni date, ni mois,
+  ni jour, ni numéro d'article, ni lien, ni nombre écrit en toutes lettres qui ne figure pas à l'identique dans le
+  titre, la référence, la date ou l'extrait de l'avis. Sinon il est refusé et jeté, jamais corrigé ni tronqué.
+- **Sans modèle, sans erreur.** Si aucun modèle local n'est disponible, ou s'il échoue ou dépasse le délai, l'avis
+  n'a pas de résumé ; le statut du passage ne change pas.
+- **Où et comment.** Tâche `proc.watch_summary` du module `inference`, modèle local uniquement (`ollama.chat`, sans
+  repli, une seule tentative). Le texte de l'avis est expurgé des données personnelles, puis encadré comme donnée
+  non fiable ; il est étiqueté public.
+- **Réglages.** `WATCH_MAX_SUMMARIES` : nombre maximal d'appels par passage (0 à 200, défaut 20 ; 0 = aucun
+  résumé) ; `WATCH_SUMMARY_SECONDS` : attente maximale par appel (1 à 60, défaut 20).
+- **Compteurs du rapport de passage.** `summaries_kept` (gardés), `summaries_refused` (refusés par le contrôle),
+  `summaries_unavailable` (modèle absent, en échec ou trop lent), `summaries_skipped` (non tentés : limite atteinte,
+  délai écoulé, ou appel précédent trop lent). Leur somme est égale à `items_new`. Aucun n'est un échec du passage.
 
 ## Ligne de santé
 
@@ -75,5 +97,6 @@ Voir le tableau des variables d'environnement du `README.md` racine (`WATCH_*`).
 
 ## Tests
 
-`pytest modules/proc_watch app/tests/test_watch_job.py app/tests/test_api_watch.py`. Aucun test ne contacte un
+`pytest modules/proc_watch app/tests/test_watch_job.py app/tests/test_api_watch.py
+app/tests/test_watch_summaries_end_to_end.py`. Aucun test ne contacte un
 réseau : les pages viennent de fichiers fictifs et d'un serveur local sur 127.0.0.1.

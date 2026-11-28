@@ -1,0 +1,7 @@
+PREFIX dal: <https://afi-platform.invalid/dalila/ontology#>
+SELECT DISTINCT ?code WHERE {
+  ?zone a dal:Zone ;
+        dal:zoneCode ?code ;
+        (dal:hasInfrastructureInfo|dal:hasUtilityInfo|dal:hasServiceInfo) ?concept .
+}
+ORDER BY ?code

@@ -2,8 +2,8 @@ import time
 
 import pytest
 
-from modules.proc_assistant import lexicon
-from modules.proc_assistant.numerals import (
+from modules.grounding import lexicon
+from modules.grounding.numerals import (
     arabic_candidates,
     arabizi_candidates,
     is_number_word,
@@ -13,7 +13,7 @@ from modules.proc_assistant.numerals import (
     normalise_latin,
     word_problems,
 )
-from modules.proc_assistant.tests import number_forms
+from modules.grounding.tests import number_forms
 
 AR_CARRIER = "الوضع الحالي للملف"
 FR_CARRIER = "Le dossier est complet"
