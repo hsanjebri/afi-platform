@@ -122,7 +122,7 @@ _AMOUNT_WORDS = (r"dt|tnd|dinars?|د\.ت|د|دينار|دنانير|الف|ال�
                  r"euros?|dollars?|usd|eur|hors\s+taxes?|hors\s+tva|toutes\s+taxes|"
                  r"(?:بال|لل|وال|ال|[وبل])?(?:دينار|دنانير|د\.ت)|din\w*|dn\w*|دن\w*|دين\w*|tdn|dnr|d\.t|d\s?t|mil|alef|alaf|laf|milliers?|آلاف")
 _CURRENCY_SIGN = "[€$£]"
-_PERCENT_AFTER = re.compile(rf"^\s*(?:%|٪|pour\s?cents?{_NOT_ALNUM_AFTER}|pourcents?{_NOT_ALNUM_AFTER}|"
+_PERCENT_AFTER = re.compile(rf"^\s*(?:%|٪|per\s?cents?{_NOT_ALNUM_AFTER}|percents?{_NOT_ALNUM_AFTER}|pct{_NOT_ALNUM_AFTER}|pour\s?cents?{_NOT_ALNUM_AFTER}|pourcents?{_NOT_ALNUM_AFTER}|"
                             rf"(?:[بف]ال|في\s+ال)(?:ماية|مية|مايه|ميه){_NOT_ALNUM_AFTER})")  # folded: the hamza of مائة/مئة is dropped
 # up to two filler tokens may sit between a number and its currency word; a comma, "et", "and", "و" or ";" is not one
 _FILLER_WORDS = (r"tunisian|tunisiens?|tunisiennes?|تونسي|تونسية|التونسي|التونسية|in|en|of|de|بال")

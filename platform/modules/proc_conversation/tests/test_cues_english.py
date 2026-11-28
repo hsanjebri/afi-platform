@@ -84,3 +84,12 @@ def test_currency_after_filler_words_is_an_amount(question):
 ])
 def test_filler_window_stops_at_clause_separators(question, tenders):
     assert read_cues(question).tenders == tenders
+
+
+@pytest.mark.parametrize("question", ["tender 12, done at 40 percent", "tender 12, done at 40 per cent",
+                                      "tender 12, done at 40 pct"])
+def test_english_percent_word_is_a_percent_never_amount_or_bare(question):
+    cues = read_cues(question)
+    assert cues.tenders == (12,)
+    assert cues.has_percent is True
+    assert cues.has_amount is False and cues.has_bare is False
