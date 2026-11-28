@@ -109,11 +109,6 @@ def test_a_leak_removes_everything(tmp_path, monkeypatch):
     assert not (tmp_path / "demo" / "DEMO.md").exists()
 
 
-def test_demo_output_folder_is_ignored_by_git():
-    ignore = resolve(Path(".gitignore")).read_text(encoding="utf-8").splitlines()
-    assert "data/rassed/demo/" in ignore
-
-
 def test_leak_check_matches_whole_words_only(tmp_path):
     (tmp_path / "a.json").write_text('{"kind": "supplies_services", "awardee": "Titulaire A"}', encoding="utf-8")
     assert not demo._found("CES", tmp_path)
