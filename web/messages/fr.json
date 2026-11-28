@@ -510,12 +510,12 @@
         "expired": "Offres expirées, contrat non signé",
         "steps": {
           "tuneps_insertion": "insertion sur TUNEPS",
-          "opening": "ouverture des plis",
-          "sent_for_evaluation": "envoi en évaluation",
-          "evaluation_report": "rapport d’évaluation",
+          "opening": "ouverture des offres",
+          "sent_for_evaluation": "envoi pour évaluation",
+          "evaluation_report": "évaluation des offres",
           "commission_submission": "passage en commission",
-          "board_date": "séance du conseil d’administration",
-          "signature_date": "signature du contrat"
+          "board_date": "conseil d'administration",
+          "signature_date": "signature"
         }
       }
     },

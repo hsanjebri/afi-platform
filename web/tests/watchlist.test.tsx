@@ -182,11 +182,11 @@ describe("Watchlist", () => {
   it("shows the blocking step next to the risk and in the table", () => {
     const list = data([row(1, { blocking_step: "evaluation_report" })]);
     const frHtml = render(list, "fr");
-    expect(frHtml).toContain('<span class="watch-step">Étape bloquante : rapport d’évaluation</span>');
-    expect(rowCellsFromHtml(frHtml, "lot-1")[7]).toBe("Étape bloquante : rapport d’évaluation");
+    expect(frHtml).toContain('<span class="watch-step">Étape bloquante : évaluation des offres</span>');
+    expect(rowCellsFromHtml(frHtml, "lot-1")[7]).toBe("Étape bloquante : évaluation des offres");
     const arHtml = render(list, "ar");
-    expect(arHtml).toContain('<span class="watch-step">المرحلة المعطلة : تقرير التقييم</span>');
-    expect(rowCellsFromHtml(arHtml, "lot-1")[7]).toBe("المرحلة المعطلة : تقرير التقييم");
+    expect(arHtml).toContain('<span class="watch-step">المرحلة المعطلة : تقييم العروض</span>');
+    expect(rowCellsFromHtml(arHtml, "lot-1")[7]).toBe("المرحلة المعطلة : تقييم العروض");
   });
 
   it("shows no blocking line for a computed row without a step", () => {

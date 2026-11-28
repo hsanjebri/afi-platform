@@ -22,21 +22,21 @@ function translator(locale: AppLocale) {
 
 const FR: Record<string, string> = {
   tuneps_insertion: "Étape bloquante : insertion sur TUNEPS",
-  opening: "Étape bloquante : ouverture des plis",
-  sent_for_evaluation: "Étape bloquante : envoi en évaluation",
-  evaluation_report: "Étape bloquante : rapport d’évaluation",
+  opening: "Étape bloquante : ouverture des offres",
+  sent_for_evaluation: "Étape bloquante : envoi pour évaluation",
+  evaluation_report: "Étape bloquante : évaluation des offres",
   commission_submission: "Étape bloquante : passage en commission",
-  board_date: "Étape bloquante : séance du conseil d’administration",
-  signature_date: "Étape bloquante : signature du contrat",
+  board_date: "Étape bloquante : conseil d'administration",
+  signature_date: "Étape bloquante : signature",
 };
 const AR: Record<string, string> = {
-  tuneps_insertion: "المرحلة المعطلة : الإدراج في منظومة تونبس",
-  opening: "المرحلة المعطلة : فتح الظروف",
+  tuneps_insertion: "المرحلة المعطلة : النشر على تونيبس",
+  opening: "المرحلة المعطلة : فتح العروض",
   sent_for_evaluation: "المرحلة المعطلة : الإحالة على التقييم",
-  evaluation_report: "المرحلة المعطلة : تقرير التقييم",
+  evaluation_report: "المرحلة المعطلة : تقييم العروض",
   commission_submission: "المرحلة المعطلة : العرض على اللجنة",
-  board_date: "المرحلة المعطلة : جلسة مجلس الإدارة",
-  signature_date: "المرحلة المعطلة : إمضاء العقد",
+  board_date: "المرحلة المعطلة : مجلس الإدارة",
+  signature_date: "المرحلة المعطلة : التوقيع",
 };
 const EXPIRED = {
   fr: "Offres expirées, contrat non signé",
@@ -62,6 +62,22 @@ describe("blockingText", () => {
     expect([...BLOCKING_STEPS]).toEqual(steps);
     for (const catalogue of [fr, ar]) {
       expect(Object.keys(catalogue.charts.watchlist.blocking.steps)).toEqual(steps);
+    }
+  });
+
+  it("names every step as the briefing does, in fr and ar", () => {
+    const source = readFileSync(resolve(__dirname, "../../platform/modules/proc_assistant/labels.py"), "utf-8");
+    const block = /^STEP: dict\[str, dict\[str, str\]\] = \{([\s\S]*?)^\}/m.exec(source);
+    expect(block, "STEP = {...} not found in labels.py").not.toBeNull();
+    const briefing = new Map<string, { fr: string; ar: string }>();
+    for (const m of block![1].matchAll(/"([a-z_]+)": \{"fr": "([^"]*)", "ar": "([^"]*)"\}/g)) {
+      briefing.set(m[1], { fr: m[2], ar: m[3] });
+    }
+    for (const code of BLOCKING_STEPS) {
+      const label = briefing.get(code);
+      expect(label, `no briefing label for ${code}`).toBeDefined();
+      expect(fr.charts.watchlist.blocking.steps[code as keyof typeof fr.charts.watchlist.blocking.steps]).toBe(label!.fr);
+      expect(ar.charts.watchlist.blocking.steps[code as keyof typeof ar.charts.watchlist.blocking.steps]).toBe(label!.ar);
     }
   });
 

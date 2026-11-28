@@ -509,13 +509,13 @@
         "label": "المرحلة المعطلة : {step}",
         "expired": "انقضت صلاحية العروض دون إمضاء العقد",
         "steps": {
-          "tuneps_insertion": "الإدراج في منظومة تونبس",
-          "opening": "فتح الظروف",
+          "tuneps_insertion": "النشر على تونيبس",
+          "opening": "فتح العروض",
           "sent_for_evaluation": "الإحالة على التقييم",
-          "evaluation_report": "تقرير التقييم",
+          "evaluation_report": "تقييم العروض",
           "commission_submission": "العرض على اللجنة",
-          "board_date": "جلسة مجلس الإدارة",
-          "signature_date": "إمضاء العقد"
+          "board_date": "مجلس الإدارة",
+          "signature_date": "التوقيع"
         }
       }
     },
