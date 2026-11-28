@@ -1,13 +1,13 @@
 # Dalila: project study PDF
 
 - **Issue:** #42 (kata `62bx`)
-- **Status:** Draft, reworked after audit round 1 (rulings on #42)
+- **Status:** Draft, reworked after audit rounds 1 and 2 (rulings on #42); rebased on `3501cb4`
 - **Kind / product:** features · dalila
 - **Modules touched:** new `platform/modules/dalila_study`; small edits in `platform/app/api.py`,
   `platform/app/access.py`, `platform/app/tests/test_access.py`, `platform/pyproject.toml`, `.gitattributes`,
   `scripts/docker/smoke.sh`
 - **Plan item:** D2-06 (phase 2, wave 3)
-- **Base:** `origin/main` at `3be622e`
+- **Base:** `origin/main`, planned at `3be622e`, rebased onto `3501cb4` (after #185)
 - **Branch / worktree:** `issue-42-dalila-project-study-pdf`, `../AFI-wt/issue-42-dalila-project-study-pdf`
 - **Date:** 2026-11-28
 
@@ -80,7 +80,7 @@ Everything below was read on a worktree of `origin/main` at `3be622e`.
   `default-jre-headless` installed with `--no-install-recommends`. No font package, no Pango, no cairo.
 - `platform/modules/proc_drafts/adapters/http.py:89-99` is the only binary route: `Response(data,
   media_type=DOCX, headers={"Content-Disposition": f'attachment; filename="{name}"'})`.
-- `platform/app/api.py:15-31` imports one router per module; `:64-68` includes each with
+- `platform/app/api.py:15-31` imports one router per module; `:67-71` (after the rebase) includes each with
   `dependencies=[Depends(enforce_access)]`.
 - `platform/app/access.py:11-13` rules `PUBLIC`, `ANY_SESSION`, `DENY`; `POLICY` keyed by `(method, template)`;
   `enforce_access` denies any unlisted route. The only PUBLIC routes are `/`, `/health`, `/ready`,
@@ -91,7 +91,7 @@ Everything below was read on a worktree of `origin/main` at `3be622e`.
   PUBLIC routes are excluded from the guarded parametrised tests (`GUARDED`).
 - `platform/app/tests/test_architecture.py:15-19`: every directory in `platform/modules` must have
   `__init__.py`, `contract.py`, `service.py`, `tests/__init__.py`. `:10-12` runs import-linter in pytest; the
-  independence list is `platform/pyproject.toml:78-89` (a new module must be added by hand).
+  independence list is `platform/pyproject.toml:79-95` after the rebase (a new module must be added by hand).
 - `app/api.py:34-48` `MODULES` and `access.py:36-42` `_HEALTH_MODULES` are optional: `dalila_tools` is in
   neither and has no router.
 - CI (`.github/workflows/tests.yml`): 4 platform shards with `AFI_TESTS_FORBID_SKIPS=1` (`:21`); PostgreSQL
@@ -124,6 +124,23 @@ Everything below was read on a worktree of `origin/main` at `3be622e`.
 - `scripts/docker/smoke.sh:220-241` is the ontology step run by the images job inside the `api` container
   (`sc exec -T api python -m modules.dalila_ontology ...`); `:243` starts the refusals step. No open pull request
   edits `smoke.sh`.
+
+**Added after audit round 2 (rebased onto `3501cb4`, which merged #185):**
+
+- `platform/app/tests/test_schema_isolation.py:159-175`: every module, even one with `SCHEMA = None`, needs a
+  `migrations/` folder with exactly one root revision named `<module>_0001`; `dalila_tools` meets it with a
+  schema-only `migrations/dalila_tools_0001_schema.py`. Migrations are discovered by folder
+  (`kernel/migrations/__init__.py:36-44`), and `kernel/tests/test_migrations_all.py:34` expects
+  `{"alembic_version"}` in each owner's schema, so nothing else needs registering.
+- Zone codes are `BigInteger` (`dalila_data/migrations/dalila_data_0002_tables.py:52`, `:78`); lot ids are
+  `Integer` (`:77`).
+- The guards scanner treats a number followed by a currency word as an amount and skips identifier detection on
+  it (`guards/detectors.py:122-128`); personal-data redaction drops amount findings (`guards/scanner.py:124-128`).
+  The red team showed `Zone +216 71 234 567 TND` passes with `removed={}`. Bare personal names are not detected
+  without `known_names`.
+- After the rebase: `app/api.py:67-70` is the router tuple; `app/tests/test_access.py:273` the length
+  assertion; `platform/pyproject.toml:10-37` the dependencies, `:52-57` package-data, `:79-95` the import-linter
+  independence list.
 
 **What does not exist:**
 
@@ -188,11 +205,18 @@ Spikes were run outside the repository with fpdf2 2.9.0, uharfbuzz 0.57.0, fontt
      of ranked lots) and lot numbers.
    - At compose time, each of these strings goes through `modules.guards.contract.redact_personal_data` after
      Unicode bidi control characters (U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069) are removed.
-   - If any `removed` count is above zero, the value is dropped. A zone's two names are dropped together, and
+   - **Publication filter (round-2 ruling 1).** A copied string is printed only if the guards scan finds
+     nothing **and** it holds no run of 6 or more digits, counted ignoring spaces, dots, dashes, slashes,
+     parentheses and a leading `+` between the digits (any Unicode decimal digit counts, Arabic-Indic included),
+     whatever word follows the number (a currency word such as `TND`, `DT`, `د.ت` does not stop the count).
+     Implemented as `publishable(value) -> bool` in `service.py`.
+   - If the scan finds anything or the digit rule trips, the value is dropped. A zone's two names are dropped together, and
      the zone is printed as "Zone {code}" with the label "nom masqué" (ar and en equivalents). A lot number is
      printed as "Lot {lot_id}" with the same label. The model records this in `name_masked` / `number_masked`.
    - If guards raises, the study is refused: `StudyUnavailable("guards_unavailable")`. It never falls back to
      the raw value.
+   - **Accepted residual risk:** a bare personal name with no identifier cannot be detected. Zone names are
+     AFI's public designations of industrial zones; this risk is stated in the README and in the PR notes below.
    - Never printed: service names, facility names, amenity labels and values, document names, prices
      (`unit_price`, `private_price`, `price_rate`), raw codes (`state_code`, `step_code`, `valid_code`,
      `nature_code`, `zone_type`, `regional_development`, `governorate_id`), row citations, run ids, digests and
@@ -210,16 +234,29 @@ Spikes were run outside the repository with fpdf2 2.9.0, uharfbuzz 0.57.0, fontt
    - It wraps logical text greedily at spaces to the cell width, breaking an over-long word by characters.
    - It computes each line's embedding levels with `fpdf.bidi.BidiParagraph(line, base_direction=RTL for ar,
      LTR otherwise)`.
-   - It cuts the line into runs of equal level, and splits leading and trailing whitespace into their own runs.
-     A whitespace run takes the lower of its neighbours' levels.
+   - The levels already resolve paired brackets (UAX #9 rule N0, `BidiParagraph.pair_brackets`), so in
+     `المنطقة (ABC DEF) 12` both brackets take the Arabic level.
+   - It cuts the line into runs of equal level, and splits whitespace into its own pieces; a whitespace piece
+     takes the lower of its neighbours' levels. **Inside an odd-level run it further splits every word into
+     chunks of strong right-to-left characters (bidi class `R` or `AL`) and chunks of everything else**
+     (brackets, quotes, punctuation, digits glued to Arabic), each drawn as its own cell. Without this split, a
+     round-2 probe extracted `المنطقة (ABC DEF) 12` as `( المنطقةABC DEF) 12`; with it, a spike over 21 fixtures
+     (brackets, double brackets, an unclosed bracket, «», straight quotes, Arabic comma, semicolon and question
+     mark, a trailing full stop, a slash and hyphen code, a decimal) extracted all 21 exactly.
    - It orders runs visually with UAX #9 rule L2: from the highest level down to the lowest odd level, it
      reverses every maximal sequence at that level or above.
-   - It measures each run with its own shaping direction (odd level: `rtl/arab/ar`; even level and whitespace:
-     `ltr/latn`), and gives each run its x from the visual order and the alignment (right for `ar`, left
-     otherwise).
+   - It measures each piece with its own shaping direction (odd level: `rtl/arab/ar`, so HarfBuzz mirrors a
+     bracket drawn at an odd level; even level and whitespace: `ltr/latn`), and gives each piece its x from the
+     visual order and the alignment (right for `ar`, left otherwise).
    - It **draws the runs in logical order** at those x positions.
    - So the page looks as UBA orders it, while the content stream, and therefore the extracted text, keeps
      logical order. `ar` documents also set `/Lang (ar)`.
+   - **Round-trip guard for data-borne values (round-2 ruling 2).** Zone names and lot numbers are drawn with
+     `draw_value`, which first renders the value alone on a scratch page and checks that pypdf extracts it
+     exactly (whitespace-normalised). If it does not, the value is drawn as an **isolated LTR cell**: its own
+     line, laid out by the same primitive with base `ltr`, checked the same way. If that fails too, the value is
+     not printed and the renderer prints the code with the "nom masqué" label. Labels need no runtime check:
+     `test_labels.py` round-trips every Arabic label.
 5. **Determinism, including across environments (ruling 3).**
    - Fixed metadata: `CreationDate` at 2026-01-01T00:00:00Z, fixed `Producer`, `Creator` and `Author`, and the
      title from the label table. There is no `ModDate`, and no date or time anywhere in the content.
@@ -302,6 +339,7 @@ the dispatching session's gates between waves.
   - `modules/dalila_study/README.md`
   - `modules/dalila_study/tests/__init__.py`
   - `modules/dalila_study/tests/test_contract.py`
+  - `modules/dalila_study/migrations/dalila_study_0001_schema.py`
   - `modules/dalila_study/fonts/DejaVuSans.ttf`
   - `modules/dalila_study/fonts/LICENSE-DejaVu.txt`
   - `platform/pyproject.toml`
@@ -312,7 +350,7 @@ the dispatching session's gates between waves.
       with one comment: "project study PDF (dalila_study): renderer, Arabic shaping, font subsetting; exact
       pins keep its bytes stable";
     - add `"modules.dalila_study" = ["fonts/*.ttf", "fonts/*.txt"]` to `[tool.setuptools.package-data]`;
-    - add `"modules.dalila_study",` to the import-linter independence list (`pyproject.toml:78-89`).
+    - add `"modules.dalila_study",` to the import-linter independence list (`pyproject.toml:79-95`).
   - `.gitattributes`: add `*.ttf binary`.
   - Fonts:
     - Run `cp /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf modules/dalila_study/fonts/` and
@@ -321,12 +359,13 @@ the dispatching session's gates between waves.
     - If the file is absent or the hash differs, stop and report. Do not download another version.
   - `contract.py`. Models are frozen with `extra="forbid"`, as in `dalila_tools/models.py`.
     - Constants: `SCHEMA = None`, `StudyLanguage = Literal["fr", "ar", "en"]`, `LANGUAGES = ("fr", "ar", "en")`,
-      `MAX_ID = 2_147_483_647`.
+      `MAX_LOT_ID = 2_147_483_647` (lot ids are `Integer`), `MAX_ZONE_CODE = 9_223_372_036_854_775_807`
+      (zone codes are `BigInteger`).
     - `StudyRequest`:
-      - `lot_id: int | None` and `zone_code: int | None`, each `ge=0, le=MAX_ID`; a model validator requires
-        exactly one of them;
+      - `lot_id: int | None` (`ge=0, le=MAX_LOT_ID`) and `zone_code: int | None` (`ge=0, le=MAX_ZONE_CODE`); a
+        model validator requires exactly one of them;
       - `lang: StudyLanguage`;
-      - `requested_area: int | None`, `ge=1, le=MAX_ID`.
+      - `requested_area: int | None`, `ge=1, le=MAX_LOT_ID`.
     - Language-neutral content models:
       - `StudyZone`: code, name_fr, name_ar, name_masked: bool, area_total, area_to_develop, created_year,
         sanitized, sanitation_year, lot_count, direct_jobs;
@@ -362,24 +401,31 @@ the dispatching session's gates between waves.
       - `health()` calls `render.health()`.
   - `service.py` placeholder: `compose_study` raises `NotImplementedError`. U2 replaces it. It exists so that
     `app/tests/test_architecture.py:15-19` passes after wave 1.
+  - `migrations/dalila_study_0001_schema.py` (round-2 ruling 3): a schema-only root revision copied from the
+    shape of `dalila_tools/migrations/dalila_tools_0001_schema.py`: `revision = "dalila_study_0001"`,
+    `down_revision = None`, `SCHEMA = "dalila_study"`, `upgrade()` creates the schema if absent, `downgrade()`
+    drops nothing. No table.
   - `README.md`, in French:
     - the purpose;
     - rules 1 to 9, one line each;
     - the library choice and the three pins;
     - the font and its licence;
     - **the note that the Arabic labels await review by an Arabic-speaking colleague** (ruling 8);
+    - **the accepted residual risk of the publication filter**: a bare personal name without an identifier
+      cannot be detected; zone names are AFI's public designations (round-2 ruling 1);
     - how to run the golden check.
 - **Tests:** `modules/dalila_study/tests/test_contract.py`:
   - `test_request_needs_exactly_one_subject`: none, both, and each alone;
-  - `test_request_bounds`: lot_id `-1` refused, `0` and `MAX_ID` accepted, `MAX_ID + 1` refused; requested_area
-    `0` refused, `1` accepted;
+  - `test_request_bounds`: lot_id `-1` refused, `0` and `MAX_LOT_ID` accepted, `MAX_LOT_ID + 1` refused;
+    zone_code `MAX_LOT_ID + 1` and `MAX_ZONE_CODE` accepted, `MAX_ZONE_CODE + 1` refused; requested_area `0`
+    refused, `1` accepted;
   - `test_request_language_closed`: `"de"` refused;
   - `test_models_are_frozen_and_closed`: an extra field is refused;
   - `test_simulated_flags`: synthetic only gives footer and ranking; weights only gives ranking but no footer;
     neither gives nothing;
   - `test_font_is_the_pinned_file`: the sha256 matches and the licence file exists.
 - **Done when:** `cd platform && pytest modules/dalila_study/tests/test_contract.py
-  app/tests/test_architecture.py -rs` is green. The dispatching session then reinstalls the test environment
+  app/tests/test_architecture.py app/tests/test_schema_isolation.py -rs` is green. The dispatching session then reinstalls the test environment
   (`pip install -e ".[dev]"`) before wave 2, since there are three new pins.
 
 ### U2: composing the study (visibility, scan, mapping)
@@ -405,8 +451,8 @@ the dispatching session's gates between waves.
     5. `check_incentives(area_needed=request.requested_area, zone_code=<subject zone>)`.
     6. The data-version check of rule 6.
     7. The mapping into U1's models, copying only the fields rule 2 allows.
-    8. The scan of rule 2 on every zone name and lot number that is kept: the subject zone, the subject lot, and
-       every ranked row.
+    8. The publication filter of rule 2 (`publishable`) on every zone name and lot number that is kept: the
+       subject zone, the subject lot, and every ranked row.
   - Error mapping:
     - `SubjectNotFound` (any reason) becomes `StudyNotFound`;
     - `DataNotImported` becomes `not_imported`;
@@ -457,12 +503,18 @@ the dispatching session's gates between waves.
     - `test_visible_subject_starts_with_the_same_reads`: the first calls equal the lists above, then the tools
       follow.
     - `test_tool_not_found_race_is_the_same_error`.
-  - `tests/test_name_scan.py` (ruling 1). These use the real guards contract:
+  - `tests/test_name_scan.py` (rulings 1 of both rounds). These use the real guards contract:
     - `test_email_in_name_fr_is_masked`: name_fr is "Zone contact@example.org" (invented). Both names are
       dropped, `name_masked` is set, and the address appears nowhere in the `Study` JSON.
     - `test_phone_in_name_fr_is_masked`: "Zone +216 71 234 567".
+    - `test_phone_followed_by_currency_is_masked`: "Zone +216 71 234 567 TND" (guards alone finds nothing here;
+      the digit rule masks it).
+    - `test_cin_with_spaces_is_masked`: "Zone 08 123 456".
     - `test_arabic_name_with_identifier_is_masked`: name_ar is an invented Arabic personal name followed by an
       eight-digit number.
+    - `test_arabic_indic_digits_count`: six Arabic-Indic digits are masked.
+    - `test_digit_run_boundaries`: "Zone 12345" passes, "Zone 123456" and "Zone 12.34.56" and "Zone (12) 34-56"
+      are masked, "Zone 12 ABC 3456" and "Zone 2001" pass.
     - `test_lot_number_with_phone_is_masked`: `number_masked`, and the lot is shown by id.
     - `test_ranked_row_names_are_scanned`.
     - `test_clean_names_are_kept`: an invented French name, an Arabic name and a mixed-direction name pass
@@ -494,6 +546,9 @@ the dispatching session's gates between waves.
       new y. It measures and draws each run with its own `set_text_shaping` direction, and draws runs in
       logical order.
     - It strips bidi control characters.
+    - `draw_value(pdf, value, ...) -> bool` applies the round-trip guard of rule 4 (`round_trips(value, base)`
+      renders the value alone with the vendored font and compares `pypdf` extraction); it returns False when
+      neither the base direction nor the isolated LTR cell round-trips, and then draws nothing.
     - Nothing else in the module draws text.
   - `labels.py`:
     - `LABELS: dict[str, dict[str, str]]`, keyed by label id. Every entry has exactly `fr`, `ar` and `en`. The
@@ -523,10 +578,22 @@ the dispatching session's gates between waves.
       - Arabic + number + Arabic + superscript: "المنطقة 3500 م²";
       - Latin first: "Zone الخير 2";
       - lam-alef and punctuation: "حوافز الاستثمار: لا توجد";
-      - Latin only: "Zone A-12 (lot 7)".
+      - Latin only: "Zone A-12 (lot 7)";
+      - brackets around Latin (round-2 ruling 2): "المنطقة (ABC DEF) 12", "المنطقة [ABC] 12",
+        "المنطقة ((ABC)) 1", an unclosed "المنطقة (ABC";
+      - brackets around Arabic: "(المنطقة) ABC", "ABC (المنطقة) 12", "المنطقة؟ (الشمال)";
+      - quotes: "المنطقة «الخير» 3", `المنطقة "ABC" 3`, "المنطقة 'ABC' 3";
+      - punctuation: "المنطقة، الخير؛ 3!", "منطقة 12.5 كم.", "منطقة: ABC-12/3", "منطقة - الخير".
     - `test_latin_values_ltr_exact`: fr and en strings with accents, with base `ltr`.
     - `test_unshaped_control_fails`: rendering "منطقة صناعية" with a plain `cell` and shaping off does **not**
       extract equal. This shows the comparison discriminates.
+    - `test_brackets_take_the_enclosing_arabic_level`: the levels of `المنطقة (ABC DEF) 12` give both brackets
+      level 1 (rule N0).
+    - `test_odd_level_runs_split_strong_and_neutral`: pure-function check of the chunking.
+    - `test_value_falls_back_to_isolated_ltr_cell`: `round_trips` monkeypatched to fail for `rtl` only; the value
+      is drawn on its own line with base `ltr` and `draw_value` returns True.
+    - `test_value_not_drawn_when_nothing_round_trips`: `round_trips` always fails; `draw_value` returns False and
+      the page holds no text of the value.
     - `test_visual_order_l2`: pure-function cases: levels `[1, 2, 1]`, `[0, 1, 2]`, `[2]`, `[1]`, and empty.
     - `test_whitespace_runs_take_the_lower_neighbour_level`.
     - `test_wrap_long_arabic_sentence`: wraps to at least 2 lines; the joined, normalised extraction equals the
@@ -536,6 +603,8 @@ the dispatching session's gates between waves.
   - `tests/test_labels.py`:
     - `test_every_label_has_three_languages`: non-empty fr, ar and en; ar contains an Arabic letter; fr and en
       contain none.
+    - `test_every_arabic_label_round_trips`: each `ar` label, with its placeholders filled by sample numbers, is
+      drawn with `draw_text` and extracts exactly.
     - `test_every_slug_has_a_label`: every slug of `service_categories()` and `amenity_kinds()`.
     - `test_format_km_boundaries`: `0`, `0.05` gives `0.1`, `0.04` gives `0.0`, `12.45` gives `12,5` in fr and
       `12.5` in en, and None.
@@ -564,7 +633,9 @@ the dispatching session's gates between waves.
     - Section order: title and subject, characteristics, proximity, services, amenities, ranking (with its label
       when `ranking_simulated`), incentives, closing line.
     - The page footer shows the page number and, **only when `footer_simulated`**, the "simulé" text.
-    - Zone and lot display follows rules 2 and 3, including the "nom masqué" label.
+    - Zone and lot display follows rules 2 and 3, including the "nom masqué" label. Zone names and lot numbers
+      go through `textline.draw_value`; when it returns False, the code and the "nom masqué" label are printed
+      instead.
     - `health() -> ModuleHealth(module="dalila_study", status="ok" if the font file is present else "down",
       details={"renderer": "fpdf2", "font": "DejaVuSans"})`.
   - `tests/sample_study.py`: `sample_study(**overrides) -> Study` builds a full `Study` directly from U1's models:
@@ -609,6 +680,8 @@ the dispatching session's gates between waves.
     - `fr` and `en` have `arabic_share == 0`, even when the zone has only an Arabic name.
   - `test_mixed_zone_name_exact_in_arabic_document` (ruling 4): the mixed Arabic zone name of the sample is one
     extracted line, equal after `normalise` to the expected logical string.
+  - `test_unrenderable_name_prints_code`: with `draw_value` forced to return False for the zone name, the
+    PDF shows "Zone {code}" and "nom masqué".
   - `test_masked_names_print_code_and_label`: `name_masked` prints "Zone {code}" and "nom masqué" (in each
     language), and never the dropped name.
   - `test_footer_only_for_synthetic` (ruling 6). The footer text is checked page by page:
@@ -647,15 +720,16 @@ the dispatching session's gates between waves.
       `{"reason": <reason>}`.
     - It reads no session and logs no query value.
   - `app/api.py` is shared; keep it minimal. Add one import, `from modules.dalila_study.adapters.http import
-    router as study_router`, and append `study_router` to the router tuple at `:64-67`. Do not touch `MODULES`.
+    router as study_router`, and append `study_router` to the router tuple at `:67-70`. Do not touch `MODULES`.
   - `app/access.py` is shared; keep it minimal. Add one line, `("GET", "/dalila/study"): PUBLIC,`, with a short
     comment: "anonymous visitors; no personal or confidential data". Do not touch `_HEALTH_MODULES`.
   - `app/tests/test_access.py` is shared; keep it minimal:
     - one `LITERAL_MATRIX` entry, `("GET", "/dalila/study"): PUBLIC`;
     - `+ 1` in the length assertion at `:273`, with the comment "dalila study: 1 public route".
 - **Tests:**
-  - `modules/dalila_study/tests/test_boundaries.py`. It scans the module's `.py` files, so it lives in the last
-    wave:
+  - `modules/dalila_study/tests/test_boundaries.py`. It scans the module's `.py` files **excluding its
+    `tests/` directory** (round-2 ruling 4: the unshaped control in `test_textline.py` calls `.cell()` on
+    purpose), and lives in the last wave:
     - `test_module_never_imports_a_model_path`: no `modules.inference`, `modules.agent`, `modules.language`,
       `httpx` or `requests`;
     - `test_only_contract_imports_across_modules`: every `modules.<other>` import ends in `.contract`;
@@ -669,7 +743,9 @@ the dispatching session's gates between waves.
     - `test_not_found_body_is_the_same_for_hidden_and_unknown`;
     - `test_unavailable_503`: each reason;
     - `test_both_or_no_subject_is_422`, `test_bad_lang_is_422`;
-    - `test_id_over_max_is_422`: `MAX_ID + 1` gives 422, not a 500;
+    - `test_id_over_max_is_422`: `lot_id=MAX_LOT_ID + 1` and `zone_code=MAX_ZONE_CODE + 1` give 422, not a 500;
+    - `test_large_zone_code_is_accepted`: `zone_code=MAX_LOT_ID + 1` reaches the source (404 from the fake), not
+      422;
     - `test_requested_area_zero_is_422`;
     - `test_no_leak_in_pdf`: neither the extracted text nor the raw bytes contain `LEAK-SENTINEL`, `987654` or
       `13579`;
@@ -688,7 +764,8 @@ the dispatching session's gates between waves.
       and the number of removed occurrences equals the number of names printed.
   - Existing: `app/tests/test_access.py::test_policy_covers_every_route_exactly` and
     `::test_literal_matrix_equals_policy` fail without the two access lines and pass with them.
-- **Done when:** `cd platform && lint-imports && pytest app modules/dalila_study -rs` is green, then the full
+- **Done when:** `cd platform && lint-imports && pytest app modules/dalila_study kernel/tests/test_migrations_all.py -rs`
+  is green, then the full
   `pytest -rs` with `AFI_TESTS_FORBID_SKIPS=1` against the compose PostgreSQL.
 
 ## Dispatch waves
@@ -736,10 +813,14 @@ The tests assert on the extracted PDF text, on the bytes and on the `Study` mode
   - a lot number carrying personal data: shown by id;
   - name_fr containing Arabic letters in an fr or en document: "Zone {code}";
   - both names missing: "Zone {code}";
-  - Unicode bidi controls in a name: stripped before the scan and the layout.
+  - Unicode bidi controls in a name: stripped before the scan and the layout;
+  - a phone or id followed by a currency word, or written with spaces, dots or Arabic-Indic digits: masked by
+    the digit rule; exactly 5 digits pass, 6 are masked.
 - **Text layout:**
   - mixed Arabic, Latin, digits, brackets and superscripts in one value;
-  - a value longer than its cell: wrapped, and a single over-long word broken by characters.
+  - a value longer than its cell: wrapped, and a single over-long word broken by characters;
+  - brackets, quotes and punctuation next to Arabic; an unclosed bracket;
+  - a value that does not round-trip: isolated LTR cell, else the code.
 - **Sections:**
   - a zone with no services, no amenities and no proximity rows prints the "none recorded" label;
   - all distances unknown, one distance at exactly 0 km, and `12.45` at the rounding half.
@@ -748,9 +829,10 @@ The tests assert on the extracted PDF text, on the bytes and on the `Study` mode
   - 0, 5 and 6 candidates;
   - the subject at rank 1, at rank 20, or absent.
 - **Requests and data:**
-  - no `requested_area`; `requested_area = 1` and `MAX_ID`;
+  - no `requested_area`; `requested_area = 1` and `MAX_LOT_ID`;
   - data that changes between reads; a schema that is not migrated; no import yet; guards unavailable;
-  - ids beyond PostgreSQL's integer range give 422.
+  - a lot id beyond `Integer` or a zone code beyond `BigInteger` gives 422; a zone code above the 32-bit range is
+    valid.
 
 ## Project rules
 
@@ -805,8 +887,10 @@ The tests assert on the extracted PDF text, on the bytes and on the `Study` mode
 - Non-blocking 4: the Arabic labels need review by an Arabic speaker. U1's README records this.
 - Non-blocking 5: `rank_lots` ranks lots whatever their undocumented state.
 - Non-blocking 6: the area unit is undocumented, so no unit is printed.
-- Non-blocking 7: the guards detector can over-mask an unusual but innocent name, for example a name containing a
-  long digit run. This is accepted. Over-masking only replaces a name with its code.
+- Non-blocking 7: the publication filter can over-mask an innocent name that holds 6 or more digits. Accepted:
+  over-masking only replaces a name with its code.
+- Accepted residual risk (round-2 ruling 1): a bare personal name with no identifier passes the filter. Zone names
+  are AFI's public designations of zones. Stated in the README (U1) and in the PR notes.
 - Non-blocking 8: the zlib risk in the Test strategy.
 - Open blocker issues: none. #26 is closed.
 
@@ -825,6 +909,17 @@ The tests assert on the extracted PDF text, on the bytes and on the `Study` mode
    - `test_access.py` length or matrix failures, meaning a rebase lost a line;
    - a golden mismatch, meaning a dependency or zlib drifted;
    - a 500 on the route, meaning an error that is not mapped.
+
+## PR notes
+
+To be carried into the pull request description:
+
+- **Accepted residual risk.** The publication filter masks any zone name or lot number in which the guards contract
+  finds personal data, or which holds a run of 6 or more digits. A bare personal name with no identifier cannot be
+  detected and would be printed. Zone names are AFI's public designations of its zones, so this is accepted by the
+  decision-maker (ruling after audit round 2 on #42). The README of `dalila_study` says the same.
+- Three exact pins (fpdf2, uharfbuzz, fonttools) are added to `pyproject.toml`, a shared file.
+- The route `GET /dalila/study` is the first PUBLIC Dalila route.
 
 ## Out of scope
 
@@ -881,3 +976,47 @@ The tests assert on the extracted PDF text, on the bytes and on the `Study` mode
 - byte equality between Docker and CI; the golden check exists to settle that;
 - the visual quality of Arabic joining;
 - network timing, which was not measured. The read-path equality is what is tested.
+
+**Round 2** (Codex `gpt-6.1-sol`, effort `max`, final round):
+
+- **Audit verdict:** SOUND WITH FIXES.
+- **Red team verdict:** DO NOT IMPLEMENT.
+- The decision-maker ruled on #42 ("Ruling after audit round 2"). There is no round 3; the build starts on this
+  version.
+
+**Raised and fixed:**
+
+- **Blocker (red team): the guards scan can be bypassed.** A phone followed by a currency word is classed as an
+  amount and passes (`guards/detectors.py:122-128`, `guards/scanner.py:124-128`). The plan now adds a publication
+  filter, `publishable`: a copied string prints only if guards finds nothing and it holds no run of 6 or more
+  digits, counted across spaces, dots, dashes, slashes, parentheses and a leading `+`, whatever word follows.
+  Tests: `test_phone_followed_by_currency_is_masked`, `test_cin_with_spaces_is_masked`,
+  `test_arabic_name_with_identifier_is_masked`, `test_arabic_indic_digits_count`, `test_digit_run_boundaries`,
+  `test_clean_names_are_kept`. The residual risk of a bare personal name is accepted and stated in the README and
+  the PR notes. This is ruling 1.
+- **Major (red team): brackets next to Arabic extracted out of order.** `المنطقة (ABC DEF) 12` came out as
+  `( المنطقةABC DEF) 12`. I spiked it first. fpdf2's bidi already resolves bracket pairs (N0), and the fault was
+  pypdf's handling of neutral characters glued to Arabic inside one drawn cell. Rule 4 now splits odd-level runs
+  into strong-RTL chunks and neutral chunks, each drawn as its own cell; HarfBuzz mirrors brackets at odd levels.
+  The spike passed 21 of 21 fixtures, which the plan now lists (brackets, quotes, punctuation). As the ruling
+  asks, a runtime round-trip guard (`draw_value`) draws a value that still fails as an isolated LTR cell, and
+  prints the code if that fails too. Named tests: `test_value_falls_back_to_isolated_ltr_cell` and
+  `test_value_not_drawn_when_nothing_round_trips`. This is ruling 2.
+- **Major (audit): the migration root was missing.** U1 now creates `migrations/dalila_study_0001_schema.py`,
+  schema only (`test_schema_isolation.py:159-175`). This is ruling 3.
+- **Minor (audit): the boundary scan contradicted the unshaped control.** The scan now excludes `tests/`. This is
+  ruling 4.
+- **Minor (audit): the zone-code bound was wrong.** Zone codes are validated up to the 64-bit maximum
+  (`BigInteger`); lot ids stay 32-bit. Tests are in `test_request_bounds`, `test_id_over_max_is_422` and
+  `test_large_zone_code_is_accepted`. This is ruling 5.
+- **Rebase.** The branch is rebased onto `origin/main` `3501cb4` (#185 merged). Line anchors in `app/api.py` and
+  `pyproject.toml` are refreshed. `test_access.py:273` is unchanged in position, and its sum now ends with
+  `+ 1 + 1` for #185 and the semantic module.
+
+**Raised and rejected:** none.
+
+**Could not be checked:**
+
+- byte equality between Docker and CI (the golden check settles it);
+- visual bracket mirroring (a manual look in Verification step 2);
+- live HTTP timing.
