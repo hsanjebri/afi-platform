@@ -33,6 +33,7 @@ platform/              monolithe Python 3.12 / FastAPI (Dalila + Rassed)
     proc_rules/        seuils, délais, pénalités (catalogue YAML)
     proc_legal/        textes juridiques par article et version, recherche avec citations (aucun texte réel livré)
     proc_contracts/    AO, lots, événements, alertes
+    proc_watch/        veille réglementaire : lit la liste des avis du portail, propose, un humain décide (désactivée par défaut)
     proc_or/           chemin critique, risque d'expiration (Monte Carlo), ordonnanceur, « et si »
   scripts/or_demo.py   démo RO (AO 10, 11, 12)
 web/app/(rassed)/      écrans Next.js de Rassed ; (dalila)/ et (admin)/ réservés
@@ -258,6 +259,7 @@ déclarer ses fonctions dans `contract.py`, l'ajouter à `MODULES` et au contrat
 | `proc_legal` | ✅ construit, testé : corpus par article et version, consultation exacte, recherche citée ; **aucun texte réel livré** (fixtures fictives), à charger avec `rassed import-legal`, voir `platform/modules/proc_legal/README.md` |
 | `proc_assistant` (agent de briefing du DG) | 🚧 en cours : contrat et route `POST /assistant/briefing` en place, réponses rédigées sous contrôle du code ; locales uniquement (données confidentielles) |
 | `dalila_data` | ✅ construit et testé ; l'import du dump a besoin de Docker, voir « Données Dalila » ci-dessous |
+| `proc_watch` (veille réglementaire) | ✅ construit, testé sur pages fictives ; **désactivée par défaut**, balisage du portail supposé et non confirmé, à activer par une personne, voir `platform/modules/proc_watch/README.md` |
 | `guards`, `insights` | ébauches : contrat typé, `health()` = `stub` |
 | `web/`, `mobile/`, `widget/` | espaces réservés |
 
@@ -306,6 +308,16 @@ retient rien.
 | `AUDIT_STORE` | `db` (table `audit.events`) ou `memory` (un seul processus, tests) | `db` (la suite de tests force `memory`) |
 | `EXECUTION_STORE` | `db` (table `proc_execution.deliveries`) ou `memory` (un seul processus, tests) | `db` (la suite de tests force `memory`) |
 | `DRAFTS_STORE` | `db` (tables `proc_drafts.drafts` et `draft_events`) ou `memory` (un seul processus, tests) | `db` (la suite de tests force `memory`) |
+| `WATCH_ENABLED` | `true` active la veille réglementaire quotidienne (6 h 30, heure de Tunis) ; à ne faire qu'après les vérifications décrites dans `platform/modules/proc_watch/README.md` | `false` |
+| `WATCH_LISTING_URL` | adresse https de la liste des avis du portail (sans `?` ni `#`) ; vide = veille inactive | vide |
+| `WATCH_PAGE_PARAM` | nom du paramètre de page ajouté à l'adresse | `page` |
+| `WATCH_MAX_PAGES` | nombre maximal de pages lues par passage (1 à 20) | `3` |
+| `WATCH_RUN_SECONDS` | durée maximale d'un passage, en secondes (jusqu'à 900) | `120` |
+| `WATCH_FETCH_SECONDS` | durée maximale d'une page, en secondes (jusqu'à 60) | `20` |
+| `WATCH_READ_SECONDS` | durée maximale d'une lecture réseau (jusqu'à 60, au plus `WATCH_FETCH_SECONDS`) | `10` |
+| `WATCH_PAGE_BYTES` | taille maximale d'une page, en octets (10 000 à 10 000 000) | `2000000` |
+| `WATCH_STALE_HOURS` | au-delà de ce délai sans passage, `/health/proc_watch` est dégradé (1 à 168) | `36` |
+| `WATCH_STORE` | `db` (schéma `proc_watch`) ou `memory` (un seul processus, tests) | `db` (la suite de tests force `memory`) |
 | `EVENTS_TRANSPORT` | `redis` (flux partagé entre processus) ou `memory` (un seul processus, tests) | `redis` (la suite de tests force `memory`) |
 | `EVENTS_STREAM` | nom du flux Redis du bus ; `<flux>:dead` et `<flux>:failures` en dérivent | `afi:events` |
 | `EVENTS_MAXLEN` | taille approximative à laquelle le flux est tronqué | `10000` |

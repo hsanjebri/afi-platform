@@ -15,6 +15,7 @@ from kernel.events import Event, bus
 from kernel.events_redis import RedisStreamConsumer
 from kernel.telemetry import get_logger
 from modules.insights.contract import CAPTURED_EVENTS
+from modules.proc_watch.settings import get_watch_settings
 
 log = get_logger("app.worker")
 
@@ -23,6 +24,7 @@ celery.conf.timezone = "Africa/Tunis"
 celery.conf.beat_schedule = {
     "rassed-daily-alerts": {"task": "proc_contracts.daily_alerts", "schedule": crontab(hour=7, minute=0)},
     "insights-nightly-summaries": {"task": "insights.nightly_summaries", "schedule": crontab(hour=2, minute=30)},
+    "rassed-daily-watch": {"task": "proc_watch.daily_run", "schedule": crontab(hour=6, minute=30)},
 }
 
 _consumer: RedisStreamConsumer | None = None
@@ -96,3 +98,17 @@ def nightly_summaries() -> dict:
     """Rebuild the daily summaries of the last complete days (Tunis wall clock, never AS_OF), idempotently."""
     from modules.insights.contract import rebuild_recent_summaries
     return rebuild_recent_summaries().model_dump(mode="json")
+
+
+_watch = get_watch_settings()
+
+
+@celery.task(name="proc_watch.daily_run",
+             soft_time_limit=_watch.run_seconds + _watch.fetch_seconds + 30,
+             time_limit=_watch.run_seconds + _watch.fetch_seconds + 60)
+def daily_watch() -> dict:
+    """Read the regulatory portal listing and store new items as pending (proc_watch.run_watch). Off by
+    default: a disabled watch returns a `disabled` report without any network access. Nothing is imported
+    into the legal corpus and nothing is confirmed: a person decides on each item."""
+    from modules.proc_watch.contract import run_watch
+    return run_watch().model_dump(mode="json")
