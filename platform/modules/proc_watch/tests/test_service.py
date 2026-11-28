@@ -7,6 +7,9 @@ from pathlib import Path
 
 import pytest
 
+from kernel import migrations
+from kernel.db import db_available
+from kernel.testing import guarded_engine, temporary_database
 from modules.audit import contract as audit
 from modules.proc_watch import service
 from modules.proc_watch.adapters.memory import MemoryWatchStore
@@ -18,8 +21,11 @@ from modules.proc_watch.contract import (
     FetchHttpStatus,
     FetchNetwork,
     ItemNotFound,
+    PortalEntry,
+    RunReport,
 )
 from modules.proc_watch.portal import plan_urls
+from modules.proc_watch.adapters.sql import SqlWatchStore
 from modules.proc_watch.settings import get_watch_settings
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -308,6 +314,88 @@ def test_digest_lists_only_items_first_seen_in_that_run(s, configure):
     assert [e.link for e in digest.entries] == ["https://portail.invalid/avis/delta"] and digest.new_count == 1
 
 
+MIXED = [
+    {"link": "https://Portail.invalid/Avis/Delta%2FX%e2%82%AC/?Q=A%20b&z=1#Frag", "title": "  Avis  \u0641\u064e\u062a\u0652\u062d\u064c Mixte \u00e9\u0301 ",
+     "reference": "RéF  2026 / 01  x", "published_on_text": "28/11/2026"},
+    {"link": "https://portail.invalid/avis/UPPER/", "title": "\u0625\u0639\u0644\u0627\u0646 \u0627\u0644\u0645\u0646\u0627\u0642\u0635\u0629 \u0652",
+     "reference": "A  B   C", "published_on_text": None},
+    {"link": "https://portail.invalid/avis/Path?Query=Value", "title": "Titre/Suite?", "reference": None,
+     "published_on_text": "2026-11-28"},
+]
+
+
+def seed_run(s, finish=True):
+    run_id = s.start_run(NOW)
+    for fields in MIXED:
+        s.insert_item(PortalEntry(**fields), run_id, NOW)
+    if finish:
+        s.finish_run(run_id, RunReport(run_id=run_id, status="ok", started_at=NOW,
+                                       finished_at=NOW + timedelta(minutes=3)))
+    return run_id
+
+
+def test_digest_fields_equal_stored_fields_for_mixed_values(s, configure):
+    run_id = seed_run(s)
+    digest = service.latest_digest(store=s)
+    stored = s.items_first_seen_in(run_id)
+    assert digest.new_count == len(digest.entries) == len(stored) == len(MIXED)
+    for entry, item in zip(digest.entries, stored, strict=True):
+        assert entry.item_id == item.id
+        for field in ("title", "reference", "published_on_text", "link"):
+            mine, theirs = getattr(entry, field), getattr(item, field)
+            assert (mine is None) == (theirs is None), field
+            if mine is not None:
+                assert mine.encode("utf-8") == theirs.encode("utf-8"), field
+
+
+def test_digest_follows_last_finished_run_and_its_finish_time(s, configure):
+    finished = seed_run(s)
+    later = s.start_run(NOW + timedelta(hours=1))   # started, never finished
+    s.insert_item(PortalEntry(link="https://portail.invalid/avis/en-cours", title="Avis fictif en cours"),
+                  later, NOW + timedelta(hours=1))
+    assert s.last_run().run_id == later
+    digest = service.latest_digest(store=s)
+    assert digest.run_id == finished and digest.new_count == len(MIXED)
+    assert digest.finished_at == NOW + timedelta(minutes=3) != NOW
+    assert all("en-cours" not in e.link for e in digest.entries)
+    assert service.list_items(store=s).digest == digest
+
+
+BAD_NOTES = {"nul": "ab\x00cd", "surrogate": "ab\ud800cd", "control": "ab\x07cd", "escape": "\x1b[0m",
+             "delete": "a\x7fb"}
+
+
+@pytest.fixture
+def sql_store():
+    if not db_available():
+        pytest.skip("PostgreSQL not reachable")
+    with temporary_database() as url:
+        engine = guarded_engine(url)
+        try:
+            migrations.upgrade(engine=engine)
+            yield SqlWatchStore(engine)
+        finally:
+            engine.dispose()
+
+
+@pytest.fixture(params=["memory", pytest.param("sql", marks=pytest.mark.integration)])
+def any_store(request, s):
+    return s if request.param == "memory" else request.getfixturevalue("sql_store")
+
+
+@pytest.mark.parametrize("name", sorted(BAD_NOTES))
+def test_note_with_forbidden_character_is_refused_before_any_write(any_store, configure, trail, name):
+    run(any_store, FakeFetcher({url(1): page("page1"), url(2): page("vide")}))
+    item = any_store.list_items(None, 10)[-1]
+    with pytest.raises(ValueError):
+        decide(any_store, item.id, note=BAD_NOTES[name])
+    kept = any_store.get_item(item.id)
+    assert kept.status == "pending" and kept.decision_note is None and kept.decided_by_id is None
+    assert trail == {}
+    done = decide(any_store, item.id, note="tab\there\nand newline")   # tab and newline stay allowed
+    assert done.status == "accepted" and done.decision_note == "tab\there\nand newline"
+
+
 # ---- the decision --------------------------------------------------------------------
 def one_item(s, configure):
     run(s, FakeFetcher({url(1): page("page1"), url(2): page("vide")}))
@@ -422,3 +510,13 @@ def test_store_selector_returns_one_memory_store_and_resets(configure):
     service._reset_memory_store()
     assert service.store() is not first
     service._reset_memory_store()
+
+
+@pytest.mark.parametrize("sent,expected", [("a\r\nb", "a\nb"), ("a\rb", "a\nb"), ("a\r\n\r\nb\rc\n", "a\n\nb\nc\n")],
+                         ids=["crlf", "lone_cr", "mixed"])
+def test_note_line_breaks_are_stored_as_newlines_only(any_store, configure, trail, sent, expected):
+    run(any_store, FakeFetcher({url(1): page("page1"), url(2): page("vide")}))
+    item = any_store.list_items(None, 10)[-1]
+    done = decide(any_store, item.id, note=sent)
+    assert done.decision_note == expected == any_store.get_item(item.id).decision_note
+    assert "\r" not in done.decision_note and len(trail) == 1

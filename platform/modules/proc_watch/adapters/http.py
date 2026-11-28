@@ -5,7 +5,7 @@ Roles are enforced by the API's permission table (app.access); the decision rout
 validators itself, before calling the service. Error bodies never carry item text.
 """
 from fastapi import APIRouter, HTTPException, Query, Request
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from modules.proc_watch import contract
 from modules.proc_watch.contract import (
@@ -22,6 +22,18 @@ class DecisionIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     decision: Decision
     note: str | None = Field(None, max_length=MAX_NOTE_LENGTH)
+
+    @field_validator("note")
+    @classmethod
+    def _note_is_clean_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return value
+        value = value.replace("\r\n", "\n").replace("\r", "\n")  # a line break is text: newline only
+        for char in value:
+            code = ord(char)
+            if char not in "\t\n" and (code < 32 or 127 <= code < 160 or 0xD800 <= code <= 0xDFFF):
+                raise ValueError("Note : caractère de contrôle refusé.")  # the message never carries the text
+        return value
 
 
 def _actor(request: Request) -> Actor:
