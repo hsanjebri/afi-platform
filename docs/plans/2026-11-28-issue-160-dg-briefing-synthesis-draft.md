@@ -158,25 +158,68 @@ such tender is guaranteed to exist):
 messages, plus the reply `text` when there is one) exactly when: `apiPost` fails with status 0 or ≥ 500, or the
 body fails the `isBriefingReply` shape guard, or `outcome` is `unavailable` or `tool_failed`. 401/403 show the
 « accès refusé » message, 400/422 the « question invalide » message. A reply with an empty `text` is treated as
-unavailable. Test: `tests/briefing.test.ts::briefing view is unavailable for every failure` (one case each).
+unavailable. **Decoding guard:** the briefing and synthesis actions wrap the whole `apiPost` call in
+`try/catch`; any exception (invalid or truncated JSON in a 2xx body, a body-read failure) maps to the unavailable
+state. `apiPost` itself is not changed. Tests: `tests/briefing.test.ts::briefing view is unavailable for every
+failure` (one case each) and `tests/briefing-actions.test.ts::malformed 2xx body shows unavailable` (mocked
+`fetch` returning `200` with a truncated JSON body, and one whose body read rejects).
 
 **Synthesis draft.** New kind `dg_synthesis` in `proc_drafts`, built by a new file `proc_drafts/synthesis.py`
 called by a new contract function `dg_synthesis(*, created_by="system", now=None) -> Draft`, exposed as
 `POST /drafts/dg-syntheses` (no body fields; `DRAFT_EDITORS`). It is the only creation path; the briefing agent and
-`proc_assistant` are not changed and cannot create it. The figures come from the contract functions the dashboard
-uses — `proc_or.lot_risks_for(open lot ids, settings, lots=all lots, as_of)` and `proc_contracts.list_alerts(
-as_of)` — plus `proc_or.tender_risk(n)` for the blocking step (as the briefing does) and `proc_or.save_all(0.5)` for
-the recommended actions. `as_of = get_settings().today()`, the date the dashboard and the briefing use.
+`proc_assistant` are not changed and cannot create it. `as_of = get_settings().today()`, the date the dashboard and
+the briefing use. Every figure comes from `proc_or` and `proc_contracts` contract functions: risk through the
+briefing's own sequence (below), blocking step through `tender_risk`, alerts through `list_alerts(as_of)` (the
+dashboard's call), recommended actions through `save_all(0.5)`. A lot's risk is the same value through
+`open_lot_risks`, `tender_risk` and the dashboard's `lot_risks_for` (same `lot_risk`, same per-lot draws, same
+portfolio context); U3 pins that against the dashboard.
+
+**Failure parity rule (ruling 1).** The set of computed and non-computable lots is obtained exactly as
+`proc_assistant/tools.py:150-175` `_open_lots` does, reimplemented through contracts (no import of
+`proc_assistant`): (1) `or_contract.open_lot_risks(OR_SETTINGS)`; on success keep `status in OPEN_STATUSES`, and a
+lot with `risk is None` is non-computable; (2) if that call raises (any exception), `contracts.list_tenders()`, keep
+the open lots, group them by tender `n` in first-seen order, and call `or_contract.tender_risk(n, OR_SETTINGS)` once
+per tender inside its own `try`: a tender whose call raises or returns `None` makes **every** open lot of that
+tender non-computable; a lot absent from `tender.lots` or with `risk is None` is non-computable; the others keep
+their `LotRisk`. The `tender_risk` results got in step 2 are cached and reused for the blocking step. All calls go
+through the module object (`from modules.proc_or import contract as or_contract` inside the function, then
+`or_contract.<name>`), so tests can replace them. Tests: U1 `test_failure_falls_back_per_tender` and U3
+`test_failure_case_lists_equal_briefing`.
 
 Selection and order replicate the briefing's rule, with constants pinned to it by a parity test:
 `CRITICAL_THRESHOLD = 0.5`; a lot is critical when `risk is not None and (risk >= 0.5 or "expired" in flags)`;
-order `(-risk, days_left if not None else 10**9, (n, lot index))`; `MAX_LINES = 10` listed, the count left out
-stated; a lot whose risk failed (`batch.failed`) or is `None` goes to the « risque non calculable » list (never
-dropped, never given a number). Blocking step: `remaining_bottleneck_step` of the lot's critical path from
-`tender_risk(n, settings)`, else `current_step`, else « étape non déterminée »; each `tender_risk` call in its own
-`try`. Step and milestone labels: French copies of `proc_assistant/labels.py` `STEP`/`MILESTONE` French values,
-pinned equal by the parity test (proc_drafts may not import proc_assistant internals, and importing
-`proc_assistant.contract` would close a cycle with `proc_assistant/service.py:12`).
+order `(-risk, days_left if not None else 10**9, (n, lot index))`. Blocking step: `remaining_bottleneck_step` of
+the lot's critical path from `tender_risk(n, settings)`, else `current_step`, else « étape non déterminée »; each
+`tender_risk` call in its own `try`. Step and milestone labels: French copies of `proc_assistant/labels.py`
+`STEP`/`MILESTONE` French values, pinned equal by the parity test (proc_drafts may not import proc_assistant
+internals, and importing `proc_assistant.contract` would close a cycle with `proc_assistant/service.py:12`).
+
+**One-page rule (ruling 6).** The content is bounded by caps, each with its count left out: `MAX_LINES = 10`
+critical lots (the briefing's cap) with « Non listés : k »; `MAX_UNCOMPUTED = 10` non-computable lot labels (in
+`(n, lot index)` order, the briefing's order) followed by « + k autres »; `MAX_ALERTS = 10` alerts in `list_alerts`
+order followed by « + k autres »; recommendations only for the listed critical lots (≤ 10). No rendered-pagination
+test. Tests: `test_cap_ten_and_not_listed_count`, `test_uncomputed_capped_with_count`, `test_alerts_capped_with_count`.
+
+**Alert qualification rule (ruling 2).** Each alert entry keeps: the alert's own French `message` from
+`proc_contracts` (which already states, for instance, « compté depuis le dépôt, dossier complet non validé » and, for
+J120, the legal article and version, `proc_contracts/service.py:455-470,504-512`); its rule label from `kind`
+(légal / contractuel / interne / recommandation) with « (à confirmer) » when `rule_status == "to_confirm"`; its
+`flags` rendered in words through `ALERT_FLAG_FR` (at least `complete_file_not_validated` « dossier complet non
+validé », `trigger_is_commission_submission` « compté depuis le dépôt en commission », `trigger_is_complete_file`
+« compté depuis la réception du dossier complet », `to_confirm` « règle à confirmer »; status flags `active` /
+`inactive` add nothing); the implementer lists every flag literal the alert code of `proc_contracts` and the
+`proc_rules` results it uses can emit and gives each a wording, and a flag not in the map is rendered « qualification :
+<flag> » rather than dropped; and `article` + `version` from `legal_reference` when the alert carries one. Tests:
+`test_alert_keeps_rule_label_flags_and_citation`, `test_every_known_alert_flag_has_words`.
+
+**Save result rule (ruling 3).** For each listed critical lot that `save_all` returns, the entry carries `status`
+and is labelled « recommandation »: `saved` → the first option's action descriptions (French, from `proc_or`) and
+the option's `risk_display` (« risque après les actions : … ») ; `cannot_save` → « aucune option suffisante » with
+the best attempt's `risk_display` when an attempt exists (« risque après le meilleur essai : … ») and the
+`alternatives` (French, from `proc_or`), **never** the attempt's actions as a fix; `already_safe`, `expired`,
+`not_open`, `missing_dates` → a fixed French wording of the status and no action. Tests:
+`test_saved_lot_recommends_actions_with_resulting_risk`, `test_cannot_save_is_no_sufficient_option`,
+`test_other_save_statuses_have_no_action`.
 
 `fields` (all built by code; only `observations` editable, as for the opening kinds):
 
@@ -187,17 +230,26 @@ pinned equal by the parity test (proc_drafts may not import proc_assistant inter
 | `critical_total` | number of critical lots (all, before the cap) |
 | `critical` | up to 10 `{lot_id, lot, risk_display, simulated, expired, j120, days_left, step}` (`lot` = « AO n, lot k », `j120` ISO or null) |
 | `not_listed` | `critical_total - len(critical)` |
-| `uncomputed` | list of lot labels whose risk is not computable |
+| `uncomputed_total`, `uncomputed` | count of non-computable lots; up to 10 lot labels |
 | `alerts_total`, `alerts_urgent` | count of active alerts, of alerts whose level the dashboard counts urgent |
-| `alerts` | up to 10 `{lot, milestone, due, days_left, level, kind}` in `list_alerts` order |
-| `recommendations` | for each listed critical lot that `save_all` returns: `{lot, text, label: "recommandation"}`, text = the first option's action descriptions joined, or the `alternatives`, all French from `proc_or` |
+| `alerts` | up to 10 `{lot, milestone, due, days_left, level, kind_label, to_confirm, message, qualifications, article, version}` in `list_alerts` order (`article`, `version` null without a legal reference) |
+| `recommendations` | for each listed critical lot that `save_all` returns: `{lot, status, label: "recommandation", text, risk_display, alternatives}` (save result rule) |
 | `recommendations_note` | « » or « Recommandations non calculées. » when `save_all` raised |
 | `observations` | `""`, editable |
 
 No amount, estimate, awardee, bidder or personal datum is read or written: the allow-list above is the whole
-content. Title: « Synthèse pour la Direction générale du JJ/MM/AAAA (risques simulés) ». `DraftCalculation(name=
-"dg_synthesis", version="1", inputs={as_of, threshold, max_lines, n_runs, seed}, output={open_lots,
-critical_total, alerts_total})`. The audit entry comes from `create_draft`.
+content (alert messages are built by `proc_contracts` from the lot label, the milestone, dates and the rule). Title:
+« Synthèse pour la Direction générale du JJ/MM/AAAA (risques simulés) ». `DraftCalculation(name="dg_synthesis",
+version="1", inputs={as_of, threshold, max_lines, n_runs, seed}, output={open_lots, critical_total, alerts_total})`.
+
+**Audit-on-retry rule (ruling 4).** A synthesis draft never ends up without its creation audit entry. After
+`service.create_draft` returns (new or existing pending draft), `synthesis.dg_synthesis` always records the creation
+event again through the same builder (`service._audit` on the draft with `version=1`, `status="pending"`, actor and
+time of its creation): its dedupe key `proc_drafts:<id>:created:1` makes `audit.record` return the stored entry when
+one exists (`audit/service.py:55-60`), so the call is idempotent. If the audit write fails, the call raises (the
+draft stays stored) and the next click writes it. Test: `test_audit_failure_then_retry_one_creation_event`
+(`audit.record` raising `AuditWriteFailed` once: first call raises, retry with the same figures returns the same
+draft, exactly one `proc_drafts.draft_created` event stored).
 
 **Target rule.** `target = "portfolio:<as_of>:<first 12 hex of sha256(canonical JSON of fields)>"`. Rule: the same
 figures on the same day give the same pending draft (a double click creates nothing new); any changed figure gives
@@ -224,7 +276,9 @@ exposure predates this issue and is out of scope (filed separately by the dispat
 
 **Word document.** `documents._dg_synthesis(doc, fields)`: banner twice (existing), « Situation au JJ/MM/AAAA »,
 « Lots critiques » table (Lot, Risque, J120, Étape bloquante), the « Non listés » line, the « non calculable »
-list, « Alertes en cours » lines, « Actions recommandées » each prefixed « [recommandation] », a scope note
+list with « + k autres », « Alertes en cours » lines (message, rule label, qualifications in words, « art. X, version
+Y » when present) with « + k autres », « Actions recommandées » each prefixed « [recommandation] » (save result
+rule), a scope note
 « Risques simulés par la plateforme (Monte Carlo), ce ne sont pas des mesures. Document préparé par Rassed :
 rien n'est envoyé ni signé sans validation par une personne. », then observations. French only, like every other
 draft document.
@@ -241,7 +295,9 @@ other failures « service indisponible ».
 **Figures match rule.** For the same data and date, every listed lot's `risk_display`, `j120` and step label in
 the synthesis equal the briefing's at-risk line for that lot, the lot order equals the briefing's, and for every
 listed lot present in the dashboard watchlist with `risk_status == "computed"` the `risk_display` and `j120`
-equal the row's; `alerts_total` equals the dashboard `Summary.alerts` with no filter. Test:
+equal the row's; `alerts_total` equals the dashboard `Summary.alerts` with no filter; the non-computable lots
+equal the briefing's (count, and the first 10 in order), including when the portfolio call fails and one tender
+falls back. Test:
 `app/tests/test_dg_synthesis_parity.py` (U3). If that test shows a difference the implementer stops and
 reports; the rule is not loosened.
 
@@ -272,11 +328,12 @@ installs anything or starts a service. Web commands run from `web/` with the exi
     lazy `from modules.proc_drafts import synthesis`; `SYNTHESIS_READER_ROLES`, `KIND_READERS` and `may_read`
     (read restriction rule); update the module docstring's kind count.
   - `synthesis.py`: `OR_SETTINGS: ORSettings | None = None` (tests lower `n_runs`), `CRITICAL_THRESHOLD = 0.5`,
-    `MAX_LINES = 10`, `STEP_FR`, `STEP_UNDETERMINED_FR`, `MILESTONE_FR`, `URGENT_LEVELS = frozenset({"escalation",
+    `MAX_LINES = 10`, `MAX_UNCOMPUTED = 10`, `MAX_ALERTS = 10`, `ALERT_FLAG_FR`, `RULE_KIND_FR`,
+    `SAVE_STATUS_FR`, `STEP_FR`, `STEP_UNDETERMINED_FR`, `MILESTONE_FR`, `URGENT_LEVELS = frozenset({"escalation",
     "overdue"})` (the dashboard's value, `insights/dashboard_timeline.py:16`), `build_fields(as_of) -> dict`, `fingerprint(
-    fields) -> str`, `dg_synthesis(created_by, now, store=None) -> Draft` implementing the Approach (selection,
-    order, cap, uncomputed list, blocking step, alerts, recommendations, target rule, data-unavailable rule,
-    calculation), then `service.create_draft("dg_synthesis", target, title, fields, created_by=…, calculation=…,
+    fields) -> str`, `dg_synthesis(created_by, now, store=None) -> Draft` implementing the Approach (failure
+    parity rule, selection, order, one-page rule, blocking step, alert qualification rule, save result rule, target
+    rule, data-unavailable rule, calculation, audit-on-retry rule), then `service.create_draft("dg_synthesis", target, title, fields, created_by=…, calculation=…,
     now=…, store=…)`. Cross-module imports are lazy `modules.proc_or.contract`, `modules.proc_contracts.contract`
     and `kernel.config.get_settings` inside functions. Never write the words listed by
     `test_no_model_call_in_proc_drafts` anywhere in the file, comments included.
@@ -290,9 +347,26 @@ installs anything or starts a service. Web commands run from `web/` with the exi
   - `test_critical_lots_ranked_by_risk_then_days_left_then_lot`;
   - `test_threshold_boundary` (risk 0.4999 excluded, 0.5 included, an `expired` lot included whatever its risk);
   - `test_cap_ten_and_not_listed_count` (11 critical → 10 listed, `not_listed == 1`; exactly 10 → 0);
-  - `test_uncomputed_lot_listed_never_numbered` (a lot in `batch.failed` and one with `risk=None`);
+  - `test_uncomputed_lot_listed_never_numbered` (a lot with `risk=None` from `open_lot_risks`);
+  - `test_failure_falls_back_per_tender` (`open_lot_risks` raises; tender A's `tender_risk` raises → both of its
+    open lots non-computable, its healthy sibling included; tender B returns `None` → its lots non-computable;
+    tender C omits one lot from `tender.lots` → that lot non-computable, the other listed with its risk);
+  - `test_uncomputed_capped_with_count` (12 non-computable → 10 labels, `uncomputed_total == 12`, « + 2 autres » in
+    the document; exactly 10 → no « autres »);
   - `test_blocking_step_from_critical_path_then_current_step_then_undetermined` (and a `tender_risk` that raises);
-  - `test_alerts_count_and_cap`; `test_recommendations_labelled_and_note_when_save_all_raises`;
+  - `test_alerts_capped_with_count` (11 alerts → 10 entries, `alerts_total == 11`, « + 1 autre »
+    in the document, singular for 1 and « + k autres » above);
+  - `test_alert_keeps_rule_label_flags_and_citation` (a commission alert with `complete_file_not_validated` and
+    `trigger_is_commission_submission` flags and a `to_confirm` rule: message kept verbatim, « interne (à
+    confirmer) » or the kind's label, both flags in words in fields and document; a J120 alert with a
+    `legal_reference`: article and version in fields and document);
+  - `test_every_known_alert_flag_has_words` (every flag literal listed by the implementer from the alert code maps
+    to a non-empty wording; an unknown flag renders « qualification : <flag> »);
+  - `test_saved_lot_recommends_actions_with_resulting_risk`, `test_cannot_save_is_no_sufficient_option` (an
+    attempt whose actions exist: the document contains « aucune option suffisante » and the attempt's risk, and
+    none of the attempt's action descriptions), `test_other_save_statuses_have_no_action`;
+  - `test_recommendations_note_when_save_all_raises`;
+  - `test_audit_failure_then_retry_one_creation_event` (audit-on-retry rule);
   - `test_no_confidential_field_in_draft` (lots carrying an awardee and an amount: neither value appears in
     `fields`, title, calculation or document text);
   - `test_stamp_audit_and_document` (label « projet à valider », status pending, `BANNER_PENDING` twice, one audit
@@ -353,7 +427,16 @@ installs anything or starts a service. Web commands run from `web/` with the exi
 - **Tests:**
   - `test_synthesis_lots_and_order_equal_briefing` (same lot labels in the same order; each briefing line contains
     the synthesis `risk_display`, step label and `J120 le <j120>`);
-  - `test_synthesis_uncomputed_equal_briefing`;
+  - `test_synthesis_uncomputed_equal_briefing` (count and first 10 in order);
+  - `test_failure_case_lists_equal_briefing` (ruling 1): add one invented tender with two open lots where one lot
+    record makes the risk computation fail (the red team's case: an inconsistent status / signature date, or a
+    missing opening), by monkeypatching `modules.proc_contracts.contract.list_tenders` (and `get_tender` if
+    `proc_or` reads it) for every consumer; first assert that `or_contract.open_lot_risks` raises in that setup; then
+    assert the briefing and the synthesis give identical critical lists (labels, order, risk, step, J120) and
+    identical non-computable lists, with both lots of the invented tender non-computable. If the data-level
+    injection does not make `open_lot_risks` raise, inject at contract level instead (`open_lot_risks` raising and
+    `tender_risk` raising for that tender only, wrapping the real function for the others) and say so in the
+    report;
   - `test_synthesis_risk_and_j120_equal_dashboard_watchlist` (for listed lots with a computed watchlist row);
   - `test_synthesis_alert_count_equals_dashboard` (`alerts_total == summary.alerts`, `alerts_urgent ==
     summary.urgent`);
@@ -416,7 +499,12 @@ installs anything or starts a service. Web commands run from `web/` with the exi
   `apiGetBinary("/drafts/<id>/document")`; failure → `new Response(null, {status: status || 502})`; success →
   bytes with the content type and the safe disposition.
 - **Tests:** `tests/draft-download.test.ts`: `parseDraftId` (`"1"`, `"0"`, `"-1"`, `"1e3"`, `"12a"`, `"2147483648"`,
-  empty); `safeDisposition` (valid name kept; quotes, slashes, CRLF or null replaced by the default).
+  empty); `safeDisposition` (valid name kept; quotes, slashes, CRLF or null replaced by the default); and the
+  route itself (`vi.mock("server-only", () => ({}))`, `vi.mock("next/headers", …)` returning a session cookie,
+  `vi.stubGlobal("fetch", …)`): `proxy forwards the session cookie` (the upstream request carries
+  `<API_SESSION_COOKIE or afi_session>=<token>`), `proxy passes the status through` (403 and 404 upstream → same
+  status, empty body; fetch rejecting → 502), `proxy returns the bytes unchanged` (a byte array round-trips, content
+  type kept, disposition sanitised), `invalid id never calls upstream`.
 - **Done when:** `cd web && npx vitest run tests/draft-download.test.ts && npm run typecheck` is green.
 
 ### U6: the page, its actions and the tab
@@ -426,7 +514,7 @@ installs anything or starts a service. Web commands run from `web/` with the exi
 - **Files:** `web/app/[locale]/(rassed)/rassed/briefing/page.tsx` (new),
   `web/app/[locale]/(rassed)/rassed/briefing/briefing-form.tsx` (new),
   `web/app/[locale]/(rassed)/rassed/briefing/actions.ts` (new), `web/components/rassed-tabs.tsx`,
-  `web/tests/briefing-page.test.ts` (new).
+  `web/tests/briefing-page.test.ts` (new), `web/tests/briefing-actions.test.ts` (new).
 - **Change:**
   - `page.tsx` (server): `currentUser()`; refused (`briefing.notAllowed`, `role="status"`) unless `canBrief`;
     title, lede, `<BriefingForm locale canPrepare={canPrepareSynthesis(user.roles)} />`, footer
@@ -435,14 +523,24 @@ installs anything or starts a service. Web commands run from `web/` with the exi
     `isSuggestionTopic`), else `{question: cleanQuestion(...), language}`; `language` is `ar` when the locale is
     `ar`, else `fr`; returns `{view, error, question}` through `replyView`/`briefingError`/`isBriefingReply`.
     `prepareSynthesis(prev, form)`: `apiPost("/drafts/dg-syntheses", {})`; returns `{draft, error}` through
-    `isDraftSummary`/`synthesisError`. No other body field is ever sent.
+    `isDraftSummary`/`synthesisError`. No other body field is ever sent. Both actions wrap the `apiPost` call in
+    `try/catch` (decoding guard): any exception → unavailable.
   - `briefing-form.tsx` (`"use client"`): suggestion buttons (`name="topic"`), textarea (`maxLength=
     QUESTION_MAX`), submit; `<BriefingReply>`; when `canPrepare` and the view kind is `answer` or `note`, the
     « Préparer la synthèse DG » form; after success the title, label, `notSent` note and the download link
     `documentHref(draft.id)`; error texts from messages, `role="alert"`.
   - `rassed-tabs.tsx`: append `{ href: "/rassed/briefing", key: "briefing" }`.
-- **Tests:** `tests/briefing-page.test.ts` (source-reading, as `rassed-page.test.ts`): the page gates on
-  `canBrief` and renders `notAllowed`; the form passes `canPrepare` from `canPrepareSynthesis`; the actions post
+- **Tests:** `tests/briefing-actions.test.ts` (behavioural; `vi.mock("server-only")`, `vi.mock("next/headers")`
+  with a session cookie, `vi.stubGlobal("fetch")` recording each request): `a suggestion sends topic` (body
+  `{topic: "at_risk", language: "fr"}`, no `question`); `free text sends question` (body `{question, language}`, no
+  `topic`); `the locale reaches the request` (locale `ar` → `language: "ar"`); `an unknown topic is refused without
+  a request`; `ask never creates a draft` (for every suggestion and for the free text « Prépare la synthèse DG »,
+  no request goes to a `/drafts` path); `prepareSynthesis posts an empty body to /drafts/dg-syntheses`; `malformed
+  2xx body shows unavailable` (truncated JSON; body read rejecting; for both actions); `409 maps to noData`.
+  `tests/briefing-page.test.ts`: behavioural gate — with `@/lib/session` `currentUser` and `next-intl/server`
+  mocked, `await Page({params: Promise.resolve({locale: "fr"})})` rendered with `renderToStaticMarkup` shows the
+  `notAllowed` text for a `legal_admin` user and for no user, and never renders the question form; plus source
+  checks (as `rassed-page.test.ts`): the page gates on `canBrief` and renders `notAllowed`; the form passes `canPrepare` from `canPrepareSynthesis`; the actions post
   to `/assistant/briefing` and `/drafts/dg-syntheses` only, and the synthesis action sends `{}`; the page does not
   link to a tender file screen (no `/rassed/tenders` or `/rassed/marches` path); the tab list holds
   `/rassed/briefing`; `access.py` holds `("POST", "/drafts/dg-syntheses"): DRAFT_EDITORS`.
@@ -474,7 +572,17 @@ installs anything or starts a service. Web commands run from `web/` with the exi
 - No open lot / no critical lot: the synthesis lists none and says so (« Aucun lot critique »); the screen shows
   the briefing's code text unchanged.
 - Exactly 10 and 11 critical lots (cap); a risk of exactly 0.5; an expired lot with a low or `None` risk.
-- A lot with no opening or no J120 (`lot_risks_for` reports it failed): « non calculable », no number.
+- One lot of a tender failing the risk computation: the portfolio call raises, the whole tender is non-computable
+  in both the briefing and the synthesis (failure parity rule).
+- More than 10 non-computable lots or alerts: capped with « + k autres ».
+- A commission alert counted from the submission while the complete file is not validated: the qualification is
+  kept in words; a J120 alert with a cited legal reference: article and version kept.
+- `save_all` returning `cannot_save` with an attempt: « aucune option suffisante », the attempt's risk, never its
+  actions.
+- Audit write failing on the first click: the click fails, the draft is stored; the next click returns the same
+  draft and writes the single creation entry.
+- A 2xx response whose body is invalid or truncated JSON: unavailable panel.
+- A lot with no opening or no J120 (the portfolio call raises, its tender falls back): « non calculable », no number.
 - `tender_risk` raising for one tender: that lot's step is « étape non déterminée », the draft is still made.
 - `save_all` raising: draft made, recommendations empty with the note.
 - Two clicks with the same data: one draft; data changed between clicks: two drafts, each self-dated.
@@ -554,4 +662,37 @@ installs anything or starts a service. Web commands run from `web/` with the exi
 
 ## Design review
 
-To be filled after the Codex audit and red team.
+Round 1 of 1 (Codex `gpt-6.1-sol`, effort `max`), reconciled with the dispatcher's binding rulings.
+
+- **Audit verdict:** SOUND WITH FIXES
+- **Red team verdict:** SOUND WITH FIXES
+- **Raised and fixed:**
+  - Failure-path parity (audit major, red team major, reproduced): the plan used `lot_risks_for` with per-lot
+    isolation while the briefing falls back per tender, so a healthy sibling of a failing lot was listed by one and
+    not the other. Now the failure parity rule reimplements the briefing's sequence through contracts
+    (`open_lot_risks`, then `tender_risk` per tender), U1 `test_failure_falls_back_per_tender`, and U3
+    `test_failure_case_lists_equal_briefing` injects the reproduced case and asserts identical lists.
+  - Alert qualifications discarded (both, major): alert entries now keep the alert's own message, rule label and
+    « à confirmer », flags in words (including the unvalidated complete-file qualification), and article + version
+    when cited (alert qualification rule; two tests).
+  - Failed rescue attempts shown as recommendations (red team major, reproduced): `cannot_save` is now carried and
+    rendered « aucune option suffisante » with the attempt's resulting risk and the alternatives, never the attempt's
+    actions; `saved` shows the resulting risk (save result rule; three tests).
+  - Creation left unaudited after an audit failure and a retry (red team major, reproduced): the audit-on-retry rule
+    re-records the creation event idempotently through its dedupe key after every `create_draft`, scoped to the
+    synthesis (no change to the shared `create_draft` for other kinds); test with a failing then succeeding audit.
+  - Invalid or truncated JSON bypassing the unavailable panel (both, major): both actions now wrap the whole
+    `apiPost` call; `apiPost` is unchanged for its other callers; named behavioural test.
+  - Acceptance paths only checked by source strings (audit major): U5 and U6 now hold behavioural tests with a
+    mocked `fetch` (topic vs question, locale in the body, synthesis only from the button's action, the page's role
+    gate rendered, the proxy forwarding cookie, status and bytes).
+  - One-page output unbounded (audit major, red team minor): the one-page rule caps the critical list (10, the
+    briefing's cap), the non-computable list and the alerts (10 each, « + k autres »), with tests on the caps; no
+    rendered-pagination test (ruling 6).
+- **Raised and rejected:**
+  - U1 and U4 touching six files each (audit minor): accepted by the dispatcher (ruling 8); both stay within one
+    module and one context window. U6 also lists six files after the new behavioural test file.
+- **Could not be checked:** browser behaviour, rendered Word pagination and the new tests' results (nothing is
+  implemented yet); `web/node_modules` was absent for the auditors, so the web commands were not run. Whether the
+  red team's data-level failure case reproduces on the synthetic dataset is checked by U3's first assertion, with a
+  contract-level fallback.
