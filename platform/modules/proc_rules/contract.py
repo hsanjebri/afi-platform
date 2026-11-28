@@ -5,21 +5,24 @@ from modules.proc_rules.adapters.yaml_catalogue import catalogue_problems, get_c
 from modules.proc_rules.citations import CitationState, citation_state, effective_status
 from modules.proc_rules.confirm import ConfirmationRefused, confirm_rule, list_rule_states, repair_confirmation_audit
 from modules.proc_rules.confirmations import RuleConfirmation
-from modules.proc_rules.models import AlertLevel, AlertPolicy, DayType, DeadlineRule, DeadlineType, Suspension
+from modules.proc_rules.models import (
+    AlertLevel, AlertPolicy, DayType, DeadlineRule, DeadlineType, PreparationDocument, Suspension,
+)
 from modules.proc_rules.procedure import article_50_check, select_procedure
 from modules.proc_rules.routing import CommitteeCase, route_committee
 from modules.proc_rules.service import (
     add_days, alert_level, alert_policy, days_left, deadline_for, evaluation_target,
     get_deadline, is_working_day, j120_milestones, late_penalty, legal_offer_validity, parse_rate,
+    preparation_documents,
 )
 
 SCHEMA = "proc_rules"  # reserved: the catalogue is YAML for now
 
 __all__ = ["SCHEMA", "AlertLevel", "AlertPolicy", "CitationState", "CommitteeCase", "ConfirmationRefused", "DayType", "DeadlineRule",
-           "DeadlineType", "ModuleHealth", "RuleConfirmation", "RuleResult", "Suspension", "add_days", "alert_level", "alert_policy",
+           "DeadlineType", "ModuleHealth", "PreparationDocument", "RuleConfirmation", "RuleResult", "Suspension", "add_days", "alert_level", "alert_policy",
            "article_50_check", "catalogue_problems", "citation_state", "confirm_rule", "days_left", "deadline_for", "effective_status",
            "evaluation_target", "get_catalogue", "get_deadline", "health", "is_working_day", "j120_milestones", "late_penalty",
-           "legal_offer_validity", "list_rule_states", "parse_rate", "repair_confirmation_audit",
+           "legal_offer_validity", "list_rule_states", "parse_rate", "preparation_documents", "repair_confirmation_audit",
            "route_committee", "select_procedure"]
 
 
