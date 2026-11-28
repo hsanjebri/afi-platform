@@ -12,7 +12,7 @@ from modules.audit import contract as audit
 from modules.proc_contracts import contract as contracts
 from modules.proc_drafts import documents, service
 from modules.proc_drafts.adapters.memory import MemoryDraftStore
-from modules.proc_drafts.contract import Actor, DraftNotFound, DraftRejected
+from modules.proc_drafts.contract import MAX_TEXT_LENGTH, Actor, DraftNotFound, DraftRejected
 from modules.proc_rules import contract as rules
 
 AFI = timezone(timedelta(hours=1))
@@ -100,8 +100,21 @@ def test_every_digit_has_a_source(kind, s, monkeypatch):
     hold(monkeypatch, [lot(n=41, index=2, opening=None, lot=None, reference=None, object=None, nature=None)])
     fake_rules(monkeypatch, source="Art. 58")
     d = build(kind, s, n=41)
-    allowed = {"41", "2", "1", "58"}   # tender number, lot id "41.2", digit runs of the source strings
+    allowed = {"41", "2", "58"}   # tender number, lot id "41.2", digit run of the source string
     assert {r for r in re.findall(r"\d+", text(d))} <= allowed
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_every_digit_has_a_source_with_held_date_and_time(kind, s, monkeypatch):
+    hold(monkeypatch, [lot(n=41, index=2, opening=datetime(2030, 6, 10, 9, 30), lot=None, reference=None,
+                           object=None, nature=None)])
+    fake_rules(monkeypatch, source="Art. 58")
+    d = build(kind, s, n=41)
+    # tender number, lot id "41.2", source string, then the opening date 10/06/2030 and the time 09:30
+    allowed = {"41", "2", "58", "10", "06", "2030", "09", "30"}
+    found = set(re.findall(r"\d+", text(d)))
+    assert {"10", "06", "2030", "09", "30"} <= found   # the guard really exercises the date and the time
+    assert found <= allowed
 
 
 def test_fields_read_only_allowed_lot_attributes(s, monkeypatch):
@@ -235,6 +248,17 @@ def test_minutes_propose_no_decision(s, monkeypatch):
         assert stem not in rest
 
 
+def test_minutes_copy_held_decision_words_verbatim_and_add_none(s, monkeypatch):
+    obj = "Étude d'attribution et d'élimination des risques"
+    label = "Lot retenu pour le classement moins-disant"
+    hold(monkeypatch, [lot(opening=datetime(2030, 6, 10, 9, 0), object=obj, lot=label)])
+    body = text(build("opening_minutes", s))
+    assert obj in body and label in body
+    rest = body.replace(documents.MINUTES_SCOPE_NOTE, "").replace(obj, "").replace(label, "").lower()
+    for stem in STEMS:
+        assert stem not in rest
+
+
 # ---- R4 ------------------------------------------------------------------------------------------
 
 
@@ -284,13 +308,63 @@ def test_checklist_has_no_date_condition(s, monkeypatch):
 
 
 @pytest.mark.parametrize("kind", KINDS)
-@pytest.mark.parametrize("field", ["opening", "lots", "checks", "missing_documents", "reference", "tender_n"])
-def test_facts_are_not_editable(kind, field, s, monkeypatch):
+def test_facts_are_not_editable(kind, s, monkeypatch):
     hold(monkeypatch, [lot(opening=datetime(2030, 6, 10, 9, 0))])
     d = build(kind, s)
-    with pytest.raises(DraftRejected, match="calculés"):
-        service.edit_draft(d.id, {field: "x"}, OFFICER, now=NOW, store=s)
-    assert service.get_draft(d.id, store=s).draft.version == 1
+    assert d.fields["opening_time"] == "09:00"
+    fact_keys = set(d.fields) - {"observations"}
+    assert {"opening", "opening_time", "lots", "missing_documents", "reference", "tender_n"} <= fact_keys
+    if kind == "opening_checklist":
+        assert "checks" in fact_keys
+    before = dict(d.fields)
+    for field in sorted(fact_keys):
+        with pytest.raises(DraftRejected, match="calculés"):
+            service.edit_draft(d.id, {field: "x"}, OFFICER, now=NOW, store=s)
+        assert service.get_draft(d.id, store=s).draft.version == 1
+        assert service.get_draft(d.id, store=s).draft.fields == before, field
+    with pytest.raises(DraftRejected, match="calculés"):   # a fact mixed with the editable key refuses the whole edit
+        service.edit_draft(d.id, {"observations": "ok", "opening_time": "23:59"}, OFFICER, now=NOW, store=s)
+    assert service.get_draft(d.id, store=s).draft.fields == before
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("delta,accepted", [(0, True), (1, False)])
+def test_observations_length_limit(kind, delta, accepted, s, monkeypatch):
+    hold(monkeypatch, [lot(opening=datetime(2030, 6, 10, 9, 0))])
+    d = build(kind, s)
+    value = "a" * (MAX_TEXT_LENGTH + delta)
+    assert MAX_TEXT_LENGTH == 2000
+    if accepted:
+        assert service.edit_draft(d.id, {"observations": value}, OFFICER, now=NOW,
+                                  store=s).fields["observations"] == value
+    else:
+        with pytest.raises(DraftRejected):
+            service.edit_draft(d.id, {"observations": value}, OFFICER, now=NOW, store=s)
+        assert service.get_draft(d.id, store=s).draft.version == 1
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_pending_draft_keeps_original_facts_when_tender_changes(kind, s, monkeypatch):
+    hold(monkeypatch, [lot(opening=datetime(2030, 6, 10, 9, 0), object="Objet initial fictif")])
+    first = build(kind, s)
+    hold(monkeypatch, [lot(opening=datetime(2030, 6, 12, 14, 0), object="Objet modifié fictif")])
+    again = build(kind, s)
+    assert again.id == first.id and again.fields == first.fields
+    assert again.fields["object"] == "Objet initial fictif" and again.fields["opening"] == "2030-06-10"
+    assert len(service.list_drafts(store=s)) == 1
+
+
+def test_minutes_missing_documents_rule_from_real_catalogue(s, monkeypatch):
+    hold(monkeypatch, [lot(opening=datetime(2030, 6, 10, 9, 0))])
+    d = build("opening_minutes", s)
+    held = rules.get_deadline("missing_documents_period")
+    item = d.fields["missing_documents"]
+    assert (item["rule_id"], item["status"], item["source"], item["kind"]) == (held.id, held.status, held.source,
+                                                                               held.kind)
+    assert (held.status, held.source) == ("active", "Art. 60")
+    body = text(d)
+    assert f"Source : {held.source} (version : non renseignée au catalogue)" in body
+    assert "Statut : actif" in body
 
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -322,6 +396,10 @@ def test_lifecycle_is_recorded(kind, s, trail, monkeypatch):
     for e, draft, n in zip(mine, [first] * 3 + [second] * 2, [7] * 3 + [8] * 2):
         assert e.target == f"draft:{draft.id}"
         assert [(x.kind, x.ref) for x in e.sources] == [("record", f"tender:{n}")]
+    for e in mine:
+        assert set(e.details) == {"kind", "version", "status"}
+        assert e.details["kind"] == kind and isinstance(e.details["version"], int)
+        assert e.details["status"] in {"pending", "validated", "discarded"}
     created = mine[0]
     assert created.calculation.name == kind and created.calculation.version == "1"
     assert set(created.calculation.inputs) == {"tender_n", "lot_ids", "opening", "opening_time"}
