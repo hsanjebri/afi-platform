@@ -236,6 +236,7 @@ LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("GET", "/dalila/sources/documents"): frozenset({"dalila_admin"}),
     ("GET", "/dalila/sources/documents/{document_id}"): frozenset({"dalila_admin"}),
     ("POST", "/dalila/sources/documents/{document_id}/decision"): frozenset({"dalila_admin"}),
+    ("POST", "/assistant/ask"): _READ,
 }
 LITERAL_ROLE_ROUTES = [
     key for key, rule in sorted(LITERAL_MATRIX.items()) if isinstance(rule, frozenset) and key[1] != "/admin/invitations"
@@ -245,8 +246,8 @@ LITERAL_ROLE_ROUTES = [
 def test_literal_matrix_equals_policy():
     assert set(ROLES) == _ALL_BUSINESS | {"super_admin"}
     # 21 public: "/", "/health", "/ready", 18 modules; then the briefing: 1; then tender location (#51): 2,
-    # plan matching (#52): 3; dalila sources: 5
-    assert len(LITERAL_MATRIX) == 21 + 1 + 2 + 2 + 1 + 6 + 2 + 6 + 1 + 2 + 9 + 5 + 2 + 3 + 3 + 1 + 5  # legal corpus: 3 read routes; Rassed dashboard: 1 read route
+    # plan matching (#52): 3; dalila sources: 5; legal assistant: 1
+    assert len(LITERAL_MATRIX) == 21 + 1 + 2 + 2 + 1 + 6 + 2 + 6 + 1 + 2 + 9 + 5 + 2 + 3 + 3 + 1 + 5 + 1  # legal corpus: 3 read routes; Rassed dashboard: 1 read route
     assert set(LITERAL_MATRIX) == set(POLICY)
     for key, expected in LITERAL_MATRIX.items():
         assert POLICY[key] == expected, key
