@@ -67,8 +67,10 @@ def replace_all(lots: list[TenderLot], plan: list[PlanItem], repo: Repository | 
         repo = SqlRepository()
     merged, reapplied, conflicts, orphans = reapply_recorded_steps(
         lots, repo.list_events(), as_of or get_settings().today())
-    counts = repo.replace_all(merged, plan)
-    return ReplaceReport(**counts, reapplied_steps=reapplied, conflicts=conflicts, orphan_events=orphans)
+    orphan_entries = sorted({e.entry.lot_id for e in repo.list_entries()} - {t.id for t in lots})
+    counts = repo.replace_all(merged, plan)         # never touches the events or the record entries
+    return ReplaceReport(**counts, reapplied_steps=reapplied, conflicts=conflicts, orphan_events=orphans,
+                         orphan_entries=orphan_entries)
 
 
 def reapply_recorded_steps(lots: list[TenderLot], events: list[RecordedEvent], as_of: date
@@ -247,7 +249,7 @@ def record_event(event: LifecycleEvent, as_of: date | None = None,
     saved = repo.apply_event(new, record)       # ReadOnlyStore on the JSON store
     bus.publish(Event("proc_contracts.step_recorded",
                       saved.model_dump(mode="json") | _session_keys(session, actor_kind), "proc_contracts"))
-    repair_audit_trail(repo, alert_ids=[], event_ids=[saved.id])
+    repair_audit_trail(repo, alert_ids=[], event_ids=[saved.id], entry_ids=[])
     return saved
 
 
@@ -336,6 +338,7 @@ def record_entry(entry: RecordEntry, as_of: date | None = None, repo: Repository
     saved = repo.add_entry(record)              # ReadOnlyStore on the JSON store
     bus.publish(Event("proc_contracts.entry_recorded",
                       cr.entry_payload(saved) | _session_keys(session, actor_kind), "proc_contracts"))
+    repair_audit_trail(repo, alert_ids=[], event_ids=[], location_ids=[], plan_link_ids=[], entry_ids=[saved.id])
     return saved
 
 
@@ -424,7 +427,7 @@ def set_tender_location(change: LocationChange, repo: Repository | None = None,
                          proposed_zone=hint.zone, proposed_governorate=hint.governorate,
                          validated_by=who, validated_at=now or datetime.now(UTC), note=note)
     saved = repo.add_location(row)                 # ReadOnlyStore on the JSON store
-    repair_audit_trail(repo, alert_ids=[], event_ids=[], location_ids=[saved.id], plan_link_ids=[])
+    repair_audit_trail(repo, alert_ids=[], event_ids=[], location_ids=[saved.id], plan_link_ids=[], entry_ids=[])
     return saved
 
 
@@ -554,7 +557,7 @@ def decide_plan_link(change: PlanLinkChange, repo: Repository | None = None,
                            decided_by=who, decided_at=now or datetime.now(UTC),
                            note=(change.note or "").strip() or None)
     saved = repo.add_plan_link(row)                 # ReadOnlyStore on the JSON store
-    repair_audit_trail(repo, alert_ids=[], event_ids=[], location_ids=[], plan_link_ids=[saved.id])
+    repair_audit_trail(repo, alert_ids=[], event_ids=[], location_ids=[], plan_link_ids=[saved.id], entry_ids=[])
     return saved
 
 
@@ -855,14 +858,15 @@ def acknowledge_alert(alert_id: int, by: str, note: str | None = None, repo: Rep
     [(saved, rows)] = repo.save_alerts_with_history([(alert.model_copy(update={"status": "acknowledged"}), [entry])])
     bus.publish(Event("proc_contracts.alert_acknowledged", _alert_payload(saved) | _session_keys(session, actor_kind),
                       "proc_contracts"))
-    repair_audit_trail(repo, alert_ids=[saved.id], event_ids=[], fresh_history_ids=frozenset(r.id for r in rows))
+    repair_audit_trail(repo, alert_ids=[saved.id], event_ids=[], entry_ids=[],
+                       fresh_history_ids=frozenset(r.id for r in rows))
     return _current_view(saved)
 
 
 # ---- audit trail ----------------------------------------------------------------------
 def repair_audit_trail(repo: Repository | None = None, *, alert_ids: list[int] | None = None,
                        event_ids: list[int] | None = None, location_ids: list[int] | None = None,
-                       plan_link_ids: list[int] | None = None,
+                       plan_link_ids: list[int] | None = None, entry_ids: list[int] | None = None,
                        fresh_history_ids: frozenset[int] | set[int] = frozenset()) -> AuditRepairReport:
     """Write the audit entries missing for committed history rows and recorded steps (None = all).
 
@@ -890,6 +894,10 @@ def repair_audit_trail(repo: Repository | None = None, *, alert_ids: list[int] |
         if link.id is None or (plan_link_ids is not None and link.id not in plan_link_ids):
             continue
         candidates.append((audit_trail.plan_link_key(link.id), lambda link=link: audit_trail.plan_link_event(link)))
+    for rec in sorted(repo.list_entries(), key=lambda r: r.id or 0):
+        if rec.id is None or (entry_ids is not None and rec.id not in entry_ids):
+            continue
+        candidates.append((audit_trail.entry_key(rec.id), lambda rec=rec: audit_trail.entry_event(rec)))
     existing = audit.existing_keys([k for k, _ in candidates]) if candidates else set()
     written = 0
     for key, build in candidates:

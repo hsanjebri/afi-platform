@@ -148,12 +148,14 @@ class ReplaceReport(BaseModel):
     reapplied_steps: int = 0         # recorded step dates put back on the imported lots
     conflicts: list[StepConflict] = []
     orphan_events: list[str] = []    # lots with recorded steps that are absent from the import
+    orphan_entries: list[str] = []   # lots with contract record entries (#56) that are absent from the import
 
 
 def replace_all(lots: list[TenderLot], plan: list[PlanItem]) -> ReplaceReport:
     """Replace every lot and plan item in the database. Step dates recorded by people (life-cycle
     events) are put back on the imported lots first: a recorded date wins over the file, and every
-    difference is reported. The events themselves are never deleted (#65)."""
+    difference is reported. The events themselves are never deleted (#65), nor are the contract record entries
+    (#56): a lot that disappears or shifts is reported and its entries stay."""
     from modules.proc_contracts import service
     return service.replace_all(lots, plan)
 
