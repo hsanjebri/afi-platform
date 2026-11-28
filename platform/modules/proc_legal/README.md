@@ -53,13 +53,27 @@ Le rang et l'étiquette doivent s'accorder : `law`, `decree` et `order` exigent 
 
 ### Découpeur d'articles (forme `body`) et ses limites
 
-- Un titre d'article est au début d'une ligne : `Article` / `Art.` puis `premier`, `1er` ou un nombre, suffixe
-  facultatif (`bis`, `ter`...) ; en arabe `الفصل` puis `الأول` ou un nombre (chiffres latins, arabo-indiens ou
-  persans), suffixe `مكرر`... Les tatweel et les voyelles brèves sont ignorés pour la détection seulement.
+- **Le découpeur refuse, il ne devine pas.** Une ligne est un *candidat titre* si, une fois retirés les espaces de
+  tête, la décoration de tête (`*`, `_`, `#`, guillemets, puces, tirets) et les caractères invisibles (largeur
+  nulle, BOM, contrôles bidirectionnels, trait d'union conditionnel), elle commence par `article` ou `art`
+  (avec ou sans point, toute casse) en français, ou `الفصل` en arabe, suivi de la fin de ligne ou d'un caractère
+  qui n'est pas une lettre (`Articles`, `articulation`, `الفصلية` ne sont pas des candidats). Un candidat est soit
+  un titre **net**, soit **refusé** (`ambiguous_heading` avec le numéro de ligne) ; il n'est jamais gardé comme
+  texte.
+- Titre net accepté, au début de la ligne, sans espace ni décoration devant : `Article` ou `Art.` (avec point), un
+  espace ou plus, puis `premier`, `1er` ou un nombre de 1 à 4 chiffres, suffixe facultatif (`bis`, `ter`...),
+  marque facultative `(nouveau)`, puis la fin de ligne ou un séparateur (`-` `–` `—` `.` `:`) et le texte ; en
+  arabe `الفصل`, un espace, `الأول` ou un nombre (chiffres latins, arabo-indiens ou persans), suffixe `مكرر`...
+  Les tatweel et les voyelles brèves sont ignorés pour la détection seulement ; le titre et le texte sont
+  stockés tels quels.
+- Refusés, même s'ils sont sans ambiguïté pour un lecteur : ligne indentée, `Art 2` sans point, `Article N° 2`,
+  `**Article 2**`, `الفصل٢` (chiffre collé), caractère invisible dans le titre, nombre écrit en lettres
+  (`Article deux`, `deuxième`, `الفصل الخمسون`, `الثاني عشر`...), et toute ligne de texte qui commence par le mot
+  du titre (« Article 5 du présent décret s'applique »). Le refus excessif est voulu : une fusion silencieuse de
+  deux articles est la pire erreur d'un corpus juridique.
+- **Que faire d'un refus** : reformuler la ligne (la recouper pour qu'elle ne commence pas par `Article`/`الفصل`),
+  corriger le titre sous une forme nette, ou fournir la forme structurée `articles:`, qui n'est jamais découpée.
 - Le texte avant le premier titre n'est pas un article ; son nombre de caractères est signalé.
-- **Limite** : une ligne qui commence comme un titre mais n'en est pas un (« Article 50 du présent décret... »
-  en début de ligne) fait **refuser** la source (`ambiguous_heading`) plutôt que de fusionner deux articles.
-  La personne fournit alors la forme structurée `articles`.
 - Refus : aucun titre (`no_article`), la même clé deux fois (`duplicate_article`), un article vide sauf s'il
   porte le marqueur d'abrogation (`empty_article`).
 - Un texte contenant NUL ou un caractère non encodable en UTF-8 est refusé (`unsupported_character`).

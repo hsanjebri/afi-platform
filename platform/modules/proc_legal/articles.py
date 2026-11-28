@@ -20,9 +20,11 @@ _AR_HEADING = re.compile(
     rf"^(?P<head>الفصل\s+(?P<num>الأول|الاول|\d{{1,4}})(?:\s+(?P<suf>مكرر|ثالثا|رابعا))?"
     rf"(?:\s*\((?P<mark>جديد|جديدة|مضاف|ملغى)\))?)\s*(?:$|[-–—.:](?:\s+(?P<rest>.*))?$)"
 )
-_FR_CANDIDATE = re.compile(r"^(?:article\s+|art\.\s*)(?:premier|1er|\d|seconde?\b|\w+i[eè]me\b)")
-_AR_CANDIDATE = re.compile(
-    r"^الفصل\s+(?:الأول|الاول|\d|ال(?:ثاني|ثالث|رابع|خامس|سادس|سابع|ثامن|تاسع|عاشر|حادي|عشرون))")
+# A line is a heading candidate when, once decoration and invisible characters are removed, it starts with the
+# heading word and that word is not the start of a longer word. A candidate is either a clean heading or refused.
+_FR_CANDIDATE = re.compile(r"^(?:article|art)(?![^\W\d_])")
+_AR_CANDIDATE = re.compile(r"^الفصل(?![^\W\d_])")
+_DECORATION = "*_#\"'`«»“”„‘’•·▪●◦‣>~|-–—−"
 _PREFIX = re.compile(r"^(?:article|art\.|art|الفصل)\s*")
 _GLUED = re.compile(r"^(\d+(?:\.\d+)*)(?=[a-z])")
 
@@ -57,6 +59,13 @@ def _fold_with_map(line: str, casefold: bool = False) -> tuple[str, list[int]]:
 def fold_line(line: str) -> str:
     """NFKC, tatweel and harakat removed, every Unicode decimal digit mapped to ASCII. Used for detection only."""
     return _fold_with_map(line)[0]
+
+
+def _candidate_text(line: str) -> str:
+    """The folded line without invisible characters or leading whitespace and decoration. Detection only."""
+    folded = fold_line(line).casefold()
+    visible = "".join(ch for ch in folded if unicodedata.category(ch) != "Cf")
+    return visible.lstrip().lstrip(_DECORATION + " \t\u00a0").lstrip()
 
 
 def normalize_article_key(raw: str) -> str | None:
@@ -95,7 +104,7 @@ def split_articles(body: str, language: str) -> tuple[list[SourceArticle], int]:
         folded, mapping = _fold_with_map(line, casefold=True)
         match = heading_re.match(folded)
         if not match:
-            if candidate_re.match(folded):
+            if candidate_re.match(_candidate_text(line)):
                 raise SourceRefused("ambiguous_heading", line=number)
             (current["lines"] if current else preamble).append(line)
             continue
