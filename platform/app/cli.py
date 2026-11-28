@@ -3,6 +3,7 @@ import argparse
 import os
 import sys
 from datetime import date
+from pathlib import Path
 
 
 def _use_json(args: argparse.Namespace) -> None:
@@ -16,6 +17,21 @@ def _import_afi(args: argparse.Namespace) -> int:
     from modules.proc_importers.contract import import_afi
     report = import_afi(from_raw=args.from_raw)
     print(report.model_dump_json(indent=2))
+    return 0
+
+
+def _demo_data(args: argparse.Namespace) -> int:
+    from kernel.config import get_settings, resolve
+    from modules.proc_importers.contract import write_demo_dataset
+    from modules.proc_importers.demo import DemoLeak
+    try:
+        r = write_demo_dataset(get_settings().clean_dir, resolve(args.out))
+    except (ValueError, DemoLeak) as e:
+        print(f"demo-data : {e}", file=sys.stderr)
+        return 2
+    print(f"Jeu de démo écrit dans {r.out_dir} : {r.tender_lots} lots, {r.plan_items} lignes du plan, "
+          f"{r.awardees_replaced} titulaire(s) remplacé(s), {r.amounts_rounded} montant(s) arrondi(s). "
+          "Ne pas versionner ce dossier.")
     return 0
 
 
@@ -111,6 +127,114 @@ def _record_step(args: argparse.Namespace) -> int:
     return 0
 
 
+DEMO_DATA_OUT = Path("data/rassed/demo")
+
+def _import_legal(args: argparse.Namespace) -> int:
+    from modules.proc_legal import contract as legal
+    failed = 0
+    for path in args.paths:
+        try:
+            source, preamble_chars = legal.load_source_file(path)
+            if source.fictitious and not args.fictitious:
+                print(f"{path} : Refusé : texte fictif, ajouter --fictitious", file=sys.stderr)
+                failed += 1
+                continue
+            report = legal.import_source(source, preamble_chars)
+            print(report.model_dump_json())
+        except (legal.SourceRefused, legal.VersionConflict) as e:
+            print(f"{path} : Refusé : {e.reason}", file=sys.stderr)
+            failed += 1
+        except Exception as e:  # class name only: a message could carry legal text
+            print(f"{path} : Échec : {type(e).__name__}", file=sys.stderr)
+            failed += 1
+    return 2 if failed else 0
+
+
+MISSING_FR = {
+    "citation_article_missing": "article cité absent du catalogue",
+    "pending_fields": "valeurs du catalogue encore à confirmer",
+    "not_confirmed": "aucune confirmation enregistrée",
+    "confirmation_outdated": "confirmation périmée (une valeur de la règle a changé)",
+    "not_in_corpus": "article absent du corpus juridique",
+    "fictitious_version": "version fictive du corpus",
+    "not_a_legal_text": "le texte cité n'est pas un texte juridique",
+    "citation_unverifiable": "citation non vérifiable (erreur de lecture)",
+    "citation_text_unbound": "texte cité non désigné dans le catalogue",
+    "kind_invalid": "nature de la règle mal écrite",
+}
+
+
+def _rule_line(state) -> str:
+    cited = f"{state.text or '?'} art. {state.article or '?'}"
+    line = f"{state.rule_id:<34} {state.kind:<12} catalogue : {state.catalogue_status:<10} effectif : {state.status:<10}"
+    if state.kind == "legal":
+        line += f" {cited}"
+    if state.status == "active" and state.version:
+        line += f" version {state.version}"
+    if state.confirmation is not None:
+        line += f" (confirmé par {state.confirmation.confirmed_by} le {state.confirmation.confirmed_at:%d/%m/%Y})"
+    if state.missing:
+        line += " ; manque : " + ", ".join(MISSING_FR.get(m, m) for m in state.missing)
+    if state.pending_fields:
+        line += " ; champs à confirmer : " + ", ".join(state.pending_fields)
+    return line
+
+
+def _rules_status(args: argparse.Namespace) -> int:
+    from modules.proc_rules import contract as rules
+    if args.rule:
+        try:
+            states = [rules.citation_state(args.rule)]
+        except KeyError:
+            print("Refusé : unknown_rule", file=sys.stderr)
+            return 2
+    else:
+        states = rules.list_rule_states()
+    if args.missing_only:
+        states = [s for s in states if s.missing or s.pending_fields]
+    for state in states:
+        print(_rule_line(state))
+    try:
+        problems = rules.catalogue_problems(rules.get_catalogue())
+    except Exception as e:  # class name only
+        problems = [type(e).__name__]
+    for problem in problems:
+        print(f"Problème de catalogue : {problem}")
+    return 0
+
+
+def _confirm_rule(args: argparse.Namespace) -> int:
+    from modules.audit.contract import AuditWriteFailed
+    from modules.proc_rules import contract as rules
+    try:
+        row, state = rules.confirm_rule(args.rule_id, args.text_id, args.version, args.by, attested=args.attest)
+    except rules.ConfirmationRefused as e:
+        print(f"Refusé : {e.reason}", file=sys.stderr)
+        return 2
+    except AuditWriteFailed as e:
+        print(f"Échec : {type(e).__name__} ; confirmation enregistrée, lancer « rassed rules-audit-repair »",
+              file=sys.stderr)
+        return 2
+    except Exception as e:  # class name only: a message could carry text
+        print(f"Échec : {type(e).__name__}", file=sys.stderr)
+        return 2
+    print(f"Confirmation enregistrée : règle {row.rule_id}, {row.text_id} art. {row.article} version {row.version}, "
+          f"par {row.confirmed_by} le {row.confirmed_at:%d/%m/%Y %H:%M} UTC (n° {row.id}).")
+    print(f"Statut effectif de la règle : {state.status}")
+    return 0
+
+
+def _rules_audit_repair(args: argparse.Namespace) -> int:
+    from modules.proc_rules import contract as rules
+    try:
+        written = rules.repair_confirmation_audit()
+    except Exception as e:  # class name only
+        print(f"Échec : {type(e).__name__}", file=sys.stderr)
+        return 2
+    print(f"{written} entrée(s) d'audit écrite(s).")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     sys.stdout.reconfigure(encoding="utf-8")  # Arabic/French labels on Windows consoles
     sys.stderr.reconfigure(encoding="utf-8")
@@ -120,6 +244,11 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("import-afi", help="load data/rassed/clean into PostgreSQL (schema proc_contracts)")
     p.add_argument("--from-raw", action="store_true", help="regenerate clean JSON from data/rassed/raw first")
     p.set_defaults(func=_import_afi)
+
+    p = sub.add_parser("demo-data", help="build the pseudonymised demo set (names replaced, amounts rounded)")
+    p.add_argument("--out", type=Path, default=DEMO_DATA_OUT,
+                   help="output folder (default data/rassed/demo, ignored by git)")
+    p.set_defaults(func=_demo_data)
 
     p = sub.add_parser("or-demo", help="print critical path, risk, schedule and what-if for tenders")
     p.add_argument("tenders", nargs="*", type=int, default=[10, 11, 12])
@@ -170,6 +299,27 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--correction", action="store_true", help="replace a date already recorded")
     p.add_argument("--note", default=None)
     p.set_defaults(func=_record_step)
+
+    p = sub.add_parser("import-legal", help="load legal text files (YAML) into the versioned corpus")
+    p.add_argument("paths", nargs="+", type=Path, help="one YAML file per text, version and language")
+    p.add_argument("--fictitious", action="store_true", help="allow files marked fictitious (test texts)")
+    p.set_defaults(func=_import_legal)
+
+    p = sub.add_parser("rules-status", help="effective status of every rule and what is missing (read only)")
+    p.add_argument("--rule", default=None, help="only this rule id")
+    p.add_argument("--missing-only", action="store_true", help="only rules with something missing")
+    p.set_defaults(func=_rules_status)
+
+    p = sub.add_parser("confirm-rule", help="confirm a legal rule against an article of the corpus (a person acts)")
+    p.add_argument("rule_id")
+    p.add_argument("--text-id", required=True, help="text of the corpus, e.g. the one loaded by import-legal")
+    p.add_argument("--version", required=True, help="version of that text")
+    p.add_argument("--by", required=True, help="the person who read the article")
+    p.add_argument("--attest", action="store_true", help="je confirme avoir lu cet article dans cette version")
+    p.set_defaults(func=_confirm_rule)
+
+    p = sub.add_parser("rules-audit-repair", help="write the audit entries missing for stored confirmations")
+    p.set_defaults(func=_rules_audit_repair)
 
     args = parser.parse_args(argv)
     from app.bus import connected

@@ -1,0 +1,127 @@
+"""Question parsing by code: target references, article references and the amount (exact Decimal, never float)."""
+import re
+import unicodedata
+from decimal import Decimal
+from typing import Callable, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from modules.proc_legal_assistant.texts import normalise
+
+MAX_DECIMALS = 3  # a millime
+
+
+class TargetRef(BaseModel):
+    model_config = ConfigDict(frozen=True)
+    tender: int | None = None
+    lot: int | None = None
+
+
+class Parsed(BaseModel):
+    amount: Decimal | None = None
+    amount_problem: Literal["amount_ambiguous", "amount_too_precise"] | None = None
+    articles: list[str] = Field(default_factory=list)
+    targets: list[TargetRef] = Field(default_factory=list)
+
+
+def _alts(*terms: str) -> str:
+    return "|".join(re.escape(normalise(t)) for t in terms)
+
+
+_NUMBER_WORD = rf"(?:(?:{_alts('n°', 'no.', 'no', 'numéro', 'numero', 'عدد', 'رقم')})\s*:?\s*)?"
+_SUFFIXES = _alts("bis", "ter", "quater", "quinquies", "sexies", "septies", "octies", "nonies", "decies", "مكرر")
+
+_ARTICLE = re.compile(
+    rf"(?<!\w)(?:{_alts('article', 'art.', 'art', 'الفصل', 'فصل')})\s*{_NUMBER_WORD}"
+    rf"(?P<num>\d{{1,4}}(?:\.\d{{1,3}})*)(?:\s*(?P<suf>{_SUFFIXES})(?!\w))?(?![\d])")
+_TENDER = re.compile(
+    rf"(?<!\w)(?:{_alts('ao', 'marché', 'طلب العروض', 'طلب عروض', 'الصفقة')}"
+    rf"|appels? d'offres?)\s*{_NUMBER_WORD}"
+    r"(?P<t>[1-9]\d{0,3})(?:[./](?P<l>[1-9]\d?)(?!\d))?(?!\d|[/\-]\d|[.,]\d| \d{3}(?!\d))")
+_LOT = re.compile(
+    rf"(?<!\w)(?:{_alts('lot', 'القسط', 'قسط')})\s*{_NUMBER_WORD}(?P<l>[1-9]\d{{0,2}})(?!\d)")
+
+_NUMBER = re.compile(
+    r"(?<![\d/\-.,])(?P<int>\d{1,3}(?: \d{3})+(?!\d)|\d+)(?P<tail>(?:[.,]\d+)*)(?![/\-]\d)")
+_MARK_AFTER = re.compile(r"^\s*(?:dt|tnd|dinars?|ttc|د\.ت|دينار|دنانير)(?!\w)")
+_MARK_BEFORE = re.compile(r"(?:^|\s)(?:dt|tnd|ttc|د\.ت|دينار|دنانير)\s*:?\s*$")
+_YEAR = re.compile(r"(?:19|20)\d{2}")
+
+_ARABIC_SEPARATORS = str.maketrans({"٫": ",", "٬": " "})
+
+
+def _ascii_digits(value: str) -> str:
+    value = value.translate(_ARABIC_SEPARATORS)
+    return "".join(str(unicodedata.decimal(c)) if unicodedata.category(c) == "Nd" else c for c in value)
+
+
+def _to_decimal(integer: str, tail: str) -> Decimal | str:
+    """The exact value of a number token, or the name of the problem that stops us reading it."""
+    whole = integer.replace(" ", "")
+    seps = re.findall(r"([.,])(\d+)", tail)
+    if not seps:
+        return Decimal(whole)
+    last_char, last_digits = seps[-1]
+    if len(seps) == 1:
+        if len(last_digits) > MAX_DECIMALS:
+            return "amount_too_precise"
+        if last_char == "." and len(last_digits) == 3:
+            return "amount_ambiguous"
+        return Decimal(f"{whole}.{last_digits}")
+    groups = seps[:-1]
+    grouped = (len({c for c, _ in groups}) == 1 and groups[0][0] != last_char
+               and all(len(d) == 3 for _, d in groups) and " " not in integer and len(whole) <= 3)
+    if not grouped:
+        return "amount_ambiguous"
+    if len(last_digits) > MAX_DECIMALS:
+        return "amount_too_precise"
+    return Decimal(whole + "".join(d for _, d in groups) + "." + last_digits)
+
+
+def _amount(text: str) -> tuple[Decimal | None, str | None]:
+    marked: list[Decimal | str] = []
+    plain: list[Decimal | str] = []
+    for m in _NUMBER.finditer(text):
+        is_marked = bool(_MARK_AFTER.match(text[m.end():]) or _MARK_BEFORE.search(text[:m.start()]))
+        if not is_marked and not m.group("tail") and _YEAR.fullmatch(m.group("int")):
+            continue
+        (marked if is_marked else plain).append(_to_decimal(m.group("int"), m.group("tail")))
+    candidates = marked or plain
+    if not candidates:
+        return None, None
+    if len(candidates) > 1:
+        return None, "amount_ambiguous"
+    only = candidates[0]
+    return (None, only) if isinstance(only, str) else (only, None)
+
+
+def _targets(tenders: list[TargetRef], lots: list[int]) -> list[TargetRef]:
+    refs = list(dict.fromkeys(tenders))
+    distinct_tenders = {r.tender for r in refs}
+    for lot in dict.fromkeys(lots):
+        if len(distinct_tenders) == 1 and len(refs) == 1 and refs[0].lot is None:
+            refs[0] = TargetRef(tender=refs[0].tender, lot=lot)
+        elif lot not in {r.lot for r in refs}:
+            refs.append(TargetRef(lot=lot))
+    return list(dict.fromkeys(refs))
+
+
+def parse(question: str, normalize_article_key: Callable[[str], str | None]) -> Parsed:
+    """Target references, article keys and the amount of a question; reference digits are never amounts."""
+    text = _ascii_digits(normalise(question))
+    articles: list[str] = []
+    for m in _ARTICLE.finditer(text):
+        key = normalize_article_key(" ".join(p for p in ("article", m.group("num"), m.group("suf")) if p))
+        if key and key not in articles:
+            articles.append(key)
+    text = _ARTICLE.sub(lambda m: " " * len(m.group(0)), text)
+
+    tenders = [TargetRef(tender=int(m.group("t")), lot=int(m.group("l")) if m.group("l") else None)
+               for m in _TENDER.finditer(text)]
+    text = _TENDER.sub(lambda m: " " * len(m.group(0)), text)
+    lots = [int(m.group("l")) for m in _LOT.finditer(text)]
+    text = _LOT.sub(lambda m: " " * len(m.group(0)), text)
+
+    amount, problem = _amount(text)
+    return Parsed(amount=amount, amount_problem=problem,  # type: ignore[arg-type]
+                  articles=articles, targets=_targets(tenders, lots))

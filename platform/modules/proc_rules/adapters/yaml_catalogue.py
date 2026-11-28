@@ -1,5 +1,7 @@
 """Load the YAML rule catalogue (data/rassed/rules/rules_draft.yaml)."""
-from functools import lru_cache
+import hashlib
+import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +23,141 @@ def status_flags(status: RuleStatus) -> list[str]:
     return [] if status == "active" else [status]
 
 
+PLACEHOLDER = "to_confirm"
+ARTICLE_50_ID = "article_50_thresholds"
+READING_VALUES = ("period", "ceiling")
+_PROCEDURE_ID = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+CORPUS_TEXT_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")  # the corpus text id pattern (proc_legal)
+VALID_KINDS = ("legal", "contractual", "internal")
+
+
+def _valid_reading(v: Any) -> bool:
+    return isinstance(v, str) and v in READING_VALUES
+
+
+def _valid_bounds(v: Any) -> bool:
+    return isinstance(v, dict) and set(v) == {"lower", "upper"} and all(isinstance(x, bool) for x in v.values())
+
+
+def _valid_procedure(v: Any) -> bool:
+    return isinstance(v, str) and _PROCEDURE_ID.fullmatch(v) is not None
+
+
+# decree field name -> validity check; the same names are checked on an article 50 block and on a route
+DECREE_FIELDS = {
+    "reading": _valid_reading,
+    "bounds_inclusive": _valid_bounds,
+    "procedure_below_min": _valid_procedure,
+    "procedure_above_max": _valid_procedure,
+    "procedure_in_range": _valid_procedure,
+}
+# fields an article 50 block must carry (a missing one is pending); a route must carry bounds_inclusive
+_ARTICLE_50_REQUIRED = ("bounds_inclusive", "procedure_below_min", "procedure_above_max", "procedure_in_range")
+
+
+def fingerprint(entry: dict[str, Any]) -> str:
+    """SHA-256 of the entry without its status: a confirmation covers exactly the values that were read."""
+    body = {k: v for k, v in entry.items() if k != "status"}
+    raw = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def citation(entry: dict[str, Any]) -> tuple[str | None, str | None]:
+    """(text key, article) of an entry's citation; article stripped, None when blank or absent."""
+    c = entry.get("citation")
+    if not isinstance(c, dict):
+        return None, None
+    text, article = c.get("text"), c.get("article")
+    text = text.strip() or None if isinstance(text, str) else None
+    if isinstance(article, (str, int)) and not isinstance(article, bool):
+        article = str(article).strip() or None
+    else:
+        article = None
+    return text, article
+
+
+def kind_is_valid(entry: dict[str, Any]) -> bool:
+    kind = entry.get("kind")
+    return isinstance(kind, str) and kind in VALID_KINDS
+
+
+def is_legal_entry(entry: dict[str, Any]) -> bool:
+    """A deadline is legal when its kind says so (even misspelt: "Legal", "legal ") or when it carries a citation,
+    whatever its spelled kind."""
+    kind = entry.get("kind")
+    return "citation" in entry or (isinstance(kind, str) and kind.strip().casefold() == "legal")
+
+
+_ABSENT = object()
+
+
+def _decree_field_states(entry: dict[str, Any], prefix: str = "") -> list[tuple[str, Any, bool]]:
+    """(path, value, valid) for each decree field of the entry (and of its routes); value is _ABSENT if missing."""
+    out: list[tuple[str, Any, bool]] = []
+    required = set()
+    if "categories" in entry:
+        required.update(_ARTICLE_50_REQUIRED)
+    for name, valid in DECREE_FIELDS.items():
+        if name in entry or name in required:
+            v = entry.get(name, _ABSENT)
+            out.append((f"{prefix}{name}", v, v is not _ABSENT and valid(v)))
+    routes = entry.get("routes")
+    if isinstance(routes, list):
+        for i, route in enumerate(routes):
+            if isinstance(route, dict):
+                v = route.get("bounds_inclusive", _ABSENT)
+                out.append((f"{prefix}routes.{i}.bounds_inclusive", v, v is not _ABSENT and _valid_bounds(v)))
+    return out
+
+
+def _placeholder_paths(node: Any, path: str = "", top: bool = True) -> list[str]:
+    found: list[str] = []
+    if isinstance(node, dict):
+        for k, v in node.items():
+            if top and k == "status":
+                continue
+            found += _placeholder_paths(v, f"{path}{k}" if not path else f"{path}.{k}", False)
+    elif isinstance(node, list):
+        for i, v in enumerate(node):
+            found += _placeholder_paths(v, f"{path}.{i}", False)
+    elif node == PLACEHOLDER:
+        found.append(path)
+    return found
+
+
+def pending_fields(entry: dict[str, Any]) -> list[str]:
+    """Sorted dotted paths still waiting for the decree: a decree field whose value is not valid (placeholder,
+    null, misspelling, or missing on an article 50 block / route), plus any field equal to "to_confirm"."""
+    paths = {p for p, _, ok in _decree_field_states(entry) if not ok}
+    paths.update(_placeholder_paths(entry))
+    return sorted(paths)
+
+
+def _entry_problems(rule_id: str, entry: dict[str, Any]) -> list[str]:
+    problems = []
+    for path, v, ok in _decree_field_states(entry):
+        if not ok and v is not _ABSENT and v != PLACEHOLDER:
+            problems.append(f"{rule_id}: {path} = {v!r} is not valid")
+    cats = entry.get("categories")
+    if isinstance(cats, dict):
+        for name, c in cats.items():
+            if isinstance(c, dict) and _inverted(c.get("min"), c.get("max")):
+                problems.append(f"{rule_id}: categories.{name} has min >= max")
+    routes = entry.get("routes")
+    if isinstance(routes, list):
+        for i, r in enumerate(routes):
+            if isinstance(r, dict) and _inverted(r.get("min_ttc"), r.get("max_ttc")):
+                problems.append(f"{rule_id}: routes.{i} has min_ttc >= max_ttc")
+    return problems
+
+
+def _inverted(low: Any, high: Any) -> bool:
+    try:
+        return low is not None and high is not None and low >= high
+    except TypeError:
+        return False
+
+
 class Catalogue:
     def __init__(self, data: dict[str, Any]):
         self.data = data
@@ -32,6 +169,50 @@ class Catalogue:
 
     def deadline(self, rule_id: str) -> dict[str, Any]:
         return self.deadlines[rule_id]
+
+    @property
+    def citation_texts(self) -> dict[str, Any]:
+        value = self.data.get("citation_texts")
+        return value if isinstance(value, dict) else {}
+
+    def corpus_text_id(self, text_key: str | None) -> str | None:
+        """The corpus text id a citation text key is bound to; None while pending, absent or not a valid id."""
+        value = self.citation_texts.get(text_key) if isinstance(text_key, str) else None
+        return value if isinstance(value, str) and CORPUS_TEXT_ID.fullmatch(value) else None
+
+    @property
+    def committee_routing(self) -> list[dict[str, Any]]:
+        return list(self.data.get("committee_routing") or [])
+
+    def _entries(self) -> list[tuple[str, dict[str, Any], bool]]:
+        """(id, entry, is_legal) for every rule; ValueError on a duplicate id."""
+        entries: list[tuple[str, dict[str, Any], bool]] = []
+        for d in self.data.get("deadlines", []):
+            entries.append((d["id"], d, is_legal_entry(d)))
+        th = self.data.get("simplified_procedure_thresholds")
+        if th is not None:
+            entries.append((th.get("id", ARTICLE_50_ID), th, True))
+        for r in self.committee_routing:
+            entries.append((r["id"], r, True))
+        seen: set[str] = set()
+        for rule_id, _, _ in entries:
+            if rule_id in seen:
+                raise ValueError(f"duplicate rule id in the catalogue: {rule_id}")
+            seen.add(rule_id)
+        return entries
+
+    def legal_rules(self) -> dict[str, dict[str, Any]]:
+        """Legal deadlines, the article 50 block and the committee routing entries, by id."""
+        return {i: e for i, e, legal in self._entries() if legal}
+
+    def rule(self, rule_id: str) -> dict[str, Any]:
+        """Any rule (deadline, article 50 block, routing entry, late_penalty); KeyError if unknown."""
+        for i, e, _ in self._entries():
+            if i == rule_id:
+                return e
+        if rule_id == "late_penalty" and "late_penalty" in self.data:
+            return self.data["late_penalty"]
+        raise KeyError(rule_id)
 
     @property
     def thresholds(self) -> dict[str, Any]:
@@ -46,6 +227,39 @@ class Catalogue:
         return self.data["alert_levels"]
 
 
-@lru_cache
+def catalogue_problems(cat: Catalogue) -> list[str]:
+    """Invalid (neither valid nor the placeholder) decree values and inverted bounds; never raises."""
+    try:
+        entries = cat._entries()
+    except Exception as exc:  # noqa: BLE001 - a broken catalogue is reported, not raised
+        return [f"catalogue: {exc}"]
+    problems: list[str] = []
+    mapping = cat.data.get("citation_texts")
+    if mapping is not None and not isinstance(mapping, dict):
+        problems.append(f"citation_texts = {mapping!r} is not a mapping")
+    for key, value in (mapping.items() if isinstance(mapping, dict) else []):
+        if value != PLACEHOLDER and not (isinstance(value, str) and CORPUS_TEXT_ID.fullmatch(value)):
+            problems.append(f"citation_texts.{key} = {value!r} is not a valid corpus text id")
+    for rule_id, entry, legal in entries:
+        if not kind_is_valid(entry):
+            problems.append(f"{rule_id}: kind = {entry.get('kind')!r} is not one of {', '.join(VALID_KINDS)}")
+        if legal:
+            try:
+                problems += _entry_problems(rule_id, entry)
+            except Exception as exc:  # noqa: BLE001
+                problems.append(f"{rule_id}: unreadable entry ({exc})")
+    return problems
+
+
+_cache: dict[str, Any] = {"key": None, "catalogue": None}
+
+
 def get_catalogue() -> Catalogue:
-    return Catalogue.load(get_settings().rules_path)
+    """The catalogue, reloaded when the file's path, modification time or size changes."""
+    path = get_settings().rules_path
+    st = path.stat()
+    key = (str(path), st.st_mtime_ns, st.st_size)
+    if _cache["key"] != key:
+        _cache["catalogue"] = Catalogue.load(path)
+        _cache["key"] = key
+    return _cache["catalogue"]

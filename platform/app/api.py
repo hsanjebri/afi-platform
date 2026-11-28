@@ -6,18 +6,24 @@ from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 
+from app import readiness
 from app.access import enforce_access
 from app.bus import connected
 from kernel.health import ModuleHealth
 from modules.audit.adapters.http import router as audit_router
+from modules.dalila_sources.adapters.http import router as dalila_sources_router
 from modules.identity import contract as identity
 from modules.identity.adapters.http import redacted_validation_error
 from modules.identity.adapters.http import router as identity_router
+from modules.insights.adapters.http import router as insights_router
+from modules.proc_assistant.adapters.http import router as assistant_router
+from modules.proc_legal_assistant.adapters.http import router as legal_assistant_router
 from modules.proc_contracts.adapters.http import router as contracts_router
 from modules.proc_drafts.adapters.http import router as drafts_router
 from modules.proc_execution.adapters.http import router as execution_router
+from modules.proc_legal.adapters.http import router as legal_router
 from modules.proc_or.adapters.http import router as or_router
 from modules.proc_rules.adapters.http import router as rules_router
 
@@ -27,7 +33,11 @@ MODULES = [
     "inference", "language", "voice", "retrieval", "guards", "identity", "audit", "insights",
     # Rassed (procurement)
     "proc_importers", "proc_rules", "proc_legal", "proc_contracts", "proc_or", "proc_drafts",
-    "proc_execution",
+    "proc_execution", "proc_assistant",
+    # Dalila (land data)
+    "dalila_data",
+    # Dalila (sources reader)
+    "dalila_sources",
 ]
 
 log = logging.getLogger(__name__)
@@ -46,7 +56,8 @@ app = FastAPI(title="AFI platform API", version="0.1.0", lifespan=lifespan,
 app.add_exception_handler(RequestValidationError, redacted_validation_error)
 # the guard is attached again on each router: it runs once per request whatever FastAPI does with app-level dependencies
 for _router in (identity_router, contracts_router, or_router, rules_router, audit_router, drafts_router,
-                execution_router):
+                execution_router, legal_router, assistant_router, insights_router, dalila_sources_router,
+                legal_assistant_router):
     app.include_router(_router, dependencies=[Depends(enforce_access)])
 
 
@@ -72,6 +83,16 @@ def health() -> dict:
     statuses = {name: module_health(name).status for name in MODULES}
     bad = any(s in ("down", "degraded") for s in statuses.values())
     return {"status": "degraded" if bad else "ok", "modules": statuses}
+
+
+_readiness = readiness.Readiness(lambda: {n: module_health(n).status for n in MODULES})
+
+
+@app.get("/ready", tags=["health"])
+async def ready() -> JSONResponse:
+    """Ready to serve: database, migrations at head, Redis and no module down. Fixed names only, no detail."""
+    result = await _readiness.result()
+    return JSONResponse(result, status_code=200 if result["ready"] else 503)
 
 
 @app.get("/", include_in_schema=False)

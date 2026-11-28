@@ -2,7 +2,9 @@
 « projet à valider » until a qualified person validates, edits or discards it (BF18).
 
 Rules kept by this module:
-- A draft is filled by code from facts computed elsewhere (alerts, penalties). No model call is made here, so a
+- Four kinds of draft exist: reminder_letter, penalty_letter, opening_checklist (the list the commission checks at the
+  offer-opening session) and opening_minutes (the minutes of that session). Blanks are shown, never guessed.
+- A draft is filled by code from facts computed elsewhere (alerts, penalties, tenders). No model call is made here, so a
   confidential document is produced without any data leaving AFI.
 - A person may change only the wording fields of a draft (recipient, subject, an extra paragraph). Computed values
   (dates, days, amounts, rates) are never editable: they come from code.
@@ -23,11 +25,11 @@ DRAFT_LABEL = "projet à valider"
 MAX_LIMIT = 500
 MAX_TEXT_LENGTH = 2000  # an editable wording field, in characters
 
-DraftKind = Literal["reminder_letter", "penalty_letter"]
+DraftKind = Literal["reminder_letter", "penalty_letter", "opening_checklist", "opening_minutes"]
 DraftStatus = Literal["pending", "validated", "discarded"]
 DraftAction = Literal["created", "edited", "validated", "discarded"]
 
-DRAFT_KINDS: tuple[DraftKind, ...] = ("reminder_letter", "penalty_letter")
+DRAFT_KINDS: tuple[DraftKind, ...] = ("reminder_letter", "penalty_letter", "opening_checklist", "opening_minutes")
 
 # identity role names (strings, as proc_contracts does for alert audiences)
 EDITOR_ROLES = frozenset({"procurement_officer", "committee_secretariat", "director_general"})
@@ -37,7 +39,12 @@ VALIDATOR_ROLES = frozenset({"procurement_officer", "director_general"})
 EDITABLE_FIELDS: dict[DraftKind, frozenset[str]] = {
     "reminder_letter": frozenset({"recipient", "subject", "extra_paragraph"}),
     "penalty_letter": frozenset({"recipient", "supplier", "subject", "extra_paragraph"}),
+    "opening_checklist": frozenset({"observations"}),
+    "opening_minutes": frozenset({"observations"}),
 }
+# The facts both opening documents hold; a None value means "not held" and is shown as a blank.
+_OPENING_FACTS = frozenset({"tender_n", "tender_label", "reference", "object", "nature", "opening", "opening_time",
+                            "opening_varies", "lots", "missing_documents"})
 # The fields code must provide when it creates a draft, per kind.
 REQUIRED_FIELDS: dict[DraftKind, frozenset[str]] = {
     "reminder_letter": frozenset({"tender_label", "milestone_label", "due", "days_left", "level_label",
@@ -45,6 +52,8 @@ REQUIRED_FIELDS: dict[DraftKind, frozenset[str]] = {
     "penalty_letter": frozenset({"contract_ref", "tender_label", "due", "delivered", "days_late",
                                  "amount_excl_vat", "daily_rate", "penalty", "cap", "capped", "formula",
                                  "source", "sample"}),
+    "opening_checklist": _OPENING_FACTS | {"checks"},
+    "opening_minutes": _OPENING_FACTS,
 }
 
 
@@ -155,6 +164,20 @@ def reminder_from_alert(alert_id: int, *, created_by: str = "system") -> Draft:
     """A reminder letter draft from a stored J120 / checkpoint / art. 72 alert, filled by code."""
     from modules.proc_drafts import service
     return service.reminder_from_alert(alert_id, created_by=created_by)
+
+
+def opening_checklist_from_tender(tender_n: int, *, created_by: str = "system",
+                                  now: datetime | None = None) -> Draft:
+    """The opening checklist draft of a tender, filled by code from the facts Rassed holds; gaps stay blank."""
+    from modules.proc_drafts import service
+    return service.opening_checklist_from_tender(tender_n, created_by=created_by, now=now)
+
+
+def opening_minutes_from_tender(tender_n: int, *, created_by: str = "system",
+                                now: datetime | None = None) -> Draft:
+    """The minutes draft of a tender's opening session; refused while a lot's opening is still in the future."""
+    from modules.proc_drafts import service
+    return service.opening_minutes_from_tender(tender_n, created_by=created_by, now=now)
 
 
 def health() -> ModuleHealth:
