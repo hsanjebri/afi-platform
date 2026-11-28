@@ -28,6 +28,9 @@ WATCH_READERS: frozenset[Role] = frozenset({"legal_admin", "director_general", "
 WATCH_VALIDATORS: frozenset[Role] = frozenset({"legal_admin"})
 # who reads the web sources queue and decides on a flagged page
 SOURCE_REVIEWERS: frozenset[Role] = frozenset({"dalila_admin"})
+# who confirms the activity rules of a zone, and who may read and check them
+ACTIVITY_REVIEWERS: frozenset[Role] = frozenset({"dalila_admin"})
+ACTIVITY_READERS: frozenset[Role] = frozenset({"dalila_admin", "afi_agent"})
 
 # the modules of app.api.MODULES (kept in step by a test): each has a public GET /health/{module}
 _HEALTH_MODULES = (
@@ -35,6 +38,7 @@ _HEALTH_MODULES = (
     "proc_importers", "proc_rules", "proc_legal", "proc_contracts", "proc_or", "proc_drafts",
     "proc_execution", "proc_assistant", "dalila_data", "proc_watch",
     "dalila_sources",
+    "dalila_activities",
 )
 
 POLICY: dict[tuple[str, str], Rule] = {
@@ -42,6 +46,13 @@ POLICY: dict[tuple[str, str], Rule] = {
     ("GET", "/health"): PUBLIC,
     ("GET", "/ready"): PUBLIC,
     **{("GET", f"/health/{name}"): PUBLIC for name in _HEALTH_MODULES},
+    ("GET", "/dalila/activities/zone"): ACTIVITY_READERS,
+    ("GET", "/dalila/activities/check"): ACTIVITY_READERS,
+    ("GET", "/dalila/activities/neighbour-check"): ACTIVITY_READERS,
+    ("POST", "/dalila/activities/rows"): ACTIVITY_REVIEWERS,
+    ("POST", "/dalila/activities/rows/edit"): ACTIVITY_REVIEWERS,
+    ("POST", "/dalila/activities/rows/reject"): ACTIVITY_REVIEWERS,
+    ("POST", "/dalila/activities/zone/confirm"): ACTIVITY_REVIEWERS,
     ("POST", "/auth/login"): PUBLIC,
     ("POST", "/auth/invitations/accept"): PUBLIC,
     ("GET", "/auth/me"): ANY_SESSION,
