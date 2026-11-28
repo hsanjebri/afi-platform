@@ -18,7 +18,7 @@ from modules.dalila_sources.store import MemorySourcesStore, SourcesStore
 from modules.guards import contract as guards
 from modules.retrieval import contract as retrieval
 
-REDACTION_SCHEME = "guards.redact_personal_data/2"
+REDACTION_SCHEME = "guards.redact_personal_data/3"
 
 # Blank-line paragraph separator: a newline, optional spaces, another newline, and any further blank lines.
 _SEPARATOR = re.compile(r"(\n[ \t\r]*\n(?:[ \t\r]*\n)*)")
@@ -99,8 +99,11 @@ class GuardsRedactor:
     """Redaction through `guards.redact_personal_data`, cut only at blank-line paragraph boundaries."""
 
     PIECE_MAX = 200_000  # guards' own limit on one call
-    # No span guards detects exceeds 320 characters (e-mail 64 + 1 + 255), so a span crossing a cut lies within 320
-    # characters on each side of it; 1,024 gives more than three times that margin and contains the context guards
+    # Bounds guards keeps: an e-mail is at most 320 characters (64 + 1 + 255), a list phone at most 128, and the
+    # whitespace between two digit groups of one phone at most 16 original characters. A single digit run is not
+    # bounded in total length. A phone split by a paragraph cut is therefore short and lies within the boundary
+    # window on each side of the cut (where the raw window is redacted and compared), or its parts are each still
+    # detected on their own. 1,024 gives more than three times the e-mail margin and contains the context guards
     # examines around a trigger, so the window is 2,048 characters across a cut.
     BOUNDARY_WINDOW = 1_024
 

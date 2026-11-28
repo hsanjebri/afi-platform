@@ -453,12 +453,12 @@ def test_filler_between_digit_groups_is_still_an_identifier(filler):
     assert found(f"0 0{filler}0 0 0 0 0 0") != []
 
 
-@pytest.mark.parametrize("gap", ["   ", "\t\t\t", "\n", "\r\n", "   \n", " \u00a0 \n"])
+@pytest.mark.parametrize("gap", ["   ", "\t\t\t", "\n", "\r\n", "   \n", " \u00a0 \n", "\n\n", "\r\n\r\n", "  \n\n  "])
 def test_whitespace_run_between_digit_groups_is_still_an_identifier(gap):
     assert found(f"x 0000{gap}0000 y") == [("cin", f"0000{gap}0000")]
 
 
-@pytest.mark.parametrize("gap", ["    ", "\t\t\t\t\t", "\n\n", "\r\n\r\n", " " * 300, " \u00a0 \n "])
+@pytest.mark.parametrize("gap", ["    ", "\t\t\t\t\t", "\n\n\n", " " * 17, " " * 300, " \u00a0 \u202f\n", "\n    "])
 def test_whitespace_run_longer_than_the_bound_ends_a_number(gap):
     assert found(f"x 0000{gap}0000 y") == []
 
@@ -748,8 +748,23 @@ def test_placeholders_are_inert_in_lists():
 def test_list_gap_is_bounded():
     assert merged("25,   555, 777") == [("phone", "25,   555, 777")]
     assert merged("25,\n555, 777") == [("phone", "25,\n555, 777")]
-    for text in ("25,    555, 777", "25,\n\n555, 777", "25,\t\t\t\t555, 777", "25," + "\u200b" * 20 + "555, 777"):
+    for text in (
+        "25,    555, 777",
+        "25,\n\n\n555, 777",
+        "25,\r\n\r\n\r\n555, 777",
+        "25,\t\t\t\t555, 777",
+        "25,\n    555, 777",
+        "25," + "\u200b" * 20 + "555, 777",
+        "25," + " " * 17 + "555, 777",
+    ):
         assert "phone" not in kinds(text), repr(text)
+
+
+def test_list_gap_allows_one_blank_line_like_the_spaced_form():
+    # the same gap joins digit groups written with spaces, so the list form must join them too
+    for text in ("25,\n\n555, 777", "25 ;\r\n\r\n 555 | 777", "25\n\n555 777", "25,  \n\n  555,\n\n777"):
+        assert merged(text) == [("phone", text)], repr(text)
+        assert all(d.end - d.start <= 128 for d in detect(text))
 
 
 def test_list_gap_boundary_is_16_versus_17_original_characters():

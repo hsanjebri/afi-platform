@@ -196,12 +196,12 @@ def test_invisible_fillers_are_dropped(filler):
 
 
 def test_whitespace_run_between_digit_groups_is_bounded():
-    # up to three spaces or tabs, and one newline, are one separator; a longer run or a blank line ends a number
-    for gap in ("   ", "\t\t\t", "\n", "\r\n", "   \n", " \u00a0\u202f\n"):
+    # up to three spaces or tabs on each side of a line break, and up to one blank line, are one separator
+    for gap in ("   ", "\t\t\t", "\n", "\r\n", "   \n", " \u00a0\u202f\n", "\n\n", "\r\n\r\n", "  \n\n  ", "   \n   "):
         runs = digit_runs(normalise(f"0000{gap}0000"))
         assert [r.digits for r in runs] == ["00000000"], repr(gap)
         assert runs[0].groups == (4, 4)
-    for gap in ("    ", "\t\t\t\t\t", "\n\n", "\r\n\r\n", " " * 500, " \u00a0\u202f \n ", "\n    "):
+    for gap in ("    ", "\t\t\t\t\t", "\n\n\n", " " * 500, " \u00a0\u202f \n ", "\n    ", " " * 17):
         runs = digit_runs(normalise(f"0000{gap}0000"))
         assert [r.digits for r in runs] == ["0000", "0000"], repr(gap)
 

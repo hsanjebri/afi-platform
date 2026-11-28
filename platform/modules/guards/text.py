@@ -156,11 +156,11 @@ def to_original(n: Normalised, start: int, end: int) -> tuple[int, int]:
 
 
 _GROUP = re.compile(r"[0-9]+")
-# one to three separators; a run of up to four whitespace characters (three spaces or tabs and a newline) is one
-_GAP = re.compile(r"(?: {1,4}(?! )|[-./_()]){1,3}")
-_GAP_MAX_CHARS = 16  # original characters between two digit groups, invisible characters included
-_GAP_SPACES = 3  # spaces or tabs in one whitespace run
-_GAP_NEWLINES = 1  # a blank line ends a number
+# one to three separators; a whitespace run (spaces, tabs, up to one blank line) is one
+_GAP = re.compile(r"(?: {1,8}(?! )|[-./_()]){1,3}")
+_GAP_MAX_CHARS = 16  # original characters between two digit groups, whitespace and invisible characters included
+_GAP_SPACES = 3  # spaces or tabs on each side of a line break
+_GAP_NEWLINES = 2  # at most one blank line
 
 
 def gap_ok(n: Normalised, a: int, b: int) -> bool:
@@ -179,16 +179,18 @@ def gap_ok(n: Normalised, a: int, b: int) -> bool:
         return False
     if newlines == 0:
         return "    " not in text[a:b]
-    # one newline: its whitespace run holds at most three other characters
+    # with line breaks, the spaces or tabs between two breaks or next to a digit group count separately
     run = 0
     for k in range(a, b):
         if text[k] != " ":
             run = 0
             continue
-        if original[n.origin[k]] != "\n":
-            run += 1
-            if run > _GAP_SPACES:
-                return False
+        if original[n.origin[k]] == "\n":
+            run = 0
+            continue
+        run += 1
+        if run > _GAP_SPACES:
+            return False
     return True
 
 

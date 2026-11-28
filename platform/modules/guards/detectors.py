@@ -42,9 +42,11 @@ _MAX_GAP = 3
 _GROUP_SEPARATORS = frozenset(",.\u066b\u066c'\u2019 ")
 _AMOUNT_REACH = _WINDOW
 
-# to_confirm: a list of numbers is separated by one comma, semicolon, pipe or Arabic comma, at most three spaces each side
-_LIST_GAP = re.compile(r" {0,3}[,;|،] {0,3}")
-_LIST_GAP_MAX_CHARS = 16  # to_confirm: original characters between two runs of a list, invisible ones included
+# to_confirm: a list of numbers is separated by one comma, semicolon, pipe or Arabic comma, with whitespace around it
+_LIST_GAP = re.compile(r" {0,8}[,;|،] {0,8}")
+_LIST_GAP_MAX_CHARS = 16  # to_confirm: original characters between two runs of a list, as for digit groups
+_LIST_GAP_NEWLINES = 2  # to_confirm: at most one blank line
+_LIST_GAP_SPACES = 3  # to_confirm: spaces or tabs on each side of a line break
 _LIST_SPAN_MAX = 128  # to_confirm: most original characters of one phone written across a list
 _LIST_DIGITS_MAX = 15
 _GROUP = re.compile(r"[0-9]+")
@@ -275,7 +277,7 @@ def _list_phones(
     count = len(runs)
     while i < count:
         j = i
-        while j + 1 < count and _joined_by_list_gap(text, s, runs, starts, ends, j):
+        while j + 1 < count and _joined_by_list_gap(n, text, runs, starts, ends, j):
             j += 1
         if j > i:
             _list_windows(n, runs, starts, ends, attached, i, j, out)
@@ -284,12 +286,25 @@ def _list_phones(
 
 
 def _joined_by_list_gap(
-    text: str, s: str, runs: list[DigitRun], starts: list[int], ends: list[int], i: int
+    n: Normalised, text: str, runs: list[DigitRun], starts: list[int], ends: list[int], i: int
 ) -> bool:
+    s = n.text
     if not _LIST_GAP.fullmatch(s, ends[i], starts[i + 1]):
         return False
     gap = text[runs[i].end : runs[i + 1].start]
-    return len(gap) <= _LIST_GAP_MAX_CHARS and gap.count("\n") <= 1
+    if len(gap) > _LIST_GAP_MAX_CHARS or gap.count("\n") > _LIST_GAP_NEWLINES:
+        return False
+    run = 0  # spaces or tabs in a row, counted separately on each side of a line break
+    for k in range(ends[i], starts[i + 1]):
+        if s[k] != " ":
+            run = 0
+        elif text[n.origin[k]] == "\n":
+            run = 0
+        else:
+            run += 1
+            if run > _LIST_GAP_SPACES:
+                return False
+    return True
 
 
 def _list_windows(

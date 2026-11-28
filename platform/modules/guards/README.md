@@ -102,15 +102,15 @@ espaces, tirets, points, barres et caractères invisibles.
 | `person_name` | 1 à 3 mots latins en majuscule initiale (ou 1 à 2 mots arabes) après une civilité (`M.`, `Mme`, `Mlle`, `Dr`, `السيد`, `الدكتور`, ...); plus tout nom connu |
 | valeurs connues | squelette de la valeur trouvé dans le squelette du texte, aux frontières de mots (ou après `و ف ب ك ل`, `ال`) |
 
-Les groupes de chiffres d'un même nombre sont séparés par au plus trois espaces ou tabulations et au
-plus un saut de ligne (une ligne vide termine le nombre), et par au plus 16 caractères écrits, invisibles
-compris : une constatation `phone` ou `cin` ne s'étend donc pas sur un espace démesuré.
+Les groupes de chiffres d'un même nombre sont séparés par au plus 16 caractères écrits (invisibles compris), dont au plus une ligne
+vide et trois espaces ou tabulations de chaque côté d'un saut de ligne : une constatation `phone` ou `cin` ne s'étend donc pas sur un espace démesuré.
 
 ### Téléphone écrit dans une liste de nombres
 
 Les mêmes formes `phone` sont reconnues sur des **fenêtres** de groupes de chiffres consécutifs d'une liste
-séparée par une virgule, un point-virgule, une barre verticale ou une virgule arabe (`،`), avec au plus
-trois espaces de chaque côté et au plus un saut de ligne, jamais de ligne vide. Une fenêtre est un
+séparée par une virgule, un point-virgule, une barre verticale ou une virgule arabe (`،`), avec le même
+écart que les groupes d'un nombre (16 caractères au plus en tout, au plus une ligne vide, trois espaces ou
+tabulations au plus de chaque côté d'un saut de ligne). Une fenêtre est un
 téléphone exactement quand les mêmes groupes écrits séparés par une seule espace en sont un pour la règle
 ci-dessus (`12, 25, 555, 777` donne `[PHONE]` sur `25, 555, 777`, comme `25 555 777`). Une fenêtre fait au
 plus 128 caractères et 15 chiffres, elle ne contient aucun groupe rattaché à un montant, une date ou un

@@ -150,13 +150,13 @@ def test_cin_with_invisible_filler_is_redacted(filler):
     assert r.text == "CIN [CIN] fin" and r.removed == {"cin": 1}
 
 
-@pytest.mark.parametrize("gap", ["   ", "\t\t\t", "\n", "\r\n", "   \n"])
+@pytest.mark.parametrize("gap", ["   ", "\t\t\t", "\n", "\r\n", "   \n", "\n\n", "\r\n\r\n"])
 def test_cin_with_whitespace_run_is_redacted(gap):
     r = scanner.redact(f"CIN 0000{gap}0000 fin")
     assert r.text == "CIN [CIN] fin" and r.removed == {"cin": 1}
 
 
-@pytest.mark.parametrize("gap", ["    ", "\t\t\t\t", "\n\n", "\r\n\r\n", " " * 200])
+@pytest.mark.parametrize("gap", ["    ", "\t\t\t\t", "\n\n\n", " " * 17, " " * 200])
 def test_whitespace_run_longer_than_the_bound_ends_a_number(gap):
     text = f"CIN 0000{gap}0000 fin"
     assert scanner.redact(text).text == text
@@ -209,3 +209,14 @@ def test_gap_probe_across_a_paragraph_is_not_one_finding():
     text = left + "\n\n555 777"
     assert scanner.redact(text).text == text
     assert scanner.redact(left).text == left
+
+
+def test_list_phone_split_by_a_blank_line_is_redacted_in_a_cut_window():
+    # the indexer cuts at a blank line and redacts the 1,024 characters around the cut as one text
+    before = ("lorem ipsum " * 100)[:500] + "25,"
+    after = "555, 777 " + ("dolor sit " * 100)
+    window = (before + "\n\n" + after)[:1024 + 1]
+    assert len(window) >= 1024
+    r = scanner.redact(window)
+    assert "[PHONE]" in r.text and r.removed == {"phone": 1}
+    assert not any(c.isdigit() for c in r.text)
