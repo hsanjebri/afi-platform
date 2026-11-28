@@ -1,129 +1,62 @@
-import type { CSSProperties } from "react";
 import { getLocale, getTranslations } from "next-intl/server";
-import { Counter } from "@/components/counter";
-import { Link } from "@/i18n/navigation";
+import { DurationsChart } from "@/components/rassed/durations-chart";
+import { FilterBar } from "@/components/rassed/filter-bar";
+import { Ledger } from "@/components/rassed/ledger";
+import { OfferTimeline } from "@/components/rassed/offer-timeline";
+import { PlanGapChart } from "@/components/rassed/plan-gap-chart";
+import { SignedChart } from "@/components/rassed/signed-chart";
+import { Watchlist } from "@/components/rassed/watchlist";
+import type { AppLocale } from "@/i18n/routing";
 import { ApiUnavailable, apiGet } from "@/lib/api";
-import {
-  deadlineGauge,
-  lotNumber,
-  pipeline,
-  statusCounts,
-  summarize,
-  watchlist,
-  type Alert,
-  type TenderLot,
-} from "@/lib/dashboard";
+import { parseDashboardQuery, type RassedDashboard as RassedDashboardData } from "@/lib/rassed-dashboard";
 
-/** Rassed home: key figures, the deadlines to handle first, and where the lots stand. */
-export default async function RassedDashboard() {
-  const locale = await getLocale();
-  const t = await getTranslations();
-  let lots: TenderLot[];
-  let alerts: Alert[];
+type Translate = (key: string, values?: Record<string, string | number>) => string;
+
+/**
+ * Rassed home: the key figures, the offer-expiry timeline, the signed contracts, the step durations,
+ * the plan gaps and the watchlist, all computed by the platform for the chosen filters.
+ */
+export default async function RassedDashboard({ searchParams }: PageProps<"/[locale]/rassed">) {
+  const locale = (await getLocale()) as AppLocale;
+  const t = (await getTranslations()) as unknown as Translate;
+  const tCharts = (await getTranslations("charts")) as unknown as Translate;
+  const tDashboard = (await getTranslations("dashboard")) as unknown as Translate;
+  const raw = await searchParams;
+  const { query, step, invalid } = parseDashboardQuery(raw);
+
+  let data: RassedDashboardData;
   try {
-    [lots, alerts] = await Promise.all([apiGet<TenderLot[]>("/tenders"), apiGet<Alert[]>("/alerts")]);
+    data = await apiGet<RassedDashboardData>(`/dashboard/rassed?${query.toString()}`);
   } catch (error) {
     if (!(error instanceof ApiUnavailable)) throw error;
     return (
       <section className="panel panel-empty" role="status">
-        <h2>{t("dashboard.unavailableTitle")}</h2>
-        <p>{t("dashboard.unavailableBody")}</p>
+        <h2>{tDashboard("unavailableTitle")}</h2>
+        <p>{tDashboard("unavailableBody")}</p>
       </section>
     );
   }
 
-  const s = summarize(lots, alerts);
-  const counts = statusCounts(lots);
-  const date = new Intl.DateTimeFormat(locale === "ar" ? "ar-TN" : "fr-TN", { dateStyle: "medium" });
-
   return (
-    <div className="dashboard">
-      <section className="ledger" aria-label={t("areaHints.rassed")}>
-        <div className="ledger-cell">
-          <Counter value={s.inProgress} locale={locale} />
-          <span className="ledger-label">{t("dashboard.inProgress")}</span>
-          <span className="ledger-hint">{t("dashboard.ofTotal", { total: s.lots })}</span>
-        </div>
-        <div className="ledger-cell">
-          <Counter value={s.underEvaluation} locale={locale} />
-          <span className="ledger-label">{t("dashboard.underEvaluation")}</span>
-        </div>
-        <div className="ledger-cell">
-          <Counter value={s.alerts} locale={locale} />
-          <span className="ledger-label">{t("dashboard.alerts")}</span>
-          {s.urgent > 0 && <span className="ledger-hint ledger-hint-alert">{t("dashboard.urgent", { count: s.urgent })}</span>}
-        </div>
-        <div className={`ledger-cell${s.j120Expired > 0 ? " ledger-cell-watched" : ""}`}>
-          {s.j120Expired > 0 && (
-            <svg className="watch-frame" aria-hidden="true" preserveAspectRatio="none">
-              <rect x="1" y="1" className="plan-watched" pathLength={1} />
-              <rect x="1" y="1" className="plan-runner" pathLength={1} />
-            </svg>
-          )}
-          <Counter value={s.j120Expired} locale={locale} />
-          <span className="ledger-label">{t("dashboard.j120Expired")}</span>
-          <span className="ledger-hint">{t("dashboard.j120Hint")}</span>
-        </div>
-      </section>
-
+    <div className="dashboard" data-testid="rassed-dashboard">
+      <FilterBar filters={data.filters} options={data.options} step={step} invalid={invalid} locale={locale} t={tCharts} />
+      <Ledger summary={data.summary} locale={locale} t={tCharts} tDashboard={tDashboard} ariaLabel={t("areaHints.rassed")} />
+      <OfferTimeline
+        series={data.timeline}
+        simulation={data.simulation}
+        riskAccess={data.risk_access}
+        locale={locale}
+        t={tCharts}
+      />
       <div className="dashboard-columns">
-        <section className="panel">
-          <h2>{t("dashboard.watchTitle")}</h2>
-          {alerts.length === 0 ? (
-            <p className="muted">{t("dashboard.watchEmpty")}</p>
-          ) : (
-            <ol className="watchlist">
-              {watchlist(alerts).map((a, i) => (
-                <li key={`${a.lot_id}-${a.milestone}`} className={`watch-row level-${a.level}`} style={{ "--i": i } as CSSProperties}>
-                  <span className="watch-lot">
-                    {lotNumber(a.lot_id) === null
-                      ? t("dashboard.tender", { n: a.n })
-                      : t("dashboard.tenderLot", { n: a.n, lot: lotNumber(a.lot_id)! })}
-                  </span>
-                  <span className="watch-what">
-                    {t.has(`milestone.${a.milestone}`) ? t(`milestone.${a.milestone}`) : a.milestone}
-                    <span className="rule-kind">{t(`ruleKind.${a.kind}`)}</span>
-                  </span>
-                  <span className="watch-gauge" aria-hidden="true">
-                    <span style={{ "--fill": deadlineGauge(a.days_left) } as CSSProperties} />
-                  </span>
-                  <span className="watch-when">
-                    <strong>
-                      {a.days_left < 0
-                        ? t("dashboard.overdueBy", { days: -a.days_left })
-                        : a.days_left === 0
-                          ? t("dashboard.dueToday")
-                          : t("dashboard.dueIn", { days: a.days_left })}
-                    </strong>
-                    <span>{t("dashboard.dueOn", { date: date.format(new Date(a.due)) })}</span>
-                  </span>
-                  <span className="watch-level">{t(`level.${a.level}`)}</span>
-                </li>
-              ))}
-            </ol>
-          )}
-          <Link href="/rassed/alerts" className="panel-more">
-            {t("dashboard.allAlerts")}
-          </Link>
-        </section>
-
-        <section className="panel">
-          <h2>{t("dashboard.pipelineTitle")}</h2>
-          <ol className="pipeline">
-            {pipeline(lots).map((step, i) => (
-              <li key={step.status} style={{ "--share": step.share, "--i": i } as CSSProperties}>
-                <span className="pipeline-label">{t(`status.${step.status}`)}</span>
-                <span className="pipeline-bar" aria-hidden="true" />
-                <span className="pipeline-count">{step.count}</span>
-              </li>
-            ))}
-          </ol>
-          <p className="muted pipeline-note">
-            {t("dashboard.outside", { notLaunched: counts.not_launched, unsuccessful: counts.unsuccessful })}
-          </p>
-        </section>
+        <SignedChart series={data.signed} locale={locale} t={t} />
+        <DurationsChart durations={data.durations} locale={locale} t={tCharts} />
       </div>
-      <p className="dashboard-foot">{t("dashboard.computed")}</p>
+      <div className="dashboard-columns">
+        <PlanGapChart planGaps={data.plan_gaps} step={step} locale={locale} current={raw} t={tCharts} />
+        <Watchlist watchlist={data.watchlist} locale={locale} t={t} />
+      </div>
+      <p className="dashboard-foot">{tDashboard("computed")}</p>
     </div>
   );
 }

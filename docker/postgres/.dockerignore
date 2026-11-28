@@ -1,0 +1,17 @@
+# Allowlist for the PostgreSQL image context.
+*
+!Dockerfile
+!initdb/20-afi-stack-marker.sh
+
+# Secret block: re-excludes nested secrets and local state everywhere, whatever was admitted above.
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/id_*
+**/*.kdbx
+**/.git
+**/__pycache__
+**/*.pyc

@@ -178,6 +178,20 @@ def test_calc_value_and_error_exclusive() -> None:
     assert CalcItem.model_validate(
         _calc("deadline_for", {"rule_id": "r", "trigger": "2026-01-01"}, {"value": None})
     )
+    assert CalcItem.model_validate(_calc("legal_offer_validity", {"opening": "2026-01-01"}, {"value": None}))
+
+
+@pytest.mark.parametrize("function,inputs", [
+    ("j120_milestones", {"opening": "2026-01-01"}),
+    ("days_left", {"deadline": "2026-01-02", "as_of": "2026-01-01"}),
+    ("add_days", {"start": "2026-01-01", "days": 1}),
+    ("evaluation_target", {"sent_for_evaluation": "2026-01-01", "as_of": "2026-01-02"}),
+    ("article_50_check", {"category": "works", "estimated_ttc": "1000"}),
+    ("late_penalty", {"amount_excl_vat": "100", "daily_rate": "1/600", "days_late": 1}),
+])
+def test_calc_null_value_refused_where_a_value_cannot_be_absent(function, inputs) -> None:
+    with pytest.raises(ValidationError, match="ne peut pas être nul"):
+        CalcItem.model_validate(_calc(function, inputs, {"value": None}))
 
 
 def test_float_anywhere_in_calc_refused() -> None:

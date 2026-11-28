@@ -5,6 +5,8 @@ from typing import Any, Literal
 from pydantic import BaseModel
 
 from kernel.health import ModuleHealth
+from modules.audit.contract import ActorKind
+from modules.identity.contract import SessionRef
 
 SCHEMA = "proc_contracts"
 
@@ -59,6 +61,11 @@ class TenderLot(BaseModel):
     status: TenderStatus
     days_left_to_j120: int | None = None    # snapshot at import date
     board_after_j120: bool = False
+    # where the tender is (#51): proposed by code from the object, or validated by a person; see locations.py
+    zone: str | None = None
+    governorate: str | None = None
+    directorate: str | None = None           # in none of AFI's files: set by a person only
+    location_status: Literal["validated", "proposed", "none"] = "none"
 
     @staticmethod
     def from_clean_rows(rows: list[dict[str, Any]]) -> list["TenderLot"]:
@@ -100,10 +107,15 @@ class PlanItem(BaseModel):
         return items
 
 
-def list_tenders(status: str | None = None) -> list[TenderLot]:
-    from modules.proc_contracts.service import repository
-    lots = repository().list_lots()
-    return [t for t in lots if status is None or t.status == status]
+LocationStatus = Literal["validated", "proposed", "none"]
+
+
+def list_tenders(status: str | None = None, zone: str | None = None, governorate: str | None = None,
+                 directorate: str | None = None, location_status: LocationStatus | None = None) -> list[TenderLot]:
+    """Every lot with its location filled in (validated by a person, else proposed from the object).
+    Each filter is an exact match on the filled-in value; None means no filter."""
+    from modules.proc_contracts import service
+    return service.list_tenders(status, zone, governorate, directorate, location_status)
 
 
 def get_tender(n: int) -> list[TenderLot]:
@@ -178,16 +190,148 @@ class RecordedEvent(BaseModel):
     flags: list[str] = []
 
 
-def record_event(event: LifecycleEvent) -> RecordedEvent:
+def record_event(event: LifecycleEvent, *, session: SessionRef | None = None,
+                 actor_kind: ActorKind = "user") -> RecordedEvent:
     """Record one step date for a lot, recompute its status and J-milestones, keep an
     append-only trace. Raises EventRejected or ReadOnlyStore."""
     from modules.proc_contracts import service
-    return service.record_event(event)
+    return service.record_event(event, session=session, actor_kind=actor_kind)
 
 
 def list_events(lot_id: str | None = None) -> list[RecordedEvent]:
     from modules.proc_contracts import service
     return service.list_events(lot_id)
+
+
+# ---- tender location: zone, governorate, directorate (#51) -----------------
+class LocationRejected(ValueError):
+    """The location change breaks a rule (not confirmed, unknown tender, nothing set...). Nothing was written."""
+
+
+class LocationChange(BaseModel):
+    """What a person validates for one tender (all its lots). The agent prepares, a human decides (BF18)."""
+    n: int
+    zone: str | None = None
+    governorate: str | None = None
+    directorate: str | None = None
+    by: str                          # the person who validates
+    confirmed: bool = False          # must be True
+    note: str | None = None
+
+
+class TenderLocation(BaseModel):
+    """One validation, append-only: the latest row of a tender is its location; earlier rows are its history."""
+    id: int | None = None
+    n: int
+    zone: str | None = None
+    governorate: str | None = None
+    directorate: str | None = None
+    proposed_zone: str | None = None         # what code read from the object when the person decided
+    proposed_governorate: str | None = None
+    validated_by: str
+    validated_at: datetime
+    note: str | None = None
+
+
+def set_tender_location(change: LocationChange) -> TenderLocation:
+    """Validate or correct the location of tender n. Appends a row (nothing is overwritten) and writes
+    an audit entry. Raises LocationRejected or ReadOnlyStore."""
+    from modules.proc_contracts import service
+    return service.set_tender_location(change)
+
+
+def location_history(n: int) -> list[TenderLocation]:
+    """Every validation of tender n, oldest first (empty when never validated)."""
+    from modules.proc_contracts import service
+    return service.location_history(n)
+
+
+# ---- annual plan vs tracking table (#52) --------------------------------------
+MatchReason = Literal[
+    "no_plan_line_of_this_kind",     # e.g. supplies: the plan lists works, studies and supervision only
+    "no_plan_line_in_this_zone",
+    "titles_too_different",
+    "plan_line_taken",               # the only fitting lines carry other tenders
+    "no_plan_line_confirmed",        # a person said this tender has no plan line
+]
+
+
+class StepGap(BaseModel):
+    """Planned month vs actual month of one step (YYYY-MM); months_late > 0 when late."""
+    step: str                        # plan step (prepare_specifications, publish, ...)
+    tracked_step: str | None         # the tracking-table date it is compared with, None when AFI tracks none
+    planned: str | None
+    actual: str | None
+    months_late: int | None
+
+
+class PlanMatch(BaseModel):
+    """One tracked tender (all its lots) and the plan line it carries out."""
+    n: int
+    plan_n: int | None
+    status: Literal["confirmed", "proposed", "unmatched"]
+    decided_by_person: bool          # True when a person confirmed the link or said there is none
+    score: float | None = None       # title similarity of a proposal (0 to 1)
+    reason: MatchReason | None = None
+    kind: str
+    zone: str | None = None
+    steps: list[StepGap] = []
+
+
+class UnmatchedPlanLine(BaseModel):
+    plan_n: int
+    object: str
+    kind: str
+    zone: str | None = None
+
+
+class PlanMatchReport(BaseModel):
+    tenders: list[PlanMatch]                     # one per tracked tender, by tender number
+    unmatched_plan_lines: list[UnmatchedPlanLine]   # plan tender lines no tracked tender carries out
+    consultations_excluded: int                  # plan consultations: not in the tracking table
+    to_decide: int                               # proposals and unmatched tenders no person has decided
+
+
+class PlanLinkRejected(ValueError):
+    """The decision breaks a rule (not confirmed, unknown tender or plan line...). Nothing was written."""
+
+
+class PlanLinkChange(BaseModel):
+    """A person decides which plan line tender n carries out, or that it has none (plan_n None)."""
+    n: int
+    plan_n: int | None
+    by: str
+    confirmed: bool = False          # must be True (BF18)
+    note: str | None = None
+
+
+class PlanLinkDecision(BaseModel):
+    """Append-only: the latest decision of a tender wins; earlier ones are its history."""
+    id: int | None = None
+    n: int
+    plan_n: int | None
+    proposed_plan_n: int | None = None   # what code proposed when the person decided
+    decided_by: str
+    decided_at: datetime
+    note: str | None = None
+
+
+def match_plan() -> PlanMatchReport:
+    """Link each tracked tender to its plan line: decisions by people first, then proposals computed
+    from type, zone, title and amount. Read-only."""
+    from modules.proc_contracts import service
+    return service.match_plan()
+
+
+def decide_plan_link(change: PlanLinkChange) -> PlanLinkDecision:
+    """Record a person's decision for tender n. Raises PlanLinkRejected or ReadOnlyStore."""
+    from modules.proc_contracts import service
+    return service.decide_plan_link(change)
+
+
+def plan_link_history(n: int) -> list[PlanLinkDecision]:
+    from modules.proc_contracts import service
+    return service.plan_link_history(n)
 
 
 # ---- alerts (J-milestones of offer validity, legal deadlines) ---------------
@@ -323,11 +467,12 @@ def get_alert_history(alert_id: int) -> list[AlertHistoryEntry]:
     return service.get_alert_history(alert_id)
 
 
-def acknowledge_alert(alert_id: int, by: str, note: str | None = None) -> StoredAlert:
+def acknowledge_alert(alert_id: int, by: str, note: str | None = None, *, session: SessionRef | None = None,
+                      actor_kind: ActorKind = "user") -> StoredAlert:
     """A person acknowledges an alert: only the status and the history change; nothing is sent,
     notified or approved. Raises AlertNotFound or AlertRejected."""
     from modules.proc_contracts import service
-    return service.acknowledge_alert(alert_id, by, note)
+    return service.acknowledge_alert(alert_id, by, note, session=session, actor_kind=actor_kind)
 
 
 def health() -> ModuleHealth:

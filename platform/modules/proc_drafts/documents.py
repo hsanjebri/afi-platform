@@ -19,10 +19,36 @@ CRITICAL = RGBColor(0xE9, 0x4E, 0x1B)
 ORGANISATION = "Agence Foncière Industrielle"
 BANNER_PENDING = "PROJET À VALIDER — ne pas envoyer"
 FIXED_CREATED = datetime(2026, 1, 1)  # core property pinned: the same draft gives the same bytes
+BLANK = "………………… (à compléter à la main)"
+MINUTES_SCOPE_NOTE = ("Ce procès-verbal consigne le déroulement de la séance d'ouverture ; Rassed ne propose ni "
+                      "attribution ni élimination, l'évaluation des offres relève de la commission compétente.")
+NATURE_LABEL = {"ordinary": "ordinaire", "simplified": "simplifiée", "framework": "accord-cadre"}
+STATUS_LABEL = {"to_confirm": "à confirmer (catalogue non confirmé)", "active": "actif"}
+RULE_KIND_LABEL = {"legal": "légal", "contractual": "contractuel", "internal": "interne",
+                   "recommendation": "recommandation"}
+VERSION_NOT_HELD = "version : non renseignée au catalogue"
+HAND_FILLED_HEADING = "À compléter par la commission — information non tenue par Rassed"
+HAND_FILLED_LINES = (
+    "Composition de la commission et quorum",
+    "Nombre de plis reçus par lot",
+    "Liste des soumissionnaires",
+    "Pièces exigées par le cahier des charges",
+    "Garanties prévues par le cahier des charges, le cas échéant",
+    "Lieu de la séance",
+)
 
 
 def _date_fr(iso: str | None) -> str:
     return "—" if not iso else date.fromisoformat(iso).strftime("%d/%m/%Y")
+
+
+def _held_date(iso: str | None) -> str:
+    """Like _date_fr, but a date nobody holds is a blank to fill in by hand, never a dash."""
+    return BLANK if not iso else date.fromisoformat(iso).strftime("%d/%m/%Y")
+
+
+def _held(value) -> str:
+    return BLANK if value is None or value == "" else str(value)
 
 
 def _money(value) -> str:
@@ -115,6 +141,71 @@ def _penalty(doc, f: dict) -> None:
     doc.add_paragraph("Veuillez agréer, Madame, Monsieur, l'expression de nos salutations distinguées.")
 
 
+def _rule_lines(doc, label: str, item: dict, *, no_period: bool = False) -> None:
+    """A catalogue rule as Rassed holds it: kind, status and source as held, never a version."""
+    doc.add_paragraph(label)
+    if item["rule_id"] is None:
+        doc.add_paragraph("Procédure non identifiée : la règle de convocation n'est pas déterminée.")
+        return
+    doc.add_paragraph(f"Nature de la règle : {RULE_KIND_LABEL.get(item['kind'], item['kind'])}")
+    doc.add_paragraph(f"Source : {item['source']} ({VERSION_NOT_HELD})")
+    doc.add_paragraph(f"Statut : {STATUS_LABEL.get(item['status'], item['status'])}")
+    due = f"Date limite : {_held_date(item['due'])}"
+    doc.add_paragraph(due + (" — délai fixé par la commission" if no_period else ""))
+
+
+def _identification(doc, f: dict, *, place: bool) -> None:
+    doc.add_paragraph(f"Appel d'offres : {f['tender_label']}")
+    doc.add_paragraph(f"Référence : {_held(f['reference'])}")
+    doc.add_paragraph(f"Objet : {_held(f['object'])}")
+    doc.add_paragraph(f"Procédure : {_held(NATURE_LABEL.get(f['nature'], f['nature']))}")
+    varies = " — différentes selon les lots, voir le tableau" if f["opening_varies"] else ""
+    doc.add_paragraph(f"Date d'ouverture : {_held_date(f['opening'])}" + (varies if f["opening"] is None else ""))
+    doc.add_paragraph(f"Heure : {_held(f['opening_time'])}" + (varies if f["opening_time"] is None else ""))
+    if place:
+        doc.add_paragraph(f"Lieu de la séance : {BLANK}")
+
+
+def _lots_table(doc, f: dict, *, minutes: bool) -> None:
+    columns = ["Lot", "Libellé", "Date d'ouverture", "Heure"] + (["Plis reçus", "Observations"] if minutes else [])
+    table = doc.add_table(rows=1, cols=len(columns))
+    for cell, name in zip(table.rows[0].cells, columns):
+        cell.text = name
+    for lot in f["lots"]:
+        values = [lot["id"], _held(lot["label"]), _held_date(lot["opening"]), _held(lot["opening_time"])]
+        if minutes:
+            values += [BLANK, BLANK]
+        for cell, value in zip(table.add_row().cells, values):
+            cell.text = value
+
+
+def _opening_checklist(doc, f: dict) -> None:
+    doc.add_paragraph("Liste de contrôle d'ouverture des plis")
+    _identification(doc, f, place=False)
+    _lots_table(doc, f, minutes=False)
+    for item in f["checks"]:
+        _rule_lines(doc, "Convocation de la commission", item)
+    _rule_lines(doc, "Période pour les pièces manquantes", f["missing_documents"], no_period=True)
+    doc.add_paragraph(HAND_FILLED_HEADING)
+    for line in HAND_FILLED_LINES:
+        doc.add_paragraph(f"{line} : {BLANK}")
+    if f.get("observations"):
+        doc.add_paragraph(f["observations"])
+
+
+def _opening_minutes(doc, f: dict) -> None:
+    doc.add_paragraph("Procès-verbal d'ouverture des plis")
+    _identification(doc, f, place=True)
+    doc.add_paragraph(f"Membres présents : {BLANK}")
+    _lots_table(doc, f, minutes=True)
+    _rule_lines(doc, "Période pour les pièces manquantes", f["missing_documents"], no_period=True)
+    if f.get("observations"):
+        doc.add_paragraph(f["observations"])
+    doc.add_paragraph(MINUTES_SCOPE_NOTE)
+    doc.add_paragraph("Signatures des membres de la commission : à apposer à la main après validation")
+    doc.add_paragraph(BLANK)
+
+
 def build_docx(draft: Draft) -> bytes:
     doc = Document()
     doc.core_properties.author = "Rassed"
@@ -124,7 +215,8 @@ def build_docx(draft: Draft) -> bytes:
     doc.core_properties.title = draft.title
     _header(doc, draft)
     _banner(doc, draft)
-    {"reminder_letter": _reminder, "penalty_letter": _penalty}[draft.kind](doc, draft.fields)
+    {"reminder_letter": _reminder, "penalty_letter": _penalty, "opening_checklist": _opening_checklist,
+     "opening_minutes": _opening_minutes}[draft.kind](doc, draft.fields)
     _banner(doc, draft)
     out = io.BytesIO()
     doc.save(out)

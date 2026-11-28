@@ -1,0 +1,67 @@
+.durations-chart {
+  margin: 0;
+}
+
+.durations-chart figcaption {
+  display: grid;
+  gap: 0.25rem;
+  margin-block-end: 0.75rem;
+}
+
+.durations-chart .durations-case {
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+
+.durations-chart svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  font-family: var(--font);
+}
+
+.durations-chart svg text {
+  fill: var(--text);
+  font-size: 12px;
+}
+
+.durations-chart svg text.tick {
+  fill: var(--text-muted);
+  font-size: 11px;
+}
+
+.durations-chart svg text.datum {
+  font-weight: 700;
+}
+
+.durations-chart .dot {
+  fill: var(--afi-blue);
+}
+
+.durations-chart .range {
+  fill: var(--afi-blue);
+  fill-opacity: 0.35;
+  stroke: var(--afi-blue);
+  stroke-width: 1;
+}
+
+.durations-chart .whisker,
+.durations-chart .whisker-cap {
+  stroke: var(--text-muted);
+  stroke-width: 1;
+}
+
+.durations-chart .median {
+  stroke: var(--fir-deep);
+  stroke-width: 2.5;
+}
+
+.durations-chart .durations-anomalies {
+  margin-block: 0.75rem;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+
+.durations-chart .durations-anomalies p {
+  margin: 0 0 0.25rem;
+}

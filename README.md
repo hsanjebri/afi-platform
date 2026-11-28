@@ -31,7 +31,7 @@ platform/              monolithe Python 3.12 / FastAPI (Dalila + Rassed)
     insights/          vues de tableau de bord (ébauche)
     proc_importers/    import des Excel AFI
     proc_rules/        seuils, délais, pénalités (catalogue YAML)
-    proc_legal/        textes juridiques et recherche (ébauche)
+    proc_legal/        textes juridiques par article et version, recherche avec citations (aucun texte réel livré)
     proc_contracts/    AO, lots, événements, alertes
     proc_or/           chemin critique, risque d'expiration (Monte Carlo), ordonnanceur, « et si »
   scripts/or_demo.py   démo RO (AO 10, 11, 12)
@@ -77,8 +77,24 @@ Puis ouvrir http://localhost:8000 (redirige vers la documentation interactive `/
 | --- | --- |
 | API | `uvicorn app.api:app --app-dir platform` |
 | Worker | `cd platform && celery -A app.worker worker -B` (-B : alertes chaque jour à 07:00, heure de Tunis) ; il journalise chaque événement reçu (nom, identifiant, source) |
-| Voix (ébauche) | `uvicorn app.voice:app --app-dir platform --port 8001` |
+| Voix | santé : `uvicorn app.voice:app --app-dir platform --port 8001` ; agent LiveKit : `cd platform && python -m app.voice_agent start` (extra `pip install -e ".[voice]"` ; variables `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `AZURE_SPEECH_REGION`, `AZURE_SPEECH_KEY`, `VOICE_DATA_LEVEL`). La parole en direct reste à confirmer (formes des fournisseurs marquées `to_confirm`) |
 | CLI Rassed | `rassed import-afi`, `rassed alerts [--stored]`, `rassed ack`, `rassed record-step`, `rassed or-demo 10 11 12`, `rassed or-backtest` |
+
+## Pile Docker complète
+
+```bash
+cp .env.example .env
+docker compose up -d --wait
+docker compose run --rm load
+docker compose down
+```
+
+Ordre : démarrer la pile (postgres, redis, fuseki, api, worker, voix, web), charger les données (jeu
+synthétique « simulé » si aucun dossier AFI n'est monté), arrêter (`docker compose down -v` efface aussi les
+volumes). L'interface web est sur http://localhost:3000, l'API sur http://localhost:8000. La pile démarre sans
+clé de fournisseur de modèle. Détails, santé des services, images et limites : [docs/docker.md](docs/docker.md).
+
+Le dump Dalila se charge à part, avec `sh docker/dalila/rebuild.sh` (voir « Données Dalila » dans [docs/docker.md](docs/docker.md)).
 
 ## Bus d'événements
 
@@ -172,6 +188,8 @@ Dans Docker, `data/rassed` est monté en lecture seule ; l'image ne contient que
 | GET | `/drafts/{id}` | Un projet et son historique (créé, modifié, validé, écarté) |
 | GET | `/drafts/{id}/document` | Le courrier Word, rempli par le code ; « PROJET À VALIDER » tant qu'il n'est pas validé |
 | POST | `/drafts/reminders` | Préparer une relance depuis une alerte enregistrée, `{alert_id}` |
+| POST | `/drafts/opening-checklists` | Préparer la liste de contrôle d'ouverture des plis d'un appel d'offres, `{tender_n}` |
+| POST | `/drafts/opening-minutes` | Préparer le procès-verbal d'ouverture des plis, `{tender_n}` ; refusé (409) tant que la séance n'a pas eu lieu |
 | POST | `/drafts/{id}/edit` | Changer la formulation (destinataire, objet, paragraphe) ; les valeurs calculées sont refusées |
 | POST | `/drafts/{id}/validate` | Validation par une personne habilitée : prêt à être signé et envoyé par une personne, rien n'est envoyé |
 | POST | `/drafts/{id}/discard` | Écarter le projet |
@@ -180,6 +198,7 @@ Dans Docker, `data/rassed` est monté en lecture seule ; l'image ne contient que
 | POST | `/execution/contracts/{ref}/deliveries` | Date de livraison constatée par une personne, `{delivered, confirmed: true, note}` |
 | GET | `/execution/contracts/{ref}/deliveries` | Historique des dates enregistrées |
 | POST | `/execution/contracts/{ref}/penalty-letter` | Préparer le courrier de pénalités dans le sas de confiance (projet à valider) |
+| POST | `/assistant/briefing` | Question du DG ou sujet (`{question, topic, language}`) : réponse dont les chiffres viennent du code ; ou `{reminder_alert_id}` pour préparer une relance (projet à valider, profils habilités) |
 
 ```bash
 curl "localhost:8000/rules/penalty?amount_excl_vat=100000&daily_rate=1/600&days_late=31"
@@ -236,8 +255,18 @@ déclarer ses fonctions dans `contract.py`, l'ajouter à `MODULES` et au contrat
 | `retrieval` | ✅ construit : indexation par morceaux, recherche hybride (vecteurs + texte intégral) avec sources, testé |
 | `proc_drafts` (sas de confiance, #50) | ✅ opérationnel, testé : projets « projet à valider », validation humaine, courriers Word remplis par le code, voir ci-dessous |
 | `proc_execution` (pénalités, #57 #58) | ✅ opérationnel, testé, sur **données d'exemple étiquetées « simulé »** : l'AFI n'a pas fourni de données d'exécution |
-| `inference`, `voice`, `guards`, `insights`, `proc_legal` | ébauches : contrat typé, `health()` = `stub` |
+| `proc_legal` | ✅ construit, testé : corpus par article et version, consultation exacte, recherche citée ; **aucun texte réel livré** (fixtures fictives), à charger avec `rassed import-legal`, voir `platform/modules/proc_legal/README.md` |
+| `proc_assistant` (agent de briefing du DG) | 🚧 en cours : contrat et route `POST /assistant/briefing` en place, réponses rédigées sous contrôle du code ; locales uniquement (données confidentielles) |
+| `dalila_data` | ✅ construit et testé ; l'import du dump a besoin de Docker, voir « Données Dalila » ci-dessous |
+| `dalila_sources` (lecteur de sources de Dalila) | ✅ construit, testé hors réseau : sources configurées seulement, barrière anti-injection, retrait des données personnelles avant indexation ; **un passage réel contre les vrais sites reste à faire par une personne** |
+| `guards`, `insights` | ébauches : contrat typé, `health()` = `stub` |
 | `web/`, `mobile/`, `widget/` | espaces réservés |
+
+**Données Dalila (`dalila_data`).** Le dump de la base Dalila se reconstruit en une commande, depuis la racine du dépôt :
+`sh docker/dalila/rebuild.sh`. Codes de sortie : `0` import terminé, `1` échec et rien n'a changé, `3` un autre import est
+en cours. Ses services Docker sont dans un fichier à part, `docker/dalila/import.compose.yml`. Le dump doit être lisible par
+les autres (`chmod o+r data/dalila/afi.sql`) : l'import s'exécute sous l'uid 10001 et MariaDB lit le fichier sous son propre
+utilisateur. Le reste (rapport, schéma, signalements) est dans `platform/modules/dalila_data/README.md`.
 
 **Journal d'audit.** La table `audit.events` (migration `audit_0002`) est en ajout seul : des déclencheurs
 PostgreSQL refusent tout `UPDATE`, `DELETE` et `TRUNCATE` (SQLSTATE `42501`), même sans ligne concernée.
@@ -250,8 +279,9 @@ de la table peut encore désactiver ou supprimer les déclencheurs ; l'empêcher
 distinct, hors du périmètre actuel.
 
 **Sas de confiance (`proc_drafts`, #50).** Toute action qui sortirait de l'AFI attend dans une file sous forme de
-projet marqué « projet à valider » : relance depuis une alerte, courrier de pénalités. Le code remplit chaque
-projet à partir des faits calculés ailleurs (alertes, pénalités) ; aucun modèle n'est appelé, donc un document
+projet marqué « projet à valider » : relance depuis une alerte, courrier de pénalités, liste de contrôle et procès-verbal
+d'ouverture des plis (un fait que Rassed ne détient pas, comme les membres ou les plis reçus, reste un blanc à
+compléter à la main). Le code remplit chaque projet à partir des faits calculés ailleurs (alertes, pénalités) ; aucun modèle n'est appelé, donc un document
 confidentiel est produit sans que rien ne quitte l'AFI. Une personne peut changer la formulation (destinataire,
 objet, un paragraphe), jamais les dates, jours, montants ou taux. Un responsable des achats ou le directeur
 général valide ou écarte ; le secrétariat de la commission peut formuler mais pas valider. Valider ne fait que
@@ -267,6 +297,14 @@ retard sont des jours calendaires après la date contractuelle, moins les jours 
 constatée (`confirmed: true`) ; tant qu'elle ne l'a pas fait, le retard court jusqu'à la date du calcul. Le courrier
 de pénalités est préparé dans le sas de confiance et attend une validation : Rassed n'applique, n'envoie et ne
 retient rien.
+
+**Lecteur de sources de Dalila (`dalila_sources`).** Le module lit seulement les pages et PDF listés dans un fichier de
+configuration (`DALILA_SOURCES_FILE`, modèle `platform/modules/dalila_sources/sources.example.yaml`), chaque jour à 05:00
+(heure de Tunis) ou avec `python -m modules.dalila_sources run`. Une page est une donnée, jamais une instruction : une
+barrière de code (pas un modèle) la relit en français, en anglais et en arabe, et une page signalée n'atteint pas la
+recherche tant qu'un `dalila_admin` ne l'a pas confirmée (décision au journal d'audit). Les données personnelles sont
+retirées avant l'indexation, dans les limites de `guards`. Détails, limites et lecture d'un rapport :
+`platform/modules/dalila_sources/README.md`.
 
 ## Variables d'environnement
 
@@ -325,6 +363,9 @@ Les données ne bougent pas ; seuls les index sont reconstruits. Un volume neuf 
   J120 − 45 / J120 (ouverture + 121 jours), pénalité `min(montant HT × taux × jours, 5 % × montant final HT)`
   arrondie au millime, seuils de l'article 50 (statut `to_confirm`), objectif interne d'évaluation de
   15 jours (`inactive`). Chaque résultat porte sa formule, sa source et son statut.
+  Une règle légale n'est `active` qu'après confirmation par une personne nommée (`rassed confirm-rule ... --by
+  "..." --attest`) d'un article présent dans le corpus (`rassed import-legal`) ; aucune n'est confirmée dans le
+  catalogue livré. `rassed rules-status` montre ce qui manque. Détail : `platform/modules/proc_rules/README.md`.
 - **Délais** (`proc_rules.deadline_for`, #46, #79) : chaque délai du catalogue se calcule dans son type de jours (`day_type`) : calendaires, ou ouvrés (du lundi au vendredi, hors jours fériés tunisiens de `data/rassed/rules/holidays_tn.yaml`, à confirmer ; fêtes religieuses estimées tant que la date officielle n'est pas annoncée). Une suspension ne compte qu'avec un document daté et la personne qui l'a validée. Un délai sans durée uniforme est signalé (`no_uniform_period`), un type de jours absent est compté en jours calendaires et signalé (`day_type_unspecified`).
 - **Alertes** (`proc_contracts`, niveaux calculés par `proc_rules`) : rappel de 5 à 1 jour avant (catalogue), échéance le jour même, retard jusqu'à 5 jours, puis escalade à la DG (seuil de 5 jours = hypothèse à confirmer). J120 parcourt les quatre niveaux ; J60, J120 − 45 et J90 sont des jalons (rappel et échéance seulement) ; l'avis de la commission de contrôle (art. 72, 20 jours, `to_confirm`) aussi : les 20 jours courent depuis la date du dossier complet, validée par une personne (`rassed record-step <lot> commission_file_complete <date> --by ... --confirm`, #69) ; tant qu'elle manque, la date de dépôt sert d'estimation et l'alerte le dit (« dossier complet non validé »). Les alertes informent : aucune notification n'est envoyée sans décision humaine.
 - **Alertes enregistrées** (#47, #66) : la tâche quotidienne (`proc_contracts.daily_alerts`) appelle `sync_alerts`, qui garde une ligne par lot et par jalon (`proc_contracts.alerts`) et note chaque changement dans `proc_contracts.alert_history` : levée, changement de niveau (rappel → échéance → retard → escalade), réapparition, prise en compte, clôture (contrat signé, étape enregistrée, jalon passé). Relancer la synchronisation le même jour ne change rien ; l'événement `proc_contracts.alert_raised` n'est publié que pour une nouvelle alerte ou un changement de niveau. Une alerte prise en compte qui change de niveau redevient nouvelle. La prise en compte est un geste humain : elle ne change que le statut et l'historique, et n'envoie rien.

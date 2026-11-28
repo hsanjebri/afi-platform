@@ -86,6 +86,10 @@ def lot_risk(lot: TenderLot, as_of: date, s: ORSettings, samples: dict[str, np.n
         return LotRisk(**base, risk=None, simulated=False, label=result_label(False), flags=["not_open"])
     if j120 is not None and j120 < 0:
         return LotRisk(**base, risk=1.0, simulated=False, label=result_label(False), flags=["expired"])
+    missing = (["missing_j120"] if j120 is None else []) + (
+        ["missing_step_dates"] if lot_state(lot, as_of) is None else [])
+    if missing:
+        return LotRisk(**base, risk=None, simulated=False, label=result_label(False), flags=missing)
     sim = simulate_lot(lot, as_of, s, samples, cal, lot_uniforms(lot, s.seed, s.n_runs))
     sig = sim.days["signature_date"]
     p10, p50, p90 = (int(x) for x in np.quantile(sig, [0.1, 0.5, 0.9], method="lower"))
