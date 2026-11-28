@@ -12,6 +12,7 @@ from datetime import date
 
 from pydantic import BaseModel, Field
 
+from modules.agent.contract import MAX_FACTS
 from modules.proc_assistant import labels
 from modules.proc_assistant.labels import DATE_UNSPECIFIED, lang_of, lot_label
 from modules.proc_contracts import contract as contracts
@@ -23,6 +24,7 @@ from modules.proc_or.contract import (
 MAX_LINES = 10                  # computed lines per answer; "non calculable" lines are never cut
 MAX_UNCOMPUTED_LINES = 150      # past this, "non calculable" lots are grouped one line per tender
 AT_RISK_THRESHOLD = 0.5         # internal threshold, the same default as `proc_or.save_all`
+FACT_BUDGET = MAX_FACTS - 1     # facts one answer may hold besides its summary (skeleton's limit)
 OR_SETTINGS: ORSettings | None = None   # passed to every proc_or call; tests lower `n_runs`
 
 
@@ -184,10 +186,11 @@ def _not_listed(k: int, m: int, language: str) -> str:
             f"{_plural(m, 'lot non calculable', 'lots non calculables')}")
 
 
-def _uncomputed_lines(items: list[_Open], language: str) -> list[str]:
+def _uncomputed_lines(items: list[_Open], language: str) -> list[tuple[int, str]]:
+    """One (tender, line) per lot, or per tender past MAX_UNCOMPUTED_LINES."""
     items = sorted(items, key=lambda x: _lot_sort_key(x.lot_id))
     if len(items) <= MAX_UNCOMPUTED_LINES:
-        return [_uncomputable(lot_label(x.n, x.lot_id, language), language) for x in items]
+        return [(x.n, _uncomputable(lot_label(x.n, x.lot_id, language), language)) for x in items]
     per_tender: dict[int, int] = {}
     for x in items:
         per_tender[x.n] = per_tender.get(x.n, 0) + 1
@@ -195,10 +198,16 @@ def _uncomputed_lines(items: list[_Open], language: str) -> list[str]:
     for n in sorted(per_tender):
         k = per_tender[n]
         if lang_of(language) == "ar":
-            lines.append(f"طلب العروض {n} : {k} أقساط، تعذّر حساب الخطر : بيانات ناقصة")
+            lines.append((n, f"طلب العروض {n} : {k} أقساط، تعذّر حساب الخطر : بيانات ناقصة"))
         else:
-            lines.append(f"AO {n} : {_plural(k, 'lot', 'lots')}, risque non calculable : données manquantes")
+            lines.append((n, f"AO {n} : {_plural(k, 'lot', 'lots')}, risque non calculable : données manquantes"))
     return lines
+
+
+def _further_tenders(k: int, language: str) -> str:
+    if lang_of(language) == "ar":
+        return f"طلبات عروض أخرى فيها أقساط تعذّر حساب خطرها : {k}"
+    return f"{_plural(k, 'autre AO a', 'autres AO ont')} des lots dont le risque n'est pas calculable"
 
 
 def lots_at_risk(language: str) -> BriefingOutput:
@@ -210,16 +219,29 @@ def lots_at_risk(language: str) -> BriefingOutput:
                                     _lot_sort_key(r.lot_id)))
     shown, cut = at_risk[:MAX_LINES], max(0, len(at_risk) - MAX_LINES)
     steps = _Steps(cache)
-    lines = _uncomputed_lines(uncomputed, language)
-    lines += [_risk_line(r, steps.step_of(r), language) for r in shown]
+    tail = [_risk_line(r, steps.step_of(r), language) for r in shown]
     if cut:
-        lines.append(_not_listed(cut, 0, language))
+        tail.append(_not_listed(cut, 0, language))
+    pairs = _uncomputed_lines(uncomputed, language)
+    room = FACT_BUDGET - len(tail)          # what the "non calculable" lines may take; never cut silently
+    truncated = len(pairs) > room
+    if truncated:
+        kept = pairs[:max(0, room - 1)]
+        left_out = len({n for n, _ in pairs[len(kept):]})
+        head = [line for _, line in kept] + [_further_tenders(left_out, language)]
+    else:
+        head = [line for _, line in pairs]
+    lines = head + tail
     if lang_of(language) == "ar":
         summary = (f"عدد الأقساط المعرضة للخطر : {len(at_risk)}؛ عدد الأقساط المفتوحة : {len(opened)}؛ "
                    f"عدد الأقساط التي تعذّر حساب خطرها : {len(uncomputed)}.")
+        if truncated:
+            summary += " القائمة الكاملة في قائمة المراقبة بلوحة القيادة."
     else:
         summary = (f"{_plural(len(at_risk), 'lot à risque', 'lots à risque')} sur {len(opened)} ouverts ; "
                    f"{_plural(len(uncomputed), 'lot non calculable', 'lots non calculables')}.")
+        if truncated:
+            summary += " La liste complète est dans la liste de surveillance du tableau de bord."
     return _out(summary + _simulated_note(computed, language), lines)
 
 
