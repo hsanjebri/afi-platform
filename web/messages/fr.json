@@ -123,7 +123,8 @@
     "link": "Que faire pour le sauver ?",
     "riskAria": "Risque d’expiration des offres : {pct}",
     "basisSimulated": "simulé",
-    "basisObserved": "constaté"
+    "basisObserved": "constaté",
+    "openFile": "Voir le dossier de l’appel d’offres"
   },
   "status": {
     "not_launched": "Non lancé",
@@ -770,5 +771,75 @@
       "close_out": "Prestation livrée dans les délais : clôturer le suivi d’exécution."
     },
     "foot": "Calculé par le code, sans modèle de langage. Ces pistes ne sont pas des décisions, et rien n’est envoyé depuis Rassed."
+  },
+  "tender": {
+    "back": "Retour au tableau de bord",
+    "title": "Dossier de l’AO {n}",
+    "linksLabel": "Autres vues de cet appel d’offres",
+    "allAlerts": "Toutes les alertes",
+    "forbiddenTitle": "Dossier réservé",
+    "forbiddenBody": "Votre rôle ne donne pas accès au suivi des appels d’offres.",
+    "signatureAround": "signature vers le {date}",
+    "stepsTitle": "Étapes",
+    "deadlinesTitle": "Délais",
+    "waiting": "en attente",
+    "noDate": "pas encore de date",
+    "computed": "Calculés par la plateforme à partir des dates saisies (J120 = ouverture + 121 jours).",
+    "record": "Enregistrer une étape",
+    "recordFor": "Enregistrer une étape pour {what}",
+    "stepLabel": "Étape terminée",
+    "dateLabel": "Date",
+    "alreadyRecorded": "déjà saisie",
+    "noteRequired": "Motif de la correction (obligatoire)",
+    "notePlaceholder": "Par exemple : date reprise du procès-verbal",
+    "correctionExplain": "Cette étape a déjà une date ({date}). L’enregistrer remplace la date, l’ancienne reste dans l’historique.",
+    "review": "Vérifier",
+    "cancel": "Annuler",
+    "confirmText": "Enregistrer « {step} » le {date} pour {lot} ?",
+    "confirmCorrection": "Corriger « {step} » au {date} pour {lot} ?",
+    "confirmExplain": "La plateforme recalcule le statut et les délais. Rien n’est envoyé ni notifié.",
+    "confirm": "Confirmer l’enregistrement",
+    "recording": "Enregistrement…",
+    "done": "Étape enregistrée. Statut et délais recalculés.",
+    "readOnly": "Seuls le service des marchés et le secrétariat des commissions enregistrent les étapes.",
+    "logTitle": "{count, plural, =0 {Historique : aucune saisie} one {Historique : # saisie} other {Historique : # saisies}}",
+    "logEmpty": "Aucune étape saisie dans Rassed : les dates viennent du fichier de suivi AFI.",
+    "logEntry": "{step} : {date}",
+    "logCorrection": "{step} corrigée : {date}",
+    "logMeta": "saisi le {at} par {by}",
+    "alertsTitle": "Alertes actives",
+    "alertsNone": "Aucune alerte active pour cet appel d’offres.",
+    "alertsUnavailable": "Alertes indisponibles.",
+    "draftsTitle": "Projets à valider",
+    "draftsNone": "Aucun projet pour cet appel d’offres.",
+    "draftsUnavailable": "Projets indisponibles.",
+    "draftsNote": "Projets préparés par la plateforme : une personne les valide ou les écarte. Rien n’est envoyé depuis Rassed.",
+    "draftStatus": {
+      "pending": "projet à valider",
+      "validated": "validé",
+      "discarded": "écarté"
+    },
+    "step": {
+      "tuneps_insertion": "Insertion sur TUNEPS",
+      "opening": "Ouverture des plis",
+      "sent_for_evaluation": "Envoi en évaluation",
+      "evaluation_report": "Rapport d’évaluation",
+      "commission_submission": "Saisine de la commission",
+      "commission_file_complete": "Dossier complet reçu par la commission",
+      "board_date": "Séance du conseil d’administration",
+      "signature_date": "Signature du contrat"
+    },
+    "errors": {
+      "step": "Choisissez une étape et un lot valides.",
+      "date": "La date n’est pas valide.",
+      "future": "La date ne peut pas être dans le futur.",
+      "note": "Indiquez le motif de la correction.",
+      "rejected": "La plateforme a refusé cette étape (ordre des dates ou lot inconnu). Vérifiez la date.",
+      "forbidden": "Votre rôle ne permet pas d’enregistrer une étape.",
+      "readOnly": "Le suivi est en lecture seule sur cette installation : rien n’a été enregistré.",
+      "unavailable": "La plateforme ne répond pas : rien n’a été enregistré. Réessayez."
+    },
+    "edit": "Modifier",
+    "pastBy": "passé depuis {days} j"
   }
 }

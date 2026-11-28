@@ -128,7 +128,9 @@ export function Watchlist({ watchlist, locale, t, riskAccess }: WatchlistProps) 
             <li key={row.lot_id} className={`watch-row watch-${row.band}`} data-row={row.lot_id}>
               <Dial row={row} dir={dir} locale={locale} t={t} />
               <div className="watch-body">
-                <span className="watch-lot">{lotLabel(row)}</span>
+                <span className="watch-lot">
+                  <Link href={`/${locale}/rassed/ao/${row.n}`}>{lotLabel(row)}</Link>
+                </span>
                 <span className="watch-band">{t(`charts.watchlist.bands.${row.band}`)}</span>
                 <span className="watch-days">
                   {row.band === "expired"
