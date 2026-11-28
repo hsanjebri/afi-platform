@@ -1,4 +1,5 @@
 """proc_legal implementation: not built yet (stub)."""
+from kernel.health import stub_health
 
 
 def _planned(fn: str):
@@ -15,3 +16,8 @@ def get_article(article, version):
 
 def search(query, k):
     _planned("search")
+
+
+def health():
+    return stub_health("proc_legal", "proc_legal",
+                       ["list_texts", "get_article", "search", "import_source"])
