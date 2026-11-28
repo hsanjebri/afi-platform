@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 
 from app.api import app
 from modules.identity.contract import SESSION_COOKIE
-from modules.identity.testing import signed_in_client
+from modules.identity.testing import signed_in_client, use_memory_identity
 from modules.proc_assistant import service
 from modules.proc_assistant.contract import (
     BriefingReply, ReminderAlertNotFound, ReminderNotAllowed, ReminderRejected,
@@ -56,7 +56,8 @@ def test_roles_without_tender_access_get_403(monkeypatch, calls, role):
     assert calls == []
 
 
-def test_no_session_gets_401(calls):
+def test_no_session_gets_401(monkeypatch, calls):
+    use_memory_identity(monkeypatch)  # the unknown cookie is looked up: never rely on another test having migrated identity
     assert TestClient(app).post(URL, json=QUESTION).status_code == 401
     client = TestClient(app, base_url="https://testserver")
     client.cookies.set(SESSION_COOKIE, "not-a-session")

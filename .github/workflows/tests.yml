@@ -7,7 +7,13 @@ on:
 
 jobs:
   platform:
+    name: platform (${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # four shards of similar duration (scripts/shard_tests.py, durations measured on CI)
+        shard: [1, 2, 3, 4]
     env:
       # Compose defaults: user afi, database afi, host ports 5433 (postgres) and 6379 (redis)
       DATABASE_URL: postgresql+psycopg://afi:afi_local@localhost:5433/afi
@@ -28,6 +34,7 @@ jobs:
           cache-dependency-path: platform/pyproject.toml
       - run: pip install -e ".[dev]"
       - run: lint-imports
+        if: matrix.shard == 1
       - name: Wait for PostgreSQL and Redis
         run: |
           for i in $(seq 1 30); do
@@ -40,7 +47,8 @@ jobs:
           exit 1
       # The synthetic set runs everywhere; only the afi_data real-data checks may skip,
       # AFI_TESTS_FORBID_SKIPS fails the job on any other skip
-      - run: pytest -rs
+      - name: Tests of shard ${{ matrix.shard }}/4
+        run: pytest -rs $(python scripts/shard_tests.py 4 ${{ matrix.shard }})
       - name: Service logs
         if: always()
         working-directory: .
