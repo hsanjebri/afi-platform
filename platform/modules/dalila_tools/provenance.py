@@ -18,10 +18,19 @@ def _version() -> DataVersion:
 
 
 def read_consistently(fn: Callable[[], T]) -> tuple[T, DataVersion]:
-    """Run `fn` between two reads of the import record; on a change in between, run once more, then DataChanged."""
+    """Run `fn` between two reads of the import record; on a change in between, run once more, then DataChanged.
+
+    An exception from `fn` is checked the same way: with the data version changed it counts as a change (rerun),
+    with the version unchanged it propagates as it is.
+    """
     for attempt in range(2):
         before = _version()
-        value = fn()
+        try:
+            value = fn()
+        except Exception:
+            if _version().run_id == before.run_id:
+                raise
+            continue
         after = _version()
         if after.run_id == before.run_id:
             return value, before

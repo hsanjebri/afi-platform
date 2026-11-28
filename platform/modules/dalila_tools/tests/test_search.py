@@ -5,7 +5,7 @@ import pytest
 from modules.dalila_data.contract import GeoPoint, ImportReport, Lot, LotFilter, LotSearch, Zone
 from modules.dalila_tools import search, service
 from modules.dalila_tools.models import (
-    GROUP_BY_VALUES, MAX_LISTED_ROWS, LotGroupInput, LotSearchInput, RankingInput,
+    GROUP_BY_VALUES, MAX_LISTED_ROWS, DataChanged, LotGroupInput, LotSearchInput, RankingInput,
 )
 
 FINISHED = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -194,10 +194,19 @@ def test_counts_cite_their_rows():
     assert limited.total == 4 and limited.returned == 2
     assert limited.total_source.rows == [] and limited.total_source.aggregate.count == 4
     assert limited.total_source.aggregate.table == "lots"
+    assert limited.total_source.aggregate.filter == "lots matching no filter"
+    with _use(fake):
+        narrowed = search.search_lots(LotSearchInput(state_code=5, limit=1))
+    assert narrowed.total_source.aggregate.filter == "lots matching state_code = 5"
 
     for ex in result.excluded:
         assert ex.source.rows == [] and ex.source.aggregate.table == "lots"
-        assert ex.source.aggregate.count == ex.count and ex.reason in ex.source.aggregate.filter
+        assert ex.source.aggregate.count == ex.count
+        assert ex.source.aggregate.filter == f"lots left out as {ex.reason}, matching no filter"
+    with _use(fake):
+        filtered_out = search.search_lots(LotSearchInput(state_code=5))
+    assert [e.source.aggregate.filter for e in filtered_out.excluded] == [
+        f"lots left out as {e.reason}, matching state_code = 5" for e in filtered_out.excluded] and filtered_out.excluded
 
     many = FakeReads([_lot(i, 1, lot_number=str(i)) for i in range(1, MAX_LISTED_ROWS + 2)], [_zone(1)])
     with _use(many):
@@ -268,6 +277,41 @@ def test_lot_of_a_zone_not_visible_is_never_served():
             return LotSearch(lots=[_lot(5, 4)], total=1, excluded={})
 
     with _use(Drifting([], [_zone(1), _zone(4, visible=False)])), pytest.raises(LookupError):
+        search.search_lots(LotSearchInput())
+
+
+def test_zone_vanishing_between_reads_reruns_the_search():
+    class Moving(FakeReads):
+        """The first pass sees the import run 1 and a zone list without the lot's zone; the data then moves to run 2."""
+
+        def __init__(self):
+            super().__init__([_lot(1, 1, lot_number="A")], [_zone(1)])
+            self.runs = ["run-1", "run-2", "run-2", "run-2"]
+            self.zone_reads = 0
+
+        def last_import(self):
+            run_id = self.runs.pop(0)
+            return ImportReport(run_id=run_id, finished_at=FINISHED, content_sha256=f"d-{run_id}", rows={}, issues={})
+
+        def list_zones(self, *, visible_only=False):
+            self.zone_reads += 1
+            return [] if self.zone_reads == 1 else super().list_zones(visible_only=visible_only)
+
+    fake = Moving()
+    with _use(fake):
+        result = search.search_lots(LotSearchInput())
+    assert [lot.lot_id for lot in result.lots] == [1] and result.data_version.run_id == "run-2"
+    assert fake.zone_reads == 2
+
+    class Unsettled(Moving):
+        def __init__(self):
+            super().__init__()
+            self.runs = ["run-1", "run-2", "run-2", "run-3"]
+
+        def list_zones(self, *, visible_only=False):
+            return []
+
+    with _use(Unsettled()), pytest.raises(DataChanged):
         search.search_lots(LotSearchInput())
 
 
