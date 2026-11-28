@@ -24,6 +24,10 @@ os.environ["RASSED_TENDER_SOURCE"] = "json"
 os.environ["EVENTS_TRANSPORT"] = "memory"
 # the suite never writes audit entries to a shared database
 os.environ["AUDIT_STORE"] = "memory"
+# nor drafts of the trust gate
+os.environ["DRAFTS_STORE"] = "memory"
+# nor recorded delivery dates
+os.environ["EXECUTION_STORE"] = "memory"
 
 _REAL_SETTINGS = pytest.StashKey[object]()
 _SYNTHETIC_DIR = pytest.StashKey[Path]()
