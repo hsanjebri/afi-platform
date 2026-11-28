@@ -909,7 +909,8 @@
       "penalty_letter": "Courrier de pénalité",
       "opening_checklist": "Liste de contrôle d’ouverture",
       "opening_minutes": "Procès-verbal d’ouverture",
-      "dg_synthesis": "Synthèse DG"
+      "dg_synthesis": "Synthèse DG",
+      "preparation_checklist": "Checklist de préparation d’un marché"
     },
     "action": {
       "created": "Préparé par la plateforme",

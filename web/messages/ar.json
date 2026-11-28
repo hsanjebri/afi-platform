@@ -909,7 +909,8 @@
       "penalty_letter": "مراسلة خطية تأخير",
       "opening_checklist": "قائمة مراقبة الفتح",
       "opening_minutes": "محضر الفتح",
-      "dg_synthesis": "ملخص المدير العام"
+      "dg_synthesis": "ملخص المدير العام",
+      "preparation_checklist": "قائمة التحقق لإعداد صفقة"
     },
     "action": {
       "created": "أعدّته المنصة",
