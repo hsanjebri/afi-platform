@@ -163,3 +163,60 @@ def test_penalty_letter_for_an_ongoing_delay_says_so_and_none_without_delay(s, m
 def test_health(s):
     h = service.health(store=s)
     assert (h.status, h.details["sample_contracts"]) == ("ok", 6)
+
+
+# --- #57: the labelled sample ------------------------------------------------------------------------------------
+def _raw():
+    import yaml
+    return yaml.safe_load(service.SAMPLE_FILE.read_text(encoding="utf-8"))
+
+
+def test_every_sample_row_is_labelled_simulated():
+    _, contracts = service._sample()
+    assert contracts and all(c.label == "simulé" and c.sample for c in contracts)
+    assert all(p.label == "simulé" for c in contracts for p in c.payments)
+    assert sum(len(c.payments) for c in contracts) == 11
+
+
+def test_sample_lives_outside_afi_data():
+    assert "data" not in service.SAMPLE_FILE.parts
+
+
+@pytest.mark.parametrize("breaks", ["contract_label", "payment_label", "order", "over_amount", "duplicate"])
+def test_sample_rules_are_enforced(breaks):
+    data = _raw()
+    c = data["contracts"][0]
+    if breaks == "contract_label":
+        del c["label"]
+    elif breaks == "payment_label":
+        c["payments"][0]["label"] = "réel"
+    elif breaks == "order":
+        c["payments"].reverse()
+    elif breaks == "over_amount":
+        c["payments"].append({"paid_on": date(2026, 9, 1), "amount_excl_vat": 120001, "label": "simulé"})
+    else:
+        data["contracts"].append(dict(c))
+    with pytest.raises(service.SampleDataError):
+        service.parse_sample(data)
+
+
+def test_payments_up_to_the_full_amount_are_accepted():
+    data = _raw()
+    data["contracts"][0]["payments"].append({"paid_on": date(2026, 9, 1), "amount_excl_vat": 120000,
+                                            "label": "simulé"})
+    assert service.parse_sample(data)[1][0].paid(AS_OF) == Decimal("1200000")
+
+
+@pytest.mark.parametrize(("as_of", "paid"), [
+    (date(2026, 3, 14), Decimal("0")),          # the day before the first payment
+    (date(2026, 3, 15), Decimal("240000")),     # a payment counts on its own day
+    (AS_OF, Decimal("1080000")),
+])
+def test_paid_counts_payments_up_to_as_of(as_of, paid):
+    s01 = next(c for c in service._sample()[1] if c.ref == "S-01")
+    assert s01.paid(as_of) == paid
+
+
+def test_a_future_payment_is_not_counted_yet():
+    s05 = next(c for c in service._sample()[1] if c.ref == "S-05")
+    assert (s05.paid(AS_OF), s05.paid(date(2026, 12, 15))) == (Decimal("0"), Decimal("28500"))
