@@ -15,7 +15,9 @@ MYSQL_TO_STAGING_TYPE: Mapping[str, str] = MappingProxyType({
     "int(n<10)": "integer",
     "int unsigned": "bigint",
     "bigint": "bigint",
-    "bigint unsigned": "bigint",
+    # pgloader keeps bigint for an auto-increment key and gives numeric to any other unsigned big integer
+    "bigint unsigned auto_increment": "bigint",
+    "bigint unsigned": "numeric",
     "tinyint": "smallint",
     "decimal": "numeric",
     "varchar": "character varying",
@@ -38,28 +40,29 @@ def _table(*columns: tuple[str, str]) -> tuple[StagingColumn, ...]:
 
 _I = "int(n>=10)"   # int(11)
 _U = "int unsigned"  # int(10) unsigned
-_B = "bigint unsigned"  # bigint(20) unsigned
+_B = "bigint unsigned auto_increment"  # bigint(20) unsigned auto-increment key
+_N = "bigint unsigned"  # bigint(20) unsigned, not a key
 _TS = "timestamp"
 _VC = "varchar"
 _TX = "text"
 
 STAGING_LAYOUT: Mapping[str, tuple[StagingColumn, ...]] = MappingProxyType({
     "chatbot_besoins": _table(
-        ("id", _B), ("session_id", _VC), ("promoteur_id", _B), ("nb_questions", _U), ("lieux", _TX),
+        ("id", _B), ("session_id", _VC), ("promoteur_id", _N), ("nb_questions", _U), ("lieux", _TX),
         ("superficie", _U), ("secteurs", _TX), ("budget", "decimal"), ("questions", _TX), ("analyse", _TX),
         ("analyse_le", _TS), ("analyse_nb", _U), ("langue", _VC), ("derniere_activite", _TS),
         ("created_at", _TS), ("updated_at", _TS)),
     "chatbot_connaissances": _table(
         ("id", _B), ("question", _VC), ("reponse", _TX), ("mots_cles", _VC), ("lang", _VC),
-        ("reponse_directe", "tinyint"), ("actif", "tinyint"), ("nb_utilisations", _U), ("source_log_id", _B),
-        ("created_by", _B), ("created_at", _TS), ("updated_at", _TS)),
+        ("reponse_directe", "tinyint"), ("actif", "tinyint"), ("nb_utilisations", _U), ("source_log_id", _N),
+        ("created_by", _N), ("created_at", _TS), ("updated_at", _TS)),
     "chatbot_logs": _table(
-        ("id", _B), ("session_id", _VC), ("promoteur_id", _B), ("question", _TX), ("answer", _TX),
+        ("id", _B), ("session_id", _VC), ("promoteur_id", _N), ("question", _TX), ("answer", _TX),
         ("lang", _VC), ("provider", _VC), ("success", "tinyint"), ("flagged_as_incomplete", "tinyint"),
         ("traite", "tinyint"), ("avis", "tinyint"), ("avis_commentaire", _VC), ("avis_le", _TS),
         ("created_at", _TS), ("updated_at", _TS)),
     "chatbot_rapports": _table(
-        ("id", _B), ("session_id", _VC), ("promoteur_id", _B), ("besoin", _TX), ("donnees", "mediumtext"),
+        ("id", _B), ("session_id", _VC), ("promoteur_id", _N), ("besoin", _TX), ("donnees", "mediumtext"),
         ("analyse", "mediumtext"), ("langue", _VC), ("created_at", _TS), ("updated_at", _TS)),
     "chatbot_sources": _table(
         ("id", _B), ("source", _VC), ("url", _VC), ("titre", _VC), ("contenu", "mediumtext"),
