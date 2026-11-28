@@ -36,18 +36,30 @@ def test_milestones_cross_year_and_leap():
 
 
 # --- legal 120 days, citation gate, formula from the catalogue --------------
-def _cat(j120_days=121, legal_days=120, status="to_confirm"):
+def _cat(j120_days=121, legal_days=120, status="to_confirm", reading=None):
+    legal = {"id": "offer_validity_legal_120", "kind": "legal", "source": "synthetic",
+             "days": legal_days, "status": status}
+    if reading is not None:
+        legal["reading"] = reading
     return Catalogue({"deadlines": [
         {"id": "offer_validity_j120", "kind": "contractual", "source": "synthetic",
          "days": j120_days, "milestones": {"j60": 61, "j90": 91, "j120_minus_45": 76},
          "status": "active"},
-        {"id": "offer_validity_legal_120", "kind": "legal", "source": "synthetic",
-         "days": legal_days, "status": status},
+        legal,
     ]})
 
 
-def test_legal_offer_validity_is_opening_plus_120():
+PERIOD = _cat(reading="period")  # test catalogue: the legal rule reads as a 120-day period (not confirmed)
+
+
+def test_shipped_catalogue_gives_no_legal_date_while_reading_is_pending():
     r = legal_offer_validity(date(2026, 8, 4))
+    assert r.value is None and r.status == "to_confirm" and r.details["citable"] is False
+    assert "legal_reading_pending" in r.flags and "citation_missing" in r.flags
+
+
+def test_legal_offer_validity_is_opening_plus_120():
+    r = legal_offer_validity(date(2026, 8, 4), PERIOD)
     assert r.value == date(2026, 12, 2) and r.unit == "date"
     assert r.kind == "legal" and r.status == "to_confirm"
     assert "citation_missing" in r.flags
@@ -62,20 +74,20 @@ def test_legal_offer_validity_is_opening_plus_120():
     (datetime(2026, 8, 4, 23, 59), date(2026, 12, 2), date(2026, 12, 3)),
 ])
 def test_legal_is_one_day_before_j120(opening, legal, j120):
-    assert legal_offer_validity(opening).value == legal
+    assert legal_offer_validity(opening, PERIOD).value == legal
     assert j120_milestones(opening).value["j120"] == j120
 
 
 def test_legal_and_j120_around_leap_day():
-    assert legal_offer_validity(date(2027, 11, 1)).value == date(2028, 2, 29)
+    assert legal_offer_validity(date(2027, 11, 1), PERIOD).value == date(2028, 2, 29)
     assert j120_milestones(date(2027, 11, 1)).value["j120"] == date(2028, 3, 1)
-    assert legal_offer_validity(date(2026, 11, 1)).value == date(2027, 3, 1)
+    assert legal_offer_validity(date(2026, 11, 1), PERIOD).value == date(2027, 3, 1)
     assert j120_milestones(date(2026, 11, 1)).value["j120"] == date(2027, 3, 2)
 
 
 def test_opening_time_of_day_is_ignored():
     early, late = datetime(2026, 8, 4, 0, 0), datetime(2026, 8, 4, 23, 59)
-    assert legal_offer_validity(early).value == legal_offer_validity(late).value == date(2026, 12, 2)
+    assert legal_offer_validity(early, PERIOD).value == legal_offer_validity(late, PERIOD).value == date(2026, 12, 2)
     assert j120_milestones(early).value == j120_milestones(late).value
     assert j120_milestones(late).value["j120"] == date(2026, 12, 3)
 
@@ -89,6 +101,7 @@ def test_formula_follows_catalogue():
     cat = _cat(j120_days=122, legal_days=119)
     j = j120_milestones(date(2026, 8, 4), cat)
     assert "j120: 122" in j.formula and j.value["j120"] == date(2026, 12, 4)
+    cat = _cat(j120_days=122, legal_days=119, reading="period")
     lg = legal_offer_validity(date(2026, 8, 4), cat)
     assert "119" in lg.formula and lg.value == date(2026, 12, 1)
 

@@ -197,12 +197,42 @@ def test_unverifiable_citation_makes_results_read_to_confirm(monkeypatch):
     assert legal_offer_validity(OPENING).status == "to_confirm"
 
 
-def test_health_counts_effective_statuses():
-    from modules.proc_rules.contract import health
-    h = health()
-    shipped = real_catalogue()
-    legal_deadlines = [i for i in shipped.deadlines if i in shipped.legal_rules()]
-    assert h.status == "ok"
-    expected_inactive = sum(1 for d in shipped.deadlines.values() if str(d["status"]).startswith("inactive"))
-    assert h.details["inactive"] == expected_inactive
-    assert h.details["to_confirm"] >= len(legal_deadlines)  # no legal rule counts as active
+def test_unconfirmed_ceiling_gives_no_legal_date():
+    r = legal_offer_validity(OPENING, _validity("ceiling", confirmed=False))
+    assert r.status == "to_confirm" and r.value is None and r.details["citable"] is False
+    assert "120" not in r.formula and "days" not in r.formula
+    assert deadline_for(RID, OPENING, cat=own_catalogue(RID, reading="ceiling")).value is None
+
+
+@pytest.mark.parametrize("reading", ["to_confirm", None, "periode", ""])
+def test_pending_reading_gives_no_legal_date(reading):
+    for confirmed in (False, True):
+        r = legal_offer_validity(OPENING, _validity(reading, confirmed=confirmed))
+        assert r.value is None and r.details["citable"] is False and r.status == "to_confirm"
+    d = deadline_for(RID, OPENING, cat=own_catalogue(RID, reading=reading))
+    assert d.value is None and "legal_reading_pending" in d.flags
+
+
+def test_unconfirmed_period_shows_arithmetic_never_citable():
+    r = legal_offer_validity(OPENING, _validity("period", confirmed=False))
+    assert r.value == date(2026, 12, 2) and r.details["citable"] is False
+    assert r.status == "to_confirm" and "citation_missing" in r.flags
+    d = deadline_for(RID, OPENING, cat=own_catalogue(RID, reading="period"))
+    assert d.value == date(2026, 8, 14) and d.status == "to_confirm" and d.details["version"] is None
+
+
+def test_health_counts_effective_statuses(monkeypatch):
+    """The YAML says active for both legal rules; only the one with a matching confirmation counts as active."""
+    from modules.proc_rules.service import health
+    unconfirmed = {"id": "rule_a", "kind": "legal", "source": "Règle inventée", "days": 5,
+                   "citation": {"text": "decree", "article": "53"}, "status": "active"}
+    confirmed = {**unconfirmed, "id": "rule_b"}
+    inactive = {"id": "rule_c", "kind": "internal", "source": "Règle inventée", "days": 5, "status": "inactive"}
+    cat = Catalogue({"citation_texts": {"decree": "to_confirm"}, "deadlines": [unconfirmed, confirmed, inactive]})
+    text_id, version = invented_corpus(["53"], version="v7", cat=cat)
+    record("rule_b", cat, text_id, version, by="Personne Inventee")
+    monkeypatch.setattr(service, "get_catalogue", lambda: cat)
+    h = health("proc_rules")
+    assert h.status == "ok" and h.details["deadlines"] == 3
+    assert h.details["to_confirm"] == 1 and h.details["inactive"] == 1
+    assert service._state("rule_a", cat).status == "to_confirm" and service._state("rule_b", cat).status == "active"
