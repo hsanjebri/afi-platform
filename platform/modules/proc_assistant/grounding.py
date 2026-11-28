@@ -19,6 +19,8 @@ UNIT_AFTER_VALUE = "unit_after_value"
 SIGN_BEFORE_VALUE = "sign_before_value"
 WORD_BETWEEN_VALUES = "word_between_values"
 MISSING_TOOL_FACT = "missing_tool_fact"
+INVISIBLE_CHARACTER = "invisible_character"
+PERCENT_SIGN = "percent_sign"
 
 PROBLEM_KINDS = (
     UNMATCHED_DIGIT,
@@ -31,7 +33,44 @@ PROBLEM_KINDS = (
     SIGN_BEFORE_VALUE,
     WORD_BETWEEN_VALUES,
     MISSING_TOOL_FACT,
+    INVISIBLE_CHARACTER,
+    PERCENT_SIGN,
 )
+
+_NUMERIC_CATEGORIES = ("Nd", "Nl", "No")
+
+
+def _is_percent_sign(ch: str) -> bool:
+    """% and its look-alikes in every script: ٪ ‰ ‱ ﹪ ％ (any character named percent or per mille)."""
+    if ch == "%":
+        return True
+    name = unicodedata.name(ch, "")
+    return "PERCENT SIGN" in name or "PER MILLE" in name or "PER TEN THOUSAND" in name
+
+
+_FILLERS = frozenset(
+    {0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x180B, 0x180C, 0x180D, 0x180E, 0x180F, 0x3164, 0xFFA0}
+)
+
+
+def _is_invisible(ch: str) -> bool:
+    """Characters that show nothing: format (Cf), control other than separators, variation selectors, the
+    combining grapheme joiner, Hangul and Khmer fillers and the unassigned default-ignorable ranges.
+    Ordinary combining marks (Arabic harakat included) are not invisible."""
+    code = ord(ch)
+    category = unicodedata.category(ch)
+    if category == "Cf":
+        return True
+    if category == "Cc":
+        return ch not in SEPARATORS
+    return (
+        code in _FILLERS
+        or 0xFE00 <= code <= 0xFE0F
+        or 0xE0100 <= code <= 0xE01EF
+        or 0x2065 == code
+        or 0xFFF0 <= code <= 0xFFF8
+        or 0xE0000 <= code <= 0xE0FFF
+    )
 
 
 def _is_separator(ch: str) -> bool:
@@ -96,6 +135,18 @@ def _single_word_gap(gap: str) -> bool:
     return all(_is_separator(ch) for ch in gap[:start] + gap[end:])
 
 
+def _scan(segment: str, problems: set[str]) -> str:
+    """Character rules on a segment; returns it with invisible characters removed so words split by them are found."""
+    for ch in segment:
+        if unicodedata.category(ch) in _NUMERIC_CATEGORIES:
+            problems.add(UNMATCHED_DIGIT)
+        elif _is_invisible(ch):
+            problems.add(INVISIBLE_CHARACTER)
+        elif _is_percent_sign(ch):
+            problems.add(PERCENT_SIGN)
+    return "".join(ch for ch in segment if not _is_invisible(ch))
+
+
 def grounding_problems(text: str, facts: Sequence[Fact]) -> list[str]:
     """Sorted unique problem kinds of a reply, `[]` when it is grounded."""
     text = unicodedata.normalize("NFC", text)
@@ -123,9 +174,8 @@ def grounding_problems(text: str, facts: Sequence[Fact]) -> list[str]:
         cuts.extend((start, end))
     cuts.append(len(text))
     segments = [text[cuts[k]:cuts[k + 1]] for k in range(0, len(cuts), 2)]
+    segments = [_scan(segment, problems) for segment in segments]
     for segment in segments:
-        if any(unicodedata.category(ch) in ("Nd", "No") for ch in segment):
-            problems.add(UNMATCHED_DIGIT)
         problems.update(numerals.word_problems(segment))
 
     for k, (start, end, _) in enumerate(spans):
