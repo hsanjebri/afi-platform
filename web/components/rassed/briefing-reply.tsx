@@ -10,6 +10,12 @@ type BriefingReplyProps = {
   locale: AppLocale;
 };
 
+/** « AO 4, lot 2 : J120, échéance… » as the lot and the rest; a line without a label stays whole. Display only. */
+function splitLine(line: string): [string, string | null] {
+  const match = /^(.{1,40}?)\s?:\s(.+)$/su.exec(line);
+  return match ? [match[1], match[2]] : [line, null];
+}
+
 /** A briefing reply as final server-rendered text, in the order the API returned it. */
 export function BriefingReply({ view, t, locale }: BriefingReplyProps) {
   if (view.kind === "unavailable") {
@@ -45,11 +51,21 @@ export function BriefingReply({ view, t, locale }: BriefingReplyProps) {
           </p>
         ) : (
           <ul key={i}>
-            {g.items.map((item, j) => (
-              <li key={j} dir="auto">
-                {item}
-              </li>
-            ))}
+            {g.items.map((item, j) => {
+              const [head, rest] = splitLine(item);
+              return (
+                <li key={j} dir="auto">
+                  {rest === null ? (
+                    item
+                  ) : (
+                    <>
+                      <span className="brief-lot">{head}</span>
+                      <span className="brief-line">{rest}</span>
+                    </>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         ),
       )}

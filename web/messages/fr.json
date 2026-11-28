@@ -692,7 +692,14 @@
       "forbidden": "Simulation réservée à la direction générale, au service des marchés et au secrétariat des commissions.",
       "failed": "La simulation n’a pas abouti : l’API de la plateforme ne répond pas. Réessayez dans un instant.",
       "scenarioTitle": "Votre scénario",
-      "reset": "Réinitialiser"
+      "reset": "Réinitialiser",
+      "heading": "Simulateur : et si on changeait l’organisation ?",
+      "how": "Comment ça marche",
+      "step1": "Choisissez un levier : plus de séances ou une évaluation plus rapide.",
+      "step2": "Lancez la simulation : la plateforme recalcule le plan des séances et le risque de chaque lot.",
+      "step3": "Comparez avant / après : lots sauvés, lots hors délai et expirations attendues.",
+      "extraHelp": "Ajoute des séances de commission ou du conseil d’administration chaque semaine : les lots passent plus tôt.",
+      "fasterHelp": "Réduit la durée d’évaluation des offres : les rapports arrivent plus tôt en commission."
     },
     "calendar": {
       "title": "Calendrier des séances",
@@ -998,7 +1005,18 @@
       "forbidden": "Accès refusé : votre profil ne permet pas de préparer la synthèse.",
       "unavailable": "Service indisponible : la synthèse n’a pas pu être préparée. Réessayez dans un instant."
     },
-    "humansDecide": "Rassed prépare, les personnes décident : aucune décision, validation ou envoi n’est fait sans confirmation humaine."
+    "humansDecide": "Rassed prépare, les personnes décident : aucune décision, validation ou envoi n’est fait sans confirmation humaine.",
+    "hints": {
+      "critical": "Lots dont le risque d’expiration est le plus élevé",
+      "alerts": "Échéances J120 et alertes en retard",
+      "save": "Leviers simulés pour repasser sous le seuil",
+      "portfolio": "Lots ouverts par statut"
+    },
+    "askTitle": "Une autre question ?",
+    "placeholder": "Par exemple : où en est le marché 12 ?",
+    "answerTitle": "Réponse",
+    "synthesisTitle": "Synthèse pour la Direction générale",
+    "synthesisLede": "Un document Word rempli par le code à partir des données du portefeuille, à relire et valider par une personne."
   },
   "tender": {
     "back": "Retour au tableau de bord",

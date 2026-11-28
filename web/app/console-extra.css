@@ -446,9 +446,434 @@
   color: var(--badge-green-fg);
 }
 
+/* How it works: three numbered steps (a real sequence) */
+.wi-steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wi-steps li {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+  padding: 0.75rem 0.9rem;
+  border-radius: var(--radius-panel);
+  background: var(--canvas);
+  color: var(--ink-soft);
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+
+.wi-step-num {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 1.6rem;
+  height: 1.6rem;
+  border-radius: 50%;
+  background: var(--afi-navy);
+  color: var(--white);
+  font-size: 0.78rem;
+  font-weight: 800;
+}
+
+.wi-help {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 0.78rem;
+  line-height: 1.45;
+}
+
 @media (max-width: 72rem) {
   .wi-body,
-  .wi-kpis {
+  .wi-kpis,
+  .wi-steps {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* =========================== Briefing DG =========================== */
+.workspace .brief {
+  display: grid;
+  gap: 1.5rem;
+}
+
+.brief-hero {
+  display: flex;
+  align-items: center;
+  gap: 1.1rem;
+  padding: 1.6rem 1.85rem;
+  border-radius: 14px;
+  background: linear-gradient(115deg, var(--afi-navy-deep) 0%, var(--afi-navy) 55%, var(--afi-teal) 100%);
+  color: var(--white);
+}
+
+.brief-hero-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 3.5rem;
+  height: 3.5rem;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.workspace .brief-hero h2 {
+  margin: 0 0 0.25rem;
+  color: var(--white);
+  font-size: 1.5rem;
+  font-weight: 800;
+}
+
+.brief-hero p {
+  margin: 0;
+  max-width: 75ch;
+  color: rgba(255, 255, 255, 0.85);
+  font-size: 0.9rem;
+}
+
+.brief-body,
+.brief-ask {
+  display: grid;
+  gap: 1.25rem;
+}
+
+.workspace .brief-section-title {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin: 0;
+  color: var(--ink);
+  font-size: 0.95rem;
+  font-weight: 800;
+}
+
+.brief-suggestions {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+.brief-card {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: 0.5rem;
+  padding: 1.15rem 1.2rem;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background: var(--white);
+  color: var(--ink);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition:
+    border-color 150ms ease,
+    transform 150ms var(--ease-out),
+    box-shadow 150ms ease;
+}
+
+@media (hover: hover) {
+  .brief-card:hover {
+    border-color: var(--afi-navy);
+    box-shadow: 0 6px 18px rgba(23, 89, 139, 0.1);
+  }
+}
+
+.brief-card:active {
+  transform: scale(0.99);
+}
+
+/* The suggestion cards are submit buttons: undo the generic primary-button look */
+.console .workspace .brief-card {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  justify-content: stretch;
+  text-align: start;
+  min-height: 9.5rem;
+  padding: 1.15rem 1.2rem;
+  border: 1px solid #e6e9ed;
+  border-radius: 12px;
+  background: var(--white);
+  color: var(--ink);
+  font-size: inherit;
+  font-weight: 400;
+  line-height: 1.4;
+}
+
+@media (hover: hover) {
+  .console .workspace .brief-card:hover {
+    background: var(--white);
+    border-color: var(--afi-navy);
+  }
+}
+
+.brief-card:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+.brief-card-icon {
+  display: grid;
+  place-items: center;
+  width: 2.6rem;
+  height: 2.6rem;
+  border-radius: 10px;
+  background: var(--badge-navy-bg);
+  color: var(--afi-navy);
+}
+
+.brief-card:nth-child(1) .brief-card-icon {
+  background: var(--badge-red-bg);
+  color: var(--afi-red);
+}
+
+.brief-card:nth-child(2) .brief-card-icon {
+  background: var(--badge-orange-bg);
+  color: var(--afi-orange);
+}
+
+.brief-card:nth-child(3) .brief-card-icon {
+  background: var(--badge-green-bg);
+  color: var(--afi-green);
+}
+
+.brief-card-text {
+  font-size: 0.92rem;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.brief-card-hint {
+  color: var(--ink-faint);
+  font-size: 0.76rem;
+  line-height: 1.4;
+}
+
+/* Composer */
+.workspace .brief-composer {
+  display: grid;
+  gap: 0.6rem;
+  padding: 1.1rem 1.25rem;
+}
+
+.workspace .brief-composer-label {
+  color: var(--ink);
+  font-size: 0.9rem;
+  font-weight: 800;
+}
+
+.brief-composer-row {
+  display: flex;
+  align-items: stretch;
+  gap: 0.6rem;
+}
+
+.console .workspace .brief-composer-row textarea {
+  flex: 1;
+  min-height: 3rem;
+  padding: 0.8rem 1rem;
+  border-radius: 10px;
+  background: var(--canvas);
+  font-size: 0.92rem;
+  resize: none;
+}
+
+.console .workspace .brief-send {
+  min-height: 3rem;
+  padding-inline: 1.3rem;
+  border-radius: 10px;
+}
+
+.brief-thinking {
+  justify-self: start;
+  padding: 1rem 1.4rem;
+}
+
+/* Answer */
+.workspace .brief-answer-card {
+  display: grid;
+  gap: 0.85rem;
+}
+
+.brief-answer-card [data-testid="briefing-answer"] > p:first-child {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 0.85rem;
+}
+
+.brief-answer-card [data-testid="briefing-answer"] > p:nth-child(2) {
+  margin: 0.4rem 0 0.75rem;
+  padding: 0.75rem 1rem;
+  border-radius: var(--radius-panel);
+  background: var(--badge-navy-bg);
+  color: var(--badge-navy-fg);
+  font-size: 1rem;
+  font-weight: 800;
+}
+
+.brief-answer-card ul {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  border: 1px solid #e8ebef;
+  border-radius: 10px;
+  list-style: none;
+  overflow: hidden;
+}
+
+.brief-answer-card li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35rem 0.75rem;
+  padding: 0.7rem 1rem;
+  border-block-start: 1px solid #edf0f3;
+  color: var(--ink-soft);
+  font-size: 0.85rem;
+}
+
+.brief-answer-card li:first-child {
+  border-block-start: 0;
+}
+
+.brief-answer-card li:nth-child(even) {
+  background: #fafbfc;
+}
+
+.brief-lot {
+  flex: none;
+  min-width: 7rem;
+  padding: 2px 9px;
+  border-radius: 6px;
+  background: var(--afi-navy);
+  color: var(--white);
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-align: center;
+}
+
+.brief-line {
+  flex: 1 1 20rem;
+  color: var(--ink);
+}
+
+[data-testid="briefing-caption"] {
+  justify-self: start;
+  width: fit-content;
+  margin: 0.75rem 0 0;
+  padding: 3px 9px;
+  border-radius: 6px;
+  background: var(--badge-grey-bg);
+  color: var(--badge-grey-fg);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+/* Synthesis: a document card */
+.workspace .brief-synthesis {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem 1.25rem;
+  border: 1px dashed #c9d8e6;
+  background: linear-gradient(120deg, #ffffff 60%, #f2f8fc 100%);
+}
+
+.brief-doc-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 3.4rem;
+  height: 3.4rem;
+  border-radius: 12px;
+  background: var(--badge-navy-bg);
+  color: var(--afi-navy);
+}
+
+.brief-synthesis-body {
+  flex: 1 1 22rem;
+  display: grid;
+  gap: 0.35rem;
+}
+
+.workspace .brief-synthesis h3 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 800;
+}
+
+.brief-synthesis p {
+  margin: 0;
+}
+
+.brief-draft {
+  display: grid;
+  gap: 0.4rem;
+}
+
+.brief-draft-ready {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  color: var(--afi-green);
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.brief-draft-title {
+  color: var(--ink);
+  font-size: 0.9rem;
+}
+
+.brief-download {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin-block-start: 0.35rem;
+  min-height: 2.5rem;
+  padding: 0 1.1rem;
+  border-radius: 6px;
+  background: var(--afi-navy);
+  color: var(--white);
+  font-size: 0.85rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.console .workspace .brief-prepare {
+  min-height: 2.9rem;
+  padding-inline: 1.5rem;
+}
+
+.brief-foot {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0;
+  color: var(--afi-green);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+@media (max-width: 72rem) {
+  .brief-suggestions {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 40rem) {
+  .brief-suggestions {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .brief-composer-row {
+    flex-direction: column;
   }
 }

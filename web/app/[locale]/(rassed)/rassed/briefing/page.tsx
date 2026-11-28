@@ -1,5 +1,6 @@
 import { hasLocale } from "next-intl";
 import { getTranslations } from "next-intl/server";
+import { ConsoleIcon } from "@/components/console-icons";
 import { routing } from "@/i18n/routing";
 import { canBrief, canPrepareSynthesis } from "@/lib/briefing";
 import { currentUser } from "@/lib/session";
@@ -13,15 +14,23 @@ export default async function Briefing({ params }: { params: Promise<{ locale: s
   const user = await currentUser();
 
   return (
-    <div className="register">
-      <section className="register-head">
-        <h2>{t("title")}</h2>
-        <p className="register-lede">{t("lede")}</p>
-      </section>
+    <div className="brief">
+      <header className="brief-hero">
+        <span className="brief-hero-icon" aria-hidden="true">
+          <ConsoleIcon name="sparkle" size={28} />
+        </span>
+        <div>
+          <h2>{t("title")}</h2>
+          <p>{t("lede")}</p>
+        </div>
+      </header>
       {user !== null && canBrief(user.roles) ? (
         <>
           <BriefingForm locale={locale} canPrepare={canPrepareSynthesis(user.roles)} />
-          <p className="dashboard-foot">{t("humansDecide")}</p>
+          <p className="brief-foot">
+            <ConsoleIcon name="ok" size={16} />
+            {t("humansDecide")}
+          </p>
         </>
       ) : (
         <section className="panel panel-empty" role="status">

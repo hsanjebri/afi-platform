@@ -85,10 +85,21 @@ export function WhatIfPanel({ asOf, horizonDays, commissionCapacity, boardCapaci
           <ConsoleIcon name="idea" size={22} />
         </span>
         <div>
-          <h2 id={`${baseId}-title`}>{t("title")}</h2>
+          <h2 id={`${baseId}-title`}>{t("heading")}</h2>
           <p className="muted">{t("intro")}</p>
         </div>
       </header>
+
+      <ol className="wi-steps" aria-label={t("how")}>
+        {(["step1", "step2", "step3"] as const).map((step, i) => (
+          <li key={step}>
+            <span className="wi-step-num" aria-hidden="true">
+              {i + 1}
+            </span>
+            <span>{t(step)}</span>
+          </li>
+        ))}
+      </ol>
 
       <div className="wi-body">
         <fieldset className="wi-card">
@@ -96,6 +107,7 @@ export function WhatIfPanel({ asOf, horizonDays, commissionCapacity, boardCapaci
             <ConsoleIcon name="sessions" size={18} />
             {t("extraLabel")}
           </legend>
+          <p className="wi-help">{t("extraHelp")}</p>
           <span className="wi-sub">{t("kindLegend")}</span>
           <div className="wi-segment" role="radiogroup">
             {SESSION_KINDS.map((k) => (
@@ -115,6 +127,7 @@ export function WhatIfPanel({ asOf, horizonDays, commissionCapacity, boardCapaci
             <ConsoleIcon name="progress" size={18} />
             {t("fasterLabel")}
           </legend>
+          <p className="wi-help">{t("fasterHelp")}</p>
           <span className="wi-sub">{t("fasterValue", { pct: faster })}</span>
           {chips(
             `${baseId}-faster`,
