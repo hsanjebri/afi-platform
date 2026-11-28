@@ -26,12 +26,15 @@ DELIVERY_RECORDERS: frozenset[Role] = frozenset({"procurement_officer", "technic
 # the regulatory watch: who reads the items, and who decides on them (kept equal to proc_watch by a test)
 WATCH_READERS: frozenset[Role] = frozenset({"legal_admin", "director_general", "procurement_officer"})
 WATCH_VALIDATORS: frozenset[Role] = frozenset({"legal_admin"})
+# who reads the web sources queue and decides on a flagged page
+SOURCE_REVIEWERS: frozenset[Role] = frozenset({"dalila_admin"})
 
 # the modules of app.api.MODULES (kept in step by a test): each has a public GET /health/{module}
 _HEALTH_MODULES = (
     "inference", "language", "voice", "retrieval", "guards", "identity", "audit", "insights",
     "proc_importers", "proc_rules", "proc_legal", "proc_contracts", "proc_or", "proc_drafts",
     "proc_execution", "proc_assistant", "dalila_data", "proc_watch",
+    "dalila_sources",
 )
 
 POLICY: dict[tuple[str, str], Rule] = {
@@ -88,6 +91,11 @@ POLICY: dict[tuple[str, str], Rule] = {
     ("POST", "/assistant/briefing"): READ_TENDERS,
     ("GET", "/watch/items"): WATCH_READERS,
     ("POST", "/watch/items/{item_id}/decision"): WATCH_VALIDATORS,
+    ("GET", "/dalila/sources"): SOURCE_REVIEWERS,
+    ("GET", "/dalila/sources/runs"): SOURCE_REVIEWERS,
+    ("GET", "/dalila/sources/documents"): SOURCE_REVIEWERS,
+    ("GET", "/dalila/sources/documents/{document_id}"): SOURCE_REVIEWERS,
+    ("POST", "/dalila/sources/documents/{document_id}/decision"): SOURCE_REVIEWERS,
 }
 
 

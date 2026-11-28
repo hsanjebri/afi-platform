@@ -35,6 +35,8 @@ os.environ["RULES_STORE"] = "memory"
 # nor the regulatory watch items, and the watch never reads the portal during the suite
 os.environ["WATCH_STORE"] = "memory"
 os.environ["WATCH_ENABLED"] = "false"
+# nor web sources of the reader
+os.environ["DALILA_SOURCES_STORE"] = "memory"
 
 _REAL_SETTINGS = pytest.StashKey[object]()
 _SYNTHETIC_DIR = pytest.StashKey[Path]()
