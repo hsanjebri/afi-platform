@@ -13,6 +13,7 @@ from app.access import enforce_access
 from app.bus import connected
 from kernel.health import ModuleHealth
 from modules.audit.adapters.http import router as audit_router
+from modules.dalila_sources.adapters.http import router as dalila_sources_router
 from modules.identity import contract as identity
 from modules.identity.adapters.http import redacted_validation_error
 from modules.identity.adapters.http import router as identity_router
@@ -34,6 +35,8 @@ MODULES = [
     "proc_execution", "proc_assistant",
     # Dalila (land data)
     "dalila_data",
+    # Dalila (sources reader)
+    "dalila_sources",
 ]
 
 log = logging.getLogger(__name__)
@@ -52,7 +55,7 @@ app = FastAPI(title="AFI platform API", version="0.1.0", lifespan=lifespan,
 app.add_exception_handler(RequestValidationError, redacted_validation_error)
 # the guard is attached again on each router: it runs once per request whatever FastAPI does with app-level dependencies
 for _router in (identity_router, contracts_router, or_router, rules_router, audit_router, drafts_router,
-                execution_router, legal_router, assistant_router, insights_router):
+                execution_router, legal_router, assistant_router, insights_router, dalila_sources_router):
     app.include_router(_router, dependencies=[Depends(enforce_access)])
 
 
