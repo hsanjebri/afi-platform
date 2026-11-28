@@ -28,8 +28,8 @@ IDENTITY_ROUTES = [
 AUDIT_ROUTES = [("GET", "/audit/events"), ("GET", "/audit/events/{event_id}")]
 DRAFT_ROUTES = [
     ("GET", "/drafts"), ("GET", "/drafts/{draft_id}"), ("GET", "/drafts/{draft_id}/document"),
-    ("POST", "/drafts/reminders"), ("POST", "/drafts/{draft_id}/edit"), ("POST", "/drafts/{draft_id}/validate"),
-    ("POST", "/drafts/{draft_id}/discard"),
+    ("POST", "/drafts/reminders"), ("POST", "/drafts/dg-syntheses"), ("POST", "/drafts/{draft_id}/edit"),
+    ("POST", "/drafts/{draft_id}/validate"), ("POST", "/drafts/{draft_id}/discard"),
 ]
 EXECUTION_ROUTES = [
     ("GET", "/execution/penalties"), ("GET", "/execution/exposure"),
@@ -234,6 +234,7 @@ LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("POST", "/drafts/reminders"): _PLAN,
     ("POST", "/drafts/opening-checklists"): _PLAN,
     ("POST", "/drafts/opening-minutes"): _PLAN,
+    ("POST", "/drafts/dg-syntheses"): _PLAN,
     ("POST", "/drafts/{draft_id}/edit"): _PLAN,
     ("POST", "/drafts/{draft_id}/validate"): frozenset({"procurement_officer", "director_general"}),
     ("POST", "/drafts/{draft_id}/discard"): frozenset({"procurement_officer", "director_general"}),
@@ -265,7 +266,7 @@ def test_literal_matrix_equals_policy():
     assert set(ROLES) == _ALL_BUSINESS | {"super_admin"}
     # 22 public: "/", "/health", "/ready", 19 modules; then the briefing: 1; then tender location (#51): 2,
     # plan matching (#52): 3; regulatory watch: 2 routes; dalila sources: 5; legal assistant: 1; dalila activities: 7 routes and its public health route
-    assert len(LITERAL_MATRIX) == 22 + 1 + 2 + 2 + 1 + 6 + 2 + 6 + 1 + 2 + 9 + 5 + 2 + 3 + 3 + 1 + 2 + 5 + 1 + 7 + 1  # legal corpus: 3 read routes; Rassed dashboard: 1 read route
+    assert len(LITERAL_MATRIX) == 22 + 1 + 2 + 2 + 1 + 6 + 2 + 6 + 1 + 2 + 10 + 5 + 2 + 3 + 3 + 1 + 2 + 5 + 1 + 7 + 1  # legal corpus: 3 read routes; Rassed dashboard: 1 read route
     assert set(LITERAL_MATRIX) == set(POLICY)
     for key, expected in LITERAL_MATRIX.items():
         assert POLICY[key] == expected, key

@@ -191,6 +191,7 @@ Dans Docker, `data/rassed` est monté en lecture seule ; l'image ne contient que
 | POST | `/drafts/reminders` | Préparer une relance depuis une alerte enregistrée, `{alert_id}` |
 | POST | `/drafts/opening-checklists` | Préparer la liste de contrôle d'ouverture des plis d'un appel d'offres, `{tender_n}` |
 | POST | `/drafts/opening-minutes` | Préparer le procès-verbal d'ouverture des plis, `{tender_n}` ; refusé (409) tant que la séance n'a pas eu lieu |
+| POST | `/drafts/dg-syntheses` | Préparer la synthèse d'une page pour la Direction générale (lots critiques, alertes, actions recommandées, risques « simulé »), sans corps ; lecture réservée aux profils qui lisent les risques |
 | POST | `/drafts/{id}/edit` | Changer la formulation (destinataire, objet, paragraphe) ; les valeurs calculées sont refusées |
 | POST | `/drafts/{id}/validate` | Validation par une personne habilitée : prêt à être signé et envoyé par une personne, rien n'est envoyé |
 | POST | `/drafts/{id}/discard` | Écarter le projet |
