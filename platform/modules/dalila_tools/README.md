@@ -73,6 +73,19 @@ dans l'issue #132 (« Dalila : catalogue des incitations et qualifications à pa
   retenu (`benefit_fr` / `benefit_ar` à `null`) ; seule la règle citée porte son avantage.
 - **Une entrée non `inactive` sans condition est refusée au chargement** : une règle inconditionnelle dirait que
   l'avantage s'applique à tout projet.
+- **Une entrée `to_confirm` n'expose pas sa citation** à l'agent : une citation que personne n'a confirmée se
+  lirait comme une source.
+- **Les codes `zone.regional_development` et `zone.zone_type` sont interdits dans une condition** (entrée non
+  `inactive`) : l'AFI n'a pas écrit ce que leurs valeurs signifient. Un texte cité de l'AFI qui les décrit permettra
+  de lever ce garde-fou, par une issue à part.
+- **Les secteurs forment un vocabulaire fermé** (`sectors:` en tête du catalogue, des slugs `[a-z][a-z0-9_]*` écrits
+  par une personne depuis la liste du texte cité ; `contract.incentive_sectors()` les restitue). Une valeur de
+  condition hors vocabulaire est refusée au chargement. Le secteur du profil est ramené en NFC, sans espaces de
+  bord, en minuscules ; hors vocabulaire il vaut « inconnu » et l'entrée est `undetermined`, jamais
+  `does_not_apply`, pour tous les opérateurs (y compris `ne` et `not_in`).
+- **Les montants sont en dinars tunisiens** : `amount_unit: TND` est obligatoire dès qu'une condition porte sur
+  `project.investment_amount`, et le profil refuse tout montant, nombre d'emplois ou surface négatif. Un seuil écrit en
+  milliers ou en millions dans le texte se convertit en dinars dans le catalogue, la citation restant celle du texte.
 
 ## Lecture carte (#198)
 
