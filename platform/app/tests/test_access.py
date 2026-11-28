@@ -20,6 +20,7 @@ BUSINESS_ROUTES = [
     ("POST", "/or/what-if"), ("GET", "/or/backtest"), ("GET", "/tenders/{n}/save"), ("GET", "/or/save"),
     ("GET", "/rules/penalty"), ("PUT", "/tenders/{n}/location"), ("GET", "/tenders/{n}/location/history"),
     ("GET", "/plan/matching"), ("PUT", "/tenders/{n}/plan-link"), ("GET", "/tenders/{n}/plan-link/history"),
+    ("POST", "/lots/{lot_id}/record/entries"), ("GET", "/lots/{lot_id}/record/entries"), ("GET", "/lots/{lot_id}/record"),
 ]
 IDENTITY_ROUTES = [
     ("POST", "/auth/login"), ("POST", "/auth/logout"), ("GET", "/auth/me"), ("POST", "/auth/invitations/accept"),
@@ -259,6 +260,9 @@ LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("GET", "/lots/{lot_id}/events"): _READ,
     ("POST", "/lots/{lot_id}/events"): frozenset({"procurement_officer", "committee_secretariat"}),
     ("POST", "/alerts/{alert_id}/acknowledge"): frozenset({"procurement_officer", "director_general"}),
+    ("POST", "/lots/{lot_id}/record/entries"): frozenset({"procurement_officer"}),
+    ("GET", "/lots/{lot_id}/record/entries"): _PLAN,
+    ("GET", "/lots/{lot_id}/record"): _PLAN,
     ("GET", "/tenders/{n}/risk"): _PLAN,
     ("POST", "/or/schedule"): _PLAN,
     ("POST", "/or/what-if"): _PLAN,
@@ -320,7 +324,7 @@ LITERAL_ROLE_ROUTES = [
 
 def test_literal_matrix_equals_policy():
     assert set(ROLES) == _ALL_BUSINESS | {"super_admin"}
-    assert len(LITERAL_MATRIX) == len(POLICY) == 99 + 5 + 1 + 2 + 1 + 1 + 2  # guided preparation (#161): 2 routes; main (#30, #198) + dalila widget (5) + voice push to talk (#61) + Dalila by voice (#34): 2 + dalila study (#42): 1 public route + push-to-talk turn of the DG (#61): /voice/turns
+    assert len(LITERAL_MATRIX) == len(POLICY) == 99 + 5 + 1 + 2 + 1 + 1 + 2 + 3  # contract record (#56): 3 routes; guided preparation (#161): 2 routes; main (#30, #198) + dalila widget (5) + voice push to talk (#61) + Dalila by voice (#34): 2 + dalila study (#42): 1 public route + push-to-talk turn of the DG (#61): /voice/turns
     assert set(LITERAL_MATRIX) == set(POLICY)
     for key, expected in LITERAL_MATRIX.items():
         assert POLICY[key] == expected, key
