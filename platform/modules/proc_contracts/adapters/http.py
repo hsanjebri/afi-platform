@@ -1,10 +1,11 @@
+import logging
 from datetime import date
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict
 
 from modules.identity import contract as identity
-from modules.identity.contract import User
+from modules.identity.contract import SessionRef, SessionRefKeyMissing, User
 from modules.proc_contracts.contract import (
     Alert, AlertHistoryEntry, AlertLevel, AlertNotFound, AlertRejected, AlertStatus, EventRejected,
     LifecycleEvent, LocationChange, LocationRejected, LocationStatus, ReadOnlyStore, RecordedEvent, Step, StoredAlert,
@@ -13,6 +14,16 @@ from modules.proc_contracts.contract import (
 )
 
 router = APIRouter(tags=["tenders"])
+log = logging.getLogger(__name__)
+
+
+def _session(request: Request) -> SessionRef | None:
+    """The keyed session reference, or None when the key is missing: the action is still recorded."""
+    try:
+        return identity.session_ref(request)
+    except SessionRefKeyMissing:
+        log.error("SESSION_REF_KEY is missing or too short: action recorded without a session reference")
+        return None
 
 
 @router.get("/tenders", response_model=list[TenderLot])
@@ -74,10 +85,11 @@ class StepIn(BaseModel):
 
 
 @router.post("/lots/{lot_id}/events", response_model=RecordedEvent, status_code=201, tags=["events"])
-def post_event(lot_id: str, body: StepIn, user: User = Depends(identity.current_user)) -> RecordedEvent:
+def post_event(lot_id: str, body: StepIn, request: Request, user: User = Depends(identity.current_user)) -> RecordedEvent:
     """Record a completed step. A person must confirm it (`confirmed: true`, BF18)."""
     try:
-        return record_event(LifecycleEvent(lot_id=lot_id, recorded_by=user.id, **body.model_dump()))
+        return record_event(LifecycleEvent(lot_id=lot_id, recorded_by=user.id, **body.model_dump()),
+                            session=_session(request), actor_kind="user")
     except EventRejected as e:
         raise HTTPException(422, str(e)) from e
     except ReadOnlyStore as e:
@@ -112,12 +124,12 @@ class AcknowledgeIn(BaseModel):
 
 
 @router.post("/alerts/{alert_id}/acknowledge", response_model=StoredAlert, tags=["alerts"])
-def post_acknowledge(alert_id: int, body: AcknowledgeIn,
+def post_acknowledge(alert_id: int, body: AcknowledgeIn, request: Request,
                      user: User = Depends(identity.current_user)) -> StoredAlert:
     """A person acknowledges the alert. Only its status and history change: nothing is sent,
     notified or approved (BF18)."""
     try:
-        return acknowledge_alert(alert_id, user.id, body.note)
+        return acknowledge_alert(alert_id, user.id, body.note, session=_session(request), actor_kind="user")
     except AlertNotFound as e:
         raise HTTPException(404, str(e)) from e
     except AlertRejected as e:  # resolved or already acknowledged: the current state forbids it
