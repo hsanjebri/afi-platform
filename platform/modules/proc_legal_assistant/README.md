@@ -39,6 +39,14 @@ connecté) ; sans `owner_id` (appel direct), il n'y a aucune mémoire et `conver
 - Les identifiants viennent du serveur ; l'identifiant d'un autre utilisateur, inconnu ou expiré repart d'un état vide.
   `POST /assistant/conversations/reset` (`assistant: "legal"`) oublie la conversation de l'appelant (204).
 
+## Langue de réponse et langue des sources
+
+Les phrases de fait sont écrites par le code dans la langue de la réponse (français, arabe ou anglais). Le corpus
+juridique n'a pas de texte anglais : pour une réponse en anglais, l'extrait est lu en français, puis en arabe, avec la
+remarque « l'extrait est dans l'autre langue ». `Citation.language` est toujours la langue du texte source (`fr` ou
+`ar`), jamais celle de la réponse, y compris quand l'article est absent ou que le corpus n'est pas chargé ; la
+recherche interroge le corpus français pour l'anglais.
+
 ## Local uniquement
 
 Tout appel au modèle se fait au niveau `confidential` ; la recherche juridique encode aussi la question à ce niveau.
