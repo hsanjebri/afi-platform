@@ -349,5 +349,5 @@ def test_personal_values_never_reach_a_model(world):
     # the split labels (25 / 555 / 777 on the port concept) reached the embedder only as the redacted whole
     assert any("[PHONE]" in text and "maritime" in text
                for text in provider.embed_texts)
-    for text in provider.embed_texts:
+    for text in sent:
         assert guards.redact_personal_data(text).text == text

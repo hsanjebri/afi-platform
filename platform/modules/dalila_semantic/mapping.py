@@ -76,14 +76,15 @@ def _iri_of(hit, cat: dict[str, Concept]) -> str | None:
 
 def _semantic(version: OntologyVersion, cat: dict[str, Concept], exact: list[Concept], query: _Query,
               ports: Ports) -> tuple[list[Reason], list[Concept]]:
+    unredacted: list[Reason] = ["redaction_failed"] if query.text is None else []
     try:
         stored = ports.state.read()
     except StateUnavailable:
-        return ["index_unavailable"], []
+        return ["index_unavailable", *unredacted], []
     if stored is None or stored.version != version.sha256:
-        return ["concept_index_stale"], []
+        return ["concept_index_stale", *unredacted], []
     if query.text is None:
-        return ["redaction_failed"], []
+        return unredacted, []
     reasons: list[Reason] = ["text_truncated"] if query.cut else []
     try:
         hits = ports.search(query.text, CONCEPT_COLLECTION, k=SHORTLIST_HITS, filters={"version": version.sha256},

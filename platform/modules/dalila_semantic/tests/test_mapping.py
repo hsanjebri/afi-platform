@@ -151,7 +151,12 @@ def test_nul_and_lone_surrogate():
     ontology, retrieval, decider = _ontology(), FakeRetrieval({CONCEPT_COLLECTION: [hit(NAMESPACE + "Lot")]}), FakeDecider(
         [decision(NONE_OPTION, {NONE_OPTION: 0.9})])
     result = _map("9at3a\x00 mi\ud800na", _ports(ontology, retrieval, decider))
-    assert result.status in ("ok", "degraded")
+    assert result.status == "ok" and result.reasons == []
+    assert [m.iri for m in result.matched] == [NAMESPACE + "Lot", NAMESPACE + "PortMina"]
+    assert {m.how for m in result.matched} == {"exact"}
+    assert [name_arg for name_arg in ontology.calls if name_arg[0] == "match_label"] == [
+        ("match_label", "9at3a"), ("match_label", "9at3a mina"), ("match_label", "mina")]
+    assert [query for query, *_ in retrieval.searches] == ["9at3a mina"]
     seen = [arg for name, arg in ontology.calls if name == "match_label"] + [_all_model_text(retrieval, decider)]
     for text in seen:
         assert "\x00" not in text and not any(0xD800 <= ord(char) <= 0xDFFF for char in text)
@@ -321,6 +326,24 @@ def test_redaction_failure_makes_no_model_call():
     assert retrieval.searches == [] and decider.requests == []
     assert result.reasons == ["redaction_failed"] and result.status == "degraded"
     assert [m.iri for m in result.matched] == [NAMESPACE + "Lot"]
+
+
+def test_redaction_failure_reported_with_stale_index():
+    retrieval, decider = FakeRetrieval({CONCEPT_COLLECTION: [hit(NAMESPACE + "PortMina")]}), FakeDecider()
+    result = _map("9at3a", _ports(retrieval=retrieval, decider=decider, redact=failing_redact,
+                                  state=FakeStateStore(index_state(VERSION_B))))
+    assert retrieval.searches == [] and decider.requests == []
+    assert "redaction_failed" in result.reasons and result.reasons == ["concept_index_stale", "redaction_failed"]
+    assert result.status == "degraded"
+
+
+def test_redaction_failure_reported_with_unreadable_state():
+    retrieval, decider = FakeRetrieval({CONCEPT_COLLECTION: [hit(NAMESPACE + "PortMina")]}), FakeDecider()
+    broken = FakeStateStore(index_state(VERSION_A))
+    broken.unavailable = True
+    result = _map("9at3a", _ports(retrieval=retrieval, decider=decider, redact=failing_redact, state=broken))
+    assert retrieval.searches == [] and decider.requests == []
+    assert result.reasons == ["index_unavailable", "redaction_failed"] and result.status == "degraded"
 
 
 def test_decision_prompt_redaction_failure_keeps_suggestions():

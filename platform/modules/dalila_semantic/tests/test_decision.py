@@ -107,3 +107,13 @@ def test_options_text_is_prepared_payload():
     # the final string is cleaned: a control character in a label never reaches the model
     options = decision.options_for([concept("Lot", fr="ter\x00rain")])
     assert options == ["terrain [Lot]", NONE_OPTION]
+
+
+def test_offered_choice_missing_from_probabilities_is_zero():
+    # Decision's own validator would refuse this shape, so build it unvalidated: the module must still hold.
+    missing = Decision.model_construct(
+        task=DECIDE_TASK, choice="terrain [Lot]", probabilities={"(reste)": 1.0},
+        usage=CallUsage(provider="ollama", model="fake", latency_ms=0, trace_id="fake-trace"))
+    (accepted, remaining, reason), _ = _run([missing], [_LOT, _PORT])
+    assert accepted == [] and reason == "decision_uncertain"
+    assert remaining == [_LOT, _PORT]

@@ -1,6 +1,7 @@
 import logging
 
 import pytest
+from pydantic import ValidationError
 
 from modules.dalila_ontology.contract import INDIVIDUALS, Concept, Label, StoreUnavailable
 from modules.dalila_semantic import sync
@@ -86,6 +87,27 @@ def test_label_blank_after_redaction_is_dropped():
     lone = concept("Plot", fr="x")
     report, retrieval, _, _ = _run([lone], redact=lambda text: "")
     assert report.documents == 0 and report.skipped == 1 and retrieval.indexed == []
+
+
+def test_document_validation_error_at_build_is_skipped(monkeypatch):
+    real = sync.Document
+
+    def refusing(**kwargs):
+        if kwargs["id"].startswith("class/Plot"):
+            raise ValidationError.from_exception_data("Document", [])
+        return real(**kwargs)
+
+    monkeypatch.setattr(sync, "Document", refusing)
+    report, retrieval, _, _ = _run([concept("Lot", fr="terrain"), concept("Plot", fr="parcelle")])
+    assert report.status == "indexed" and report.skipped == 1 and report.documents == 1
+    assert [doc.id for doc in _docs(retrieval)] == ["class/Lot@fr"]
+
+
+def test_validation_error_at_index_is_index_unavailable():
+    retrieval = FakeRetrieval()
+    retrieval.index_error = ValidationError.from_exception_data("Document", [])
+    report, _, state, _ = _run([concept("Lot")], retrieval=retrieval)
+    assert report.status == "failed" and report.reason == "index_unavailable" and state.writes == []
 
 
 def test_batches_of_64():
