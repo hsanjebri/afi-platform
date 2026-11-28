@@ -189,7 +189,7 @@ _PLAN = frozenset({"procurement_officer", "committee_secretariat", "director_gen
 _HEALTH = ("inference", "language", "voice", "retrieval", "guards", "identity", "audit", "insights", "ocr",
            "proc_importers", "proc_rules", "proc_legal", "proc_contracts", "proc_or", "proc_drafts",
            "proc_execution", "proc_assistant", "dalila_data", "proc_watch", "dalila_sources",
-           "dalila_activities", "dalila_ontology", "dalila_semantic")
+           "dalila_activities", "dalila_ontology", "dalila_semantic", "dalila_conversation")
 LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("GET", "/"): "public",
     ("GET", "/health"): "public",
@@ -260,6 +260,9 @@ LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("POST", "/dalila/sources/documents/{document_id}/decision"): frozenset({"dalila_admin"}),
     ("POST", "/assistant/ask"): _READ,
     ("POST", "/assistant/conversations/reset"): _READ,
+    ("POST", "/dalila/conversation"): "public",
+    ("POST", "/dalila/conversation/resume"): "public",
+    ("DELETE", "/dalila/conversation/{conversation_id}"): "public",
 }
 LITERAL_ROLE_ROUTES = [
     key for key, rule in sorted(LITERAL_MATRIX.items()) if isinstance(rule, frozenset) and key[1] != "/admin/invitations"
@@ -268,9 +271,11 @@ LITERAL_ROLE_ROUTES = [
 
 def test_literal_matrix_equals_policy():
     assert set(ROLES) == _ALL_BUSINESS | {"super_admin"}
-    # 23 public: "/", "/health", "/ready", 20 modules; then the briefing: 1; then tender location (#51): 2,
-    # plan matching (#52): 3; regulatory watch: 2 routes; dalila sources: 5; legal assistant: 1; dalila activities: 7 routes and its public health route; dalila ontology: its public health route; dalila semantic: its public health route; ocr: its public health route
-    assert len(LITERAL_MATRIX) == 22 + 1 + 2 + 2 + 1 + 6 + 2 + 6 + 1 + 2 + 10 + 5 + 2 + 3 + 3 + 1 + 2 + 5 + 1 + 7 + 1 + 1 + 1 + 2 + 1 + 1  # legal corpus: 3 read routes; Rassed dashboard: 1 read route; conversation reset: 1; execution analysis (#159): 2; dalila semantic and ocr health: 1 each
+    # 23 public: "/", "/health", "/ready", 22 modules; then the briefing: 1; then tender location (#51): 2,
+    # plan matching (#52): 3; regulatory watch: 2 routes; dalila sources: 5; legal assistant: 1; dalila activities:
+    # 7 routes and its public health route; dalila ontology, dalila semantic and ocr: their public health route;
+    # the Dalila guided conversation: its public health route, its turn, its resume and its forget
+    assert len(LITERAL_MATRIX) == 22 + 1 + 2 + 2 + 1 + 6 + 2 + 6 + 1 + 2 + 10 + 5 + 2 + 3 + 3 + 1 + 2 + 5 + 1 + 7 + 1 + 1 + 1 + 2 + 1 + 1 + 1 + 3  # legal corpus: 3 read routes; Rassed dashboard: 1 read route; conversation reset: 1; execution analysis (#159): 2; dalila semantic and ocr health: 1 each
     assert set(LITERAL_MATRIX) == set(POLICY)
     for key, expected in LITERAL_MATRIX.items():
         assert POLICY[key] == expected, key
@@ -328,3 +333,12 @@ def test_super_admin_can_reach_invitation_creation(monkeypatch):
     client, _ = signed_in_client(app, monkeypatch, ["super_admin"])
     r = client.post("/admin/invitations", json={"email": "new@example.test", "roles": ["finance"]})
     assert r.status_code not in (401, 403) and r.status_code == 201
+
+
+def test_dalila_conversation_is_public():
+    """A visitor has no session: the guard lets both routes through and the route's own validation answers."""
+    client = TestClient(app)
+    assert POLICY[("POST", "/dalila/conversation")] == PUBLIC
+    assert POLICY[("DELETE", "/dalila/conversation/{conversation_id}")] == PUBLIC
+    assert client.post("/dalila/conversation", json={}).status_code == 422      # not 401
+    assert client.delete(f"/dalila/conversation/{'a' * 32}").status_code == 422  # missing header, not 401

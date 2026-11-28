@@ -1,0 +1,177 @@
+/**
+ * Pure helpers of the Dalila guided conversation screen: the reply shapes of
+ * platform/modules/dalila_conversation/contract.py, the device identity, the request body and the
+ * reducer. Facts come from the API and are never parsed, sorted or computed here.
+ */
+
+export type Lang = "fr" | "ar";
+export type Step = "governorate" | "zone" | "area" | "ranked" | "done";
+export type Outcome =
+  | "question"
+  | "ranked"
+  | "fewer_than_three"
+  | "none_found"
+  | "restate"
+  | "fallback"
+  | "forgotten";
+export type TagKind = "ZONE" | "LOT" | "CHOIX" | "PDF";
+
+/** As `ChoiceOption`: the key comes back, the label is written by the API in both languages. */
+export interface ChoiceOption {
+  key: string;
+  labels: Record<Lang, string>;
+  value: number | null;
+}
+
+/** As `Tag`: an opaque marker, its reference is code-owned. */
+export interface Tag {
+  kind: TagKind;
+  ref: number | string;
+}
+
+/** As `RankedLotView`: a Decimal arrives as a JSON string, kept as written. */
+export interface RankedLot {
+  rank: number;
+  lot_id: number;
+  zone_code: number | null;
+  zone_name_fr: string | null;
+  zone_name_ar: string | null;
+  area: number | null;
+  score: string;
+  max_score: string;
+}
+
+/** As `ConverseReply`: no price, no date. */
+export interface Reply {
+  conversation_id: string;
+  step: Step;
+  text: string;
+  tags: Tag[];
+  choices: ChoiceOption[];
+  ranked: RankedLot[];
+  candidates: number | null;
+  outcome: Outcome;
+  model_written: boolean;
+  grounding_problems: string[];
+  simulated: boolean;
+}
+
+export interface ConversationState {
+  conversationId: string | null;
+  step: Step;
+  reply: Reply | null;
+}
+
+export interface RequestBody {
+  device_id: string;
+  conversation_id?: string;
+  text?: string;
+  choice?: string;
+  language: Lang;
+}
+
+/** As `ResumeRequest`: opening a kept conversation, no text and no button. */
+export interface ResumeBody {
+  device_id: string;
+  conversation_id: string;
+  language: Lang;
+}
+
+export const DEVICE_ID_PATTERN = /^[A-Za-z0-9_-]{16,64}$/;
+export const CONVERSATION_ID_PATTERN = /^[0-9a-f]{32}$/;
+export const DEVICE_STORAGE_KEY = "afr.dalila.device";
+export const CONVERSATION_STORAGE_KEY = "afr.dalila.conversation";
+export const TEXT_MAX = 500;
+export const INITIAL: ConversationState = { conversationId: null, step: "governorate", reply: null };
+
+/** A new device id of 24 characters drawn from `random`; at least 16, as the API requires. */
+export function newDeviceId(random: () => number = Math.random): string {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-";
+  let id = "";
+  for (let i = 0; i < 24; i += 1) id += alphabet[Math.floor(random() * alphabet.length)];
+  return id;
+}
+
+/** The device id kept in the browser, created once; a stored value that does not match is replaced. */
+export function deviceId(storage: Pick<Storage, "getItem" | "setItem">): string {
+  const kept = storage.getItem(DEVICE_STORAGE_KEY);
+  if (kept !== null && DEVICE_ID_PATTERN.test(kept)) return kept;
+  const created = newDeviceId();
+  storage.setItem(DEVICE_STORAGE_KEY, created);
+  return created;
+}
+
+/** The conversation id kept in the browser, if it still matches the API pattern. */
+export function keptConversation(storage: Pick<Storage, "getItem">): string | null {
+  const kept = storage.getItem(CONVERSATION_STORAGE_KEY);
+  return kept !== null && CONVERSATION_ID_PATTERN.test(kept) ? kept : null;
+}
+
+/** Keep the conversation id so a reload continues the dialogue. */
+export function rememberConversation(storage: Pick<Storage, "setItem" | "removeItem">, id: string | null): void {
+  if (id === null) storage.removeItem(CONVERSATION_STORAGE_KEY);
+  else storage.setItem(CONVERSATION_STORAGE_KEY, id);
+}
+
+/** The turn to send: exactly one of text and choice, the text trimmed and bounded. `null` when the form is empty. */
+export function buildRequest(input: {
+  deviceId: string;
+  conversationId: string | null;
+  language: Lang;
+  text?: string | null;
+  choice?: string | null;
+}): RequestBody | null {
+  const text = (input.text ?? "").trim();
+  const choice = (input.choice ?? "").trim();
+  if ((text === "") === (choice === "")) return null;
+  const body: RequestBody = { device_id: input.deviceId, language: input.language };
+  if (input.conversationId !== null) body.conversation_id = input.conversationId;
+  if (text !== "") {
+    if (text.length > TEXT_MAX) return null;
+    body.text = text;
+  } else {
+    body.choice = choice;
+  }
+  return body;
+}
+
+/** Opening a kept conversation: `null` when either id would be refused by the API. */
+export function buildResume(input: {
+  deviceId: string;
+  conversationId: string | null;
+  language: Lang;
+}): ResumeBody | null {
+  if (!DEVICE_ID_PATTERN.test(input.deviceId)) return null;
+  if (input.conversationId === null || !CONVERSATION_ID_PATTERN.test(input.conversationId)) return null;
+  return { device_id: input.deviceId, conversation_id: input.conversationId, language: input.language };
+}
+
+/** The next state of the screen after a reply: the conversation id is kept, the step and cards replaced. */
+export function applyReply(state: ConversationState, reply: Reply): ConversationState {
+  return { conversationId: reply.conversation_id, step: reply.step, reply };
+}
+
+/** A conversation the visitor forgot: nothing of it is kept on the screen. */
+export function forgotten(): ConversationState {
+  return { ...INITIAL, reply: null };
+}
+
+/** A reply shape check: a body that is not a reply is shown as unavailable, never rendered half-way. */
+export function isReply(value: unknown): value is Reply {
+  if (typeof value !== "object" || value === null) return false;
+  const candidate = value as Partial<Reply>;
+  return (
+    typeof candidate.conversation_id === "string" &&
+    CONVERSATION_ID_PATTERN.test(candidate.conversation_id) &&
+    typeof candidate.text === "string" &&
+    typeof candidate.model_written === "boolean" &&
+    Array.isArray(candidate.tags) &&
+    Array.isArray(candidate.choices) &&
+    Array.isArray(candidate.ranked)
+  );
+}
+
+/** The button to show in a language: the API writes both, the screen never translates a choice itself. */
+export function labelOf(option: ChoiceOption, language: Lang): string {
+  return option.labels[language] ?? option.labels.fr;
+}

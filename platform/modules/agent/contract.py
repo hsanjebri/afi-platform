@@ -424,7 +424,8 @@ class AgentRequest(_AgentModel):
     question: str = Field(min_length=1, max_length=MAX_QUESTION_CHARS, repr=False)
     language: str = Field(default="fr", pattern=LANGUAGE_PATTERN)
     level: DataLevel | None = None  # None: inference treats it as confidential
-    context: dict[str, int | Decimal | date | datetime | str] = Field(default_factory=dict, repr=False)
+    # code-filled tool parameters; None means "the code did not name this parameter"
+    context: dict[str, int | Decimal | date | datetime | str | None] = Field(default_factory=dict, repr=False)
 
 
 class ToolCallRecord(_AgentModel):
@@ -454,6 +455,8 @@ class AgentReply(_AgentModel):
     facts: list[Fact] = Field(default_factory=list)
     tool_calls: list[ToolCallRecord] = Field(default_factory=list)
     trace: list[Step] = Field(default_factory=list)
+    # tool name -> the output model the tool returned, so a product reads the same object the graph saw
+    outputs: dict[str, Any] = Field(default_factory=dict, repr=False, exclude=True)
 
 
 def run(spec: AgentSpec, request: AgentRequest) -> AgentReply:
