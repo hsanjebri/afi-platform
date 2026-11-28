@@ -182,7 +182,10 @@ def test_in_word_digits_do_not_hide_a_real_amount():
 
 def _amount_forms():
     values = (1, 15, 500, 5000, 9999, 12500, 300000)
-    words = ("DT", "TND", "dinars", "د.ت", "دينار", "ألف", "mille", "alf", "malyoun")
+    words = ("DT", "TND", "dinars", "د.ت", "دينار", "ألف", "mille", "alf", "malyoun", "euros", "euro", "EUR", "USD",
+             "dollars", "$", "€", "£", "hors taxes", "hors tva", "toutes taxes", "tdn", "dnr", "d.t", "D T", "dinnar",
+             "dinar", "dnanir", "dinaar", "دنانير", "دينارات", "mil", "alef", "alaf", "laf", "milliers", "آلاف", "الف",
+             "مليون", "ملايين")
     for value in values:
         plain = str(value)
         grouped = f"{value:,}"
@@ -224,6 +227,39 @@ def test_amount_forms_are_never_references():
         assert digits, question
         seen += 1
     assert seen > 5000
+
+
+@pytest.mark.parametrize("question", [
+    "Non, marché 5000 euros", "non marché 5000 hors taxes", "marché 5000 dnr", "marché 5000 USD", "marché 5000 $",
+    "marché $ 5000", "marché 5000 tdn", "marché 5000 d.t", "marché 5000 D T", "marché 5000 dinnar", "marché 5 mil",
+    "marché 5 alef", "marché 5 alaf", "marché 5 laf", "marché 5000 £", "marché 5000 hors tva",
+    "marché 5000 toutes taxes", "marché 5 milliers", "marché 5 آلاف", "marché 5 مليون",
+])
+def test_unlisted_currency_words_are_amounts(question):
+    cues = read_cues(question)
+    assert cues.has_amount and not cues.has_bare
+    assert cues.tenders == () and cues.lot is None and cues.days == () and cues.articles == ()
+
+
+@pytest.mark.parametrize("question, tenders", [
+    ("marché 12", (12,)), ("le marché 12 est-il en retard ?", (12,)), ("marché 12, lot 2", (12,)),
+    ("marché 12 pour 20 jours", (12,)), ("marché 12 dinars", ()),
+])
+def test_legitimate_references_survive_wider_amounts(question, tenders):
+    assert read_cues(question).tenders == tenders
+
+
+def test_fresh_turn_tender_and_amount_same_number():
+    cues = read_cues("marché 12 pour 12 DT")
+    assert cues.tenders == (12,) and cues.has_amount and not cues.has_bare
+    assert is_amount("marché 12 pour 12 DT", 12)
+
+
+@pytest.mark.parametrize("question", ["Et le même article ?", "Et pour le même article, que dit-il ?",
+                                      "le même art. 5", "le même fasl"])
+def test_same_article_is_not_tender_anaphora(question):
+    cues = read_cues(question)
+    assert cues.article_anaphora and not cues.tender_anaphora
 
 
 def test_amount_word_is_not_shared_between_runs():

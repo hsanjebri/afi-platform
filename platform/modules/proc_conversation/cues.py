@@ -56,15 +56,15 @@ def _any(entries: tuple[str, ...]) -> re.Pattern:
 
 # --- lexicon (synonyms may be added, none removed) ---------------------------------------------------------------
 
-TENDER_ANAPHORA = _any((
+_SAME_BEFORE_ARTICLE = r"(?!\s+(?:l'article|article|art|الفصل|المادة|el\s+fasl|fasl)(?![^\W_]))"
+TENDER_ANAPHORA = re.compile("|".join((_any((
     "ce même marché", "même marché", "ce marché", "cet appel d'offres", "cet ao", "ce lot", "celui-ci", "celui-là",
-    "le même",
     "نفس الصفقة", "الصفقة نفسها", "هذه الصفقة", "هذا الطلب",
     "هاذي الصفقة", "الصفقة هاذي", "هاك الصفقة",
     "nafs el sa9a", "nafs el safka", "nafs essafka", "nafs el safqa", "hedhi el safka", "el safka hedhi",
-))
+)).pattern, f"(?:{_phrase('le même')}{_SAME_BEFORE_ARTICLE})")))  # « le même article » is article anaphora only
 ARTICLE_ANAPHORA = _any((
-    "cet article", "ce même article", "le même article",
+    "cet article", "ce même article", "le même article", "le même art", "le même fasl",
     "هذا الفصل", "نفس الفصل", "الفصل نفسه",
     "nafs el fasl", "hedha el fasl",
 ))
@@ -113,9 +113,12 @@ _ARTICLE_SUFFIX = re.compile(
     rf"^\s*(bis|ter|quater|quinquies|sexies|septies|octies|nonies|decies|مكرر){_NOT_ALNUM_AFTER}"
 )
 _AMOUNT_WORDS = (r"dt|tnd|dinars?|د\.ت|د|دينار|دنانير|الف|الاف|مليون|ملايين|mille|millions?|md|mdt|k|alf|malyoun|"
-                 r"ttc|ht")
-_AMOUNT_AFTER = re.compile(rf"^\s*(?:€|(?:{_AMOUNT_WORDS}){_NOT_ALNUM_AFTER})")
-_AMOUNT_BEFORE = re.compile(rf"(?:€|{_NOT_ALNUM_BEFORE}(?:{_AMOUNT_WORDS}))\s*$")
+                 r"ttc|ht|"
+                 r"euros?|dollars?|usd|eur|hors\s+taxes?|hors\s+tva|toutes\s+taxes|"
+                 r"din\w*|dn\w*|دن\w*|دين\w*|tdn|dnr|d\.t|d\s?t|mil|alef|alaf|laf|milliers?|آلاف")
+_CURRENCY_SIGN = "[€$£]"
+_AMOUNT_AFTER = re.compile(rf"^\s*(?:{_CURRENCY_SIGN}|(?:{_AMOUNT_WORDS}){_NOT_ALNUM_AFTER})")
+_AMOUNT_BEFORE = re.compile(rf"(?:{_CURRENCY_SIGN}|{_NOT_ALNUM_BEFORE}(?:{_AMOUNT_WORDS}))\s*$")
 _DAYS_AFTER = re.compile(rf"^\s*(?:jours?|j|يوما?|ايام|nhar|iyem|ayam){_NOT_ALNUM_AFTER}")
 _UNITS = frozenset({"dt", "tnd", "k", "md", "mdt", "j", "د"})
 _LOT_SLASH = re.compile(r"^/(\d{1,2})(?![\d/])")
