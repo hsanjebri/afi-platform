@@ -184,3 +184,10 @@ late_penalty:
 committee_routing: []   # no committee competence threshold is held yet; each future entry is a legal rule:
                         # {id, kind: legal, source, citation: {text, article}, status: to_confirm, stage,
                         #  routes: [{committee, categories: [..], min_ttc, max_ttc, bounds_inclusive: {lower, upper}}]}
+                        # Required keys of an entry: id, kind (legal), source, citation (text and article), status,
+                        # stage (^[a-z_]{1,32}$, the stage the case is routed at) and routes (a list).
+                        # Required keys of a route: committee (non-empty id), min_ttc, max_ttc, categories and
+                        # bounds_inclusive ({lower, upper}, both booleans, required even when a bound is null).
+                        # A null min_ttc or max_ttc means no bound on that side; `categories: null` means the
+                        # route holds for every category, including a case with no category; a list holds only
+                        # for the categories it names. A route matches when the category and both bounds hold.
