@@ -500,6 +500,13 @@ def list_stored_alerts(status: AlertStatus | None = None, level: AlertLevel | No
     return service.list_stored_alerts(status, level, n)
 
 
+def alerts_changed_on(as_of: date) -> list[AlertChange]:
+    """Unresolved stored alerts whose day's sync wrote a system `raised` or `level_changed` row dated `as_of`:
+    the latest row per alert, most severe first, then due date, then lot id."""
+    from modules.proc_contracts import service
+    return service.alerts_changed_on(as_of)
+
+
 def get_alert_history(alert_id: int) -> list[AlertHistoryEntry]:
     """History of one stored alert, oldest first. Raises AlertNotFound."""
     from modules.proc_contracts import service
