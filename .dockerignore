@@ -1,16 +1,24 @@
-# never send AFI's confidential data or local state to the Docker build
-data/rassed/raw/
-data/rassed/clean/
-data/rassed/DATA_NOTES.md
-data/dalila/
-.env
-.venv/
-.git/
-.idea/
-.vscode/
-**/__pycache__/
-**/*.egg-info/
-**/.pytest_cache/
-web/
-mobile/
-widget/
+# Allowlist: deny everything, then admit the named paths. AFI data (data/dalila, data/rassed/raw,
+# data/rassed/clean), .env and .git can never match an admitted path.
+*
+!platform/pyproject.toml
+!platform/conftest.py
+!platform/app
+!platform/kernel
+!platform/modules
+!platform/scripts
+!data/rassed/rules
+!eval
+
+# Secret block: re-excludes nested secrets and local state everywhere, whatever was admitted above.
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/id_*
+**/*.kdbx
+**/.git
+**/__pycache__
+**/*.pyc

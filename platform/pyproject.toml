@@ -27,10 +27,15 @@ dependencies = [
     "packaging>=23",            # needed by kombu's redis transport (celery worker)
     "h11>=0.14",
     "python-docx>=1.1",         # Word drafts filled by code, never by a model (proc_drafts)
+    "langgraph>=1.2.24,<2",
+    "langchain-core>=1.8.5,<2",  # imported directly by modules/agent/isolation.py
+    "pypdf>=4.3",
+    "httpx>=0.27",              # Telegram alert notifications (proc_contracts.adapters.telegram)
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.2", "httpx>=0.27", "import-linter>=2.1"]
+dev = ["pytest>=8.2", "httpx>=0.27", "import-linter>=2.1", "trustme>=1.1"]
+voice = ["livekit-agents>=1.0,<2"]  # the LiveKit agent worker (app.voice_agent); to_confirm
 
 [project.scripts]
 rassed = "app.cli:main"
@@ -43,6 +48,8 @@ include = ["app*", "kernel*", "modules*"]
 
 [tool.setuptools.package-data]
 "modules.inference" = ["registry.yaml"]
+"modules.voice" = ["voices.yaml"]
+"modules.dalila_tools" = ["config/*.yaml"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
@@ -52,6 +59,7 @@ markers = [
     "integration: needs a running PostgreSQL (docker compose up)",
     "afi_data: real-data-only check, needs AFI's own files in data/rassed/ (not in git); everything else runs on the generated synthetic set",
     "redis: needs a running Redis (docker compose up -d redis)",
+    "dalila_dump: needs Dalila files kept out of the Docker image (data/dalila/afi.sql, docker-compose.yml, docker/dalila/) or a database built by the import command; skips are allowed",
 ]
 addopts = "-q"
 
@@ -68,7 +76,10 @@ modules = [
     "modules.guards", "modules.identity", "modules.audit", "modules.insights",
     "modules.proc_importers", "modules.proc_rules", "modules.proc_legal",
     "modules.proc_contracts", "modules.proc_or", "modules.proc_drafts",
-    "modules.proc_execution",
+    "modules.proc_execution", "modules.agent", "modules.proc_assistant", "modules.dalila_data",
+    "modules.dalila_sources",
+    "modules.dalila_tools", "modules.proc_watch",
+    "modules.proc_legal_assistant",
 ]
 ignore_imports = ["modules.** -> modules.*.contract"]  # the one allowed door between modules
 

@@ -1,58 +1,85 @@
 x-platform: &platform
-  build:
-    context: .
-    dockerfile: platform/Dockerfile
-  image: afi-platform:dev
+  image: afi-platform:${AFI_IMAGE_TAG:-dev}
+  pull_policy: never                    # built once, by the api service
   env_file:
-    - path: .env
+    - path: ${AFI_ENV_FILE:-.env}
       required: false
-  environment:
+  environment: &platform-env
     DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-afi}:${POSTGRES_PASSWORD:-afi_local}@postgres:5432/${POSTGRES_DB:-afi}
     REDIS_URL: redis://redis:6379/0
     EVENTS_TRANSPORT: redis
     EVENTS_STREAM: ${EVENTS_STREAM:-afi:events}
     EVENTS_MAXLEN: ${EVENTS_MAXLEN:-10000}
-  volumes:
-    - ./data/rassed:/srv/data/rassed:ro   # AFI data stays on the host
+    RASSED_TENDER_SOURCE: db
+    RASSED_DATA_DIR: data/rassed
+    RASSED_RULES_FILE: data/rassed/rules/rules_draft.yaml
 
 services:
   postgres:
     build:
       context: docker/postgres
-    image: afi-postgres:dev
+    image: afi-postgres:${AFI_IMAGE_TAG:-dev}
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-afi}
       POSTGRES_USER: ${POSTGRES_USER:-afi}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-afi_local}
     ports:
-      - "${POSTGRES_HOST_PORT:-5433}:5432"   # 5432 is often taken by a local install
+      - "${AFI_BIND_ADDRESS:-127.0.0.1}:${POSTGRES_HOST_PORT:-5433}:5432"   # 5432 is often taken by a local install
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-afi} -d ${POSTGRES_DB:-afi}"]
+      # over TCP: the init phase listens on the socket only, so it cannot pass this check
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ${POSTGRES_USER:-afi} -d ${POSTGRES_DB:-afi}"]
       interval: 5s
-      retries: 10
+      timeout: 5s
+      retries: 12
+      start_period: 30s
 
   redis:
-    image: redis:7-alpine
+    image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     ports:
-      - "${REDIS_HOST_PORT:-6379}:6379"
+      - "${AFI_BIND_ADDRESS:-127.0.0.1}:${REDIS_HOST_PORT:-6379}:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
+      timeout: 3s
       retries: 10
+      start_period: 10s
+
+  fuseki:
+    image: secoresearch/fuseki:5.2.0@sha256:7f0529c7870e2d4119fc3a654ac3df051618fc19b3da72fa8894d3bc6b31dd37
+    # the admin password is FUSEKI_ADMIN_PASSWORD or 16 random hex bytes, and is never printed
+    entrypoint: ["sh", "-c", "export ADMIN_PASSWORD=\"$${FUSEKI_ADMIN_PASSWORD:-$$(od -An -tx1 -N16 /dev/urandom | tr -d ' \\n')}\"; exec /docker-entrypoint.sh \"$$@\"", "fuseki"]
+    command: ["java", "-cp", "*:/javalibs/*", "org.apache.jena.fuseki.cmd.FusekiCmd"]
+    environment:
+      FUSEKI_ADMIN_PASSWORD: "${FUSEKI_ADMIN_PASSWORD:-}"
+    volumes:
+      - fusekidata:/fuseki-base
+    # no ports: no module uses Fuseki yet
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3030/$$/ping >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
 
   migrate:
     <<: *platform
-    command: python -m kernel.migrations upgrade
+    command: ["python", "-m", "kernel.migrations", "upgrade"]
     restart: "no"
+    healthcheck:
+      disable: true
     depends_on:
       postgres:
         condition: service_healthy
 
   api:
     <<: *platform
-    command: uvicorn app.api:app --host 0.0.0.0 --port 8000
+    build:
+      context: .
+      dockerfile: platform/Dockerfile
+    pull_policy: missing                # the one service that builds the platform image
+    command: ["uvicorn", "app.api:app", "--host", "0.0.0.0", "--port", "8000"]
     depends_on:
       postgres:
         condition: service_healthy
@@ -61,11 +88,18 @@ services:
       migrate:
         condition: service_completed_successfully
     ports:
-      - "${API_HOST_PORT:-8000}:8000"
+      - "${AFI_BIND_ADDRESS:-127.0.0.1}:${API_HOST_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.healthcheck", "api"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
 
   worker:
     <<: *platform
-    command: celery -A app.worker worker -B --loglevel=info   # -B: daily alert schedule (07:00 Tunis)
+    # -B: daily alert schedule (07:00 Tunis); the schedule file goes to /tmp (the code is read-only)
+    command: ["celery", "-A", "app.worker", "worker", "-B", "-s", "/tmp/celerybeat-schedule", "--loglevel=info"]
     depends_on:
       postgres:
         condition: service_healthy
@@ -73,6 +107,70 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.healthcheck", "worker"]
+      interval: 30s
+      timeout: 20s
+      retries: 3
+      start_period: 60s
+
+  voice:
+    <<: *platform
+    command: ["uvicorn", "app.voice:app", "--host", "0.0.0.0", "--port", "8001"]
+    depends_on:
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.healthcheck", "voice"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+
+  web:
+    build:
+      context: web
+    image: afi-web:${AFI_IMAGE_TAG:-dev}
+    environment:
+      API_URL: http://api:8000
+      AUTH_MODE: api
+      API_SESSION_COOKIE: ${API_SESSION_COOKIE:-afi_session}
+      HOSTNAME: 0.0.0.0
+      PORT: "3000"
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "${AFI_BIND_ADDRESS:-127.0.0.1}:${WEB_HOST_PORT:-3000}:3000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.status===200?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  # One-shot data command: docker compose run --rm load [--json] [--data-dir ...]
+  load:
+    <<: *platform
+    profiles: [tools]
+    entrypoint: ["python", "-m", "app.load_data"]
+    command: []
+    restart: "no"
+    healthcheck:
+      disable: true
+    environment:
+      <<: *platform-env
+      AFI_LOAD_DATA_DIR: /srv/afi-data
+    volumes:
+      - ${AFI_DATA_DIR:-./data/rassed}:/srv/afi-data:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
 
 volumes:
-  pgdata:
+  pgdata: {}
+  fusekidata: {}

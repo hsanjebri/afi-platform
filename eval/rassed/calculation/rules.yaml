@@ -37,11 +37,11 @@ items:
   - id: calc.legal120.01
     function: legal_offer_validity
     inputs: {opening: "2026-01-15"}
-    note: "15/01 + 120 jours calendaires"
+    note: "15/01 + 120 jours donnerait le 15/05, mais aucune date légale tant qu'une personne n'a pas confirmé la lecture comme un délai"
     expected:
-      value: "2026-05-15"
+      value: null
       status: to_confirm
-      flags_include: [citation_missing]
+      flags_include: [citation_missing, legal_reading_pending]
       details: {citable: false}
 
   - id: calc.days_left.01
@@ -142,18 +142,18 @@ items:
     inputs: {category: works, estimated_ttc: "200000"}
     note: "travaux : 200000 est sur le seuil minimal, inclusivité à confirmer"
     expected:
-      value: simplified_range
+      value: on_bound_to_confirm
       status: to_confirm
       flags_include: [at_boundary_inclusivity_to_confirm]
-      details: {zone_if_exclusive: below_min}
+      details: {zone_if_exclusive: below_min, zone_if_inclusive: simplified_range}
 
   - id: calc.art50.03
     function: article_50_check
     inputs: {category: works, estimated_ttc: "500000"}
     note: "travaux : 500000 est sur le seuil maximal, inclusivité à confirmer"
     expected:
-      value: simplified_range
-      details: {zone_if_exclusive: above_max}
+      value: on_bound_to_confirm
+      details: {zone_if_exclusive: above_max, zone_if_inclusive: simplified_range}
 
   - id: calc.art50.04
     function: article_50_check
@@ -166,7 +166,7 @@ items:
     inputs: {category: other_studies, estimated_ttc: "50000"}
     note: "autres études : 50000 est sur le seuil minimal, inclusivité à confirmer"
     expected:
-      value: simplified_range
+      value: on_bound_to_confirm
       flags_include: [at_boundary_inclusivity_to_confirm]
 
   - id: calc.art50.06

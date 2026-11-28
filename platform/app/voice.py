@@ -1,7 +1,8 @@
-"""Voice entry point (stub): `uvicorn app.voice:app --app-dir platform --port 8001`.
+"""Voice entry point: `uvicorn app.voice:app --app-dir platform --port 8001`.
 
-Will host the telephony / WebSocket audio loop for Dalila and Rassed; speech goes through the
-voice module, language understanding through inference.
+Serves the voice module's health and keeps the event bus connection. The audio loop itself runs in the LiveKit
+agent worker (`python -m app.voice_agent start`, see app/voice_agent.py); speech goes through the voice module,
+which calls inference by task name.
 """
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager

@@ -1,4 +1,5 @@
 """proc_or orchestration: data loading, default calendars, weights, risk, schedule, what-if."""
+import logging
 from dataclasses import dataclass
 from datetime import date, timedelta
 from difflib import SequenceMatcher
@@ -11,15 +12,18 @@ from modules.proc_contracts import contract as contracts
 from modules.proc_contracts.contract import PlanItem, TenderLot
 from modules.proc_or import scheduler
 from modules.proc_or.contract import (
-    NEEDS_BOARD, OPEN_STATUSES, Assignment, DataAnomaly, LotDelta, LotRisk, ORSettings,
-    RunInfo, SaveResult, ScheduleRequest, ScheduleResult, Session, SessionLoad, TenderRisk, WhatIfRequest,
+    NEEDS_BOARD, OPEN_STATUSES, Assignment, CurrentPractice, DataAnomaly, LotDelta, LotRisk, LotRiskBatch,
+    LotRiskFailure, ObservedStepDurations, ORSettings, RunInfo, StepDurationSamples, SaveResult, ScheduleRequest,
+    ScheduleResult, Session, SessionLoad, TenderRisk, WhatIfRequest,
     WhatIfResult,
 )
-from modules.proc_or.durations import observed_durations, thin_steps
+from modules.proc_or.durations import THIN_SAMPLES, TRANSITIONS, observed_durations, thin_steps
 from modules.proc_or.risk import critical_path, lot_risk
 from modules.proc_or.simulate import Calendars, day_of, simulate_lot, N_STEPS
 
 PLAN_MATCH_MIN = 0.8
+
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -138,6 +142,31 @@ def open_lot_risks(s: ORSettings, ctx: Context | None = None) -> tuple[list[LotR
     return _risks(ctx, [t for t in ctx.lots if t.status in OPEN_STATUSES]), ctx.run_info()
 
 
+def lot_risks_for(lot_ids: list[str], s: ORSettings, lots: list[TenderLot] | None = None,
+                  as_of: date | None = None) -> LotRiskBatch:
+    ctx = build_context(s, lots=lots, as_of=as_of)
+    by_id = {t.id: t for t in ctx.lots}
+    risks, failed = [], []
+    for lot_id in lot_ids:
+        t = by_id.get(lot_id)
+        if t is None:
+            failed.append(LotRiskFailure(lot_id=lot_id, error="not_found"))
+            continue
+        try:
+            risks.append(lot_risk(t, ctx.as_of, ctx.settings, ctx.samples, ctx.cal))
+        except Exception as exc:
+            log.warning("risk not computed for lot %s: %s", lot_id, type(exc).__name__)
+            failed.append(LotRiskFailure(lot_id=lot_id, error=type(exc).__name__))
+    return LotRiskBatch(risks=risks, failed=failed, run_info=ctx.run_info())
+
+
+def observed_step_durations(lots: list[TenderLot], as_of: date | None = None) -> ObservedStepDurations:
+    samples, anomalies = observed_durations(lots, as_of)
+    return ObservedStepDurations(
+        steps=[StepDurationSamples(step=step, days=[int(x) for x in samples[step]]) for _, step in TRANSITIONS],
+        anomalies=anomalies, thin_threshold=THIN_SAMPLES)
+
+
 # ---- weights ------------------------------------------------------------------
 def lot_weights(lots: list[TenderLot], plan: list[PlanItem]) -> dict[str, tuple[int, str]]:
     """kDT weight: contract amount, else plan estimate (object match >= 0.8, split across lots),
@@ -178,16 +207,22 @@ def _schedule(ctx: Context, lot_ids: list[str] | None = None) -> ScheduleResult:
             and (lot_ids is None or t.id in lot_ids)]
     already = [t.id for t in pool if day_of(t.j120, as_of) is not None and day_of(t.j120, as_of) < 0]
     weights = lot_weights(ctx.lots, ctx.plan)
-    cands, lots_by_id = [], {}
+    cands, lots_by_id, missing = [], {}, []
     half = np.full((N_STEPS, 1), 0.5)
     for t in pool:
         if t.id in already:
+            continue
+        if day_of(t.j120, as_of) is None:
+            missing.append(t.id)
             continue
         needs_c = t.commission_submission is None
         if needs_c:
             report = day_of(t.evaluation_report, as_of)
             if report is None:
                 sim = simulate_lot(t, as_of, s, ctx.samples, ctx.cal, half)
+                if sim is None:
+                    missing.append(t.id)
+                    continue
                 report = int(sim.days["evaluation_report"][0])
             release = max(report + s.commission_prep_days, 0)
         else:
@@ -200,30 +235,44 @@ def _schedule(ctx: Context, lot_ids: list[str] | None = None) -> ScheduleResult:
     comm, board = days(s.commission_sessions), days(s.board_sessions)
     sig = _signature_median(s)
     sol = scheduler.solve(cands, comm, board, s.board_lead_days, sig, s.seed, s.solver_time_limit_s)
+    now = scheduler.first_come(cands, comm, board, s.board_lead_days, sig)
 
     to_date = lambda d: None if d is None else as_of + timedelta(days=d)
-    out = []
-    for c in cands:
-        t, slot = lots_by_id[c.lot_id], sol.slots.get(c.lot_id)
-        w, src = weights[c.lot_id]
-        out.append(Assignment(
-            lot_id=c.lot_id, n=t.n, j120=to_date(c.j120_day), needs_commission=c.needs_commission,
-            release_date=to_date(c.release_day),
-            commission_session=to_date(slot.commission_day) if slot else None,
-            board_session=to_date(slot.board_day) if slot else None,
-            projected_signature=to_date(slot.board_day + sig) if slot and slot.board_day is not None else None,
-            expired=slot.expired if slot else True, waiting_days=slot.waiting if slot else None,
-            weight_kdt=w, weight_source=src, flags=slot.flags if slot else ["not_solved"]))
-    load = ([SessionLoad(kind="commission", date=to_date(d), capacity=cap, used=u)
-             for (d, cap), u in zip(comm, sol.commission_used)]
-            + [SessionLoad(kind="board", date=to_date(d), capacity=cap, used=u)
-               for (d, cap), u in zip(board, sol.board_used)])
-    exp = [a for a in out if a.expired]
-    return ScheduleResult(
-        solver_status=sol.status, assignments=out, expired_count=len(exp),
-        expired_weight_kdt=sum(a.weight_kdt for a in exp),
-        total_weighted_waiting=sum(a.weight_kdt * (a.waiting_days or 0) for a in out),
-        already_expired=already, session_load=load, run=ctx.run_info())
+
+    def plan(solution: scheduler.Solution) -> tuple[list[Assignment], list[SessionLoad]]:
+        out = []
+        for c in cands:
+            t, slot = lots_by_id[c.lot_id], solution.slots.get(c.lot_id)
+            w, src = weights[c.lot_id]
+            out.append(Assignment(
+                lot_id=c.lot_id, n=t.n, j120=to_date(c.j120_day), needs_commission=c.needs_commission,
+                release_date=to_date(c.release_day),
+                commission_session=to_date(slot.commission_day) if slot else None,
+                board_session=to_date(slot.board_day) if slot else None,
+                projected_signature=to_date(slot.board_day + sig) if slot and slot.board_day is not None else None,
+                expired=slot.expired if slot else True, waiting_days=slot.waiting if slot else None,
+                weight_kdt=w, weight_source=src, flags=slot.flags if slot else ["not_solved"]))
+        load = ([SessionLoad(kind="commission", date=to_date(d), capacity=cap, used=u)
+                 for (d, cap), u in zip(comm, solution.commission_used)]
+                + [SessionLoad(kind="board", date=to_date(d), capacity=cap, used=u)
+                   for (d, cap), u in zip(board, solution.board_used)])
+        return out, load
+
+    def totals(out: list[Assignment]) -> dict:
+        exp = [a for a in out if a.expired]
+        return dict(expired_count=len(exp), expired_weight_kdt=sum(a.weight_kdt for a in exp),
+                    total_weighted_waiting=sum(a.weight_kdt * (a.waiting_days or 0) for a in out))
+
+    out, load = plan(sol)
+    now_out, now_load = plan(now)
+    expired_opt = {a.lot_id for a in out if a.expired}
+    expired_now = {a.lot_id for a in now_out if a.expired}
+    current = CurrentPractice(
+        assignments=now_out, session_load=now_load, **totals(now_out),
+        saved_by_optimisation=[a.lot_id for a in now_out if a.lot_id in expired_now - expired_opt],
+        lost_by_optimisation=[a.lot_id for a in now_out if a.lot_id in expired_opt - expired_now])
+    return ScheduleResult(solver_status=sol.status, assignments=out, **totals(out), already_expired=already, missing_dates=missing,
+                          session_load=load, run=ctx.run_info(), current_practice=current)
 
 
 def schedule(req: ScheduleRequest, ctx: Context | None = None) -> ScheduleResult:
@@ -268,7 +317,8 @@ def what_if(req: WhatIfRequest, lots: list[TenderLot] | None = None, plan: list[
         delta = None if a.risk is None or b.risk is None else round(b.risk - a.risk, 4)
         saved = a.risk is not None and b.risk is not None and a.risk >= th and b.risk < th
         deltas.append(LotDelta(lot_id=a.lot_id, n=a.n, old_risk=a.risk, new_risk=b.risk, delta=delta,
-                               saved=saved, old_simulated=a.simulated, new_simulated=b.simulated))
+                               saved=saved, old_simulated=a.simulated, new_simulated=b.simulated,
+                               flags=a.flags if a.risk is None else []))
     s_old, s_new = _schedule(old), _schedule(new)
     exp_new = {a.lot_id: a.expired for a in s_new.assignments}
     return WhatIfResult(
@@ -289,7 +339,8 @@ def save_tender(n: int, threshold: float, s: ORSettings, ctx: Context | None = N
 
 
 def save_all(threshold: float, s: ORSettings, ctx: Context | None = None) -> list[SaveResult]:
-    """Every open lot at or above the threshold (expired lots included: nothing left to save)."""
+    """Every open lot at or above the threshold (expired lots included: nothing left to save), plus every
+    open lot whose risk could not be computed (status `missing_dates`)."""
     from modules.proc_or.save import save_lot
     ctx = ctx or build_context(s)
     out = []
@@ -297,6 +348,6 @@ def save_all(threshold: float, s: ORSettings, ctx: Context | None = None) -> lis
         if t.status not in OPEN_STATUSES:
             continue
         r = lot_risk(t, ctx.as_of, ctx.settings, ctx.samples, ctx.cal)
-        if r.risk is not None and r.risk >= threshold:
+        if r.risk is None or r.risk >= threshold:
             out.append(save_lot(t, ctx.as_of, ctx.settings, ctx.samples, ctx.cal, threshold, assumptions(ctx)))
     return out

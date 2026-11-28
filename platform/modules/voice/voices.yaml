@@ -1,0 +1,15 @@
+version: 1
+to_confirm: true
+voices:
+  fr:
+    locale: fr-FR
+    voice: fr-FR-DeniseNeural
+  ar:
+    locale: ar-SA
+    voice: ar-SA-ZariyahNeural
+  aeb:
+    locale: ar-TN
+    voice: ar-TN-ReemNeural
+  en:
+    locale: en-US
+    voice: en-US-JennyNeural

@@ -1,20 +1,24 @@
 """proc_drafts on PostgreSQL: migration vs adapter tables (drift guard), round trips, the one-pending rule and
 concurrent changes, each on a migrated temporary database through a guarded engine."""
+import re
 import threading
 from datetime import UTC, datetime
 
 import pytest
-from sqlalchemy import Engine, Table, inspect
+from sqlalchemy import CheckConstraint, Engine, Table, inspect, text
 from sqlalchemy.dialects import postgresql
 
 from kernel import migrations
 from kernel.db import db_available
 from kernel.testing import guarded_engine, temporary_database
+from modules.audit import contract as audit
+from modules.proc_contracts import contract as contracts
 from modules.proc_drafts import service
 from modules.proc_drafts.adapters import sql
 from modules.proc_drafts.adapters.sql import SqlDraftStore
-from modules.proc_drafts.contract import SCHEMA, Actor, DraftCalculation, DraftRejected
+from modules.proc_drafts.contract import DRAFT_KINDS, SCHEMA, Actor, DraftCalculation, DraftRejected
 from modules.proc_drafts.tests.test_service import reminder_fields
+from modules.proc_rules import contract as rules
 
 pytestmark = [pytest.mark.integration,
               pytest.mark.skipif(not db_available(), reason="PostgreSQL not reachable")]
@@ -121,3 +125,37 @@ def test_stale_change_is_refused(s):
     service.decide(d.id, "validated", OFFICER, now=NOW, store=s)
     with pytest.raises(DraftRejected):
         service.edit_draft(d.id, {"recipient": "C"}, OFFICER, now=NOW, store=s)
+
+
+def _quoted_kinds(sql_text: str) -> set[str]:
+    return set(re.findall(r"'([a-z_]+)'", sql_text))
+
+
+def test_kind_check_matches_draft_kinds(engine):
+    with engine.connect() as conn:
+        definition = conn.execute(text(
+            "SELECT pg_get_constraintdef(c.oid) FROM pg_constraint c JOIN pg_namespace n ON n.oid = c.connamespace "
+            "WHERE n.nspname = :schema AND c.conname = 'ck_drafts_kind'"), {"schema": SCHEMA}).scalar_one()
+    assert _quoted_kinds(definition) == set(DRAFT_KINDS)
+    declared = next(c for c in sql.drafts.constraints if isinstance(c, CheckConstraint) and c.name == "ck_drafts_kind")
+    assert _quoted_kinds(str(declared.sqltext)) == set(DRAFT_KINDS)
+
+
+@pytest.mark.parametrize("kind", ["opening_checklist", "opening_minutes"])
+def test_opening_kinds_round_trip(kind, s, monkeypatch):
+    lots = [contracts.TenderLot(id=f"7.{i}", n=7, lot_index=i, lot=f"Lot fictif {i}", reference="REF-FICTIVE-X",
+                                object="Objet fictif de test", nature="ordinary", opening=None, status="published")
+            for i in (1, 2)]
+    monkeypatch.setattr(contracts, "get_tender", lambda n: lots)
+    monkeypatch.setattr(audit, "record", lambda event: event)
+    monkeypatch.setattr(rules, "get_deadline", lambda rule_id, *a, **k: rules.DeadlineRule(
+        id=rule_id, kind="legal", source="Art. 58", status="active", days=None))
+    builder = {"opening_checklist": service.opening_checklist_from_tender,
+               "opening_minutes": service.opening_minutes_from_tender}[kind]
+    created = builder(7, now=NOW, store=s)
+    assert created.kind == kind
+    stored = s.get(created.id)
+    assert stored == created
+    assert stored.fields["opening"] is None
+    assert [lot["id"] for lot in stored.fields["lots"]] == ["7.1", "7.2"]
+    assert all(lot["opening"] is None for lot in stored.fields["lots"])

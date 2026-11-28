@@ -4,7 +4,8 @@ from pathlib import Path
 
 from kernel.config import get_settings
 from modules.proc_contracts.contract import (
-    AlertHistoryEntry, PlanItem, ReadOnlyStore, RecordedEvent, StoredAlert, TenderLot,
+    AlertHistoryEntry, PlanItem, PlanLinkDecision, ReadOnlyStore, RecordedEvent, StoredAlert, TenderLocation,
+    TenderLot,
 )
 
 
@@ -48,3 +49,23 @@ class JsonRepository:
 
     def alert_history(self, alert_id: int) -> list[AlertHistoryEntry]:
         return []
+
+    def append_alert_history(self, alert_id: int, entries: list[AlertHistoryEntry]) -> list[AlertHistoryEntry]:
+        raise ReadOnlyStore("RASSED_TENDER_SOURCE=json est en lecture seule : "
+                            "les alertes ne sont enregistrées qu'avec la base (RASSED_TENDER_SOURCE=db)")
+
+    # ---- tender locations: proposals only, nothing validated without a database ----
+    def list_locations(self) -> list[TenderLocation]:
+        return []
+
+    def add_location(self, location: TenderLocation) -> TenderLocation:
+        raise ReadOnlyStore("RASSED_TENDER_SOURCE=json est en lecture seule : "
+                            "valider une localisation avec la base (RASSED_TENDER_SOURCE=db)")
+
+    # ---- plan links: proposals only, nothing decided without a database ----
+    def list_plan_links(self) -> list[PlanLinkDecision]:
+        return []
+
+    def add_plan_link(self, decision: PlanLinkDecision) -> PlanLinkDecision:
+        raise ReadOnlyStore("RASSED_TENDER_SOURCE=json est en lecture seule : "
+                            "décider d'un lien avec le plan avec la base (RASSED_TENDER_SOURCE=db)")

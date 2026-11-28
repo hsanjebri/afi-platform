@@ -26,6 +26,10 @@ class ReminderIn(_Body):
     alert_id: int = Field(ge=1)
 
 
+class OpeningIn(_Body):
+    tender_n: int
+
+
 class EditIn(_Body):
     changes: dict[str, str] = Field(min_length=1)
     note: str | None = Field(None, max_length=MAX_TEXT_LENGTH)
@@ -79,6 +83,26 @@ def post_reminder(body: ReminderIn, request: Request) -> Draft:
     actor = _actor(request)
     try:
         return contract.reminder_from_alert(body.alert_id, created_by=actor.id)
+    except (DraftNotFound, DraftRejected) as exc:
+        raise _errors(exc) from None
+
+
+@router.post("/drafts/opening-checklists", status_code=201, response_model=Draft)
+def post_opening_checklist(body: OpeningIn, request: Request) -> Draft:
+    """Prepare the opening checklist of a tender. It waits as « projet à valider »."""
+    actor = _actor(request)
+    try:
+        return contract.opening_checklist_from_tender(body.tender_n, created_by=actor.id)
+    except (DraftNotFound, DraftRejected) as exc:
+        raise _errors(exc) from None
+
+
+@router.post("/drafts/opening-minutes", status_code=201, response_model=Draft)
+def post_opening_minutes(body: OpeningIn, request: Request) -> Draft:
+    """Prepare the minutes of a tender's opening session. It waits as « projet à valider »."""
+    actor = _actor(request)
+    try:
+        return contract.opening_minutes_from_tender(body.tender_n, created_by=actor.id)
     except (DraftNotFound, DraftRejected) as exc:
         raise _errors(exc) from None
 
