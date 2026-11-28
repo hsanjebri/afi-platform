@@ -28,6 +28,8 @@ os.environ["AUDIT_STORE"] = "memory"
 os.environ["DRAFTS_STORE"] = "memory"
 # nor recorded delivery dates
 os.environ["EXECUTION_STORE"] = "memory"
+# nor the legal corpus
+os.environ["LEGAL_STORE"] = "memory"
 
 _REAL_SETTINGS = pytest.StashKey[object]()
 _SYNTHETIC_DIR = pytest.StashKey[Path]()
