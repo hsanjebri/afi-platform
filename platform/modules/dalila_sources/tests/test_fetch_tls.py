@@ -32,15 +32,24 @@ def make_cert(tmp_path: Path, *, dns: str = "secure.test", expired: bool = False
     key, csr, cert, ext = (directory / n for n in ("key.pem", "req.csr", "cert.pem", "ext.cnf"))
     ext.write_text(f"subjectAltName=DNS:{dns}\n")
 
+    def attempt(*args: str) -> subprocess.CompletedProcess[bytes]:
+        return subprocess.run([openssl, *args], capture_output=True, timeout=30, check=False)
+
     def run(*args: str) -> None:
-        result = subprocess.run([openssl, *args], capture_output=True, timeout=30, check=False)
+        result = attempt(*args)
         if result.returncode != 0:
-            raise RuntimeError("openssl could not generate the test certificate")
+            detail = result.stderr.decode(errors="replace").strip()
+            raise RuntimeError(f"openssl could not generate the test certificate: {detail}")
 
     run("req", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-subj", "/CN=test",
         "-keyout", str(key), "-out", str(csr))
-    run("x509", "-req", "-in", str(csr), "-signkey", str(key), "-days", "-1" if expired else "1",
-        "-out", str(cert), "-extfile", str(ext))
+    sign = ("x509", "-req", "-in", str(csr), "-signkey", str(key), "-out", str(cert), "-extfile", str(ext))
+    if not expired:
+        run(*sign, "-days", "1")
+        return cert, key
+    # OpenSSL 3.4 and later refuse a negative -days but accept explicit dates; 3.0 has only -days
+    if attempt(*sign, "-not_before", "20000101000000Z", "-not_after", "20000102000000Z").returncode != 0:
+        run(*sign, "-days", "-1")
     return cert, key
 
 
