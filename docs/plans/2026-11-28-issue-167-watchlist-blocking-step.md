@@ -56,11 +56,11 @@ Data path, web to back end:
   LotRiskStepBatch`; at most `MAX_LOTS_PER_CALL = 200` distinct ids (`:21`), a repeated id or more ids raise
   `ValueError`. `LotRiskStep` (`:161-164`) = `lot_id`, `risk: LotRisk`, `critical_path: CriticalPathResult | None`.
   `CriticalPathResult.remaining_bottleneck_step` (`:99`), `LotRisk.current_step` (`:114`).
-- `platform/modules/proc_or/service.py:163-186` `lot_risks_and_steps`: risk and critical path are computed
+- `platform/modules/proc_or/service.py:163-185` `lot_risks_and_steps`: risk and critical path are computed
   **in one `try`** (`:177-184`); if the path raises, the lot goes to `failed` and its already computed risk
   is dropped. `platform/modules/proc_or/tests/test_contract_lot_risks_and_steps.py:129-146` pins exactly
   that (lot `2.1`, whose path raises, is absent from `batch.lots` and present in `failed`). The risk-only
-  `service.lot_risks_for` (`:150-160`) keeps such a risk.
+  `service.lot_risks_for` (`:145-160`) keeps such a risk.
 - `platform/modules/proc_or/contract.py:421-426` `lot_risks_for` has no id bound.
 - `platform/modules/proc_assistant/tools.py:110-114` `_blocking_step(risk, path)`: the path's
   `remaining_bottleneck_step`, else `risk.current_step`, else None. This is the only definition of "blocking
