@@ -88,6 +88,14 @@ describe("FilterBar", () => {
     expect(html).toContain("Du mois, Zone");
   });
 
+  it("labels an invalid step instead of printing the raw word", () => {
+    const fr = render("fr", base, ["step"]);
+    expect(fr).toContain("Filtre ignoré, valeur non valide : Étape");
+    const ar = render("ar", base, ["step"]);
+    expect(ar).toContain("المرحلة");
+    expect(ar).not.toMatch(/: step</);
+  });
+
   it("renders in Arabic with the Arabic labels and a locale action", () => {
     const html = render("ar", { ...base, undated_excluded: 1 });
     expect(html).toContain('action="/ar/rassed"');

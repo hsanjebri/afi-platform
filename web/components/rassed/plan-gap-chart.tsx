@@ -169,11 +169,12 @@ export function PlanGapChart({ planGaps, step, locale, current, t }: PlanGapChar
         </ul>
       )}
 
-      {selected && (selected.missing_planned > 0 || selected.overdue_not_started > 0) && (
+      {selected && (selected.missing_planned > 0 || selected.missing_actual > 0 || selected.overdue_not_started > 0) && (
         <ul className="plan-gap-notes">
           {selected.missing_planned > 0 && (
             <li>{t("planGap.missingPlanned", { count: selected.missing_planned })}</li>
           )}
+          {selected.missing_actual > 0 && <li>{t("planGap.missingActual", { count: selected.missing_actual })}</li>}
           {selected.overdue_not_started > 0 && (
             <li>{t("planGap.overdueNotStarted", { count: selected.overdue_not_started })}</li>
           )}

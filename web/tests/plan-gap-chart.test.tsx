@@ -121,6 +121,18 @@ describe("PlanGapChart", () => {
     expect(html).toContain("1 étape prévue, pas encore commencée");
   });
 
+  it("shows the never-reached count only when there are some", () => {
+    const withActual = (count: number): PlanGaps => ({
+      ...planGaps,
+      steps: planGaps.steps.map((s) => (s.step === "launch" ? { ...s, missing_actual: count } : s)),
+    });
+    expect(render("fr")).not.toContain("jamais été atteinte");
+    expect(render("fr", withActual(1))).toContain("1 ligne dont l’étape n’a jamais été atteinte");
+    expect(render("fr", withActual(4))).toContain("4 lignes dont l’étape n’a jamais été atteinte");
+    expect(render("ar", withActual(2))).toContain("سطران لم تبلغ مرحلتهما بعد");
+    expect(render("ar")).not.toContain("لم تبلغ مرحلتها بعد");
+  });
+
   it("mirrors late bars to the left in ar and to the right in fr", () => {
     const fr = barXs(render("fr"));
     const ar = barXs(render("ar"));

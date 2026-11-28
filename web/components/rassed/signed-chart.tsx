@@ -52,6 +52,8 @@ export function SignedChart({ series, locale, t }: SignedChartProps) {
     notes.push({ text: t("charts.signed.consultationsExcluded", { count: series.consultations_excluded }) });
   if (series.plan_lines_without_month > 0)
     notes.push({ text: t("charts.signed.withoutMonth", { count: series.plan_lines_without_month }) });
+  if (series.plan_lines_without_publish_month > 0)
+    notes.push({ text: t("charts.signed.withoutPublishMonth", { count: series.plan_lines_without_publish_month }) });
   if (series.plan_lines_unlinked_excluded > 0)
     notes.push({ text: t("charts.signed.unlinkedExcluded", { count: series.plan_lines_unlinked_excluded }) });
   if (series.approved_without_signature > 0)
