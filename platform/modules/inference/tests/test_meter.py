@@ -122,5 +122,8 @@ def test_failing_sink_counts_lost_and_logs(caplog):
 def test_close_stops_the_writer_thread():
     meter = AsyncMeter(MemorySink(), flush_interval_s=0.01)
     meter.record(row())
+    writer = meter._thread
+    assert writer is not None and writer.is_alive()
     meter.close(2.0)
-    assert not [t for t in threading.enumerate() if t.name == "inference-meter-writer" and t.is_alive()]
+    # this meter's own writer: other tests in the same process may leave their meters running
+    assert not writer.is_alive()
