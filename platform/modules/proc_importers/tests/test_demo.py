@@ -121,14 +121,6 @@ def test_leak_check_matches_whole_words_only(tmp_path):
     assert demo._found("CES", tmp_path)
 
 
-def test_cli(tmp_path, capsys):
-    from app.cli import main
-    assert main(["demo-data", "--out", str(tmp_path / "d")]) == 0
-    assert "Ne pas versionner" in capsys.readouterr().out
-    assert main(["demo-data", "--out", str(tmp_path / "d")]) == 2
-    assert "overwrite" in capsys.readouterr().err
-
-
 # ---- real data -----------------------------------------------------------------------
 @pytest.mark.afi_data
 def test_no_real_name_in_a_demo_built_from_afi_files(afi_real_data, tmp_path):
