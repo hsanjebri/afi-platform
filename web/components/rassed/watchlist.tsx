@@ -2,7 +2,13 @@ import Link from "next/link";
 import type { AppLocale } from "@/i18n/routing";
 import { dialArc, dialPoint, type Dir } from "@/lib/chart-scale";
 import { formatDate, formatNumber } from "@/lib/format";
-import { headingValues, type Watchlist as WatchlistData, type WatchRow } from "@/lib/rassed-dashboard";
+import {
+  headingValues,
+  type RiskAccess,
+  type Watchlist as WatchlistData,
+  type WatchRow,
+} from "@/lib/rassed-dashboard";
+import { blockingText } from "@/lib/watch-blocking";
 import { offersSaveLink } from "@/lib/save";
 
 import { DataTable, type DataTableRow } from "./data-table";
@@ -11,7 +17,7 @@ import "./watchlist.css";
 // A translator on the root of the catalogue: t("charts.watchlist.title", values).
 type Translator = (key: string, values?: Record<string, number | string>) => string;
 
-type WatchlistProps = { watchlist: WatchlistData; locale: AppLocale; t: Translator };
+type WatchlistProps = { watchlist: WatchlistData; locale: AppLocale; t: Translator; riskAccess: RiskAccess };
 
 const SIZE = 44;
 const CX = 22;
@@ -79,7 +85,7 @@ function Dial({ row, dir, locale, t }: { row: WatchRow; dir: Dir; locale: AppLoc
   );
 }
 
-export function Watchlist({ watchlist, locale, t }: WatchlistProps) {
+export function Watchlist({ watchlist, locale, t, riskAccess }: WatchlistProps) {
   const dir: Dir = locale === "ar" ? "rtl" : "ltr";
   const heading = t(
     `charts.headings.${watchlist.heading.key}`,
@@ -98,15 +104,16 @@ export function Watchlist({ watchlist, locale, t }: WatchlistProps) {
         formatNumber(row.overrun_days, locale),
         t(`charts.watchlist.bands.${row.band}`),
         riskText(row, t),
+        blockingText(row, riskAccess, t),
         "",
       ],
     })),
     ...watchlist.undated.map((lot) => ({
       key: lot.lot_id,
-      cells: [lotLabel(lot), "", "", "", "", "", "", t(`charts.reasons.${lot.reason}`)],
+      cells: [lotLabel(lot), "", "", "", "", "", "", "", t(`charts.reasons.${lot.reason}`)],
     })),
   ];
-  const columns = ["lot", "opening", "j120", "daysLeft", "overrunDays", "band", "risk", "reason"].map((key) =>
+  const columns = ["lot", "opening", "j120", "daysLeft", "overrunDays", "band", "risk", "blocking", "reason"].map((key) =>
     t(`charts.watchlist.columns.${key}`),
   );
 
@@ -144,6 +151,9 @@ export function Watchlist({ watchlist, locale, t }: WatchlistProps) {
                   </span>
                 ) : null}
                 {riskText(row, t) ? <span className="watch-risk">{riskText(row, t)}</span> : null}
+                {blockingText(row, riskAccess, t) ? (
+                  <span className="watch-step">{blockingText(row, riskAccess, t)}</span>
+                ) : null}
                 {offersSaveLink(row) ? (
                   <Link href={`/${locale}/rassed/sauver/${row.n}`} className="risk-save">
                     {t("save.link")}

@@ -54,7 +54,7 @@ export default async function RassedDashboard({ searchParams }: PageProps<"/[loc
       </div>
       <div className="dashboard-columns">
         <PlanGapChart planGaps={data.plan_gaps} step={step} locale={locale} current={raw} t={tCharts} />
-        <Watchlist watchlist={data.watchlist} locale={locale} t={t} />
+        <Watchlist watchlist={data.watchlist} locale={locale} t={t} riskAccess={data.risk_access} />
       </div>
       <p className="dashboard-foot">{tDashboard("computed")}</p>
     </div>

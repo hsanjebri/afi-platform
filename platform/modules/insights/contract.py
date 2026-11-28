@@ -221,6 +221,7 @@ class WatchRow(BaseModel):
     risk: float | None
     risk_display: str | None
     risk_label: str | None
+    blocking_step: str | None = None    # proc_or step code blocking the lot; None unless risk_status == "computed"
 
 
 class Watchlist(BaseModel):

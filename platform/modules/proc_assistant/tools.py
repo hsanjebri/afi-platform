@@ -110,9 +110,7 @@ def _simulated_note(risks: list[LotRisk], language: str) -> str:
 
 def _blocking_step(risk: LotRisk, path: or_contract.CriticalPathResult | None) -> str | None:
     """The step still blocking the lot: the path's remaining bottleneck, else the lot's current step."""
-    if path is not None and path.remaining_bottleneck_step:
-        return path.remaining_bottleneck_step
-    return risk.current_step or None
+    return or_contract.blocking_step(risk, path)
 
 
 # ---- lots_at_risk -------------------------------------------------------------------------------------------
@@ -149,7 +147,7 @@ def _open_lots() -> list[_Open]:
             found = answered.get(lot_id)
             if found is not None and found.risk.risk is not None:
                 opened.append(_Open(lot_id, tender_of[lot_id], found.risk,
-                                    _blocking_step(found.risk, found.critical_path)))
+                                    or_contract.blocking_step_of(found)))
             else:
                 opened.append(_Open(lot_id, tender_of[lot_id], None))
     return opened

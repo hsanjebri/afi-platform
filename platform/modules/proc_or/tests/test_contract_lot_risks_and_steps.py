@@ -126,7 +126,7 @@ def test_repeated_id_is_refused(portfolio):
         contract.lot_risks_and_steps(["1", "1"], S, lots=portfolio, as_of=AS_OF)
 
 
-def test_a_failing_lot_is_reported_not_raised(portfolio, monkeypatch, caplog):
+def test_a_lot_whose_path_fails_keeps_its_risk(portfolio, monkeypatch, caplog):
     real = service.critical_path
 
     def flaky(t, *a, **kw):
@@ -137,12 +137,32 @@ def test_a_failing_lot_is_reported_not_raised(portfolio, monkeypatch, caplog):
     monkeypatch.setattr(service, "critical_path", flaky)
     with caplog.at_level("DEBUG"):
         batch = contract.lot_risks_and_steps(["1", "2.1", "2.2", "99"], S, lots=portfolio, as_of=AS_OF)
-    assert [e.lot_id for e in batch.lots] == ["1", "2.2"]
-    assert batch.failed == [LotRiskFailure(lot_id="2.1", error="ZeroDivisionError"),
-                            LotRiskFailure(lot_id="99", error="not_found")]
+    assert [e.lot_id for e in batch.lots] == ["1", "2.1", "2.2"]
+    entry = batch.lots[1]
+    assert entry.critical_path is None and entry.path_error == "ZeroDivisionError"
+    assert contract.blocking_step_of(entry) is None
+    assert entry.risk == contract.lot_risks_for(["2.1"], S, lots=portfolio, as_of=AS_OF).risks[0]
+    assert [e.path_error for e in (batch.lots[0], batch.lots[2])] == [None, None]
+    assert batch.failed == [LotRiskFailure(lot_id="99", error="not_found")]
     text = caplog.text
     assert "2.1" in text and "ZeroDivisionError" in text and "secret detail" not in text
     for record in caplog.records:
         assert record.exc_info is None and record.exc_text is None
     empty = contract.lot_risks_and_steps([], S, lots=portfolio, as_of=AS_OF)
     assert empty.lots == [] and empty.failed == [] and empty.run_info.n_runs == 300
+
+
+def test_a_lot_whose_risk_fails_is_reported_not_raised(portfolio, monkeypatch, caplog):
+    real = service.lot_risk
+
+    def flaky(t, *a, **kw):
+        if t.id == "2.1":
+            raise ZeroDivisionError("secret detail")
+        return real(t, *a, **kw)
+
+    monkeypatch.setattr(service, "lot_risk", flaky)
+    with caplog.at_level("DEBUG"):
+        batch = contract.lot_risks_and_steps(["1", "2.1", "2.2"], S, lots=portfolio, as_of=AS_OF)
+    assert [e.lot_id for e in batch.lots] == ["1", "2.2"]
+    assert batch.failed == [LotRiskFailure(lot_id="2.1", error="ZeroDivisionError")]
+    assert "secret detail" not in caplog.text

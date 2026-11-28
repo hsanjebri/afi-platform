@@ -182,6 +182,7 @@ export type WatchRow = {
   risk: number | null;
   risk_display: string | null;
   risk_label: string | null;
+  blocking_step: string | null;
 };
 export type Watchlist = {
   rows: WatchRow[];

@@ -161,7 +161,8 @@ class LotRiskBatch(BaseModel):
 class LotRiskStep(BaseModel):
     lot_id: str
     risk: LotRisk
-    critical_path: CriticalPathResult | None   # None when the lot is not open or has no step date
+    critical_path: CriticalPathResult | None   # None when the lot is not open, has no step date, or its path failed
+    path_error: str | None = None      # exception class name when the critical path failed; the risk is kept, the step is unknown
 
 
 class LotRiskStepBatch(BaseModel):
@@ -429,11 +430,26 @@ def lot_risks_for(lot_ids: list[str], settings: ORSettings | None = None, lots: 
 def lot_risks_and_steps(lot_ids: list[str], settings: ORSettings | None = None,
                         lots: list[TenderLot] | None = None, as_of: date | None = None) -> LotRiskStepBatch:
     """Risk and critical path of the requested lots, in the given order, in one context per call.
-    At most MAX_LOTS_PER_CALL distinct ids (more, or a repeated id: ValueError); a lot that fails is
-    reported, not raised. `lots` is the whole portfolio (duration samples come from it); None reads
+    At most MAX_LOTS_PER_CALL distinct ids (more, or a repeated id: ValueError); a lot whose risk fails
+    is reported in `failed`; a lot whose critical path fails keeps its risk, with `path_error` set and no
+    path. `lots` is the whole portfolio (duration samples come from it); None reads
     the repository."""
     from modules.proc_or import service
     return service.lot_risks_and_steps(lot_ids, settings or ORSettings(), lots, as_of)
+
+
+def blocking_step(risk: LotRisk, path: CriticalPathResult | None) -> str | None:
+    """The step still blocking the lot: the path's remaining bottleneck, else the lot's current step."""
+    if path is not None and path.remaining_bottleneck_step:
+        return path.remaining_bottleneck_step
+    return risk.current_step or None
+
+
+def blocking_step_of(entry: LotRiskStep) -> str | None:
+    """Blocking step of a batch entry; a lot whose critical path failed has no known step."""
+    if entry.path_error:
+        return None
+    return blocking_step(entry.risk, entry.critical_path)
 
 
 def schedule(request: ScheduleRequest) -> ScheduleResult:
