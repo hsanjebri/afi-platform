@@ -33,6 +33,7 @@ __all__ = [
     "TransportClosed", "open_session", "record_consent", "end_session", "record_revocation",
     "revoke_consent", "phase", "has_consent", "handle_utterance", "transcribe", "synthesize",
     "voice_for", "placeholder_responder", "notice_text", "run_room", "livekit_entrypoint", "health",
+    "push_to_talk", "UnsupportedAudio", "UtteranceTooLong", "PushToTalkReply",
 ]
 
 SCHEMA = None  # owns no tables
@@ -40,7 +41,7 @@ PLANNED: list[str] = []
 FUNCTIONS = [
     "open_session", "record_consent", "end_session", "record_revocation", "revoke_consent", "phase",
     "has_consent", "handle_utterance", "transcribe", "synthesize", "voice_for", "placeholder_responder",
-    "notice_text", "run_room", "livekit_entrypoint",
+    "notice_text", "run_room", "livekit_entrypoint", "push_to_talk",
 ]
 
 Phase = Literal["awaiting", "recording", "granted", "ended"]
@@ -220,8 +221,36 @@ class SessionClosed(VoiceError):
     """A timed-out send could not be confirmed cancelled: the session ends."""
 
 
+class UnsupportedAudio(VoiceError):
+    """The clip is not a mono 16-bit WAV at a rate the speech engines accept."""
+
+
+class UtteranceTooLong(VoiceError):
+    """The clip is longer than `max_utterance_s`."""
+
+
+class PushToTalkReply(_PrivateModel):
+    """What a push-to-talk turn hands back to the person who spoke: their own words, never stored."""
+
+    text: str
+    language: LanguageCode | None = None
+    audio_ms: int = Field(0, ge=0)
+
+
 class TransportClosed(VoiceError):
     """The port is closed and refuses every delivery."""
+
+
+def push_to_talk(wav: bytes, *, actor: str, notice_version: str | None,
+                 settings: VoiceSettings | None = None) -> PushToTalkReply:
+    """One push-to-talk turn from the console (#61): consent first, then the clip is transcribed through
+    inference at `VOICE_DATA_LEVEL` (unset: confidential, so refused for an external engine).
+
+    The consent is the notice version the screen showed; it must equal `consent_notice_version`, and its
+    record (one audit entry per person and day) must be written before any audio is processed. Raises
+    ConsentNotRecorded, UnsupportedAudio, UtteranceTooLong, or the inference errors. Nothing is kept."""
+    from modules.voice import service
+    return service.push_to_talk(wav, actor=actor, notice_version=notice_version, settings=settings)
 
 
 def open_session(config: SessionConfig, *, responder: Responder, publisher: Publisher,
