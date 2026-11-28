@@ -1,7 +1,7 @@
 # Rassed: Excel export in AFI's tracking format
 
 - **Issue:** #64
-- **Status:** Draft (revised after audit round 1)
+- **Status:** Approved by owner ruling after audit round 2 (final)
 - **Kind / product:** features · rassed
 - **Modules touched:** `platform/modules/proc_importers`, `platform/app`
 - **Plan item:** R2-12 (phase 2, wave 3)
@@ -223,18 +223,27 @@ Rejected:
   and `TenderLot.from_clean_rows` on the result. This gives a list L' with the same ids
   as L.
 - **Fields that are equal, lot by lot.** For each lot these fields are equal:
-  - identity: `id`, `n`, `lot_index`, `lot`, `reference`;
+  - identity: `id`, `n`, `lot_index`, `lot`, `reference`. A blank reference (None,
+    `""` or only whitespace) reads back as None. See R3;
   - description: `object`, with None exported as an empty cell and read back as `""`
     by importer convention; `kind`; `nature`; `contract_days`;
   - dates: `plan_month`, `tuneps_insertion`, `opening`, `sent_for_evaluation`,
     `evaluation_report`, `commission_submission`, `board_date`, `signature_date`,
-    `registration_date`, compared to the second, since microseconds are dropped on
-    write;
+    `registration_date`, compared **to the minute**. That is the importer's own
+    resolution, because `iso()` writes clean JSON to the minute
+    (`tracking_xlsx.py:65-66`). The writer drops seconds and microseconds;
   - commission and board: `commission_number`, `commission_opinion`, `board_number`,
-    `board_opinion`;
+    `board_opinion`. A value that is `""` reads back as None (the importer turns a
+    whitespace-only cell into `""`, :147-149, and an empty cell into None);
   - award: `awardee`, except that an unsuccessful lot reads back the marker
-    `UNSUCCESSFUL`; `amount_tnd`, with NaN equal to NaN;
+    `UNSUCCESSFUL`; `amount_tnd`, **exactly** (bit for bit, with NaN equal to NaN; see
+    R13);
   - computed: `j60`, `j90`, `j120`, `j120_minus_45`, `board_after_j120`.
+- **Text.** Text fields are promised as the importer stores them: R1 compares the
+  stored value, which the importer already stripped. Leading or trailing whitespace
+  that the importer strips (object, opinions, numbers, awardee: :125, :147-151) is not
+  promised to survive a round trip. It is still written to the workbook unchanged, and
+  R11's formula safety holds for it.
 - **Status.** `status` is equal whenever the stored status is current at `as_of`
   (`derive_status(lot, as_of) == lot.status`). That holds for every lot written by an
   import or an event on `as_of`. Otherwise L' carries the status derived at `as_of`.
@@ -265,15 +274,31 @@ Tests:
 - the existing `test_tracking_rules.py`, `test_synthetic.py` and
   `test_importers.py::test_import_synthetic_set_into_a_temporary_database`, unchanged.
 
-**R3, no lost row.** Every lot in the domain occupies one row that the importer keeps,
-so positional ids are preserved:
+**R3, no lost row, no misplaced step.** Every lot in the domain occupies one row that
+the importer keeps, so positional ids are preserved and a recorded step replayed on
+re-import lands on the same lot:
 
-- a tender row always carries n;
-- a secondary row carries a non-empty C, or else a non-empty D (the object, or
-  `LOT_ROW`).
+- a tender row always carries n, an `int`, never blank;
+- a secondary row carries a non-blank C, or else a non-blank D;
+- "Blank" means None, `""`, or a string that is empty after `.strip()`. A blank
+  reference is treated exactly like a missing one: C stays empty. D then holds the
+  object when the object is non-blank, else `LOT_ROW`.
 
-Tests: `test_tracking_export.py::test_reference_free_lot_rows_are_kept`, and
-`::test_round_trip_of_boundary_lots`.
+I checked every other value the importer uses to identify a row:
+
+- `n` is always an int on a tender row;
+- the lot label comes from `\S+` and is never blank;
+- the object on a tender row does not matter, because n already keeps the row.
+
+So the reference is the only identifying value that can be blank but not None.
+
+Tests:
+
+- `test_tracking_export.py::test_reference_free_lot_rows_are_kept`, parametrized over
+  reference None, `""` and `"   "`, crossed with an object that is non-blank or blank;
+- `::test_round_trip_of_boundary_lots`;
+- `test_export_service.py::test_confirmed_step_stays_on_its_lot_after_round_trip`
+  (integration, below), which replays confirmed signatures through the real re-import.
 
 **R4, single source of truth.** The writer holds no column letter, sheet name or row
 number of its own. It reads `COLS`, `J_COLS`, `J_TEXT_COL`, `SHEET`, `HEADER_ROW`,
@@ -334,8 +359,25 @@ is returned. The document properties name no person. Tests:
 
 **R11, no formula injection.** Every text cell is written with `data_type = "s"`. Text
 starting with `=`, `+`, `-`, `@`, tab or carriage return also gets `quotePrefix = True`.
-The stored string is unchanged, and no worksheet XML part contains an `<f>` element.
-Test: `test_tracking_export.py::test_formula_like_text_is_never_a_formula`.
+The string stored in the workbook is unchanged, and no worksheet XML part contains an
+`<f>` element. On re-import, the value equals the importer's own treatment of the
+original, which is stripped for the fields it strips. Test:
+`test_tracking_export.py::test_formula_like_text_is_never_a_formula`.
+
+**R13, exact amounts.** A finite amount `x` is written as a number cell when
+`float(openpyxl.compat.strings.safe_string(x)) == x`. openpyxl serialises numbers with
+16 significant digits (`compat/strings.py:18`), and this check confirms that form gives
+back `x`. Otherwise `x` is written as the text `repr(x)`, Python's shortest exact form,
+which `parse_amount` reads back to the same float. Non-finite amounts are written as
+text (R12). Test: `test_tracking_export.py::test_amounts_round_trip_exactly`. Its cases:
+
+- written as a number: `0.0`, `120000.0`, `1234567.89`, `0.3`;
+- written as text, because their shortest exact form needs 17 significant digits:
+  `0.30000000000000004` and `1.0000000000000002`;
+- the test asserts the expected cell type through the rule itself (the `safe_string`
+  check), so a change in openpyxl's precision moves a case without breaking exactness;
+- every case reads back with `==`, and the test also asserts which cell type each case
+  got.
 
 **R12, refusals and limits.** All of these raise subclasses of `TrackingExportError`,
 and the route answers each with 409 and a fixed message:
@@ -429,7 +471,7 @@ Tests:
   2. **Types.** `@dataclass(frozen=True) ComputedLabel(rule_id: str, kind: str, status: str)`
      and `@dataclass(frozen=True) Workbook(content: bytes, rows: int, cleaned_cells: int)`.
   3. **`reference_cell(reference, lot) -> str | None`.**
-     - Return None when `reference` is None.
+     - Return None when `reference` is blank: None, `""` or whitespace only (R3).
      - Return `reference` unchanged when `lot` is None or `lot_of(reference) == lot`.
      - Otherwise return `f"{reference} - القسط {lot}"`.
   4. **`write_tracking(lots, as_of, label) -> Workbook`.** Import `TenderLot` from
@@ -444,21 +486,26 @@ Tests:
        F=`NATURE_RAW.get(nature, nature)`, G=contract_days, and every date.
      - **Secondary row: B, F and G** stay empty.
      - **Secondary row: C and D.** C is `reference_cell(...)`. When that is None, D is
-       the object if it is non-empty, else `LOT_ROW`. Otherwise D stays empty.
+       the object if it is non-blank, else `LOT_ROW`. Otherwise D stays empty. "Blank"
+       is None, or a string empty after `.strip()`.
      - **Secondary row: shared dates.** For each date in `SHARED_DATES`:
        - the lot's value when it is not None and differs from the tender row's;
        - empty when it equals the tender row's;
        - `NO_DATE`, as text, when the lot's value is None and the tender row's is not;
        - empty when both are None.
      - **Secondary row: other dates.** Written always.
-     - **Dates.** Write a `datetime` cell with microseconds dropped, using number format
-       `dd/mm/yyyy`, or `dd/mm/yyyy hh:mm:ss` when the time is not midnight. Raise
+     - **Dates.** Write a `datetime` cell truncated to the minute (seconds and
+       microseconds set to 0, which is the importer's resolution), using number format
+       `dd/mm/yyyy`, or `dd/mm/yyyy hh:mm` when the time is not midnight. Raise
        `DateOutOfRange` for a year before 2000.
      - **AA, AC, AE, AG.** Write the numbers and opinions as text.
      - **AD.** When `status == "unsuccessful"`, write `UNSUCCESSFUL`. Otherwise write the
        awardee.
-     - **AJ.** None is empty. A finite amount is written as a number. A non-finite
-       amount is written as text: `str(x)`, which gives `"nan"`, `"inf"` or `"-inf"`.
+     - **AJ.** None is empty. A finite amount `x` is written as a number when
+       `float(openpyxl.compat.strings.safe_string(x)) == x`, and otherwise as the text
+       `repr(x)` (R13). A non-finite amount is written as text: `str(x)`, which gives
+       `"nan"`, `"inf"` or `"-inf"`. Amount text goes through the text helper, so a
+       leading `-` gets `quotePrefix`.
      - **J columns.** Write the lot's `j60`, `j90`, `j120` and `j120_minus_45` at the
        `J_COLS` letters as date cells.
      - **Column E.** `f"{j120:%d/%m/%Y} / {(j120.date() - as_of).days} j"`, or empty when
@@ -506,28 +553,36 @@ Tests:
     - a lot with no dates;
     - a lot with only an opening;
     - an unsuccessful lot with an awardee of None;
-    - dates 31/12 at 23:59:59, 01/01, 29/02/2028 and 31/01, and a time of day on the
-      opening;
+    - dates 31/12 at 23:59, 01/01, 29/02/2028 and 31/01, and a time of day on the
+      opening. An input of 23:59:59 is compared as 23:59, since R1 promises the minute;
     - a non-pattern reference that contains its lot label;
     - amounts 0, 1234567.89, 0.30000000000000004 and None;
-    - object None.
+    - object None;
+    - commission and board fields of `""`, which read back as None.
   - `test_stale_status_is_rederived_at_as_of`: a lot stored as "published" whose opening
     equals `as_of` comes back "opened".
-  - `test_reference_free_lot_rows_are_kept`: a secondary lot with reference None, with a
-    non-empty object, and with an empty object. Ids and the lot count are unchanged (R3).
+  - `test_reference_free_lot_rows_are_kept`: parametrized over reference None, `""` and
+    `"   "`, crossed with a non-blank object and a blank one (`""` or `"  "`).
+    - The lot is a secondary lot placed before another secondary lot of the same tender.
+    - The lot count and every id are unchanged.
+    - The lot after it keeps its own id and its own distinguishing date.
+    - The blank reference reads back as None (R3).
   - `test_reference_cell_inverts_the_importer` (parametrized, against `base_ref` and
     `lot_of`).
   - `test_arabic_and_french_text_round_trip`.
   - `test_formula_like_text_is_never_a_formula`: values `"=1+1"`, `"+216"`, `"-5"`,
     `"@SUM(A1)"`, `"=HYPERLINK(\"x\")"` and `"\t=1"` in object, awardee and opinion.
-    Reloaded with `data_only=False`, no cell has `data_type == "f"`, every value is
-    identical, and no `xl/worksheets/*.xml` contains `<f>`. They round-trip (R11).
+    Reloaded with `data_only=False`, no cell has `data_type == "f"`, every value stored in
+    the workbook is identical to the input, and no `xl/worksheets/*.xml` contains `<f>`.
+    On re-import, each value equals the importer's treatment of the input, which is
+    `"\t=1"` stripped to `"=1"` for the stripped fields (R11).
   - `test_empty_table_is_refused`, `test_capacity_boundary` (51 passes, 52 raises), and
     `test_text_length_boundary` (32,767 round-trips, 32,768 raises).
   - `test_date_range_boundary` (2000-01-01 round-trips, 1999-12-31 raises).
   - `test_illegal_characters_are_removed_and_counted`.
   - `test_non_finite_amounts_round_trip` (nan, inf and -inf come back the same; NaN is
     compared with `math.isnan`).
+  - `test_amounts_round_trip_exactly` (R13).
   - `test_computed_columns_are_values_and_labelled`.
   - `test_workbook_properties_name_no_person`.
 
@@ -589,22 +644,59 @@ Tests:
   - `test_export_writes_the_current_lot_values`: monkeypatch `service.contracts.list_tenders`
     to return the synthetic lots with one `evaluation_report` changed. The exported cell
     holds the changed date (R5).
-  - `test_recorded_steps_reach_the_export` (`@pytest.mark.integration`). It follows
-    `test_importers.py:25-35`, with the store selection made explicit:
-    - Call `monkeypatch.setenv("RASSED_TENDER_SOURCE", "db")` **before**
-      `with configured_database(url):`, which clears the settings cache on entry.
-    - In a `finally` after the block, call
-      `monkeypatch.setenv("RASSED_TENDER_SOURCE", "json")` and
-      `get_settings.cache_clear()`.
-    - Inside the block:
-      - `upgrade`, then `import_afi()`;
-      - `record_event(LifecycleEvent(lot_id=<first lot of a multi-lot tender>, step="sent_for_evaluation", on=..., recorded_by="test", confirmed=True))`;
-      - on another lot, a `record_event` for `opening`;
-      - then `export_tracking("test")`.
-    - The cells hold the recorded dates. The untouched sibling's Q cell holds `NO_DATE`.
-      Re-importing the bytes through `main` gives that sibling None (R2, R5).
-  - `test_j120_follows_a_recorded_opening` (integration, same setup): the J120 cell
-    equals `j120_milestones(opening).value["j120"]` (R6).
+  - **The integration fixture `db_dataset`.** It is shared by the three tests below.
+    Every synthetic multi-lot tender already has opening and sent_for_evaluation on all
+    its lots (`synthetic.py:78-89`, inherited at import), so the fixture builds its own
+    starting state:
+    1. `write_synthetic_dataset(tmp_path)` into a fresh folder.
+    2. Load `tmp_path/raw/suivi_ao_2026.xlsx` with openpyxl and change two cells, then
+       save:
+       - clear the sent_for_evaluation cell (`COLS["sent_for_evaluation"]`) on the
+         tender row of the two-lot tender n=111, so both of its lots import with no send
+         date;
+       - set the reference cell of the second lot of the three-lot tender n=104 to
+         `"   "`, a whitespace-only reference, which the importer keeps (:122) and
+         stores as `""`.
+    3. `monkeypatch.setenv("RASSED_DATA_DIR", str(tmp_path))` and
+       `monkeypatch.setenv("RASSED_TENDER_SOURCE", "db")`, **before**
+       `with configured_database(url):`, which clears the settings cache on entry.
+    4. Inside the block, `upgrade(...)`, then `import_afi(from_raw=True)`.
+    5. Teardown, in a `finally`: `monkeypatch.undo()`, then `get_settings.cache_clear()`.
+
+    It follows `test_importers.py:25-35` for `temporary_database`, `upgrade` and the
+    Postgres-availability skip.
+  - `test_recorded_steps_reach_the_export` (`@pytest.mark.integration`, `db_dataset`).
+    Steps, each a valid recording path:
+    - `record_event(LifecycleEvent(lot_id="111.1", step="sent_for_evaluation", on=d1, recorded_by="test", confirmed=True))`.
+      The previous value is None, so no correction is needed.
+    - A valid correction of the same step on the same lot:
+      `LifecycleEvent(lot_id="111.1", step="sent_for_evaluation", on=d2, recorded_by="test", confirmed=True, correction=True, note="correction de test")`.
+    - `export_tracking("test")`.
+
+    Assert:
+    - the Q cell of 111.1 (tender row) holds d2;
+    - the Q cell of 111.2 holds `NO_DATE`;
+    - writing the bytes to a scratch raw folder and running `tracking_xlsx.main` gives
+      111.2 `sent_for_evaluation` None (R2, R5).
+  - `test_confirmed_step_stays_on_its_lot_after_round_trip` (integration, `db_dataset`).
+    This is the ruling's replay test for R3.
+    - Record confirmed `signature_date` events with different dates on 104.2 (the
+      whitespace-reference lot) and on 104.3.
+    - `export_tracking("test")`, and write the bytes over
+      `tmp_path/raw/suivi_ao_2026.xlsx`. The plan workbook stays as it is.
+    - `import_afi(from_raw=True)`. This runs `replace_all`, which replays the recorded
+      events by lot id (`proc_contracts/service.py:64-90`).
+
+    Assert:
+    - the import report has `orphan_events == []` and `conflicts == []`;
+    - the lot count is unchanged;
+    - in `list_tenders()`, 104.2 has its own signature date and no evaluation report,
+      while 104.3 has its own signature date and keeps the evaluation report it was
+      imported with. That evaluation report is the identity check;
+    - the reference of 104.2 is None (R3).
+  - `test_j120_follows_a_recorded_opening` (integration, `db_dataset`). Record a
+    corrected `opening` on lot 102, with `correction=True` and a note. The J120 cell
+    equals `j120_milestones(new_opening).value["j120"]` (R6).
   - `test_export_writes_one_content_free_audit_entry`: one new entry, `details.keys() ==
     {"as_of", "rows", "cleaned_cells"}`, and its JSON holds none of the marker texts
     planted in object, awardee and opinion (R10).
@@ -673,7 +765,7 @@ The chain is strictly sequential. No two units share a file.
 
 ## Test strategy
 
-- **Three points of truth.** R1-R12 are the spec. Each named test reads behaviour back
+- **Three points of truth.** R1-R13 are the spec. Each named test reads behaviour back
   through the real importer (`tracking_xlsx.main`, `TenderLot.from_clean_rows`), HTTP,
   audit entries or log text. R1's field list lives in one test helper that names every
   field, so a new `TenderLot` field fails the round-trip test until someone decides
@@ -682,7 +774,8 @@ The chain is strictly sequential. No two units share a file.
   every other value inherits as before.
 - **Commands.** Run from `platform/`: `lint-imports`, then
   `AFI_TESTS_FORBID_SKIPS=1 pytest -rs` with Postgres up.
-- **Skips.** No new test needs AFI's files. The two `integration` tests need Postgres.
+- **Skips.** No new test needs AFI's files. The three `integration` tests (the
+  `db_dataset` fixture) need Postgres.
 - **Platform image.** The tests read nothing outside `platform/`, so they also pass in
   the image.
 - **AFI's real sheet.** The real file is not in CI. The existing `afi_data` tests
@@ -698,13 +791,18 @@ All are tested in U1-U4:
 
 - **Shared dates.** A sibling with no shared date while its tender row has one (marker).
   A sibling whose date differs from its tender row's. A sibling equal to its tender row.
-- **Rows.** A reference-free secondary row, with and without an object.
+- **Rows.** A secondary row whose reference is None, `""` or whitespace only, with a
+  non-blank or blank object. A confirmed step replayed after the round trip stays on
+  its lot.
 - **Empty table** (refused).
 - **Lots with few dates.** A lot with no dates, and a lot with only an opening.
-- **Date edges.** 31/12 at 23:59:59, 01/01, 29/02/2028, 31/01, 2000-01-01 and
-  1999-12-31.
+- **Date edges.** 31/12 at 23:59 (an input of 23:59:59 is compared to the minute),
+  01/01, 29/02/2028, 31/01, 2000-01-01 and 1999-12-31.
 - **Unsuccessful lot.** An awardee of None reads back as the marker.
-- **Amounts.** 0, a large value, a float precision edge, None, NaN, inf and -inf.
+- **Amounts.** 0, a large value, 0.3 against 0.30000000000000004 and
+  1.0000000000000002 (exact), None, NaN, inf and -inf.
+- **Blank text fields.** Commission and board fields of `""` read back as None. Text
+  with a leading tab is formula-safe in the workbook and read back stripped.
 - **Text.** Arabic and French text, an RTL mark, length 32,767 and 32,768, characters
   XML forbids, and formula-like text.
 - **Capacity.** Exactly 51 lots, and 52.
@@ -861,7 +959,7 @@ Round 1, Codex `gpt-6.1-sol` at effort `max`, read-only, on plan commit 26ea304.
 7. **Also tightened while reworking:**
    - dates before 2000 are refused (`DateOutOfRange`) rather than silently dropped by
      the importer;
-   - datetimes keep seconds;
+   - datetimes keep seconds (withdrawn in round 2: the importer keeps minutes only);
    - the old U1 is split into U1 (importer change) and U2 (writer), so the parser change
      is reviewed on its own.
 
@@ -876,3 +974,57 @@ the importer's columns.
 **Could not be checked by either run:** AFI's real header texts, Excel rendering, and the
 behaviour of the unbuilt code. The `afi_data` local run before merge covers the first for
 the parser change.
+
+### Round 2 (final), Codex `gpt-6.1-sol` at effort `max`, read-only, on plan commit 9d6d377
+
+- **Audit verdict:** SOUND WITH FIXES.
+- **Red team verdict:** DO NOT IMPLEMENT (one blocker).
+- **Confirmed by both:**
+  - the exact-marker inheritance tests adequately cover the narrow importer change;
+  - equivalence on AFI's real sheet still needs the owner's `afi_data` run;
+  - waves and file lists are consistent.
+- **Owner ruling** (a comment on the issue): "order the fix and build; no further audit
+  round", with five points. Each is applied below.
+
+**Raised and fixed under the ruling:**
+
+1. **Blocker (red team): a whitespace-only reference lost the row and misplaced a
+   confirmed step.** The importer keeps a row whose reference cell is `"   "` (:122) and
+   stores `""` (`base_ref`, :76-80). The round-1 writer handled only None, so C and D
+   were both empty, the row was dropped on re-import, the later ids shifted, and the
+   event replay (`proc_contracts/service.py:64-90`) put a confirmed signature on another
+   lot.
+   - Ruling point 1 applied: a blank reference (None, `""`, whitespace) is treated
+     exactly like a missing one, so D carries the identifier (R3, U2 `reference_cell`
+     and the secondary-row D rule).
+   - Every other identifying value was checked: n is an int, the lot label comes from
+     `\S+`, and n keeps a tender row. None can be blank but not None.
+   - New integration test `test_confirmed_step_stays_on_its_lot_after_round_trip`
+     replays confirmed signatures through the real re-import and checks lot identity.
+     `test_reference_free_lot_rows_are_kept` is extended to `""` and `"   "`.
+2. **Major (both): finite amounts lost precision.** openpyxl writes 16 significant
+   digits, so `0.30000000000000004` became `0.3`. Ruling point 2 applied as new rule
+   R13: a number cell only when openpyxl's own serialisation reads back exactly,
+   otherwise the exact text `repr(x)`. Test: `test_amounts_round_trip_exactly`.
+3. **Major (both): the integration fixture could not produce the no-date case.**
+   Synthetic siblings all inherit the shared dates, and events without
+   `correction=True` are rejected (`service.py:148`). Ruling point 4 applied:
+   - the `db_dataset` fixture clears the send date of a two-lot tender before import;
+   - the test records the first date (no correction needed), then a valid correction
+     with a note;
+   - the sibling has no date, the export writes `NO_DATE`, and the re-import gives
+     None.
+4. **Major/minor (both): seconds could not survive**, because `iso()` keeps minutes
+   (:65). Ruling point 3 applied: R1 promises date-times to the minute, the writer
+   truncates to the minute, and the boundary case is 23:59.
+5. **Minor (audit): leading whitespace is stripped by the importer** (:125,
+   :147-151). Ruling point 5 applied:
+   - R1 compares stored text after the importer's own stripping, and whitespace the
+     importer strips is not promised;
+   - R11's formula-safety assertions stay on the workbook, which is unchanged;
+   - `""` in commission and board fields reads back as None, as stated in R1.
+
+**Rejected:** none.
+
+**Unit and wave changes:** no file list changed. U2 and U3 gain the tests named above.
+The waves are unchanged: U1, then U2, then U3, then U4.
