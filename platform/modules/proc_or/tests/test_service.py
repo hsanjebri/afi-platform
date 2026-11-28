@@ -79,6 +79,23 @@ def test_synthetic_schedule(ctx):
         assert load.used <= load.capacity
 
 
+def test_synthetic_schedule_carries_the_current_practice(ctx):
+    """#75: the same pool planned first come, first served, for the session planner screen."""
+    res = service.schedule(ScheduleRequest(), ctx)
+    cur = res.current_practice
+    assert cur is not None and cur.label == "simulé" and cur.rule.startswith("Premier arrivé, premier servi")
+    assert [a.lot_id for a in cur.assignments] == [a.lot_id for a in res.assignments]
+    for load in cur.session_load:
+        assert load.used <= load.capacity
+    # the optimiser never loses more weight to expiry than the current practice (it minimises that first)
+    assert res.expired_weight_kdt <= cur.expired_weight_kdt
+    expired_now = {a.lot_id for a in cur.assignments if a.expired}
+    expired_opt = {a.lot_id for a in res.assignments if a.expired}
+    assert set(cur.saved_by_optimisation) == expired_now - expired_opt
+    assert set(cur.lost_by_optimisation) == expired_opt - expired_now
+    assert cur.expired_count == len(expired_now)
+
+
 def test_what_if_identical_settings_changes_nothing():
     res = service.what_if(WhatIfRequest())
     assert all(d.delta in (0, None) for d in res.lots)

@@ -11,7 +11,7 @@ from modules.proc_contracts import contract as contracts
 from modules.proc_contracts.contract import PlanItem, TenderLot
 from modules.proc_or import scheduler
 from modules.proc_or.contract import (
-    NEEDS_BOARD, OPEN_STATUSES, Assignment, DataAnomaly, LotDelta, LotRisk, ORSettings,
+    NEEDS_BOARD, OPEN_STATUSES, Assignment, CurrentPractice, DataAnomaly, LotDelta, LotRisk, ORSettings,
     RunInfo, SaveResult, ScheduleRequest, ScheduleResult, Session, SessionLoad, TenderRisk, WhatIfRequest,
     WhatIfResult,
 )
@@ -200,30 +200,44 @@ def _schedule(ctx: Context, lot_ids: list[str] | None = None) -> ScheduleResult:
     comm, board = days(s.commission_sessions), days(s.board_sessions)
     sig = _signature_median(s)
     sol = scheduler.solve(cands, comm, board, s.board_lead_days, sig, s.seed, s.solver_time_limit_s)
+    now = scheduler.first_come(cands, comm, board, s.board_lead_days, sig)
 
     to_date = lambda d: None if d is None else as_of + timedelta(days=d)
-    out = []
-    for c in cands:
-        t, slot = lots_by_id[c.lot_id], sol.slots.get(c.lot_id)
-        w, src = weights[c.lot_id]
-        out.append(Assignment(
-            lot_id=c.lot_id, n=t.n, j120=to_date(c.j120_day), needs_commission=c.needs_commission,
-            release_date=to_date(c.release_day),
-            commission_session=to_date(slot.commission_day) if slot else None,
-            board_session=to_date(slot.board_day) if slot else None,
-            projected_signature=to_date(slot.board_day + sig) if slot and slot.board_day is not None else None,
-            expired=slot.expired if slot else True, waiting_days=slot.waiting if slot else None,
-            weight_kdt=w, weight_source=src, flags=slot.flags if slot else ["not_solved"]))
-    load = ([SessionLoad(kind="commission", date=to_date(d), capacity=cap, used=u)
-             for (d, cap), u in zip(comm, sol.commission_used)]
-            + [SessionLoad(kind="board", date=to_date(d), capacity=cap, used=u)
-               for (d, cap), u in zip(board, sol.board_used)])
-    exp = [a for a in out if a.expired]
-    return ScheduleResult(
-        solver_status=sol.status, assignments=out, expired_count=len(exp),
-        expired_weight_kdt=sum(a.weight_kdt for a in exp),
-        total_weighted_waiting=sum(a.weight_kdt * (a.waiting_days or 0) for a in out),
-        already_expired=already, session_load=load, run=ctx.run_info())
+
+    def plan(solution: scheduler.Solution) -> tuple[list[Assignment], list[SessionLoad]]:
+        out = []
+        for c in cands:
+            t, slot = lots_by_id[c.lot_id], solution.slots.get(c.lot_id)
+            w, src = weights[c.lot_id]
+            out.append(Assignment(
+                lot_id=c.lot_id, n=t.n, j120=to_date(c.j120_day), needs_commission=c.needs_commission,
+                release_date=to_date(c.release_day),
+                commission_session=to_date(slot.commission_day) if slot else None,
+                board_session=to_date(slot.board_day) if slot else None,
+                projected_signature=to_date(slot.board_day + sig) if slot and slot.board_day is not None else None,
+                expired=slot.expired if slot else True, waiting_days=slot.waiting if slot else None,
+                weight_kdt=w, weight_source=src, flags=slot.flags if slot else ["not_solved"]))
+        load = ([SessionLoad(kind="commission", date=to_date(d), capacity=cap, used=u)
+                 for (d, cap), u in zip(comm, solution.commission_used)]
+                + [SessionLoad(kind="board", date=to_date(d), capacity=cap, used=u)
+                   for (d, cap), u in zip(board, solution.board_used)])
+        return out, load
+
+    def totals(out: list[Assignment]) -> dict:
+        exp = [a for a in out if a.expired]
+        return dict(expired_count=len(exp), expired_weight_kdt=sum(a.weight_kdt for a in exp),
+                    total_weighted_waiting=sum(a.weight_kdt * (a.waiting_days or 0) for a in out))
+
+    out, load = plan(sol)
+    now_out, now_load = plan(now)
+    expired_opt = {a.lot_id for a in out if a.expired}
+    expired_now = {a.lot_id for a in now_out if a.expired}
+    current = CurrentPractice(
+        assignments=now_out, session_load=now_load, **totals(now_out),
+        saved_by_optimisation=[a.lot_id for a in now_out if a.lot_id in expired_now - expired_opt],
+        lost_by_optimisation=[a.lot_id for a in now_out if a.lot_id in expired_opt - expired_now])
+    return ScheduleResult(solver_status=sol.status, assignments=out, **totals(out), already_expired=already,
+                          session_load=load, run=ctx.run_info(), current_practice=current)
 
 
 def schedule(req: ScheduleRequest, ctx: Context | None = None) -> ScheduleResult:
