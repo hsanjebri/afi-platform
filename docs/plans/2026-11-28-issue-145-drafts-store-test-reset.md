@@ -128,12 +128,21 @@ name argument).
   and a test inside another module calls it with `lint-imports` still green.
   Tests: `test_reset.py::test_reset_and_its_error_are_on_the_contract` and
   `app/tests/test_architecture.py` (existing, runs `lint_imports`) once U2 lands in `proc_assistant` tests.
-- **G4 (only tests call it):** no `.py` file under `platform/` references the name `reset_memory_store_for_tests`
-  by import, alias, attribute, bare name or `getattr`/`hasattr` constant, except `modules/proc_drafts/service.py`,
-  `modules/proc_drafts/contract.py`, files inside a directory named `tests`, and files named `conftest.py`.
-  Test: `test_reset.py::test_reset_is_called_only_from_tests`, backed by
-  `test_the_scan_flags_every_evasion` and `test_the_scan_leaves_innocent_sources_alone`, and by a non-vacuity
-  assertion inside the main test (it scanned `app/api.py` and found the name in the two allowed files).
+- **G4 (only tests call it):** every Python file under `platform/` outside a directory named `tests` and outside
+  files named `conftest.py` is scanned, and every reference to the name `reset_memory_store_for_tests` in it (an
+  import, an alias, an attribute access, a bare name or call, a `getattr`/`hasattr` with the name as a string
+  constant, or a `def`/`async def` of that name) is a finding, except exactly two places: the module-level `def`
+  of that name in `modules/proc_drafts/service.py`, and, in `modules/proc_drafts/contract.py`, the module-level
+  `def` of that name together with the single `service.reset_memory_store_for_tests` reference inside its own body.
+  Any other reference in those two files, such as a call inside `service.health()`, is a finding.
+  Tests: `test_reset.py::test_reset_is_called_only_from_tests` (the real tree has no finding),
+  `::test_the_allowed_definitions_on_the_real_files_are_not_flagged`, `::test_a_call_inside_service_health_is_flagged`
+  (the red team's mutation), `::test_a_second_reference_in_the_contract_is_flagged`,
+  `::test_the_scan_flags_every_reference_form` and `::test_the_scan_leaves_innocent_sources_alone`. Non-vacuity is
+  shown on crafted sources and on the two mutations, not by asking the scanner to flag the allowed definitions.
+  `conftest.py` files are excluded safely: pytest alone loads them, while collecting tests, and no file under
+  `platform/app`, `platform/kernel` or `platform/modules` imports a conftest (grep: no match; the only two are
+  `platform/conftest.py` and `platform/app/tests/conftest.py`).
 - **G5 (consumers start empty):** each test of `test_reminder.py` and of the API tail of
   `test_briefing_end_to_end.py` starts and ends with an empty drafts store; their "no draft" assertions read the
   whole store, unfiltered, so removing the reset makes them fail.
@@ -192,24 +201,54 @@ name argument).
      - `test_reset_and_its_error_are_on_the_contract` (G3): `callable(drafts.reset_memory_store_for_tests)` and
        `issubclass(drafts.DraftStoreResetRefused, drafts.DraftError)`; and the refusal message is non-empty French
        text containing no store URL (assert `"://" not in str(err)`).
-     - The scan (G4): copy the scanner shape of `modules/proc_rules/tests/test_confirm.py:455` into a function
-       `uses(source: str, name: str) -> list[str]` (imports with or without alias, `import a.b.name`, attribute
-       access, bare name, `getattr`/`hasattr` with the name as a constant). Constant `NAME =
-       "reset_memory_store_for_tests"`, `PLATFORM = Path(__file__).parents[3]`.
-       - `test_the_scan_flags_every_evasion` (parametrized, at least: `from modules.proc_drafts.contract import
-         reset_memory_store_for_tests`, the same with `as r`, `from modules.proc_drafts import contract as d` then
-         `d.reset_memory_store_for_tests()`, `f = d.reset_memory_store_for_tests`, `getattr(d,
-         "reset_memory_store_for_tests")()`, `hasattr(d, "reset_memory_store_for_tests")`, a bare name call).
-       - `test_the_scan_leaves_innocent_sources_alone` (parametrized: the name only in a string or a comment,
-         `_reset_memory_store()`, a different name with the same prefix such as `reset_memory_store_for_testsuite`).
+     - The scan (G4). Constants `NAME = "reset_memory_store_for_tests"`, `PLATFORM = Path(__file__).parents[3]`,
+       `SERVICE = "modules/proc_drafts/service.py"`, `CONTRACT = "modules/proc_drafts/contract.py"`. Two helpers:
+       - `references(tree: ast.AST) -> list[ast.AST]`: every node of `ast.walk(tree)` that refers to `NAME`. Start
+         from the shape of `modules/proc_rules/tests/test_confirm.py:455` and widen it: an `ImportFrom` alias whose
+         `name` or `asname` is `NAME`; an `Import` alias whose last dotted part or `asname` is `NAME`; an
+         `Attribute` with `attr == NAME`; a `Name` with `id == NAME`; a `Call` to `getattr`/`hasattr` with a
+         `Constant` argument equal to `NAME`; a `FunctionDef` or `AsyncFunctionDef` with `name == NAME`. Return the
+         nodes themselves (an alias node for imports), so allowances can be removed by identity.
+       - `findings(rel: str, source: str) -> list[str]`: parse, take `references`, then remove the allowed nodes by
+         identity and return the rest as `"<rel>:<lineno> <node type>"` strings. Allowed nodes: if `rel == SERVICE`,
+         the first module-level (`tree.body`) `FunctionDef` named `NAME`, and nothing inside its body; if
+         `rel == CONTRACT`, the first module-level `FunctionDef` named `NAME` plus the first node inside its body
+         (walk of that def, excluding the def itself) that is an `Attribute` with `attr == NAME` and `value` a
+         `Name` with `id == "service"`, and nothing else. Every other file has no allowance. A second `def` of the
+         name, a second reference inside the wrapper, recursion inside the service definition, or any reference
+         elsewhere in either file is a finding.
+       Tests:
+       - `test_the_scan_flags_every_reference_form` (parametrized; `findings("modules/x/y.py", source)` is
+         non-empty for each): `from modules.proc_drafts.contract import reset_memory_store_for_tests`; the same with
+         `as r`; `from x import other as reset_memory_store_for_tests`; `import a.b.reset_memory_store_for_tests`;
+         `from modules.proc_drafts import contract as d` then `d.reset_memory_store_for_tests()`;
+         `f = d.reset_memory_store_for_tests`; `getattr(d, "reset_memory_store_for_tests")()`;
+         `hasattr(d, "reset_memory_store_for_tests")`; a bare `reset_memory_store_for_tests()` call;
+         `def reset_memory_store_for_tests(): pass`; `async def reset_memory_store_for_tests(): pass`.
+       - `test_the_scan_leaves_innocent_sources_alone` (parametrized; `findings(...) == []`): the name only in a
+         string and in a comment; `_reset_memory_store()`; `reset_memory_store_for_testsuite()`.
+       - `test_the_allowed_definitions_on_the_real_files_are_not_flagged`: `findings(SERVICE, <real service.py
+         text>) == []` and `findings(CONTRACT, <real contract.py text>) == []`; also the same two real sources
+         scanned under another path (`"modules/x/y.py"`) do give findings, which proves the allowance is what clears
+         them and the scanner does see the real definitions.
+       - `test_a_call_inside_service_health_is_flagged`: read the real `service.py`, replace the line
+         `def health(store: DraftStore | None = None) -> ModuleHealth:` with itself plus a next line
+         `    reset_memory_store_for_tests()` (assert the line occurs exactly once before replacing), and assert
+         `findings(SERVICE, mutated) != []`.
+       - `test_a_second_reference_in_the_contract_is_flagged`: read the real `contract.py`; mutation one appends a
+         module-level `def health_too():` whose body is `from modules.proc_drafts import service` and
+         `service.reset_memory_store_for_tests()`; mutation two appends a second line
+         `    service.reset_memory_store_for_tests()` at the end of the wrapper's body (find the wrapper's line with
+         `ast` and insert after its `end_lineno`). Both give `findings(CONTRACT, mutated) != []`.
        - `test_reset_is_called_only_from_tests`: rglob `*.py` under `PLATFORM`; skip a path if any part is in
-         `("tests", ".venv", "node_modules", "__pycache__")` or its name is `conftest.py`, or it is one of the two
-         allowed files `modules/proc_drafts/service.py` and `modules/proc_drafts/contract.py`; collect offenders;
-         `assert offenders == []`. Non-vacuity in the same test: assert `PLATFORM / "app/api.py"` was among the
-         scanned files, and that `uses(...)` flags both allowed files (so the scanner sees the real definitions).
+         `("tests", ".venv", "node_modules", "__pycache__")` or its name is `conftest.py`; for every other file,
+         collect `findings(rel.as_posix(), text)`; `assert offenders == []`. In the same test, assert that
+         `app/api.py`, `modules/proc_drafts/service.py` and `modules/proc_drafts/contract.py` were among the scanned
+         paths, so neither the walk nor the exclusions can silently skip them.
   - No issue number in code or comments.
-- **Tests:** the seven tests above in `modules/proc_drafts/tests/test_reset.py`. Before U1 they all fail
-  (`AttributeError` on the contract, or the module does not import); after, they pass.
+- **Tests:** the ten tests above in `modules/proc_drafts/tests/test_reset.py` (four behaviour tests, six scan
+  tests). Before U1 the behaviour tests fail with `AttributeError` on the contract and the real-file scan tests fail
+  because the definitions they look for are absent; after, all pass.
 - **Done when:** from `platform/`, `pytest modules/proc_drafts app/tests/test_architecture.py -rs` is green and
   `lint-imports` passes.
 
@@ -290,6 +329,9 @@ Nothing needs browser or manual QA.
   conftest already resets the audit store before each test (`conftest.py:104-110`).
 - A name that only shares the prefix (`..._for_testsuite`) or appears in a string or comment is not flagged by the
   scan (parametrized innocent cases).
+- A call to the reset added inside `service.py` or `contract.py` themselves (for example in `health()`): flagged,
+  because only the two definitions and the wrapper's one delegating reference are allowed, by node identity, not by
+  file (G4 mutation tests).
 
 ## Project rules
 
@@ -330,9 +372,8 @@ Nothing needs browser or manual QA.
 
 - No `BLOCKING` question. The scope ruling answers the design questions.
 - No open blocker issue (the issue lists none; #87 and #50, its related issues, are the work it follows).
-- Non-blocking: the scan excludes `conftest.py` files as test code, which the `confirm_rule` scan does not need to
-  do. Assumed acceptable because pytest loads `conftest.py` only during tests, and a future autouse drafts reset
-  belongs there.
+- Settled by the dispatcher's ruling: the scan excludes `conftest.py` files as test code, which the `confirm_rule`
+  scan does not do. Safe because pytest alone loads conftest files and no production file imports one (G4).
 - Non-blocking: the scanner is a copy of the `confirm_rule` one, generalised. A shared helper is a follow-up if a
   third "tests only" name appears.
 
@@ -341,8 +382,8 @@ Nothing needs browser or manual QA.
 1. From `platform/`: `lint-imports`, `ruff check .`, `AFI_TESTS_FORBID_SKIPS=1 pytest -rs`.
 2. Manual check of G5: temporarily delete the two reset calls in `test_reminder.py`'s fixture and run
    `pytest modules/proc_assistant/tests/test_reminder.py`; `test_reading_roles_only_are_refused` must fail. Restore.
-3. Regression signal after merge: a production file that imports the reset turns
-   `test_reset_is_called_only_from_tests` red; a consumer test that leaks drafts shows up as an unexpected draft in
+3. Regression signal after merge: a production reference to the reset, including one inside `service.py` or
+   `contract.py` outside the two allowed definitions, turns `test_reset_is_called_only_from_tests` red; a consumer test that leaks drafts shows up as an unexpected draft in
    an unfiltered `list_drafts()` assertion.
 
 ## Out of scope
@@ -355,4 +396,27 @@ Nothing needs browser or manual QA.
 
 ## Design review
 
-To be filled in after the Codex audit and red team.
+One round. Both runs on Codex `gpt-6.1-sol`, effort `max`, read-only.
+
+- **Audit verdict:** SOUND WITH FIXES. Scope, file ownership and dependencies sound; `lint-imports --no-cache`
+  passed on the current tree.
+- **Red team verdict:** SOUND WITH FIXES.
+- **Raised and fixed:**
+  - Audit (major) and red team (minor), the same defect: the first draft asked the copied scanner to flag both
+    allowed files as a non-vacuity check, but the `confirm_rule` scanner ignores `def` names, so it returns nothing
+    for the service definition and the test would fail on a correct implementation. Now the scanner flags `def`
+    and `async def` of the name too, the allowed definitions are cleared by node identity, and non-vacuity comes
+    from crafted sources, from the two real files scanned under a neutral path, and from mutation tests
+    (`test_the_allowed_definitions_on_the_real_files_are_not_flagged`, `test_the_scan_flags_every_reference_form`).
+  - Red team (major): whole-file exemptions for `service.py` and `contract.py` let a call to the reset inside
+    `service.health()` pass the guard, so a health check could empty the memory drafts. Following the
+    dispatcher's ruling, there is no whole-file exemption: only the service definition and the contract wrapper
+    with its single delegating reference are allowed; any other reference in either file is a finding. The red
+    team's mutation is now a named test (`test_a_call_inside_service_health_is_flagged`), with a contract twin
+    (`test_a_second_reference_in_the_contract_is_flagged`). G4 is restated accordingly.
+  - The `conftest.py` exclusion is kept per the ruling, with its reason stated in G4 and evidence that no
+    production file imports a conftest.
+- **Raised and rejected:** none.
+- **Could not be checked:** the planned tests are unbuilt, so neither run executed them; the audit did not run
+  pytest (the root conftest writes temporary files in a read-only sandbox) and had no `ruff`. The red team checked
+  its findings by AST reproductions in memory.
