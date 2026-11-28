@@ -75,6 +75,35 @@ def test_contract_function_builds_its_input_model_and_calls_its_tool(name, monke
     assert isinstance(seen[0], _by_name()[name].input_model)
 
 
+# every parameter of every wrapper set, each to a distinct valid value
+FULL = {
+    "search_lots": dict(zone_code=11, governorate_id=12, state_code=13, nature_code=14, step_code=15, min_area=16,
+                        max_area=17, limit=18),
+    "group_lots": dict(by="nature_code", zone_code=21, governorate_id=22, state_code=23, nature_code=24, step_code=25,
+                       min_area=26, max_area=27),
+    "zone_proximity": dict(zone_code=31, kind="airport"), "lot_proximity": dict(lot_id=32, kind="port"),
+    "rank_lots": dict(zone_code=41, governorate_id=42, state_code=43, nature_code=44, min_area=45, max_area=46,
+                      requested_area=47, top=48),
+    "zone_sheet": dict(zone_code=51), "lot_sheet": dict(lot_id=52),
+    "check_incentives": dict(sector="textile", investment_amount=Decimal("61.5"), direct_jobs=62, area_needed=63,
+                             zone_code=64),
+    "qualify_project": dict(sector="food", investment_amount=Decimal("71.5"), direct_jobs=72, area_needed=73,
+                            zone_code=74),
+}
+
+
+@pytest.mark.parametrize("name", list(IMPLEMENTATIONS))
+def test_every_argument_reaches_the_tool(name, monkeypatch):
+    model = _by_name()[name].input_model
+    assert set(FULL[name]) == set(model.model_fields)  # the case covers every parameter
+    assert len(set(map(repr, FULL[name].values()))) == len(FULL[name])  # all distinct
+    seen = []
+    module, attribute = IMPLEMENTATIONS[name]
+    monkeypatch.setattr(module, attribute, lambda query: seen.append(query) or "answer")
+    assert getattr(contract, name)(**FULL[name]) == "answer"
+    assert seen == [model(**FULL[name])]
+
+
 @pytest.mark.parametrize("name", list(IMPLEMENTATIONS))
 def test_positional_arguments_are_refused(name):
     with pytest.raises(TypeError):
