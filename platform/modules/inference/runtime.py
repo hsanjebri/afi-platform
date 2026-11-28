@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from kernel.config import InferenceSettings, Settings, get_settings
 from modules.inference.adapters.azure_speech import AzureSpeechAdapter
 from modules.inference.adapters.base import Adapter
+from modules.inference.adapters.cohere_speech import CohereTranscribeAdapter
 from modules.inference.adapters.fake import FakeAdapter
 from modules.inference.adapters.http_client import GuardedHttpClient
 from modules.inference.adapters.openai_compat import OpenAICompatAdapter
@@ -24,6 +25,7 @@ from modules.inference.cache import BoundedCache, NullCache, RedisCache
 from modules.inference.locality import addresses_are_local, effective_clearance
 from modules.inference.meter import AsyncMeter, MemorySink, NullMeter, SqlSink
 from modules.inference.protection import ContractGuards, GuardRunner, GuardsPort
+from modules.inference.quota import MonthlyQuota, RedisCounter
 from modules.inference.registry import Registry, load_registry
 
 NOT_BUILT: list[str] = []
@@ -60,7 +62,7 @@ def build_runtime(
     inf = settings.inference
     registry = load_registry(inf.registry_path, allow_fake=inf.allow_fake)
     base_urls: dict[str, str | None] = {"lunaroute": inf.lunaroute_base_url, "ollama": inf.ollama_base_url,
-                                           "azure": None}
+                                           "azure": None, "cohere": None}
 
     if adapters is None:
         local_hosts = inf.local_host_names
@@ -72,6 +74,9 @@ def build_runtime(
             "ollama": OpenAICompatAdapter("ollama", inf.ollama_base_url, http, None, require_key=False),
         }
         adapters["azure"] = AzureSpeechAdapter(inf.azure_speech_region, http, inf.azure_speech_key)
+        quota = MonthlyQuota("cohere", inf.cohere_monthly_calls, inf.cohere_reserve_calls, inf.cohere_use_reserve,
+                             RedisCounter(settings.redis_url, socket_timeout_s=inf.cache_timeout_s))
+        adapters["cohere"] = CohereTranscribeAdapter(http, inf.cohere_api_key, quota)
         if inf.allow_fake:
             adapters["fake"] = FakeAdapter()
 
@@ -186,6 +191,7 @@ def describe(rt: Runtime) -> dict:
             "ollama": bool(rt.base_urls.get("ollama")),
             "azure": bool(s.azure_speech_region and s.azure_speech_key
                           and s.azure_speech_key.get_secret_value().strip()),
+            "cohere": bool(s.cohere_api_key and s.cohere_api_key.get_secret_value().strip()),
             "fake": "fake" in rt.adapters,
         },
         "local_destinations": local,

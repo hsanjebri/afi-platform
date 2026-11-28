@@ -115,8 +115,15 @@ class InferenceSettings(BaseSettings):
     azure_speech_key: SecretStr | None = Field(
         None, validation_alias=AliasChoices("INFERENCE_AZURE_SPEECH_KEY", "AZURE_SPEECH_KEY"))
 
+    # Cohere transcription: the trial key is capped per month; a reserve is kept for the demonstration day
+    cohere_api_key: SecretStr | None = Field(
+        None, validation_alias=AliasChoices("INFERENCE_COHERE_API_KEY", "COHERE_API_KEY"))
+    cohere_monthly_calls: int = Field(1000, ge=0)
+    cohere_reserve_calls: int = Field(100, ge=0)
+    cohere_use_reserve: bool = False  # switch on for the demonstration day only
+
     @field_validator("registry_file", "lunaroute_base_url", "lunaroute_api_key", "ollama_base_url",
-                     "azure_speech_region", "azure_speech_key", mode="before")
+                     "azure_speech_region", "azure_speech_key", "cohere_api_key", mode="before")
     @classmethod
     def _empty_as_none(cls, v):
         return _blank_as_none(v)
