@@ -250,8 +250,16 @@ def health() -> ModuleHealth:
 
 def load_synthetic(engine: Engine) -> ImportReport:
     """For tests on temporary databases: write the synthetic staging set into `engine`'s database, rebuild the typed
-    tables from it and drop the staging schema. Never call it on a real database: it replaces the Dalila tables."""
+    tables from it and drop the staging schema. Never call it on a real database: it replaces the Dalila tables, so it
+    refuses (RuntimeError, nothing written) when an import that came from a source file is already recorded."""
+    from sqlalchemy import text
+
     from modules.dalila_data import build, synthetic
+    with engine.connect() as conn:
+        real = conn.execute(text("SELECT to_regclass('dalila_data.import_runs') IS NOT NULL")).scalar_one() and conn.execute(
+            text("SELECT EXISTS (SELECT 1 FROM dalila_data.import_runs WHERE source_sha256 IS NOT NULL)")).scalar_one()
+    if real:
+        raise RuntimeError("load_synthetic refused: this database holds an import that came from a source file")
     synthetic.load_synthetic_staging(engine)
     try:
         return build.rebuild(engine)

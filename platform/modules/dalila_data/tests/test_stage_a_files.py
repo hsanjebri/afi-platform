@@ -84,7 +84,9 @@ case "$*" in
     if [ "$n" -gt 1 ]; then exit "${STUB_CLEANUP_STATUS:-0}"; fi
     exit "${STUB_DROP_STATUS:-0}" ;;
   *"rm --stop"*) exit "${STUB_CLEANUP_STATUS:-0}" ;;
-  *"run --rm dalila-import") exit "${STUB_IMPORT_STATUS:-0}" ;;
+  *"run --rm dalila-import")
+    cat "$STUB_LOCK/pid" > "$STUB_DIR/pid_in_lock"; echo "$PPID" > "$STUB_DIR/script_pid"
+    exit "${STUB_IMPORT_STATUS:-0}" ;;
 esac
 exit 0
 """
@@ -174,3 +176,40 @@ def test_script_failing_before_stage_a_still_cleans_and_releases(harness):
     assert not any(c.endswith("run --rm dalila-import") for c in calls)
     assert any("rm --stop" in c for c in calls)
     assert not harness.lock.exists()
+
+
+def _dead_pid() -> int:
+    child = subprocess.Popen(["true"])
+    child.wait()
+    return child.pid
+
+
+def test_script_refusal_names_a_live_holder_and_is_not_stale(harness):
+    holder = subprocess.Popen(["sleep", "30"])
+    try:
+        harness.lock.mkdir()
+        (harness.lock / "pid").write_text(f"{holder.pid}\n")
+        proc, calls = harness()
+    finally:
+        holder.kill()
+        holder.wait()
+    assert proc.returncode == 3 and calls == []
+    assert f"pid {holder.pid}" in proc.stderr
+    assert "stale" not in proc.stderr
+
+
+def test_script_refusal_calls_a_dead_holder_stale(harness):
+    dead = _dead_pid()
+    harness.lock.mkdir()
+    (harness.lock / "pid").write_text(f"{dead}\n")
+    proc, calls = harness()
+    assert proc.returncode == 3 and calls == []
+    assert f"pid {dead}" in proc.stderr
+    assert "stale: remove" in proc.stderr
+
+
+def test_script_writes_its_own_pid_into_the_lock(harness, tmp_path):
+    proc, _calls = harness()
+    assert proc.returncode == 0, proc.stderr
+    written = (tmp_path / "pid_in_lock").read_text().strip()
+    assert written.isdigit() and written == (tmp_path / "script_pid").read_text().strip()

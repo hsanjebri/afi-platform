@@ -63,6 +63,14 @@ def _state(engine):
         return content_digest(conn), runs, [tuple(r) for r in issues]
 
 
+def _forget_source_runs(engine):
+    """Earlier tests import with --source-file; load_synthetic refuses a database that holds such a run."""
+    with engine.begin() as conn:
+        conn.execute(text("DELETE FROM dalila_data.import_issues WHERE run_id IN "
+                          "(SELECT run_id FROM dalila_data.import_runs WHERE source_sha256 IS NOT NULL)"))
+        conn.execute(text("DELETE FROM dalila_data.import_runs WHERE source_sha256 IS NOT NULL"))
+
+
 def _cli(args, url, capsys):
     capsys.readouterr()
     code = cli.main([*args, "--database-url", url])
@@ -204,6 +212,7 @@ def test_report_without_import(capsys):
 
 
 def test_load_synthetic_for_consumers(url, engine):
+    _forget_source_runs(engine)
     report = contract.load_synthetic(engine)
     assert report.rows["zones"] == 8 and report.rows["lots"] == 12
     assert not _staging_exists(engine)
@@ -266,6 +275,7 @@ def test_cleanup_failure_after_commit_exits_zero_with_warning(url, engine, capsy
 
 
 def test_collisions_are_not_exposed_by_the_contract(url, engine):
+    _forget_source_runs(engine)
     contract.load_synthetic(engine)
     with configured_database(url):
         assert contract.zone_indicators(7) is None
@@ -300,3 +310,54 @@ def test_real_import_check_skips_cleanly(case):
     summary = result.stdout.strip().splitlines()[-1]
     assert result.returncode == 0, result.stdout[-2000:]
     assert "skipped" in summary and "passed" not in summary and "failed" not in summary and "error" not in summary
+
+
+def _run_module(args, url):
+    """Run the command in a child process; return the process with its stdout pipe already closed on our side."""
+    env = {**os.environ, "PYTHONPATH": str(PLATFORM_DIR)}
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "modules.dalila_data", *args, "--database-url", url],
+        cwd=PLATFORM_DIR, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    )
+    proc.stdout.close()  # nobody reads the output
+    proc.wait(timeout=120)
+    proc.stderr_text = proc.stderr.read().decode()
+    proc.stderr.close()
+    return proc
+
+
+def test_closed_output_pipe_after_commit_still_exits_zero(url, engine):
+    load_synthetic_staging(engine)
+    before = _scalar(engine, "SELECT count(*) FROM dalila_data.import_runs")
+    proc = _run_module(["rebuild"], url)
+    assert proc.returncode == 0, proc.stderr_text
+    assert _scalar(engine, "SELECT count(*) FROM dalila_data.import_runs") == before + 1
+    assert not _staging_exists(engine)
+
+
+def test_failure_before_commit_with_closed_output_pipe_exits_one(url, engine):
+    with engine.begin() as conn:
+        conn.execute(text(f"DROP SCHEMA IF EXISTS {STAGING_SCHEMA} CASCADE"))
+    before = _state(engine)
+    proc = _run_module(["rebuild"], url)
+    assert proc.returncode == 1, proc.stderr_text
+    assert _state(engine) == before
+
+
+def test_default_engine_path_releases_the_import_lock(url, engine, capsys):
+    load_synthetic_staging(engine)
+    other = guarded_engine(url)
+    try:
+        with configured_database(url):
+            capsys.readouterr()
+            assert cli.main(["rebuild", "--keep-staging"]) == 0
+            # a different session can take the lock: the pooled connection did not keep it
+            with other.connect().execution_options(isolation_level="AUTOCOMMIT") as probe:
+                assert probe.execute(text(f"SELECT pg_try_advisory_lock({LOCK_SQL})")).scalar_one()
+                probe.execute(text(f"SELECT pg_advisory_unlock({LOCK_SQL})"))
+            assert _staging_exists(engine)
+            assert cli.main(["drop-staging"]) == 0
+            assert "another Dalila import" not in capsys.readouterr().err
+    finally:
+        other.dispose()
+    assert not _staging_exists(engine)
