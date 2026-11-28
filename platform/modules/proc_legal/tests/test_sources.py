@@ -1,8 +1,11 @@
+import datetime
+import json
 from pathlib import Path
 
 import pytest
 
 from modules.proc_legal.contract import LegalSource, SourceRefused
+from modules.proc_legal import sources
 from modules.proc_legal.sources import content_hash, load_source_file
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -110,7 +113,7 @@ def test_yaml_escaped_nul_and_surrogate_refused(tmp_path):
         assert "\x00" not in str(error.value)
     with pytest.raises(SourceRefused) as error:
         load_source_file(write(tmp_path, nul))
-    assert error.value.key == "1"
+    assert error.value.key is None
 
 
 def test_raw_nul_in_file_refused(tmp_path):
@@ -129,7 +132,7 @@ def test_invalid_yaml_and_unreadable_file(tmp_path):
     bad.write_bytes("title: café\n".encode("latin-1"))
     with pytest.raises(SourceRefused) as error:
         load_source_file(bad)
-    assert error.value.reason == "unreadable"
+    assert error.value.reason == "not_utf8"
     with pytest.raises(SourceRefused) as error:
         load_source_file(tmp_path / "missing.yaml")
     assert error.value.reason == "unreadable"
@@ -156,3 +159,123 @@ def test_utf8_bom_is_accepted_and_removed(tmp_path):
     b, _ = load_source_file(bom)
     assert a == b and content_hash(a) == content_hash(b)
     assert not b.text_id.startswith("﻿")
+
+
+def _json_doc(**over):
+    doc = {"text_id": "fictif-x", "title": "T", "rank": "decree", "label": "legal", "version": "v1",
+           "effective_date": "2018-08-01", "language": "fr", "fictitious": True,
+           "articles": [{"key": "1", "heading": "H", "text": "t"}]}
+    doc.update(over)
+    return doc
+
+
+@pytest.mark.parametrize("bad", ["a\x00b", "\ud800"])
+def test_json_escaped_unstorable_refused(tmp_path, bad):
+    doc = _json_doc(articles=[{"key": "1", "heading": "H", "text": bad}])
+    path = write(tmp_path, json.dumps(doc))
+    raw = path.read_bytes()
+    assert b"\x00" not in raw
+    assert (b"\\u0000" if "\x00" in bad else b"\\ud800") in raw
+    with pytest.raises(SourceRefused) as error:
+        load_source_file(path)
+    assert error.value.reason == "unsupported_character"
+    assert "\x00" not in str(error.value)
+
+
+NUL = '"a\\0b"'
+
+
+@pytest.mark.parametrize("text", [
+    HEADER + f"{NUL}: x\narticles:\n  - {{key: '1', heading: H, text: t}}\n",
+    HEADER + f"articles:\n  - {{key: {NUL}, heading: H, text: t}}\n",
+    HEADER + f"articles:\n  - {{key: '1', heading: {NUL}, text: t}}\n",
+    HEADER + f"body: {NUL}\n",
+    HEADER.replace('"Titre (texte fictif)"', NUL) + "articles:\n  - {key: '1', heading: H, text: t}\n",
+    HEADER + f"extra: {NUL}\narticles:\n  - {{key: '1', heading: H, text: t}}\n",
+])
+def test_unstorable_string_anywhere_refused(tmp_path, text):
+    with pytest.raises(SourceRefused) as error:
+        load_source_file(write(tmp_path, text))
+    assert error.value.reason == "unsupported_character" and error.value.key is None
+
+
+@pytest.mark.parametrize("number", [".nan", ".NaN", ".inf", "-.inf", "+.inf", "1.0e+999"])
+@pytest.mark.parametrize("place", ["key", "title", "extra", "list"])
+def test_non_finite_numbers_refused(tmp_path, number, place):
+    art = "articles:\n  - {key: '1', heading: H, text: t}\n"
+    if place == "key":
+        text = HEADER + f"articles:\n  - {{key: {number}, heading: H, text: t}}\n"
+    elif place == "title":
+        text = HEADER.replace('"Titre (texte fictif)"', number) + art
+    elif place == "extra":
+        text = HEADER + f"extra: {number}\n" + art
+    else:
+        text = HEADER + f"extra: [1, {number}]\n" + art
+    with pytest.raises(SourceRefused) as error:
+        load_source_file(write(tmp_path, text))
+    assert error.value.reason == "non_finite_number"
+
+
+@pytest.mark.parametrize("place", ["title", "heading", "text"])
+def test_binary_tag_refused(tmp_path, place):
+    tag = "!!binary YQBi"
+    title = tag if place == "title" else '"T"'
+    heading = tag if place == "heading" else "H"
+    body = tag if place == "text" else "t"
+    text = HEADER.replace('"Titre (texte fictif)"', title) + f"articles:\n  - {{key: '1', heading: {heading}, text: {body}}}\n"
+    with pytest.raises(SourceRefused) as error:
+        load_source_file(write(tmp_path, text))
+    assert (error.value.reason, error.value.key) == ("unsupported_value", None)
+    assert "\x00" not in str(error.value)
+
+
+@pytest.mark.parametrize("value", [
+    "!!str x", "! x", "!!set {a}", "!!python/tuple [1]", "!foo x", "!foo {a: 1}", "!foo [1]",
+])
+def test_every_explicit_tag_refused(tmp_path, value):
+    text = HEADER + f"extra: {value}\narticles:\n  - {{key: '1', heading: H, text: t}}\n"
+    with pytest.raises(SourceRefused) as error:
+        load_source_file(write(tmp_path, text))
+    assert error.value.reason == "unsupported_value"
+
+
+@pytest.mark.parametrize("bad", [b"x", {1, 2}, bytearray(b"x"), object()])
+def test_walk_refuses_disallowed_types(bad):
+    for value in (bad, {"k": bad}, [bad], {"k": [bad]}):
+        with pytest.raises(SourceRefused) as error:
+            sources._refuse_unstorable(value)
+        assert error.value.reason == "unsupported_value"
+
+
+def test_walk_accepts_allowed_types():
+    sources._refuse_unstorable(
+        {"a": ["s", 1, 1.5, True, None, datetime.date(2020, 1, 1), datetime.datetime(2020, 1, 1), {"b": []}]})
+
+
+@pytest.mark.parametrize("word", ["NaN", "Infinity", "-Infinity"])
+def test_nan_word_as_text_loads(tmp_path, word):
+    text = HEADER + f"articles:\n  - {{key: '1', heading: H, text: {word}}}\n"
+    source, _ = load_source_file(write(tmp_path, text))
+    assert source.articles[0].text == word
+    doc = _json_doc(articles=[{"key": "1", "heading": "H", "text": word}])
+    source, _ = load_source_file(write(tmp_path, json.dumps(doc), "j.yaml"))
+    assert source.articles[0].text == word
+
+
+def test_json_bare_nan_token_is_not_a_number(tmp_path):
+    base = json.dumps(_json_doc())
+    with pytest.raises(SourceRefused) as error:
+        load_source_file(write(tmp_path, base.replace('"2018-08-01"', "NaN")))
+    assert error.value.reason == "invalid_source"
+    with pytest.raises(SourceRefused) as error:
+        load_source_file(write(tmp_path, base.replace('"key": "1"', '"key": NaN'), "k.yaml"))
+    assert error.value.reason == "bad_key"
+
+
+@pytest.mark.parametrize("raw", ["café".encode("latin-1"), b"\xed\xa0\x80", "title: x".encode("utf-16"), b"\xc3"])
+def test_non_utf8_bytes_refused(tmp_path, raw):
+    path = tmp_path / "b.yaml"
+    path.write_bytes(raw)
+    with pytest.raises(SourceRefused) as error:
+        load_source_file(path)
+    assert error.value.reason == "not_utf8"
