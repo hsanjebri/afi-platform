@@ -20,6 +20,13 @@ except importlib.metadata.PackageNotFoundError:
 
 MODULE = "proc_contracts"
 
+# History "notified" is an internal Telegram message to AFI staff (#47), not a BF18 notification of a decision:
+# audit treats the verb "notified" as BF18 (human validation required), so these rows are audited under
+# their own names.
+AUDIT_ACTION = {"notified": "proc_contracts.alert_message_sent",
+                "notify_failed": "proc_contracts.alert_message_failed"}
+CALCULATION = {"notified": "proc_contracts.notify_alerts", "notify_failed": "proc_contracts.notify_alerts"}
+
 
 def alert_history_key(history_id: int) -> str:
     return f"proc_contracts.alert_history:{history_id}"
@@ -55,7 +62,7 @@ def alert_history_event(alert: StoredAlert, row: AlertHistoryEntry, repaired: bo
     calculation = None
     if row.action != "acknowledged":
         calculation = audit.Calculation(
-            name="proc_contracts.sync_alerts", version=CODE_VERSION,
+            name=CALCULATION.get(row.action, "proc_contracts.sync_alerts"), version=CODE_VERSION,
             inputs={"as_of": at.date().isoformat(), "alert_key": alert.alert_key},
             output={"action": row.action})
     details: dict = {"history_id": row.id, "alert_key": alert.alert_key, "milestone": alert.milestone,
@@ -68,7 +75,8 @@ def alert_history_event(alert: StoredAlert, row: AlertHistoryEntry, repaired: bo
     return audit.AuditEvent(
         dedupe_key=alert_history_key(row.id), at=at,
         actor=row.by if row.by is not None else "system", actor_kind="user" if row.by is not None else "system",
-        module=MODULE, action=f"proc_contracts.alert_{row.action}", target=f"alert:{alert.id}",
+        module=MODULE, action=AUDIT_ACTION.get(row.action, f"proc_contracts.alert_{row.action}"),
+        target=f"alert:{alert.id}",
         sources=sources, calculation=calculation, details=details)
 
 

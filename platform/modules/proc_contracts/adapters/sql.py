@@ -242,6 +242,17 @@ class SqlRepository:
                 saved.append((alert, inserted))
         return saved
 
+    def append_alert_history(self, alert_id: int, entries: list[AlertHistoryEntry]) -> list[AlertHistoryEntry]:
+        """History rows only, in one transaction: the alert row is not rewritten, so an acknowledgement
+        made meanwhile is kept (notifications, #47)."""
+        rows = []
+        with _migrated(), self.engine.begin() as conn:
+            for e in entries:
+                values = e.model_dump(exclude={"id"}) | {"alert_id": alert_id}
+                new_id = conn.execute(insert(alert_history).values(**values).returning(alert_history.c.id)).scalar_one()
+                rows.append(e.model_copy(update={"id": new_id, "alert_id": alert_id}))
+        return rows
+
     def alert_history(self, alert_id: int) -> list[AlertHistoryEntry]:
         q = select(alert_history).where(alert_history.c.alert_id == alert_id).order_by(alert_history.c.id)
         with _migrated(), self.engine.connect() as conn:

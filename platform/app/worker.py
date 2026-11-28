@@ -89,9 +89,20 @@ def ping() -> str:
 def daily_alerts() -> dict:
     """Store today's alerts (proc_contracts.sync_alerts): new alerts, level changes and resolutions,
     with history. Only new alerts and level changes are published on the event bus
-    (proc_contracts.alert_raised). Nothing is sent to people: notifying stays a human decision (BF18)."""
-    from modules.proc_contracts.contract import sync_alerts
-    return sync_alerts().model_dump(mode="json")
+    (proc_contracts.alert_raised).
+
+    Then, once the sync is committed, one Telegram message per audience role for each new alert or level
+    change (proc_contracts.notify_alerts, #47): internal information to AFI staff that decides nothing (BF18).
+    A notification failure is logged and never undoes or blocks the sync."""
+    from modules.proc_contracts.contract import notify_alerts, sync_alerts
+    report = sync_alerts()
+    summary = report.model_dump(mode="json")
+    try:
+        summary["notifications"] = notify_alerts(report.as_of).model_dump(mode="json")
+    except Exception as e:  # class name only: messages can carry URLs or connection strings
+        log.warning("alert notifications failed: %s", type(e).__name__)
+        summary["notifications"] = None
+    return summary
 
 
 @celery.task(name="insights.nightly_summaries")

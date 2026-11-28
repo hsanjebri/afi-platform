@@ -30,6 +30,7 @@ dependencies = [
     "langgraph>=1.2.24,<2",
     "langchain-core>=1.8.5,<2",  # imported directly by modules/agent/isolation.py
     "pypdf>=4.3",
+    "httpx>=0.27",              # Telegram alert notifications (proc_contracts.adapters.telegram)
 ]
 
 [project.optional-dependencies]

@@ -98,3 +98,21 @@ def test_save_with_history_returns_inserted_ids(engine):
     again = repo.save_alerts_with_history([(a1, [])])                 # update without entry
     assert again[0][1] == []
     assert [a.id for a in repo.save_alerts([(alert("4"), [])])] != [None]
+
+
+def test_notifications_append_history_only_on_postgres(engine):
+    """#47: a send adds `notified` rows (16 characters at most) without rewriting the alert row."""
+    from modules.proc_contracts import notify
+    from modules.proc_contracts.adapters.fake_notifier import FakeNotifier
+    repo = SqlRepository(engine)
+    repo.replace_all(lots(), [])
+    sync_alerts(day(0), repo)
+    a = list_stored_alerts(n=1, repo=repo)[0]
+    acknowledge_alert(a.id, "Responsable achats", None, repo)
+    fake = FakeNotifier()
+    report = notify.notify_alerts(day(0), SqlRepository(engine), fake, sleep=lambda s: None)
+    assert report.sent == len(fake.sent) >= 2
+    again = notify.notify_alerts(day(0), SqlRepository(engine), fake, sleep=lambda s: None)
+    assert again.sent == 0                                          # same day: nothing twice
+    assert list_stored_alerts(n=1, repo=SqlRepository(engine))[0].status == "acknowledged"
+    assert [h.action for h in get_alert_history(a.id, SqlRepository(engine))] == ["raised", "acknowledged", "notified"]
