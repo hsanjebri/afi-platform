@@ -70,7 +70,7 @@ describe("blockingText", () => {
     const block = /^STEP: dict\[str, dict\[str, str\]\] = \{([\s\S]*?)^\}/m.exec(source);
     expect(block, "STEP = {...} not found in labels.py").not.toBeNull();
     const briefing = new Map<string, { fr: string; ar: string }>();
-    for (const m of block![1].matchAll(/"([a-z_]+)": \{"fr": "([^"]*)", "ar": "([^"]*)"\}/g)) {
+    for (const m of block![1].matchAll(/"([a-z_]+)": \{"fr": "([^"]*)", "ar": "([^"]*)"(?:, "en": "[^"]*")?\}/g)) {
       briefing.set(m[1], { fr: m[2], ar: m[3] });
     }
     for (const code of BLOCKING_STEPS) {
