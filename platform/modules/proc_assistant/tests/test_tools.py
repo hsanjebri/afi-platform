@@ -190,6 +190,18 @@ def test_blocking_step_prefers_remaining_bottleneck(world):
     assert "étape bloquante : étape non déterminée" in lines["AO 3"]
 
 
+def test_a_lot_whose_path_failed_has_an_undetermined_step(world, monkeypatch):
+    risk = risk_of(1, 0.9, step="opening")
+    entry = LotRiskStep(lot_id="1", risk=risk, critical_path=None, path_error="ZeroDivisionError")
+    monkeypatch.setattr(or_contract, "lot_risks_and_steps", lambda lot_ids, settings=None, lots=None, as_of=None:
+                        LotRiskStepBatch(lots=[entry], failed=[], run_info=run_info()))
+    world.risks = [risk]
+    line = lines_of(tools.lots_at_risk(language="fr"))[0]
+    assert "risque 90 %" in line
+    assert "étape bloquante : étape non déterminée" in line
+    assert "ouverture des offres" not in line
+
+
 def test_order_and_cap(world):
     # 13 at-risk lots: risks 0.92 down to 0.59, one tie broken by days_left then lot id
     world.risks = [risk_of(n, 0.95 - 0.03 * n) for n in range(1, 13)]
