@@ -4,7 +4,7 @@ import traceback
 import pytest
 from pydantic import ValidationError
 
-from kernel.data_levels import DATA_LEVELS, highest_level
+from kernel.data_levels import DATA_LEVELS, effective_level, highest_level
 from modules.guards import contract as guards
 from modules.ocr import contract as ocr
 from modules.ocr.contract import (
@@ -55,12 +55,16 @@ def _formatted(exc: BaseException) -> str:
     return "".join(traceback.format_exception(exc))
 
 
+def _expects_vision(level, kind) -> bool:
+    return highest_level([effective_level(level), *([guards.label_document(kind)] if kind else [])]) == "public"
+
+
 @pytest.mark.parametrize("level", DATA_LEVELS)
 def test_route_engine_by_declared_level(level):
     route = route_engine(level)
-    assert route.engine == "tesseract"
     assert route.level == level
-    assert route.leaves_platform is False
+    assert route.engine == ("vision" if level == "public" else "tesseract")
+    assert route.leaves_platform is (level == "public")
 
 
 def test_route_engine_undeclared_and_typed_levels():
@@ -69,11 +73,18 @@ def test_route_engine_undeclared_and_typed_levels():
     assert route_engine("public", "offer").level == "confidential"
     assert route_engine("public", "unknown_kind").level == "confidential"
     assert route_engine("internal", None).level == "internal"
+    for kind in (None, "legal_text", "tender_notice", "procurement_guide"):
+        route = route_engine("public", kind)
+        assert (route.engine, route.leaves_platform) == ("vision", True)
     for level in (None, *DATA_LEVELS):
-        for kind in (None, "legal_text", "offer", "unknown_kind"):
+        for kind in (None, "legal_text", "tender_notice", "procurement_guide", "offer", "unknown_kind"):
             route = route_engine(level, kind)
-            assert route.engine == "tesseract"
-            assert route.leaves_platform is False
+            vision = _expects_vision(level, kind)
+            assert route.engine == ("vision" if vision else "tesseract")
+            assert route.leaves_platform is vision
+    assert route_engine(None, "legal_text").engine == "tesseract"  # undeclared is confidential
+    assert route_engine("internal", "legal_text").engine == "tesseract"
+    assert route_engine("public", "offer").engine == "tesseract"  # the type's level wins
 
 
 DOCUMENT_TYPES = (  # the guards document labels (not exported by its contract, so listed here)
@@ -85,7 +96,10 @@ DOCUMENT_TYPES = (  # the guards document labels (not exported by its contract, 
 
 @pytest.mark.parametrize("kind", DOCUMENT_TYPES)
 def test_route_engine_every_document_type(kind):
-    assert route_engine("public", kind).level == guards.label_document(kind)
+    route = route_engine("public", kind)
+    assert route.level == guards.label_document(kind)
+    assert route.engine == ("vision" if route.level == "public" else "tesseract")
+    assert route.leaves_platform is (route.engine == "vision")
     assert route_engine(None, kind).level == highest_level(["confidential", guards.label_document(kind)])
 
 

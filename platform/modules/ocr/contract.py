@@ -1,14 +1,14 @@
-"""ocr: reads a scanned document (PNG, JPEG, TIFF, PDF) given as bytes, with Tesseract, inside the platform.
+"""ocr: reads a scanned document (PNG, JPEG, TIFF, PDF) given as bytes: Tesseract inside the platform, and for a public scan the platform's image reading.
 
 Guarantees (R1 to R9), one line each:
-- R1: no model call at any level; the module imports no model or network client
+- R1: no model call unless the effective level is public; then only through the platform's model gateway, from one file, and no other model or network client is imported
 - R2: scan bytes go only to local processes the platform starts (the OCR worker and three tools), never through a shell
-- R3: the engine is chosen by code from the declared level (always `tesseract`, nothing leaves the platform)
-- R4: every result records engine, engine version, languages and confidence; every page records its confidence
+- R3: the engine is chosen by code from the effective level (`vision` for public only, else `tesseract` and nothing leaves the platform); every vision failure falls back to Tesseract for that page, with its reason
+- R4: every result records engine, engine version, languages and confidence; every page records its engine, and its confidence (none for a vision page) and model
 - R5: a read is bounded in time (deadline and kill grace), memory and size; errors are documented (R5a to R5d)
 - R6: every file a read creates lives in a private temporary directory removed before the call returns
 - R7: no log record and no error carries scan content or metadata; errors carry codes and page numbers only
-- R8: OCR output is untrusted data: `trust="untrusted"`, text and measures only, wrapped by `for_model()`
+- R8: OCR output is untrusted data: `trust="untrusted"`, text and measures only, wrapped by `for_model()`; a vision page always needs review
 - R9: nothing is downloaded at run time; Tesseract (`ara`, `fra`) and Poppler are installed at build time
 
 The thresholds (`LOW_CONFIDENCE`, `ARABIC_SCRIPT_SHARE`, the limits) are internal rules, not legal ones.
@@ -253,16 +253,20 @@ class OcrEngineFailed(OcrError):
 
 
 def route_engine(level: DataLevel | None, document_type: str | None = None) -> EngineRoute:
-    """Engine by code from the declared level: `tesseract` for every level, nothing leaves the platform.
+    """Engine by code from the effective level: `vision` only for `public`, else `tesseract` (nothing leaves).
     The level is the highest of the declared one and the document type's (unknown type: confidential)."""
     levels = [effective_level(level)]
     if document_type:
         levels.append(guards.label_document(document_type))
-    return EngineRoute(engine="tesseract", level=highest_level(levels))
+    effective = highest_level(levels)
+    if effective == "public":
+        return EngineRoute(engine="vision", level=effective, leaves_platform=True)
+    return EngineRoute(engine="tesseract", level=effective)
 
 
 def read_scan(request: ScanRequest) -> OcrResult:
-    """Read a scanned document with Tesseract; raises `ScanRejected`, `OcrEngineUnavailable`,
+    """Read a scanned document with Tesseract, or page by page with the platform's image reading when the
+    effective level is public (Tesseract is the fallback, never an error); raises `ScanRejected`, `OcrEngineUnavailable`,
     `OcrEngineFailed` or `OcrTimeout`, never anything carrying scan content."""
     from modules.ocr import service
     return service.read_scan(request)

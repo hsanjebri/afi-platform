@@ -59,30 +59,65 @@ def _sources() -> list[Path]:
 # ---- R1 ----------------------------------------------------------------------------------------------------------
 
 
+def _contract_function_names() -> list[str]:
+    names = [n for n in dir(inference) if callable(getattr(inference, n)) and not n.startswith("_")
+             and getattr(getattr(inference, n), "__module__", "") == "modules.inference.contract"
+             and not isinstance(getattr(inference, n), type)]
+    assert {"generate", "stream", "decide", "embed", "transcribe", "speak", "read_image"} <= set(names)
+    return names
+
+
 @pytest.mark.parametrize("level,document_type", [
-    (None, None), ("public", None), ("internal", None), ("confidential", None), ("personal", None),
-    ("public", "offer"),
+    (None, None), ("internal", None), ("confidential", None), ("personal", None),
+    ("public", "offer"), ("public", "estimate"), ("public", "unknown_type"), ("internal", "tender_notice"),
 ])
-def test_read_scan_never_calls_inference_at_any_level(tmp_path, monkeypatch, level, document_type):
+def test_read_scan_never_calls_inference_unless_public(tmp_path, monkeypatch, level, document_type):
     calls: list[str] = []
 
     def patched(name):
         def fail(*args, **kwargs):
             calls.append(name)
-            raise AssertionError(f"inference.{name} must never be called by ocr")
+            raise AssertionError(f"inference.{name} must not be called for a non-public scan")
         return fail
 
-    names = [n for n in dir(inference) if callable(getattr(inference, n)) and not n.startswith("_")
-             and getattr(getattr(inference, n), "__module__", "") == "modules.inference.contract"
-             and not isinstance(getattr(inference, n), type)]
-    assert {"generate", "stream", "decide", "embed", "transcribe", "speak"} <= set(names)
-    for name in names:
+    for name in _contract_function_names():
         monkeypatch.setattr(inference, name, patched(name))
     result = service.read_scan(
         ScanRequest(content=_png(), level=level, document_type=document_type),
         limits=_limits(), resolve=_tools(tmp_path))
     assert result.engine == "tesseract"
+    assert result.source == "ocr:tesseract"
+    assert all(page.fallback is None and page.engine == "tesseract" for page in result.pages)
     assert calls == []
+
+
+def test_public_read_calls_only_image_reading(tmp_path, monkeypatch):
+    calls: list[str] = []
+
+    def recording(name, reply):
+        def call(*args, **kwargs):
+            calls.append(name)
+            return reply(*args, **kwargs)
+        return call
+
+    def read_image(request):
+        return inference.ImageReading(
+            task=request.task, text="texte invente",
+            usage=inference.CallUsage(provider="fake", model="vision-model", latency_ms=1, trace_id="t"))
+
+    task = inference.TaskSpec(task="ocr.read_page", operation="read_image", priority="background",
+                              model="a.vision")
+    model = inference.ModelSpec(id="a.vision", provider="fake", name="n", clearance="public",
+                                operations=["read_image"], enabled=True)
+    replies = {"list_tasks": lambda: [task], "list_models": lambda: [model], "read_image": read_image}
+    for name in _contract_function_names():
+        monkeypatch.setattr(inference, name, recording(name, replies.get(name, lambda *a, **k: 1 / 0)))
+    result = service.read_scan(ScanRequest(content=_png(), level="public"), limits=_limits(),
+                               resolve=_tools(tmp_path))
+    assert result.engine == "vision"
+    assert result.pages[0].text == "texte invente"
+    assert "read_image" in calls
+    assert set(calls) <= {"list_tasks", "list_models", "read_image"}
 
 
 _CLIENTS = r"openai|anthropic|ollama|langchain|httpx|requests|urllib|socket|http\.client"
