@@ -346,6 +346,73 @@ def _preparation_checklist(doc, f: dict) -> None:
     if f.get("observations"):
         doc.add_paragraph(f["observations"])
 
+FORMAL_NOTICE_BASIS = "Base : clauses du marché (contractuel). Seuils d'analyse internes, à valider par l'AFI."
+FORMAL_NOTICE_RECOMMENDED = "L'analyse d'exécution recommande de préparer une mise en demeure."
+FORMAL_NOTICE_REQUESTED = ("Ce courrier est préparé à la demande d'une personne ; l'analyse recommande d'abord "
+                           "un planning de rattrapage.")
+FORMAL_NOTICE_NO_DEDUCTION = "Ce courrier n'opère aucune retenue."
+FORMAL_NOTICE_CLOSING = "Ce courrier est un projet : Rassed n'envoie rien ; une personne le signe et l'envoie."
+NOT_COMPUTABLE = "non calculable"
+
+
+def _pct_fr(value) -> str:
+    return str(value).replace(".", ",") + " %"
+
+
+def _days(n: int) -> str:
+    return f"{n} jour{'s' if n > 1 else ''}"
+
+
+def _notice_exposure(exposure: dict) -> list[str]:
+    """The indicative penalty, as the analysis computed it. A penalty that cannot be computed is never shown as 0."""
+    if exposure.get("penalty") is None:
+        return [str(exposure["message"])]
+    lines = [f"À titre indicatif, si le retard projeté se confirmait ({_days(int(exposure['days']))}), la pénalité "
+             f"serait estimée à {_money(exposure['penalty'])}"
+             + (" (plafonnée à 5 %)" if exposure.get("capped") else "") + " (simulé). " + FORMAL_NOTICE_NO_DEDUCTION]
+    if exposure.get("formula"):
+        lines.append(f"Calcul : {exposure['formula']}")
+    return lines
+
+
+def _formal_notice(doc, f: dict) -> None:
+    doc.add_paragraph(f"À : {f.get('supplier') or 'Titulaire du marché'}")
+    doc.add_paragraph(f"Copie : {f.get('recipient') or 'Service des marchés'}")
+    doc.add_paragraph(f"Objet : {f.get('subject') or 'Mise en demeure'}")
+    if f.get("sample"):
+        doc.add_paragraph("Données d'exécution d'exemple (simulé) : ce courrier sert de démonstration.")
+    doc.add_paragraph(f"Mise en demeure — marché {f['contract_ref']} ({f['tender_label']})")
+    doc.add_paragraph("Madame, Monsieur,")
+    delay = f["projected_delay_days"]
+    past = f["days_past_end"]
+    end = _date_fr(f["contractual_end"]) + (f" (dépassée de {_days(int(past))})" if f["contractual_late"] and past else "")
+    table = doc.add_table(rows=0, cols=2)
+    for label, value in (
+        ("Situation au", _date_fr(f["as_of"])),
+        ("Délai consommé", _pct_fr(f["time_consumed"])),
+        ("Avancement physique", _pct_fr(f["physical_progress"])),
+        ("Écart (délai − avancement)", f"{str(f['gap_points']).replace('.', ',')} points"),
+        ("Situation", f"{f['status_label']} — {f['status_rule']}"),
+        ("Fin contractuelle", end),
+        ("Retard projeté", NOT_COMPUTABLE if delay is None else _days(int(delay))),
+        ("Fin projetée", NOT_COMPUTABLE if not f["projected_end"] else _date_fr(f["projected_end"])),
+    ):
+        cells = table.add_row().cells
+        cells[0].text, cells[1].text = label, value
+    for line in _notice_exposure(f["exposure"]):
+        doc.add_paragraph(line)
+    doc.add_paragraph(FORMAL_NOTICE_RECOMMENDED if f["recommended"] else FORMAL_NOTICE_REQUESTED)
+    doc.add_paragraph(f"Nous vous demandons de nous remettre un planning de rattrapage daté dans un délai de "
+                      f"{BLANK}.")
+    for rec in f["recommendations"]:
+        doc.add_paragraph(f"{rec['text']} (recommandation)")
+    doc.add_paragraph(FORMAL_NOTICE_BASIS)
+    doc.add_paragraph(str(f["threshold_note"]))
+    if f.get("extra_paragraph"):
+        doc.add_paragraph(f["extra_paragraph"])
+    doc.add_paragraph(FORMAL_NOTICE_CLOSING)
+    doc.add_paragraph("Veuillez agréer, Madame, Monsieur, l'expression de nos salutations distinguées.")
+
 
 WEEKLY_SCOPE_NOTE = ("Note préparée par code chaque lundi. Les lignes « simulé » reposent sur des contrats d'exemple "
                      "ou sur un calendrier supposé : ce ne sont pas des données de l'AFI. Rien n'est envoyé ni "
@@ -431,7 +498,8 @@ def build_docx(draft: Draft) -> bytes:
     _banner(doc, draft)
     {"reminder_letter": _reminder, "penalty_letter": _penalty, "opening_checklist": _opening_checklist,
      "opening_minutes": _opening_minutes, "dg_synthesis": _dg_synthesis,
-     "preparation_checklist": _preparation_checklist, "weekly_brief": _weekly_brief}[draft.kind](doc, draft.fields)
+     "preparation_checklist": _preparation_checklist, "weekly_brief": _weekly_brief,
+     "formal_notice": _formal_notice}[draft.kind](doc, draft.fields)
     _banner(doc, draft)
     out = io.BytesIO()
     doc.save(out)
