@@ -2,6 +2,7 @@
 
 import { useId, useState, useTransition } from "react";
 import { useLocale, useTranslations } from "next-intl";
+import { ConsoleIcon } from "@/components/console-icons";
 import { lotNumber } from "@/lib/dashboard";
 import { EXTRA_PER_WEEK, FASTER_EVALUATION, SESSION_KINDS, percent, type SessionKind } from "@/lib/seances";
 import { runWhatIf, type WhatIfOutcome } from "./actions";
@@ -13,7 +14,16 @@ interface Props {
   boardCapacity: number;
 }
 
-/** Two sliders and one button: the scenario runs on the server (POST /or/what-if); nothing is booked. */
+function range(min: number, max: number, step = 1): number[] {
+  const out: number[] = [];
+  for (let v = min; v <= max; v += step) out.push(v);
+  return out;
+}
+
+/**
+ * Two scenario cards (extra sessions per week, faster evaluation) and one button: the scenario runs on the server
+ * (POST /or/what-if); nothing is booked. Choices are radio groups shown as chips.
+ */
 export function WhatIfPanel({ asOf, horizonDays, commissionCapacity, boardCapacity }: Props) {
   const t = useTranslations("seances.whatIf");
   const tLot = useTranslations("dashboard");
@@ -25,8 +35,7 @@ export function WhatIfPanel({ asOf, horizonDays, commissionCapacity, boardCapaci
   const [ran, setRan] = useState<{ extra: number; kind: SessionKind; faster: number } | null>(null);
   const [pending, start] = useTransition();
   const baseId = useId();
-  const extraId = `${baseId}-extra`;
-  const fasterId = `${baseId}-faster`;
+
   const num = new Intl.NumberFormat(locale === "ar" ? "ar-TN" : "fr-TN", { maximumFractionDigits: 1 });
   const lotName = (id: string) => {
     const n = Number(id.split(".")[0]);
@@ -51,61 +60,93 @@ export function WhatIfPanel({ asOf, horizonDays, commissionCapacity, boardCapaci
     });
   }
 
+  function reset() {
+    setExtra(0);
+    setFaster(0);
+    setOutcome(null);
+    setRan(null);
+  }
+
+  const chips = (name: string, values: number[], current: number, set: (v: number) => void, label: (v: number) => string) => (
+    <div className="wi-chips" role="radiogroup">
+      {values.map((v) => (
+        <label key={v} className={`wi-chip${v === current ? " is-on" : ""}`}>
+          <input type="radio" name={name} value={v} checked={v === current} onChange={() => set(v)} />
+          {label(v)}
+        </label>
+      ))}
+    </div>
+  );
+
   return (
-    <section className="panel whatif" aria-labelledby={`${baseId}-title`}>
-      <h2 id={`${baseId}-title`}>{t("title")}</h2>
-      <p className="muted whatif-intro">{t("intro")}</p>
-      <div className="whatif-controls">
-        <div className="whatif-control">
-          <label htmlFor={extraId} className="whatif-name">
+    <section className="panel whatif wi" aria-labelledby={`${baseId}-title`}>
+      <header className="wi-head">
+        <span className="wi-head-icon" aria-hidden="true">
+          <ConsoleIcon name="idea" size={22} />
+        </span>
+        <div>
+          <h2 id={`${baseId}-title`}>{t("title")}</h2>
+          <p className="muted">{t("intro")}</p>
+        </div>
+      </header>
+
+      <div className="wi-body">
+        <fieldset className="wi-card">
+          <legend className="wi-card-title">
+            <ConsoleIcon name="sessions" size={18} />
             {t("extraLabel")}
-          </label>
-          <fieldset className="whatif-kind">
-            <legend className="plan-sr">{t("kindLegend")}</legend>
+          </legend>
+          <span className="wi-sub">{t("kindLegend")}</span>
+          <div className="wi-segment" role="radiogroup">
             {SESSION_KINDS.map((k) => (
-              <label key={k}>
+              <label key={k} className={`wi-seg${kind === k ? " is-on" : ""}`}>
                 <input type="radio" name={`${baseId}-kind`} value={k} checked={kind === k} onChange={() => setKind(k)} />
                 {t(`kind.${k}`)}
               </label>
             ))}
-          </fieldset>
-          <input
-            id={extraId}
-            type="range"
-            min={EXTRA_PER_WEEK.min}
-            max={EXTRA_PER_WEEK.max}
-            step={1}
-            value={extra}
-            onChange={(e) => setExtra(Number(e.target.value))}
-            aria-valuetext={t("extraValue", { count: extra })}
-          />
-          <output htmlFor={extraId} className="whatif-value">
-            {t("extraValue", { count: extra })}
-          </output>
-        </div>
-        <div className="whatif-control">
-          <label htmlFor={fasterId} className="whatif-name">
+          </div>
+          {chips(`${baseId}-extra`, range(EXTRA_PER_WEEK.min, EXTRA_PER_WEEK.max), extra, setExtra, (v) =>
+            t("extraValue", { count: v }),
+          )}
+        </fieldset>
+
+        <fieldset className="wi-card">
+          <legend className="wi-card-title">
+            <ConsoleIcon name="progress" size={18} />
             {t("fasterLabel")}
-          </label>
-          <input
-            id={fasterId}
-            type="range"
-            min={FASTER_EVALUATION.min}
-            max={FASTER_EVALUATION.max}
-            step={FASTER_EVALUATION.step}
-            value={faster}
-            onChange={(e) => setFaster(Number(e.target.value))}
-            aria-valuetext={t("fasterValue", { pct: faster })}
-          />
-          <output htmlFor={fasterId} className="whatif-value">
-            {t("fasterValue", { pct: faster })}
-          </output>
+          </legend>
+          <span className="wi-sub">{t("fasterValue", { pct: faster })}</span>
+          {chips(
+            `${baseId}-faster`,
+            range(FASTER_EVALUATION.min, FASTER_EVALUATION.max, FASTER_EVALUATION.step),
+            faster,
+            setFaster,
+            (v) => (v === 0 ? t("fasterValue", { pct: 0 }) : `−${v} %`),
+          )}
+        </fieldset>
+
+        <div className="wi-run">
+          <span className="wi-sub">{t("scenarioTitle")}</span>
+          <p className="wi-scenario">
+            {neutral
+              ? t("neutral")
+              : t("scenario", {
+                  kind: t(`kind.${kind}`),
+                  extra: t("extraValue", { count: extra }),
+                  faster: t("fasterValue", { pct: faster }),
+                })}
+          </p>
+          <button type="button" className="button wi-go" onClick={simulate} disabled={pending || neutral}>
+            <ConsoleIcon name="execution" size={18} />
+            {pending ? t("running") : t("run")}
+          </button>
+          {!neutral && (
+            <button type="button" className="wi-reset" onClick={reset}>
+              {t("reset")}
+            </button>
+          )}
         </div>
-        <button type="button" className="button" onClick={simulate} disabled={pending || neutral}>
-          {pending ? t("running") : t("run")}
-        </button>
       </div>
-      {neutral && !outcome && <p className="muted whatif-hint">{t("neutral")}</p>}
 
       <div aria-live="polite">
         {outcome && !outcome.ok && (
@@ -114,32 +155,33 @@ export function WhatIfPanel({ asOf, horizonDays, commissionCapacity, boardCapaci
           </p>
         )}
         {outcome?.ok && ran && (
-          <div className="whatif-result">
-            <p className="whatif-scenario">
+          <div className="wi-result">
+            <p className="wi-result-title">
               {t("scenario", {
                 kind: t(`kind.${ran.kind}`),
                 extra: t("extraValue", { count: ran.extra }),
                 faster: t("fasterValue", { pct: ran.faster }),
               })}
             </p>
-            <dl className="whatif-figures">
-              <div>
+            <dl className="wi-kpis">
+              <div className={outcome.summary.saved.length > 0 ? "is-good" : ""}>
                 <dt>{t("savedLots")}</dt>
-                <dd className={outcome.summary.saved.length > 0 ? "whatif-good" : undefined}>{outcome.summary.saved.length}</dd>
+                <dd>{outcome.summary.saved.length}</dd>
               </div>
               <div>
                 <dt>{t("expiredPlan")}</dt>
                 <dd>
                   <bdi dir="ltr">
-                    {outcome.summary.expiredOld} → {outcome.summary.expiredNew}
+                    {outcome.summary.expiredOld} <span aria-hidden="true">→</span> {outcome.summary.expiredNew}
                   </bdi>
                 </dd>
               </div>
-              <div>
+              <div className={outcome.summary.expectedNew < outcome.summary.expectedOld ? "is-good" : ""}>
                 <dt>{t("expected")}</dt>
                 <dd>
                   <bdi dir="ltr">
-                    {num.format(outcome.summary.expectedOld)} → {num.format(outcome.summary.expectedNew)}
+                    {num.format(outcome.summary.expectedOld)} <span aria-hidden="true">→</span>{" "}
+                    {num.format(outcome.summary.expectedNew)}
                   </bdi>
                 </dd>
               </div>

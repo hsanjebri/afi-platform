@@ -29,7 +29,7 @@ export function RassedNav() {
       <ul>
         {SCREENS.map((screen) => (
           <li key={screen.href}>
-            <Link href={screen.href} aria-current={isCurrent(pathname, screen.href) ? "page" : undefined}>
+            <Link href={screen.href} title={t(screen.key)} aria-current={isCurrent(pathname, screen.href) ? "page" : undefined}>
               <ConsoleIcon name={screen.icon} />
               <span>{t(screen.key)}</span>
             </Link>

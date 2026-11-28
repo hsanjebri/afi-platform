@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { cookies } from "next/headers";
 import { getLocale, getTranslations } from "next-intl/server";
 import { signOut } from "@/app/[locale]/sign-in/actions";
 import { Link, redirect } from "@/i18n/navigation";
@@ -9,6 +10,8 @@ import { AfiLogo } from "./afi-logo";
 import { ConsoleIcon } from "./console-icons";
 import { LocaleSwitcher } from "./locale-switcher";
 import { Notice } from "./notice";
+import { SIDEBAR_COOKIE } from "@/lib/sidebar";
+import { SidebarToggle } from "./sidebar-toggle";
 
 const TIME_ZONE = "Africa/Tunis";
 
@@ -60,9 +63,10 @@ export async function ConsoleShell({
     timeZone: TIME_ZONE,
   }).format(now);
   const otherAreas = openAreas(user.roles).filter((a) => a !== area);
+  const collapsed = (await cookies()).get(SIDEBAR_COOKIE)?.value === "collapsed";
 
   return (
-    <div className="console">
+    <div className={`console${collapsed ? " is-collapsed" : ""}`}>
       <aside className="sidebar">
         <Link href={`/${area}`} className="sidebar-brand">
           <AfiLogo alt={t("app.tagline")} />
@@ -107,6 +111,7 @@ export async function ConsoleShell({
       </aside>
       <div className="workspace">
         <header className="topbar">
+          <SidebarToggle collapsed={collapsed} labels={{ collapse: t("shell.collapse"), expand: t("shell.expand") }} />
           <div className="topbar-heading">
             <h1>
               <span className="greeting">{greeting}</span> <strong>{user.display_name}</strong>
