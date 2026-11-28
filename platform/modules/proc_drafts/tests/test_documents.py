@@ -78,6 +78,12 @@ def test_penalty_letter_table_and_sample_label():
     assert "Titulaire S-01" in text
 
 
+def test_penalty_letter_shows_paid_and_remaining_when_given():
+    assert "Reste à payer" not in text_of(penalty())  # older drafts without payments still build
+    text = text_of(penalty(paid="1080000", remaining_to_pay="120000", beyond_remaining="0"))
+    assert "Déjà payé" in text and "1 080 000,000 TND" in text and "120 000,000 TND" in text
+
+
 def test_capped_penalty_is_marked():
     assert "60 000,000 TND (plafonnée)" in text_of(penalty(penalty=60000, capped=True))
 
