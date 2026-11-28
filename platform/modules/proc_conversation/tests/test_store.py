@@ -168,3 +168,23 @@ def test_ttl_setting_bounds():
             ConversationSettings(ttl_minutes=bad)
     assert ConversationSettings(ttl_minutes=1).ttl_minutes == 1
     assert ConversationSettings(ttl_minutes=1440).ttl_minutes == 1440
+
+
+@pytest.mark.parametrize("owner, cid", [
+    ("bad:owner", OTHER_ID), ("", OTHER_ID), ("o" * 65, OTHER_ID),
+    (OWNER, "a:" + "b" * 20), (OWNER, "short"), (OWNER, "x" * 23), (OWNER, ""),
+])
+def test_save_and_forget_refuse_malformed_ids(clock, owner, cid):
+    """Malformed ids: save writes nothing, forget deletes nothing, neither raises (plan: a refused key is a no-op)."""
+    writes, deletes = [], []
+    real = service.store()
+    real_put, real_delete = real.put, real.delete
+    real.put = lambda *a, **k: (writes.append(a), real_put(*a, **k))[1]
+    real.delete = lambda *a, **k: (deletes.append(a), real_delete(*a, **k))[1]
+    survivor = service.begin("legal", OWNER, None)
+    service.save("legal", OWNER, survivor.conversation_id, _state())
+    writes.clear()
+    service.save("legal", owner, cid, _state())
+    service.forget("legal", owner, cid)
+    assert writes == [] and deletes == []
+    assert service.begin("legal", OWNER, survivor.conversation_id).continued is True

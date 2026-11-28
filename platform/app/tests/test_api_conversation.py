@@ -82,3 +82,13 @@ def test_reset_forbidden_without_read_role(monkeypatch, role):
 def test_reading_roles_can_reset(monkeypatch, role):
     client, _ = signed_in_client(app, monkeypatch, [role])
     assert client.post(URL, json=_body()).status_code == 204
+
+
+def test_reset_briefing_forgets_only_briefing(monkeypatch):
+    client, user = signed_in_client(app, monkeypatch, ["director_general"])
+    contract.save("legal", user.id, CONVERSATION_ID, STATE)
+    contract.save("briefing", user.id, CONVERSATION_ID, STATE)
+    r = client.post(URL, json=_body("briefing"))
+    assert r.status_code == 204 and r.content == b""
+    assert not _remembered(user.id, "briefing")
+    assert _remembered(user.id, "legal")

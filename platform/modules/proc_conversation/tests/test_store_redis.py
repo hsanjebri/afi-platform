@@ -95,3 +95,13 @@ def test_unreachable_redis_answers_within_bound(monkeypatch, prefix):
     service.save("legal", OWNER, turn.conversation_id, ConversationState(tender=5))
     assert time.monotonic() - started < 1.0
     assert turn.continued is False and turn.state == ConversationState()
+
+
+def test_blackholed_redis_answers_within_bound(monkeypatch, prefix):
+    """A non-routable address swallows the connection: the configured timeout still bounds the answer."""
+    hole = RedisConversationStore("redis://10.255.255.1:6379/0", prefix=prefix, timeout_s=0.3)
+    monkeypatch.setattr(service, "store", lambda: hole)
+    started = time.monotonic()
+    turn = service.begin("legal", OWNER, "G" * 22)
+    assert time.monotonic() - started < 3.0
+    assert turn.continued is False and turn.state == ConversationState()

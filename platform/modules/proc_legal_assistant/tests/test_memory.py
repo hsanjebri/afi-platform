@@ -301,3 +301,21 @@ def test_section_literals_match_conversation_refs():
     assert set(typing.get_args(models.Section)) == set(typing.get_args(conversation.LegalSectionRef))
     assert set(typing.get_args(models.Nature)) == set(typing.get_args(conversation.NatureRef))
     assert set(typing.get_args(models.Category)) == set(typing.get_args(conversation.CategoryRef))
+
+
+def test_continuation_naming_a_tender_does_not_require_procedure():
+    cid = start("Quelle procédure pour 350 000 DT, fournitures informatiques, et que dit l'article 50 ?")
+    assert state_of(cid).sections == ("article", "procedure")
+    answer = turn("Et pour le marché 15 ?", cid)
+    assert answer.outcome == "answered", answer
+    assert "procedure" not in answer.sections
+    assert state_of(cid).tender == 15
+
+
+def test_continuation_naming_an_article_does_not_require_procedure():
+    cid = start("Marché 12 : quelle procédure pour 350 000 DT ?")
+    assert state_of(cid).sections == ("tender", "procedure")
+    answer = turn("Et l'article 50 ?", cid)
+    assert answer.outcome == "answered", answer
+    assert "procedure" not in answer.sections
+    assert state_of(cid).article == "50"
