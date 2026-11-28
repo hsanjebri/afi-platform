@@ -174,6 +174,25 @@ Computed lines are capped at `MAX_LINES = 10`; « non calculable » lines are ne
 truncated a last code-written line states how many lines of each kind were left out. No tool output field is a bare
 number, so no tool fact ever has the display of a number the user typed.
 
+**Required facts (build amendment A1).** The skeleton marks a fact required when it is issued at a path listed in
+`required_fields` (`modules/agent/placeholders.py:257`), and the validator requires only issued required facts
+(`modules/agent/graph.py:286`, `placeholders.py:346-348`). A tool that returns no line (`open_portfolio`, an unknown
+tender, nothing at risk) therefore issues only the `summary` fact, and a draft carrying that token is valid. Every
+`ToolSpec` keeps `required_fields=["summary", "items.line"]`. Independently of `required_fields`, the grounding
+check requires every issued tool fact to appear in a delivered model reply (`missing_tool_fact`, step 1), so a
+code-built line can never be left out of an answer even if a later spec drops a required path.
+
+**Caps on every list (build amendment A2).** Every tool that lists items caps its computed lines at
+`MAX_LINES = 10` and, when it cuts, adds a last code-written line « Non listés : <k> » (`ar` equivalent) naming the
+count left out per kind; this keeps every output under the skeleton's `MAX_FACTS = 200`. `lots_at_risk` keeps its
+own rule: « non calculable » lines first, never cut (see "At risk, and incomplete data").
+
+**Counts and wording (build amendments A3, A4, A7).** Counts are counts of lots and say so: « lots » in French,
+the Arabic word for lot in Arabic (colon style « عدد الأقساط المعرضة للخطر : <k> », which avoids number
+agreement); a count of lots is never called « marchés ». Non-computable lines sort by (tender number, lot index),
+numerically, a lot without index first. `what_if_evaluation` lists only lots whose risk changed; expected
+expirations are written by code with one decimal and a period.
+
 **Tool calling convention.** Each tool function takes expanded keyword arguments, one per field of its input
 model, exactly as `modules/agent/tools.py:155` calls it, and returns a `BriefingOutput`:
 
@@ -284,7 +303,8 @@ construction (each starts with its lot label), so token sharing loses nothing.
    (`source="user"`): `user_number_in_reply`. Rationale: a number typed by the user may appear only when a tool
    returned it as a fact of its output, and no tool here returns a bare number (every output field is a
    composite code line), so a user number in the reply is never grounded; a tender the user asked about is named
-   only through a code line such as « AO 901 : marché introuvable ».
+   only through a code line such as « AO 901 : marché introuvable ». Every tool fact must be located at least once:
+   a tool fact never located gives `missing_tool_fact` (build amendment A1).
 2. Outside the located spans: any character of Unicode category `Nd` or `No`: `unmatched_digit`.
 3. **Separators.** `SEPARATORS` = every character of `WHITESPACE_OK` (`modules.agent.contract`), every character
    of Unicode category `Zs`, and tab. Every adjacency rule below (4c, 5, 6) treats any run of `SEPARATORS`
@@ -503,6 +523,12 @@ reach an external model through them. Tools copy no `awardee`, `amount_tnd`, `ob
   Tunisian, Arabic script). `modules/proc_assistant/tests/test_languages.py`;
   `test_briefing_end_to_end.py::test_arabizi_question_gets_tunisian_prompt_and_arabic_labels`.
 
+- G17. A delivered model reply shows every fact a tool issued (every code-built line and the summary), whether or
+  not the path is in `required_fields`; a tool that returns no line requires only its summary.
+  `modules/proc_assistant/tests/test_grounding.py::test_missing_tool_fact`;
+  `app/tests/test_briefing_end_to_end.py::test_portfolio_summary_only_answer_is_accepted`,
+  `::test_reply_omitting_a_line_is_replaced`.
+
 ## Work units
 
 Every unit runs from `platform/` with the dispatcher's venv and services. No unit installs anything. No issue
@@ -604,7 +630,8 @@ five files are accepted where the extra files are scaffolding or one-line edits 
   `platform/modules/proc_assistant/tests/test_grounding_allow.py`
 - **Change:** `grounding.py`: `SEPARATORS` (Approach step 3, built from `modules.agent.contract.WHITESPACE_OK`),
   `PROBLEM_KINDS` = (`unmatched_digit`, `user_number_in_reply`, `number_word`, `vague_quantity`,
-  `count_article`, `measured_claim`, `unit_after_value`, `sign_before_value`, `word_between_values`) and
+  `count_article`, `measured_claim`, `unit_after_value`, `sign_before_value`, `word_between_values`,
+  `missing_tool_fact`) and
   `grounding_problems(text: str, facts: Sequence[Fact]) -> list[str]` implementing steps 1 to 6, calling
   `numerals.word_problems` on each segment between spans and `numerals` normalisation for the unit and sign
   words of step 5. Imports `modules.agent.contract` only across modules. Pure: no I/O, no logging.
@@ -617,7 +644,9 @@ five files are accepted where the extra files are scaffolding or one-line edits 
     (`<fact> يوما`, `<fact> وبالمئة`); `test_unmatched_digit_*` (ASCII, Arabic-Indic, superscript);
     `test_user_number_in_reply_is_rejected` and the leftmost-longest case (user `"901"` inside `"AO 901, lot 1 :
     ..."` not reported); `test_reviewer_examples_through_grounding` (the four reviewer sentences placed around
-    required facts give `number_word`); a number word right after a span and right before one is still found
+    required facts give `number_word`); `test_missing_tool_fact` (a reply omitting one of three issued tool facts
+    gives `missing_tool_fact`; a summary-only output whose reply shows the summary gives `[]`); a number word right
+    after a span and right before one is still found
     (segments end at spans); the returned list is sorted and unique.
   - `tests/test_grounding_allow.py::test_ordinary_sentences_pass`: the fixed list of ordinary sentences of the
     Approach ("Over-rejection is measured"), each placed around tool facts, gives `[]`; the list has at least
@@ -704,6 +733,26 @@ five files are accepted where the extra files are scaffolding or one-line edits 
 - **Done when:** `pytest modules/proc_assistant/tests/test_tools.py modules/proc_assistant/tests/test_code_answer.py -rs`
   and `lint-imports` are green.
 
+### U3b: Tools amendments (after the U3 build)
+
+- **Module:** `platform/modules/proc_assistant`
+- **Depends on:** U3
+- **Files:** `platform/modules/proc_assistant/tools.py`, `platform/modules/proc_assistant/labels.py`,
+  `platform/modules/proc_assistant/tests/test_tools.py`
+- **Change:** build amendments A4, A5, A6 and A8 of the Design review, nothing else: counts of lots say « lots »
+  (`fr`) and use the Arabic word for lot (`ar`), never « marchés »; in `ar`, each save alternative (French text from
+  `proc_or`) is prefixed by « توصية للتأكيد (النص بالفرنسية) : » and keeps its lot so identical texts stay distinct;
+  `list_stored_alerts` raising is caught (the alert lines then carry no stored id); in `lots_at_risk`, the blocking
+  step reuses the `TenderRisk` already obtained for that tender (per-tender path) and `tender_risk` is called at
+  most once per tender per tool call. Signatures, models and constants are unchanged.
+- **Tests:** `test_counts_say_lots` (`fr` and `ar` summaries of every tool with counts contain the lot word and not
+  « marchés » for a count); `test_arabic_alternative_is_labelled_french_recommendation`;
+  `test_stored_alerts_failure_is_tolerated` (`list_stored_alerts` raising: `current_alerts` returns lines without
+  an id); `test_tender_risk_called_once_per_tender` (spy: 10 at-risk lines over 4 tenders give 4 calls; the
+  per-tender path gives one call per open tender and none extra for the step). The existing 65 tests stay green.
+- **Done when:** `pytest modules/proc_assistant/tests/test_tools.py modules/proc_assistant/tests/test_code_answer.py -rs`
+  and `lint-imports` are green.
+
 ### U4: Language resolution
 
 - **Module:** `platform/modules/proc_assistant`
@@ -735,7 +784,8 @@ five files are accepted where the extra files are scaffolding or one-line edits 
     Approach table in that order (only the topic's route when `topic` is given), one `ToolSpec` per tool
     (`func` = the `tools.py` function, `input_model` = its input model, `level="confidential"`,
     `context_params=["language"]`, `opaque_fields=["summary", "items.line"]`,
-    `required_fields=["summary", "items.line"]`, `labels` `fr`/`ar` for both paths, digit-free descriptions),
+    `required_fields=["summary", "items.line"]` on every tool (required applies per issued fact, build amendment
+    A1), `labels` `fr`/`ar` for both paths, digit-free descriptions),
     `max_redrafts=1`, `texts` `fr`/`ar` for every `TEXT_KEYS` entry, the fixed replies of `reminder_help` and
     `out_of_scope` in `fr` and `ar`, and a system prompt (`fr` base; `aeb` variant asking for Tunisian in Arabic
     script) that says: write only words; place each token once; never write a number, a count, a unit, a
@@ -756,7 +806,7 @@ five files are accepted where the extra files are scaffolding or one-line edits 
 ### U6: Service orchestration and reminder
 
 - **Module:** `platform/modules/proc_assistant`
-- **Depends on:** U2b, U3, U4, U5
+- **Depends on:** U2b, U3, U3b, U4, U5
 - **Files:** `platform/modules/proc_assistant/service.py`, `platform/modules/proc_assistant/tests/test_service.py`,
   `platform/modules/proc_assistant/tests/test_reminder.py`
 - **Change:** implement `service.brief(request, *, actor_id, actor_roles)` per the Approach "Request flow" (keep
@@ -852,7 +902,10 @@ five files are accepted where the extra files are scaffolding or one-line edits 
   `test_arabizi_question_gets_tunisian_prompt_and_arabic_labels`; `test_reminder_through_the_api_is_pending`
   (`director_general`, invented stored alert, 200 with `draft.status == "pending"`);
   `test_reading_role_gets_briefing_but_not_reminder` (a `finance`-only account: a question gives 200, a reminder
-  request gives 403 and `list_drafts()` stays empty).
+  request gives 403 and `list_drafts()` stays empty); `test_portfolio_summary_only_answer_is_accepted` (topic
+`portfolio`, a tool output with no line, a draft showing only the summary token: outcome `answered`);
+`test_reply_omitting_a_line_is_replaced` (a valid-looking draft that leaves out one issued line: outcome
+`code_answer` with `missing_tool_fact` or the skeleton's own `missing_required` fallback, whichever fires first).
 - **Done when:** `pytest app/tests/test_briefing_end_to_end.py -rs`, then the full `pytest -rs` and
   `lint-imports` are green.
 
@@ -862,8 +915,8 @@ five files are accepted where the extra files are scaffolding or one-line edits 
 | --- | --- | --- |
 | 1 | U1 | Contract, package, migration and linter entry everyone imports |
 | 2 | U2a, U3, U4, U7 | Each needs only U1 (U7's health check passes because health is unconditionally `ok`); files are disjoint (lexicon/numerals/number_forms/test_numerals; tools/labels/code_answer; languages; adapters + app files + README) |
-| 3 | U2b, U5 | U2b needs U2a's `numerals`; U5 needs U3's tools; files are disjoint (grounding and its two tests; briefing, its two tests, registry.yaml) |
-| 4 | U6 | Needs U2b, U3, U4, U5 |
+| 3 | U2b, U3b, U5 | U2b needs U2a's `numerals`; U3b and U5 need U3 (U5 uses only U3's unchanged signatures); files are disjoint (grounding and its two tests; tools, labels, test_tools; briefing, its two tests, registry.yaml) |
+| 4 | U6 | Needs U2b, U3, U3b, U4, U5 |
 | 5 | U8 | Needs the real service (U6) and the route (U7) |
 
 Between waves every commit keeps `pytest app/tests -rs` green: after U1 the module exists outside `MODULES`;
@@ -981,6 +1034,12 @@ Tunisian wording.
 - Residual: the question's own wording (a name typed by the user) is not pseudonymised by this module; it goes
   only to a local model.
 - Non-blocking: on hosting without a local model every briefing is the code answer (the ruling's fallback).
+- Latency (build amendment A8): `at_risk` runs one `open_lot_risks` pass and at most one `tender_risk` per tender
+  among the shown lines (at most ten; one per open tender on the per-tender path), each rebuilding a `proc_or`
+  context with the default 10 000 draws. No time bound is added in this issue (`proc_or` is synchronous and cannot be
+  cancelled safely) and the draws are not lowered for the agent path (a different `n_runs` would show a different
+  risk from the dashboard for the same lot). Follow-up issue to file: "Rassed: one proc_or call returning risk and
+  blocking step for many lots in one context", which removes the per-tender calls.
 - Non-blocking: #111 (intermittent language wiring tests) can turn a run red without relation to this work.
 - Open blocker issues: #50 (open, residual only).
 
@@ -1073,3 +1132,24 @@ Round 2 (last round): audit and red team on Codex (`gpt-6.1-sol`, effort `max`),
 - **Raised and rejected:** none.
 - **Could not be checked:** the future implementation and tests; the exact over-rejection rate of a real local
   model's replies under the stemmer (measured only on the fixed allow-list sentences).
+
+Build amendments (during wave 2, after the U3 build; no audit round spent, the cap being reached):
+
+- **A1, required facts with no occurrence: no change to `required_fields`.** Checked in the skeleton: a fact is
+  required only when issued at a required path (`placeholders.py:257`), and the validator checks only issued
+  required tokens (`graph.py:286`, `placeholders.py:346-348`); a tool with no line issues only its summary, and a
+  summary-only draft is valid. Added: grounding problem `missing_tool_fact` (every issued tool fact must appear),
+  guarantee G17, tests in U2b and U8.
+- **A2, caps on every list: accepted.** Save results, schedule assignments, what-if lines and alerts capped at
+  `MAX_LINES` with a code-written « Non listés » line, as for `lots_at_risk`.
+- **A3, non-computable order by (tender number, lot index): accepted** (numeric, not string).
+- **A4, counts: corrected.** A count of lots must say « lots » (Arabic: the word for lot), never « marchés »; the
+  Arabic colon style is accepted. Fixed in U3b.
+- **A5, French save alternatives in Arabic replies: accepted with a label.** They stay (useful to the DG), each
+  prefixed in Arabic as a recommendation to confirm whose text is in French. Fixed in U3b.
+- **A6, stored alert id optional: accepted**; a raising `list_stored_alerts` is tolerated. Test in U3b.
+- **A7, what-if lists changed lots only, one decimal with a period: accepted.**
+- **A8, cost: no time bound and no lower draws in this issue**; `tender_risk` called at most once per tender per
+  tool call (U3b); the latency and its follow-up issue are recorded under Risks. No reply label is needed since
+  the figures are unchanged.
+- New unit U3b (wave 3, beside U2b and U5); U6 now depends on U3b.
