@@ -7,7 +7,7 @@ from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 
 from modules.proc_contracts.contract import (
-    ENTRY_TRIGGERS, NOTE_MAX, OPTIONAL_PHASES, PHASES, Acceptance, Amendment, BidReceived, CommitteeSession,
+    ENTRY_TRIGGERS, NOTE_MAX, OPTIONAL_PHASES, PHASES, Acceptance, Amendment, BidReceived, CommitteeSessionEntry,
     ContractRecord, ContractStage, EntryRejected, GuaranteeLodged, GuaranteeReleased, PaymentStatement, Phase,
     PhaseStatus, PlanLine, RecordEntry, RecordedEntry, RecordedEvent, ServiceOrder, TenderLot,
 )
@@ -37,7 +37,7 @@ def quantise(value: Decimal) -> Decimal:
 
 def subkind_of(entry: RecordEntry) -> str | None:
     """The sub-type column of an entry: the order, statement, acceptance, guarantee or body."""
-    if isinstance(entry, CommitteeSession):
+    if isinstance(entry, CommitteeSessionEntry):
         return entry.body
     if isinstance(entry, ServiceOrder):
         return entry.order

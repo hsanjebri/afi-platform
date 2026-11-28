@@ -8,30 +8,12 @@ from modules.proc_contracts import service
 from modules.proc_contracts.contract import PHASES, EntryRejected, LifecycleEvent
 from modules.proc_contracts.tests.helpers import AS_OF, lot
 from modules.proc_contracts.tests.record_helpers import (
-    LOT, acceptance, amendment, bid, day, guarantee, order, record, release, repo_with, session, signed_lot,
+    LOT, acceptance, amendment, bid, day, guarantee, order, record, repo_with, session, settled_repo, signed_lot,
     statement,
 )
 
 ALL_PHASES = ["planning", "bids", "committee_sessions", "contract", "service_orders", "payment_statements",
               "amendments", "acceptances", "guarantees"]
-
-
-def settled_repo():
-    repo = repo_with(signed_lot(), plan_link=3)
-    record(repo, bid(bidder="Entreprise A", amount="95000.000"))
-    record(repo, bid(bidder="Entreprise B", amount="100000.000"))
-    record(repo, session(on=-200, body="opening"))
-    record(repo, session(on=-165, body="markets_commission", opinion="favourable"))
-    held = record(repo, guarantee(on=-95, guarantee="performance", amount="3000.000"))
-    record(repo, order(on=-90))
-    record(repo, statement(on=-89, statement="advance", number=1, amount="10000.000"))
-    record(repo, amendment(on=-50, number=1, amount_delta="5000.500", days_delta=30))
-    record(repo, statement(on=-60, statement="interim", number=2, amount="60000.000"))
-    record(repo, acceptance(on=-20, acceptance="provisional"))
-    record(repo, statement(on=-15, statement="final", number=3, amount="35000.500"))
-    record(repo, acceptance(on=-10, acceptance="final"))
-    record(repo, release(held.id, on=-10))
-    return repo
 
 
 def test_one_contract_from_plan_to_final_settlement():

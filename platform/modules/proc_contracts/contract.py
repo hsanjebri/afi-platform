@@ -246,7 +246,7 @@ class BidReceived(_EntryBase):
     amount_excl_vat: Money = Field(gt=0)
 
 
-class CommitteeSession(_EntryBase):
+class CommitteeSessionEntry(_EntryBase):
     kind: Literal["committee_session"] = "committee_session"
     body: Literal["opening", "evaluation", "purchasing_commission", "markets_commission", "board"]
     number: str | None = None
@@ -292,7 +292,7 @@ class GuaranteeReleased(_EntryBase):
     of_entry: int                            # id of the GuaranteeLodged entry
 
 
-RecordEntry = Annotated[Union[BidReceived, CommitteeSession, ServiceOrder, PaymentStatement, Amendment,
+RecordEntry = Annotated[Union[BidReceived, CommitteeSessionEntry, ServiceOrder, PaymentStatement, Amendment,
                               Acceptance, GuaranteeLodged, GuaranteeReleased], Field(discriminator="kind")]
 
 
