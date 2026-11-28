@@ -88,13 +88,41 @@ Arabic in insights": the choice of sentence and every number in it are made by t
 words stay in the catalogue that already holds every user-facing string. A web test ties the two (every
 Python key has a template in both languages, with exactly the Python params as placeholders).
 
-**Charts are server-rendered SVG, hand-written.** No chart library. Reasons: Recharts renders client-side (its
-responsive container draws nothing on the server), so the HTML smoke and the no-JS reading of the page would
-see no chart; adding it needs a lock-file regeneration that no unit may perform; and the Arabic mirroring is
-one scale direction in our own code instead of per-component props. Geometry is computed in small pure
-functions (`lib/chart-scale.ts`) from server values; components are server components taking the series and a
-translator, so vitest renders them with `react-dom/server` and checks the SVG and the tables. This departs from
-R1-18 ("en Recharts") and CLAUDE.md's stack line: see Risks, non-blocking question 1.
+**Charts are server-rendered SVG, hand-written, because Recharts was probed and renders no SVG on the server.**
+CLAUDE.md and R1-18 name Recharts, and the decision-maker ruled that the plan uses it unless it is shown unable
+to meet the requirements. The probe below shows that it is: the smoke reads raw server HTML with no JavaScript,
+and the component tests render in node, so a chart whose SVG exists only after hydration can be checked by
+neither, and a reader without JavaScript sees nothing. Geometry is therefore computed in small pure functions
+(`lib/chart-scale.ts`) from server values, and the components are server components taking the series and a
+translator; vitest renders them with `react-dom/server` and checks the SVG and the tables, and the smoke checks
+the chart elements in the HTML. The series contract would not change if the team later moves to a client
+library.
+
+*Recharts probe (2026-11-28, run in a throwaway copy of `web/` under `~/.cache`, removed afterwards):*
+
+- Setup: the app's own lock file (`npm ci`, Next 16.4.x, React and React DOM 19.3.1), then
+  `npm install --save-exact recharts@3.10.1` (MIT, published 2026-07-25), and the same again with `3.11.2`
+  (the `latest` tag, published 2026-11-27). Recharts declares `react-is` as a peer dependency; because
+  `web/.npmrc` sets `legacy-peer-deps=true`, npm did not install it, so it had to be added explicitly
+  (`react-is@19.3.1`).
+- APIs read from the installed type definitions before use: `BaseChartProps.width` / `height`
+  (`types/util/types.d.ts`, "number or percent"), `responsive?: boolean` (default `false`, "renders the chart at
+  the specified width and height"), `RenderableAxisProps.reversed?: boolean` (`types/util/types.d.ts:850`, used
+  by `XAxisProps`, `types/cartesian/XAxis.d.ts:5`), `YAxisProps.orientation` (`types/cartesian/YAxis.d.ts:117`),
+  `ReferenceLine` `x`. No module in `recharts/es6` carries a `"use client"` directive, so the probe chart was a
+  `"use client"` component, the way the app would have to use it.
+- Probe: a vertical `BarChart` with `width={600} height={240}` (no `ResponsiveContainer`), a numeric `XAxis`
+  with `reversed`, a `YAxis` with `orientation="right"`, two stacked `Bar` with `isAnimationActive={false}`, a
+  `ReferenceLine` labelled with a fixed text; and a `LineChart` of the same size with a reversed category axis.
+- Result with `react-dom/server` `renderToStaticMarkup` in vitest, both versions: the output is only
+  `<div width="600" height="240" class="recharts-wrapper" style="position:relative;cursor:default;width:600px;height:240px"></div>`.
+  No `<svg>`, no `recharts-surface`, no bar rectangle, no axis tick text, no reference-line label.
+- Result with the app's own `next build` (exit 0, page prerendered for `/fr/probe` and `/ar/probe`) then
+  `next start` and an HTTP GET of `/ar/probe`: the HTML (18 487 bytes) holds three empty `recharts-wrapper`
+  divs, 0 `<svg>`, 0 `recharts-surface`, 0 rectangle, 0 occurrence of the label text.
+- Conclusion: Recharts 3 draws only after mounting in a browser. With it, the HTML smoke could assert the titles
+  and the "see the data" tables but not a single chart element, the node component tests could not see the
+  mirrored axis, and the page would show empty frames until JavaScript runs.
 
 **The rules, each with the test that fails if broken.**
 
@@ -128,7 +156,9 @@ R1-18 ("en Recharts") and CLAUDE.md's stack line: see Risks, non-blocking questi
    the J120 / overrun direction in `ar`.
 8. *The smoke does not weaken.* The marker element wraps the whole dashboard; the smoke keeps its two texts and
    adds the five chart titles and the simulated label, and a new Arabic page check (`dir="rtl"`, marker, Arabic
-   titles). PASS count 9 -> 11, web calls 3 -> 4.
+   titles). In both languages it also counts the rendered chart elements (SVG, bars, lines, text) inside each
+   chart's testid within the marker. PASS count 9 -> 11, web calls 3 -> 4. Test:
+   `ops_tests/test_smoke.py::test_marker_inventory_counts_chart_elements_inside_the_marker_only`.
 
 ### The response contract (fixed here so Python and web build in parallel)
 
@@ -266,7 +296,7 @@ translates; every other param is an integer.
 
 ### Rejected
 
-- Recharts: see above and Risks question 1.
+- Recharts: probed, renders no SVG on the server (evidence above).
 - Rendering headings as full sentences in Python: the catalogue is the single home of words (and the i18n
   parity test guards it); the server still chooses the sentence and every number.
 - A cache of Monte Carlo results: one run per request at 10 000 draws is bounded (perf test) and a cache would
@@ -477,6 +507,8 @@ issue number in code or comments.
   `web/components/rassed/watchlist.tsx`, `web/components/rassed/watchlist.css`,
   `web/tests/offer-timeline.test.tsx`, `web/tests/watchlist.test.tsx` (all new)
 - **Change:** server components taking `{ series, locale, t }` (`t` a next-intl translator for `charts`).
+  Bars and bands are `<rect>`, labels and ticks `<text>` (the smoke counts them). Signed lines (U9) are
+  `<polyline>`.
   Timeline: `<figure data-testid="chart-timeline">`, `<figcaption>` = heading; SVG `role="img"` with
   `aria-labelledby` and a `<desc>`; one row per `rows` item: a bar opening -> J120; band p10 -> p90 drawn in two
   parts (`p10 -> min(p90, j120)` neutral, `after_j120_start -> p90` orange-red `--boundary` with a hatch pattern),
@@ -563,8 +595,20 @@ issue number in code or comments.
   user cookie, `follow=False`: status 200 (`PASS ar rassed page status`), the HTML contains `dir="rtl"` and the
   marker holds the Arabic values of the same five titles, the simulated label and `dashboard.inProgress`
   (`PASS ar rassed page rendered with data`). `smoke.sh` expects 11 PASS lines; `test_smoke.py:368` expects 4 web
-  calls, all `follow=False`. Nothing else in the smoke changes.
-- **Tests:** `cd platform && pytest ops_tests -rs` green; the `images` job (run by the dispatcher via
+  calls, all `follow=False`.
+  Chart elements, not only titles: add to `smoke_pages.py` a stdlib `HTMLParser` helper
+  `marker_inventory(html, testid) -> dict[str, Counter]` that, inside the marker element only (same rules as
+  `_MarkerParser`: `script`, `style`, `template` ignored), maps each nested `data-testid` value to the count of
+  `svg`, `rect`, `path`, `line`, `polyline`, `circle` and `text` start tags it contains. Both the fr and the ar
+  "rendered with data" checks then also require: the nested testids `chart-timeline`, `chart-signed`,
+  `chart-durations`, `chart-plan-gap`, `watchlist` all present; `chart-timeline` with at least one `svg`, one
+  `rect` and one `text`; `chart-signed` with at least one `svg` and one `polyline` or `path`. On the synthetic set
+  these hold (several open lots with an opening date; plan lines with notify months in the as-of year). Nothing
+  else in the smoke changes.
+- **Tests:** `platform/ops_tests/test_smoke.py::test_marker_inventory_counts_chart_elements_inside_the_marker_only`
+  (a hand-written HTML string: SVG elements outside the marker and inside a `template` are not counted, nested
+  testids are found, the serialized flight payload `"data-testid":"chart-timeline"` does not count), plus the
+  updated call count. `cd platform && pytest ops_tests -rs` green; the `images` job (run by the dispatcher via
   `/dockerize-local`) prints `SMOKE OK`.
 - **Done when:** both above.
 
@@ -649,18 +693,19 @@ code.
 
 ## Risks and open questions
 
-- Non-blocking 1 (decision-maker): R1-18 and CLAUDE.md name Recharts. The plan draws server-side SVG instead,
-  because a client chart is invisible to the HTML smoke and to no-JS reading, and adding the dependency needs a
-  lock-file regeneration outside any unit. If Recharts is required, U8 to U10 swap their renderers (client
-  components) and U12 can no longer see the charts in the HTML; the series contract does not change.
+- Settled 1 (Recharts, for the team): the decision-maker ruled for Recharts unless it is shown unable to meet
+  the requirements. The probe recorded in the Approach shows that Recharts 3.10.1 and 3.11.2 render no SVG on
+  the server, so the plan keeps hand-written server SVG and adds no dependency. CLAUDE.md's stack line is left
+  unchanged; the team may amend it ("Recharts for client-only charts; server SVG where the smoke or no-JS
+  reading must see the chart").
 - Non-blocking 2: procedure filter = `nature` (ordinary / simplified / framework), the only procedure field on a
   tracked lot. The plan's own `procedure` column is not used.
 - Non-blocking 3: chart 2 mixes units by design of the spec (plan lines for planned, tenders for actual; a plan
   line can carry several relaunched tenders). Shown in the table caption; assumption proceeded on.
 - Non-blocking 4: the tracking sheet's "Difference" column is not imported; the launch gap is recomputed in months
   from the two imported dates, the same unit as the plan-link steps.
-- Non-blocking 5: `test_access.py:228` keeps its hand sum; deriving it from `POLICY` would remove the guard
-  against an unnoticed route, so the plan only adds `+ 1`.
+- Settled 5: `test_access.py:228` keeps its hand sum and U5 adds `+ 1` (confirmed by the decision-maker);
+  deriving it from `POLICY` would remove the guard against an unnoticed route.
 - Performance: one 10 000-draw simulation per open lot per page load. The 300-lot test bounds it at 20 s on CI;
   if real use is slow, lower `n_runs` for the dashboard only after the decision-maker accepts a band that may
   differ slightly from the tender file.
