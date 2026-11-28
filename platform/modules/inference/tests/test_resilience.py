@@ -177,3 +177,39 @@ def test_policy_for_reads_live_and_background_settings():
 def test_policy_for_unknown_priority_fails_closed():
     with pytest.raises(ValueError):
         policy_for("urgent", InferenceSettings())  # type: ignore[arg-type]
+
+
+# -- a 429's Retry-After (#197) ------------------------------------------------------------------
+
+
+def test_retry_after_longer_than_time_left_moves_to_next_model():
+    err = ProviderError("rate_limited", 429, retry_after_s=100.0)
+    out, seen, clock = run(["a", "b"], {"a": [err], "b": ["ok"]})
+    assert out.served_by == "b" and out.value == "ok"
+    assert clock.sleeps == [] and [m for m, _ in seen] == ["a", "b"]
+    assert out.attempts[0].error_kind == "rate_limited"
+
+
+def test_retry_after_equal_to_time_left_moves_to_next_model():
+    err = ProviderError("rate_limited", 429, retry_after_s=60.0)  # exactly call_s left
+    out, _, clock = run(["a", "b"], {"a": [err], "b": ["ok"]})
+    assert out.served_by == "b" and clock.sleeps == []
+
+
+def test_retry_after_just_under_time_left_sleeps_retry_after():
+    err = ProviderError("rate_limited", 429, retry_after_s=59.999)
+    out, _, clock = run(["a"], {"a": [err, "ok"]})
+    assert clock.sleeps == [59.999]
+    assert out.served_by == "a" and out.value == "ok"
+
+
+def test_retry_after_shorter_than_backoff_sleeps_backoff():
+    err = ProviderError("rate_limited", 429, retry_after_s=0.25)
+    out, _, clock = run(["a"], {"a": [err, "ok"]})
+    assert clock.sleeps == [1.0]  # POLICY.backoff_s
+    assert out.value == "ok"
+
+
+def test_no_retry_after_keeps_exponential_backoff():
+    out, _, clock = run(["a"], {"a": [ProviderError("rate_limited", 429), ProviderError("server", 503), "ok"]})
+    assert clock.sleeps == [1.0, 2.0] and out.value == "ok"

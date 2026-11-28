@@ -7,8 +7,9 @@ un modèle externe, une donnée sans étiquette compte comme confidentielle, et 
 jamais une échéance, une pénalité, un seuil ou un score de risque.
 
 Ce qui est construit : `generate`, `stream`, `decide`, `embed`, `list_tasks`, `list_models`, `health`.
-La parole passe par les tâches `voice.transcribe` et `voice.speak`, sur Azure (`to_confirm`) ; l'audio est
-régi par son niveau déclaré et n'est jamais mis en cache.
+La parole passe par les tâches `voice.transcribe` et `voice.speak`, sur Azure (`to_confirm`) avec, pour
+`voice.speak`, le repli des voix derja Tapra (`tapra.tts`) ; l'audio est régi par son niveau déclaré et
+n'est jamais mis en cache.
 
 ## Les cinq étapes d'un appel
 
@@ -60,10 +61,39 @@ jeton de `lunaroute.chat` reste à confirmer (`to_confirm`).
 | `INFERENCE_METER` | `sql`, `memory` ou `off` | `sql` |
 | `INFERENCE_METER_QUEUE_MAX`, `_FLUSH_INTERVAL_S`, `_STATEMENT_TIMEOUT_MS` | file, rythme d'écriture, délai SQL | 10000, 1, 2000 |
 | `INFERENCE_LIVE_*`, `INFERENCE_BACKGROUND_*` | `CONNECT_S`, `READ_S`, `ATTEMPT_S`, `CALL_S`, `MAX_ATTEMPTS`, `BACKOFF_S` | live : 3, 20, 25, 60, 2, 0,25 ; background : 5, 90, 120, 600, 3, 2 |
+| `TAPRA_API_KEY` | clé Tapra (secret), pour le contrôle réel des voix derja seulement | vide |
 
 Un fournisseur sans URL, ou sans clé quand elle est requise, n'est pas une erreur au démarrage : ses
 appels échouent avec le type `not_configured`, sans résolution de nom ni connexion, et le repli prend
 le relais. Un fournisseur sans adaptateur ne peut figurer dans le registre que désactivé.
+
+## Voix derja Tapra (#197)
+
+`voice.speak` a deux modèles : `azure.tts` (principal) puis `tapra.tts` (repli derja). Tapra reçoit
+un corps `multipart/form-data` sur `https://api.tapra.tn/v1/audio/speech` : `input` (1 à 5 000
+caractères), `model` (`tapra-speak-v1`, `to_confirm`), `voice`, `language=aeb`, `numbers=derja`,
+`response_format=wav`, `sample_rate=16000`. La voix de chaque fournisseur vient de la table
+`voice/voices.yaml` (`provider_voices: {tapra: youssef}`) et le service la choisit par fournisseur,
+jamais par une traduction de nom Azure. `SpeechAdapter.check_speak` refuse une locale ou une voix non
+servie **avant** toute trace d'égress et tout envoi.
+
+Codes : 401/403 `auth`, 402 `quota` (solde épuisé, non repris), 413 `client`, 429 `rate_limited`
+avec `Retry-After` (secondes seulement) et 5xx `server`. Un 429 dont le délai dépasse le temps restant
+passe au modèle suivant sans dormir. Une réponse 2xx doit être un WAV mono 16 bits à 16 000 Hz.
+
+Le coût et le solde (`X-Tapra-Cost-Tnd`, `X-Tapra-Balance-Tnd`) sont lus dans l'adaptateur et écrits
+en une ligne de métrique `speak_cost task=… model=… cost_tnd=… balance_tnd=…` sur le logger
+`modules.inference.metrics` ; jamais le texte, jamais la voix. Ce canal installe son propre handler
+(stderr, niveau `INFO`) : la ligne sort même là où rien ne configure le logging, la racine restant à
+`WARNING` par défaut dans `api` et `worker`. Un 2xx facturé dont le WAV est illisible (`invalid_response`)
+garde son coût et son solde sur l'erreur, et la ligne de métrique est écrite quand même. Le compteur
+`inference.calls` garde `cost_usd` à 0 pour la parole : persister le TND demande une migration
+séparée.
+
+Décisions ouvertes (une personne tranche) : l'habilitation reste `internal` le temps de connaître la
+conservation et l'usage d'entraînement de Tapra ; l'ordre reste Azure puis Tapra ; l'absence de clé
+laisse le repli indisponible (`not_configured`). Contrôle réel manuel, jamais lancé par pytest :
+`TAPRA_API_KEY=… python platform/scripts/tapra_live_check.py` (Azure éteint, phrase derja publique).
 
 ## Règle de destination locale
 

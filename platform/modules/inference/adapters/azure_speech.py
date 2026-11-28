@@ -137,11 +137,15 @@ class AzureSpeechAdapter:
             raise _invalid()
         return TranscribeReply(text=text, language=locale, audio_ms=ticks // 10_000)
 
+    def check_speak(self, language: str, voice: str | None) -> None:
+        """The voice and locale this engine can speak; refused with `client`, before any I/O."""
+        if voice is None or not _VOICE.match(voice) or not _LOCALE.match(language):
+            raise _client()
+
     def speak(self, call: SpeakCall, budget: Budget) -> SpeakReply:
         region, secret = self._configured()
+        self.check_speak(call.language, call.voice)
         voice = call.voice
-        if voice is None or not _VOICE.match(voice) or not _LOCALE.match(call.language):
-            raise _client()
         ssml = (f"<speak version='1.0' xml:lang='{call.language}'><voice name='{voice}'>"
                 f"{escape(call.text)}</voice></speak>")
         headers = {

@@ -60,9 +60,10 @@ def sockets_created(monkeypatch):
     return created
 
 
-def post(server, *, path="/v1/chat", headers=None, body=b"{}", require_local=False, cli=None, **budget_kwargs):
+def post(server, *, path="/v1/chat", headers=None, body=b"{}", require_local=False, cli=None,
+         read_headers=frozenset(), **budget_kwargs):
     return (cli or client()).post(server.url + path, headers or {}, body, budget(**budget_kwargs),
-                                  require_local=require_local)
+                                  require_local=require_local, read_headers=read_headers)
 
 
 def expect_bounded(server, kinds=("deadline", "timeout"), **kwargs) -> None:
@@ -367,3 +368,44 @@ def test_no_proxy_from_the_environment(serve, monkeypatch):
     with post(server) as response:
         assert response.read(100) == b"direct"
     assert other.connection_count == 0
+
+
+# -- response headers: only the ones the caller asked for ------------------------------------------
+
+COST_HEADER = "X-Tapra-Cost-Tnd"
+
+
+def test_header_returns_only_requested_names(serve):
+    server = serve(Respond(200, [("Content-Type", "audio/wav"), (COST_HEADER, "0.034"),
+                                 ("X-Tapra-Balance-Tnd", "1.966")], b"RIFF"))
+    with post(server, read_headers=frozenset({"x-tapra-cost-tnd"})) as response:
+        assert response.header(COST_HEADER) == "0.034"
+        assert response.header("x-tapra-balance-tnd") is None  # not asked for
+        assert response.content_type == "audio/wav"
+
+
+def test_header_absent_when_not_requested(serve):
+    server = serve(Respond(200, [(COST_HEADER, "0.034")], b"ok"))
+    with post(server) as response:
+        assert response.header(COST_HEADER) is None
+        assert response.read(10) == b"ok"  # the body is read as usual
+
+
+@pytest.mark.parametrize("length,kept", [(64, True), (65, False)])
+def test_header_value_over_64_chars_is_absent(serve, length, kept):
+    value = "a" * length
+    server = serve(Respond(200, [(COST_HEADER, value)], b"ok"))
+    with post(server, read_headers=frozenset({COST_HEADER.lower()})) as response:
+        assert response.header(COST_HEADER) == (value if kept else None)
+
+
+def test_header_value_with_non_ascii_is_absent(serve):
+    server = serve(Respond(200, [(COST_HEADER, "caf\u00e9")], b"ok"))
+    with post(server, read_headers=frozenset({COST_HEADER.lower()})) as response:
+        assert response.header(COST_HEADER) is None
+
+
+def test_default_post_reads_no_extra_headers(serve):
+    server = serve(Respond(200, [(COST_HEADER, "0.034"), ("Retry-After", "7")], b"ok"))
+    with post(server) as response:
+        assert response.header(COST_HEADER) is None and response.header("retry-after") is None

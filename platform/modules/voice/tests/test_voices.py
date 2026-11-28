@@ -15,7 +15,7 @@ def test_shipped_voices_load_and_are_to_confirm(tmp_path):
     assert voices == {
         "fr": VoiceChoice(locale="fr-FR", voice="fr-FR-DeniseNeural"),
         "ar": VoiceChoice(locale="ar-SA", voice="ar-SA-ZariyahNeural"),
-        "aeb": VoiceChoice(locale="ar-TN", voice="ar-TN-ReemNeural"),
+        "aeb": VoiceChoice(locale="ar-TN", voice="ar-TN-ReemNeural", provider_voices={"tapra": "zeineb"}),
         "en": VoiceChoice(locale="en-US", voice="en-US-JennyNeural"),
     }
     assert voice_for("aeb", voices).voice == "ar-TN-ReemNeural"
@@ -59,10 +59,12 @@ SHARED = {
 }
 
 
-@pytest.mark.parametrize("product,tunisian", [("rassed", "ar-TN-HediNeural"), ("dalila", "ar-TN-ReemNeural")])
-def test_shipped_tunisian_voice_per_product(product, tunisian):
+@pytest.mark.parametrize("product,tunisian,tapra", [("rassed", "ar-TN-HediNeural", "youssef"),
+                                                    ("dalila", "ar-TN-ReemNeural", "zeineb")])
+def test_shipped_tunisian_voice_per_product(product, tunisian, tapra):
     voices = load_voices(product=product)
-    assert voices == {**SHARED, "aeb": VoiceChoice(locale="ar-TN", voice=tunisian)}
+    assert voices == {**SHARED,
+                      "aeb": VoiceChoice(locale="ar-TN", voice=tunisian, provider_voices={"tapra": tapra})}
     assert voice_for("aeb", voices).voice == tunisian
     for language in ("de", "tr", "arq", "ayl", None):
         assert voice_for(language, voices) is None
@@ -118,3 +120,30 @@ def test_bad_product_voice_pattern_rejected(tmp_path):
 def test_unknown_product_argument_rejected():
     with pytest.raises(ValueError, match="unknown product"):
         load_voices(product="mobile")  # type: ignore[arg-type]
+
+
+# ---- the Tapra derja fallback voice per product (#197) ----
+
+@pytest.mark.parametrize("product,tapra", [("rassed", "youssef"), ("dalila", "zeineb"), (None, "zeineb")])
+def test_tapra_voice_per_product(product, tapra):
+    assert voice_for("aeb", load_voices(product=product)).provider_voices == {"tapra": tapra}
+
+
+@pytest.mark.parametrize("language", ["fr", "ar", "en"])
+def test_no_tapra_voice_for_fr_ar_en(language):
+    for product in ("rassed", "dalila", None):
+        assert voice_for(language, load_voices(product=product)).provider_voices == {}
+
+
+def test_bad_provider_voice_pattern_rejected(tmp_path):
+    body = ("voices:\n  aeb:\n    locale: ar-TN\n    voice: ar-TN-ReemNeural\n"
+            "    provider_voices: {tapra: Youssef}\n")
+    with pytest.raises(ValidationError):
+        load_voices(_file(tmp_path, body))
+
+
+def test_unknown_provider_key_rejected(tmp_path):
+    body = ("voices:\n  aeb:\n    locale: ar-TN\n    voice: ar-TN-ReemNeural\n"
+            "    provider_voices: {google: youssef}\n")
+    with pytest.raises(ValidationError):
+        load_voices(_file(tmp_path, body))

@@ -15,7 +15,7 @@ def test_shipped_registry_loads_and_every_model_is_to_confirm():
     reg = load_registry(REGISTRY_FILE, allow_fake=False)
     assert [m.id for m in reg.list_models()] == [
         "azure.stt", "azure.tts", "cohere.transcribe_ar", "lunaroute.chat", "lunaroute.embed", "ollama.bge-m3",
-        "ollama.chat"]
+        "ollama.chat", "tapra.tts"]
     assert {"proc.legal_qa", "proc.summarise", "dalila.route", "proc.embed", "retrieval.embed",
             "voice.transcribe", "voice.speak"} <= {
         t.task for t in reg.list_tasks()}
@@ -190,15 +190,16 @@ def test_shipped_speech_models_are_external_internal_and_to_confirm():
     transcribe, speak = reg.task("voice.transcribe"), reg.task("voice.speak")
     assert (transcribe.operation, transcribe.priority, transcribe.model, transcribe.fallbacks) == (
         "transcribe", "live", "cohere.transcribe_ar", ["azure.stt"])
-    assert (speak.operation, speak.priority, speak.model, speak.fallbacks) == ("speak", "live", "azure.tts", [])
+    assert (speak.operation, speak.priority, speak.model, speak.fallbacks) == (
+        "speak", "live", "azure.tts", ["tapra.tts"])
     expected = {"cohere.transcribe_ar": ("cohere", "transcribe"), "azure.stt": ("azure", "transcribe"),
-                "azure.tts": ("azure", "speak")}
+                "azure.tts": ("azure", "speak"), "tapra.tts": ("tapra", "speak")}
     for entry in [*reg.chain("voice.transcribe"), *reg.chain("voice.speak")]:
         provider, op = expected[entry.id]
         assert entry.provider == provider and entry.clearance == "internal"
         assert entry.spec.operations == [op] and entry.spec.enabled and entry.to_confirm is True
     assert [m.name for m in reg.chain("voice.transcribe")] == ["cohere-transcribe-arabic-07-2026", "short-audio-v1"]
-    assert [m.name for m in reg.chain("voice.speak")] == ["neural-tts-v1"]
+    assert [m.name for m in reg.chain("voice.speak")] == ["neural-tts-v1", "tapra-speak-v1"]
 
 
 def test_shipped_lunaroute_chat_is_verbalized_with_reasoning_off():
@@ -228,3 +229,36 @@ def test_request_options_are_loaded_and_change_the_fingerprint(tmp_path):
 def test_refuses_bad_request_options(tmp_path, options):
     with pytest.raises(RegistryError, match="model 'm1'"):
         _load(tmp_path, [http_model("m1", request_options=options)], [TASK])
+
+
+# -- the Tapra derja fallback (#197) -------------------------------------------------------------
+
+
+def test_shipped_registry_loads_with_tapra_tts():
+    reg = load_registry(REGISTRY_FILE, allow_fake=False)
+    tapra = reg._models["tapra.tts"]
+    assert (tapra.provider, tapra.name, tapra.clearance) == ("tapra", "tapra-speak-v1", "internal")
+    assert tapra.spec.operations == ["speak"] and tapra.spec.enabled is True and tapra.to_confirm is True
+
+
+def test_voice_speak_falls_back_to_tapra():
+    reg = load_registry(REGISTRY_FILE, allow_fake=False)
+    assert [m.id for m in reg.chain("voice.speak")] == ["azure.tts", "tapra.tts"]
+
+
+def _tapra(clearance: str) -> dict:
+    return {"id": "tapra.tts", "provider": "tapra", "name": "tapra-speak-v1", "clearance": clearance,
+            "operations": ["speak"], "enabled": True}
+
+
+SPEAK_TASK = {"task": "voice.speak", "operation": "speak", "priority": "live", "model": "tapra.tts"}
+
+
+def test_tapra_model_cleared_confidential_is_rejected(tmp_path):
+    with pytest.raises(RegistryError, match="cannot be cleared above 'internal'"):
+        _load(tmp_path, [_tapra("confidential")], [SPEAK_TASK], allow_fake=False)
+
+
+def test_tapra_model_cleared_internal_is_accepted(tmp_path):
+    reg = _load(tmp_path, [_tapra("internal")], [SPEAK_TASK], allow_fake=False)
+    assert reg.chain("voice.speak")[0].clearance == "internal"

@@ -54,6 +54,13 @@ models:
     operations: [speak]
     enabled: true
     to_confirm: true
+  - id: tapra.tts
+    provider: tapra
+    name: tapra-speak-v1        # tapra-speak-flash-v1 is cheaper and faster: a human picks
+    clearance: internal         # same clearance as Azure; retention and training use to confirm
+    operations: [speak]
+    enabled: true
+    to_confirm: true
 tasks:
   - {task: proc.legal_qa, operation: generate, priority: live, model: lunaroute.chat, fallbacks: [ollama.chat]}
   - {task: proc.summarise, operation: generate, priority: background, model: lunaroute.chat, fallbacks: [ollama.chat]}
@@ -65,7 +72,7 @@ tasks:
   - {task: language.rewrite_reply, operation: generate, priority: live, model: lunaroute.chat, fallbacks: [ollama.chat]}
   - {task: language.arabizi_refine, operation: generate, priority: live, model: lunaroute.chat, fallbacks: [ollama.chat]}
   - {task: voice.transcribe, operation: transcribe, priority: live, model: cohere.transcribe_ar, fallbacks: [azure.stt]}
-  - {task: voice.speak, operation: speak, priority: live, model: azure.tts, fallbacks: []}
+  - {task: voice.speak, operation: speak, priority: live, model: azure.tts, fallbacks: [tapra.tts]}
   - {task: proc.briefing_route, operation: decide, priority: live, model: ollama.chat}
   - {task: proc.briefing_bind, operation: decide, priority: live, model: ollama.chat}
   - {task: proc.briefing_draft, operation: generate, priority: live, model: ollama.chat}

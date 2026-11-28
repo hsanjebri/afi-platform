@@ -81,9 +81,11 @@ def run_chain(
     """Try each model in order, retrying provider failures that are worth retrying.
 
     Whole-call deadline: started_at + call_s, backoff sleeps included. A failure that is not retryable
-    (any kind outside RETRYABLE, so an unknown kind too) goes straight to the next model. Any other
-    exception is an `unexpected` failure and goes to the next model. When no time remains the chain
-    stops and the outcome holds no value.
+    (any kind outside RETRYABLE, so an unknown kind too) goes straight to the next model. A 429 whose
+    `retry_after_s` is at least the time left goes to the next model without sleeping; otherwise the
+    sleep is the longer of the exponential backoff and `retry_after_s`, capped by the time left. Any
+    other exception is an `unexpected` failure and goes to the next model. When no time remains the
+    chain stops and the outcome holds no value.
     """
     deadline = started_at + policy.call_s
     attempts: list[Attempt] = []
@@ -100,11 +102,13 @@ def run_chain(
                 deadline=now + min(policy.attempt_s, remaining),
             )
             retryable = False
+            retry_after: float | None = None
             try:
                 value = call(model, budget)
             except ProviderError as exc:
                 kind = exc.kind
                 retryable = exc.retryable
+                retry_after = exc.retry_after_s
             except Exception as exc:  # noqa: BLE001 - any provider-side surprise falls back
                 kind = "unexpected"
                 log.warning("unexpected failure in attempt: %s", type(exc).__name__)
@@ -121,7 +125,9 @@ def run_chain(
             left = deadline - clock()
             if left <= 0:
                 return ChainOutcome(None, None, attempts)
-            sleep(min(policy.backoff_s * 2 ** (number - 1), left))
+            if retry_after is not None and retry_after >= left:
+                break  # more than the call has left: the next model, without sleeping
+            sleep(min(max(policy.backoff_s * 2 ** (number - 1), retry_after or 0), left))
     return ChainOutcome(None, None, attempts)
 
 
