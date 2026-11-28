@@ -6,7 +6,9 @@ failure never gives 500, the contract answers with a code-written reply (`model_
 from fastapi import APIRouter, Header, Path, Response
 
 from modules.dalila_conversation import contract
-from modules.dalila_conversation.contract import CONVERSATION_ID_PATTERN, DEVICE_ID_PATTERN, ConverseReply, ConverseRequest
+from modules.dalila_conversation.contract import (
+    CONVERSATION_ID_PATTERN, DEVICE_ID_PATTERN, ConverseReply, ConverseRequest, ResumeRequest,
+)
 
 router = APIRouter(prefix="/dalila/conversation", tags=["dalila_conversation"])
 
@@ -15,6 +17,12 @@ router = APIRouter(prefix="/dalila/conversation", tags=["dalila_conversation"])
 def converse(request: ConverseRequest) -> ConverseReply:
     """One turn of the guided request flow (public: the visitor has no session)."""
     return contract.converse(request)
+
+
+@router.post("/resume", response_model=ConverseReply)
+def resume(request: ResumeRequest) -> ConverseReply:
+    """The current step of a kept conversation (public: the visitor has no session); never calls the model."""
+    return contract.resume(request)
 
 
 @router.delete("/{conversation_id}", status_code=204)

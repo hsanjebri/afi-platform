@@ -97,3 +97,57 @@ def test_an_agent_failure_is_not_a_500(client, monkeypatch):
     with using(world()):
         response = client.post(URL, json={"device_id": DEVICE, "conversation_id": "c" * 32, "text": "5000"})
     assert response.status_code == 200 and response.json()["model_written"] is False
+
+
+RESUME = f"{URL}/resume"
+
+
+def test_post_with_language_ar_returns_arabic_text(client, world_used):
+    response = client.post(URL, json={"device_id": DEVICE, "choice": "governorate:10", "language": "ar"})
+    assert response.status_code == 200
+    assert response.json()["text"] == "في أي منطقة صناعية ؟"
+
+
+def test_post_with_unknown_language_422(client, world_used):
+    response = client.post(URL, json={"device_id": DEVICE, "choice": "flow:restart", "language": "en"})
+    assert response.status_code == 422
+
+
+def test_resume_without_session_allowed(client, world_used):
+    response = client.post(RESUME, json={"device_id": DEVICE, "conversation_id": "a" * 32})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["step"] == "governorate" and body["conversation_id"] != "a" * 32
+
+
+def test_resume_continues_at_area(client, world_used):
+    first = client.post(URL, json={"device_id": DEVICE, "choice": "governorate:10"}).json()
+    conversation_id = first["conversation_id"]
+    second = client.post(URL, json={"device_id": DEVICE, "conversation_id": conversation_id,
+                                    "choice": "zone:1"}).json()
+    assert second["step"] == "area"
+    resumed = client.post(RESUME, json={"device_id": DEVICE, "conversation_id": conversation_id})
+    assert resumed.status_code == 200
+    assert resumed.json()["step"] == "area"
+    assert resumed.json()["conversation_id"] == conversation_id
+
+
+@pytest.mark.parametrize("body", [
+    {"device_id": "d" * 15, "conversation_id": "a" * 32},
+    {"device_id": "d" * 65, "conversation_id": "a" * 32},
+    {"device_id": DEVICE, "conversation_id": "not-hex"},
+])
+def test_resume_bad_ids_422(client, body):
+    assert client.post(RESUME, json=body).status_code == 422
+
+
+def test_resume_agent_failure_is_not_500(client, monkeypatch):
+    def run(spec, request):
+        raise RuntimeError("model down")
+
+    monkeypatch.setattr("modules.dalila_conversation.service.agent.run", run)
+    memory.save(DEVICE, "d" * 32, DialogueState(step="ranked", governorate_id=10, zone_code=1,
+                                                requested_area=5000, shown_lot_ids=(1002, 1004, 1003)))
+    with using(world()):
+        response = client.post(RESUME, json={"device_id": DEVICE, "conversation_id": "d" * 32})
+    assert response.status_code == 200 and response.json()["model_written"] is False

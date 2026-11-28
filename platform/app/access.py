@@ -115,6 +115,7 @@ POLICY: dict[tuple[str, str], Rule] = {
     ("POST", "/assistant/conversations/reset"): READ_TENDERS,
     # Dalila's guided conversation: the visitor is not signed in, so both routes are public
     ("POST", "/dalila/conversation"): PUBLIC,
+    ("POST", "/dalila/conversation/resume"): PUBLIC,
     ("DELETE", "/dalila/conversation/{conversation_id}"): PUBLIC,
 }
 
