@@ -19,7 +19,7 @@ OTHER_KEY = "o" * 40  # fake test key
 
 def _set_key(monkeypatch, key: str | None) -> None:
     if key is None:
-        monkeypatch.delenv("SESSION_REF_KEY", raising=False)
+        monkeypatch.setenv("SESSION_REF_KEY", "")
     else:
         monkeypatch.setenv("SESSION_REF_KEY", key)
     get_session_ref_settings.cache_clear()

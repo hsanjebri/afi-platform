@@ -1,5 +1,5 @@
 """insights on PostgreSQL: capture, rebuild, breakdown threshold, on a migrated temporary database."""
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from sqlalchemy import text
@@ -238,3 +238,12 @@ def test_recent_window_ignores_as_of(engine, monkeypatch):
     finally:
         monkeypatch.undo()
         get_settings.cache_clear()
+
+
+def test_breakdowns_window_bounds(engine):
+    with pytest.raises(ValueError):
+        service.breakdowns(DAY, DAY - timedelta(days=1), engine=engine)
+    with pytest.raises(ValueError):
+        service.breakdowns(DAY, DAY + timedelta(days=service.MAX_WINDOW_DAYS), engine=engine)
+    service.breakdowns(DAY, DAY, engine=engine)
+    service.breakdowns(DAY, DAY + timedelta(days=service.MAX_WINDOW_DAYS - 1), engine=engine)
