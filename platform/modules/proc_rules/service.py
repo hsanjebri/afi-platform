@@ -7,7 +7,7 @@ from kernel.config import get_settings
 from kernel.health import ModuleHealth
 from kernel.results import RuleResult
 from modules.proc_rules.adapters.yaml_catalogue import (
-    ARTICLE_50_ID, Catalogue, get_catalogue, normalize_status, status_flags,
+    Catalogue, get_catalogue, normalize_status, status_flags,
 )
 from modules.proc_rules.citations import CitationState, citation_state
 from modules.proc_rules.adapters.holidays import HolidayCalendar, get_holidays
@@ -134,34 +134,6 @@ def late_penalty(amount_excl_vat: float | Decimal, daily_rate: str | float | Fra
         source=rule["source"], kind="contractual", status=status, flags=flags,
         details={"uncapped": _money(raw), "cap": _money(cap), "capped": capped,
                  "applies_without_prior_notice": rule.get("applies_without_prior_notice", True)},
-    )
-
-
-def article_50_check(category: str, estimated_ttc: float, cat: Catalogue | None = None) -> RuleResult:
-    """Where an estimated value (TTC) falls against the art. 50 simplified-procedure range.
-    The category must be given explicitly: never deduced from a title."""
-    cat = cat or get_catalogue()
-    th = cat.thresholds
-    state = _state(th.get("id", ARTICLE_50_ID), cat)
-    cats = th["categories"]
-    if category not in cats:
-        raise ValueError(f"unknown category {category!r}; expected one of {sorted(cats)}")
-    if estimated_ttc < 0:
-        raise ValueError("estimated_ttc must be >= 0")
-    lo, hi = cats[category]["min"], cats[category]["max"]
-    # bounds treated as inclusive; inclusivity itself is to_confirm in the catalogue
-    zone = "below_min" if estimated_ttc < lo else "above_max" if estimated_ttc > hi else "simplified_range"
-    status = state.status
-    flags = status_flags(status)
-    details = {"min": lo, "max": hi, "bounds_inclusive": th.get("bounds_inclusive"), **_cited(state)}
-    if estimated_ttc in (lo, hi):
-        flags.append("at_boundary_inclusivity_to_confirm")
-        details["zone_if_exclusive"] = "below_min" if estimated_ttc == lo else "above_max"
-    return RuleResult(
-        rule_id="article_50_thresholds", value=zone, unit="zone",
-        formula="below_min if v < min; above_max if v > max; else simplified_range (v = estimated TTC)",
-        inputs={"category": category, "estimated_ttc": estimated_ttc}, source=th["source"],
-        kind="legal", status=status, flags=flags, details=details,
     )
 
 

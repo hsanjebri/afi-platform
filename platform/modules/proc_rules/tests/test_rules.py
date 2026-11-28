@@ -6,7 +6,7 @@ import pytest
 
 from modules.proc_rules.adapters.yaml_catalogue import Catalogue
 from modules.proc_rules.contract import (
-    article_50_check, days_left, evaluation_target, j120_milestones, late_penalty,
+    days_left, evaluation_target, j120_milestones, late_penalty,
     legal_offer_validity, parse_rate,
 )
 
@@ -166,38 +166,6 @@ def test_parse_rate_forms():
     assert parse_rate("1/600") == Fraction(1, 600)
     assert parse_rate(0.001) == Fraction(1, 1000)
     assert parse_rate(Fraction(1, 400)) == Fraction(1, 400)
-
-
-# --- article 50 ------------------------------------------------------------
-CATS = {"works": (200_000, 500_000), "it_telecom_studies_and_supplies": (100_000, 200_000),
-        "other_supplies_and_services": (100_000, 300_000), "other_studies": (50_000, 100_000)}
-
-
-@pytest.mark.parametrize("category", CATS)
-def test_article_50_boundaries(category):
-    lo, hi = CATS[category]
-    assert article_50_check(category, lo - 1).value == "below_min"
-    assert article_50_check(category, lo).value == "simplified_range"
-    assert article_50_check(category, (lo + hi) / 2).value == "simplified_range"
-    assert article_50_check(category, hi).value == "simplified_range"
-    assert article_50_check(category, hi + 1).value == "above_max"
-
-
-def test_article_50_flags():
-    mid = article_50_check("works", 300_000)
-    assert mid.status == "to_confirm" and mid.flags == ["to_confirm"] and mid.kind == "legal"
-    assert "Art. 50" in mid.source
-    lo = article_50_check("works", 200_000)
-    assert "at_boundary_inclusivity_to_confirm" in lo.flags
-    assert lo.details["zone_if_exclusive"] == "below_min"
-    assert article_50_check("works", 500_000).details["zone_if_exclusive"] == "above_max"
-
-
-def test_article_50_rejects_unknown_category_and_negative():
-    with pytest.raises(ValueError):
-        article_50_check("bridge", 1)
-    with pytest.raises(ValueError):
-        article_50_check("works", -1)
 
 
 # --- inactive internal rule ------------------------------------------------
