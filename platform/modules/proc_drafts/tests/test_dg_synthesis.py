@@ -516,3 +516,44 @@ def test_may_read_by_kind():
     for role in ("finance", "technical", "evaluation_member", "legal_admin"):
         assert not may_read("dg_synthesis", [role])
         assert all(may_read(k, [role]) for k in DRAFT_KINDS if k != "dg_synthesis")
+
+
+# ---- audit round: behaviours pinned after review -----------------------------------------------------
+
+
+def test_fallback_lot_with_no_risk_is_uncomputed(s, world):
+    world.open_raises = True
+    world.tenders = [tender_lot("1.1"), tender_lot("1.2")]
+    world.tender_risks = {1: tender_of([lot_risk("1.1", 0.9), lot_risk("1.2", None, flags=["missing_j120"])])}
+    draft = make(s)
+    assert ids(draft) == ["1.1"]
+    assert draft.fields["uncomputed_total"] == 1
+    assert draft.fields["uncomputed"] == ["AO 1, lot 2"]
+    assert draft.fields["critical_total"] == 1
+
+
+def test_uncomputed_sorted_by_numeric_lot_key(s, world):
+    world.risks = [lot_risk("10.1", None), lot_risk("2.1", None), lot_risk("2.10", None), lot_risk("2.2", None)]
+    draft = make(s)
+    assert draft.fields["uncomputed"] == ["AO 2, lot 1", "AO 2, lot 2", "AO 2, lot 10", "AO 10, lot 1"]
+
+
+def test_critical_tie_break_numeric(s, world):
+    world.risks = [lot_risk("10.1", 0.7, 9), lot_risk("2.1", 0.7, 9)]
+    assert ids(make(s)) == ["2.1", "10.1"]
+
+
+def test_observations_appear_in_document(s, world):
+    draft = make(s)
+    assert "Note de la direction fictive" not in text(draft)
+    draft = draft.model_copy(update={"fields": {**draft.fields, "observations": "Note de la direction fictive."}})
+    assert "Note de la direction fictive." in text(draft)
+
+
+def test_empty_critical_list_says_none(s, world):
+    world.risks = [lot_risk("1.1", 0.1)]
+    draft = make(s)
+    assert draft.fields["critical"] == []
+    assert "Aucun lot critique." in text(draft)
+    world.risks = [lot_risk("1.1", 0.9)]
+    assert "Aucun lot critique." not in text(make(s))
