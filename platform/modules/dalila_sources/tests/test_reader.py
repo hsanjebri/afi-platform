@@ -126,6 +126,53 @@ def test_new_version_with_same_visible_text_is_not_reindexed(rig):
     assert rig.indexer.index_calls == 1
 
 
+def test_redirected_page_is_recorded_under_the_configured_url(rig):
+    final = "https://cdn.example.net/moved/guide"
+    rig.fetcher.responses[URL_A] = ok(page(), final)
+    report = rig.run()
+    assert item(report).outcome == "fetched" and item(report).retrieval == "indexed"
+    doc = rig.current()
+    assert doc.fetched_url == URL_A and doc.final_url == final
+    indexed = rig.indexer.documents[0]
+    assert indexed.source == URL_A and indexed.citation["url"] == URL_A
+    assert indexed.citation["final_url"] == final  # kept only as its own field
+
+
+def test_clean_document_keeps_no_source_text_and_flagged_one_does(tmp_path):
+    (tmp_path / "clean").mkdir()
+    clean = Rig(tmp_path / "clean", [spec()])
+    clean.run()
+    assert clean.current().state == "ready" and clean.current().source_text is None
+    flagged = Rig(tmp_path, [spec()], {URL_A: ok(page(PLANTED), URL_A)})
+    flagged.run()
+    assert flagged.current().state == "flagged" and flagged.current().source_text
+
+
+def test_confirmation_committed_during_phase_a_is_not_overwritten(rig):
+    rig.fetcher.responses[URL_A] = ok(page(PLANTED), URL_A)
+    rig.run()
+    flagged = rig.current()
+    assert flagged.state == "flagged"
+    real_find = rig.store.find_document
+    fired = []
+
+    def find_then_confirm(*args):
+        found = real_find(*args)
+        if not fired:
+            fired.append(True)
+            confirm(rig.store, flagged.id)  # a person confirms between the find and the state write
+        return found
+
+    rig.store.find_document = find_then_confirm
+    report = rig.run()
+    assert fired
+    assert rig.store.get_document(flagged.id).state == "ready"
+    assert item(report).outcome != "flagged"
+    assert rig.store.get_document(flagged.id).state == "ready"
+    assert rig.source().retrieval_state == "present"  # indexed in the same run's phase B
+    assert rig.indexer.index_calls == 1
+
+
 # ---- the gate on every fetch -------------------------------------------------------------------------------------
 
 def test_gate_runs_on_every_fetch(rig, monkeypatch):

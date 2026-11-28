@@ -1,3 +1,5 @@
+import os
+import signal
 import time
 from pathlib import Path
 
@@ -103,6 +105,30 @@ def test_unreadable_file(tmp_path):
     assert refused(tmp_path).problem == "unreadable"  # a directory
 
 
+def test_fifo_is_refused_without_blocking(tmp_path):
+    fifo = tmp_path / "sources.yaml"
+    os.mkfifo(fifo)
+
+    def too_slow(signum, frame):
+        raise AssertionError("load_sources blocked on a FIFO")
+
+    previous = signal.signal(signal.SIGALRM, too_slow)
+    signal.alarm(5)
+    try:
+        problem = refused(fifo)
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
+    assert problem.problem == "unreadable" and problem.position is None
+
+
+def test_symlink_to_a_regular_file_is_allowed(tmp_path):
+    target = write(tmp_path, TWO, name="real.yaml")
+    link = tmp_path / "link.yaml"
+    link.symlink_to(target)
+    assert [s.id for s in load_sources(link)] == ["b-source", "a-source"]
+
+
 def test_file_of_exactly_the_cap_is_read(tmp_path):
     body = b"version: 1\nsources: []\n"
     path = write(tmp_path, body + b"#" * (MAX_FILE_BYTES - len(body)))
@@ -147,7 +173,7 @@ def test_problem_text_carries_no_content(tmp_path):
 
 
 def test_settings_defaults_and_prefix(monkeypatch):
-    for name in ("DALILA_SOURCES_DEADLINE_S", "DALILA_SOURCE", "DALILA_SOURCES_FILE"):
+    for name in ("DALILA_SOURCES_DEADLINE_S", "DALILA_SOURCE", "DALILA_SOURCES_FILE", "DALILA_SOURCES_STORE"):
         monkeypatch.delenv(name, raising=False)
     defaults = DalilaSourcesSettings(_env_file=None)
     assert defaults.store == "db" and defaults.file is None and defaults.file_path is None
