@@ -279,11 +279,14 @@ def test_arabic_and_french_text_round_trip(tmp_path):
     assert after[0].object == obj and after[0].kind == "study"
 
 
-FORMULAS = ["=1+1", "+216", "-5", "@SUM(A1)", '=HYPERLINK("x")', "\t=1"]
+FORMULAS = ["=1+1", "+216", "-5", "@SUM(A1)", '=HYPERLINK("x")', "\t=1", "\r=1"]
+FREE_TEXT_KEYS = ("reference", "object", "commission_number", "commission_opinion", "board_number",
+                  "board_opinion", "awardee")
 
 
 def test_formula_like_text_is_never_a_formula(tmp_path):
-    before = [lot(i + 1, object=v, commission_opinion=v, awardee=v, status="signed",
+    before = [lot(i + 1, object=v, commission_opinion=v, awardee=v, status="signed", reference=v,
+                  commission_number=v, board_number=v, board_opinion=v,
                   signature_date=at(2026, 6, 1)) for i, v in enumerate(FORMULAS)]
     content = export(before).content
     wb_values = openpyxl.load_workbook(BytesIO(content), data_only=False)
@@ -293,7 +296,7 @@ def test_formula_like_text_is_never_a_formula(tmp_path):
     ws = wb_values[t.SHEET]
     for i, v in enumerate(FORMULAS):
         r = t.FIRST_ROW + i
-        for key in ("object", "commission_opinion", "awardee"):
+        for key in FREE_TEXT_KEYS:
             c = cell_of(ws, key, r)
             assert c.value == v and c.data_type == "s", (v, key)
             assert c.quotePrefix is True, (v, key)

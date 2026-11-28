@@ -93,3 +93,20 @@ def test_synthetic_writer_agrees_with_the_importer_map():
     assert {letter: header for letter, (header, _) in synthetic.J_COLUMNS.items()} == \
         {letter: header for letter, header in t.J_COLS.values()}
     assert synthetic.J_TEXT_COLUMN == t.J_TEXT_COL
+
+
+def test_writer_follows_moved_j_columns(monkeypatch):
+    monkeypatch.setattr(t, "J_COLS", {**t.J_COLS, "j90": ("AC", "J90")})
+    monkeypatch.setattr(t, "J_TEXT_COL", "AD")
+    opening = datetime(2026, 3, 2, 10, 0)
+    lot = TenderLot(id="1", n=1, object="Objet fictif", status="opened", opening=opening,
+                    j60=datetime(2026, 5, 1, 10), j90=datetime(2026, 5, 31, 10),
+                    j120=datetime(2026, 6, 30, 10), j120_minus_45=datetime(2026, 5, 16, 10))
+    ws = export_sheet([lot])
+    r = t.FIRST_ROW
+    assert ws[f"AC{r}"].value == lot.j90 and ws[f"AC{t.HEADER_ROW}"].value == "J90"
+    assert ws[f"X{r}"].value is None and ws[f"X{t.HEADER_ROW}"].value is None
+    assert ws[f"AD{r}"].value.startswith("30/06/2026 / ")
+    assert ws[f"AD{t.HEADER_ROW}"].value == t.J_COLS["j120"][1]
+    assert ws[f"AD{t.HEADER_ROW}"].comment is not None
+    assert ws[f"E{r}"].value is None and ws[f"E{t.HEADER_ROW}"].value != t.J_COLS["j120"][1]

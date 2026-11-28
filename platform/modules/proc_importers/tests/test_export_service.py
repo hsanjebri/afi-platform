@@ -293,3 +293,16 @@ def test_confirmed_step_stays_on_its_lot_after_round_trip(db_dataset):
     assert after["104.3"].signature_date.date() == s3
     assert after["104.3"].evaluation_report == by_id["104.3"].evaluation_report
     assert after["104.2"].reference is None
+
+
+# ---- label wiring -----------------------------------------------------------------------------
+def test_export_label_comes_from_the_j120_rule():
+    rule = j120_milestones(get_settings().today())
+    out = export_tracking("test")
+    wb = openpyxl.load_workbook(BytesIO(out.content))
+    wanted = f"règle {rule.rule_id}, {rule.kind}, {rule.status}"
+    legend = " ".join(str(c.value) for row in wb["Rassed"].iter_rows() for c in row if c.value)
+    assert legend.count(wanted) >= len(ts.J_COLS)
+    ws = wb[ts.SHEET]
+    for letter, _ in ts.J_COLS.values():
+        assert wanted in ws[f"{letter}{ts.HEADER_ROW}"].comment.text
