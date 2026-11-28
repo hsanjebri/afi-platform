@@ -431,12 +431,23 @@ uses fake tools.
     build time from the distribution pinned by the base digest; nothing is downloaded at run time;
     `libfribidi0` and the two fonts let the test suite render its fictitious scans; `tini` is PID 1 so
     processes killed after an OCR timeout are reaped. Add `ENTRYPOINT ["/usr/bin/tini", "--"]` before
-    `CMD` (the existing `CMD` and every compose `command:` keep working). Check that no service in
-    `docker-compose.yml` sets `entrypoint:`; if one does, stop and report instead of editing compose.
-    No version pins (same convention as the postgres image). The `USER` stays last.
-  - `.github/workflows/tests.yml`, job `platform`: a step `Install OCR tools` before
-    `pip install -e ".[dev]"`: `sudo apt-get update && sudo apt-get install -y --no-install-recommends`
-    with the same seven OCR packages (`tini` is not needed on the runner, where the system init reaps).
+    `CMD` (the existing `CMD` and every compose `command:` keep working). No version pins (same
+    convention as the postgres image). The `USER` stays last. **`docker-compose.yml` is not edited.**
+    Its two `entrypoint:` overrides stay as they are: `fuseki` (`docker-compose.yml:52`) is not the
+    platform image; `load` (`docker-compose.yml:155-158`, `python -m app.load_data`) is the platform
+    image but runs only the one-shot data loader, which imports `kernel.config` and
+    `modules.proc_importers.contract` and never `modules.ocr` (`platform/app/load_data.py:20-28`), so it
+    starts no OCR worker and R5d does not apply to it; its entrypoint is also pinned by
+    `ops_tests/test_compose.py:185` and `ops_tests/test_commands.py:164`. The services that can call
+    `read_scan` (`api`, `worker`, `voice`; also `migrate`) set no `entrypoint:` and so run under `tini`.
+    `scripts/docker/build-images.sh:84,89` override the entrypoint with `sh` for their image checks,
+    which is unaffected.
+  - `.github/workflows/tests.yml`, job `platform` (the job that runs `pytest` on the runner, `:43`):
+    a step `Install OCR tools` before `pip install -e ".[dev]"`:
+    `sudo apt-get update && sudo apt-get install -y --no-install-recommends` with the same seven OCR
+    packages (`tini` is not needed on the runner, where the system init reaps). The `images` job
+    (`build-images.sh`, then `smoke.sh --no-build`) needs no change: it builds from the Dockerfile and
+    the smoke test does not read a scan.
   - `platform/ops_tests/test_ocr_packages.py`, locating files exactly as
     `platform/ops_tests/test_build_files.py` does (and behaving as it does when they are absent, e.g.
     inside the image), with one module-level `OCR_PACKAGES` tuple of the seven:
@@ -444,7 +455,11 @@ uses fake tools.
     `USER`; no `curl`, `wget`, `ADD` or tessdata URL anywhere), `test_platform_image_runs_under_tini`
     (`tini` installed and `ENTRYPOINT ["/usr/bin/tini", "--"]` present), `test_ci_installs_the_same_tools`
     (the `platform` job, parsed with `yaml`, installs the same seven before `pytest`),
-    `test_pillow_is_a_runtime_dependency` (in `[project].dependencies`, not only in `dev`).
+    `test_pillow_is_a_runtime_dependency` (in `[project].dependencies`, not only in `dev`),
+    `test_ocr_capable_services_run_under_tini` (read-only on `docker-compose.yml`, parsed with `yaml`:
+    every service whose image is the platform image has no `entrypoint:`, except the allow-listed
+    `load`; and `platform/app/load_data.py` does not mention `modules.ocr`, so the exception stays
+    justified. Fails if a future service overrides the entrypoint or the loader starts using OCR).
 - **Container tests:** none; the dispatcher builds the image.
 - **Done when:** `cd platform && lint-imports && pytest ops_tests -rs` is green and the image builds.
 
