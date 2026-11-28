@@ -42,6 +42,7 @@ EXPECTED_RELATIONS: dict[str, set[str]] = {
     "proc_execution": {"alembic_version", "deliveries"},
     "guards": {"alembic_version", "pseudonym_scopes", "pseudonym_entries", "pseudonym_issues",
                "pseudonym_issue_entries", "egress_log", "digest_key"},
+    "insights": {"alembic_version", "events", "daily_summary"},
     "public": set(),
 }
 EXPECTED_EXTENSIONS = {"plpgsql", "vector", "postgis"}
