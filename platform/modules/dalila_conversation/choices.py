@@ -1,0 +1,73 @@
+"""dalila_conversation choices: every button is built by code from the lots that actually exist.
+
+`group_lots` is the only source: a governorate or a zone with no lot gets no button. Labels are written in French
+and Arabic here; the dump has no governorate name column, so the governorate label is the code itself (data gap
+stated in the README). Lot buttons never carry a value the screen did not show.
+"""
+from modules.dalila_conversation.contract import RESTART_KEY, ChoiceOption, DialogueState
+from modules.dalila_tools import contract as tools
+
+ANY_ZONE_KEY = "zone:any"
+
+
+def _option(key: str, fr: str, ar: str, value: int | None) -> ChoiceOption:
+    return ChoiceOption(key=key, labels={"fr": fr, "ar": ar}, value=value)
+
+
+def governorate_choices() -> list[ChoiceOption]:
+    """One button per governorate that holds at least one visible lot, in code order."""
+    grouping = tools.group_lots(by="governorate")
+    return [
+        _option(f"governorate:{group.key}", f"Gouvernorat {group.key}", f"ولاية {group.key}", group.key)
+        for group in grouping.groups
+        if group.key is not None and group.lot_count > 0
+    ]
+
+
+def zone_choices(governorate_id: int | None) -> list[ChoiceOption]:
+    """One button per zone of the governorate that holds a lot, plus the "any zone" button."""
+    if governorate_id is None:
+        return []
+    grouping = tools.group_lots(by="zone", governorate_id=governorate_id)
+    options: list[ChoiceOption] = []
+    for group in grouping.groups:
+        if group.key is None or group.lot_count == 0:
+            continue
+        # `group_lots` exposes the French name only: the recorded name is shown as data, else a code-written label
+        options.append(_option(f"zone:{group.key}", group.zone_name_fr or f"Zone {group.key}",
+                               group.zone_name_fr or f"منطقة {group.key}", group.key))
+    if options:
+        options.append(_option(ANY_ZONE_KEY, "Toutes les zones", "كل المناطق", None))
+    return options
+
+
+def lot_choices(shown_lot_ids: tuple[int, ...]) -> list[ChoiceOption]:
+    """One button per lot the reply showed, in rank order."""
+    return [_option(f"lot:{lot_id}", f"Lot {lot_id}", f"القسط {lot_id}", lot_id) for lot_id in shown_lot_ids]
+
+
+def restart_choice() -> ChoiceOption:
+    return _option(RESTART_KEY, "Recommencer", "البدء من جديد", None)
+
+
+def choices_for(state: DialogueState) -> list[ChoiceOption]:
+    """The buttons of the current step; the surface step has no choice but the global restart."""
+    if state.step == "governorate":
+        return governorate_choices()
+    if state.step == "zone":
+        return [*zone_choices(state.governorate_id), restart_choice()]
+    if state.step == "area":
+        return [restart_choice()]
+    if state.step == "ranked":
+        # an empty ranking offers only the widening path, so every key it shows is one it accepts
+        return widen_choices(state) if not state.shown_lot_ids else [*lot_choices(state.shown_lot_ids),
+                                                                    restart_choice()]
+    if state.step == "done":
+        return [restart_choice()]
+    return []
+
+
+def widen_choices(state: DialogueState) -> list[ChoiceOption]:
+    """The buttons of an empty result: another zone, or start again."""
+    zones = [option for option in zone_choices(state.governorate_id) if option.value is not None]
+    return [*zones, restart_choice()]

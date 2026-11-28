@@ -266,6 +266,7 @@ déclarer ses fonctions dans `contract.py`, l'ajouter à `MODULES` et au contrat
 | `dalila_activities` (activités autorisées et interdites d'une zone) | ✅ construit, testé sur documents inventés : lecture des cahiers des charges, lignes « à valider », confirmation par un `dalila_admin` au journal d'audit, deux contrôles cités ; **les 25 cahiers des charges ne sont pas dans le dépôt : lecture et vérification à la main par une personne restent à faire** |
 | `dalila_semantic` (compréhension des mots du visiteur, requêtes SPARQL validées, recherche de connaissances) | ✅ construit, testé hors modèles réels : index construit par `python -m modules.dalila_semantic sync`, modèles locaux uniquement, données personnelles retirées avant chaque appel de modèle ; la table de connaissances du dump est hors périmètre (#171) |
 | `ocr` | contrat typé et santé ; lecture des documents scannés par Tesseract dans la plateforme, arabe et français, dans un processus séparé borné en temps et en mémoire, aucun appel de modèle ; résultats « à vérifier » |
+| `dalila_conversation` (conversation guidée de Dalila, #30) | ✅ construit, testé : gouvernorat → zone → surface → trois lots classés, mémoire par appareil, étiquettes et boutons écrits par le code ; le modèle ne rédige qu'une introduction contrôlée. Pas de prix, pas de PDF, pas de question de secteur, voir `platform/modules/dalila_conversation/README.md` |
 | `guards`, `insights` | ébauches : contrat typé, `health()` = `stub` |
 | `web/`, `mobile/`, `widget/` | espaces réservés |
 

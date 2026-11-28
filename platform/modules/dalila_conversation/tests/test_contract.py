@@ -1,0 +1,88 @@
+"""The contract of `dalila_conversation`: closed models, the request shape and the constants with their bounds."""
+import pytest
+from pydantic import ValidationError
+
+from modules.dalila_conversation.contract import (
+    MAX_REQUESTED_AREA, MAX_TEXT_CHARS, RANKED_TOP, ChoiceOption, ConverseRequest, DialogueState, RankedLotView,
+)
+from modules.dalila_tools import service as tools_service
+
+
+def _request(**kw) -> ConverseRequest:
+    args = {"device_id": "device-0123456789ab"}
+    args.update(kw)
+    return ConverseRequest(**args)
+
+
+@pytest.mark.parametrize("size, accepted", [(15, False), (16, True), (64, True), (65, False)])
+def test_device_id_pattern_boundaries(size, accepted):
+    device = "d" * size
+    if accepted:
+        assert _request(choice="flow:restart", device_id=device).device_id == device
+    else:
+        with pytest.raises(ValidationError):
+            _request(choice="flow:restart", device_id=device)
+
+
+def test_exactly_one_of_text_or_choice():
+    assert _request(text="5000").text == "5000"
+    assert _request(choice="flow:restart").choice == "flow:restart"
+    for kwargs in ({}, {"text": "5000", "choice": "flow:restart"}):
+        with pytest.raises(ValidationError):
+            _request(**kwargs)
+
+
+@pytest.mark.parametrize("size, accepted", [(MAX_TEXT_CHARS, True), (MAX_TEXT_CHARS + 1, False)])
+def test_text_max_chars(size, accepted):
+    if accepted:
+        assert len(_request(text="a" * size).text or "") == MAX_TEXT_CHARS
+    else:
+        with pytest.raises(ValidationError):
+            _request(text="a" * size)
+
+
+@pytest.mark.parametrize("key, accepted", [
+    ("governorate:12", True), ("zone:any", True), ("lot:1001", True), ("flow:restart", True),
+    ("zone:", False), ("Zone:any", False), ("zone:any:extra", False), ("", False),
+])
+def test_choice_key_pattern(key, accepted):
+    if accepted:
+        assert _request(choice=key).choice == key
+    else:
+        with pytest.raises(ValidationError):
+            _request(choice=key)
+
+
+def test_ranked_top_equals_tools_config_default_top():
+    config, _reference = tools_service.config()
+    assert RANKED_TOP == config.ranking.default_top == 3
+
+
+@pytest.mark.parametrize("area", [MAX_REQUESTED_AREA, MAX_REQUESTED_AREA + 1])
+def test_requested_area_boundary(area):
+    if area <= MAX_REQUESTED_AREA:
+        assert DialogueState(requested_area=area).requested_area == area
+    else:
+        with pytest.raises(ValidationError):
+            DialogueState(requested_area=area)
+
+
+def test_state_is_frozen_and_refuses_unknown_fields():
+    state = DialogueState(step="zone", governorate_id=10)
+    with pytest.raises(ValidationError):
+        state.step = "area"
+    with pytest.raises(ValidationError):
+        DialogueState(visitor_text="Ahmed")
+
+
+def test_a_choice_label_is_written_in_both_languages():
+    assert ChoiceOption(key="zone:any", labels={"fr": "Toutes", "ar": "كل"}, value=None).labels["ar"] == "كل"
+    for labels in ({"fr": "Toutes"}, {"fr": "Toutes", "ar": " "}, {"fr": "Toutes", "ar": "كل", "en": "All"}):
+        with pytest.raises(ValidationError):
+            ChoiceOption(key="zone:any", labels=labels, value=None)
+
+
+def test_ranked_view_carries_no_price_and_no_date():
+    fields = set(RankedLotView.model_fields)
+    assert fields == {"rank", "lot_id", "zone_code", "zone_name_fr", "zone_name_ar", "area", "score", "max_score"}
+    assert not fields & {"price", "unit_price", "private_price", "date", "deadline"}
