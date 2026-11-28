@@ -61,3 +61,4 @@ tasks:
   - {task: proc.legal_assistant_route, operation: decide, priority: live, model: ollama.chat, fallbacks: []}
   - {task: proc.legal_assistant_bind, operation: decide, priority: live, model: ollama.chat, fallbacks: []}
   - {task: proc.legal_assistant_draft, operation: generate, priority: live, model: ollama.chat, fallbacks: []}
+  - {task: proc.watch_summary, operation: generate, priority: background, model: ollama.chat, fallbacks: [], local_only: true, max_attempts: 1}
