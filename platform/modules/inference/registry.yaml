@@ -60,6 +60,19 @@ models:
     clearance: internal         # same clearance as Azure; retention and training use to confirm
     operations: [speak]
     enabled: true
+  - id: lunaroute.vision
+    provider: lunaroute
+    name: to-confirm-vision       # placeholder: disabled until a person configures a real model
+    clearance: public             # an image is never scanned, so only public scans may be sent
+    operations: [read_image]
+    enabled: false
+    to_confirm: true
+  - id: ollama.vision
+    provider: ollama
+    name: to-confirm-vision
+    clearance: public
+    operations: [read_image]
+    enabled: false
     to_confirm: true
   # Fallback providers (#16): adapters exist, every line is off and no task names one. To use one, set
   # `enabled: true` here and change the `model:` of a task, then restart. Names, prices and dimensions
@@ -122,3 +135,5 @@ tasks:
   - {task: proc.legal_assistant_draft, operation: generate, priority: live, model: ollama.chat, fallbacks: []}
   - {task: proc.watch_summary, operation: generate, priority: background, model: ollama.chat, fallbacks: [], local_only: true, max_attempts: 1}
   - {task: dalila.concept_decide, operation: decide, priority: live, model: ollama.chat, fallbacks: []}
+  # off until a person enables a vision model above (every model of the chain is disabled)
+  - {task: ocr.read_page, operation: read_image, priority: background, model: lunaroute.vision, fallbacks: [ollama.vision], max_attempts: 1}
