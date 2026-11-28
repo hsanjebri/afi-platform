@@ -33,6 +33,7 @@ dependencies = [
     "httpx>=0.27",              # Telegram alert notifications (proc_contracts.adapters.telegram)
     "rdflib>=7.1,<8",
     "owlready2>=0.47,<1",       # HermiT; needs Java, present only in the platform image
+    "pillow>=11.0",  # decode and re-encode scanned pages in the OCR worker
 ]
 
 [project.optional-dependencies]
@@ -90,6 +91,7 @@ modules = [
     "modules.dalila_ontology",
     "modules.grounding",
     "modules.dalila_semantic",
+    "modules.ocr",
 ]
 ignore_imports = ["modules.** -> modules.*.contract"]  # the one allowed door between modules
 

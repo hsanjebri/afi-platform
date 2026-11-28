@@ -26,7 +26,7 @@ platform/              monolithe Python 3.12 / FastAPI (Dalila + Rassed)
   app/                 points d'entrée : api.py, worker.py, voice.py (+ cli.py : commande `rassed`)
   kernel/              configuration, base de données, bus d'événements, télémétrie, santé
   modules/             un dossier par module (voir « Règles des modules »)
-    inference/ voice/ retrieval/ guards/ identity/ audit/   modules communs (retrieval construit)
+    inference/ voice/ retrieval/ guards/ identity/ audit/ ocr/   modules communs (retrieval construit)
     language/          détection de langue, conversion de l'arabizi, réécriture de réponses
     insights/          vues de tableau de bord (ébauche)
     proc_importers/    import des Excel AFI
@@ -222,7 +222,7 @@ le marqueur `afi_data` ne garde que les deux vérifications sur les vrais fichie
 absents. Les tests `integration` et Redis demandent PostgreSQL et Redis
 (`docker compose up -d postgres redis`). Avec `AFI_TESTS_FORBID_SKIPS=1`, tout autre test ignoré fait
 échouer la session. La CI GitHub démarre `postgres` et `redis` depuis `docker-compose.yml`, attend
-qu'ils répondent, lance `lint-imports` puis `pytest` avec cette variable.
+qu'ils répondent, installe les outils OCR avec apt (Tesseract, ses données arabe et français, Poppler, polices), lance `lint-imports` puis `pytest` avec cette variable. L'image de la plateforme porte les mêmes outils ; les tests qui en ont besoin sont les fichiers `*_tools.py` du module `ocr` (ignorés, avec leur raison, sur une machine sans ces outils).
 
 ## Règles des modules
 
@@ -265,6 +265,7 @@ déclarer ses fonctions dans `contract.py`, l'ajouter à `MODULES` et au contrat
 | `dalila_sources` (lecteur de sources de Dalila) | ✅ construit, testé hors réseau : sources configurées seulement, barrière anti-injection, retrait des données personnelles avant indexation ; **un passage réel contre les vrais sites reste à faire par une personne** |
 | `dalila_activities` (activités autorisées et interdites d'une zone) | ✅ construit, testé sur documents inventés : lecture des cahiers des charges, lignes « à valider », confirmation par un `dalila_admin` au journal d'audit, deux contrôles cités ; **les 25 cahiers des charges ne sont pas dans le dépôt : lecture et vérification à la main par une personne restent à faire** |
 | `dalila_semantic` (compréhension des mots du visiteur, requêtes SPARQL validées, recherche de connaissances) | ✅ construit, testé hors modèles réels : index construit par `python -m modules.dalila_semantic sync`, modèles locaux uniquement, données personnelles retirées avant chaque appel de modèle ; la table de connaissances du dump est hors périmètre (#171) |
+| `ocr` | contrat typé et santé ; lecture des documents scannés par Tesseract dans la plateforme, arabe et français, dans un processus séparé borné en temps et en mémoire, aucun appel de modèle ; résultats « à vérifier » |
 | `guards`, `insights` | ébauches : contrat typé, `health()` = `stub` |
 | `web/`, `mobile/`, `widget/` | espaces réservés |
 

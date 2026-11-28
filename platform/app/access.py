@@ -34,7 +34,7 @@ ACTIVITY_READERS: frozenset[Role] = frozenset({"dalila_admin", "afi_agent"})
 
 # the modules of app.api.MODULES (kept in step by a test): each has a public GET /health/{module}
 _HEALTH_MODULES = (
-    "inference", "language", "voice", "retrieval", "guards", "identity", "audit", "insights",
+    "inference", "language", "voice", "retrieval", "guards", "identity", "audit", "insights", "ocr",
     "proc_importers", "proc_rules", "proc_legal", "proc_contracts", "proc_or", "proc_drafts",
     "proc_execution", "proc_assistant", "dalila_data", "proc_watch",
     "dalila_sources",
