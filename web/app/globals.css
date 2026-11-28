@@ -1396,6 +1396,52 @@ html[dir="rtl"] .watch-gauge span {
   color: var(--boundary);
 }
 
+/* offer-expiry risk under a dashboard row (#74): colour thresholds live in lib/risk.ts */
+.watch-risk {
+  grid-column: 2 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2) var(--space-3);
+  margin-block-start: calc(var(--space-2) * -1);
+  font-size: var(--step--1);
+  color: var(--text-muted);
+}
+
+.risk-chip {
+  display: inline-block;
+  min-width: 4.5rem;
+  padding: 1px var(--space-2);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  color: #fff;
+}
+
+.risk-high {
+  background: #b83a12; /* --afi-red darkened: white text at 5.8:1 */
+}
+
+.risk-watch {
+  background: #a04e12; /* --afi-orange darkened: 5.8:1 */
+}
+
+.risk-low {
+  background: #007a2f; /* --afi-green darkened: 5.5:1 */
+}
+
+.risk-none {
+  min-width: 0;
+  font-weight: 600;
+  color: var(--text-muted);
+  background: none;
+  border: 1px dashed var(--plot-line);
+}
+
+.risk-basis {
+  font-style: italic;
+}
+
 .pipeline {
   display: grid;
   gap: var(--space-3);
@@ -3384,4 +3430,8 @@ html[dir="rtl"] .stamp {
   .stamp-fresh {
     animation: none;
   }
+}
+
+html[dir="rtl"] .risk-basis {
+  font-style: normal; /* no slanted Arabic */
 }

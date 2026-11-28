@@ -1,14 +1,52 @@
 """OR endpoints: read-only computations; nothing is decided or written (BF18)."""
+import hashlib
+import threading
 from datetime import date
 
 from fastapi import APIRouter, HTTPException, Query
 
+from kernel.config import get_settings
+from modules.proc_contracts import contract as contracts
 from modules.proc_or.contract import (
-    BacktestResult, ORSettings, SaveResult, ScheduleRequest, ScheduleResult, TenderRisk, WhatIfRequest,
-    WhatIfResult, backtest, save_all, save_tender, schedule, tender_risk, what_if,
+    BacktestResult, OpenRisks, ORSettings, SaveResult, ScheduleRequest, ScheduleResult, TenderRisk, WhatIfRequest,
+    WhatIfResult, backtest, open_lot_risks, save_all, save_tender, schedule, tender_risk, what_if,
 )
 
 router = APIRouter(tags=["operations research"])
+
+# GET /or/risks: one Monte Carlo run per day and per state of the lots, kept in memory (#74). The key holds a
+# fingerprint of the lots, so a step recorded during the day gives a fresh result instead of a stale one.
+_RISKS_CACHE: dict[tuple[date, str], OpenRisks] = {}
+_RISKS_CACHE_MAX = 8
+_RISKS_LOCK = threading.Lock()
+
+
+def _lots_fingerprint() -> str:
+    lots = contracts.list_tenders()
+    return hashlib.sha256("\n".join(t.model_dump_json() for t in lots).encode()).hexdigest()
+
+
+def clear_risks_cache() -> None:
+    with _RISKS_LOCK:
+        _RISKS_CACHE.clear()
+
+
+@router.get("/or/risks", response_model=OpenRisks)
+def get_open_risks() -> OpenRisks:
+    """Offer-expiry risk of every open lot (Monte Carlo, simulé; expired lots are facts, "constaté"), with the
+    signature p10 / p50 / p90, the step in progress and the days left to J120. Cached in memory per as_of."""
+    key = (get_settings().today(), _lots_fingerprint())
+    with _RISKS_LOCK:
+        hit = _RISKS_CACHE.get(key)
+    if hit is not None:
+        return hit
+    lots, run = open_lot_risks()
+    res = OpenRisks(as_of=run.as_of, lots=lots, run=run)
+    with _RISKS_LOCK:
+        _RISKS_CACHE[key] = res
+        while len(_RISKS_CACHE) > _RISKS_CACHE_MAX:
+            _RISKS_CACHE.pop(next(iter(_RISKS_CACHE)))
+    return res
 
 
 @router.get("/tenders/{n}/risk", response_model=TenderRisk)

@@ -84,6 +84,23 @@
     "tenderLot": "AO {n}, lot {lot}",
     "allAlerts": "Voir toutes les alertes"
   },
+  "risk": {
+    "aria": "Risque d’expiration des offres : {pct}",
+    "waitingFor": "en attente : {step}",
+    "expired": "offres expirées, contrat non signé",
+    "simulated": "simulé",
+    "observed": "constaté",
+    "unavailable": "Risque indisponible",
+    "step": {
+      "tuneps_insertion": "insertion sur TUNEPS",
+      "opening": "ouverture des plis",
+      "sent_for_evaluation": "envoi en évaluation",
+      "evaluation_report": "rapport d’évaluation",
+      "commission_submission": "passage en commission",
+      "board_date": "séance du conseil d’administration",
+      "signature_date": "signature du contrat"
+    }
+  },
   "status": {
     "not_launched": "Non lancé",
     "published": "Publié",

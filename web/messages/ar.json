@@ -84,6 +84,23 @@
     "tenderLot": "طلب عروض {n}، القسط {lot}",
     "allAlerts": "عرض كل التنبيهات"
   },
+  "risk": {
+    "aria": "خطر انقضاء صلاحية العروض: {pct}",
+    "waitingFor": "في انتظار: {step}",
+    "expired": "انقضت صلاحية العروض دون إمضاء العقد",
+    "simulated": "محاكاة",
+    "observed": "مُعايَن",
+    "unavailable": "الخطر غير متاح",
+    "step": {
+      "tuneps_insertion": "الإدراج في منظومة تونبس",
+      "opening": "فتح الظروف",
+      "sent_for_evaluation": "الإحالة على التقييم",
+      "evaluation_report": "تقرير التقييم",
+      "commission_submission": "العرض على اللجنة",
+      "board_date": "جلسة مجلس الإدارة",
+      "signature_date": "إمضاء العقد"
+    }
+  },
   "status": {
     "not_launched": "لم يُطلق",
     "published": "منشور",

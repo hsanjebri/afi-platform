@@ -134,6 +134,14 @@ class RunInfo(BaseModel):
     settings: ORSettings               # resolved (calendars explicit)
 
 
+class OpenRisks(BaseModel):
+    """Every open lot's offer-expiry risk on one day (GET /or/risks, dashboard #74)."""
+    as_of: date
+    label: str = SIMULATED
+    lots: list[LotRisk]
+    run: RunInfo
+
+
 class TenderRisk(BaseModel):
     n: int
     risk: float | None                 # max over open lots

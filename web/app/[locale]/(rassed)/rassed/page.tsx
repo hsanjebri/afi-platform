@@ -2,6 +2,7 @@ import type { CSSProperties } from "react";
 import { getLocale, getTranslations } from "next-intl/server";
 import { Counter } from "@/components/counter";
 import { Link } from "@/i18n/navigation";
+import { RiskLine } from "@/components/risk-line";
 import { ApiUnavailable, apiGet } from "@/lib/api";
 import {
   deadlineGauge,
@@ -13,11 +14,22 @@ import {
   type Alert,
   type TenderLot,
 } from "@/lib/dashboard";
+import { risksByLot, type LotRisk, type OpenRisks } from "@/lib/risk";
+
+/** The risks by lot, or null when GET /or/risks fails: the rest of the dashboard still shows. */
+async function loadRisks(): Promise<Map<string, LotRisk> | null> {
+  try {
+    return risksByLot((await apiGet<OpenRisks>("/or/risks")).lots);
+  } catch {
+    return null;
+  }
+}
 
 /** Rassed home: key figures, the deadlines to handle first, and where the lots stand. */
 export default async function RassedDashboard() {
   const locale = await getLocale();
   const t = await getTranslations();
+  const risks = loadRisks(); // started now, awaited after the facts: a slow or failed risk never blocks them
   let lots: TenderLot[];
   let alerts: Alert[];
   try {
@@ -32,6 +44,7 @@ export default async function RassedDashboard() {
     );
   }
 
+  const riskByLot = await risks;
   const s = summarize(lots, alerts);
   const counts = statusCounts(lots);
   const date = new Intl.DateTimeFormat(locale === "ar" ? "ar-TN" : "fr-TN", { dateStyle: "medium" });
@@ -98,6 +111,7 @@ export default async function RassedDashboard() {
                     <span>{t("dashboard.dueOn", { date: date.format(new Date(a.due)) })}</span>
                   </span>
                   <span className="watch-level">{t(`level.${a.level}`)}</span>
+                  <RiskLine risk={riskByLot === null ? null : riskByLot.get(a.lot_id)} />
                 </li>
               ))}
             </ol>
