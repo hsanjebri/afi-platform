@@ -8,7 +8,7 @@ from modules.proc_contracts import service
 from modules.proc_contracts.contract import PHASES, EntryRejected, LifecycleEvent
 from modules.proc_contracts.tests.helpers import AS_OF, lot
 from modules.proc_contracts.tests.record_helpers import (
-    LOT, acceptance, amendment, bid, day, guarantee, order, record, repo_with, session, settled_repo, signed_lot,
+    LOT, acceptance, day, order, record, repo_with, settled_repo, signed_lot,
     statement,
 )
 
