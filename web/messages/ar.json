@@ -654,7 +654,8 @@
     "suggestionHint3": "الإجراء",
     "suggestionHint4": "اللجنة",
     "chipTender": "الصفقة",
-    "chipLot": "القسط"
+    "chipLot": "القسط",
+    "prepareButton": "إعداد هذه الصفقة خطوة بخطوة"
   },
   "seances": {
     "summary": "مخطط الجلسات بالأرقام",
@@ -1160,5 +1161,104 @@
     "holdQuestion": "اضغط مطوّلا لإملاء سؤالك",
     "notWiredQuestion": "الإملاء قريبا: الخدمة الصوتية للمنصة غير مربوطة بعد. اكتب سؤالك.",
     "emptyTurn": "لم أسمع شيئا: أعد المحاولة أو اكتب سؤالك."
+  },
+  "preparation": {
+    "title": "إعداد صفقة خطوة بخطوة",
+    "lede": "أجب عن بعض الأسئلة: تبيّن المنصة الإجراء والمراحل المؤرخة والوثائق الواجب إعدادها. لا يُطلق شيء ولا يُنشر ولا يُرسل.",
+    "notAllowed": "دورك لا يسمح باستعمال الإعداد الموجَّه.",
+    "startLabel": "صف حاجتك",
+    "startPlaceholder": "مثال: اقتناء 50 حاسوبا",
+    "start": "ابدأ",
+    "given": "ما أدخلتَه",
+    "correct": "تصحيح",
+    "correcting": "القيمة الجديدة لـ: {item}",
+    "skipped": "غير مذكور: {items}.",
+    "send": "أجب",
+    "skip": "لا أعرف",
+    "cancel": "إلغاء",
+    "facts": "النتيجة",
+    "stepsTitle": "المراحل المؤرخة",
+    "docsTitle": "الوثائق الواجب إعدادها",
+    "toConfirm": "للتأكيد",
+    "createChecklist": "إنشاء مسودة قائمة التحقق (مشروع للمصادقة)",
+    "checklistHint": "تبقى المسودة «مشروعا للمصادقة»: يصادق عليها شخص أو يستبعدها.",
+    "checklistCreated": "تم إنشاء المسودة: مشروع للمصادقة.",
+    "openDrafts": "فتح المشاريع",
+    "checklistNotAllowed": "دورك لا يسمح بإنشاء مسودة قائمة التحقق.",
+    "restart": "البدء من جديد",
+    "humansDecide": "المنصة تُعِدّ والإنسان يقرّر: لا إطلاق ولا نشر ولا إرسال ولا إسناد من هذه الشاشة.",
+    "choice": {
+      "yes": "نعم",
+      "no": "لا"
+    },
+    "errors": {
+      "invalid": "تعذّرت قراءة هذا الطلب.",
+      "forbidden": "دورك لا يسمح بهذا الإجراء.",
+      "incomplete": "ما زالت معلومات ناقصة لإنشاء المسودة.",
+      "unavailable": "البيانات غير متاحة حاليا."
+    },
+    "natures": {
+      "works": "أشغال",
+      "supplies": "تزويد",
+      "services": "خدمات",
+      "studies": "دراسات"
+    },
+    "items": {
+      "nature": "طبيعة الصفقة",
+      "it_marker": "اقتناء إعلامي أو اتصالات",
+      "amount": "التقدير بالأداء (TTC)",
+      "quantity_lots": "الكمية والأقساط",
+      "delivery_date": "تاريخ التسليم",
+      "planned_opening": "الفتح المقرر",
+      "budget_line": "بند الميزانية",
+      "in_plan": "الإدراج بالمخطط"
+    },
+    "steps": {
+      "publication": "النشر",
+      "commission_invitation": "استدعاء اللجنة",
+      "opening": "فتح العروض",
+      "evaluation": "التقييم",
+      "approval": "المصادقة",
+      "notification": "الإعلام",
+      "j60": "ي60",
+      "j90": "ي90",
+      "j120": "ي120 (نهاية صلاحية العروض)"
+    },
+    "reasons": {
+      "no_uniform_period": "لا أجل موحّد يحدده النص",
+      "inactive_until_afi_note": "قاعدة داخلية غير مفعّلة في انتظار مذكرة الوكالة",
+      "no_rule_in_catalogue": "لا قاعدة في الفهرس",
+      "procedure_to_confirm": "الإجراء للتأكيد",
+      "planned_opening_unknown": "الفتح المقرر غير مذكور",
+      "evaluation_start_unknown": "بداية التقييم غير معروفة",
+      "unknown": "السبب غير محدد"
+    },
+    "stepFlags": {
+      "to_confirm": "للتأكيد",
+      "inactive": "غير مفعّلة",
+      "fictitious": "صوري",
+      "simulated": "محاكاة",
+      "boundary": "حالة حدّية",
+      "holidays_unknown_for_year": "عطل السنة غير معروفة"
+    },
+    "docs": {
+      "avis_appel_offres": "إعلام بطلب العروض",
+      "cahier_clauses_administratives": "كراس الشروط الإدارية",
+      "cahier_clauses_techniques": "كراس الشروط الفنية",
+      "bordereau_prix_detail_estimatif": "جدول الأسعار والتقدير التفصيلي",
+      "termes_de_reference": "الشروط المرجعية",
+      "estimation_confidentielle": "التقدير السري",
+      "inscription_plan_previsionnel": "الإدراج بالمخطط التقديري",
+      "engagement_credit_ligne_budgetaire": "التزام الاعتماد على بند الميزانية",
+      "unknown": "وثيقة"
+    },
+    "problems": {
+      "unreadable": "جواب غير مقروء.",
+      "amount_ambiguous": "مبلغ غير واضح.",
+      "amount_too_precise": "مبلغ دقيق أكثر من اللازم (3 خانات عشرية على الأكثر).",
+      "amount_not_positive": "يجب أن يكون المبلغ موجبا.",
+      "date_in_past": "تاريخ في الماضي.",
+      "delivery_before_opening": "التسليم قبل الفتح."
+    }
   }
 }
