@@ -5,7 +5,7 @@ import { useTranslations } from "next-intl";
 import { ConsoleIcon, type ConsoleIconName } from "@/components/console-icons";
 import { BriefingReply } from "@/components/rassed/briefing-reply";
 import type { AppLocale } from "@/i18n/routing";
-import { documentHref, QUESTION_MAX, offersSynthesis, SUGGESTIONS } from "@/lib/briefing";
+import { documentHref, QUESTION_MAX, offersSynthesis, suggestionsIf } from "@/lib/briefing";
 import { ask, prepareSynthesis, type AskState, type SynthesisState } from "./actions";
 
 const INITIAL_ASK: AskState = { view: null, error: null, question: "" };
@@ -24,11 +24,14 @@ type Translate = (key: string, values?: Record<string, string | number>) => stri
 export function BriefingForm({
   locale,
   canPrepare,
+  canReadRisk,
   initialAsk = INITIAL_ASK,
   initialSynthesis = INITIAL_SYNTHESIS,
 }: {
   locale: AppLocale;
   canPrepare: boolean;
+  /** False for the roles outside RISK_READERS: the risk suggestions are left out and a note says why (#162). */
+  canReadRisk: boolean;
   /** Starting states, only set by tests; the page leaves them out. */
   initialAsk?: AskState;
   initialSynthesis?: SynthesisState;
@@ -41,6 +44,7 @@ export function BriefingForm({
   );
   const questionId = useId();
   const view = state.view;
+  const suggestions = suggestionsIf(canReadRisk);
   const showSynthesis = canPrepare && offersSynthesis(view);
 
   return (
@@ -49,7 +53,7 @@ export function BriefingForm({
         <input type="hidden" name="locale" value={locale} />
         <h3 className="brief-section-title">{t("suggestionsTitle")}</h3>
         <div className="brief-suggestions">
-          {SUGGESTIONS.map((s) => (
+          {suggestions.map((s) => (
             <button key={s.key} type="submit" name="topic" value={s.topic} className="brief-card" disabled={pending}>
               <span className="brief-card-icon" aria-hidden="true">
                 <ConsoleIcon name={SUGGESTION_ICON[s.key] ?? "dashboard"} size={22} />
@@ -59,6 +63,7 @@ export function BriefingForm({
             </button>
           ))}
         </div>
+        {!canReadRisk && <p className="muted">{t("riskReserved")}</p>}
 
         <div className="brief-composer panel">
           <label htmlFor={questionId} className="brief-composer-label">
