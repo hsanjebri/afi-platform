@@ -245,7 +245,7 @@ J120_KEYS = ("j60", "j120_minus_45", "j90", "j120")
 
 CALC_FUNCTIONS: dict[str, CalcSignature] = {
     "j120_milestones": CalcSignature({"opening": "date"}, {}, "j120_map"),
-    "legal_offer_validity": CalcSignature({"opening": "date"}, {}, "date"),
+    "legal_offer_validity": CalcSignature({"opening": "date"}, {}, "date", True),
     "days_left": CalcSignature(
         {"deadline": "date", "as_of": "date"}, {"rule_id": "str"}, "int"
     ),

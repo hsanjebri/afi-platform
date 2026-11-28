@@ -37,11 +37,11 @@ items:
   - id: calc.legal120.01
     function: legal_offer_validity
     inputs: {opening: "2026-01-15"}
-    note: "15/01 + 120 jours calendaires"
+    note: "15/01 + 120 jours donnerait le 15/05, mais aucune date légale tant qu'une personne n'a pas confirmé la lecture comme un délai"
     expected:
-      value: "2026-05-15"
+      value: null
       status: to_confirm
-      flags_include: [citation_missing]
+      flags_include: [citation_missing, legal_reading_pending]
       details: {citable: false}
 
   - id: calc.days_left.01

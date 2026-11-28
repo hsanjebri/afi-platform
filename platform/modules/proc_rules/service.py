@@ -62,12 +62,16 @@ def legal_offer_validity(opening: date | datetime, cat: Catalogue | None = None)
     details = {**_cited(state), "reading": state.reading, "missing": list(state.missing),
                "contractual_rule_id": "offer_validity_j120"}
     flags = status_flags(status) + ([] if active else ["citation_missing"])
-    if active and state.reading == "ceiling":
-        value, formula, citable = None, "ceiling on the validity set by the tender documents; no legal date", False
+    citable = False
+    if state.reading == "ceiling":
+        value, formula = None, "ceiling on the validity set by the tender documents; no legal date"
         flags.append("legal_reading:ceiling")
-    else:
+    elif state.reading is None:
+        value, formula = None, "reading of the rule (period or ceiling) not established; no legal date"
+        flags.append("legal_reading_pending")
+    else:  # period: an unconfirmed period still shows its arithmetic, never citable
         value, formula = op + timedelta(days=rule["days"]), f"opening + {rule['days']} days (calendar)"
-        citable = active and state.reading == "period"
+        citable = active
         if citable:
             flags.append("legal_reading:period")
     return RuleResult(
@@ -251,6 +255,10 @@ def deadline_for(rule_id: str, trigger: date | datetime, suspensions: list[Suspe
         return RuleResult(**base, value=None, status=status,
                           formula="ceiling on the period set by the tender documents; no legal date",
                           flags=status_flags(status) + ["legal_ceiling_no_date"], details=dict(cited))
+    if legal and "reading" in raw and state.reading is None:  # reading pending or invalid: not known to be a period
+        return RuleResult(**base, value=None, status=status,
+                          formula="reading of the rule (period or ceiling) not established; no legal date",
+                          flags=status_flags(status) + ["legal_reading_pending"], details=dict(cited))
     days = raw.get("special_case_days") if special_case else rule.days
     if days is None:
         return RuleResult(**base, value=None, status=status,
@@ -304,7 +312,7 @@ def health(db_schema: str) -> ModuleHealth:
         return ModuleHealth(module="proc_rules", status="down", db_schema=db_schema,
                             details={"error": type(e).__name__})
     statuses = []
-    for rule_id, d in cat.deadlines.items():
+    for rule_id in cat.deadlines:
         try:
             statuses.append(_state(rule_id, cat).status)
         except Exception:  # noqa: BLE001 - health never raises; an unreadable rule counts as to_confirm
