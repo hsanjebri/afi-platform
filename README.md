@@ -168,6 +168,18 @@ Dans Docker, `data/rassed` est monté en lecture seule ; l'image ne contient que
 | GET | `/or/backtest?as_of=&n=&truth_date=` | Rejeu à une date passée : risque prédit, issue réelle, score de Brier |
 | GET | `/audit/events?target=&module=&limit=` | Journal d'audit, le plus récent d'abord (lecture seule) |
 | GET | `/audit/events/{id}` | Une entrée du journal avec sa ligne lisible |
+| GET | `/drafts?status=&kind=&target=` | File des projets à valider (relances, courriers de pénalités), le plus récent d'abord |
+| GET | `/drafts/{id}` | Un projet et son historique (créé, modifié, validé, écarté) |
+| GET | `/drafts/{id}/document` | Le courrier Word, rempli par le code ; « PROJET À VALIDER » tant qu'il n'est pas validé |
+| POST | `/drafts/reminders` | Préparer une relance depuis une alerte enregistrée, `{alert_id}` |
+| POST | `/drafts/{id}/edit` | Changer la formulation (destinataire, objet, paragraphe) ; les valeurs calculées sont refusées |
+| POST | `/drafts/{id}/validate` | Validation par une personne habilitée : prêt à être signé et envoyé par une personne, rien n'est envoyé |
+| POST | `/drafts/{id}/discard` | Écarter le projet |
+| GET | `/execution/penalties?as_of=` | Pénalités par marché d'exemple : état, jours de retard, montant plafonné, formule (« simulé ») |
+| GET | `/execution/exposure?as_of=` | Exposition : total des pénalités courantes (« simulé ») |
+| POST | `/execution/contracts/{ref}/deliveries` | Date de livraison constatée par une personne, `{delivered, confirmed: true, note}` |
+| GET | `/execution/contracts/{ref}/deliveries` | Historique des dates enregistrées |
+| POST | `/execution/contracts/{ref}/penalty-letter` | Préparer le courrier de pénalités dans le sas de confiance (projet à valider) |
 
 ```bash
 curl "localhost:8000/rules/penalty?amount_excl_vat=100000&daily_rate=1/600&days_late=31"
@@ -222,6 +234,8 @@ déclarer ses fonctions dans `contract.py`, l'ajouter à `MODULES` et au contrat
 | `audit` | ✅ opérationnel, testé : journal en ajout seul (`audit.events`), voir ci-dessous |
 | `identity` | ✅ opérationnel, testé : comptes, invitations, sessions et rôles ; premier super administrateur créé au démarrage depuis `.env` |
 | `retrieval` | ✅ construit : indexation par morceaux, recherche hybride (vecteurs + texte intégral) avec sources, testé |
+| `proc_drafts` (sas de confiance, #50) | ✅ opérationnel, testé : projets « projet à valider », validation humaine, courriers Word remplis par le code, voir ci-dessous |
+| `proc_execution` (pénalités, #57 #58) | ✅ opérationnel, testé, sur **données d'exemple étiquetées « simulé »** : l'AFI n'a pas fourni de données d'exécution |
 | `inference`, `voice`, `guards`, `insights`, `proc_legal` | ébauches : contrat typé, `health()` = `stub` |
 | `web/`, `mobile/`, `widget/` | espaces réservés |
 
@@ -235,6 +249,25 @@ l'état reste enregistré et l'entrée manquante est rattrapée par la passe de 
 de la table peut encore désactiver ou supprimer les déclencheurs ; l'empêcher demande un rôle propriétaire
 distinct, hors du périmètre actuel.
 
+**Sas de confiance (`proc_drafts`, #50).** Toute action qui sortirait de l'AFI attend dans une file sous forme de
+projet marqué « projet à valider » : relance depuis une alerte, courrier de pénalités. Le code remplit chaque
+projet à partir des faits calculés ailleurs (alertes, pénalités) ; aucun modèle n'est appelé, donc un document
+confidentiel est produit sans que rien ne quitte l'AFI. Une personne peut changer la formulation (destinataire,
+objet, un paragraphe), jamais les dates, jours, montants ou taux. Un responsable des achats ou le directeur
+général valide ou écarte ; le secrétariat de la commission peut formuler mais pas valider. Valider ne fait que
+marquer le courrier prêt à être signé et envoyé par une personne : Rassed n'envoie, ne signe, ne notifie, n'attribue
+ni ne paie rien (BF18). Chaque création, modification et décision est gardée dans l'historique du projet et écrite
+au journal d'audit (sans la formulation ni les notes, qui peuvent contenir des noms).
+
+**Pénalités de bout en bout (`proc_execution`, #57 #58).** L'AFI n'a fourni ni données d'exécution ni taux de
+pénalité par marché : six marchés d'exemple, inventés par l'équipe, sont dans
+`platform/modules/proc_execution/sample_contracts.yaml` et tout résultat qui en vient porte « simulé ». Les jours de
+retard sont des jours calendaires après la date contractuelle, moins les jours de suspension ; la pénalité vient de
+`proc_rules` (montant HT × taux journalier × jours, plafond 5 %). Une personne enregistre la date de livraison
+constatée (`confirmed: true`) ; tant qu'elle ne l'a pas fait, le retard court jusqu'à la date du calcul. Le courrier
+de pénalités est préparé dans le sas de confiance et attend une validation : Rassed n'applique, n'envoie et ne
+retient rien.
+
 ## Variables d'environnement
 
 | Variable | Rôle | Défaut |
@@ -242,6 +275,8 @@ distinct, hors du périmètre actuel.
 | `DATABASE_URL` | PostgreSQL commun (`postgres://` accepté) | `postgresql+psycopg://afi:afi_local@localhost:5433/afi` |
 | `REDIS_URL` | Redis (Celery, cache, bus d'événements) | `redis://localhost:6379/0` |
 | `AUDIT_STORE` | `db` (table `audit.events`) ou `memory` (un seul processus, tests) | `db` (la suite de tests force `memory`) |
+| `EXECUTION_STORE` | `db` (table `proc_execution.deliveries`) ou `memory` (un seul processus, tests) | `db` (la suite de tests force `memory`) |
+| `DRAFTS_STORE` | `db` (tables `proc_drafts.drafts` et `draft_events`) ou `memory` (un seul processus, tests) | `db` (la suite de tests force `memory`) |
 | `EVENTS_TRANSPORT` | `redis` (flux partagé entre processus) ou `memory` (un seul processus, tests) | `redis` (la suite de tests force `memory`) |
 | `EVENTS_STREAM` | nom du flux Redis du bus ; `<flux>:dead` et `<flux>:failures` en dérivent | `afi:events` |
 | `EVENTS_MAXLEN` | taille approximative à laquelle le flux est tronqué | `10000` |
