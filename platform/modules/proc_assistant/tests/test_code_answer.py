@@ -3,7 +3,7 @@ import pytest
 
 from modules.agent.contract import Fact, alphabet_problems
 from modules.proc_assistant import code_answer
-from modules.proc_assistant.grounding import grounding_problems
+from modules.grounding.contract import grounding_problems
 from modules.proc_assistant.code_answer import HEADER_KEYS, TEXTS, output_from_facts, render
 from modules.proc_assistant.tools import BriefingLine, BriefingOutput
 

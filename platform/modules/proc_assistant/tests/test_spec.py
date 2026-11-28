@@ -9,7 +9,7 @@ from modules.agent.contract import FORBIDDEN_TOOL_WORDS, TEXT_KEYS, AgentSpec, a
 from modules.proc_assistant import briefing
 from modules.proc_assistant.briefing import TOPIC_QUESTIONS, build_spec
 from modules.proc_assistant.contract import BriefingTopic, ReplyLanguage
-from modules.proc_assistant.grounding import grounding_problems
+from modules.grounding.contract import grounding_problems
 
 LANGUAGES = get_args(ReplyLanguage)
 TOPICS = get_args(BriefingTopic)

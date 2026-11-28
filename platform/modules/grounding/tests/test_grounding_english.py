@@ -2,8 +2,9 @@
 
 import pytest
 
-from modules.proc_assistant import grounding, lexicon
-from modules.proc_assistant.numerals import word_problems
+from modules.grounding import lexicon
+from modules.grounding import reply as grounding
+from modules.grounding.numerals import word_problems
 
 
 def english_quantity_phrases() -> list[str]:
