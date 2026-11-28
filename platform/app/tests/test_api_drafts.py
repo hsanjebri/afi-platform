@@ -6,7 +6,8 @@ import pytest
 
 from app.api import app
 from modules.audit import service as audit_service
-from modules.identity.testing import signed_in_client
+from modules.identity import contract as identity
+from modules.identity.testing import add_account, signed_in_client, use_memory_identity
 from modules.proc_contracts import contract as contracts
 from modules.proc_contracts import service as contracts_service
 from modules.proc_contracts.adapters.memory import InMemoryRepository
@@ -158,3 +159,97 @@ def test_opening_draft_document_downloads(monkeypatch, path):
     doc = officer.get(f"/drafts/{d['id']}/document")
     assert doc.status_code == 200 and doc.headers["content-type"] == DOCX
     assert documents.BANNER_PENDING in documents.docx_text(doc.content)
+
+
+SYNTHESIS = "/drafts/dg-syntheses"
+
+
+def test_dg_synthesis_role_matrix(monkeypatch):
+    from fastapi.testclient import TestClient
+    assert TestClient(app).post(SYNTHESIS, json={}).status_code == 401
+    for role in ("finance", "technical", "evaluation_member", "legal_admin"):
+        client, _ = as_role(monkeypatch, role)
+        assert client.post(SYNTHESIS, json={}).status_code == 403, role
+    for role in ("procurement_officer", "committee_secretariat", "director_general"):
+        drafts_service._reset_memory_store()   # the first caller of the day is the creator
+        client, user = as_role(monkeypatch, role)
+        r = client.post(SYNTHESIS, json={})
+        assert r.status_code == 201, role
+        d = r.json()
+        assert (d["kind"], d["label"], d["status"], d["created_by"]) == (
+            "dg_synthesis", "projet à valider", "pending", user.id), role
+
+
+def test_dg_synthesis_rejects_extra_body_field(monkeypatch):
+    officer, _ = as_role(monkeypatch, "procurement_officer")
+    assert officer.post(SYNTHESIS, json={"as_of": "2026-01-01"}).status_code == 422
+
+
+def test_dg_synthesis_data_unavailable_is_409(monkeypatch):
+    def boom(*args, **kwargs):
+        raise RuntimeError("down")
+    monkeypatch.setattr(contracts, "list_tenders", boom)
+    officer, _ = as_role(monkeypatch, "procurement_officer")
+    r = officer.post(SYNTHESIS, json={})
+    assert r.status_code == 409 and "indisponibles" in r.json()["detail"]
+    assert officer.get("/drafts", params={"kind": "dg_synthesis"}).json() == []
+
+
+def test_dg_synthesis_document_downloads(monkeypatch):
+    officer, _ = as_role(monkeypatch, "procurement_officer")
+    d = officer.post(SYNTHESIS, json={}).json()
+    doc = officer.get(f"/drafts/{d['id']}/document")
+    assert doc.status_code == 200 and doc.headers["content-type"] == DOCX
+    assert doc.headers["content-disposition"].startswith("attachment; filename=")
+    assert documents.BANNER_PENDING in documents.docx_text(doc.content)
+
+
+def sessions(monkeypatch, *roles):
+    """Several clients whose sessions live together (as_role replaces the identity store on every call)."""
+    from fastapi.testclient import TestClient
+    from modules.identity.contract import SESSION_COOKIE
+    repo = use_memory_identity(monkeypatch)
+    out = []
+    for role in roles:
+        user, password = add_account(repo, [role])
+        client = TestClient(app, base_url="https://testserver")
+        client.cookies.set(SESSION_COOKIE, identity.login(user.email, password).token)
+        out.append(client)
+    return out
+
+
+def test_dg_synthesis_read_refused_outside_risk_readers(monkeypatch):
+    director, finance = sessions(monkeypatch, "director_general", "finance")
+    synthesis = director.post(SYNTHESIS, json={}).json()
+    reminder = director.post("/drafts/reminders", json={"alert_id": alert_id(director, 1)}).json()
+    assert synthesis["id"] != reminder["id"]
+    refusal = "Votre profil ne permet pas de lire ce projet."
+    one = finance.get(f"/drafts/{synthesis['id']}")
+    assert one.status_code == 403 and one.json()["detail"] == refusal
+    assert "critical" not in one.text
+    doc = finance.get(f"/drafts/{synthesis['id']}/document")
+    assert doc.status_code == 403 and doc.content and DOCX not in doc.headers.get("content-type", "")
+    assert finance.get("/drafts", params={"kind": "dg_synthesis"}).status_code == 403
+    listed = finance.get("/drafts")
+    assert listed.status_code == 200
+    assert [x["id"] for x in listed.json()] == [reminder["id"]]   # the synthesis is omitted, the reminder is not
+    assert finance.get(f"/drafts/{reminder['id']}").status_code == 200
+    assert finance.get(f"/drafts/{reminder['id']}/document").status_code == 200
+    assert director.get(f"/drafts/{synthesis['id']}").status_code == 200
+    assert director.get(f"/drafts/{synthesis['id']}/document").status_code == 200
+    kinds = director.get("/drafts", params={"kind": "dg_synthesis"})
+    assert kinds.status_code == 200 and [x["id"] for x in kinds.json()] == [synthesis["id"]]
+    assert {x["id"] for x in director.get("/drafts").json()} == {synthesis["id"], reminder["id"]}
+
+
+def test_synthesis_creators_may_read_risk():
+    from app.access import DRAFT_EDITORS, DRAFT_VALIDATORS
+    from modules.insights.contract import RISK_READERS
+    from modules.proc_drafts.contract import SYNTHESIS_READER_ROLES
+    assert DRAFT_EDITORS <= RISK_READERS and DRAFT_VALIDATORS <= RISK_READERS
+    assert SYNTHESIS_READER_ROLES == RISK_READERS
+
+
+def test_briefing_route_unchanged():
+    from app.access import POLICY, READ_TENDERS
+    assert POLICY[("POST", "/assistant/briefing")] == READ_TENDERS
