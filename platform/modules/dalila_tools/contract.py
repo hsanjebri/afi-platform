@@ -206,11 +206,11 @@ TOOLS: tuple[ToolDescriptor, ...] = (
     ToolDescriptor(
         name="check_incentives",
         description="Check a project profile against the written incentive catalogue. Answers that no written "
-                    "source exists while the catalogue is empty.",
+                    "source exists while no cited entry exists. Entries marked to_confirm are not rules.",
         input_model=ProjectProfileInput, output_model=CatalogueResult, func=check_incentives),
     ToolDescriptor(
         name="qualify_project",
-        description="Check a project profile against the written qualification catalogue. Answers that no "
-                    "written source exists while the catalogue is empty.",
+        description="Check a project profile against the written qualification catalogue. Answers that no written "
+                    "source exists while no cited entry exists. Entries marked to_confirm are not rules.",
         input_model=ProjectProfileInput, output_model=CatalogueResult, func=qualify_project),
 )

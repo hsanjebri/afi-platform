@@ -63,9 +63,16 @@ Les codes d'état, de nature, d'étape et de validité des lots sont restitués 
 
 Le catalogue (`config/catalogue.yaml`) est **vide** tant qu'aucun texte cité n'est fourni : les deux outils
 répondent `empty_reason = "no_written_source"` et n'inventent aucune règle. Les entrées viendront de textes cités
-dans l'issue #132 (« Dalila : catalogue des incitations et qualifications à partir de textes cités »). Une entrée
-active sans citation (texte, article, version) est refusée au chargement ; une entrée sans source n'est jamais
-présentée comme une règle.
+dans l'issue #132 (« Dalila : catalogue des incitations et qualifications à partir de textes cités »).
+
+- **Une entrée sans source n'est jamais présentée comme une règle.** Seule une entrée `active` dont la citation
+  résout vers un texte du dépôt (`config/texts/`) est présentée comme règle citée (`presented_as: "cited_rule"`).
+- **`no_written_source`** signifie : aucune entrée **active** de ce type. Des entrées `to_confirm` ou `inactive`
+  ne suffisent pas à répondre qu'il existe une règle écrite ; elles peuvent être listées à part, pour revue.
+- **`to_confirm` n'est pas une règle** : l'entrée est évaluée pour un relecteur, mais son texte d'avantage est
+  retenu (`benefit_fr` / `benefit_ar` à `null`) ; seule la règle citée porte son avantage.
+- **Une entrée non `inactive` sans condition est refusée au chargement** : une règle inconditionnelle dirait que
+  l'avantage s'applique à tout projet.
 
 ## Lecture carte (#198)
 

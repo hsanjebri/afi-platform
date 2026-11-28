@@ -122,6 +122,8 @@ class Catalogue(_Model):
                 cite = entry.citation
                 if cite is None or not (cite.text.strip() and cite.article.strip() and cite.version.strip()):
                     raise ValueError(f"entries.{entry.id}: an active entry needs a citation with text, article, version")
+            if entry.status != "inactive" and not entry.conditions:
+                raise ValueError(f"entries.{entry.id}: an entry needs at least one condition")
             try:
                 conditions = [_normalise(c) for c in entry.conditions]
             except ValueError as exc:
@@ -230,7 +232,8 @@ def _check(condition: Condition, profile: ProjectProfileInput, zone: Zone | None
 def evaluate(profile: ProjectProfileInput, kind: Kind, catalogue: Catalogue,
              zone: Zone | None = None) -> list[EntryEvaluation]:
     """Evaluate every non-inactive entry of `kind` (ordered by id): any not_met gives does_not_apply, else any
-    unknown gives undetermined, else applies. Only an active entry is presented as a cited rule."""
+    unknown gives undetermined, else applies. Only an active entry is presented as a cited rule, and only a cited
+    rule carries a benefit text: an entry marked to_confirm is not a rule."""
     evaluations = []
     for entry in sorted(catalogue.entries, key=lambda e: e.id):
         if entry.kind != kind or entry.status == "inactive":
@@ -238,13 +241,13 @@ def evaluate(profile: ProjectProfileInput, kind: Kind, catalogue: Catalogue,
         checks = [_check(c, profile, zone) for c in entry.conditions]
         outcomes = {c.outcome for c in checks}
         outcome = "does_not_apply" if "not_met" in outcomes else "undetermined" if "unknown" in outcomes else "applies"
+        presented_as = "cited_rule" if entry.status == "active" and entry.citation is not None else "to_confirm"
+        cited = presented_as == "cited_rule"
         evaluations.append(EntryEvaluation(
             entry=CatalogueRef(entry_id=entry.id, label=entry.label, status=entry.status, citation=entry.citation),
             title_fr=entry.title_fr, title_ar=entry.title_ar,
-            benefit_fr=entry.benefit_fr, benefit_ar=entry.benefit_ar,
-            outcome=outcome,
-            presented_as="cited_rule" if entry.status == "active" and entry.citation is not None else "to_confirm",
-            checks=checks))
+            benefit_fr=entry.benefit_fr if cited else None, benefit_ar=entry.benefit_ar if cited else None,
+            outcome=outcome, presented_as=presented_as, checks=checks))
     return evaluations
 
 
@@ -264,8 +267,8 @@ def _run(query: ProjectProfileInput, kind: Kind) -> CatalogueResult:
     if query.zone_code is not None:
         zone, version = provenance.read_consistently(lambda: _read_zone(query.zone_code))
         sources = [provenance.row_ref("zones", "code", zone.code)]
-    empty = not any(e.kind == kind for e in catalogue.entries)
-    evaluations = [] if empty else evaluate(query, kind, catalogue, zone)
+    empty = not any(e.kind == kind and e.status == "active" for e in catalogue.entries)
+    evaluations = evaluate(query, kind, catalogue, zone)
     return CatalogueResult(kind=kind, evaluations=evaluations, empty_reason=EMPTY_REASON if empty else None,
                            catalogue=ref, data_version=version, sources=sources)
 

@@ -14,15 +14,16 @@ FINISHED = datetime(2026, 1, 1, tzinfo=timezone.utc)
 CITATION = {"text": "Invented text of an invented law", "article": "Art. 1", "version": "v-test"}
 
 
-def _entry(entry_id="e1", **over) -> dict:
-    entry = {"id": entry_id, "kind": "incentive", "label": "legal", "status": "active", "citation": dict(CITATION),
-             "title_fr": "Avantage inventé", "title_ar": "امتياز مخترع", "conditions": []}
-    entry.update(over)
-    return entry
-
-
 def _cond(field, op, value) -> dict:
     return {"field": field, "op": op, "value": value}
+
+
+def _entry(entry_id="e1", **over) -> dict:
+    entry = {"id": entry_id, "kind": "incentive", "label": "legal", "status": "active", "citation": dict(CITATION),
+             "title_fr": "Avantage inventé", "title_ar": "امتياز مخترع",
+             "conditions": [_cond("project.direct_jobs", "gte", 1)]}
+    entry.update(over)
+    return entry
 
 
 def _load(tmp_path: Path, entries: list[dict], status="to_confirm"):
@@ -133,6 +134,49 @@ def test_kind_without_entry_says_no_written_source(tmp_path):
         assert catalogue.check_incentives(ProjectProfileInput()).empty_reason is None
 
 
+@pytest.mark.parametrize("status,citation", [("active", dict(CITATION)), ("to_confirm", None)])
+def test_entry_without_conditions_is_refused(tmp_path, status, citation):
+    with pytest.raises(ConfigError, match="at least one condition"):
+        _load(tmp_path, [_entry("e", status=status, citation=citation, conditions=[])])
+
+
+def test_inactive_entry_without_conditions_loads(tmp_path):
+    cat, _ = _load(tmp_path, [_entry("old", status="inactive", citation=None, conditions=[])])
+    assert cat.entries[0].conditions == []
+
+
+def test_only_inactive_entries_say_no_written_source(tmp_path):
+    cat, ref = _load(tmp_path, [_entry("old", status="inactive", citation=None)])
+    with catalogue.use_catalogue(cat, ref):
+        result = catalogue.check_incentives(ProjectProfileInput(direct_jobs=5))
+    assert result.empty_reason == "no_written_source" and result.evaluations == []
+
+
+def test_only_to_confirm_entries_say_no_written_source_but_are_listed(tmp_path):
+    cat, ref = _load(tmp_path, [_entry("draft", status="to_confirm", citation=None)])
+    with catalogue.use_catalogue(cat, ref):
+        result = catalogue.check_incentives(ProjectProfileInput(direct_jobs=5))
+    assert result.empty_reason == "no_written_source"
+    assert [e.entry.entry_id for e in result.evaluations] == ["draft"]
+    assert result.evaluations[0].presented_as == "to_confirm"
+
+
+def test_to_confirm_entry_withholds_benefit_text(tmp_path):
+    cat, ref = _load(tmp_path, [_entry("draft", status="to_confirm", citation=None,
+                                       benefit_fr="Avantage", benefit_ar="ميزة")])
+    with catalogue.use_catalogue(cat, ref):
+        done = catalogue.check_incentives(ProjectProfileInput(direct_jobs=5)).evaluations[0]
+    assert done.benefit_fr is None and done.benefit_ar is None
+    assert done.title_fr == "Avantage inventé"
+
+
+def test_active_entry_keeps_benefit_text(tmp_path):
+    cat, ref = _load(tmp_path, [_entry("rule", benefit_fr="Avantage", benefit_ar="ميزة")])
+    with catalogue.use_catalogue(cat, ref):
+        done = catalogue.check_incentives(ProjectProfileInput(direct_jobs=5)).evaluations[0]
+    assert (done.benefit_fr, done.benefit_ar) == ("Avantage", "ميزة")
+
+
 @pytest.mark.parametrize("op,value,actual,expected", [
     ("gte", 10, 10, "met"), ("gte", 10, 9, "not_met"), ("gte", 10, 11, "met"),
     ("gt", 10, 10, "not_met"), ("gt", 10, 11, "met"), ("gt", 10, 9, "not_met"),
@@ -195,7 +239,6 @@ def test_outcome_combination(tmp_path):
     assert run([jobs, sector], direct_jobs=9) == "undetermined"
     assert run([jobs, sector], direct_jobs=1) == "does_not_apply"      # not_met wins over unknown
     assert run([jobs, sector, amount], direct_jobs=1, investment_amount=Decimal(99)) == "does_not_apply"
-    assert run([]) == "applies"
 
 
 @pytest.mark.parametrize("entries,match", [
