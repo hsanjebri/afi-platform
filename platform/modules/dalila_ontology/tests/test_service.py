@@ -122,6 +122,13 @@ def test_match_label_empty_and_individual():
     assert [(m.iri, m.kind, m.class_iri) for m in found] == [(INDIVIDUALS + "zone/1", "individual", NAMESPACE + "Zone")]
 
 
+def test_zones_sharing_a_name_both_keep_the_label():
+    store = _loaded(("Zone Fake Twin", "Zone Fake Twin"))
+    found = service.match_label("zone fake twin", store=store)
+    assert [m.iri for m in found] == [INDIVIDUALS + "zone/1", INDIVIDUALS + "zone/2"]
+    assert all(m.kind == "individual" and m.class_iri == NAMESPACE + "Zone" for m in found)
+
+
 def test_concepts_lists_nine_classes_and_individuals():
     store = _loaded()
     found = {c.iri: c for c in service.concepts(store=store)}
