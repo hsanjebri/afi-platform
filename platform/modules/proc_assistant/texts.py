@@ -25,10 +25,12 @@ TEXTS: dict[str, dict[str, str]] = {
     "committee_routed": {"fr": "Commission compétente : {committee}.", "ar": "اللجنة المختصة: {committee}."},
     "committee_reason_no_routing_rule_for_stage": {
         "fr": "aucune règle d'orientation pour cette étape", "ar": "لا توجد قاعدة توجيه لهذه المرحلة"},
-    "committee_reason_no_matching_rule": {
+    "committee_reason_no_matching_route": {
         "fr": "aucune règle ne correspond au dossier", "ar": "لا توجد قاعدة تنطبق على الملف"},
-    "committee_reason_several_candidates": {
+    "committee_reason_ambiguous_routes": {
         "fr": "plusieurs commissions possibles", "ar": "عدة لجان ممكنة"},
+    "committee_reason_routing_rule_not_confirmed": {
+        "fr": "règle d'orientation non confirmée", "ar": "قاعدة التوجيه غير مؤكدة"},
     "committee_reason_unknown": {"fr": "motif non précisé", "ar": "السبب غير محدد"},
     "invitation": {"fr": "Convocation des membres au moins {days} jours ouvrables avant l'ouverture des plis.",
                    "ar": "استدعاء الأعضاء قبل فتح العروض بما لا يقل عن {days} أيام عمل."},
@@ -53,8 +55,24 @@ TEXTS: dict[str, dict[str, str]] = {
                                     "ar": "نهاية الصلوحية القانونية للعروض: تحتاج إلى تأكيد."},
     "tender_days_left": {"fr": "Jours restants avant la fin de validité : {days}.",
                          "ar": "الأيام المتبقية قبل نهاية الصلوحية: {days}."},
-    "tender_risk": {"fr": "Risque d'expiration des offres : {risk} (simulé).",
-                    "ar": "خطر انتهاء صلوحية العروض: {risk} (محاكاة)."},
+    "tender_risk": {"fr": "Risque d'expiration des offres : {risk} ({qualifier}).",
+                    "ar": "خطر انتهاء صلوحية العروض: {risk} ({qualifier})."},
+    "tender_risk_unscored": {"fr": "Risque d'expiration des offres : non calculé.",
+                             "ar": "خطر انتهاء صلوحية العروض: غير محسوب."},
+    "qualifier_simulated": {"fr": "simulé", "ar": "محاكاة"},
+    "qualifier_observed": {"fr": "constaté", "ar": "معاين"},
+    # tender status names (one per TenderStatus value)
+    "tender_status_not_launched": {"fr": "non lancé", "ar": "لم تنطلق"},
+    "tender_status_published": {"fr": "publié", "ar": "منشورة"},
+    "tender_status_opened": {"fr": "offres ouvertes", "ar": "العروض مفتوحة"},
+    "tender_status_under_evaluation": {"fr": "en évaluation", "ar": "قيد التقييم"},
+    "tender_status_evaluated": {"fr": "évalué", "ar": "تم تقييمها"},
+    "tender_status_at_commission": {"fr": "en commission", "ar": "لدى اللجنة"},
+    "tender_status_approved_waiting_signature": {"fr": "approuvé, en attente de signature",
+                                                 "ar": "تمت الموافقة، في انتظار الإمضاء"},
+    "tender_status_signed": {"fr": "signé", "ar": "ممضاة"},
+    "tender_status_unsuccessful": {"fr": "infructueux", "ar": "غير مجدية"},
+    "tender_status_unknown": {"fr": "statut non reconnu", "ar": "حالة غير معروفة"},
     # names
     "nature_works": {"fr": "travaux", "ar": "أشغال"},
     "nature_supplies": {"fr": "fournitures", "ar": "لوازم"},
@@ -134,7 +152,7 @@ FIELDS: dict[str, frozenset[str]] = {
     "article": frozenset({"article", "version"}), "search_hit": frozenset({"article", "version"}),
     "tender_status": frozenset({"status"}), "tender_nature": frozenset({"nature"}),
     "tender_j120": frozenset({"date"}), "tender_legal_end": frozenset({"date", "article", "version"}),
-    "tender_days_left": frozenset({"days"}), "tender_risk": frozenset({"risk"}),
+    "tender_days_left": frozenset({"days"}), "tender_risk": frozenset({"risk", "qualifier"}),
     "needs_target_unknown": frozenset({"reference"}), "needs_question_too_long": frozenset({"max"}),
     "conflict_citation_missing": frozenset({"subject"}),
 }
