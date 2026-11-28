@@ -92,6 +92,7 @@ modules = [
     "modules.grounding",
     "modules.dalila_semantic",
     "modules.ocr",
+    "modules.dalila_conversation",
 ]
 ignore_imports = ["modules.** -> modules.*.contract"]  # the one allowed door between modules
 

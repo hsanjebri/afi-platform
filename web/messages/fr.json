@@ -53,6 +53,41 @@
     "collapse": "Réduire le menu",
     "expand": "Agrandir le menu"
   },
+  "dalila": {
+    "conversation": {
+      "title": "Trouver un terrain",
+      "lede": "Choisissez un gouvernorat, une zone et une surface : Dalila classe les lots enregistrés par l’AFI. Chaque valeur est calculée par le code.",
+      "start": "Commencer",
+      "resuming": "Reprise de la conversation…",
+      "choicesLabel": "Vos choix",
+      "areaLabel": "Surface souhaitée",
+      "areaNote": "L’unité de surface n’est pas documentée par l’AFI : le classement compare les surfaces telles qu’enregistrées.",
+      "send": "Envoyer",
+      "errors": {
+        "invalid": "La demande n’a pas été comprise. Vérifiez la surface ou choisissez un bouton.",
+        "unavailable": "Le service ne répond pas pour le moment. Réessayez dans un instant."
+      },
+      "modelWritten": "Introduction rédigée par le modèle, cartes calculées par le code",
+      "codeWritten": "Réponse établie par le code",
+      "rankedTitle": "Lots classés",
+      "candidates": "{n} lots correspondent à votre demande.",
+      "none": "Aucun lot ne correspond à cette zone et à cette surface.",
+      "rankLabel": "Rang {rank}",
+      "lotLabel": "Lot {id}",
+      "areaValue": "Surface {area}",
+      "areaUnknown": "Surface non enregistrée",
+      "scoreValue": "Score {score} sur {max}",
+      "tagsLabel": "Repères",
+      "pdfSoon": "bientôt",
+      "tags": {
+        "ZONE": "Zone",
+        "LOT": "Lot",
+        "CHOIX": "Votre choix",
+        "PDF": "Fiche PDF"
+      },
+      "humansDecide": "Aucune réservation n’est faite : une personne de l’AFI décide."
+    }
+  },
   "pages": {
     "rassed": "La veille J120, la fiche de chaque appel d’offres et le planning des séances s’afficheront ici.",
     "dalila": "Espace réservé à Dalila.",

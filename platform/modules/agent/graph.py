@@ -49,6 +49,7 @@ class State(TypedDict, total=False):
     bindings: list[tuple[ToolSpec, Binding]]
     views: list[tuple[ToolSpec, str]]
     tool_calls: list[ToolCallRecord]
+    outputs: dict[str, Any]
     base: list[Message]
     retry: list[Message]
     draft: str
@@ -102,7 +103,7 @@ def reply_of(state: State) -> AgentReply:
     return AgentReply(
         text=state["text"], outcome=state["outcome"], route=state.get("route"),
         facts=table.facts if table is not None else [], tool_calls=state.get("tool_calls", []),
-        trace=state.get("trace", []),
+        trace=state.get("trace", []), outputs=state.get("outputs", {}),
     )
 
 
@@ -229,6 +230,7 @@ def build_graph(spec: AgentSpec, models: ModelPort):
         table = state["table"]
         records: list[ToolCallRecord] = []
         views: list[tuple[ToolSpec, str]] = []
+        outputs: dict[str, Any] = {}
         for tool, binding in state["bindings"]:
             result = invoke(tool, binding.arguments)
             if isinstance(result, NeedsInput):
@@ -248,8 +250,9 @@ def build_graph(spec: AgentSpec, models: ModelPort):
                            tool=tool.name, tool_calls=records)
             records.append(ToolCallRecord(tool=tool.name, arguments=binding.tokens, ok=True))
             views.append((tool, view))
+            outputs[tool.name] = result
         step = _step("call_tools", started, count=len(records))
-        return {"views": views, "tool_calls": records, "next": "draft", "trace": [step]}
+        return {"views": views, "tool_calls": records, "outputs": outputs, "next": "draft", "trace": [step]}
 
     def draft(state: State) -> dict:
         started = time.perf_counter()

@@ -75,7 +75,8 @@ def build_runtime(
         }
         adapters["azure"] = AzureSpeechAdapter(inf.azure_speech_region, http, inf.azure_speech_key)
         quota = MonthlyQuota("cohere", inf.cohere_monthly_calls, inf.cohere_reserve_calls, inf.cohere_use_reserve,
-                             RedisCounter(settings.redis_url, socket_timeout_s=inf.cache_timeout_s))
+                             RedisCounter(settings.redis_url, socket_timeout_s=inf.cache_timeout_s),
+                             breaker_s=inf.cache_breaker_s)
         adapters["cohere"] = CohereTranscribeAdapter(http, inf.cohere_api_key, quota)
         if inf.allow_fake:
             adapters["fake"] = FakeAdapter()

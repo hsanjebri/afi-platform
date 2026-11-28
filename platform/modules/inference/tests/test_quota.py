@@ -79,3 +79,85 @@ def test_key_names_model_and_month():
     counter = MemoryCounter()
     quota(counter=counter).try_acquire()
     assert counter.get("inference:quota:cohere:2026-11") == 1
+
+
+# ---- the breaker (#207) ----
+
+class CountingBroken(BrokenCounter):
+    def __init__(self):
+        self.tries = 0
+
+    def get(self, key):
+        self.tries += 1
+        return super().get(key)
+
+    def incr(self, key):
+        self.tries += 1
+        return super().incr(key)
+
+
+class Mono:
+    def __init__(self):
+        self.t = 0.0
+
+    def __call__(self):
+        return self.t
+
+
+def breaker_quota(counter, mono, monthly=100, breaker_s=30.0):
+    return MonthlyQuota("cohere", monthly, 0, False, counter, breaker_s=breaker_s, clock=mono,
+                        now=Clock(datetime(2026, 11, 28, tzinfo=UTC)))
+
+
+def test_one_redis_try_per_breaker_window():
+    counter, mono = CountingBroken(), Mono()
+    q = breaker_quota(counter, mono)
+    assert admitted(q, 5) == [True] * 5
+    assert counter.tries == 1  # the first get fails and opens the breaker; nothing else touches Redis
+    mono.t = 29.9
+    q.try_acquire()
+    assert counter.tries == 1
+    mono.t = 30.0  # window over: Redis is tried again, once
+    q.try_acquire()
+    assert counter.tries == 2
+    assert q.used() == 7  # counted in memory throughout
+
+
+def test_cap_holds_while_the_breaker_is_open():
+    q = breaker_quota(CountingBroken(), Mono(), monthly=3)
+    assert admitted(q, 4) == [True, True, True, False]
+
+
+def test_redis_back_after_the_window_is_used_again():
+    class Flaky(MemoryCounter):
+        down = True
+
+        def get(self, key):
+            if self.down:
+                raise ConnectionError("down")
+            return super().get(key)
+
+        def incr(self, key):
+            if self.down:
+                raise ConnectionError("down")
+            return super().incr(key)
+
+    redis, mono = Flaky(), Mono()
+    q = breaker_quota(redis, mono)
+    q.try_acquire()  # memory
+    redis.down = False
+    mono.t = 31
+    q.try_acquire()
+    assert redis.get("inference:quota:cohere:2026-11") == 1
+
+
+def test_zero_breaker_tries_redis_every_time():
+    counter = CountingBroken()
+    q = breaker_quota(counter, Mono(), breaker_s=0)
+    admitted(q, 2)
+    assert counter.tries == 4  # get and incr, twice
+
+
+def test_negative_breaker_refused():
+    with pytest.raises(ValueError):
+        MonthlyQuota("cohere", 1, 0, False, MemoryCounter(), breaker_s=-1)

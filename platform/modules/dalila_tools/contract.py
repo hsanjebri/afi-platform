@@ -36,8 +36,14 @@ __all__ = [
     "ZoneSheetInput", "LotSheetInput", "ProjectProfileInput", "ToolDescriptor",
     "search_lots", "group_lots", "zone_proximity", "lot_proximity", "rank_lots", "zone_sheet", "lot_sheet",
     "check_incentives", "qualify_project", "amenity_kinds", "service_categories", "TOOLS",
+    "use_reads",
     "health",
 ]
+
+
+def use_reads(source):
+    """Tests only: point every tool at a substitute data source until the block ends (no database needed)."""
+    return service.use_reads(source)
 
 
 def health() -> ModuleHealth:
