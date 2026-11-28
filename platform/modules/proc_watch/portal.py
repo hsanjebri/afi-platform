@@ -23,7 +23,7 @@ import re
 import unicodedata
 from datetime import date
 from html.parser import HTMLParser
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import unquote, urljoin, urlsplit
 
 from modules.proc_watch.contract import (
     MAX_ENTRIES_PER_PAGE,
@@ -49,6 +49,7 @@ MAX_LINK = 300
 _BIDI = frozenset(chr(c) for c in (*range(0x202A, 0x202F), *range(0x2066, 0x206A)))
 _DATE = re.compile(r"([0-9]{2})/([0-9]{2})/([0-9]{4})")
 _CELLS = {"ref", "date", "titre", "resume"}
+_UNRESERVED = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
 _WHITESPACE = " \t\n\r\xa0"  # trimmed around a value and collapsed to one space inside a text cell
 
 
@@ -61,9 +62,13 @@ def plan_urls(settings: WatchSettings) -> list[str]:
 
 
 def normalise_link(url: str) -> str:
-    """The identity of a publication: scheme and host lowercased, port 443 dropped, fragment dropped, path and
-    query kept as they are. Raises EntryLinkRefused unless it is an https URL with a host, no userinfo and a
-    port of None or 443."""
+    """The identity of a publication: scheme and host lowercased, port 443 dropped, fragment dropped, dot
+    segments resolved (`/a/../b` is `/b`), percent-encodings of unreserved characters decoded (`%41` is `A`) and
+    the hex of the others uppercased (`%2f` is `%2F`). Only changes that cannot merge two different resources on
+    a standard server are made: a trailing slash is neither added nor dropped and query parameters are never
+    reordered, because those can name different resources (a duplicate pending item is harmless, a person
+    rejects it). Raises EntryLinkRefused unless it is an https URL with a host, no userinfo and a port of None
+    or 443."""
     try:
         parts = urlsplit(url)
         host = parts.hostname
@@ -75,7 +80,33 @@ def normalise_link(url: str) -> str:
     if ":" in host:
         host = f"[{host}]"
     query = "?" + parts.query if (parts.query or "?" in url.partition("#")[0]) else ""
-    return f"https://{host.lower()}{parts.path}{query}"
+    return f"https://{host.lower()}{_remove_dot_segments(_normalise_escapes(parts.path))}{query}"
+
+
+def _normalise_escapes(path: str) -> str:
+    def fix(match: re.Match) -> str:
+        char = chr(int(match.group(1), 16))
+        return char if char in _UNRESERVED else "%" + match.group(1).upper()
+    return re.sub(r"%([0-9A-Fa-f]{2})", fix, path)
+
+
+def _remove_dot_segments(path: str) -> str:
+    """RFC 3986 section 5.2.4."""
+    output: list[str] = []
+    segments = path.split("/")
+    for index, segment in enumerate(segments):
+        last = index == len(segments) - 1
+        if segment == ".":
+            if last:
+                output.append("")
+        elif segment == "..":
+            if len(output) > 1:
+                output.pop()
+            if last:
+                output.append("")
+        else:
+            output.append(segment)
+    return "/".join(output)
 
 
 def parse_listing(body: bytes, page_url: str, allowed_host: str) -> ParsedPage:
@@ -185,6 +216,11 @@ def _clean(value: str) -> str:
     return " ".join(unicodedata.normalize("NFC", value).split())
 
 
+def _visible(value: str) -> str:
+    """The text without invisible (Unicode Cf) characters and whitespace: empty means there is nothing to read."""
+    return "".join(c for c in value if unicodedata.category(c) != "Cf" and not c.isspace())
+
+
 def _check_controls(value: str, *, in_link: bool = False) -> None:
     """Rejects NUL, lone surrogates, bidi controls and every other control character. In a text cell tab, line
     feed and carriage return are whitespace and pass; in a link no whitespace may remain."""
@@ -204,6 +240,10 @@ class _Builder:
     def __init__(self, page_url: str, allowed_host: str) -> None:
         self._page_url = page_url
         self._host = allowed_host
+        try:
+            self._listing = normalise_link(page_url).partition("?")[0]
+        except EntryLinkRefused:
+            self._listing = None
         self._titles_by_link: dict[str, str] = {}
         self.entries: list[PortalEntry] = []
         self.rejected: dict[str, int] = {}
@@ -236,7 +276,7 @@ class _Builder:
             _check_controls(value)
 
         title = _clean(raw.get("titre", ""))
-        if not title:
+        if not _visible(title):
             raise EntryMissingField()
         if len(title) > MAX_TITLE:
             raise EntryTooLong()
@@ -260,7 +300,7 @@ class _Builder:
             published_on=_parse_date(date_text), excerpt=excerpt)
 
     def _link(self, href: str | None) -> str:
-        if not href:
+        if href is None:
             raise EntryMissingField()
         try:
             absolute = urljoin(self._page_url, href)  # never `<base>`
@@ -270,6 +310,11 @@ class _Builder:
         if not host or host.lower() != self._host:
             raise EntryLinkRefused()
         link = normalise_link(absolute)
+        # an invisible character, raw or percent-encoded, can make two links look identical to a person
+        if any(unicodedata.category(c) == "Cf" for c in unquote(link.partition("//")[2].partition("/")[2])):
+            raise EntryLinkRefused()
+        if link.partition("?")[0] == self._listing:  # the listing page itself is not a publication
+            raise EntryLinkRefused()
         if len(link) > MAX_LINK:
             raise EntryTooLong()
         return link
