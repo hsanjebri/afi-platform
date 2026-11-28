@@ -31,6 +31,8 @@ MODULES = [
     # Rassed (procurement)
     "proc_importers", "proc_rules", "proc_legal", "proc_contracts", "proc_or", "proc_drafts",
     "proc_execution", "proc_assistant",
+    # Dalila (land data)
+    "dalila_data",
 ]
 
 log = logging.getLogger(__name__)
