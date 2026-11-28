@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import gzip as gziplib
 import inspect
+import random
 import logging
 import socket
 import threading
@@ -24,6 +25,7 @@ from modules.dalila_sources.contract import ReasonClass
 from modules.dalila_sources.tests.fake_server import (
     BigHead,
     Endless,
+    EndlessHead,
     FakeServer,
     Gzip,
     Hang,
@@ -450,6 +452,66 @@ def test_gzip_bomb_refused(serve):
     assert fail(make_fetcher([server.port]), url(server), max_body_bytes=10_000).reason == "too_large"
 
 
+def gzip_response(body: bytes) -> Respond:
+    return Respond(200, HTML_HEADERS + (("Content-Encoding", "gzip"),), gziplib.compress(body))
+
+
+def test_incompressible_gzip_at_decoded_cap_accepted_and_one_over_refused(serve):
+    # the cap is on the decoded body: the wire size of an incompressible body is a little over it
+    exact = random.Random(7).randbytes(CAP)
+    assert len(gziplib.compress(exact)) > CAP
+    server = serve(gzip_response(exact))
+    assert make_fetcher([server.port]).fetch(url(server)).body == exact
+    over = serve(gzip_response(random.Random(8).randbytes(CAP + 1)))
+    assert fail(make_fetcher([over.port]), url(over)).reason == "too_large"
+
+
+def test_compressible_gzip_decoded_boundary(serve):
+    server = serve(gzip_response(b"a" * CAP))
+    assert len(make_fetcher([server.port]).fetch(url(server)).body) == CAP
+    over = serve(gzip_response(b"a" * (CAP + 1)))
+    assert fail(make_fetcher([over.port]), url(over)).reason == "too_large"
+
+
+def gzip_with_name(name_length: int) -> bytes:
+    """A valid gzip stream of an empty body whose header carries a file name of `name_length` bytes."""
+    packed = bytearray(gziplib.compress(b""))
+    packed[3] = 0x08
+    return bytes(packed[:10]) + b"n" * name_length + b"\0" + bytes(packed[10:])
+
+
+def test_encoded_wire_bytes_bounded_by_cap_plus_margin(serve):
+    margin = fetch_module._WIRE_MARGIN
+    headers = HTML_HEADERS + (("Content-Encoding", "gzip"),)
+    # decoded size 0, wire size right at cap + margin: accepted; one byte over: refused (declared or streamed)
+    exact = gzip_with_name(CAP + margin - len(gzip_with_name(0)))
+    assert len(exact) == CAP + margin
+    for chunked in (False, True):
+        server = serve(Respond(200, headers, exact, chunked=chunked))
+        assert make_fetcher([server.port]).fetch(url(server)).body == b""
+        over = serve(Respond(200, headers, gzip_with_name(CAP + margin - len(gzip_with_name(0)) + 1), chunked=chunked))
+        assert fail(make_fetcher([over.port]), url(over)).reason == "too_large"
+
+
+def test_endless_response_head_refused_as_too_large_quickly(serve):
+    server = serve(EndlessHead())
+    fetcher = make_fetcher([server.port], limits=make_limits(deadline_s=5.0, read_timeout_s=5.0))
+    started = time.monotonic()
+    assert fail(fetcher, url(server)).reason == "too_large"
+    assert time.monotonic() - started < 1.0
+
+
+def test_chunked_wins_over_content_length(serve):
+    both = (("Content-Length", "5"),)
+    server = serve(Respond(200, HTML_HEADERS + both, b"a" * 500, chunked=True))
+    assert len(make_fetcher([server.port]).fetch(url(server)).body) == 500
+    over = serve(Respond(200, HTML_HEADERS + both, b"a" * (CAP + 1), chunked=True))
+    assert fail(make_fetcher([over.port]), url(over)).reason == "too_large"
+    # a declared length over the cap is advisory when the body is chunked
+    big = serve(Respond(200, HTML_HEADERS + (("Content-Length", "5000"),), b"a" * 100, chunked=True))
+    assert len(make_fetcher([big.port]).fetch(url(big)).body) == 100
+
+
 def test_truncated_or_corrupt_gzip_is_encoding(serve):
     packed = gziplib.compress(HTML)
     for body in (packed[:-8], b"not gzip at all"):
@@ -552,6 +614,14 @@ def test_hanging_server_times_out(serve):
     started = time.monotonic()
     assert fail(fetcher, url(server)).reason == "timeout"
     assert time.monotonic() - started < 1.0
+
+
+def test_hanging_server_returns_deadline_when_read_timeout_is_longer(serve):
+    server = serve(Hang())
+    fetcher = make_fetcher([server.port], limits=make_limits(deadline_s=0.5, read_timeout_s=5.0))
+    started = time.monotonic()
+    assert fail(fetcher, url(server)).reason == "deadline"
+    assert 0.4 < time.monotonic() - started < 1.0
 
 
 def test_slow_resolver_stops_at_deadline():

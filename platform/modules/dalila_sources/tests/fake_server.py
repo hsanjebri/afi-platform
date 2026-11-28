@@ -2,7 +2,7 @@
 
 `FakeServer(handler, tls=None)`: `handler` is a behaviour instance or a function taking the `RecordedRequest` and
 returning one. Behaviours: `Respond`, `Redirect`, `Hang`, `TrickleBody`, `TrickleHeaders`, `Endless`, `BigHead`,
-`Gzip`, `Raw`; server mode (taken before any request): `StallHandshake`. Trickles run until the server is stopped or
+`Gzip`, `Raw`, `EndlessHead`; server mode (taken before any request): `StallHandshake`. Trickles run until the server is stopped or
 the client goes away. With `tls=(certfile, keyfile)` accepted sockets are wrapped server-side.
 Everything served is invented test data.
 """
@@ -71,6 +71,11 @@ class BigHead:
 
     size: int = 70_048
     body: bytes = b""
+
+
+@dataclass(frozen=True)
+class EndlessHead:
+    """A status line and one header whose value never ends, sent as fast as the client reads."""
 
 
 @dataclass(frozen=True)
@@ -236,6 +241,11 @@ class FakeServer:
             conn.sendall(
                 f"HTTP/1.1 200 OK\r\nContent-Type: {behaviour.content_type}\r\nConnection: close\r\n\r\n".encode()
             )
+            block = b"a" * 65_536
+            while not self._stop.is_set():
+                conn.sendall(block)
+        elif isinstance(behaviour, EndlessHead):
+            conn.sendall(b"HTTP/1.1 200 OK\r\nX: ")
             block = b"a" * 65_536
             while not self._stop.is_set():
                 conn.sendall(block)

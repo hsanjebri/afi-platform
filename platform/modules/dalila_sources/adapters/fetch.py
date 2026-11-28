@@ -41,6 +41,9 @@ PDF_MAGIC = b"%PDF-"
 
 _BLANK_LINE = re.compile(rb"\n\r?\n")  # the same terminator h11 looks for
 _RECV_SIZE = 65_536
+# The cap applies to the decoded body. For an encoded body the wire bytes get this fixed margin on top of the cap
+# (gzip framing and incompressible data cost a few bytes); it only stops a server that never ends.
+_WIRE_MARGIN = 1024
 _ENCODINGS = {"identity": None, "gzip": "gzip", "x-gzip": "gzip", "deflate": "deflate"}
 _ACCEPT = {
     "html": "text/html, application/xhtml+xml;q=0.9",
@@ -404,9 +407,17 @@ class Fetcher:
                     raise FetchFailed("content_type", 200)
                 encoding = self._encoding(headers.get(b"content-encoding", []))
                 declared = headers.get(b"content-length")
-                if declared and len(declared) == 1 and declared[0].isdigit() and int(declared[0]) > cap:
+                wire_cap = cap if encoding is None else cap + _WIRE_MARGIN
+                chunked = bool(headers.get(b"transfer-encoding"))  # then the declared length is advisory (h11 ignores it)
+                if (
+                    not chunked
+                    and declared
+                    and len(declared) == 1
+                    and declared[0].isdigit()
+                    and int(declared[0]) > wire_cap
+                ):
                     raise FetchFailed("too_large", 200)
-                body, wire = self._read_body(conn, machine, buffered, encoding, cap)
+                body, wire = self._read_body(conn, machine, buffered, encoding, cap, wire_cap)
                 if kind == "pdf" and media == OCTET_STREAM and not body.startswith(PDF_MAGIC):
                     raise FetchFailed("content_type", 200)
                 return Fetched(
@@ -563,7 +574,7 @@ class Fetcher:
 
     @staticmethod
     def _read_body(
-        conn: _Conn, machine: h11.Connection, buffered: bytearray, encoding: str | None, cap: int
+        conn: _Conn, machine: h11.Connection, buffered: bytearray, encoding: str | None, cap: int, wire_cap: int
     ) -> tuple[bytes, int]:
         decoder = _Decoder(encoding, cap)
         chunks: list[bytes] = []
@@ -588,7 +599,7 @@ class Fetcher:
                 continue
             if isinstance(event, h11.Data):
                 wire += len(event.data)
-                if wire > cap:
+                if wire > wire_cap:
                     raise FetchFailed("too_large", 200)
                 chunks.append(decoder.feed(bytes(event.data)))
             elif isinstance(event, h11.EndOfMessage):
