@@ -116,14 +116,33 @@ def test_resolved_alert_is_rejected(monkeypatch):
 
 def test_the_reminder_never_decides_or_sends(monkeypatch):
     called = []
-    for name in ("validate_draft", "discard_draft", "edit_draft", "render_document"):
+    for name in ("validate_draft", "discard_draft", "edit_draft", "render_document", "create_draft"):
         monkeypatch.setattr(drafts, name, lambda *a, _n=name, **k: called.append(_n))
     remind({"director_general"})
     assert called == []
 
 
-FORBIDDEN_NAMES = frozenset({"validate_draft", "discard_draft", "edit_draft", "render_document", "acknowledge_alert",
-                             "sync_alerts", "record_event", "replace_all"})
+def test_a_question_calls_no_acting_function(monkeypatch):
+    """Spies record every call, any arguments, and never raise (`brief` would swallow a raise)."""
+    called = []
+    for name in ("reminder_from_alert", "create_draft", "validate_draft", "discard_draft", "edit_draft"):
+        monkeypatch.setattr(drafts, name, lambda *a, _n=name, **k: called.append(_n))
+    monkeypatch.setattr(agent, "run", lambda spec, request: agent.AgentReply(
+        text="x", outcome="out_of_scope", route="reminder_help", facts=[], trace=[]))
+    before = drafts.list_drafts()
+    for question in ("relance pour l'alerte", "envoie un rappel"):
+        service.brief(BriefingRequest(question=question), actor_id="u7", actor_roles=frozenset({"director_general"}))
+        assert called == []
+    assert drafts.list_drafts() == before
+
+
+# every acting function of the drafts, contracts and execution contracts: create, edit, validate, discard,
+# acknowledge, record, sync, replace, send, sign, notify, pay
+FORBIDDEN_NAMES = frozenset({
+    "create_draft", "edit_draft", "validate_draft", "discard_draft", "render_document",
+    "acknowledge_alert", "sync_alerts", "repair_audit_trail", "record_event", "replace_all",
+    "set_tender_location", "decide_plan_link", "record_delivery", "penalty_letter"})
+ONLY_IN_SERVICE = frozenset({"reminder_from_alert"})  # the one explicit request, made by code in service.py
 
 
 def identifiers(tree):
@@ -149,8 +168,15 @@ def test_module_never_calls_a_deciding_function():
     files = [p for p in root.rglob("*.py") if "tests" not in p.relative_to(root).parts]
     assert any(p.name == "service.py" for p in files)
     for path in files:
-        for name in identifiers(ast.parse(path.read_text(encoding="utf-8"))):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for name in identifiers(tree):
             assert name not in FORBIDDEN_NAMES, f"{path.name}: {name}"
+            assert name not in ONLY_IN_SERVICE or path.name == "service.py", f"{path.name}: {name}"
+        for call in (n for n in ast.walk(tree) if isinstance(n, ast.Call)):
+            if isinstance(call.func, ast.Name) and call.func.id in ("getattr", "hasattr"):
+                literal = len(call.args) > 1 and isinstance(call.args[1], ast.Constant) and isinstance(
+                    call.args[1].value, str)
+                assert literal, f"{path.name}:{call.lineno}: {call.func.id} with a computed attribute name"
 
     # the tool surface (tool names and the functions of tools.py) holds no decision verb as a whole word
     names = [t.name for t in briefing.build_spec("fr").tools]

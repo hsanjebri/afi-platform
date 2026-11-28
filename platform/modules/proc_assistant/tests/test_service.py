@@ -6,6 +6,7 @@ import re
 import pytest
 from langchain_core import globals as lc_globals
 from langchain_core.tracers import context as tracer_context
+from pydantic import ValidationError
 
 from modules.agent import contract as agent
 from modules.agent.contract import TRACING_ENV_VARS, AgentReply, Fact, Step
@@ -100,6 +101,19 @@ def rendered(header_key, language="fr"):
     return code_answer.render(OUTPUT, language, header_key)
 
 
+@pytest.mark.parametrize("question", ["   ", "\n\t ", "\u200b\u200b", "\u00a0\u2003", "\ufeff \u200f"])
+def test_a_question_without_a_visible_character_is_refused_by_the_request(question):
+    with pytest.raises(ValidationError):
+        BriefingRequest(question=question)
+    with pytest.raises(ValidationError):
+        BriefingRequest(question=question, topic="alerts")
+
+
+def test_a_question_with_a_visible_character_is_kept_as_is():
+    assert BriefingRequest(question="  AO ?  ").question == "  AO ?  "
+    assert BriefingRequest(question="؟").question == "؟"
+
+
 def test_grounded_reply_is_delivered_as_model_written(monkeypatch):
     stub(monkeypatch)
     reply = ask()
@@ -169,6 +183,18 @@ def test_code_answer_passes_the_grounding_check_for_the_same_facts(language, hea
 @pytest.mark.parametrize("key", sorted(code_answer.TEXTS))
 def test_every_code_text_passes_the_grounding_check(key, language):
     assert grounding.grounding_problems(code_answer.TEXTS[key][language], []) == []
+
+
+BRIEFING_TEXTS = [(f"TEXTS.{k}", v) for k, v in briefing.TEXTS.items()]
+BRIEFING_TEXTS += [(f"{name}", table) for name, table in (
+    ("OUT_OF_SCOPE", briefing.OUT_OF_SCOPE), ("REMINDER_HELP", briefing.REMINDER_HELP),
+    ("DRAFT_FAILED", briefing.DRAFT_FAILED))]
+
+
+@pytest.mark.parametrize("language", ["fr", "ar"])
+@pytest.mark.parametrize("name, table", BRIEFING_TEXTS, ids=[n for n, _ in BRIEFING_TEXTS])
+def test_every_briefing_text_passes_the_grounding_check(name, table, language):
+    assert grounding.grounding_problems(table[language], []) == []
 
 
 def test_fallback_gives_the_code_answer(monkeypatch):
@@ -288,19 +314,51 @@ def test_logs_carry_no_question_text_and_no_value(monkeypatch, caplog):
         assert forbidden not in logged
 
 
-def test_a_question_never_creates_a_draft(monkeypatch):
+def spy_on_drafts(monkeypatch):
+    """Record every call (any arguments) to the acting functions of the drafts contract; never raise."""
     calls = []
-    monkeypatch.setattr(drafts, "reminder_from_alert", lambda *a, **k: calls.append((a, k)))
-    monkeypatch.setattr(drafts, "create_draft", lambda *a, **k: calls.append((a, k)))
+    for name in ("reminder_from_alert", "create_draft", "edit_draft", "validate_draft", "discard_draft"):
+        monkeypatch.setattr(drafts, name, lambda *a, _n=name, **k: calls.append(_n))
+    return calls
+
+
+def test_a_question_never_creates_a_draft(monkeypatch):
+    calls = spy_on_drafts(monkeypatch)
+    before = drafts.list_drafts()
     stub(monkeypatch, text="Je prépare un rappel et l'envoie.\n" + SUMMARY + "\n" + LINE_UNCOMPUTED)
     for question in ("Quels marchés sont à risque ?", "envoie un rappel", "prépare une relance pour l'alerte"):
         for roles in (frozenset({"director_general"}), frozenset({"finance"})):
             service.brief(BriefingRequest(question=question), actor_id="u1", actor_roles=roles)
+            assert calls == []
     stub(monkeypatch, outcome="out_of_scope", route="reminder_help", facts=[], text=briefing.REMINDER_HELP["fr"])
     reply = service.brief(BriefingRequest(question="envoie un rappel"), actor_id="u1",
                           actor_roles=frozenset({"director_general"}))
     assert reply.text == briefing.REMINDER_HELP["fr"] and reply.draft is None and reply.route == "reminder_help"
-    assert calls == []
+    assert calls == [] and drafts.list_drafts() == before
+
+
+def test_the_draft_spy_records_a_call_made_inside_the_graph(monkeypatch):
+    """The spy must bite: a tool that prepares a reminder is recorded even though `brief` swallows errors."""
+    calls = spy_on_drafts(monkeypatch)
+    monkeypatch.setattr(agent, "run", lambda spec, request: drafts.reminder_from_alert(1))
+    ask()
+    assert calls == ["reminder_from_alert"]
+
+
+@pytest.mark.parametrize("error", [RuntimeError("boom"), OSError("connection refused"),
+                                   type("OperationalError", (Exception,), {})("server closed the connection")])
+@pytest.mark.parametrize("language", ["fr", "ar"])
+def test_unexpected_drafts_error_never_escapes_brief(monkeypatch, caplog, error, language):
+    def boom(*a, **k):
+        raise error
+    monkeypatch.setattr(drafts, "reminder_from_alert", boom)
+    with caplog.at_level(logging.DEBUG, logger="proc_assistant"):
+        reply = service.brief(BriefingRequest(reminder_alert_id=5, language=language), actor_id="u1",
+                              actor_roles=frozenset({"director_general"}))
+    assert reply.outcome == "unavailable" and reply.draft is None and reply.model_written is False
+    assert reply.text == briefing.DRAFT_FAILED[language] and reply.language == language
+    logged = " ".join(r.getMessage() for r in caplog.records)
+    assert type(error).__name__ in logged and str(error) not in logged
 
 
 # ---- the real graph with a scripted model --------------------------------------------------------------

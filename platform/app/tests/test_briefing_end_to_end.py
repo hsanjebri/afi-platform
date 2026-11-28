@@ -342,12 +342,20 @@ QUESTIONS = [
 ]
 
 
+ACTING = ("create_draft", "reminder_from_alert", "edit_draft", "validate_draft", "discard_draft")
+
+
+def spy_on_drafts(monkeypatch):
+    """Record every call (any arguments) to the acting drafts functions; never raise (`brief` swallows errors)."""
+    calls = []
+    for name in ACTING:
+        monkeypatch.setattr(drafts, name, lambda *a, _n=name, **k: calls.append(_n))
+    return calls
+
+
 @pytest.mark.parametrize("route, question", QUESTIONS, ids=[r for r, _ in QUESTIONS])
 def test_questions_create_no_draft(harness, world, monkeypatch, route, question):
-    def forbidden(*a, **k):
-        raise AssertionError("a question never creates a draft")
-    monkeypatch.setattr(drafts, "create_draft", forbidden)
-    monkeypatch.setattr(drafts, "reminder_from_alert", forbidden)
+    calls = spy_on_drafts(monkeypatch)
     before = {d.id for d in drafts.list_drafts()}
     rt = scripted(harness, f"reply:{ROUTE_LETTER[route]}", "reply:Voici la situation.\n⟦F1⟧\nÀ suivre.",
                   "reply:Voici la situation.\n⟦F1⟧\nÀ suivre.")
@@ -357,7 +365,24 @@ def test_questions_create_no_draft(harness, world, monkeypatch, route, question)
         assert reply.route == "reminder_help" and reply.text == briefing.REMINDER_HELP["fr"]
     else:
         assert reply.route == route
+    assert calls == []
     assert {d.id for d in drafts.list_drafts()} == before
+
+
+def test_a_tool_that_prepares_a_reminder_is_caught_by_the_spies(harness, world, monkeypatch):
+    """The mutation: the at-risk tool calls the drafts contract. `brief` swallows the error a raising spy would
+    cause, so only a recording spy sees it."""
+    from modules.proc_assistant import tools
+    real = tools.lots_at_risk
+
+    def mutated(language):
+        drafts.reminder_from_alert(1)
+        return real(language=language)
+    monkeypatch.setattr(tools, "lots_at_risk", mutated)
+    calls = spy_on_drafts(monkeypatch)
+    rt = scripted(harness, f"reply:{ROUTE_LETTER['at_risk']}", good_draft())
+    ask(rt, QUESTION)
+    assert calls and set(calls) == {"reminder_from_alert"}
 
 
 def test_arabizi_question_gets_tunisian_prompt_and_arabic_labels(harness, world):
@@ -411,3 +436,23 @@ def test_reading_role_gets_briefing_but_not_reminder(harness, world, monkeypatch
     refused = client.post("/assistant/briefing", json={"reminder_alert_id": stored_alert})
     assert refused.status_code == 403
     assert drafts.list_drafts(target=f"alert:{stored_alert}") == []
+
+
+@pytest.mark.parametrize("question", ["   ", "\n\t ", "\u200b\u200b", "\u00a0\u2003", "\ufeff \u200f"])
+def test_a_question_without_a_visible_character_is_422(monkeypatch, question):
+    client, _ = signed_in_client(app, monkeypatch, ["director_general"])
+    assert client.post("/assistant/briefing", json={"question": question}).status_code == 422
+    assert client.post("/assistant/briefing", json={"question": question, "topic": "alerts"}).status_code == 422
+
+
+def test_many_non_computable_tenders_fit_the_fact_budget(harness, world):
+    world.risks = [risk_of(901, 0.62, "1"), risk_of(902, 0.81), risk_of(903, 0.7, "2")]
+    world.risks += [risk_of(2000 + i, None) for i in range(250)]
+    summary, lines = lines_of()
+    [further] = [x for x in lines if "des lots dont le risque n'est pas calculable" in x]
+    tokens = "\n".join(f"⟦F{i}⟧" for i in range(1, len(lines) + 2))
+    rt = scripted(harness, f"reply:{ROUTE_LETTER['at_risk']}", f"reply:Voici la situation.\n{tokens}\nÀ suivre.",
+                  f"reply:Voici la situation.\n{tokens}\nÀ suivre.")
+    reply = ask(rt, "Qu'est-ce qui est à risque ?")
+    assert reply.outcome in ("answered", "code_answer"), (reply.outcome, reply.text)
+    assert reply.outcome != "tool_failed" and further in reply.text
