@@ -200,6 +200,7 @@ LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("GET", "/health"): "public",
     ("GET", "/ready"): "public",
     **{("GET", f"/health/{m}"): "public" for m in _HEALTH},
+    ("GET", "/dalila/study"): "public",
     ("GET", "/dalila/activities/zone"): frozenset({"dalila_admin", "afi_agent"}),
     ("GET", "/dalila/activities/check"): frozenset({"dalila_admin", "afi_agent"}),
     ("GET", "/dalila/activities/neighbour-check"): frozenset({"dalila_admin", "afi_agent"}),
@@ -284,7 +285,7 @@ LITERAL_ROLE_ROUTES = [
 
 def test_literal_matrix_equals_policy():
     assert set(ROLES) == _ALL_BUSINESS | {"super_admin"}
-    assert len(LITERAL_MATRIX) == len(POLICY) == 99 + 5  # main (#30 conversation) + dalila map (#198) routes; dalila widget: its public health route and 4 public routes (POST and OPTIONS on 2 paths)
+    assert len(LITERAL_MATRIX) == len(POLICY) == 99 + 5 + 1  # main (#30 conversation) + dalila map (#198) routes; dalila widget: its public health route and 4 public routes (POST and OPTIONS on 2 paths); dalila study: 1 public route
     assert set(LITERAL_MATRIX) == set(POLICY)
     for key, expected in LITERAL_MATRIX.items():
         assert POLICY[key] == expected, key
