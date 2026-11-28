@@ -237,6 +237,33 @@ def test_summariser_receives_the_phase_timeout(s, configure, run_seconds, expect
     assert summariser.calls and all(d == expected and d > 0 for _, d in summariser.calls)
 
 
+class CountingClock:
+    """Constant clock that counts its reads."""
+
+    def __init__(self):
+        self.reads = 0
+
+    def __call__(self):
+        self.reads += 1
+        return 0.0
+
+
+def test_remaining_time_is_read_once_per_item(s, configure):
+    configure(WATCH_RUN_SECONDS="100")
+    summariser = Scripted(GOOD)
+    reads_at_call: list[int] = []
+    clock = CountingClock()
+
+    def watching(text, deadline_s):
+        reads_at_call.append(clock.reads)
+        return summariser(text, deadline_s)
+
+    report = run(s, watching, clock=clock)
+    assert counters(report) == (3, 0, 0, 0) and len(reads_at_call) == 3
+    # one read per item (the same value checks and bounds the wait): the reads grow by exactly one between calls
+    assert [b - a for a, b in zip(reads_at_call, reads_at_call[1:])] == [1, 1]
+
+
 def test_summaries_run_after_all_pages(s, configure):
     configure(WATCH_MAX_PAGES="2")
     f = FakeFetcher({url(1): page("page1"), url(2): page("page2")})

@@ -46,6 +46,27 @@ def test_elided_article_is_fused_with_its_number():
     assert problems("L'article 5 est cité.", source) == []
 
 
+def test_curly_apostrophe_elision_is_fused_with_its_number():
+    source = "L\u2019article 5 est cité. Annexe 30."
+    assert problems("L\u2019article 30.", source) == ["unsourced_article"]
+    assert problems("L\u2019article 5", source) == []
+
+
+@pytest.mark.parametrize("elided", ["d'article", "d\u2019article", "l'Article", "L\u2019ARTICLE"])
+def test_other_elision_forms_are_fused_with_their_number(elided):
+    source = f"Voir {elided} 5. Annexe 30."
+    assert [(f.role, f.display) for f in extract_facts(f"Voir {elided} 30")] == [("article", f"{elided} 30")]
+    assert problems(f"Voir {elided} 30.", source) == ["unsourced_article"]
+    assert problems(f"Voir {elided} 5.", source) == []
+
+
+def test_article_with_number_sign_is_one_fact():
+    facts = extract_facts("Voir article n° 30 ici")
+    assert [(f.role, f.display) for f in facts] == [("article", "article n° 30")]
+    assert problems("article n° 30", "Voir n° 30") == ["unsourced_article"]
+    assert problems("article n° 30", "Voir article n° 30 ici") == []
+
+
 @pytest.mark.parametrize(
     ("source", "text"),
     [

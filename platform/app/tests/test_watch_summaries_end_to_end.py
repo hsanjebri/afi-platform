@@ -120,6 +120,24 @@ def test_grounded_reply_is_kept_with_labels(harness):
         assert summary.label_fr == watch.SUMMARY_LABEL_FR and summary.label_ar == watch.SUMMARY_LABEL_AR
 
 
+def test_request_carries_the_phase_timeout(harness, monkeypatch):
+    from modules.inference import contract as inference
+
+    seen = []
+    real = inference.generate
+
+    def spy(request):
+        seen.append(request)
+        return real(request)
+
+    monkeypatch.setattr(inference, "generate", spy)
+    rt = scripted(harness, f"reply:{GOOD}")
+    report = watch_run(rt)
+    assert report.summaries_kept == 3 and len(seen) == 3
+    # WATCH_SUMMARY_SECONDS=5 is below the remaining run time, so it is the bound sent to inference
+    assert all(r.task == TASK and r.deadline_s == 5.0 for r in seen)
+
+
 def test_prompt_is_public_and_wrapped(harness):
     # the only model is cleared for public data: a message left unlabelled (confidential) would be blocked by the gate
     rt = scripted(harness, f"reply:{GOOD}")
