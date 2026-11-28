@@ -15,7 +15,7 @@ MYSQL_TO_STAGING_TYPE: Mapping[str, str] = MappingProxyType({
     "int(n<10)": "integer",
     "int unsigned": "bigint",
     "bigint": "bigint",
-    "bigint unsigned": "numeric",
+    "bigint unsigned": "bigint",
     "tinyint": "smallint",
     "decimal": "numeric",
     "varchar": "character varying",
