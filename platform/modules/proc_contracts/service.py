@@ -7,13 +7,15 @@ from kernel.events import Event, bus
 from kernel.health import ModuleHealth
 from modules.proc_contracts.contract import (
     EVENT_ORDER, SCHEMA, SEVERITY, STEPS, Alert, AlertHistoryEntry, AlertLevel, AlertNotFound, AlertRejected, AlertStatus,
-    AlertSyncReport, AuditRepairReport, EventRejected, LegalReference, LifecycleEvent, PlanItem, RecordedEvent, ReplaceReport,
-    StepConflict, StoredAlert, TenderLot, TenderStatus,
+    AlertSyncReport, AuditRepairReport, EventRejected, LegalReference, LifecycleEvent, LocationChange, LocationRejected,
+    LocationStatus, PlanItem, RecordedEvent, ReplaceReport, StepConflict, StoredAlert, TenderLocation, TenderLot,
+    TenderStatus,
 )
 from modules.audit import contract as audit
 from modules.audit.contract import ActorKind
 from modules.identity.contract import SessionRef
 from modules.proc_contracts import audit_trail
+from modules.proc_contracts.locations import locate, normalise_field
 from modules.proc_rules import contract as rules
 
 
@@ -30,6 +32,8 @@ class Repository(Protocol):
         self, changes: list[tuple[StoredAlert, list[AlertHistoryEntry]]],
     ) -> list[tuple[StoredAlert, list[AlertHistoryEntry]]]: ...
     def alert_history(self, alert_id: int) -> list[AlertHistoryEntry]: ...
+    def list_locations(self) -> list[TenderLocation]: ...
+    def add_location(self, location: TenderLocation) -> TenderLocation: ...
 
 
 def repository() -> Repository:
@@ -234,6 +238,77 @@ def record_event(event: LifecycleEvent, as_of: date | None = None,
 
 def list_events(lot_id: str | None = None, repo: Repository | None = None) -> list[RecordedEvent]:
     return (repo or repository()).list_events(lot_id)
+
+
+# ---- tender location (#51) ---------------------------------------------------------
+LOCATION_NOTE_MAX = 500
+
+
+def latest_locations(rows: list[TenderLocation]) -> dict[int, TenderLocation]:
+    """The current location of each validated tender: its latest row (highest id)."""
+    out: dict[int, TenderLocation] = {}
+    for row in sorted(rows, key=lambda r: r.id or 0):
+        out[row.n] = row
+    return out
+
+
+def with_location(lot: TenderLot, validated: TenderLocation | None) -> TenderLot:
+    """Pure. A person's validation wins as a whole (an empty field stays empty); otherwise the proposal
+    read from the object; the directorate is never proposed."""
+    if validated is not None:
+        return lot.model_copy(update={"zone": validated.zone, "governorate": validated.governorate,
+                                      "directorate": validated.directorate, "location_status": "validated"})
+    hint = locate(lot.object)
+    status = "proposed" if hint.zone or hint.governorate else "none"
+    return lot.model_copy(update={"zone": hint.zone, "governorate": hint.governorate, "directorate": None,
+                                  "location_status": status})
+
+
+def list_tenders(status: str | None = None, zone: str | None = None, governorate: str | None = None,
+                 directorate: str | None = None, location_status: LocationStatus | None = None,
+                 repo: Repository | None = None) -> list[TenderLot]:
+    repo = repo or repository()
+    validated = latest_locations(repo.list_locations())
+    lots = [with_location(t, validated.get(t.n)) for t in repo.list_lots()]
+    wanted = {"status": status, "zone": zone, "governorate": governorate, "directorate": directorate,
+              "location_status": location_status}
+    return [t for t in lots if all(v is None or getattr(t, k) == v for k, v in wanted.items())]
+
+
+def set_tender_location(change: LocationChange, repo: Repository | None = None,
+                        now: datetime | None = None) -> TenderLocation:
+    """Human action (BF18): appends one validation row, then writes its audit entry."""
+    if not change.confirmed:
+        raise LocationRejected("confirmed doit être vrai : une personne valide la localisation (BF18)")
+    who = (change.by or "").strip()
+    if not who:
+        raise LocationRejected("by est obligatoire : qui valide cette localisation ?")
+    if change.note is not None and len(change.note) > LOCATION_NOTE_MAX:
+        raise LocationRejected(f"note trop longue : au plus {LOCATION_NOTE_MAX} caractères")
+    try:
+        zone, governorate, directorate = (normalise_field(v) for v in
+                                          (change.zone, change.governorate, change.directorate))
+    except ValueError as e:
+        raise LocationRejected(f"valeur trop longue : {e}") from None
+    note = (change.note or "").strip() or None
+    repo = repo or repository()
+    lots = [t for t in repo.list_lots() if t.n == change.n]
+    if not lots:
+        raise LocationRejected(f"appel d'offres inconnu : {change.n}")
+    hint = locate(lots[0].object)
+    current = latest_locations(repo.list_locations()).get(change.n)
+    if current is None and not (zone or governorate or directorate):
+        raise LocationRejected("rien à valider : indiquer au moins la zone, le gouvernorat ou la direction")
+    row = TenderLocation(n=change.n, zone=zone, governorate=governorate, directorate=directorate,
+                         proposed_zone=hint.zone, proposed_governorate=hint.governorate,
+                         validated_by=who, validated_at=now or datetime.now(UTC), note=note)
+    saved = repo.add_location(row)                 # ReadOnlyStore on the JSON store
+    repair_audit_trail(repo, alert_ids=[], event_ids=[], location_ids=[saved.id])
+    return saved
+
+
+def location_history(n: int, repo: Repository | None = None) -> list[TenderLocation]:
+    return sorted((r for r in (repo or repository()).list_locations() if r.n == n), key=lambda r: r.id or 0)
 
 
 # ---- alerts -----------------------------------------------------------------------
@@ -477,7 +552,7 @@ def acknowledge_alert(alert_id: int, by: str, note: str | None = None, repo: Rep
 
 # ---- audit trail ----------------------------------------------------------------------
 def repair_audit_trail(repo: Repository | None = None, *, alert_ids: list[int] | None = None,
-                       event_ids: list[int] | None = None,
+                       event_ids: list[int] | None = None, location_ids: list[int] | None = None,
                        fresh_history_ids: frozenset[int] | set[int] = frozenset()) -> AuditRepairReport:
     """Write the audit entries missing for committed history rows and recorded steps (None = all).
 
@@ -496,6 +571,10 @@ def repair_audit_trail(repo: Repository | None = None, *, alert_ids: list[int] |
         if rec.id is None or (event_ids is not None and rec.id not in event_ids):
             continue
         candidates.append((audit_trail.step_key(rec.id), lambda rec=rec: audit_trail.step_event(rec)))
+    for loc in sorted(repo.list_locations(), key=lambda r: r.id or 0):
+        if loc.id is None or (location_ids is not None and loc.id not in location_ids):
+            continue
+        candidates.append((audit_trail.location_key(loc.id), lambda loc=loc: audit_trail.location_event(loc)))
     existing = audit.existing_keys([k for k, _ in candidates]) if candidates else set()
     written = 0
     for key, build in candidates:
