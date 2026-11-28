@@ -361,10 +361,11 @@ def test_minutes_missing_documents_rule_from_real_catalogue(s, monkeypatch):
     item = d.fields["missing_documents"]
     assert (item["rule_id"], item["status"], item["source"], item["kind"]) == (held.id, held.status, held.source,
                                                                                held.kind)
-    assert (held.status, held.source) == ("active", "Art. 60")
+    assert (held.status, held.source) == ("to_confirm", "Art. 60")
     body = text(d)
     assert f"Source : {held.source} (version : non renseignée au catalogue)" in body
-    assert "Statut : actif" in body
+    assert "à confirmer" in body and "Statut : actif" not in body and "actif" not in body
+    assert "Art. 60 " not in body.replace("Art. 60 (version", "")   # no version cited
 
 
 @pytest.mark.parametrize("kind", KINDS)
