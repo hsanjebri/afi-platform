@@ -17,6 +17,7 @@ from modules.proc_rules.adapters.yaml_catalogue import (
     citation,
     fingerprint,
     get_catalogue,
+    kind_is_valid,
     normalize_status,
     pending_fields,
 )
@@ -25,7 +26,8 @@ from modules.proc_rules.confirmations import RuleConfirmation
 log = logging.getLogger(__name__)
 
 Missing = Literal["citation_article_missing", "pending_fields", "not_confirmed", "confirmation_outdated",
-                  "not_in_corpus", "fictitious_version", "not_a_legal_text", "citation_unverifiable"]
+                  "not_in_corpus", "fictitious_version", "not_a_legal_text", "citation_unverifiable",
+                  "citation_text_unbound", "kind_invalid"]
 Resolution = Literal["ok", "not_in_corpus", "fictitious_version", "not_a_legal_text"]
 
 ACCEPTED_RANKS = frozenset({"law", "decree", "order"})
@@ -128,21 +130,29 @@ def citation_state(rule_id: str, cat: Catalogue | None = None) -> CitationState:
         state.status = "inactive"
         return state
 
+    if not kind_is_valid(entry):  # a misspelt kind never reads active (fail closed)
+        state.missing = ["kind_invalid"]
+        return state
+
     missing: list[Missing] = []
     try:
         if article is None:
             missing.append("citation_article_missing")
         if pending:
             missing.append("pending_fields")
+        bound = cat.corpus_text_id(text)  # the corpus text the citation names; a confirmation must be on it
+        if bound is None:
+            missing.append("citation_text_unbound")
         rows = _rows(rule_id)
         matching = [r for r in rows if r.fingerprint == fp and article is not None
                     and legal.normalize_article_key(r.article) == article]
+        counted = [r for r in matching if r.text_id == bound] if bound is not None else []
         if rows:
-            state.confirmation = (matching or rows)[-1]
-        if not matching:
+            state.confirmation = (counted or matching or rows)[-1]
+        if bound is not None and not counted:
             missing.append("confirmation_outdated" if rows else "not_confirmed")
-        elif not missing:
-            chosen = matching[-1]
+        elif counted and not missing:
+            chosen = counted[-1]
             outcome, found = resolve(chosen.text_id, article, chosen.version)
             if outcome != "ok":
                 missing.append(outcome)

@@ -11,7 +11,7 @@ from modules.proc_rules.adapters.yaml_catalogue import Catalogue, get_catalogue
 from modules.proc_rules.citations import citation_state, effective_status
 from modules.proc_rules.confirmations import RuleConfirmation
 from modules.proc_rules.tests.helpers import (
-    catalogue_with, invented_corpus, own_catalogue, real_catalogue, record, write_catalogue,
+    bind_text, catalogue_with, invented_corpus, own_catalogue, real_catalogue, record, write_catalogue,
 )
 
 FIXTURES = Path(__file__).parents[2] / "proc_legal" / "tests" / "fixtures"  # invented, fictitious texts
@@ -204,7 +204,8 @@ def test_inactive_catalogue_status_wins():
 def test_non_legal_rules_keep_catalogue_status():
     for kind, raw, expected in (("internal", "active", "active"), ("contractual", "to_confirm", "to_confirm"),
                                 ("internal", "inactive_until_x", "inactive"), ("recommendation", "active", "active")):
-        cat = own_catalogue(kind=kind, status=raw, citation={"text": "decree", "article": None})
+        cat = own_catalogue(kind=kind, status=raw)
+        del cat.deadline(RID)["citation"]  # a rule that carries a citation is read as a legal rule, whatever its kind
         state = citation_state(RID, cat)
         assert (state.status, state.kind, state.missing, state.version) == (expected, kind, [], None)
     real = real_catalogue()
@@ -217,15 +218,78 @@ def test_latest_matching_confirmation_is_used():
     cat = own_catalogue()
     good, version = invented_corpus(["53"])
     fict, _ = invented_corpus(["53"], fictitious=True)
-    record(RID, cat, good, version, by="Premiere Personne")
+    first = record(RID, cat, good, version, by="Premiere Personne")
     assert effective_status(RID, cat) == "active"
-    second = record(RID, cat, fict, version, by="Seconde Personne")  # the later row is the effective one
+    stray = record(RID, cat, fict, version, by="Seconde Personne", bind=False)  # not the mapped text: never counts
     state = citation_state(RID, cat)
-    assert state.status == "to_confirm" and state.confirmation == second
-    assert state.missing == ["fictitious_version"]
+    assert state.status == "active" and state.confirmation == first and stray.id > first.id
     third = record(RID, cat, good, version, by="Troisieme Personne")
     state = citation_state(RID, cat)
     assert state.status == "active" and state.confirmation == third
+
+
+def test_confirmation_on_another_text_with_the_same_article_never_activates():
+    """The mapping names the cited text: a row on any other text that holds the same article number does not count."""
+    cat = own_catalogue()
+    cited, version = invented_corpus(["53"], cat=cat)
+    unrelated, _ = invented_corpus(["53"])  # a real, non-fictitious text with an article 53, not the cited one
+    row = record(RID, cat, unrelated, version, bind=False)
+    state = citation_state(RID, cat)
+    assert state.status == "to_confirm" and state.missing == ["confirmation_outdated"]
+    assert state.confirmation == row and state.version is None
+    record(RID, cat, cited, version, bind=False)
+    assert effective_status(RID, cat) == "active"
+
+
+def test_pending_or_missing_mapping_reads_to_confirm_whatever_the_rows():
+    text_id, version = invented_corpus(["53"])
+    for mapping in ("to_confirm", None, "Texte Inconnu", 7, "", "-bad"):
+        cat = own_catalogue()
+        record(RID, cat, text_id, version)  # a resolving row on the text, then the mapping is spoilt
+        cat.data["citation_texts"]["decree"] = mapping
+        state = citation_state(RID, cat)
+        assert state.status == "to_confirm" and "citation_text_unbound" in state.missing, mapping
+        assert state.version is None
+    for data in ({}, {"citation_texts": "decree"}, {"citation_texts": {"spec": text_id}}):
+        cat = own_catalogue()
+        record(RID, cat, text_id, version)
+        cat.data.pop("citation_texts")
+        cat.data.update(data)
+        assert effective_status(RID, cat) == "to_confirm"
+
+
+def test_changing_the_mapping_voids_nothing_but_the_old_text_no_longer_counts():
+    cat = own_catalogue()
+    first, version = invented_corpus(["53"])
+    second, _ = invented_corpus(["53"])
+    row = record(RID, cat, first, version)
+    assert effective_status(RID, cat) == "active"
+    bind_text(cat, second)  # remapped: the row (same fingerprint) is still stored but is on another text
+    state = citation_state(RID, cat)
+    assert state.status == "to_confirm" and state.missing == ["confirmation_outdated"] and state.confirmation == row
+    bind_text(cat, first)  # mapped back: the same row counts again, nothing was voided
+    assert effective_status(RID, cat) == "active"
+    assert confirmations.store().list(RID) == [row]
+
+
+@pytest.mark.parametrize("spelled", ["Legal", "legal ", " legal", "LEGAL", "légal", "", None, 3, "recommendation"])
+def test_a_rule_with_a_citation_reads_to_confirm_whatever_its_spelled_kind(spelled):
+    cat = own_catalogue(kind=spelled, status="active")
+    text_id, version = invented_corpus(["53"], cat=cat)
+    assert effective_status(RID, cat) == "to_confirm"  # no confirmation at all
+    record(RID, cat, text_id, version)
+    state = citation_state(RID, cat)
+    assert state.status == "to_confirm" and state.missing == ["kind_invalid"]
+
+
+def test_a_rule_without_kind_reads_to_confirm_and_a_citation_makes_it_legal():
+    cat = own_catalogue(status="active")
+    del cat.deadline(RID)["kind"]
+    text_id, version = invented_corpus(["53"], cat=cat)
+    record(RID, cat, text_id, version)
+    assert RID in cat.legal_rules()
+    state = citation_state(RID, cat)
+    assert (state.kind, state.status, state.missing) == ("legal", "to_confirm", ["kind_invalid"])
 
 
 def test_unknown_rule_is_a_key_error():
@@ -235,7 +299,7 @@ def test_unknown_rule_is_a_key_error():
 
 def test_state_never_raises_for_a_row_in_the_future_or_odd_version():
     cat = own_catalogue()
-    text_id, _ = invented_corpus(["53"])
+    text_id, _ = invented_corpus(["53"], cat=cat)
     store = confirmations.store()
     store.add(RuleConfirmation(rule_id=RID, fingerprint=citation_state(RID, cat).fingerprint, text_id=text_id,
                                article="53", version="v7", confirmed_by="Agent de test",
@@ -287,7 +351,7 @@ def test_db_mode_caches_positive_resolutions_only(monkeypatch):
     try:
         cat = own_catalogue()
         fp = citation_state(RID, cat).fingerprint
-        text_id, version = invented_corpus(["53"])
+        text_id, version = invented_corpus(["53"], cat=cat)
         row = RuleConfirmation(id=1, rule_id=RID, fingerprint=fp, text_id=text_id, article="53", version=version,
                                confirmed_by="Agent de test", confirmed_at=datetime.now(UTC))
         assert effective_status(RID, cat) == "to_confirm"  # snapshot: empty
@@ -299,6 +363,7 @@ def test_db_mode_caches_positive_resolutions_only(monkeypatch):
         assert calls["get"] == 1  # the positive resolution is kept
         rows.clear()
         rows.append(row.model_copy(update={"text_id": "texte-inconnu"}))
+        bind_text(cat, "texte-inconnu")  # the mapping names a text the corpus does not hold
         citations.clear_cache()
         assert effective_status(RID, cat) == "to_confirm"
         assert effective_status(RID, cat) == "to_confirm"

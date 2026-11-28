@@ -1,10 +1,15 @@
 """`rassed rules-status`, `confirm-rule`, `rules-audit-repair`: a legal rule becomes active only through a named
 person's confirmation made here. Invented legal text only, memory stores (conftest forces them)."""
+import copy
+import os
+import shutil
 import uuid
 
 import pytest
+import yaml
 
 from app.cli import main
+from kernel.config import get_settings
 from modules.audit import contract as audit
 from modules.proc_legal import contract as legal
 from modules.proc_rules import contract as rules
@@ -12,13 +17,55 @@ from modules.proc_rules import contract as rules
 RULE = "missing_documents_period"  # shipped: cites article 60, no pending field
 
 
-def invented_text(article: str = "60", *, fictitious: bool = False, label: str = "legal") -> tuple[str, str]:
+class Mapping:
+    """The shipped catalogue copied to a temporary file (read through RASSED_RULES_FILE) whose `citation_texts.decree`
+    a test sets: in the shipped file nobody has bound it yet."""
+
+    def __init__(self, tmp_path, monkeypatch):
+        shipped = get_settings().rules_path
+        self.data = copy.deepcopy(yaml.safe_load(shipped.read_text(encoding="utf-8")))
+        self.path = tmp_path / "rules.yaml"
+        for sibling in shipped.parent.glob("holidays*.yaml"):  # read beside the rules file
+            shutil.copy(sibling, tmp_path / sibling.name)
+        self.monkeypatch, self.writes = monkeypatch, 0
+        self.write()
+
+    def bind(self, text_id: str) -> None:
+        self.data["citation_texts"]["decree"] = text_id
+        self.write()
+
+    def write(self) -> None:
+        self.path.write_text(yaml.safe_dump(self.data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+        self.monkeypatch.setenv("RASSED_RULES_FILE", str(self.path))
+        self.writes += 1
+        stat = self.path.stat()
+        os.utime(self.path, ns=(stat.st_atime_ns, stat.st_mtime_ns + self.writes * 5_000_000_000))
+        get_settings.cache_clear()
+
+
+_mapping: list[Mapping] = []
+
+
+@pytest.fixture(autouse=True)
+def mapping(tmp_path, monkeypatch):
+    _mapping[:] = [Mapping(tmp_path, monkeypatch)]
+    yield _mapping[0]
+    _mapping.clear()
+    monkeypatch.delenv("RASSED_RULES_FILE", raising=False)
+    get_settings.cache_clear()
+
+
+def invented_text(article: str = "60", *, fictitious: bool = False, label: str = "legal",
+                  bind: bool = True) -> tuple[str, str]:
+    """An invented text in the corpus; by default the catalogue's decree mapping is set to it (a person did it)."""
     text_id = f"reel-test-{uuid.uuid4().hex[:8]}"
     legal.import_source(legal.LegalSource(
         text_id=text_id, title="Texte inventé pour un test", rank="decree", label=label, version="v1",
         effective_date="2020-01-01", language="fr", fictitious=fictitious,
         articles=[legal.SourceArticle(key=article, heading=f"Article {article}",
                                       text="Phrase inventée pour un test.")]))
+    if bind:
+        _mapping[0].bind(text_id)
     return text_id, "v1"
 
 
@@ -41,7 +88,10 @@ def test_rules_status_lists_every_rule_without_active_legal(capsys):
         if state.kind == "legal":
             assert f"effectif : {state.status}" in line_of(out, state.rule_id)
             assert state.status != "active"
-    assert "manque : aucune confirmation enregistrée" in line_of(out, RULE)
+    assert "citation_text_unbound" in line_of(out, RULE)  # shipped: the decree is not bound to a corpus text yet
+    invented_text()  # a person binds the decree to a loaded text: what is missing is now the confirmation
+    assert main(["rules-status", "--rule", RULE]) == 0
+    assert "manque : aucune confirmation enregistrée" in capsys.readouterr().out
     assert "article" in line_of(out, "article_50_thresholds")
 
 
@@ -125,3 +175,31 @@ def test_no_http_route_confirms_a_rule():
     paths = app.openapi()["paths"]
     assert {p: sorted(m) for p, m in paths.items() if p.startswith("/rules")} == {"/rules/penalty": ["get"]}
     assert [p for p in paths if "confirm" in p] == []
+
+
+def test_confirm_rule_refused_while_the_mapping_is_pending(capsys, mapping):
+    text_id, version = invented_text(bind=False)
+    assert mapping.data["citation_texts"] == {"decree": "to_confirm"}
+    assert confirm(text_id, version, "--attest") == 2
+    assert "Refusé : citation_text_unbound" in capsys.readouterr().err
+    assert rules.citation_state(RULE).status == "to_confirm"
+    assert audit.list_events(f"rule:{RULE}") == []
+
+
+def test_confirm_rule_refused_on_another_text_with_the_same_article(capsys):
+    cited, version = invented_text()
+    unrelated, _ = invented_text(bind=False)  # holds an article 60 too, but is not the cited text
+    assert confirm(unrelated, version, "--attest") == 2
+    assert "Refusé : wrong_text" in capsys.readouterr().err
+    assert rules.citation_state(RULE).status == "to_confirm"
+    assert audit.list_events(f"rule:{RULE}") == []
+    assert confirm(cited, version, "--attest") == 0
+    assert rules.citation_state(RULE).status == "active"
+
+
+@pytest.mark.parametrize("who", ["root", "\u200b\u200b", "Claude Code", "12"])
+def test_confirm_rule_refuses_invisible_or_machine_names(capsys, who):
+    text_id, version = invented_text()
+    assert confirm(text_id, version, "--attest", by=who) == 2
+    assert "Refusé : confirmer_not_a_person" in capsys.readouterr().err
+    assert rules.citation_state(RULE).status == "to_confirm"

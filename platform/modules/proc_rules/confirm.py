@@ -3,12 +3,14 @@
 The stored row is the committed fact; the audit entry is derived from it and can be re-emitted at any time, so it
 can never name another person or time than the row. No model is involved; nothing here runs on its own."""
 import logging
-from datetime import UTC, datetime
+import re
+import unicodedata
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from modules.audit import contract as audit
 from modules.proc_rules import citations, confirmations
-from modules.proc_rules.adapters.yaml_catalogue import ARTICLE_50_ID, Catalogue, get_catalogue
+from modules.proc_rules.adapters.yaml_catalogue import ARTICLE_50_ID, Catalogue, get_catalogue, kind_is_valid
 from modules.proc_rules.citations import CitationState, citation_state
 from modules.proc_rules.confirmations import RuleConfirmation
 
@@ -16,8 +18,48 @@ log = logging.getLogger(__name__)
 
 MODULE = "proc_rules"
 ACTION = "proc_rules.rule_confirmed"
-MACHINE_IDENTITIES = frozenset({"system", "agent", "model", "llm", "assistant", "claude", "rassed", "bot", "api",
-                                "auto", "automatic", "cron", "worker", "test"})
+MACHINE_IDENTITIES = frozenset({
+    "system", "agent", "model", "llm", "assistant", "claude", "rassed", "bot", "api", "auto", "automatic", "cron",
+    "worker", "test", "root", "admin", "administrator", "ci", "cd", "robot", "gpt", "chatgpt", "ai", "ia", "modele",
+    "systeme", "service", "script", "automation", "job", "scheduler"})
+FUTURE_TOLERANCE = timedelta(minutes=1)
+_WORD = re.compile(r"[^\W\d_]+")
+
+
+def _clean_name(raw: str) -> str:
+    """The name with every invisible character (category Cf) removed and every separator or control read as a blank."""
+    out = []
+    for ch in raw:
+        cat = unicodedata.category(ch)
+        if cat == "Cf":
+            continue
+        out.append(" " if cat in ("Zs", "Zl", "Zp", "Cc") else ch)
+    return "".join(out)
+
+
+def _is_person(raw: str) -> bool:
+    """At least two letters, one word of two letters or more, and no word that is a machine identity."""
+    cleaned = unicodedata.normalize("NFKC", _clean_name(raw))
+    letters = [c for c in cleaned if unicodedata.category(c).startswith("L")]
+    if len(letters) < 2 or not any(sum(unicodedata.category(c).startswith("L") for c in w) >= 2
+                                   for w in cleaned.split()):
+        return False
+    for word in _WORD.findall(cleaned):
+        plain = "".join(c for c in unicodedata.normalize("NFKD", word.casefold()) if unicodedata.category(c) != "Mn")
+        if plain in MACHINE_IDENTITIES:
+            return False
+    return True
+
+
+def _stored_name(raw: str) -> str:
+    """The name as typed, stripped of outer whitespace and invisible characters."""
+    chars = list(raw)
+    blank = lambda c: c.isspace() or unicodedata.category(c) in ("Cf", "Zs", "Zl", "Zp", "Cc")  # noqa: E731
+    while chars and blank(chars[0]):
+        chars.pop(0)
+    while chars and blank(chars[-1]):
+        chars.pop()
+    return "".join(chars)
 
 
 class ConfirmationRefused(ValueError):
@@ -74,19 +116,31 @@ def confirm_rule(rule_id: str, text_id: str, version: str, confirmed_by: str, *,
         raise ConfirmationRefused("not_a_legal_rule")
     if state.catalogue_status == "inactive":
         raise ConfirmationRefused("rule_inactive")
+    if not kind_is_valid(cat.rule(rule_id)):
+        raise ConfirmationRefused("kind_invalid")
     if state.article is None:
         raise ConfirmationRefused("citation_article_missing")
     if state.pending_fields:
         raise ConfirmationRefused("pending_fields:" + ",".join(state.pending_fields))
-    if not attested:
+    bound = cat.corpus_text_id(state.text)
+    if bound is None:
+        raise ConfirmationRefused("citation_text_unbound")
+    if attested is not True:
         raise ConfirmationRefused("attestation_missing")
-    person = (confirmed_by or "").strip()
-    if len(person) < 2 or person.lower() in MACHINE_IDENTITIES:
+    if not isinstance(confirmed_by, str) or not _is_person(confirmed_by):
         raise ConfirmationRefused("confirmer_not_a_person")
-    outcome, _ = citations.resolve(text_id, state.article, version)
+    person = _stored_name(confirmed_by)
+    if text_id != bound:
+        raise ConfirmationRefused("wrong_text")
+    now = datetime.now(UTC)
+    if at is not None and (at.tzinfo is None or at > now + FUTURE_TOLERANCE):
+        raise ConfirmationRefused("at_in_future" if at.tzinfo is not None else "at_not_aware")
+    outcome, found = citations.resolve(text_id, state.article, version)
     if outcome != "ok":
         raise ConfirmationRefused(outcome)
-    when = at or datetime.now(UTC)
+    when = at or now
+    if found is not None and found.effective_date is not None and when.astimezone(UTC).date() < found.effective_date:
+        raise ConfirmationRefused("at_before_effective_date")
     row = confirmations.store().add(RuleConfirmation(
         rule_id=rule_id, fingerprint=state.fingerprint, text_id=text_id, article=state.article, version=version,
         confirmed_by=person, confirmed_at=when))

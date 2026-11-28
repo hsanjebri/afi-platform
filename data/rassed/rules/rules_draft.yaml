@@ -16,6 +16,12 @@ source_texts:
   tracking_sheet: "جدول متابعة إعداد وإعلان وإبرام طلبات العروض 2026 (formulas)"
   penalty_note: "غرامات التأخير.docx"
 
+# citation_texts binds each `text` key used by a citation to the id of the text loaded in the legal corpus.
+# Nobody has loaded the consolidated decree: a person sets the corpus text id once (the id given to
+# `rassed import-legal`). A confirmation counts only on the text bound here.
+citation_texts:
+  decree: to_confirm
+
 simplified_procedure_thresholds:   # article 50, estimated value including tax (TTC), in TND
   id: article_50_thresholds
   kind: legal
