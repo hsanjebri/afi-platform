@@ -3,7 +3,10 @@
 Every tool is a read-only function with a typed input and output model; every count and fact cites the rows it came
 from (`RowRef`, or a stated `AggregateRef`), codes stay uninterpreted, and no language model is called.
 """
+from decimal import Decimal
+
 from kernel.health import ModuleHealth
+from modules.dalila_tools import catalogue, proximity, ranking, search, sheets
 from modules.dalila_tools.models import (
     DISTANCE_KINDS, GROUP_BY_VALUES, MAX_LISTED_ROWS, MAX_WEIGHT_PLACES, TOOL_LEVEL, AggregateRef, AmenityLine,
     CatalogueEntry, CatalogueRef, CatalogueResult, Citation, CodeCount, CodeMeanings, Condition, ConditionCheck,
@@ -31,6 +34,8 @@ __all__ = [
     "Condition", "CatalogueEntry", "ConditionCheck", "EntryEvaluation", "CatalogueResult",
     "LotSearchInput", "LotGroupInput", "ZoneProximityInput", "LotProximityInput", "RankingInput",
     "ZoneSheetInput", "LotSheetInput", "ProjectProfileInput", "ToolDescriptor",
+    "search_lots", "group_lots", "zone_proximity", "lot_proximity", "rank_lots", "zone_sheet", "lot_sheet",
+    "check_incentives", "qualify_project", "TOOLS",
     "health",
 ]
 
@@ -38,3 +43,125 @@ __all__ = [
 def health() -> ModuleHealth:
     """Module status: `ok` (the module holds no store)."""
     return ModuleHealth(module="dalila_tools", status="ok", db_schema=None)
+
+
+def search_lots(
+    *, zone_code: int | None = None, governorate_id: int | None = None, state_code: int | None = None,
+    nature_code: int | None = None, step_code: int | None = None, min_area: int | None = None,
+    max_area: int | None = None, limit: int | None = None,
+) -> LotSearchResult:
+    """Lots matching the filters, with the total, the exclusions and the rows cited."""
+    return search.search_lots(LotSearchInput(
+        zone_code=zone_code, governorate_id=governorate_id, state_code=state_code, nature_code=nature_code,
+        step_code=step_code, min_area=min_area, max_area=max_area, limit=limit))
+
+
+def group_lots(
+    *, by: str, zone_code: int | None = None, governorate_id: int | None = None, state_code: int | None = None,
+    nature_code: int | None = None, step_code: int | None = None, min_area: int | None = None,
+    max_area: int | None = None,
+) -> LotGrouping:
+    """Lots matching the filters grouped by zone, governorate or a code, with counts and area sums."""
+    return search.group_lots(LotGroupInput(
+        by=by, zone_code=zone_code, governorate_id=governorate_id, state_code=state_code, nature_code=nature_code,
+        step_code=step_code, min_area=min_area, max_area=max_area))
+
+
+def zone_proximity(*, zone_code: int, kind: str | None = None) -> ProximityResult:
+    """Recorded distances of a zone to its port, airport and station."""
+    return proximity.zone_proximity(ZoneProximityInput(zone_code=zone_code, kind=kind))
+
+
+def lot_proximity(*, lot_id: int, kind: str | None = None) -> ProximityResult:
+    """Recorded distances of a lot's zone to its port, airport and station."""
+    return proximity.lot_proximity(LotProximityInput(lot_id=lot_id, kind=kind))
+
+
+def rank_lots(
+    *, zone_code: int | None = None, governorate_id: int | None = None, state_code: int | None = None,
+    nature_code: int | None = None, min_area: int | None = None, max_area: int | None = None,
+    requested_area: int | None = None, top: int | None = None,
+) -> RankingResult:
+    """Lots ranked by a stated weighted score, each part explained and cited."""
+    return ranking.rank_lots(RankingInput(
+        zone_code=zone_code, governorate_id=governorate_id, state_code=state_code, nature_code=nature_code,
+        min_area=min_area, max_area=max_area, requested_area=requested_area, top=top))
+
+
+def zone_sheet(*, zone_code: int) -> ZoneSheet:
+    """Everything recorded about a zone, each fact citing its rows."""
+    return sheets.zone_sheet(ZoneSheetInput(zone_code=zone_code))
+
+
+def lot_sheet(*, lot_id: int) -> LotSheet:
+    """Everything recorded about a lot and its zone, each fact citing its rows."""
+    return sheets.lot_sheet(LotSheetInput(lot_id=lot_id))
+
+
+def check_incentives(
+    *, sector: str | None = None, investment_amount: Decimal | None = None, direct_jobs: int | None = None,
+    area_needed: int | None = None, zone_code: int | None = None,
+) -> CatalogueResult:
+    """Incentives of the written catalogue checked against a project profile."""
+    return catalogue.check_incentives(ProjectProfileInput(
+        sector=sector, investment_amount=investment_amount, direct_jobs=direct_jobs, area_needed=area_needed,
+        zone_code=zone_code))
+
+
+def qualify_project(
+    *, sector: str | None = None, investment_amount: Decimal | None = None, direct_jobs: int | None = None,
+    area_needed: int | None = None, zone_code: int | None = None,
+) -> CatalogueResult:
+    """Qualification rules of the written catalogue checked against a project profile."""
+    return catalogue.qualify_project(ProjectProfileInput(
+        sector=sector, investment_amount=investment_amount, direct_jobs=direct_jobs, area_needed=area_needed,
+        zone_code=zone_code))
+
+
+TOOLS: tuple[ToolDescriptor, ...] = (
+    ToolDescriptor(
+        name="search_lots",
+        description="Search the lots of the visible industrial zones by zone, governorate, code or area range. "
+                    "Returns the matching lots, the total, the number left out and why, and the rows cited.",
+        input_model=LotSearchInput, output_model=LotSearchResult, func=search_lots),
+    ToolDescriptor(
+        name="group_lots",
+        description="Group the lots matching the filters by zone, governorate, state code, nature code or step code. "
+                    "Returns the lot count and the summed area per group, with the rows cited.",
+        input_model=LotGroupInput, output_model=LotGrouping, func=group_lots),
+    ToolDescriptor(
+        name="zone_proximity",
+        description="Distances recorded by the agency from a zone to its port, airport and railway station, "
+                    "each with the facility name and the row it comes from. Nothing is estimated.",
+        input_model=ZoneProximityInput, output_model=ProximityResult, func=zone_proximity),
+    ToolDescriptor(
+        name="lot_proximity",
+        description="Distances recorded by the agency from the zone of a lot to its port, airport and railway "
+                    "station, each with the facility name and the row it comes from. Nothing is estimated.",
+        input_model=LotProximityInput, output_model=ProximityResult, func=lot_proximity),
+    ToolDescriptor(
+        name="rank_lots",
+        description="Rank candidate lots with a fixed weighted score on area fit and recorded distances to port, "
+                    "airport and station. Each score part is explained, weighted and cited.",
+        input_model=RankingInput, output_model=RankingResult, func=rank_lots),
+    ToolDescriptor(
+        name="zone_sheet",
+        description="Full sheet of one zone: stored fields, nearby services with recorded and straight line "
+                    "distances, amenities, documents and lot counts, each fact citing its rows.",
+        input_model=ZoneSheetInput, output_model=ZoneSheet, func=zone_sheet),
+    ToolDescriptor(
+        name="lot_sheet",
+        description="Full sheet of one lot and its zone: stored fields, area, outline status and nearby services "
+                    "measured from the lot centre, each fact citing its rows.",
+        input_model=LotSheetInput, output_model=LotSheet, func=lot_sheet),
+    ToolDescriptor(
+        name="check_incentives",
+        description="Check a project profile against the written incentive catalogue. Answers that no written "
+                    "source exists while the catalogue is empty.",
+        input_model=ProjectProfileInput, output_model=CatalogueResult, func=check_incentives),
+    ToolDescriptor(
+        name="qualify_project",
+        description="Check a project profile against the written qualification catalogue. Answers that no "
+                    "written source exists while the catalogue is empty.",
+        input_model=ProjectProfileInput, output_model=CatalogueResult, func=qualify_project),
+)
