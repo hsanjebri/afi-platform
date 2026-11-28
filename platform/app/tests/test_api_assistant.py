@@ -83,7 +83,7 @@ def test_question_2001_is_422(monkeypatch, risk_calls):
 
 
 @pytest.mark.parametrize("payload", [
-    {"question": ""}, {"question": QUESTION, "language": "en"}, {"question": QUESTION, "tender": 0},
+    {"question": ""}, {"question": QUESTION, "language": "de"}, {"question": QUESTION, "tender": 0},
     {"question": QUESTION, "lot": 0},
 ])
 def test_invalid_body_is_422(monkeypatch, risk_calls, payload):

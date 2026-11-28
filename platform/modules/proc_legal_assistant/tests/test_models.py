@@ -5,6 +5,7 @@ import pytest
 from pydantic import ValidationError
 
 from modules.proc_legal_assistant.contract import QUESTION_MAX, RISK_READERS, AskRequest, AssistantAnswer, Label, health
+from modules.proc_legal_assistant.models import Citation
 from modules.proc_legal_assistant.texts import FIELDS, NBSP, TEXTS, fmt_amount, fmt_date, normalise
 
 
@@ -26,11 +27,18 @@ def test_empty_question_refused():
         AskRequest(question="")
 
 
-def test_language_fr_ar_only():
+def test_language_values():
     assert AskRequest(question="q").language == "fr"
     assert AskRequest(question="q", language="ar").language == "ar"
+    assert AskRequest(question="q", language="en").language == "en"
+    assert AssistantAnswer(outcome="answered", language="en").language == "en"
     with pytest.raises(ValidationError):
-        AskRequest(question="q", language="en")
+        AskRequest(question="q", language="de")
+    with pytest.raises(ValidationError):
+        AssistantAnswer(outcome="answered", language="de")  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):  # a citation holds the source text's language, never English
+        Citation(article="1", version_basis="confirmed", label="legal", rule_status="active", language="en")  # type: ignore[arg-type]
+    assert Citation(article="1", version_basis="confirmed", label="legal", rule_status="active", language="ar").language == "ar"
 
 
 def test_tender_and_lot_positive():
@@ -83,8 +91,10 @@ def test_fmt_date_and_normalise():
 def test_texts_complete():
     arabic = set(chr(c) for c in range(0x0600, 0x06FF))
     for key, by_lang in TEXTS.items():
-        assert set(by_lang) == {"fr", "ar"}, key
+        assert set(by_lang) == {"fr", "ar", "en"}, key
         assert any(ch in arabic for ch in by_lang["ar"]), key
+        assert not any(ch in arabic for ch in by_lang["en"]), key
+        assert by_lang["en"].strip(), key
         for lang, template in by_lang.items():
             used = {f for _, f, _, _ in string.Formatter().parse(template) if f}
             assert used <= FIELDS.get(key, frozenset()), (key, lang, used)
