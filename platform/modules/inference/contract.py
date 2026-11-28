@@ -37,8 +37,8 @@ PLANNED = ['generate', 'stream', 'decide', 'embed', 'transcribe', 'speak', 'list
 
 Operation = Literal["generate", "stream", "decide", "embed", "transcribe", "speak"]
 Priority = Literal["live", "background"]
-# Azure Speech and Cohere Transcribe are the planned speech-to-text engines.
-Provider = Literal["lunaroute", "ollama", "anthropic", "openai", "azure", "cohere", "fake"]
+# Azure Speech (STT and TTS) and Cohere Transcribe are the planned speech engines; Tapra speaks derja.
+Provider = Literal["lunaroute", "ollama", "anthropic", "openai", "azure", "cohere", "tapra", "fake"]
 
 # Providers that may be declared above "internal" (ollama runs inside AFI; fake is the in-process test
 # provider). The declared clearance is granted only for a local destination; every other provider is
@@ -48,6 +48,8 @@ EXTERNAL_MAX_CLEARANCE: ModelClearance = "internal"
 
 TASK_NAME_PATTERN = r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$"
 TaskName = Annotated[str, Field(pattern=TASK_NAME_PATTERN)]  # <product>.<task>, e.g. proc.legal_qa
+PROVIDER_VOICE_PATTERN = r"^[a-z][a-z0-9_-]{1,31}$"
+ProviderVoice = Annotated[str, Field(pattern=PROVIDER_VOICE_PATTERN)]  # a provider's own voice name
 
 
 def _hide_input(exc: ValidationError, title: str) -> ValidationError:
@@ -168,7 +170,8 @@ class SpeakRequest(_PrivateModel):
     task: TaskName
     text: str = Field(min_length=1)
     language: str
-    voice: str | None = None
+    voice: str | None = None  # the primary model's own voice name
+    provider_voices: dict[Provider, ProviderVoice] = Field(default_factory=dict)  # per provider of the chain
     level: DataLevel | None = None
 
     def data_level(self) -> DataLevel:

@@ -8,6 +8,7 @@ from modules.inference import runtime as rtmod
 from modules.inference.adapters.azure_speech import AzureSpeechAdapter
 from modules.inference.adapters.cohere_speech import CohereTranscribeAdapter
 from modules.inference.adapters.fake import FakeAdapter
+from modules.inference.adapters.tapra_speech import TapraSpeechAdapter
 from modules.inference.cache import NullCache
 from modules.inference.meter import AsyncMeter, NullMeter
 from modules.inference.protection import ContractGuards, GuardRunner
@@ -79,12 +80,12 @@ def test_cohere_configured_needs_key_and_never_shows_it():
 
 def test_adapters_follow_settings():
     plain = build_runtime(settings())
-    assert set(plain.adapters) == {"lunaroute", "ollama", "azure", "cohere"}  # no fake without allow_fake
+    assert set(plain.adapters) == {"lunaroute", "ollama", "azure", "cohere", "tapra"}  # no fake
     with_fake = build_runtime(settings(allow_fake=True))
     assert isinstance(with_fake.adapters["fake"], FakeAdapter)
     keyed = build_runtime(settings(lunaroute_base_url=FAKE_URL, lunaroute_api_key=FAKE_KEY))
     assert describe(plain)["providers_configured"] == {"lunaroute": False, "ollama": False, "azure": False,
-                                                              "cohere": False, "fake": False}
+                                                              "cohere": False, "tapra": False, "fake": False}
     assert describe(with_fake)["providers_configured"]["fake"] is True
     assert describe(keyed)["providers_configured"]["lunaroute"] is True
     no_key = build_runtime(settings(lunaroute_base_url=FAKE_URL))  # URL without key: loads, not configured
@@ -198,3 +199,29 @@ def test_shutdown_closes_the_guards_runner():
         rt.scan_runner.run(lambda: 1, call_deadline=rt.clock() + 5)
     assert err.value.kind == "guard_unavailable"
     shutdown(rt)  # twice is harmless
+
+
+# -- Tapra (#197) --------------------------------------------------------------------------------
+
+
+def test_health_reports_tapra_unconfigured_without_key():
+    rt = build_runtime(settings())
+    try:
+        assert isinstance(rt.adapters["tapra"], TapraSpeechAdapter)
+        assert describe(rt)["providers_configured"]["tapra"] is False
+    finally:
+        shutdown(rt)
+    keyed = build_runtime(settings(tapra_api_key=FAKE_KEY))
+    try:
+        assert describe(keyed)["providers_configured"]["tapra"] is True
+    finally:
+        shutdown(keyed)
+
+
+def test_health_never_shows_tapra_key():
+    rt = build_runtime(settings(tapra_api_key=FAKE_KEY))
+    try:
+        blob = json.dumps(describe(rt))
+    finally:
+        shutdown(rt)
+    assert FAKE_KEY not in blob and FAKE_KEY not in repr(rt.adapters["tapra"])
