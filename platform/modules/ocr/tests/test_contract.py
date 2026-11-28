@@ -35,6 +35,22 @@ def _result(pages: list[OcrPage]) -> OcrResult:
     )
 
 
+def _vision_page(number: int = 1, text: str = "texte du modele", **changes) -> OcrPage:
+    fields = dict(
+        number=number, text=text, confidence=None, word_count=3, script="latin", empty=False,
+        truncated=False, needs_review=True, engine="vision", model="vision-model",
+    )
+    return OcrPage(**{**fields, **changes})
+
+
+def _vision_result(pages: list[OcrPage], **changes) -> OcrResult:
+    fields = dict(
+        engine="vision", engine_version="vision", languages=("ara", "fra"), level="public", format="png",
+        pages=pages, confidence=None, needs_review=True, source="ocr:vision", vision_task=ocr.VISION_TASK,
+    )
+    return OcrResult(**{**fields, **changes})
+
+
 def _formatted(exc: BaseException) -> str:
     return "".join(traceback.format_exception(exc))
 
@@ -76,10 +92,11 @@ def test_route_engine_every_document_type(kind):
 def test_result_fields_are_text_and_measures_only():
     assert set(OcrResult.model_fields) == {
         "engine", "engine_version", "languages", "level", "format", "pages", "confidence",
-        "needs_review", "trust", "source",
+        "needs_review", "trust", "source", "vision_task",
     }
     assert set(OcrPage.model_fields) == {
         "number", "text", "confidence", "word_count", "script", "empty", "truncated", "needs_review",
+        "engine", "model", "fallback",
     }
 
 
@@ -185,5 +202,76 @@ def test_limits_defaults():
     assert limits.result_bytes == 50 * 20_000 * 4 + 1024 * 1024
     assert ocr.OcrLimits(max_pages=2, max_page_chars=10).result_bytes == 80 + 1024 * 1024
     assert (limits.deadline_s, limits.kill_grace_s) == (300, 2)
+    assert (limits.vision_image_bytes, limits.vision_timeout_s) == (8 * 1024 * 1024, 60.0)
+    assert ocr.VISION_TASK == "ocr.read_page"
     with pytest.raises(Exception):
         limits.max_pages = 1  # type: ignore[misc]
+
+
+def test_vision_page_invariants():
+    page = _vision_page()
+    assert (page.engine, page.model, page.confidence, page.needs_review, page.fallback) == (
+        "vision", "vision-model", None, True, None,
+    )
+    for changes in (
+        {"model": None}, {"model": ""}, {"confidence": 90.0}, {"needs_review": False}, {"fallback": "failed"},
+    ):
+        with pytest.raises(ValidationError):
+            _vision_page(**changes)
+    base = _page().model_dump()
+    with pytest.raises(ValidationError):
+        OcrPage(**{**base, "model": "vision-model"})
+    with pytest.raises(ValidationError):
+        OcrPage(**{**base, "confidence": None})
+    fallback = OcrPage(**{**base, "fallback": "vision_off"})  # a Tesseract page can record why
+    assert (fallback.engine, fallback.fallback, fallback.confidence) == ("tesseract", "vision_off", 90.0)
+
+
+def test_result_engine_invariants():
+    ok = _vision_result([_vision_page(1), _page(2)])
+    assert (ok.engine, ok.source, ok.vision_task, ok.confidence) == ("vision", "ocr:vision", "ocr.read_page", None)
+    fell_back = OcrPage(**{**_page().model_dump(), "fallback": "failed"})
+    assert _vision_result([fell_back, _vision_page(2)], needs_review=True).pages[0].fallback == "failed"
+    tess = _result([_page()])
+    dump = tess.model_dump()
+    for bad in (
+        {"pages": [_vision_page().model_dump()], "needs_review": True},  # tesseract result, vision page
+        {"pages": [fell_back.model_dump()]},  # tesseract result, fallback page
+        {"vision_task": ocr.VISION_TASK},  # tesseract result with a vision task
+        {"source": "ocr:vision"},  # source not matching the engine
+    ):
+        with pytest.raises(ValidationError):
+            OcrResult(**{**dump, **bad})
+    vision = _vision_result([_vision_page()]).model_dump()
+    for bad in (
+        {"level": "internal"}, {"level": "confidential"}, {"vision_task": None}, {"vision_task": "other.task"},
+        {"source": "ocr:tesseract"}, {"needs_review": False},
+    ):
+        with pytest.raises(ValidationError):
+            OcrResult(**{**vision, **bad})
+    mixed = tess.model_dump() | {"pages": [_page(1).model_dump(), _vision_page(2).model_dump()]}
+    with pytest.raises(ValidationError):
+        OcrResult(**mixed)  # a vision page with the result not flagged for review
+    with pytest.raises(ValidationError):
+        _vision_result([_vision_page()], needs_review=False)
+
+
+def test_engine_route_invariants():
+    assert ocr.EngineRoute(engine="tesseract", level="confidential").leaves_platform is False
+    assert ocr.EngineRoute(engine="vision", level="public", leaves_platform=True).leaves_platform is True
+    for level in ("internal", "confidential", "personal"):
+        with pytest.raises(ValidationError):
+            ocr.EngineRoute(engine="vision", level=level, leaves_platform=True)
+    with pytest.raises(ValidationError):
+        ocr.EngineRoute(engine="vision", level="public")  # leaves_platform defaults to False
+    with pytest.raises(ValidationError):
+        ocr.EngineRoute(engine="tesseract", level="public", leaves_platform=True)
+
+
+def test_for_model_wraps_vision_pages():
+    result = _vision_result([_vision_page(1, "page lue par le modele"), _page(2, "page tesseract")])
+    mask = lambda text: re.sub(r"id=[A-Z0-9]+", "id=X", text)  # noqa: E731
+    assert [mask(w) for w in result.for_model()] == [
+        mask(guards.wrap_untrusted("page lue par le modele", source="ocr:vision:page:1")),
+        mask(guards.wrap_untrusted("page tesseract", source="ocr:tesseract:page:2")),
+    ]
