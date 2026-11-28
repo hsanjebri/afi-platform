@@ -30,6 +30,10 @@ class OpeningIn(_Body):
     tender_n: int
 
 
+class SynthesisIn(_Body):
+    pass
+
+
 class EditIn(_Body):
     changes: dict[str, str] = Field(min_length=1)
     note: str | None = Field(None, max_length=MAX_TEXT_LENGTH)
@@ -46,6 +50,16 @@ def _actor(request: Request) -> Actor:
     return Actor(id=user.id, name=user.display_name)
 
 
+def _roles(request: Request) -> list[str]:
+    user = getattr(request.state, "user", None)
+    return list(user.roles) if user is not None else []
+
+
+def _refuse_unreadable(kind: DraftKind, request: Request) -> None:
+    if not contract.may_read(kind, _roles(request)):
+        raise HTTPException(403, "Votre profil ne permet pas de lire ce projet.")
+
+
 def _errors(exc: Exception) -> HTTPException:
     if isinstance(exc, DraftNotFound):
         return HTTPException(404, str(exc))
@@ -53,23 +67,31 @@ def _errors(exc: Exception) -> HTTPException:
 
 
 @router.get("/drafts", response_model=list[Draft])
-def get_drafts(status: DraftStatus | None = None, kind: DraftKind | None = None, target: str | None = None,
-               limit: int = Query(100, ge=1, le=500)) -> list[Draft]:
-    """The queue, newest first. Pending drafts are « projet à valider »."""
-    return contract.list_drafts(status, kind, target, limit)
+def get_drafts(request: Request, status: DraftStatus | None = None, kind: DraftKind | None = None,
+               target: str | None = None, limit: int = Query(100, ge=1, le=500)) -> list[Draft]:
+    """The queue, newest first. Pending drafts are « projet à valider ». Kinds that hold risk scores are listed
+    only to the roles allowed to read them."""
+    if kind is not None:
+        _refuse_unreadable(kind, request)
+    roles = _roles(request)
+    return [d for d in contract.list_drafts(status, kind, target, limit) if contract.may_read(d.kind, roles)]
 
 
 @router.get("/drafts/{draft_id}", response_model=DraftWithHistory)
-def get_draft(draft_id: int) -> DraftWithHistory:
+def get_draft(draft_id: int, request: Request) -> DraftWithHistory:
     found = contract.get_draft(draft_id)
     if found is None:
         raise HTTPException(404, "Projet introuvable.")
+    _refuse_unreadable(found.draft.kind, request)
     return found
 
 
 @router.get("/drafts/{draft_id}/document")
-def get_document(draft_id: int) -> Response:
+def get_document(draft_id: int, request: Request) -> Response:
     """The Word document, built by code. Downloading it sends nothing to anyone."""
+    found = contract.get_draft(draft_id)
+    if found is not None:
+        _refuse_unreadable(found.draft.kind, request)
     try:
         name, data = contract.render_document(draft_id)
     except DraftNotFound as exc:
@@ -103,6 +125,16 @@ def post_opening_minutes(body: OpeningIn, request: Request) -> Draft:
     actor = _actor(request)
     try:
         return contract.opening_minutes_from_tender(body.tender_n, created_by=actor.id)
+    except (DraftNotFound, DraftRejected) as exc:
+        raise _errors(exc) from None
+
+
+@router.post("/drafts/dg-syntheses", status_code=201, response_model=Draft)
+def post_dg_synthesis(body: SynthesisIn, request: Request) -> Draft:
+    """Prepare the synthesis for the Director General from the platform's own figures. It waits as « projet à valider »."""
+    actor = _actor(request)
+    try:
+        return contract.dg_synthesis(created_by=actor.id)
     except (DraftNotFound, DraftRejected) as exc:
         raise _errors(exc) from None
 

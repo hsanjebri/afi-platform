@@ -8,8 +8,10 @@ const SCREENS: ReadonlyArray<{ href: string; key: string; icon: ConsoleIconName 
   { href: "/rassed", key: "dashboard", icon: "dashboard" },
   { href: "/rassed/alerts", key: "alerts", icon: "alerts" },
   { href: "/rassed/seances", key: "sessions", icon: "sessions" },
+  { href: "/rassed/projets", key: "drafts", icon: "contract" },
   { href: "/rassed/execution", key: "execution", icon: "execution" },
   { href: "/rassed/legal", key: "legal", icon: "legal" },
+  { href: "/rassed/briefing", key: "briefing", icon: "sparkle" },
 ];
 
 /** A screen is current on its own path and on the pages below it (/rassed/sauver/5 stays on the dashboard). */

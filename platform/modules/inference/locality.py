@@ -95,6 +95,16 @@ def host_of(base_url: str | None) -> str | None:
     return host or None
 
 
+def destination_is_local(provider: Provider, base_url: str | None, local_hosts: Iterable[str]) -> bool:
+    """True for the fake provider, or a local provider whose configured host is local by name; else False."""
+    if provider == "fake":
+        return True
+    if provider not in LOCAL_PROVIDERS:
+        return False
+    host = host_of(base_url)
+    return host is not None and host_is_local_by_name(host, local_hosts)
+
+
 def effective_clearance(
     declared: ModelClearance,
     provider: Provider,
@@ -104,14 +114,7 @@ def effective_clearance(
     """The clearance the gate enforces: declared only for a local destination, else <= internal."""
     internal: ModelClearance = "internal"
     capped: ModelClearance = declared if DATA_LEVELS.index(declared) <= DATA_LEVELS.index(internal) else internal
-    if provider == "fake":
-        return declared
-    if provider not in LOCAL_PROVIDERS:
-        return capped
-    host = host_of(base_url)
-    if host is not None and host_is_local_by_name(host, local_hosts):
-        return declared
-    return capped
+    return declared if destination_is_local(provider, base_url, local_hosts) else capped
 
 
 def addresses_are_local(host: str, addresses: Iterable[str], local_hosts: Iterable[str]) -> bool:

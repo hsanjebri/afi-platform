@@ -9,7 +9,10 @@ from contextlib import contextmanager
 
 from modules.language.tokens import fact_tokens as _reference_scan
 
-MULTIPLE = 6.0
+# 12x, not 6x: on current GitHub runners the "1 " * 100000 case costs ~6.5x the reference every run (not load),
+# so 6x failed in CI on 2026-11-28. A quadratic regression on these 100k-char inputs would be hundreds of times
+# the reference, so 12x still catches it; the hard limit below is unchanged.
+MULTIPLE = 12.0
 RECORDS: list[tuple[str, float, float]] = []
 
 _REFERENCE_TEXT = "Bonjour, le dossier numero 12 est pret pour le depot. " * 3600

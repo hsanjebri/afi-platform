@@ -48,3 +48,73 @@ def test_bad_language_key_rejected(tmp_path):
 def test_bad_voice_pattern_rejected(tmp_path, locale, voice):
     with pytest.raises(ValidationError):
         load_voices(_file(tmp_path, f"voices:\n  fr:\n    locale: {locale}\n    voice: {voice!r}\n"))
+
+
+# ---- per-product voices (#195) ----
+
+SHARED = {
+    "fr": VoiceChoice(locale="fr-FR", voice="fr-FR-DeniseNeural"),
+    "ar": VoiceChoice(locale="ar-SA", voice="ar-SA-ZariyahNeural"),
+    "en": VoiceChoice(locale="en-US", voice="en-US-JennyNeural"),
+}
+
+
+@pytest.mark.parametrize("product,tunisian", [("rassed", "ar-TN-HediNeural"), ("dalila", "ar-TN-ReemNeural")])
+def test_shipped_tunisian_voice_per_product(product, tunisian):
+    voices = load_voices(product=product)
+    assert voices == {**SHARED, "aeb": VoiceChoice(locale="ar-TN", voice=tunisian)}
+    assert voice_for("aeb", voices).voice == tunisian
+    for language in ("de", "tr", "arq", "ayl", None):
+        assert voice_for(language, voices) is None
+
+
+def test_no_product_keeps_the_shared_table():
+    assert load_voices(product=None) == load_voices()
+    assert load_voices()["aeb"].voice == "ar-TN-ReemNeural"
+
+
+def test_product_without_override_keeps_the_shared_table(tmp_path):
+    body = (
+        "voices:\n  aeb:\n    locale: ar-TN\n    voice: ar-TN-ReemNeural\n"
+        "products:\n  rassed:\n    aeb:\n      locale: ar-TN\n      voice: ar-TN-HediNeural\n"
+    )
+    path = _file(tmp_path, body)
+    assert load_voices(path, "dalila") == {"aeb": VoiceChoice(locale="ar-TN", voice="ar-TN-ReemNeural")}
+    assert load_voices(path, "rassed") == {"aeb": VoiceChoice(locale="ar-TN", voice="ar-TN-HediNeural")}
+
+
+def test_override_adds_a_language_only_for_its_product(tmp_path):
+    body = (
+        "voices:\n  fr:\n    locale: fr-FR\n    voice: fr-FR-DeniseNeural\n"
+        "products:\n  rassed:\n    aeb:\n      locale: ar-TN\n      voice: ar-TN-HediNeural\n"
+    )
+    path = _file(tmp_path, body)
+    assert voice_for("aeb", load_voices(path, "rassed")).voice == "ar-TN-HediNeural"
+    assert voice_for("aeb", load_voices(path, "dalila")) is None
+    assert voice_for("aeb", load_voices(path)) is None
+
+
+@pytest.mark.parametrize("products,message", [
+    ("  other:\n    aeb:\n      locale: ar-TN\n      voice: ar-TN-HediNeural\n", "unknown product key"),
+    ("  rassed:\n    xx:\n      locale: ar-TN\n      voice: ar-TN-HediNeural\n", "unknown language"),
+    ("  rassed: ar-TN-HediNeural\n", "needs a mapping"),
+    ("  - rassed\n", "must be a mapping"),
+])
+def test_bad_products_section_rejected(tmp_path, products, message):
+    body = "voices:\n  fr:\n    locale: fr-FR\n    voice: fr-FR-DeniseNeural\nproducts:\n" + products
+    with pytest.raises(ValueError, match=message):
+        load_voices(_file(tmp_path, body))
+
+
+def test_bad_product_voice_pattern_rejected(tmp_path):
+    body = (
+        "voices: {}\n"
+        "products:\n  rassed:\n    aeb:\n      locale: ar-TN\n      voice: Hedi\n"
+    )
+    with pytest.raises(ValidationError):
+        load_voices(_file(tmp_path, body))
+
+
+def test_unknown_product_argument_rejected():
+    with pytest.raises(ValueError, match="unknown product"):
+        load_voices(product="mobile")  # type: ignore[arg-type]

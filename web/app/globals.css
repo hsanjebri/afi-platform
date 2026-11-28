@@ -4447,3 +4447,431 @@ p.exec-note {
     grid-template-columns: 1fr;
   }
 }
+
+/* ---------- Tender file (#53) ---------- */
+.tfile {
+  display: grid;
+  gap: var(--space-6);
+  max-width: 68rem;
+}
+
+.tfile-head h2 {
+  margin: 0;
+  font-size: var(--step-2);
+  color: var(--fir);
+}
+
+.tfile-object {
+  margin: var(--space-2) 0 0;
+  max-width: 60ch;
+  font-size: var(--step-0);
+}
+
+.tfile-meta {
+  margin: var(--space-1) 0 0;
+  font-size: var(--step--1);
+  color: var(--text-muted);
+}
+
+.tfile-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  margin-block-start: var(--space-3);
+  font-size: var(--step--1);
+  font-weight: 600;
+}
+
+.tfile-links a {
+  color: var(--ochre);
+}
+
+.tfile-lot-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2) var(--space-4);
+  margin-block-end: var(--space-4);
+}
+
+.tfile-lot-head h3 {
+  margin: 0;
+  font-size: var(--step-1);
+  color: var(--fir);
+}
+
+.tfile-lot-label {
+  font-weight: 400;
+  font-size: var(--step--1);
+  color: var(--text-muted);
+}
+
+.tfile-status {
+  padding: 1px var(--space-2);
+  font-size: var(--step--1);
+  font-weight: 700;
+  color: var(--fir);
+  border: 1px solid var(--fir);
+  border-radius: var(--radius-control);
+}
+
+.tfile-status.status-signed {
+  color: #007a2f;
+  border-color: #007a2f;
+}
+
+.tfile-status.status-unsuccessful {
+  color: var(--text-muted);
+  border-color: var(--plot-line);
+}
+
+.tfile-risk {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+  margin-inline-start: auto;
+  font-size: var(--step--1);
+}
+
+.tfile-p50 {
+  color: var(--text-muted);
+}
+
+.tfile-done {
+  margin: 0 0 var(--space-4);
+  padding: var(--space-2) var(--space-3);
+  border-inline-start: 3px solid #007a2f;
+  background: #eef7f1;
+  font-weight: 600;
+}
+
+.tfile-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: var(--space-6);
+}
+
+@media (max-width: 52rem) {
+  .tfile-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.tfile-grid h4,
+.tfile-side h3 {
+  margin: 0 0 var(--space-3);
+  font-size: var(--step-0);
+  color: var(--fir);
+}
+
+/* The steps as a survey chain: a filled station per recorded date, a ring on the one the lot waits for */
+.tfile-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tfile-steps li {
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding-block: var(--space-2);
+  padding-inline-start: var(--space-6);
+  font-size: var(--step--1);
+}
+
+.tfile-steps li::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 5px;
+  inset-block: 0;
+  border-inline-start: 2px solid var(--plot-line);
+}
+
+.tfile-steps li:first-child::before {
+  inset-block-start: 50%;
+}
+
+.tfile-steps li:last-child::before {
+  inset-block-end: 50%;
+}
+
+.tfile-steps li::after {
+  content: "";
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block-start: calc(50% - 6px);
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--white);
+  border: 2px solid var(--plot-line);
+}
+
+.tfile-steps li.is-done::after {
+  background: var(--fir);
+  border-color: var(--fir);
+}
+
+.tfile-steps li.is-next::after {
+  border-color: var(--ochre);
+  box-shadow: 0 0 0 3px rgb(10 111 169 / 0.2);
+}
+
+.tfile-steps li.is-next .tfile-step-name,
+.tfile-steps li.is-next .tfile-step-date {
+  font-weight: 700;
+  color: var(--ochre);
+}
+
+.tfile-steps li.is-todo {
+  color: var(--text-muted);
+}
+
+.tfile-step-date {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.tfile-deadlines {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: var(--step--1);
+}
+
+.tfile-deadlines div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding-block-end: var(--space-2);
+  border-block-end: 1px solid var(--afi-grey-1, #eef1f4);
+}
+
+.tfile-deadlines dt {
+  font-weight: 700;
+}
+
+.tfile-deadlines dd {
+  display: grid;
+  justify-items: end;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.tfile-deadlines .is-past dd {
+  color: var(--boundary);
+}
+
+.tfile-left {
+  font-size: var(--step--2, 0.8rem);
+  color: var(--text-muted);
+}
+
+.tfile-deadlines .is-past .tfile-left {
+  color: var(--boundary);
+  font-weight: 700;
+}
+
+.tfile-computed,
+.tfile-readonly {
+  margin: var(--space-3) 0 0;
+  font-size: var(--step--1);
+  color: var(--text-muted);
+}
+
+.step-open,
+.step-next,
+.step-submit {
+  justify-self: start;
+  margin-block-start: var(--space-4);
+  font: inherit;
+  font-size: var(--step--1);
+  font-weight: 700;
+  padding: var(--space-2) var(--space-4);
+  border: 1.5px solid var(--fir);
+  border-radius: var(--radius-control);
+  background: var(--white);
+  color: var(--fir);
+  cursor: pointer;
+  transition:
+    background-color 150ms ease,
+    transform 160ms var(--ease-out);
+}
+
+.step-submit {
+  background: var(--fir);
+  color: var(--on-fir);
+}
+
+.step-open:active,
+.step-next:active,
+.step-submit:active {
+  transform: scale(0.97);
+}
+
+.step-next:disabled,
+.step-submit:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.step-form {
+  display: grid;
+  gap: var(--space-2);
+  margin-block-start: var(--space-4);
+  padding: var(--space-4);
+  background: var(--paper);
+  border-inline-start: 3px solid var(--fir);
+  font-size: var(--step--1);
+  animation: ack-unfold 220ms var(--ease-out) both;
+}
+
+.step-fields {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 22rem);
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.step-fields label {
+  font-weight: 600;
+}
+
+.step-fields select,
+.step-fields input,
+.step-fields textarea {
+  font: inherit;
+  padding: var(--space-2);
+  border: 1px solid var(--plot-line);
+  border-radius: var(--radius-control);
+  background: var(--white);
+}
+
+.step-explain {
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.step-confirm-text {
+  margin: 0;
+  font-size: var(--step-0);
+  font-weight: 700;
+  color: var(--fir);
+}
+
+.step-error {
+  margin: 0;
+  color: var(--boundary);
+  font-weight: 600;
+}
+
+.step-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.step-actions .step-next,
+.step-actions .step-submit {
+  margin: 0;
+}
+
+.tfile-log {
+  margin-block-start: var(--space-4);
+  font-size: var(--step--1);
+}
+
+.tfile-log summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--fir);
+}
+
+.tfile-log ol {
+  display: grid;
+  gap: var(--space-2);
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tfile-log li {
+  display: grid;
+  padding-inline-start: var(--space-3);
+  border-inline-start: 2px solid var(--plot-line);
+}
+
+.tfile-log-what {
+  font-weight: 600;
+}
+
+.tfile-log-meta,
+.tfile-log-note {
+  color: var(--text-muted);
+}
+
+.tfile-alerts,
+.tfile-drafts {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--step--1);
+}
+
+.tfile-alerts li,
+.tfile-drafts li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: baseline;
+}
+
+.tfile-alert-level {
+  min-width: 6rem;
+  font-weight: 700;
+}
+
+.tfile-alerts .level-escalation .tfile-alert-level,
+.tfile-alerts .level-overdue .tfile-alert-level {
+  color: var(--boundary);
+}
+
+.tfile-alerts .level-due .tfile-alert-level {
+  color: #a04e12;
+}
+
+.tfile-draft-status {
+  font-weight: 700;
+  color: var(--fir);
+}
+
+.tfile-draft-status.draft-pending {
+  font-style: italic;
+}
+
+html[dir="rtl"] .tfile-draft-status.draft-pending {
+  font-style: normal;
+}
+
+.watch-lot a {
+  color: inherit;
+  text-decoration-color: var(--plot-line);
+  text-underline-offset: 3px;
+}
+
+.step-actions .button-link {
+  color: var(--ochre);
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}

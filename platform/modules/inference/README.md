@@ -31,6 +31,21 @@ régi par son niveau déclaré et n'est jamais mis en cache.
 registre est lu une fois. Aucun changement de code. `INFERENCE_REGISTRY_FILE` désigne un autre fichier.
 Chaque modèle livré est marqué `to_confirm` (noms et prix à confirmer avec le détenteur de la clé).
 
+### Options de requête par modèle (`request_options`)
+
+Champ optionnel d'un modèle : des paires clé/valeur ajoutées au corps JSON des appels `generate`,
+`stream` et `decide` (pas `embed`), par exemple `request_options: {reasoning_effort: "none"}` sur
+`lunaroute.chat` (désactive le raisonnement). Le registre refuse au chargement toute clé hors liste
+blanche (aujourd'hui `reasoning_effort` seul) et toute valeur non scalaire (texte, nombre ou booléen
+seulement). L'adaptateur ne laisse jamais une option remplacer `model`, `messages`, `max_tokens`,
+`temperature`, `logprobs`, `top_logprobs`, `stream` ni `stream_options`. Sans le champ, le corps envoyé
+est inchangé. Pour accepter une nouvelle clé, l'ajouter à `ALLOWED_REQUEST_OPTIONS` dans `registry.py`.
+
+`lunaroute.chat` est en `decide_mode: verbalized` : les modèles de chat de la passerelle émettent
+`</think>` comme premier jeton même sans raisonnement, donc les logprobs du premier jeton noteraient le
+mauvais jeton. Une réponse verbalisée qui commence par `</think>` est lue après ce marqueur. Le prix par
+jeton de `lunaroute.chat` reste à confirmer (`to_confirm`).
+
 ## Configuration (variables d'environnement, dans `.env`, jamais dans le dépôt)
 
 | Variable | Rôle | Défaut |

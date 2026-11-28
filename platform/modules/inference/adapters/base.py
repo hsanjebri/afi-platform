@@ -7,7 +7,7 @@ import time
 from collections.abc import Iterator
 from dataclasses import dataclass
 from types import TracebackType
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, Field
 
@@ -65,6 +65,7 @@ class ChatCall(BaseModel):
     top_logprobs: int | None = None
     priority: Priority
     require_local: bool = True
+    request_options: dict[str, Any] = Field(default_factory=dict)  # merged without overriding reserved fields
 
 
 class ChatReply(BaseModel):

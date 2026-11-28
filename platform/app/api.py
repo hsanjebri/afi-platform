@@ -33,7 +33,7 @@ from modules.proc_watch.adapters.http import router as watch_router
 # every module of the monolith; each exposes contract.health()
 MODULES = [
     # shared platform
-    "inference", "language", "voice", "retrieval", "guards", "identity", "audit", "insights",
+    "inference", "language", "voice", "retrieval", "guards", "identity", "audit", "insights", "ocr",
     # Rassed (procurement)
     "proc_importers", "proc_rules", "proc_legal", "proc_contracts", "proc_or", "proc_drafts",
     "proc_execution", "proc_assistant", "proc_watch",
@@ -45,6 +45,8 @@ MODULES = [
     "dalila_activities",
     # Dalila (ontology)
     "dalila_ontology",
+    # Dalila (semantic)
+    "dalila_semantic",
 ]
 
 log = logging.getLogger(__name__)

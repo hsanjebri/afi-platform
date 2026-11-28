@@ -7,7 +7,7 @@ applied to the legal corpus by the watch. Errors carry a fixed message, never pa
 from datetime import date, datetime
 from typing import Literal, Protocol
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from kernel.health import ModuleHealth
 
@@ -21,6 +21,9 @@ ChangeField = Literal["reference", "published_on_text", "title"]
 READER_ROLES = frozenset({"legal_admin", "director_general", "procurement_officer"})
 VALIDATOR_ROLES = frozenset({"legal_admin"})
 MAX_ENTRIES_PER_PAGE = 200
+SUMMARY_MAX_CHARS = 600
+SUMMARY_LABEL_FR = "Résumé rédigé par un modèle, à valider"
+SUMMARY_LABEL_AR = "ملخص كتبه نموذج، في انتظار التحقق"
 
 
 # ---- errors -------------------------------------------------------------------------
@@ -175,6 +178,18 @@ class ItemChange(BaseModel):
     run_id: int
 
 
+class ItemSummary(BaseModel):
+    """A model-written summary of a notice: generated, to be validated, never a replacement of a verbatim field."""
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    text: str = Field(min_length=1, max_length=SUMMARY_MAX_CHARS)
+    created_at: datetime
+    generated: Literal[True] = True
+    review: Literal["à valider"] = "à valider"
+    label_fr: Literal[SUMMARY_LABEL_FR] = SUMMARY_LABEL_FR
+    label_ar: Literal[SUMMARY_LABEL_AR] = SUMMARY_LABEL_AR
+
+
 class WatchItem(BaseModel):
     id: int
     link: str
@@ -191,6 +206,7 @@ class WatchItem(BaseModel):
     decided_by: str | None = None
     decided_at: datetime | None = None
     decision_note: str | None = None
+    summary: ItemSummary | None = None
 
 
 class DigestEntry(BaseModel):
@@ -199,6 +215,7 @@ class DigestEntry(BaseModel):
     reference: str | None = None
     published_on_text: str | None = None
     link: str
+    summary: ItemSummary | None = None
 
 
 class RunDigest(BaseModel):
@@ -225,6 +242,10 @@ class RunReport(BaseModel):
     items_known: int = 0
     items_failed: int = 0
     changes_noted: int = 0
+    summaries_kept: int = Field(default=0, ge=0)
+    summaries_refused: int = Field(default=0, ge=0)
+    summaries_unavailable: int = Field(default=0, ge=0)
+    summaries_skipped: int = Field(default=0, ge=0)
     failures: dict[str, int] = Field(default_factory=dict)
 
 

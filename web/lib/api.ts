@@ -57,6 +57,32 @@ export async function apiPost<T>(path: string, body: unknown): Promise<PostResul
   return { ok: true, data: (await res.json()) as T };
 }
 
+export type BinaryResult =
+  | { ok: true; body: ArrayBuffer; contentType: string; disposition: string | null }
+  | { ok: false; status: number };
+
+/** GET a file from the platform API on the server, bytes unchanged. Status 0 means the API could not be reached. */
+export async function apiGetBinary(path: string): Promise<BinaryResult> {
+  const { url, headers } = await target(path);
+  let res: Response;
+  try {
+    res = await fetch(url, { cache: "no-store", headers });
+  } catch {
+    return { ok: false, status: 0 };
+  }
+  if (!res.ok) return { ok: false, status: res.status };
+  try {
+    return {
+      ok: true,
+      body: await res.arrayBuffer(),
+      contentType: res.headers.get("content-type") ?? "application/octet-stream",
+      disposition: res.headers.get("content-disposition"),
+    };
+  } catch {
+    return { ok: false, status: 0 };
+  }
+}
+
 export type PostNoContentResult = { ok: true } | { ok: false; status: number };
 
 /**
@@ -78,4 +104,17 @@ export async function apiPostNoContent(path: string, body: unknown): Promise<Pos
   }
   if (!res.ok) return { ok: false, status: res.status };
   return { ok: true };
+}
+
+/**
+ * GET a file from the platform API on the server (a Word draft), for a route handler to pass on. Returns the
+ * API's response as is, or null when the API could not be reached. The browser never calls the API directly.
+ */
+export async function apiDownload(path: string): Promise<Response | null> {
+  const { url, headers } = await target(path);
+  try {
+    return await fetch(url, { cache: "no-store", headers });
+  } catch {
+    return null;
+  }
 }

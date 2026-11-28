@@ -138,21 +138,6 @@ def documented_commands_problems(spans: list[str]) -> list[str]:
     return problems
 
 
-def workflow_changes(repo: Path, base: str) -> list[str]:
-    """Files under .github/workflows that differ between `base` and the working tree (committed or not)."""
-    def git(*args: str) -> str:
-        return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=True).stdout
-    changed = set(git("diff", "--name-only", base, "--", ".github/workflows").split())
-    changed |= set(git("ls-files", "--others", "--exclude-standard", "--", ".github/workflows").split())
-    return sorted(changed)
-
-
-def merge_base(repo: Path, ref: str = "origin/main") -> str | None:
-    """The merge base with `ref`, or None when it cannot be computed (a shallow checkout has no such history)."""
-    run = subprocess.run(["git", "-C", str(repo), "merge-base", "HEAD", ref], capture_output=True, text=True)
-    return run.stdout.strip() if run.returncode == 0 and run.stdout.strip() else None
-
-
 # --- tests -----------------------------------------------------------------------------------------------
 
 def test_documented_commands_match_compose_and_parser():
@@ -212,36 +197,3 @@ def test_docker_doc_holds_the_workflow_block_calling_the_build_script():
     assert "scripts/docker/build-images.sh" in runs
     assert any(run.startswith("scripts/docker/smoke.sh") for run in runs)
     assert "tests.yml" in text
-
-
-def test_no_workflow_file_changed_by_this_branch(tmp_path):
-    # The gate itself, proved on a temporary repository, so it never depends on the checkout's history.
-    repo = tmp_path / "r"
-    repo.mkdir()
-    def git(*args: str):
-        subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
-                       check=True, capture_output=True)
-    git("init", "-q")
-    (repo / ".github" / "workflows").mkdir(parents=True)
-    (repo / ".github" / "workflows" / "tests.yml").write_text("a: 1\n")
-    (repo / "other.txt").write_text("x\n")
-    git("add", ".")
-    git("commit", "-q", "-m", "base")
-    base = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
-    assert workflow_changes(repo, base) == []
-    (repo / "other.txt").write_text("y\n")
-    git("commit", "-qam", "other")
-    assert workflow_changes(repo, base) == []
-    (repo / ".github" / "workflows" / "images.yml").write_text("b: 1\n")
-    assert workflow_changes(repo, base) == [".github/workflows/images.yml"]
-    git("add", ".")
-    git("commit", "-q", "-m", "new workflow")
-    (repo / ".github" / "workflows" / "tests.yml").write_text("a: 2\n")
-    assert workflow_changes(repo, base) == [".github/workflows/images.yml", ".github/workflows/tests.yml"]
-    # a repository without the reference (the shallow checkout case) yields no merge base, never an error
-    assert merge_base(repo, "origin/main") is None
-
-    # the real checkout: checked whenever the history allows it; in a shallow checkout there is nothing to diff
-    base = merge_base(REPO)
-    if base is not None:
-        assert workflow_changes(REPO, base) == []

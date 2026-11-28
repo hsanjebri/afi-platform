@@ -26,7 +26,7 @@ platform/              monolithe Python 3.12 / FastAPI (Dalila + Rassed)
   app/                 points d'entrée : api.py, worker.py, voice.py (+ cli.py : commande `rassed`)
   kernel/              configuration, base de données, bus d'événements, télémétrie, santé
   modules/             un dossier par module (voir « Règles des modules »)
-    inference/ voice/ retrieval/ guards/ identity/ audit/   modules communs (retrieval construit)
+    inference/ voice/ retrieval/ guards/ identity/ audit/ ocr/   modules communs (retrieval construit)
     language/          détection de langue, conversion de l'arabizi, réécriture de réponses
     insights/          vues de tableau de bord (ébauche)
     proc_importers/    import des Excel AFI
@@ -191,6 +191,7 @@ Dans Docker, `data/rassed` est monté en lecture seule ; l'image ne contient que
 | POST | `/drafts/reminders` | Préparer une relance depuis une alerte enregistrée, `{alert_id}` |
 | POST | `/drafts/opening-checklists` | Préparer la liste de contrôle d'ouverture des plis d'un appel d'offres, `{tender_n}` |
 | POST | `/drafts/opening-minutes` | Préparer le procès-verbal d'ouverture des plis, `{tender_n}` ; refusé (409) tant que la séance n'a pas eu lieu |
+| POST | `/drafts/dg-syntheses` | Préparer la synthèse d'une page pour la Direction générale (lots critiques, alertes, actions recommandées, risques « simulé »), sans corps ; lecture réservée aux profils qui lisent les risques |
 | POST | `/drafts/{id}/edit` | Changer la formulation (destinataire, objet, paragraphe) ; les valeurs calculées sont refusées |
 | POST | `/drafts/{id}/validate` | Validation par une personne habilitée : prêt à être signé et envoyé par une personne, rien n'est envoyé |
 | POST | `/drafts/{id}/discard` | Écarter le projet |
@@ -221,7 +222,7 @@ le marqueur `afi_data` ne garde que les deux vérifications sur les vrais fichie
 absents. Les tests `integration` et Redis demandent PostgreSQL et Redis
 (`docker compose up -d postgres redis`). Avec `AFI_TESTS_FORBID_SKIPS=1`, tout autre test ignoré fait
 échouer la session. La CI GitHub démarre `postgres` et `redis` depuis `docker-compose.yml`, attend
-qu'ils répondent, lance `lint-imports` puis `pytest` avec cette variable.
+qu'ils répondent, installe les outils OCR avec apt (Tesseract, ses données arabe et français, Poppler, polices), lance `lint-imports` puis `pytest` avec cette variable. L'image de la plateforme porte les mêmes outils ; les tests qui en ont besoin sont les fichiers `*_tools.py` du module `ocr` (ignorés, avec leur raison, sur une machine sans ces outils).
 
 ## Règles des modules
 
@@ -259,9 +260,12 @@ déclarer ses fonctions dans `contract.py`, l'ajouter à `MODULES` et au contrat
 | `proc_legal` | ✅ construit, testé : corpus par article et version, consultation exacte, recherche citée ; **aucun texte réel livré** (fixtures fictives), à charger avec `rassed import-legal`, voir `platform/modules/proc_legal/README.md` |
 | `proc_assistant` (agent de briefing du DG) | 🚧 en cours : contrat et route `POST /assistant/briefing` en place, réponses rédigées sous contrôle du code ; locales uniquement (données confidentielles) |
 | `dalila_data` | ✅ construit et testé ; l'import du dump a besoin de Docker, voir « Données Dalila » ci-dessous |
-| `proc_watch` (veille réglementaire) | ✅ construit, testé sur pages fictives ; **désactivée par défaut**, balisage du portail supposé et non confirmé, à activer par une personne, voir `platform/modules/proc_watch/README.md` |
+| `proc_watch` (veille réglementaire) | ✅ construit, testé sur pages fictives ; **désactivée par défaut**, balisage du portail supposé et non confirmé, à activer par une personne ; résumé facultatif par avis, écrit par un modèle local, gardé seulement si le contrôle `grounding` le confirme, étiqueté « à valider » (`WATCH_MAX_SUMMARIES`, `WATCH_SUMMARY_SECONDS`), voir `platform/modules/proc_watch/README.md` |
+| `grounding` (contrôle des textes de modèle) | ✅ module pur : contrôle d'une réponse contre des faits (briefing) et d'un texte contre un texte source (résumés de la veille), voir `platform/modules/grounding/README.md` |
 | `dalila_sources` (lecteur de sources de Dalila) | ✅ construit, testé hors réseau : sources configurées seulement, barrière anti-injection, retrait des données personnelles avant indexation ; **un passage réel contre les vrais sites reste à faire par une personne** |
 | `dalila_activities` (activités autorisées et interdites d'une zone) | ✅ construit, testé sur documents inventés : lecture des cahiers des charges, lignes « à valider », confirmation par un `dalila_admin` au journal d'audit, deux contrôles cités ; **les 25 cahiers des charges ne sont pas dans le dépôt : lecture et vérification à la main par une personne restent à faire** |
+| `dalila_semantic` (compréhension des mots du visiteur, requêtes SPARQL validées, recherche de connaissances) | ✅ construit, testé hors modèles réels : index construit par `python -m modules.dalila_semantic sync`, modèles locaux uniquement, données personnelles retirées avant chaque appel de modèle ; la table de connaissances du dump est hors périmètre (#171) |
+| `ocr` | contrat typé et santé ; lecture des documents scannés par Tesseract dans la plateforme, arabe et français, dans un processus séparé borné en temps et en mémoire, aucun appel de modèle ; résultats « à vérifier » |
 | `guards`, `insights` | ébauches : contrat typé, `health()` = `stub` |
 | `web/`, `mobile/`, `widget/` | espaces réservés |
 
@@ -334,6 +338,8 @@ des charges ne sont pas dans le dépôt. Détails, limites et suites : `platform
 | `WATCH_READ_SECONDS` | durée maximale d'une lecture réseau (jusqu'à 60, au plus `WATCH_FETCH_SECONDS`) | `10` |
 | `WATCH_PAGE_BYTES` | taille maximale d'une page, en octets (10 000 à 10 000 000) | `2000000` |
 | `WATCH_STALE_HOURS` | au-delà de ce délai sans passage, `/health/proc_watch` est dégradé (1 à 168) | `36` |
+| `WATCH_SUMMARY_SECONDS` | attente maximale d'un résumé généré, en secondes (1 à 60) | `20` |
+| `WATCH_MAX_SUMMARIES` | nombre maximal de résumés générés par passage (0 à 200) ; `0` = aucun résumé | `20` |
 | `WATCH_STORE` | `db` (schéma `proc_watch`) ou `memory` (un seul processus, tests) | `db` (la suite de tests force `memory`) |
 | `EVENTS_TRANSPORT` | `redis` (flux partagé entre processus) ou `memory` (un seul processus, tests) | `redis` (la suite de tests force `memory`) |
 | `EVENTS_STREAM` | nom du flux Redis du bus ; `<flux>:dead` et `<flux>:failures` en dérivent | `afi:events` |

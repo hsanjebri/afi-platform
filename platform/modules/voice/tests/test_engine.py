@@ -1,6 +1,7 @@
 import threading
 
 import pytest
+from pydantic import ValidationError
 
 from modules.inference import contract as inference
 from modules.language import contract as language_module
@@ -8,6 +9,7 @@ from modules.voice import contract as voice
 from modules.voice.audio import wav_to_pcm
 from modules.voice.tests import fakes
 from modules.voice.tests.audio_gen import tone
+from modules.voice.settings import VoiceSettings
 from modules.voice.tests.fakes import (
     REPLY_TEXT,
     TRANSCRIPT_TEXT,
@@ -15,6 +17,7 @@ from modules.voice.tests.fakes import (
     FixedResponder,
     RecordingPublisher,
     clip,
+    config,
     make_session,
     patch_detect,
     patch_inference,
@@ -236,6 +239,32 @@ def test_reply_spoken_in_detected_language(monkeypatch, lang, locale, name):
     result = voice.handle_utterance(session, clip())
     assert result.outcome == "spoken" and result.language == lang
     assert (log.speak_requests[0].language, log.speak_requests[0].voice) == (locale, name)
+
+
+@pytest.mark.parametrize("product,lang,name", [
+    ("rassed", "aeb", "ar-TN-HediNeural"), ("dalila", "aeb", "ar-TN-ReemNeural"),
+    ("rassed", "fr", "fr-FR-DeniseNeural"), ("dalila", "fr", "fr-FR-DeniseNeural")])
+def test_session_product_picks_its_voice(monkeypatch, product, lang, name):
+    log = patch_inference(monkeypatch)
+    patch_detect(monkeypatch, lang)
+    session, _ = make_session(product=product)
+    assert voice.handle_utterance(session, clip()).outcome == "spoken"
+    assert log.speak_requests[0].voice == name
+
+
+@pytest.mark.parametrize("product,name", [("rassed", "ar-TN-HediNeural"), ("dalila", "ar-TN-ReemNeural"),
+                                          (None, "ar-TN-ReemNeural")])
+def test_voice_for_and_synthesize_take_the_product(monkeypatch, product, name):
+    log = patch_inference(monkeypatch)
+    settings = VoiceSettings(_env_file=None)
+    assert voice.voice_for("aeb", settings, product=product).voice == name
+    assert voice.synthesize("مرحبا", "aeb", level="internal", settings=settings, product=product) is not None
+    assert log.speak_requests[-1].voice == name
+
+
+def test_unknown_session_product_refused():
+    with pytest.raises(ValidationError):
+        config(product="mobile")
 
 
 @pytest.mark.parametrize("lang", ["de", "tr", "arq", "ayl"])

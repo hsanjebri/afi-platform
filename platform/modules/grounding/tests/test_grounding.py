@@ -1,8 +1,8 @@
 import pytest
 
 from modules.agent.contract import Fact
-from modules.proc_assistant import grounding
-from modules.proc_assistant.grounding import PROBLEM_KINDS, SEPARATORS, grounding_problems
+from modules.grounding import reply as grounding
+from modules.grounding.reply import PROBLEM_KINDS, SEPARATORS, grounding_problems
 
 F1 = "AO 901, lot 1 : risque 62 % (simulé)"
 F2 = "AO 902, lot 2 : non calculable"

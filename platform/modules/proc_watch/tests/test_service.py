@@ -293,7 +293,8 @@ def test_digest_values_equal_stored_items_byte_for_byte(s, configure):
     digest = service.latest_digest(store=s)
     stored = s.items_first_seen_in(digest.run_id)
     assert digest.new_count == len(stored) == len(digest.entries) == 7
-    assert set(DigestEntry.model_fields) == {"item_id", "title", "reference", "published_on_text", "link"}
+    assert set(DigestEntry.model_fields) == {"item_id", "title", "reference", "published_on_text", "link",
+                                           "summary"}
     for entry, item in zip(digest.entries, stored, strict=True):
         assert entry.item_id == item.id
         for field in ("title", "reference", "published_on_text", "link"):

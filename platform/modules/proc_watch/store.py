@@ -3,6 +3,7 @@
 Rules both adapters enforce (the SQL side by triggers, the memory side in code, both raising StoreRefused):
 - an item is never deleted; its data fields never change; once decided it never changes again;
 - a change note (item_changes) is append-only and can be added to a decided item;
+- a summary is written once per item and never changed or deleted;
 - a run is only finished from `running`, and never deleted.
 Each write method is its own transaction: a failure on one item leaves the others intact.
 """
@@ -66,6 +67,11 @@ class WatchStore(Protocol):
         ...
 
     def get_item(self, item_id: int) -> WatchItem | None: ...
+
+    def insert_summary(self, item_id: int, text: str, at: datetime) -> bool:
+        """Store the item's summary once: True when stored, False when one exists (nothing changes);
+        StoreRefused when the item does not exist. Every WatchItem read carries its summary."""
+        ...
 
     def count_pending(self) -> int: ...
 

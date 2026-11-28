@@ -25,6 +25,8 @@ class WatchSettings(BaseSettings):
     read_seconds: float = Field(10, gt=0, le=60)
     page_bytes: int = Field(2_000_000, ge=10_000, le=10_000_000)
     stale_hours: int = Field(36, ge=1, le=168)
+    summary_seconds: int = Field(20, ge=1, le=60)
+    max_summaries: int = Field(20, ge=0, le=200)
     store: Literal["db", "memory"] = "db"
 
     @field_validator("listing_url", mode="before")

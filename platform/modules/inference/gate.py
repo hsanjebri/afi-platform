@@ -1,7 +1,8 @@
 """The policy gate: stage one of every call. Pure computation, no I/O.
 
 Order of checks: unknown task, operation mismatch, stream on a pseudonymising task, the request's level, then the eligible chain:
-the task's models that are enabled, support the operation and whose effective clearance (declared
+the task's models that are enabled, support the operation, sit at a local destination when the task is
+local-only, and whose effective clearance (declared
 clearance capped by the locality of the configured host) admits the level. An unlabelled input
 counts as confidential and `personal` is refused by every clearance. The gate reads only the
 runtime's in-memory registry and settings: it resolves no name, opens no socket and touches no cache.
@@ -11,7 +12,7 @@ from typing import Protocol
 
 from kernel.data_levels import DATA_LEVELS, DataLevel, ModelClearance, clearance_allows
 from modules.inference.contract import NoModelAvailable, OperationMismatch, PolicyBlocked
-from modules.inference.locality import effective_clearance
+from modules.inference.locality import destination_is_local, effective_clearance
 from modules.inference.registry import ModelEntry
 from modules.inference.runtime import Runtime
 
@@ -49,8 +50,13 @@ def gate(rt: Runtime, request: _Request, operation: str) -> GateResult:
     candidates = [m for m in rt.registry.chain(request.task) if m.spec.enabled and operation in m.spec.operations]
     if not candidates:
         raise NoModelAvailable(f"task {request.task!r}: no enabled model for {operation!r}")
+    if spec.local_only:
+        candidates = [m for m in candidates if destination_is_local(
+            m.spec.provider, rt.base_urls.get(m.provider), rt.settings.local_host_names)]
+        if not candidates:
+            raise NoModelAvailable(f"task {request.task!r} is local-only and no local destination is configured")
     eligible = [m for m in candidates if clearance_allows(_effective(rt, m), level)]
     if not eligible:
         highest = max((_effective(rt, m) for m in candidates), key=DATA_LEVELS.index)
         raise PolicyBlocked(request.task, level, highest)
-    return GateResult(request.task, level, eligible, level not in ("public", "internal"))
+    return GateResult(request.task, level, eligible, spec.local_only or level not in ("public", "internal"))

@@ -163,7 +163,8 @@ def _watch_row(ctx: DashboardContext, lot: TenderLot, row: TimelineRow) -> Watch
         elapsed_days=elapsed, window_days=WINDOW_DAYS, dial_fraction=_fraction(elapsed),
         band=_watch_band(lot, row.expired, ctx.as_of), milestones=marks, next_milestone=upcoming,
         risk_status=row.risk_status, risk=row.risk, risk_display=row.risk_display,
-        risk_label=lot_risk.label if lot_risk is not None else None)
+        risk_label=lot_risk.label if lot_risk is not None else None,
+        blocking_step=ctx.blocking_steps.get(lot.id) if row.risk_status == "computed" else None)
 
 
 def build_watchlist(ctx: DashboardContext) -> Watchlist:

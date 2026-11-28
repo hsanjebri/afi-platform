@@ -58,11 +58,12 @@ def test_single_chart_functions_match_the_aggregate(monkeypatch):
     monkeypatch.setattr(contracts, "list_plan", lambda: [plan_item(1, publish="2026-09", signature_date="2026-11")])
     by_id = {x.id: x for x in lots}
 
-    def risks_for(lot_ids, settings=None, lots=None, as_of=None):
-        return proc_or.LotRiskBatch(
-            risks=[risk(by_id[i], 20, 40, 150) for i in lot_ids], failed=[], run_info=run_info())
+    def risks_and_steps(lot_ids, settings=None, lots=None, as_of=None):
+        return proc_or.LotRiskStepBatch(
+            lots=[proc_or.LotRiskStep(lot_id=i, risk=risk(by_id[i], 20, 40, 150), critical_path=None)
+                  for i in lot_ids], failed=[], run_info=run_info())
 
-    monkeypatch.setattr(proc_or, "lot_risks_for", risks_for)
+    monkeypatch.setattr(proc_or, "lot_risks_and_steps", risks_and_steps)
     filters = DashboardFilters()
 
     full = contract.rassed_dashboard(filters, include_risk=True)

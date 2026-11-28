@@ -34,11 +34,11 @@ ACTIVITY_READERS: frozenset[Role] = frozenset({"dalila_admin", "afi_agent"})
 
 # the modules of app.api.MODULES (kept in step by a test): each has a public GET /health/{module}
 _HEALTH_MODULES = (
-    "inference", "language", "voice", "retrieval", "guards", "identity", "audit", "insights",
+    "inference", "language", "voice", "retrieval", "guards", "identity", "audit", "insights", "ocr",
     "proc_importers", "proc_rules", "proc_legal", "proc_contracts", "proc_or", "proc_drafts",
     "proc_execution", "proc_assistant", "dalila_data", "proc_watch",
     "dalila_sources",
-    "dalila_activities", "dalila_ontology",
+    "dalila_activities", "dalila_ontology", "dalila_semantic",
 )
 
 POLICY: dict[tuple[str, str], Rule] = {
@@ -86,6 +86,7 @@ POLICY: dict[tuple[str, str], Rule] = {
     ("POST", "/drafts/reminders"): DRAFT_EDITORS,
     ("POST", "/drafts/opening-checklists"): DRAFT_EDITORS,
     ("POST", "/drafts/opening-minutes"): DRAFT_EDITORS,
+    ("POST", "/drafts/dg-syntheses"): DRAFT_EDITORS,
     ("POST", "/drafts/{draft_id}/edit"): DRAFT_EDITORS,
     ("POST", "/drafts/{draft_id}/validate"): DRAFT_VALIDATORS,
     ("POST", "/drafts/{draft_id}/discard"): DRAFT_VALIDATORS,

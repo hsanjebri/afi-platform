@@ -118,6 +118,7 @@ class GenerateRequest(_PrivateModel):
     max_tokens: int = Field(1024, ge=1)
     temperature: float = Field(0.0, ge=0.0, le=2.0)
     known: KnownValues | None = Field(None, repr=False)
+    deadline_s: float | None = Field(None, gt=0, le=600)  # optional cap on the whole call, in seconds
 
     def data_level(self) -> DataLevel:
         return highest_level(m.level for m in self.messages)
@@ -264,6 +265,8 @@ class TaskSpec(BaseModel):
     model: str
     fallbacks: list[str] = []
     pseudonymise: bool = False
+    local_only: bool = False  # only models whose configured destination is local are eligible, at any data level
+    max_attempts: int | None = Field(None, ge=1, le=10)  # overrides the priority class's attempts per model
 
     @model_validator(mode="after")
     def _fallback_rules(self):
@@ -281,6 +284,7 @@ class ModelSpec(BaseModel):
     clearance: ModelClearance
     operations: list[Operation] = Field(min_length=1)
     enabled: bool = True
+    request_options: dict[str, str | int | float | bool] = Field(default_factory=dict)  # merged into chat bodies
 
     @model_validator(mode="after")
     def _external_clearance_cap(self):

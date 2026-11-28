@@ -52,7 +52,7 @@ export default async function RassedDashboard({ searchParams }: PageProps<"/[loc
           />
         </div>
         <div className="tile tile-side tile-watch">
-          <Watchlist watchlist={data.watchlist} locale={locale} t={t} />
+          <Watchlist watchlist={data.watchlist} locale={locale} t={t} riskAccess={data.risk_access} />
         </div>
         <div className="tile tile-half">
           <SignedChart series={data.signed} locale={locale} t={t} />

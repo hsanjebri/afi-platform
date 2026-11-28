@@ -36,6 +36,7 @@ from modules.inference.tests.fake_http_server import (
     TrickleBody,
     TrickleHeaders,
 )
+from modules.inference.tests.helpers import http_model, write_registry
 from modules.inference.tests.netaudit import NetworkAudit
 from modules.inference.tests.openai_fixtures import (
     BUDGETS,
@@ -350,6 +351,24 @@ def test_decide_logprobs_and_verbalized_paths_over_http(world):
     assert result.method == "logprobs" and result.choice == "beta-option"
     assert set(result.probabilities) == set(OPTIONS) and abs(sum(result.probabilities.values()) - 1) < 1e-9
     assert luna.requests[0].json["logprobs"] is True and luna.requests[0].json["top_logprobs"] == 2
+
+
+def test_verbalized_decide_on_lunaroute_parses_a_reply_starting_with_think_close(world):
+    from modules.inference.registry import REGISTRY_FILE, load_registry
+
+    shipped = load_registry(REGISTRY_FILE, allow_fake=False)._models["lunaroute.chat"]
+    assert shipped.decide_mode == "verbalized"
+    models = [http_model("lunaroute.chat", name="luna-chat", decide_mode=shipped.decide_mode,
+                         request_options=dict(shipped.request_options))]
+    path = write_registry(world.tmp_path, models, [
+        {"task": "proc.pick", "operation": "decide", "priority": "live", "model": "lunaroute.chat"}])
+    luna = world.server(openai_handler({"luna-chat": 'reply:</think>{"A": 0.2, "B": 0.8}'}))
+    rt = world.runtime({"lunaroute": luna}, registry=path)
+    with use_runtime(rt):
+        result = decide(pick())
+    assert result.method == "verbalized" and result.choice == "beta-option"
+    sent = luna.requests[0].json
+    assert "logprobs" not in sent and sent["reasoning_effort"] == "none"
 
 
 def test_every_eligible_model_failing_raises_no_model_available(world):

@@ -18,13 +18,14 @@ from kernel.health import ModuleHealth
 from modules.language.contract import LanguageCode
 from modules.voice.audio import SPEECH_RATES
 from modules.voice.settings import VoiceSettings, get_voice_settings
-from modules.voice.voices import VoiceChoice
+from modules.voice.voices import Product, VoiceChoice
 
 if TYPE_CHECKING:
     from modules.voice.service import VoiceSession
 
 __all__ = [
     "SCHEMA", "PLANNED", "FUNCTIONS", "SPEECH_RATES", "VoiceSettings", "get_voice_settings", "VoiceChoice",
+    "Product",
     "AudioClip", "SessionConfig", "Consent", "Transcript", "ResponderInput", "TranscriptMessage",
     "ResponderReply", "ReplyMessage", "TurnResult", "Synthesis", "Phase", "EndReason", "TurnOutcome",
     "NoticeCode", "Responder", "StillOpen", "Publisher", "RoomSink", "RoomPort", "VoiceError",
@@ -87,6 +88,7 @@ class SessionConfig(_PrivateModel):
     recognition_locale: str
     actor: str = Field(min_length=1, repr=False)  # pseudonymous id, written to the audit trail only
     actor_kind: Literal["user", "api_client", "system"]
+    product: Product | None = None  # None: the shared voice table
 
 
 class Consent(_PrivateModel):
@@ -283,17 +285,19 @@ def transcribe(clip: AudioClip, *, level: DataLevel | None = None, locale: str |
 
 
 def synthesize(text: str, language: LanguageCode | None, *, level: DataLevel | None = None,
-               settings: VoiceSettings | None = None) -> Synthesis | None:
-    """Text to speech in the voice configured for `language` through inference at `level` (None: confidential).
-    None when no voice is configured. Raises the inference errors."""
+               settings: VoiceSettings | None = None, product: Product | None = None) -> Synthesis | None:
+    """Text to speech in the voice configured for `language` (and `product`) through inference at `level`
+    (None: confidential). None when no voice is configured. Raises the inference errors."""
     from modules.voice import service
-    return service.synthesize(text, language, level=level, settings=settings)
+    return service.synthesize(text, language, level=level, settings=settings, product=product)
 
 
-def voice_for(language: LanguageCode | None, settings: VoiceSettings | None = None) -> VoiceChoice | None:
-    """The configured voice for a language, or None: never a fallback to another language."""
+def voice_for(language: LanguageCode | None, settings: VoiceSettings | None = None, *,
+              product: Product | None = None) -> VoiceChoice | None:
+    """The configured voice for a language, with `product`'s override if any, or None: never a fallback to
+    another language."""
     from modules.voice import service
-    return service.voice_for(language, settings)
+    return service.voice_for(language, settings, product=product)
 
 
 def placeholder_responder(request: ResponderInput) -> ResponderReply:

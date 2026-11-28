@@ -22,7 +22,7 @@ error message or meter row carries a prompt, an option, a reply or a key.
 import itertools
 import json
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 from uuid import uuid4
 
@@ -275,7 +275,8 @@ def _generate_attempt(rt: Runtime, request: GenerateRequest, spec: TaskSpec, gat
         out = _outbound(rt, protection, gated, request, model, budget, build)
         call = ChatCall.model_construct(model_name=model.name, messages=out.outbound,
                                         max_tokens=request.max_tokens, temperature=request.temperature,
-                                        top_logprobs=None, priority=spec.priority, require_local=out.require_local)
+                                        top_logprobs=None, priority=spec.priority, require_local=out.require_local,
+                                        request_options=model.request_options)
         reply = _adapter(rt, model).chat(call, budget)
         text = reply.text
         if out.prepared is not None:
@@ -297,7 +298,7 @@ def _decide_attempt(rt: Runtime, request: DecideRequest, spec: TaskSpec, gated: 
         call = ChatCall.model_construct(
             model_name=model.name, messages=out.outbound, max_tokens=1 if use_logprobs else 200, temperature=0.0,
             top_logprobs=min(MAX_TOP_LOGPROBS, len(options)) if use_logprobs else None, priority=spec.priority,
-            require_local=out.require_local)
+            require_local=out.require_local, request_options=model.request_options)
         reply = _adapter(rt, model).chat(call, budget)
         try:
             if use_logprobs:
@@ -419,13 +420,24 @@ def _fail(rt: Runtime, protection: CallProtection, outcome, by_id: dict[str, Mod
     return _no_model(rt, attempts, spec, operation, level, trace, started_at)
 
 
+def _task_policy(rt: Runtime, spec, request):
+    """The class policy, with the task's attempt limit and the request's own deadline applied."""
+    policy = policy_for(spec.priority, rt.settings)
+    if spec.max_attempts is not None:
+        policy = replace(policy, max_attempts=spec.max_attempts)
+    deadline_s = getattr(request, "deadline_s", None)
+    if deadline_s is not None:
+        policy = replace(policy, call_s=min(policy.call_s, deadline_s))
+    return policy
+
+
 def _serve(request, operation: str):
     rt = runtime()
     started_at = rt.clock()
     trace = uuid4().hex
     gated = _gate(rt, request, operation, trace)
     spec = rt.registry.task(request.task)
-    policy = policy_for(spec.priority, rt.settings)
+    policy = _task_policy(rt, spec, request)
     deadline = started_at + policy.call_s
     level = gated.level
     by_id = {m.id: m for m in gated.eligible}
@@ -436,7 +448,7 @@ def _serve(request, operation: str):
     if operation not in ("transcribe", "speak") and not isinstance(rt.cache, NullCache) and protection.cache_allowed(
             pre, operation, request.temperature if operation == "generate" else None):
         key = cache_key(operation=operation, fingerprint=rt.registry.fingerprint(request.task),
-                        request_json=request.model_dump_json(exclude={"known"}))
+                        request_json=request.model_dump_json(exclude={"known", "deadline_s"}))
         hit = _cache_read(rt, key, deadline)
         if hit is not None:
             try:
@@ -580,7 +592,7 @@ def stream(request: GenerateRequest) -> Iterator[StreamChunk]:
     trace = uuid4().hex
     gated = _gate(rt, request, "stream", trace)
     spec = rt.registry.task(request.task)
-    policy = policy_for(spec.priority, rt.settings)
+    policy = _task_policy(rt, spec, request)
     deadline = started_at + policy.call_s
     by_id = {m.id: m for m in gated.eligible}
     protection, build, _pre, eligible = _begin(rt, request, "stream", gated, spec, gated.level, trace, started_at,
@@ -590,7 +602,8 @@ def stream(request: GenerateRequest) -> Iterator[StreamChunk]:
         out = _outbound(rt, protection, gated, request, model, budget, build)
         call = ChatCall.model_construct(model_name=model.name, messages=out.outbound,
                                         max_tokens=request.max_tokens, temperature=request.temperature,
-                                        top_logprobs=None, priority=spec.priority, require_local=out.require_local)
+                                        top_logprobs=None, priority=spec.priority, require_local=out.require_local,
+                                        request_options=model.request_options)
         source = iter(_adapter(rt, model).chat_stream(call, budget, stream_deadline=deadline))
         try:
             first = next(source)
