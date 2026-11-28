@@ -19,6 +19,7 @@ BUSINESS_ROUTES = [
     ("POST", "/alerts/{alert_id}/acknowledge"), ("GET", "/tenders/{n}/risk"), ("POST", "/or/schedule"),
     ("POST", "/or/what-if"), ("GET", "/or/backtest"), ("GET", "/tenders/{n}/save"), ("GET", "/or/save"),
     ("GET", "/rules/penalty"), ("PUT", "/tenders/{n}/location"), ("GET", "/tenders/{n}/location/history"),
+    ("GET", "/plan/matching"), ("PUT", "/tenders/{n}/plan-link"), ("GET", "/tenders/{n}/plan-link/history"),
 ]
 IDENTITY_ROUTES = [
     ("POST", "/auth/login"), ("POST", "/auth/logout"), ("GET", "/auth/me"), ("POST", "/auth/invitations/accept"),
@@ -181,6 +182,9 @@ LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("GET", "/tenders"): _READ,
     ("PUT", "/tenders/{n}/location"): frozenset({"procurement_officer"}),
     ("GET", "/tenders/{n}/location/history"): _READ,
+    ("GET", "/plan/matching"): _READ,
+    ("PUT", "/tenders/{n}/plan-link"): frozenset({"procurement_officer"}),
+    ("GET", "/tenders/{n}/plan-link/history"): _READ,
     ("GET", "/alerts"): _READ,
     ("GET", "/tenders/{n}/alerts"): _READ,
     ("GET", "/alerts/stored"): _READ,
@@ -217,8 +221,8 @@ LITERAL_ROLE_ROUTES = [
 
 def test_literal_matrix_equals_policy():
     assert set(ROLES) == _ALL_BUSINESS | {"super_admin"}
-    # 17 public: "/", "/health", 15 modules; the last 2: tender location (#51)
-    assert len(LITERAL_MATRIX) == 17 + 2 + 2 + 1 + 6 + 2 + 6 + 1 + 2 + 7 + 5 + 2
+    # 17 public: "/", "/health", 15 modules; then tender location (#51): 2, plan matching (#52): 3
+    assert len(LITERAL_MATRIX) == 17 + 2 + 2 + 1 + 6 + 2 + 6 + 1 + 2 + 7 + 5 + 2 + 3
     assert set(LITERAL_MATRIX) == set(POLICY)
     for key, expected in LITERAL_MATRIX.items():
         assert POLICY[key] == expected, key
