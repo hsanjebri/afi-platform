@@ -146,8 +146,8 @@ decided rows that cannot change, optimistic versions, actor from the session, au
 2. **Dispatch by format.** The final component's extension, case-insensitive, decides: `.pdf` is read as a PDF;
    `.jpg` or `.jpeg` is an image of one page and goes straight to the OCR port; any other extension (a `.doc`
    occurs in the data) is refused as `unsupported_format` and recorded, nothing read. The file size is checked with
-   `stat` before reading, whatever the format (`too_large`); bytes must match the extension (`%PDF-` for a PDF,
-   `FF D8 FF` for a JPEG), else `content_mismatch`.
+   `stat` first as a fast path and then bounded by the read itself (R16), whatever the format (`too_large`); bytes
+   must match the extension (`%PDF-` for a PDF, `FF D8 FF` for a JPEG), else `content_mismatch`.
 3. **Read a PDF, bounded.** The module ships its own extractor, following the design of `dalila_sources`' (which is
    not behind that module's contract and does not return text per page): pypdf runs in a child process started
    with `subprocess.run([sys.executable, "-m", "modules.dalila_activities.pdf_child", ...], timeout=...)` that sets
@@ -197,42 +197,53 @@ broken.
   (R12), sorted, and the vocabulary fingerprint. `confirm_zone(..., expected_fingerprint)` refuses with
   `table_changed` when the fingerprint computed under the zone lock differs. (U7 `test_confirm_refuses_a_changed_table`,
   `test_fingerprint_changes_when_a_document_becomes_current`)
-- R4. **No active confirmation without its audit event.** Confirmation is: (1) under the zone lock, re-check the
-  fingerprint and store the snapshot as `pending_audit` (a `pending_audit` confirmation of the zone with the same
-  fingerprint is reused; any other `pending_audit` of the zone is marked `abandoned`); (2) record the audit event
-  (dedupe key `dalila_activities:zone:<zone_code>:confirmation:<confirmation_id>`, recorded only if
-  `existing_keys` does not hold it); (3) activate (R11). If the audit write fails, the error propagates and nothing
-  becomes active; a retry with the same fingerprint reuses the pending snapshot and leaves exactly one event. (U7
-  `test_audit_failure_leaves_the_zone_unconfirmed`, `test_retry_after_audit_failure_records_one_event`)
-- R5. **A confirmation is stale as soon as a document version it cites is no longer current** (R12): checks then
-  answer `not_confirmed` / `confirmation_stale`. (U8 `test_new_document_version_makes_the_confirmation_stale`,
-  `test_revisions_a_b_a_make_a_confirmation_on_b_stale`)
-- R6. **Extraction is bounded and out of process:** bytes (before reading), pages, characters, wall time and
-  address space; error reasons never contain document text. (U2 tests)
+- R4. **No active confirmation without its audit event.** A confirmation is one attempt of one reviewer in one
+  call: (1) under the zone lock, re-check the fingerprint and insert a **new** attempt (its own id, the caller as
+  `confirmed_by_id`/`confirmed_by_name`, a fresh `nonce = uuid4().hex`, state `pending_audit`) with its snapshot; an
+  attempt is never reused by another call or another reviewer; (2) record the audit event with dedupe key
+  `dalila_activities:zone:<zone_code>:confirmation:<confirmation_id>:<nonce>`; (3) activate (R11). If the audit
+  write raises, the attempt is marked `audit_failed` (best effort, under the zone lock) and the error propagates;
+  nothing becomes active, and a retry is a new attempt. (U7 `test_audit_failure_leaves_the_zone_unconfirmed`,
+  `test_retry_after_audit_failure_is_a_new_attempt`)
+- R5. **A confirmation is stale as soon as a document version it cites is no longer current (R12) or the current
+  vocabulary fingerprint differs from the one it was confirmed on:** both checks then answer `not_confirmed` /
+  `confirmation_stale`, with `stale_because` `document_changed` or `vocabulary_changed`. (U8
+  `test_new_document_version_makes_the_confirmation_stale`, `test_revisions_a_b_a_make_a_confirmation_on_b_stale`,
+  `test_vocabulary_change_makes_the_confirmation_stale`: a confirmed table forbids activity X; a term of X is moved to
+  allowed activity Y in the configuration and the vocabulary reloaded; the check for that term answers
+  `not_confirmed`, never `allowed`; the neighbour check answers `not_confirmed` too)
+- R6. **Extraction is bounded and out of process:** bytes (R16), pages, characters, wall time and address space;
+  error reasons never contain document text. (U2 tests)
 - R7. **At most one active confirmation per zone:** a partial unique index in SQL, the same check in the memory
   store. (U4/U6 store case `test_one_active_confirmation_per_zone`)
 - R8. **Re-reading the current file adds nothing:** same `zone_document_id` and SHA-256 as the current version gives
   `already_read`, no new page or row, only `last_read_at` changes. (U9 `test_same_file_twice_adds_nothing`)
 - R9. **The module never reads lot holders and makes no model or network call.** (U11 boundary tests)
-- R10. **A stored file name never reaches outside the documents folder.** The name is split on `/`; it is refused
-  as `unsafe_file_name` when it is absolute (starts with `/`), contains a backslash or NUL, has any `..` component,
-  or has an empty, `.` or `..` final component; otherwise only the final component is joined to the folder, and the
-  result, resolved with symlinks followed, must lie inside the resolved folder. Two documents of the zone whose
-  final components are equal are both refused as `ambiguous_file_name`. (U9
+- R10. **A stored file name never reaches outside the documents folder, and one file never stands for two
+  records.** The name is split on `/`; it is refused as `unsafe_file_name` when it is absolute (starts with `/`),
+  contains a backslash or NUL, has any `..` component, or has an empty, `.` or `..` final component; otherwise only
+  the final component is joined to the folder, and the result, resolved with symlinks followed, must lie inside the
+  resolved folder and be a regular file (else `unsafe_file_name`). Ambiguity is checked across **every** document
+  record of every zone and type (`ZoneDirectory.all_documents()`), not only the zone being read: two or more records
+  whose safe final components are equal are all refused as `ambiguous_file_name`. (U9
   `test_stored_name_with_folders_resolves_its_final_component`, `test_unsafe_names_are_refused`,
-  `test_symlink_out_of_the_folder_is_refused`, `test_same_final_component_twice_is_ambiguous`)
-- R11. **Activation is a compare-and-set.** `store.activate_confirmation(confirmation_id, current_fingerprint)`
-  runs in one transaction holding the zone lock (R15): it activates only if the confirmation's state is still
-  `pending_audit` **and** `current_fingerprint(rows, documents)` computed inside that transaction equals the
-  confirmation's fingerprint; then the zone's previous `active` confirmation becomes `superseded`, this one
-  `active`, and the snapshot rows still at their snapshot version become `confirmed` (state only, version
-  unchanged). Otherwise it changes nothing except marking a still-pending confirmation `abandoned`, and returns
-  `None`; `confirm_zone` then records an audit event `dalila_activities.confirmation.abandoned` and raises
-  `ReviewRefused("superseded")` (HTTP 409). (U4/U6 store cases `test_activate_abandoned_does_nothing`,
-  `test_activate_after_the_table_moved_abandons`, `test_activate_pending_and_current_switches`; U7
+  `test_symlink_out_of_the_folder_is_refused`, `test_same_final_component_twice_is_ambiguous`,
+  `test_same_final_component_in_two_zones_is_ambiguous`)
+- R11. **Activation is a compare-and-set.** `store.activate_confirmation(confirmation_id, current_fingerprint) ->
+  ActivationResult` runs in one transaction holding the zone lock (R15) and decides, in this order: the attempt is
+  not `pending_audit` gives `not_pending`, nothing changes; `current_fingerprint(rows, documents)` computed inside
+  the transaction differs from the attempt's fingerprint gives `abandoned` (the attempt is marked `abandoned`,
+  nothing else changes; `confirm_zone` records `dalila_activities.confirmation.abandoned` and raises
+  `ReviewRefused("superseded")`); the zone's `active` confirmation already has this fingerprint gives
+  `already_confirmed` (the late attempt is closed with state `already_confirmed`, no abandonment entry, the active
+  confirmation and the rows are untouched; `confirm_zone` raises `ReviewRefused("already_confirmed")`); otherwise
+  `activated`: the previous `active` confirmation becomes `superseded`, this one `active`, and the snapshot rows
+  still at their snapshot version become `confirmed` (state only, version unchanged). An attempt is decided only by
+  its own activation; `begin_confirmation` never changes another attempt. (U4/U6 store cases
+  `test_activate_pending_and_current_switches`, `test_activate_after_the_table_moved_abandons`,
+  `test_activate_same_fingerprint_as_active_is_already_confirmed`, `test_activate_twice_is_not_pending`; U7
   `test_interleaved_confirmations_keep_the_newer`: A starts C1 and waits inside the audit write; B edits a row,
-  starts C2, which abandons C1, records and activates C2; A resumes: A gets `superseded`, C1 stays `abandoned`,
-  C2 stays `active`)
+  starts C2, records and activates it; A resumes: A gets `superseded`, C1 is `abandoned`, C2 stays `active`)
 - R12. **The current version of a zone document is the one most recently read**, not the newest hash. Reading new
   bytes stores a new version and makes it current; reading bytes already stored as a non-current version makes
   that version current again (outcome `restored`, `last_read_at` set, no new page or row); exactly one version per
@@ -251,6 +262,17 @@ broken.
   SQL, `INSERT INTO zone_locks (zone_code) ... ON CONFLICT DO NOTHING` then `SELECT ... FOR UPDATE` on that row
   in the same transaction as the write; in memory, one store-wide lock. (U6
   `test_row_write_waits_for_the_zone_lock`)
+- R16. **The size limit bounds what is read, not only what `stat` says.** The file is opened once and read with
+  `f.read(max_pdf_bytes + 1)`; more than `max_pdf_bytes` bytes gives `too_large` and the bytes are discarded. The
+  earlier `stat` refusal stays as a fast path only. (U9 `test_file_growing_after_stat_is_too_large`: `stat` reports a
+  small size, the injected opener yields `max_pdf_bytes + 1` bytes; `test_size_at_limit_read_one_byte_over_refused`)
+- R17. **A confirmation names one reviewer everywhere.** The attempt's `confirmed_by_id` equals the audit entry's
+  `actor` and its `validation.by`; `review.py` builds the event from the attempt record, never from a second
+  parameter. (U7 `test_b_confirms_after_a_audit_failure`: A's audit write fails, B confirms the same fingerprint;
+  B's attempt is `active` and names B in the attempt, the entry's actor and its validation, A's attempt is
+  `audit_failed`; `test_concurrent_same_fingerprint_one_active`: A and B confirm the same fingerprint at the same
+  time, both past `begin` before either activates; exactly one attempt is `active`, each attempt and each audit entry
+  names its own reviewer, and the other call raises `already_confirmed`)
 
 **Confirmation refusals** (`ReviewRefused(reason)`, HTTP 409), checked in this order: `no_document_read` (the zone
 has no current document version); `table_changed` (R3); `superseded_rows:<n>` (a kept row cites a non-current
@@ -258,7 +280,7 @@ document version; the reviewer rejects or re-cites it); `unknown_activity:<ids>`
 current vocabulary); `conflicting_rows:<ids>` (two kept activity rows give one activity different statuses: the
 reviewer resolves it, the code never picks a precedence); `incomplete:<unread_pages>:<unread_documents>` unless
 `accept_incomplete=true` (unread pages of the current document versions, and listed specification documents with
-no read version); after the audit write, `superseded` (R11). `accept_incomplete` and both counts are recorded in the
+no read version); after the audit write, `superseded` or `already_confirmed` (R11). `accept_incomplete` and both counts are recorded in the
 confirmation and the audit details. A zone whose read documents yield no kept row may be confirmed: its checks
 answer `unknown` with reason `no_clause`.
 
@@ -357,7 +379,8 @@ French and Arabic; module README in French. No issue number in code or comments.
     `ACTION_CONFIRMATION_ABANDONED = "dalila_activities.confirmation.abandoned"`.
   - Literals: `ActivityStatus = allowed|forbidden|conditional`; `RowKind = activity|adjacency`;
     `RowState = pending|confirmed|rejected`; `ProposedBy = pattern|person`; `PageSource = text_layer|ocr|unread`;
-    `ConfirmationState = pending_audit|active|superseded|abandoned`;
+    `ConfirmationState = pending_audit|active|superseded|abandoned|already_confirmed|audit_failed`;
+    `ActivationResult = activated|abandoned|already_confirmed|not_pending`;
     `ActivityAnswerKind = allowed|forbidden|conditional|unknown|not_confirmed`;
     `NeighbourAnswerKind = compatible|incompatible|undetermined|no_rule|not_confirmed`;
     `FindingOutcome = breach|clear|not_evaluable`; `FindingWhy = conditional_rule|no_partner|neighbours_unavailable|
@@ -380,16 +403,18 @@ French and Arabic; module README in French. No issue number in code or comments.
     page: int, quote: str)` (produced by U3's patterns, stored by U4; here so both consume it from U1);
     `Confirmation(id: int, zone_code, state, fingerprint, vocabulary_fingerprint,
     vocabulary_status, row_count, accepted_incomplete: bool, unread_pages: int, unread_documents: int,
-    confirmed_by_id, confirmed_by_name, confirmed_at, audit_key: str)`; `ZoneTable(zone_code, label, documents:
+    confirmed_by_id, confirmed_by_name, confirmed_at, nonce: str, audit_key: str)` (one attempt of one reviewer,
+    R4, R17); `ZoneTable(zone_code, label, documents:
     list[DocumentRead], page_counts: dict[int, dict[PageSource, int]], rows: list[ActivityRow],
     pending_fingerprint: str, confirmation: Confirmation|None, confirmation_current: bool, unread_pages,
     unread_documents, vocabulary_status, vocabulary_fingerprint)`; `Citation(zone_document_id, document_id,
     file_name, sha256, page, quote, rule_kind = RULE_KIND)`; `ActivityAnswer(zone_code, query, activity_id|None,
-    answer, reason: str|None, conditions: list[str], citations: list[Citation], candidates: list[str],
+    answer, reason: str|None, stale_because: str|None, conditions: list[str], citations: list[Citation], candidates: list[str],
     confirmation_id: int|None, confirmed_at|None, labels: dict[str, str])`; `Neighbour(lot_id: int, activity_id:
     str|None)`; `AdjacencyFinding(row_id, partner_activity_id|None, condition|None, citation, outcome,
     why: FindingWhy|None, neighbour_lot_ids: list[int])` (`why` set iff `outcome == "not_evaluable"`);
-    `NeighbourAnswer(zone_code, lot_id, query, activity_id|None, answer, reason: str|None, reasons: list[str],
+    `NeighbourAnswer(zone_code, lot_id, query, activity_id|None, answer, reason: str|None, stale_because: str|None,
+    reasons: list[str],
     findings: list[AdjacencyFinding], neighbours_checked: int, confirmation_id|None, labels: dict[str, str])`;
     `ZoneDocumentRef(id: int, zone_code: int, doc_type: str, file_name: str)`; `DocumentOutcome(zone_document_id,
     file_name, outcome, pages: int, ocr_pages: int, unread_pages: int, rows_proposed: int, skipped_clauses: dict[str,
@@ -401,7 +426,8 @@ French and Arabic; module README in French. No issue number in code or comments.
     `ReviewRefused(ActivitiesError)` with attribute `reason: str`; `ExtractionRefused(ActivitiesError)` with
     `reason`.
   - Protocols: `ZoneDirectory` (`zone_exists(zone_code) -> bool`, `zone_documents(zone_code) ->
-    list[ZoneDocumentRef]`, `lot_zone(lot_id) -> int|None`); `OcrEngine` (`read_page(content: bytes, media_type:
+    list[ZoneDocumentRef]`, `all_documents() -> list[ZoneDocumentRef]` (every zone, every type, for R10),
+    `lot_zone(lot_id) -> int|None`); `OcrEngine` (`read_page(content: bytes, media_type:
     MediaType, page_number: int) -> str|None`, page numbers from 1; a JPEG has one page); `NeighbourSource` (`neighbours(zone_code: int, lot_id: int) -> list[Neighbour]|None`).
   - Public functions: `get_zone_table(zone_code) -> ZoneTable`; `add_row(new: NewRow, actor: Actor) ->
     ActivityRow`; `edit_row(row_id, expected_version, changes: RowChanges, actor) -> ActivityRow`;
@@ -547,22 +573,25 @@ French and Arabic; module README in French. No issue number in code or comments.
   - `insert_row(new: NewRow, proposed_by) -> ActivityRow`; `save_row(row: ActivityRow, expected_version) ->
     ActivityRow|None` (under the zone lock; `None` when the stored version differs; the saved row has version + 1).
   - `begin_confirmation(zone_code, expected_fingerprint, current_fingerprint, vocabulary_fingerprint,
-    vocabulary_status, actor, accepted_incomplete, unread_pages, unread_documents) -> Confirmation|None`: under the
-    zone lock, computes `current_fingerprint(list_rows(zone), list_documents(zone))`; returns `None` when it differs
-    from `expected_fingerprint` (the caller raises `table_changed`); else reuses a `pending_audit` confirmation of
-    the zone with that fingerprint, or marks every other `pending_audit` of the zone `abandoned` and inserts a new
-    `pending_audit` confirmation with a snapshot of the kept rows; `audit_key` in the R4 format.
-  - `activate_confirmation(confirmation_id, current_fingerprint) -> Confirmation|None`: the compare-and-set of R11,
-    in one transaction under the zone lock: activates only if the state is `pending_audit` and the fingerprint
-    computed now equals the confirmation's; else marks it `abandoned` if it was still `pending_audit`, changes
-    nothing else, and returns `None`.
+    vocabulary_status, actor, accepted_incomplete, unread_pages, unread_documents, nonce) -> Confirmation|None`:
+    under the zone lock, computes `current_fingerprint(list_rows(zone), list_documents(zone))`; returns `None` when
+    it differs from `expected_fingerprint` (the caller raises `table_changed`); else **always inserts a new**
+    `pending_audit` attempt for `actor` with a snapshot of the kept rows and `audit_key` in the R4 format; it never
+    reuses or changes another attempt (R4).
+  - `activate_confirmation(confirmation_id, current_fingerprint) -> tuple[ActivationResult, Confirmation]`: the
+    compare-and-set of R11, in one transaction under the zone lock, deciding `not_pending`, `abandoned`,
+    `already_confirmed` or `activated` in that order.
+  - `fail_confirmation(confirmation_id) -> None`: under the zone lock, `pending_audit` becomes `audit_failed`; any
+    other state is left alone.
   - `tests/store_cases.py`: a behavioural suite of functions taking a store factory, reused unchanged by U6.
 - **Tests:** `tests/test_store_memory.py` runs every case: `test_extraction_is_saved_with_pages_and_rows`,
   `test_new_version_becomes_current`, `test_restoring_an_old_version_makes_it_current` (A, B, then A again: A is
   the only current version, no new page or row, `last_read_at` moved; R12), `test_save_row_refuses_a_stale_version`,
-  `test_begin_refuses_a_moved_fingerprint`, `test_begin_reuses_the_pending_confirmation`,
-  `test_begin_abandons_another_pending`, `test_activate_pending_and_current_switches`,
-  `test_activate_abandoned_does_nothing`, `test_activate_after_the_table_moved_abandons` (R11),
+  `test_begin_refuses_a_moved_fingerprint`, `test_begin_always_creates_a_new_attempt` (same zone, same fingerprint,
+  two actors: two attempts, distinct ids and nonces, each with its own actor, neither changed by the other),
+  `test_activate_pending_and_current_switches`, `test_activate_after_the_table_moved_abandons`,
+  `test_activate_same_fingerprint_as_active_is_already_confirmed`, `test_activate_twice_is_not_pending` (R11),
+  `test_fail_marks_only_a_pending_attempt`,
   `test_snapshot_is_frozen_after_a_row_edit`, `test_one_active_confirmation_per_zone` (R7),
   `test_activation_marks_snapshot_rows_confirmed_without_new_versions`.
 - **Done when:** `cd platform && pytest modules/dalila_activities/tests/test_store_memory.py -rs` is green.
@@ -574,9 +603,11 @@ French and Arabic; module README in French. No issue number in code or comments.
 - **Files:** `ports.py`, `tests/test_ports.py`.
 - **Change:** `DalilaZoneDirectory` implements `ZoneDirectory` with `modules.dalila_data.contract` only:
   `zone_exists` via `get_zone(code) is not None`; `zone_documents` maps each `ZoneDocument` to `ZoneDocumentRef`
-  (never reads `original_name`); `lot_zone` via `get_lot(lot_id).zone_code`. It reads no other `Lot` field.
+  (never reads `original_name`); `all_documents` via `list_zones()` then `zone_documents(code)` for each zone;
+  `lot_zone` via `get_lot(lot_id).zone_code`. It reads no other `Lot` field.
   `NoOcrEngine.read_page(content, media_type, page_number)` returns `None`. `UnavailableNeighbours.neighbours` returns `None`.
-- **Tests:** `test_directory_maps_zone_documents`, `test_directory_unknown_zone`, `test_lot_zone_and_unknown_lot`
+- **Tests:** `test_directory_maps_zone_documents`, `test_all_documents_spans_every_zone`,
+  `test_directory_unknown_zone`, `test_lot_zone_and_unknown_lot`
   (monkeypatch the `dalila_data` contract functions; no database), `test_no_ocr_engine_reads_nothing`,
   `test_unavailable_neighbours_returns_none`.
 - **Done when:** `cd platform && pytest modules/dalila_activities/tests/test_ports.py -rs && lint-imports` is green.
@@ -594,14 +625,15 @@ French and Arabic; module README in French. No issue number in code or comments.
   `(zone_document_id, sha256)`; partial unique index `uq_documents_one_current (zone_document_id) WHERE current`);
   `pages` (`document_id` FK, `number`, `source` CHECK, `text`; PK `(document_id, number)`); `activity_rows` (all
   `ActivityRow` fields; CHECKs on `kind`, `status`, `state`, `proposed_by`, `conditional` iff condition not null,
-  adjacency not allowed); `confirmations` (all `Confirmation` fields; CHECK on `state`; partial unique index
+  adjacency not allowed); `confirmations` (all `Confirmation` fields, `nonce` unique; CHECK on `state` with the six
+  states; partial unique index
   `uq_confirmations_one_active (zone_code) WHERE state = 'active'`); `confirmed_rows` (`confirmation_id` FK plus the
   row fields). `SqlStore(engine)` implements the protocol with SQLAlchemy Core. Every write method runs in one
   `engine.begin()` whose first statements take the zone lock (R15): `INSERT INTO zone_locks (zone_code) VALUES
   (:z) ON CONFLICT DO NOTHING`, then `SELECT zone_code FROM zone_locks WHERE zone_code = :z FOR UPDATE`. The
   optimistic row lock is `UPDATE ... WHERE id = :id AND version = :expected`. `activate_confirmation` and
-  `begin_confirmation` read the rows, documents and confirmation state after taking the lock, inside the same
-  transaction. `SqlStore.zone_lock(zone_code)` is a context manager holding that lock in its own transaction, used
+  `begin_confirmation` read the rows, documents and confirmation states after taking the lock, inside the same
+  transaction; `activate_confirmation` reads the zone's active confirmation there too (R11). `SqlStore.zone_lock(zone_code)` is a context manager holding that lock in its own transaction, used
   by the lock test. `test_migrations_all.py`: one entry `"dalila_activities": {"alembic_version", "zone_locks",
   "documents", "pages", "activity_rows", "confirmations", "confirmed_rows"},` on a new line directly after the
   `"dalila_data": {...}` entry (lines 36-39), before `"identity"` (line 40).
@@ -630,19 +662,22 @@ French and Arabic; module README in French. No issue number in code or comments.
   version), `page_out_of_range`, `page_unread`, `quote_not_on_page` (R2, through `quotes.quote_on_page` only, never
   `vocabulary.normalise`); `confirm_zone` refusals in the Approach's order. `get_zone_table` computes
   `unread_documents` from `directory.zone_documents` filtered by `vocab.specification_doc_types` without a current
-  version, `pending_fingerprint` (R3) and `confirmation_current` (R5). Editing a `confirmed` row sets it back to
-  `pending`. `confirm_zone`: checks the refusals, then `store.begin_confirmation(...)` (`None` gives
-  `table_changed`), then the audit write, then `store.activate_confirmation(...)`; `None` there records
-  `ACTION_CONFIRMATION_ABANDONED` (details `zone_code`, `confirmation_id`; no validation) and raises
-  `ReviewRefused("superseded")`. Audit through `modules.audit.contract` only: `AuditEvent(dedupe_key, at,
+  version, `pending_fingerprint` (R3) and `confirmation_current` (R5: document versions and vocabulary
+  fingerprint). Editing a `confirmed` row sets it back to `pending`. `confirm_zone`: checks the refusals, then
+  `store.begin_confirmation(..., nonce=uuid4().hex)` (`None` gives `table_changed`), then the audit write built from
+  the returned attempt (its `confirmed_by_id`, its `audit_key`; R17), on any exception `store.fail_confirmation(id)`
+  and re-raise (R4), then `store.activate_confirmation(...)`: `abandoned` records `ACTION_CONFIRMATION_ABANDONED`
+  (details `zone_code`, `confirmation_id`; no validation) and raises `ReviewRefused("superseded")`;
+  `already_confirmed` raises `ReviewRefused("already_confirmed")` and records nothing more; `not_pending` raises
+  `ReviewRefused("not_pending")`. Audit through `modules.audit.contract` only: `AuditEvent(dedupe_key, at,
   actor=actor.id, actor_kind="user", module="dalila_activities", action, target=f"zone:{zone_code}" or
   f"activity_row:{id}", sources=[SourceRef(kind="document", ref=f"zone_document:{id}") ...], details)`. Row actions
   (`ACTION_ROW_ADDED|EDITED|REJECTED`, dedupe key includes the row id and its new version) carry no validation.
-  `ACTION_ZONE_CONFIRMED` always carries `validation=Validation(by=actor.id, at=..., decision="confirmed")`,
-  supplied by `review.py` (R14). `details` holds only `zone_code, row_id, version, kind, status, confirmation_id,
+  `ACTION_ZONE_CONFIRMED` always carries `actor=attempt.confirmed_by_id` and `validation=Validation(
+  by=attempt.confirmed_by_id, at=..., decision="confirmed")`, supplied by `review.py` (R14, R17). `details` holds only `zone_code, row_id, version, kind, status, confirmation_id,
   fingerprint, vocabulary_fingerprint, vocabulary_status, row_count, accepted_incomplete, unread_pages,
-  unread_documents`: no quote, condition or name. The audit write follows R4 (`existing_keys([key])`, `record`
-  only when absent).
+  unread_documents`: no quote, condition or name. The audit write follows R4 (one `record` per attempt, its key
+  unique through the nonce).
 - **Tests:** (memory store, `AUDIT_STORE=memory` from `platform/conftest.py`, invented zone codes)
   `test_extracted_rows_are_labelled_a_valider`, `test_add_refuses_a_quote_not_on_the_page`,
   `test_add_refuses_a_case_folded_quote` (R2), `test_add_accepts_a_quote_with_different_line_breaks`,
@@ -653,14 +688,21 @@ French and Arabic; module README in French. No issue number in code or comments.
   `test_confirm_refuses_conflicting_statuses`, `test_confirm_refuses_rows_on_a_non_current_document`,
   `test_confirm_refuses_incomplete_unless_accepted` (0 unread passes, 1 unread page refuses, accepted is recorded),
   `test_confirm_refuses_without_a_read_document`, `test_confirm_with_no_kept_row_is_allowed`,
+  `test_confirm_refuses_a_row_whose_vocabulary_id_was_removed` (the id is dropped from the configuration and the
+  vocabulary reloaded: `unknown_activity:<id>`), `test_confirm_refuses_an_unread_document_unless_accepted` (a listed
+  `cahier_charges` document with no read version: `incomplete:0:1`; with `accept_incomplete=true` it confirms and
+  records `unread_documents=1`),
   `test_confirmation_is_audited_with_validation_and_no_text` (R14: the stored entry has action
   `dalila_activities.zone_table.confirmed`, a `validation` with the actor and `confirmed`, and no quote, condition or
   name in `details`), `test_audit_rejects_the_action_without_validation` (R14: `audit.contract.record` of that
   action without validation raises `AuditRejected`), `test_audit_failure_leaves_the_zone_unconfirmed` (monkeypatch
-  `modules.audit.contract.record` to raise `AuditWriteFailed`) and `test_retry_after_audit_failure_records_one_event`
-  (R4), `test_interleaved_confirmations_keep_the_newer` (R11, exactly the decision-maker's interleaving:
-  monkeypatch `modules.audit.contract.record` so that A's call, before returning, runs B's whole flow: B edits a
-  row, confirms with the new fingerprint (C2 begins, C1 is abandoned, C2 is recorded and activated); A's
+  `modules.audit.contract.record` to raise `AuditWriteFailed`; the attempt is `audit_failed`, nothing is active) and
+  `test_retry_after_audit_failure_is_a_new_attempt` (R4: a new id and nonce, one confirmation entry for it),
+  `test_b_confirms_after_a_audit_failure` (R17), `test_concurrent_same_fingerprint_one_active` (R11, R17: two
+  threads; the patched `audit.contract.record` waits on a `threading.Barrier(2)` so both attempts are past `begin`
+  before either activates), `test_interleaved_confirmations_keep_the_newer` (R11, exactly the decision-maker's
+  interleaving: monkeypatch `modules.audit.contract.record` so that A's call, before returning, runs B's whole flow:
+  B edits a row, confirms with the new fingerprint (C2 begins, is recorded and activated); A's
   `confirm_zone` then raises `ReviewRefused("superseded")`; C1 is `abandoned`, C2 is `active`, an
   `abandoned` audit entry names C1, and `store.active_confirmation(zone)` is C2 with C2's snapshot; no import of
   `checks.py`, which is built in the same wave), `test_reconfirmation_supersedes_the_previous`,
@@ -676,15 +718,20 @@ French and Arabic; module README in French. No issue number in code or comments.
 - **Files:** `checks.py`, `tests/test_checks.py`.
 - **Change:** `check_activity(store, vocab, zone_code, activity) -> ActivityAnswer` and
   `check_neighbours(store, vocab, directory, neighbours: NeighbourSource, zone_code, lot_id, activity) ->
-  NeighbourAnswer`, exactly as the Approach's algorithms (R1, R5, R13); `is_current(store, confirmation) -> bool`
-  (every document version cited by its snapshot is current); `citation_for(store, row) -> Citation` reads the
+  NeighbourAnswer`, exactly as the Approach's algorithms (R1, R5, R13); `staleness(store, vocab, confirmation) ->
+  str|None` (`document_changed` when a document version cited by its snapshot is not current, else
+  `vocabulary_changed` when `vocab.fingerprint != confirmation.vocabulary_fingerprint`, else `None`), used by both
+  checks before anything else; `citation_for(store, row) -> Citation` reads the
   document; `labels` filled from `STATUS_LABELS` and `NEIGHBOUR_LABELS`. Pure code: no model, no network, no `dalila_data` call except
   through `directory.lot_zone`.
 - **Tests:** activity: `test_check_before_confirmation_is_not_confirmed` (R1), `test_forbidden_with_citation`,
   `test_allowed`, `test_conditional_lists_conditions`, `test_no_clause_is_unknown`,
   `test_unknown_and_ambiguous_activity`, `test_query_of_200_chars_accepted_201_refused`,
   `test_blank_query_refused`, `test_edit_after_confirmation_does_not_change_the_answer` (R1),
-  `test_new_document_version_makes_the_confirmation_stale` (R5), `test_revisions_a_b_a_make_a_confirmation_on_b_stale`
+  `test_new_document_version_makes_the_confirmation_stale` (R5), `test_vocabulary_change_makes_the_confirmation_stale`
+  (R5, the red team's case: confirmed table forbids X; a term of X moves to allowed Y; the reloaded vocabulary is
+  passed; activity and neighbour checks answer `not_confirmed` with `stale_because="vocabulary_changed"`),
+  `test_revisions_a_b_a_make_a_confirmation_on_b_stale`
   (R5, R12: versions A then B read, a confirmation citing B is active; A is restored with `make_current`; the
   activity check answers `not_confirmed` / `confirmation_stale`), `test_adjacency_rows_do_not_answer_the_activity_check`.
   Neighbour (fake `NeighbourSource` and fake `ZoneDirectory`): `test_neighbours_not_confirmed`,
@@ -709,10 +756,13 @@ French and Arabic; module README in French. No issue number in code or comments.
   `("no_specification_types")` when the configured list is empty and no `document_id` is given;
   `DocumentNotFound` for a `document_id` not in the zone; per document, in order: `unsafe_file_name` and
   `ambiguous_file_name` (R10: split the stored name on `/`, refuse absolute, backslash, NUL, any `..`, an empty or
-  `.`/`..` final component, and two documents of the zone sharing a final component; join only the final component
-  to the folder; the resolved path must lie inside the resolved folder), `file_missing`, `unsupported_format` (final
-  extension, case-insensitive, not `.pdf`, `.jpg` or `.jpeg`; nothing read), `too_large` (stat, before reading,
-  whatever the format), `content_mismatch` (`%PDF-` or `FF D8 FF` prefix missing), SHA-256; then
+  `.`/`..` final component; join only the final component to the folder; the resolved path must lie inside the
+  resolved folder and be a regular file; the final component must be held by exactly one record of
+  `directory.all_documents()`, computed once per run, across every zone and type), `file_missing`,
+  `unsupported_format` (final extension, case-insensitive, not `.pdf`, `.jpg` or `.jpeg`; nothing read),
+  `too_large` (R16: a `stat` fast path, then `read_bounded(path, settings.max_pdf_bytes, opener=open)` reads at most
+  limit + 1 bytes from the one opened file and refuses when more arrive; `opener` is injectable for the test),
+  `content_mismatch` (`%PDF-` or `FF D8 FF` prefix missing), SHA-256; then
   `store.document_by_sha`: the current version gives `already_read` (`make_current` only refreshes `last_read_at`,
   R8), a stored non-current version gives `restored` (`make_current`, no extraction, R12), otherwise it is read.
   A PDF: `extract_pdf` with the settings' bounds (reasons map to outcomes), pages under `min_page_chars` non-space
@@ -731,8 +781,10 @@ French and Arabic; module README in French. No issue number in code or comments.
   added on the third run), `test_stored_name_with_folders_resolves_its_final_component`
   (`some/sub/dir/x.pdf` reads `<folder>/x.pdf`), `test_unsafe_names_are_refused` (`../x.pdf`, `a/../x.pdf`,
   `/abs/x.pdf`, `a\x.pdf`, `a/`, `a/..`, a NUL), `test_symlink_out_of_the_folder_is_refused`,
-  `test_same_final_component_twice_is_ambiguous`, `test_missing_file_is_reported_and_the_next_is_read`,
-  `test_size_at_limit_read_one_byte_over_refused_without_reading`, `test_pdf_extension_with_other_bytes_is_a_mismatch`,
+  `test_same_final_component_twice_is_ambiguous`, `test_same_final_component_in_two_zones_is_ambiguous` (R10: zones
+  901 and 902, records `a/spec.pdf` and `b/spec.pdf`: extracting either zone refuses its record as
+  `ambiguous_file_name`), `test_file_growing_after_stat_is_too_large` (R16), `test_missing_file_is_reported_and_the_next_is_read`,
+  `test_size_at_limit_read_one_byte_over_refused`, `test_pdf_extension_with_other_bytes_is_a_mismatch`,
   `test_doc_is_refused_as_unsupported_format_without_reading`, `test_extension_case_is_ignored`,
   `test_jpg_goes_to_ocr_and_is_unread_without_engine`, `test_jpg_with_fake_engine_is_ocr_and_proposes`,
   `test_page_with_19_chars_goes_to_ocr_20_does_not`, `test_scanned_page_without_engine_is_unread`,
@@ -791,7 +843,8 @@ French and Arabic; module README in French. No issue number in code or comments.
 - **Module:** `platform/modules/dalila_activities`, root docs
 - **Depends on:** U2, U3, U4, U5, U6, U7, U8, U9, U10, U12 (the boundary test scans every production file of the
   module, `adapters/http.py` included; the README documents them)
-- **Files:** `README.md` (module, French), `tests/test_boundaries.py`, shared `README.md` (root), `.env.example`.
+- **Files:** `README.md` (module, French), `tests/test_boundaries.py`,
+  `platform/app/tests/test_dalila_activities_end_to_end.py` (new), shared `README.md` (root), `.env.example`.
 - **Change:**
   - Module `README.md`: what the module does; the documents folder and that the PDFs are not in the repository;
     `python -m modules.dalila_activities extract|status`; the review and confirmation flow and roles; the two
@@ -812,7 +865,17 @@ French and Arabic; module README in French. No issue number in code or comments.
     `test_module_imports_no_model_or_network_client` (no import of
     `modules.inference`, `httpx`, `requests`, `openai`, `anthropic`, `urllib.request`, `socket`),
     `test_only_contracts_of_other_modules_are_imported` (every `modules.<other>` import ends in `.contract`).
-- **Done when:** `cd platform && pytest modules/dalila_activities/tests/test_boundaries.py app/tests/test_env_template.py -rs` is green.
+  - `platform/app/tests/test_dalila_activities_end_to_end.py`, the verification on invented data (ruling R5 of
+    round 2): `test_invented_documents_end_to_end`. In `tmp_path`, write invented files with real extensions: a
+    text PDF with invented clauses (`pdf_factory.make_pdf`), a JPEG (minimal bytes starting `FF D8 FF`) and a `.doc`.
+    Monkeypatch `service.zone_directory` with a fake whose records are written by the test (invented zone code,
+    `doc_type="cahier_charges"`, stored names like `invented/zone/spec.pdf`, never `dalila_data`'s synthetic
+    names, which have no extension) and set `DALILA_ACTIVITIES_DOCUMENTS_DIR` to `tmp_path`. Run
+    `service.extract_zone`: outcomes `read`, `read` (JPEG, page `unread`), `unsupported_format`. Then through HTTP as
+    `dalila_admin`: `GET /dalila/activities/zone` shows rows « à valider » and a fingerprint; confirm with
+    `accept_incomplete=true`; `GET /dalila/activities/check` returns the status with the quoted clause; the audit
+    store holds one `dalila_activities.zone_table.confirmed` entry naming the reviewer in actor and validation.
+- **Done when:** `cd platform && pytest modules/dalila_activities/tests/test_boundaries.py app/tests/test_dalila_activities_end_to_end.py app/tests/test_env_template.py -rs` is green.
 
 ### U12: Quote check
 
@@ -845,7 +908,7 @@ No unit's gate collects or imports a file written by another unit of the same wa
 
 ## Test strategy
 
-The plan states the behaviour (Approach and R1 to R15), each unit's tests assert it on invented inputs, and the code
+The plan states the behaviour (Approach and R1 to R17), each unit's tests assert it on invented inputs, and the code
 sits between. Every refusal reason and boundary (quote 9/10/1000/1001, page 0 and past the end, 19/20 page
 characters, page count at and over the limit, file size at and one byte over, 200/201 query characters, 0 and 1
 unread pages) has a test.
@@ -866,23 +929,27 @@ unread pages) has a test.
   `accept_incomplete`.
 - A `.doc` specification: `unsupported_format`, counted in `unread_documents`; confirmation needs
   `accept_incomplete` or the file converted to PDF by a person.
-- Two documents whose stored names differ only in their folders: both `ambiguous_file_name` (R10).
+- Two document records, in the same zone or in different zones, whose stored names differ only in their folders:
+  both `ambiguous_file_name` (R10).
 - A clause split across two pages: each half is a separate clause; a half without a cue is skipped. A reviewer adds
   the row citing one page (documented limit).
 - Arabic-only specification: no French cue matches, so no rows are proposed; the reviewer adds rows by hand (terms
   may be Arabic; cues are French only by ruling, a stated limit).
 - The same activity forbidden in one clause and allowed in another: confirmation refused (`conflicting_rows`).
 - A row citing a document version that was replaced: confirmation refused; the old confirmation goes stale (R5).
-- Two reviewers confirming at once: both begin under the zone lock; same fingerprint reuses one pending snapshot;
-  a reviewer whose table moved gets `table_changed` at begin or `superseded` at activation, and an abandoned
-  confirmation can never become active (R11).
+- Two reviewers confirming at once: each call has its own attempt; on the same fingerprint the first activation
+  wins and the other gets `already_confirmed`; a reviewer whose table moved gets `table_changed` at begin or
+  `superseded` at activation; each attempt and audit entry names its own reviewer (R4, R11, R17).
+- The vocabulary file is edited after confirmations: every confirmed zone answers `not_confirmed` until a person
+  reconfirms it (R5), so a term moved between activities can never silently flip an answer.
+- A file replaced by a larger one between `stat` and read: `too_large`, never read past the limit (R16).
 - A document revised A, B, then back to A: A is current again (`restored`), rows citing B block the next
   confirmation, a confirmation citing B is stale (R5, R12).
 - The audit write is slow or fails: nothing is active until it succeeds (R4); a confirmation that lost the race
   while waiting is abandoned and reported (R11).
 - A neighbour rule with a distance condition next to a cleared pair rule: `undetermined`, never `compatible` (R13).
-- Vocabulary edited after a confirmation: ids still resolve; a removed id makes its rows unreachable by the check,
-  and the next confirmation is refused (`unknown_activity`) until the rows are fixed.
+- Vocabulary edited after a confirmation: the confirmation is stale (R5); a removed id also makes the next
+  confirmation refuse (`unknown_activity`) until the rows citing it are fixed.
 - The vocabulary file is malformed: `load_vocabulary` refuses it, `health()` is `down`, checks raise rather than
   answering from a partial vocabulary.
 
@@ -907,8 +974,8 @@ unread pages) has a test.
 
 ## Interaction surface
 
-- **Contracts consumed:** `dalila_data.contract` (`get_zone`, `zone_documents`, `get_lot`), `audit.contract`
-  (`AuditEvent`, `SourceRef`, `Validation`, `record`, `existing_keys`, `AuditWriteFailed`). Neither changes. No
+- **Contracts consumed:** `dalila_data.contract` (`get_zone`, `list_zones`, `zone_documents`, `get_lot`), `audit.contract`
+  (`AuditEvent`, `SourceRef`, `Validation`, `record`, `AuditWriteFailed`, `AuditRejected`). Neither changes. No
   other module consumes `dalila_activities` yet; #26 (domain tools), #30 (conversation) and the agent will call
   `check_activity` and `check_neighbours` through the contract later.
 - **Merged neighbours:** #140 (`dalila_sources`) and #141 (`dalila_tools`) are on the base. This plan appends after
@@ -971,12 +1038,11 @@ No question is open; nothing below blocks implementation.
 ## Verification
 
 1. From `platform/`: `lint-imports` and `pytest -rs` (CI with `AFI_TESTS_FORBID_SKIPS=1` and Postgres).
-2. Real path with an invented PDF: put a PDF with a few invented clauses in a folder, set
-   `DALILA_ACTIVITIES_DOCUMENTS_DIR`, name the file after the final component of a synthetic zone document's stored
-   name, and run `python -m modules.dalila_activities extract --zone N --document-id ID` on a zone of the synthetic
-   Dalila data (its document types are not `cahier_charges`, hence `--document-id`); sign in as `dalila_admin`, `GET /dalila/activities/zone?zone_code=N`,
-   confirm with the fingerprint, then `GET /dalila/activities/check?zone_code=N&activity=...` returns the status
-   with the quoted clause; `GET /audit/events` (as `director_general`) shows the confirmation.
+2. The user path on invented data is `app/tests/test_dalila_activities_end_to_end.py` (U11): invented documents
+   with real extensions (PDF, JPEG, DOC) in a temporary folder, matched to document records written by the test,
+   extracted, reviewed and confirmed over HTTP by a `dalila_admin`, then checked, with the audit entry inspected.
+   `dalila_data`'s synthetic document names have no extension and are not used. The same path on the real import
+   and the real files is follow-up F4.
 3. Regression signals: a check answering anything but `not_confirmed` for an unconfirmed zone; a row whose quote
    is not on its page; an audit event carrying a quote or a name; `test_access.py` count failing after a merge
    (resolve by summing).
@@ -1042,3 +1108,50 @@ rulings 1 to 7 of 28 Nov.
 
 **Could not be checked:** behaviour on the real specifications (absent, ruling 27-1); the planned tests themselves,
 since the module does not exist yet.
+
+### Round 2 (final)
+
+Codex `gpt-6.1-sol` at effort `max`, read-only, on commit `b67f771`. Under the two-round cap there is no third
+round: the decision-maker ruled on every finding (rulings R1 to R6 of round 2, 28 Nov) and this revision writes
+them in. **Accepted risk: this revision is not re-audited.** The build starts from it, so the implementers, the
+gates and the spec audit after the build are the remaining checks on these changes.
+
+- **Audit verdict:** SOUND WITH FIXES.
+- **Red team verdict:** DO NOT IMPLEMENT (a vocabulary change bypassed confirmation).
+
+**Raised and fixed, per ruling:**
+
+- *Round-2 ruling R1, vocabulary bypasses confirmation (red team, blocker).* Correct: staleness looked at document
+  versions only. R5 now also makes a confirmation stale when the current vocabulary fingerprint differs from the
+  one it was confirmed on; both checks answer `not_confirmed` with `stale_because`. Test: U8
+  `test_vocabulary_change_makes_the_confirmation_stale`, the red team's case (a term moved from a forbidden id to an
+  allowed id answers `not_confirmed`, never `allowed`).
+- *Ruling R2, concurrent confirmations and attribution (both).* Correct: reusing a pending attempt across calls let
+  the stored confirmer and the audit actor differ, and let a late caller abandon a confirmation that had been
+  activated. Now (R4, R11, R17) every call creates its own attempt with its reviewer and a nonce in the audit key; no
+  attempt is reused or changed by another call; the audit entry is built from the attempt record; a failed audit
+  write marks the attempt `audit_failed`; at activation, an attempt whose fingerprint is already the active one is
+  closed as `already_confirmed`, with no abandonment entry and nothing else changed. Closing it with that state is
+  my reading of "nothing changes": the active confirmation and the rows are untouched, and the late attempt does not
+  stay pending forever. Tests: store cases `test_begin_always_creates_a_new_attempt`,
+  `test_activate_same_fingerprint_as_active_is_already_confirmed`, `test_fail_marks_only_a_pending_attempt`; U7
+  `test_b_confirms_after_a_audit_failure`, `test_concurrent_same_fingerprint_one_active`,
+  `test_retry_after_audit_failure_is_a_new_attempt`.
+- *Ruling R3, cross-zone filename collision (red team).* Correct. R10 now checks ambiguity across every document
+  record of every zone and type, through a new `ZoneDirectory.all_documents()` (U1 Protocol, U5 adapter over
+  `dalila_data`'s `list_zones` and `zone_documents`). A resolved path must also be a regular file. Test: U9
+  `test_same_final_component_in_two_zones_is_ambiguous`.
+- *Ruling R4, byte limit (red team).* Correct: `stat` does not bound the read. R16: one opened file, `read(limit +
+  1)`, refuse when more arrives; `stat` stays as a fast path. Test: U9 `test_file_growing_after_stat_is_too_large`
+  with an injected opener.
+- *Ruling R5, verification on synthetic data (audit).* Correct: the synthetic stored names have no extension, so
+  `unsupported_format`. Verification now runs U11's new `app/tests/test_dalila_activities_end_to_end.py` on invented
+  PDF, JPEG and DOC files in a temporary folder, matched to records written by the test.
+- *Ruling R6, missing refusal tests (audit).* Added to U7: `test_confirm_refuses_a_row_whose_vocabulary_id_was_removed`,
+  `test_confirm_refuses_an_unread_document_unless_accepted`.
+
+**Units and waves:** U5 gains `all_documents`; U11 gains the end-to-end test file (five files) and already runs
+last. No dependency edge changed, so the waves stay: 1: U1; 2: U2, U3, U4, U5, U12; 3: U6, U7, U8; 4: U9, U10;
+5: U11.
+
+**Raised and rejected:** none. **BLOCKING:** none; every ruling can be built as stated.
