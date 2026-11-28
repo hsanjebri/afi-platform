@@ -157,3 +157,47 @@ def test_no_float_in_module():
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             assert not (isinstance(node, ast.Name) and node.id == "float"), path.name
             assert not (isinstance(node, ast.Constant) and isinstance(node.value, float)), path.name
+
+
+def test_quantity_is_not_amount():
+    from modules.proc_legal_assistant.parsing import read_amount
+    for question in ("acquérir 50 ordinateurs", "L'AFI souhaite acquérir 50 ordinateurs. Aide-moi à préparer ce marché.",
+                     "شراء 50 حاسوبا", "شراء ٥٠ حاسوب", "acquérir 1 200 pièces", "20 postes de travail"):
+        assert read_amount(question) == (None, None), question
+        assert amount(question) == (None, None), question
+
+
+def test_quantity_and_amount():
+    from modules.proc_legal_assistant.parsing import read_amount
+    assert read_amount("50 ordinateurs pour 150 000 DT") == (Decimal("150000"), None)
+    assert amount("50 ordinateurs pour 150 000 DT") == (Decimal("150000"), None)
+
+
+def test_unmarked_amount_next_to_a_quantity_stays_the_amount():
+    from modules.proc_legal_assistant.parsing import read_amount
+    assert read_amount("50 ordinateurs, budget 150000") == (Decimal("150000"), None)
+
+
+def test_marked_number_before_noun_stays_amount():
+    from modules.proc_legal_assistant.parsing import read_amount
+    assert read_amount("150 000 DT d'ordinateurs") == (Decimal("150000"), None)
+    assert read_amount("150000 DT ordinateurs") == (Decimal("150000"), None)  # the mark beats the noun
+    assert read_amount("150 000 d'ordinateurs") == (Decimal("150000"), None)
+
+
+def test_reference_digits_are_not_read_as_amount():
+    from modules.proc_legal_assistant.parsing import read_amount
+    assert read_amount("lot 2 pour 150 000 DT") == (Decimal("150000"), None)
+    assert read_amount("marché 12 pour 150 000") == (Decimal("150000"), None)
+
+
+def test_read_quantity():
+    from modules.proc_legal_assistant.parsing import read_quantity
+    assert read_quantity("acquérir 50 ordinateurs") == 50
+    assert read_quantity("٥٠ حاسوب") == 50
+    assert read_quantity("شراء 50 حاسوبا") == 50
+    assert read_quantity("1 200 pièces") == 1200
+    assert read_quantity("50 ordinateurs et 20 imprimantes") is None
+    assert read_quantity("50 ordinateurs et 50 imprimantes") == 50  # one distinct count
+    assert read_quantity("pour 150 000 DT") is None
+    assert read_quantity("150 000 DT") is None
