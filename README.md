@@ -80,6 +80,20 @@ Puis ouvrir http://localhost:8000 (redirige vers la documentation interactive `/
 | Voix (ébauche) | `uvicorn app.voice:app --app-dir platform --port 8001` |
 | CLI Rassed | `rassed import-afi`, `rassed alerts [--stored]`, `rassed ack`, `rassed record-step`, `rassed or-demo 10 11 12`, `rassed or-backtest` |
 
+## Pile Docker complète
+
+```bash
+cp .env.example .env
+docker compose up -d --wait
+docker compose run --rm load
+docker compose down
+```
+
+Ordre : démarrer la pile (postgres, redis, fuseki, api, worker, voix, web), charger les données (jeu
+synthétique « simulé » si aucun dossier AFI n'est monté), arrêter (`docker compose down -v` efface aussi les
+volumes). L'interface web est sur http://localhost:3000, l'API sur http://localhost:8000. La pile démarre sans
+clé de fournisseur de modèle. Détails, santé des services, images et limites : [docs/docker.md](docs/docker.md).
+
 ## Bus d'événements
 
 Le code publie et s'abonne sur `kernel.events.bus` ; les modules n'importent que `kernel.events`.
