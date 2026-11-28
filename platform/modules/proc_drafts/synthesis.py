@@ -15,12 +15,13 @@ from typing import TYPE_CHECKING, Any
 
 from modules.proc_drafts import service
 from modules.proc_drafts.contract import Draft, DraftCalculation, DraftRejected
+from modules.proc_or import contract as or_contract
 
 if TYPE_CHECKING:
     from modules.proc_or.contract import ORSettings
 
 OR_SETTINGS: ORSettings | None = None   # passed to every proc_or call; tests lower `n_runs`
-CRITICAL_THRESHOLD = 0.5                # the briefing's threshold, also the default of `save_all`
+CRITICAL_THRESHOLD = or_contract.CRITICAL_THRESHOLD   # the one rule, from proc_or; default of `save_all` too
 MAX_LINES = 10                          # critical lots listed (the briefing's cap)
 MAX_UNCOMPUTED = 10                     # non-computable lot labels listed
 MAX_ALERTS = 10                         # alerts listed
@@ -79,11 +80,6 @@ SAVE_STATUS_FR = {
 }
 
 
-def _lot_sort_key(lot_id: str) -> tuple[int, int]:
-    head, _, tail = lot_id.partition(".")
-    return (int(head) if head.isdigit() else 0, int(tail) if tail.isdigit() else 0)
-
-
 def _label(n: int, lot_id: str) -> str:
     return f"AO {n}" + (f", lot {lot_id.split('.', 1)[1]}" if "." in lot_id else "")
 
@@ -100,7 +96,7 @@ def _open_lots(or_contract, tenders) -> list[tuple[str, int, Any, str | None]]:
     for lot in tenders:
         if lot.status in or_contract.OPEN_STATUSES:
             tender_of.setdefault(lot.id, lot.n)
-    ids = sorted(tender_of, key=_lot_sort_key)
+    ids = sorted(tender_of, key=or_contract.lot_sort_key)
     opened: list[tuple[str, int, Any, str | None]] = []
     as_of: date | None = None
     for start in range(0, len(ids), or_contract.MAX_LOTS_PER_CALL):
@@ -125,7 +121,7 @@ def _open_lots(or_contract, tenders) -> list[tuple[str, int, Any, str | None]]:
 
 
 def _is_critical(risk) -> bool:
-    return risk.risk is not None and (risk.risk >= CRITICAL_THRESHOLD or "expired" in risk.flags)
+    return or_contract.is_critical(risk, CRITICAL_THRESHOLD)
 
 
 def _step_text(step: str | None) -> str:
@@ -190,10 +186,8 @@ def build_fields(as_of: date) -> dict[str, Any]:
     step_of = {lot_id: step for lot_id, _, risk, step in opened if risk is not None}
     computed = [risk for _, _, risk, _ in opened if risk is not None]
     uncomputed = sorted(((lot_id, n) for lot_id, n, risk, _ in opened if risk is None),
-                        key=lambda item: _lot_sort_key(item[0]))
-    critical = sorted((r for r in computed if _is_critical(r)),
-                      key=lambda r: (-r.risk, r.days_left if r.days_left is not None else 10 ** 9,
-                                     _lot_sort_key(r.lot_id)))
+                        key=lambda item: or_contract.lot_sort_key(item[0]))
+    critical = or_contract.rank_critical(computed, CRITICAL_THRESHOLD)
     shown = critical[:MAX_LINES]
     listed = [{"lot_id": r.lot_id, "lot": _label(r.n, r.lot_id), "risk_display": r.risk_display,
                "simulated": r.simulated, "expired": "expired" in r.flags, "j120": _iso(r.j120),

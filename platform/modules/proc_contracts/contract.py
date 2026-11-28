@@ -423,6 +423,13 @@ class AlertHistoryEntry(BaseModel):
     note: str | None = None          # French
 
 
+class AlertChange(BaseModel):
+    """One stored alert the day's sync raised or moved to a new level: what a morning message is about."""
+    alert: StoredAlert
+    action: Literal["raised", "level_changed"]
+    at: datetime
+
+
 class AlertSyncReport(BaseModel):
     as_of: date
     active: int                      # alerts active on as_of
