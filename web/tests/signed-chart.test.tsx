@@ -132,6 +132,18 @@ describe("SignedChart", () => {
     expect(html).toMatch(/class="finding">4 lots approuvés sans date de signature/);
   });
 
+  it("shows the plan lines without a publish month only when there are some", () => {
+    expect(render(series(), "fr")).not.toContain("mois de publication");
+    expect(render(series({ plan_lines_without_publish_month: 1 }), "fr")).toContain(
+      "1 ligne du plan sans mois de publication",
+    );
+    expect(render(series({ plan_lines_without_publish_month: 3 }), "fr")).toContain(
+      "3 lignes du plan sans mois de publication",
+    );
+    expect(render(series({ plan_lines_without_publish_month: 2 }), "ar")).toContain("سطران من المخطط بلا شهر نشر");
+    expect(render(series(), "ar")).not.toContain("بلا شهر نشر");
+  });
+
   it("test_rtl_first_month_is_to_the_right_of_the_last", () => {
     const rtl = pointsOf(render(series(), "ar"), "signed");
     expect(rtl[0][0]).toBeGreaterThan(rtl[3][0]);

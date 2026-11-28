@@ -148,6 +148,19 @@ describe("Watchlist", () => {
     expect(html).toContain("risque non calculé, simulation en échec");
   });
 
+  it("labels an expired row risk as simulated and shows nothing when it is null", () => {
+    const expired = { band: "expired" as WatchBand, risk_status: "expired" as RiskStatus, risk: 1 };
+    for (const locale of ["fr", "ar"] as const) {
+      const html = render(data([row(1, { ...expired, risk_display: "100 %" })]), locale);
+      const label = catalogues[locale].charts.simulated;
+      expect(html).toContain(`<span class="watch-risk">100 % (${label})</span>`);
+      expect(rowCellsFromHtml(html, "lot-1")[6]).toBe(`100 % (${label})`);
+      const none = render(data([row(1, { ...expired, risk: null, risk_display: null })]), locale);
+      expect(none).not.toContain("watch-risk");
+      expect(rowCellsFromHtml(none, "lot-1")[6]).toBe("");
+    }
+  });
+
   it("restricted rows show no risk", () => {
     const html = render(
       data([row(1, { risk_status: "restricted", risk: null, risk_display: null, risk_label: null })]),

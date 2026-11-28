@@ -23,7 +23,9 @@ function lotLabel(row: { n: number; lot_index: number | null; reference: string 
 
 function riskText(row: WatchRow, t: Translator): string {
   if (row.risk_status === "restricted") return "";
-  if (row.risk_status === "computed") return `${row.risk_display ?? ""} (${t("charts.simulated")})`.trim();
+  if (row.risk_status === "computed" || row.risk_status === "expired") {
+    return row.risk_display ? `${row.risk_display} (${t("charts.simulated")})` : "";
+  }
   if (row.risk_status === "simulation_failed") {
     return `${t("charts.riskNotComputed")}, ${t("charts.reasons.simulation_failed")}`;
   }

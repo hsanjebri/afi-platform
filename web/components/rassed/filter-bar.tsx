@@ -29,6 +29,7 @@ const INVALID_LABELS: Record<string, string> = {
   zone: "zone",
   procedure: "procedure",
   directorate: "directorate",
+  step: "step",
 };
 
 function optionLabel(option: FilterOption, t: Translate): string {

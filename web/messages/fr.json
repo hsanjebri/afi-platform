@@ -291,6 +291,7 @@
       "zone": "Zone",
       "procedure": "Procédure",
       "directorate": "Direction",
+      "step": "Étape",
       "all": "Tous",
       "unset": "Non renseigné",
       "apply": "Appliquer",
@@ -348,6 +349,7 @@
       "unitNote": "Nombre cumulé de lots par mois, mois du plan annuel et dates de suivi AFI.",
       "consultationsExcluded": "{count, plural, one {# consultation exclue du plan} other {# consultations exclues du plan}}",
       "withoutMonth": "{count, plural, one {# ligne du plan sans mois prévu} other {# lignes du plan sans mois prévu}}",
+      "withoutPublishMonth": "{count, plural, one {# ligne du plan sans mois de publication} other {# lignes du plan sans mois de publication}}",
       "unlinkedExcluded": "{count, plural, one {# ligne du plan sans lien avec le suivi, exclue} other {# lignes du plan sans lien avec le suivi, exclues}}",
       "approvedWithoutSignature": "{count, plural, one {# lot approuvé sans date de signature suivie} other {# lots approuvés sans date de signature suivie}}",
       "columns": {
@@ -384,6 +386,7 @@
       "early": "en avance",
       "onTime": "à l’heure",
       "missingPlanned": "{count, plural, one {# ligne sans mois prévu} other {# lignes sans mois prévu}}",
+      "missingActual": "{count, plural, one {# ligne dont l’étape n’a jamais été atteinte} other {# lignes dont l’étape n’a jamais été atteinte}}",
       "overdueNotStarted": "{count, plural, one {# étape prévue, pas encore commencée} other {# étapes prévues, pas encore commencées}}",
       "monthsLate": "{months, plural, one {+# mois} other {+# mois}}",
       "columns": {
