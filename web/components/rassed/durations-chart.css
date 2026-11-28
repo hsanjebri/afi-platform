@@ -26,7 +26,7 @@
 }
 
 .durations-chart svg text.tick {
-  fill: var(--text-muted);
+  fill: #9a9ea5;
   font-size: 11px;
 }
 
@@ -34,26 +34,42 @@
   font-weight: 700;
 }
 
-.durations-chart .dot {
-  fill: var(--afi-blue);
+.durations-chart .grid {
+  stroke: #eef0f3;
+  stroke-width: 1;
 }
 
+.durations-chart .dot {
+  fill: #fff;
+  stroke: var(--afi-navy);
+  stroke-width: 2;
+}
+
+/* Interquartile box: soft light-blue bar with rounded ends; median as a firm navy tick */
 .durations-chart .range {
-  fill: var(--afi-blue);
-  fill-opacity: 0.35;
-  stroke: var(--afi-blue);
+  fill: var(--afi-light-blue);
+  fill-opacity: 0.22;
+  stroke: var(--afi-light-blue);
   stroke-width: 1;
+  rx: 5px;
 }
 
 .durations-chart .whisker,
 .durations-chart .whisker-cap {
-  stroke: var(--text-muted);
-  stroke-width: 1;
+  stroke: #c3c8cf;
+  stroke-width: 1.5;
+  stroke-linecap: round;
 }
 
 .durations-chart .median {
-  stroke: var(--fir-deep);
-  stroke-width: 2.5;
+  stroke: var(--afi-navy);
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+
+.durations-chart .duration-row text.label {
+  fill: #4a4f57;
+  font-weight: 600;
 }
 
 .durations-chart .durations-anomalies {

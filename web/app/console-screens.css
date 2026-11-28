@@ -1,0 +1,874 @@
+/*
+ * Console screens (kata w6gb, pass 3): full-width screens, the key-figure card, chart polish, and the
+ * Sauver and Exécution screens rebuilt as template cards. Loaded after console-kit.css.
+ */
+
+/* ---------- Full width ---------- */
+.content,
+.workspace .exec,
+.workspace .save,
+.workspace .planner,
+.workspace .register {
+  max-width: none;
+}
+
+/* ---------- Filters: the whole form is one card, the count sits under the buttons ---------- */
+.dashboard .filter-bar {
+  padding: 1.25rem 1.5rem;
+  border-radius: var(--radius-panel);
+  background: var(--white);
+}
+
+.dashboard .filter-bar fieldset {
+  padding: 0;
+  border-radius: 0;
+  background: none;
+}
+
+.dashboard .filter-bar legend {
+  margin-block-end: 0.85rem;
+}
+
+.dashboard .filter-count {
+  margin-block-start: 0.85rem;
+  padding-block-start: 0.85rem;
+  border-block-start: 1px solid #edf0f3;
+  font-size: 0.78rem;
+  color: var(--ink-soft);
+}
+
+/* ---------- Key figures: one white card, four stat blocks with tinted icon tiles ---------- */
+.dashboard .ledger {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0;
+  padding: 1.5rem;
+  border-radius: var(--radius-panel);
+  background: var(--white);
+}
+
+.dashboard .ledger-cell,
+.dashboard .ledger-cell:first-child {
+  display: grid;
+  grid-template-columns: 3rem minmax(0, 1fr);
+  grid-template-rows: auto auto auto;
+  column-gap: 1rem;
+  row-gap: 2px;
+  align-content: center;
+  padding: 0.25rem 1.5rem;
+  border-inline-start: 1px solid #edf0f3;
+}
+
+.dashboard .ledger-cell:first-child {
+  padding-inline-start: 0;
+  border-inline-start: 0;
+}
+
+.dashboard .stat-icon {
+  grid-row: 1 / 4;
+  align-self: center;
+  display: grid;
+  place-items: center;
+  width: 3rem;
+  height: 3rem;
+  border-radius: 10px;
+  background: var(--stat-bg);
+  color: var(--stat-fg);
+}
+
+.dashboard .stat-navy {
+  --stat-bg: var(--badge-navy-bg);
+  --stat-fg: var(--afi-navy);
+}
+
+.dashboard .stat-blue {
+  --stat-bg: var(--badge-blue-bg);
+  --stat-fg: #0a86ad;
+}
+
+.dashboard .stat-orange {
+  --stat-bg: var(--badge-orange-bg);
+  --stat-fg: var(--afi-orange);
+}
+
+.dashboard .stat-red {
+  --stat-bg: var(--badge-red-bg);
+  --stat-fg: var(--afi-red);
+}
+
+.dashboard .ledger-label,
+.dashboard .ledger-cell .counter,
+.dashboard .ledger-hint {
+  grid-column: 2;
+}
+
+.dashboard .ledger-label {
+  grid-row: 1;
+}
+
+.dashboard .ledger-cell .counter {
+  grid-row: 2;
+  line-height: 1.15;
+}
+
+.dashboard .ledger-hint {
+  grid-row: 3;
+  font-size: 0.75rem;
+}
+
+/* The expired-offers block keeps its running red frame, now inside the card */
+.dashboard .ledger-cell-watched {
+  margin-block: -0.5rem;
+  padding: 0.75rem 1.25rem;
+  border-radius: var(--radius-panel);
+  background: #fff7f4;
+}
+
+.dashboard .ledger-missing {
+  grid-column: 1 / -1;
+  margin-block-start: 1rem;
+}
+
+/* ---------- Expiry timeline ---------- */
+.workspace .tl-grid {
+  stroke: #eef0f3;
+}
+
+.workspace .tl-bar {
+  fill: var(--afi-navy);
+}
+
+.workspace .tl-band {
+  fill: var(--afi-light-blue);
+  fill-opacity: 0.22;
+  stroke: var(--afi-light-blue);
+  stroke-width: 1;
+  rx: 3px;
+}
+
+.workspace .tl-band-after,
+.workspace .tl-overrun {
+  stroke: #f08a68;
+}
+
+.workspace .tl-hatch-line {
+  stroke: #f08a68;
+  stroke-width: 1.5;
+}
+
+.workspace .tl-hatch-ground {
+  fill: #fff4f0;
+}
+
+.workspace .tl-p50 {
+  stroke: var(--afi-navy-deep);
+}
+
+.workspace .tl-today {
+  stroke: var(--afi-red);
+  stroke-width: 1.5;
+}
+
+.workspace .tl-svg .datum {
+  fill: var(--afi-red);
+}
+
+.workspace .tl-legend {
+  gap: 0.4rem 1.25rem;
+  margin-block-start: 0.85rem;
+  font-size: 0.75rem;
+  color: var(--ink-soft);
+}
+
+.workspace .tl-key {
+  border-radius: 3px;
+}
+
+.workspace .tl-key-bar {
+  background: var(--afi-navy);
+}
+
+.workspace .tl-key-band {
+  background: rgba(4, 180, 227, 0.22);
+  border-color: var(--afi-light-blue);
+}
+
+.workspace .tl-key-after,
+.workspace .tl-key-overrun {
+  border-color: #f08a68;
+  background: repeating-linear-gradient(45deg, #f08a68 0 1.5px, #fff4f0 1.5px 4.5px);
+}
+
+.workspace .tl-key-today {
+  border-inline-start-color: var(--afi-red);
+  border-radius: 0;
+}
+
+/* Plan gaps across the full width: chart on the start side, its reasons and notes beside it */
+.workspace .tile-full .plan-gap {
+  grid-template-columns: minmax(0, 52rem) minmax(16rem, 1fr);
+  column-gap: 2.5rem;
+  align-items: start;
+}
+
+.workspace .tile-full .plan-gap > :is(figcaption, .plan-gap-steps, .data-table) {
+  grid-column: 1 / -1;
+}
+
+.workspace .tile-full .plan-gap > svg {
+  grid-column: 1;
+  grid-row: 3 / span 3;
+  max-width: none;
+}
+
+.workspace .tile-full .plan-gap > ul {
+  grid-column: 2;
+  columns: auto;
+  padding: 1rem 1.25rem 1rem 2.25rem;
+  border-radius: var(--radius-panel);
+  background: var(--canvas);
+  font-size: 0.8rem;
+}
+
+.workspace .tile-full .plan-gap > .plan-gap-reasons {
+  grid-row: 3;
+}
+
+.workspace .tile-full .plan-gap > .plan-gap-notes {
+  grid-row: 4;
+}
+
+/* Line chart: keep it at a readable height on very wide screens */
+.workspace .tile .signed-chart svg {
+  max-height: 22rem;
+}
+
+@media (max-width: 80rem) {
+  .workspace .tile-full .plan-gap {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .workspace .tile-full .plan-gap > :is(svg, ul) {
+    grid-column: 1;
+    grid-row: auto;
+  }
+}
+
+.workspace .tile :is(.tl-snapshot, .unit-note, .durations-anomalies, .chart-notes) {
+  color: var(--ink-soft);
+}
+
+/* ---------- Accordion (hypotheses): bordered block, header row, chevron at the end ---------- */
+.workspace .plan-assumptions {
+  margin: 0;
+  border: 1px solid #e6e9ed;
+  border-radius: var(--radius-panel);
+  background: var(--white);
+  overflow: hidden;
+}
+
+.workspace .plan-assumptions > summary {
+  display: flex;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 3.25rem;
+  padding: 0 1.25rem;
+  border: 0;
+  border-radius: 0;
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+
+.workspace .plan-assumptions > summary::before {
+  display: none;
+}
+
+.workspace .plan-assumptions > summary::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-inline-end: 2px solid var(--ink-soft);
+  border-block-end: 2px solid var(--ink-soft);
+  transform: rotate(45deg);
+  transition: transform 150ms ease;
+}
+
+.workspace .plan-assumptions[open] > summary {
+  border-block-end: 1px solid #edf0f3;
+  color: var(--fir);
+}
+
+.workspace .plan-assumptions[open] > summary::after {
+  transform: rotate(-135deg);
+}
+
+.workspace .plan-assumptions > :not(summary) {
+  margin: 0;
+  padding: 1rem 1.25rem 1.1rem 2.5rem;
+  color: var(--ink-soft);
+  font-size: 0.82rem;
+}
+
+/* ---------- Sauver ---------- */
+.workspace .save {
+  display: grid;
+  gap: 1.5rem;
+}
+
+.workspace .save-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  justify-self: start;
+  min-height: 2.2rem;
+  padding: 0 0.9rem;
+  border: 1px solid #dfdfdf;
+  border-radius: var(--radius-control);
+  background: var(--white);
+  color: var(--ink);
+  text-decoration: none;
+}
+
+html[dir="rtl"] .workspace .save-back .console-icon {
+  transform: scaleX(-1);
+}
+
+.workspace .save-head h2 {
+  margin: 0 0 0.25rem;
+  font-size: 1.4rem;
+  font-weight: 800;
+}
+
+.workspace .save-lot {
+  display: grid;
+  gap: 1rem;
+  border-inline-start: 4px solid var(--save-tone, var(--afi-navy));
+}
+
+.workspace .save-lot.status-cannot_save,
+.workspace .save-lot.status-expired {
+  --save-tone: var(--afi-red);
+}
+
+.workspace .save-lot.status-saved {
+  --save-tone: var(--afi-green);
+}
+
+.workspace .save-lot-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding-block-end: 1rem;
+  border-block-end: 1px solid #edf0f3;
+}
+
+.workspace .save-lot-head h3 {
+  margin: 0;
+  font-size: 1.1rem;
+  font-weight: 800;
+}
+
+.workspace .save-now {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.8rem;
+  color: var(--ink-soft);
+}
+
+.workspace .save-verdict {
+  margin: 0;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.workspace .risk-meter {
+  display: inline-block;
+  width: 7rem;
+  height: 6px;
+  border-radius: 7px;
+  background: #e9ecef;
+  overflow: hidden;
+  vertical-align: middle;
+}
+
+.workspace .risk-meter > span {
+  display: block;
+  height: 100%;
+  border-radius: 7px;
+  background: var(--afi-green);
+}
+
+.workspace .risk-meter.risk-watch > span {
+  background: var(--afi-orange);
+}
+
+.workspace .risk-meter.risk-high > span {
+  background: var(--afi-red);
+}
+
+.workspace .risk-meter.risk-none > span {
+  background: #c3c8cf;
+}
+
+/* Options: a row of cards; the first is the recommended order of work */
+.workspace .save-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr));
+  gap: 1rem;
+}
+
+.workspace .save-option {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 1.1rem 1.25rem;
+  border: 1px solid #e6e9ed;
+  border-radius: var(--radius-panel);
+  background: var(--white);
+}
+
+.workspace .save-option:first-child {
+  border-color: var(--afi-navy);
+  box-shadow: inset 0 3px 0 var(--afi-navy);
+}
+
+.workspace .save-options-attempt .save-option {
+  border-color: #f3c3b3;
+  box-shadow: none;
+}
+
+.workspace .save-option-name {
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+
+.workspace .save-actions {
+  margin: 0;
+  padding-inline-start: 1.1rem;
+  color: var(--ink);
+  font-size: 0.85rem;
+  line-height: 1.55;
+}
+
+.workspace .save-after {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-block-start: auto;
+  padding-block-start: 0.75rem;
+  border-block-start: 1px solid #edf0f3;
+  font-size: 0.78rem;
+  color: var(--ink-soft);
+}
+
+.workspace .save-date {
+  flex-basis: 100%;
+}
+
+/* Out-of-model ideas: a soft blue callout with a lightbulb */
+.workspace .save-alternatives {
+  padding: 1rem 1.25rem;
+  border-radius: var(--radius-panel);
+  background: #f2f8fc;
+}
+
+.workspace .save-alternatives h4 {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0 0 0.5rem;
+  font-size: 0.9rem;
+  color: var(--fir);
+}
+
+.workspace .save-alternatives ul {
+  margin: 0 0 0.5rem;
+  padding-inline-start: 2.1rem;
+  font-size: 0.85rem;
+}
+
+.workspace :is(.save-alt-label, .save-count, .save-simulated) {
+  margin: 0;
+  font-size: 0.75rem;
+  color: var(--ink-faint);
+}
+
+/* ---------- Exécution ---------- */
+.workspace .exec {
+  display: grid;
+  gap: 1.5rem;
+}
+
+.workspace .exec-head h2 {
+  margin: 0 0 0.25rem;
+  font-size: 1.4rem;
+  font-weight: 800;
+}
+
+.workspace .exec-lede {
+  max-width: 70ch;
+  margin: 0;
+}
+
+.workspace .exec-grid {
+  grid-template-columns: minmax(17rem, 22rem) minmax(0, 1fr);
+  gap: 1.5rem;
+}
+
+.workspace .exec-side {
+  display: grid;
+  gap: 1.5rem;
+  align-content: start;
+}
+
+.workspace :is(.exec-ask, .exec-typed) h3 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin: 0 0 1rem;
+  font-size: 1rem;
+  font-weight: 800;
+}
+
+/* Sample contracts as a list group */
+.workspace .exec-samples {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.workspace .exec-samples a {
+  grid-template-columns: 2.25rem 2.75rem minmax(0, 1fr);
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.6rem 0.5rem;
+  border: 0;
+  border-radius: var(--radius-control);
+  font-size: 0.8rem;
+  color: var(--ink-soft);
+}
+
+.workspace .exec-sample-icon {
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 8px;
+  background: var(--canvas);
+  color: var(--ink-soft);
+}
+
+.workspace .exec-ref {
+  font-weight: 800;
+  color: var(--ink);
+}
+
+@media (hover: hover) {
+  .workspace .exec-samples a:hover {
+    background: var(--canvas);
+  }
+}
+
+.workspace .exec-samples a[aria-current="true"] {
+  background: var(--navy-tint);
+  color: var(--fir);
+}
+
+.workspace .exec-samples a[aria-current="true"] .exec-sample-icon {
+  background: var(--afi-navy);
+  color: var(--white);
+}
+
+.workspace .exec-samples a[aria-current="true"] .exec-ref {
+  color: var(--fir);
+}
+
+.workspace .exec-form {
+  gap: 1rem;
+}
+
+.workspace .exec-form label {
+  display: grid;
+  gap: 0.45rem;
+}
+
+.workspace .exec-form input {
+  width: 100%;
+  max-width: none;
+}
+
+.workspace .ruler-time span {
+  white-space: nowrap;
+}
+
+.workspace .save-option-name {
+  text-align: start;
+}
+
+/* Result card */
+.workspace .exec-result {
+  min-width: 0;
+}
+
+.workspace .exec-result-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-block-end: 1.1rem;
+  border-block-end: 1px solid #edf0f3;
+}
+
+.workspace .exec-result-head h3 {
+  margin: 0;
+  font-size: 1.6rem;
+  font-weight: 800;
+}
+
+.workspace .exec-result-head p {
+  margin: 0;
+  color: var(--ink-soft);
+}
+
+.workspace .exec-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) minmax(16rem, 1fr);
+  gap: 1.75rem;
+  margin-block-start: 1.25rem;
+}
+
+.workspace .exec-main {
+  display: grid;
+  gap: 1.25rem;
+  align-content: start;
+  min-width: 0;
+}
+
+.workspace .exec-aside {
+  display: grid;
+  gap: 1rem;
+  align-content: start;
+}
+
+/* Ruler: thinner and rounded, like the template progress bars */
+.workspace .ruler {
+  margin: 0;
+}
+
+.workspace .ruler-track {
+  height: 1.1rem;
+  margin-block: 2rem 0.75rem;
+  border-radius: 7px;
+  background: #e9ecef;
+}
+
+.workspace :is(.ruler-plan, .ruler-progress, .ruler-projected, .ruler-gap) {
+  border-radius: 7px;
+}
+
+.workspace .ruler-progress {
+  inset-block: 0;
+}
+
+.workspace .ruler-legend {
+  gap: 0.4rem 1.25rem;
+  font-size: 0.75rem;
+  color: var(--ink-soft);
+}
+
+/* Three labelled progress bars */
+.workspace .exec-bars {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: 1rem 1.5rem;
+}
+
+.workspace .exec-bar-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-block-end: 0.4rem;
+  font-size: 0.8rem;
+  color: var(--ink-soft);
+}
+
+.workspace .exec-bar-head strong {
+  color: var(--ink);
+}
+
+.workspace .exec-bar-track {
+  height: 6px;
+  border-radius: 7px;
+  background: #e9ecef;
+  overflow: hidden;
+}
+
+.workspace .exec-bar-track > span {
+  display: block;
+  height: 100%;
+  border-radius: 7px;
+  background: var(--bar, var(--afi-navy));
+}
+
+.workspace .bar-safe {
+  --bar: var(--afi-green);
+}
+
+.workspace .bar-watch {
+  --bar: var(--afi-orange);
+}
+
+.workspace .bar-critical {
+  --bar: var(--afi-red);
+}
+
+.workspace .bar-time {
+  --bar: var(--afi-navy);
+}
+
+.workspace .bar-money {
+  --bar: var(--afi-light-blue);
+}
+
+/* Figures as stat tiles */
+.workspace .exec-figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(10.5rem, 1fr));
+  gap: 0.75rem;
+  margin: 0;
+}
+
+.workspace .exec-figures div {
+  padding: 0.85rem 1rem;
+  border: 0;
+  border-radius: var(--radius-panel);
+  background: var(--canvas);
+}
+
+.workspace .exec-figures dt {
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: #999;
+}
+
+.workspace .exec-figures dd {
+  margin: 0.2rem 0 0;
+  font-size: 1.15rem;
+  font-weight: 800;
+  color: var(--ink);
+}
+
+.workspace :is(.exec-rule, .exec-note, .exec-late) {
+  margin: 0;
+  font-size: 0.82rem;
+}
+
+/* Side cards: penalty exposure and recommendations */
+.workspace :is(.exec-exposure, .exec-recos) {
+  padding: 1.1rem 1.25rem;
+  border: 1px solid #e6e9ed;
+  border-radius: var(--radius-panel);
+}
+
+.workspace .exec-exposure {
+  background: #fff7f4;
+  border-color: #f6d3c6;
+}
+
+.workspace .exec-recos {
+  background: #f2f8fc;
+  border-color: #d3e6f3;
+}
+
+.workspace :is(.exec-exposure, .exec-recos) h4 {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin: 0 0 0.75rem;
+  font-size: 0.95rem;
+  font-weight: 800;
+  color: var(--ink);
+}
+
+.workspace .exec-card-icon {
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 8px;
+  background: var(--white);
+}
+
+.workspace .exec-exposure .exec-card-icon {
+  color: var(--afi-red);
+}
+
+.workspace .exec-recos .exec-card-icon {
+  color: var(--afi-navy);
+}
+
+.workspace .exec-exposure p {
+  margin: 0 0 0.4rem;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.workspace .exec-formula {
+  font-size: 0.75rem;
+  font-weight: 400;
+  color: var(--ink-soft);
+}
+
+.workspace .exec-recos ul {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.85rem;
+}
+
+.workspace .exec-foot {
+  margin: 1.25rem 0 0;
+  font-size: 0.75rem;
+  color: var(--ink-faint);
+}
+
+@media (max-width: 72rem) {
+  .workspace .exec-grid,
+  .workspace .exec-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .dashboard .ledger {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: 1.25rem;
+  }
+
+  .dashboard .ledger-cell:nth-child(3) {
+    padding-inline-start: 0;
+    border-inline-start: 0;
+  }
+}
+
+@media (max-width: 40rem) {
+  .dashboard .ledger {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .dashboard .ledger-cell {
+    padding-inline-start: 0;
+    border-inline-start: 0;
+  }
+}

@@ -1,4 +1,5 @@
 import type { CSSProperties } from "react";
+import { ConsoleIcon } from "@/components/console-icons";
 import { getLocale, getTranslations } from "next-intl/server";
 import { Link } from "@/i18n/navigation";
 import { ApiUnavailable, apiGet, apiPost } from "@/lib/api";
@@ -77,6 +78,7 @@ export default async function ExecutionAnalysisScreen({ searchParams }: PageProp
       </header>
 
       <div className="exec-grid">
+        <div className="exec-side">
         <aside className="panel exec-ask" aria-label={t("askLabel")}>
           <h3>
             {t("samplesTitle")} <span className="sample-tag">{t("simulated")}</span>
@@ -88,14 +90,19 @@ export default async function ExecutionAnalysisScreen({ searchParams }: PageProp
                   href={{ pathname: "/rassed/execution", query: { ref: s.ref } }}
                   aria-current={selected === s.ref ? "true" : undefined}
                 >
+                  <span className="exec-sample-icon" aria-hidden="true">
+                    <ConsoleIcon name="contract" size={18} />
+                  </span>
                   <bdi className="exec-ref">{s.ref}</bdi>
                   <span lang="fr">{s.subject}</span>
                 </Link>
               </li>
             ))}
           </ul>
+        </aside>
 
-          <h3>{t("typedTitle")}</h3>
+        <section className="panel exec-typed" aria-labelledby="exec-typed-title">
+          <h3 id="exec-typed-title">{t("typedTitle")}</h3>
           <form className="exec-form" method="get">
             <label>
               <span>{t("fieldProgress")}</span>
@@ -113,7 +120,8 @@ export default async function ExecutionAnalysisScreen({ searchParams }: PageProp
               {t("analyse")}
             </button>
           </form>
-        </aside>
+        </section>
+        </div>
 
         <section className="panel exec-result" aria-live="polite">
           {problem && (
@@ -172,6 +180,8 @@ function Result({
         </div>
       </div>
 
+      <div className="exec-body">
+      <div className="exec-main">
       <figure className="ruler" aria-label={t("rulerAria", { progress: pct(a.physical_progress), time: pct(a.time_consumed) })}>
         <div className="ruler-track">
           <div className="ruler-plan" style={{ width: `${r.end}%` }} />
@@ -193,6 +203,12 @@ function Result({
           {a.projected_total_pct && <span className="key key-projected">{t("legendProjected", { v: pct(a.projected_total_pct) })}</span>}
         </figcaption>
       </figure>
+
+      <div className="exec-bars">
+        <Bar label={t("fieldProgress")} value={a.physical_progress} tone={tone} pct={pct} />
+        <Bar label={t("fieldTime")} value={a.time_consumed} tone="time" pct={pct} />
+        {a.financial_progress !== null && <Bar label={t("financial")} value={a.financial_progress} tone="money" pct={pct} />}
+      </div>
 
       <dl className="exec-figures">
         <div>
@@ -252,8 +268,16 @@ function Result({
         {t(`rule.${a.status}`)} <span className="exec-internal">{t("internal")}</span>
       </p>
 
+      </div>
+
+      <div className="exec-aside">
       <div className="exec-exposure">
-        <h4>{t("exposureTitle")}</h4>
+        <h4>
+          <span className="exec-card-icon" aria-hidden="true">
+            <ConsoleIcon name="money" size={20} />
+          </span>
+          {t("exposureTitle")}
+        </h4>
         {a.exposure.penalty !== null ? (
           <>
             <p>
@@ -273,7 +297,12 @@ function Result({
 
       {a.recommendations.length > 0 && (
         <div className="exec-recos">
-          <h4>{t("recommendationsTitle")}</h4>
+          <h4>
+            <span className="exec-card-icon" aria-hidden="true">
+              <ConsoleIcon name="idea" size={20} />
+            </span>
+            {t("recommendationsTitle")}
+          </h4>
           <ul>
             {a.recommendations.map((rec) => (
               <li key={rec.code}>
@@ -284,7 +313,26 @@ function Result({
         </div>
       )}
 
+      </div>
+      </div>
+
       <p className="exec-foot">{t("foot")}</p>
     </>
+  );
+}
+
+/** One figure as a labelled progress bar (template style); the width is capped at 100 % of the track. */
+function Bar({ label, value, tone, pct }: { label: string; value: string; tone: string; pct: (v: string) => string }) {
+  const width = Math.max(0, Math.min(100, Number(value)));
+  return (
+    <div className={`exec-bar bar-${tone}`}>
+      <div className="exec-bar-head">
+        <span>{label}</span>
+        <strong dir="ltr">{pct(value)}</strong>
+      </div>
+      <div className="exec-bar-track">
+        <span style={{ width: `${width}%` }} />
+      </div>
+    </div>
   );
 }

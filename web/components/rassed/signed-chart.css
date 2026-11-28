@@ -15,17 +15,59 @@
   display: block;
   width: 100%;
   height: auto;
-  max-width: 640px;
+}
+
+/* Legend as coloured dots above the plot, like the template's line charts */
+.signed-chart .chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.35rem 1.1rem;
+  margin: -0.25rem 0 0.25rem;
+  padding: 0;
+  list-style: none;
+  font-size: 0.75rem;
+  color: #6b6f76;
+}
+
+.signed-chart .chart-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.signed-chart .chart-legend li::before {
+  content: "";
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--legend, #17598b);
+}
+
+.signed-chart .legend-planned {
+  --legend: #a3a8b0;
+}
+
+.signed-chart .legend-approved {
+  --legend: #17598b;
+}
+
+.signed-chart .legend-signed {
+  --legend: #04b4e3;
 }
 
 .signed-chart .axis {
-  stroke: currentColor;
-  stroke-opacity: 0.4;
+  stroke: #dfe3e8;
+  stroke-width: 1;
+}
+
+.signed-chart .grid {
+  stroke: #eef0f3;
   stroke-width: 1;
 }
 
 .signed-chart .tick {
-  fill: currentColor;
+  fill: #9a9ea5;
   font-size: 11px;
 }
 
@@ -33,10 +75,12 @@
   fill: none;
   stroke-width: 2.5;
   stroke-linejoin: round;
+  stroke-linecap: round;
 }
 
 .signed-chart .line-planned {
-  stroke: #6b7280;
+  stroke: #a3a8b0;
+  stroke-width: 2;
   stroke-dasharray: 6 4;
 }
 
@@ -45,32 +89,56 @@
 }
 
 .signed-chart .line-signed {
-  stroke: #1a7f4b;
-  stroke-width: 3.5;
+  stroke: #04b4e3;
+  stroke-width: 3;
+}
+
+.signed-chart .fill-stop-approved {
+  stop-color: #17598b;
+}
+
+.signed-chart .fill-stop-signed {
+  stop-color: #04b4e3;
+}
+
+.signed-chart .dot {
+  fill: #fff;
+  stroke-width: 2;
+}
+
+.signed-chart .dot-approved {
+  stroke: #17598b;
+}
+
+.signed-chart .dot-signed {
+  stroke: #04b4e3;
 }
 
 .signed-chart .datum,
 .signed-chart .series-name {
-  fill: currentColor;
+  fill: #4a4f57;
   font-size: 11px;
 }
 
 .signed-chart .datum {
   font-weight: 700;
+  fill: #1f1f1f;
 }
 
 .signed-chart .chart-notes {
-  margin: 0.5rem 0;
+  margin: 0.75rem 0 0.5rem;
   padding-inline-start: 1.25rem;
-  font-size: 0.875rem;
+  font-size: 0.8rem;
+  color: #6b6f76;
 }
 
 .signed-chart .finding {
   font-weight: 600;
+  color: #1f1f1f;
 }
 
 .signed-chart .unit-note {
   margin: 0.5rem 0;
-  font-size: 0.8125rem;
-  opacity: 0.8;
+  font-size: 0.75rem;
+  color: #9a9ea5;
 }

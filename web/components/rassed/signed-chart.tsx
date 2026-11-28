@@ -110,13 +110,42 @@ export function SignedChart({ series, locale, t }: SignedChartProps) {
     <figure className="signed-chart" data-testid="chart-signed" data-dir={dir}>
       <h3 className="chart-title">{t("charts.signed.title")}</h3>
       <p className="chart-heading">{heading}</p>
-      <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} role="img" aria-label={t("charts.signed.title")} data-dir={dir}>
-        <line className="axis" x1={MARGIN_X - 8} x2={WIDTH - MARGIN_X + 8} y1={BOTTOM} y2={BOTTOM} />
-        {[0, top].map((v) => (
-          <text key={v} className="tick" x={yAxisX} y={y(v) + 4} textAnchor={yAnchor}>
-            {formatNumber(v, locale)}
-          </text>
+      <ul className="chart-legend" aria-hidden="true">
+        {LINES.map((line) => (
+          <li key={line.key} className={`legend-${line.key}`}>
+            {t(`charts.signed.${line.key}`)}
+          </li>
         ))}
+      </ul>
+      <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} role="img" aria-label={t("charts.signed.title")} data-dir={dir}>
+        <defs>
+          {(["approved", "signed"] as const).map((key) => (
+            <linearGradient key={key} id={`signed-fill-${key}`} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" className={`fill-stop-${key}`} stopOpacity="0.28" />
+              <stop offset="100%" className={`fill-stop-${key}`} stopOpacity="0" />
+            </linearGradient>
+          ))}
+        </defs>
+        {gridValues(top).map((v) => (
+          <g key={v}>
+            <line className={v === 0 ? "axis" : "grid"} x1={MARGIN_X - 8} x2={WIDTH - MARGIN_X + 8} y1={y(v)} y2={y(v)} />
+            <text className="tick" x={yAxisX} y={y(v) + 4} textAnchor={yAnchor}>
+              {formatNumber(v, locale)}
+            </text>
+          </g>
+        ))}
+        {(["approved", "signed"] as const).map((key) => {
+          const cum = key === "approved" ? "approved_cum" : "signed_cum";
+          const points = months.map((m, i) => `${round(x(i))},${round(y(m[cum]))}`).join(" L");
+          return (
+            <path
+              key={key}
+              className={`area area-${key}`}
+              fill={`url(#signed-fill-${key})`}
+              d={`M${round(x(0))},${BOTTOM} L${points} L${round(endX)},${BOTTOM} Z`}
+            />
+          );
+        })}
         {months.map((m, i) =>
           i % stride === 0 ? (
             <text key={m.month} className="tick" x={x(i)} y={BOTTOM + 18} textAnchor="middle">
@@ -133,6 +162,17 @@ export function SignedChart({ series, locale, t }: SignedChartProps) {
             points={months.map((m, i) => `${round(x(i))},${round(y(m[line.cum]))}`).join(" ")}
           />
         ))}
+        {LINES.filter((line) => line.key !== "planned").map((line) =>
+          months.map((m, i) => (
+            <circle
+              key={`${line.key}-${m.month}`}
+              className={`dot dot-${line.key}`}
+              cx={round(x(i))}
+              cy={round(y(m[line.cum]))}
+              r={3}
+            />
+          )),
+        )}
         {LINES.map((line, i) => (
           <g key={line.key}>
             <text
@@ -174,6 +214,13 @@ export function SignedChart({ series, locale, t }: SignedChartProps) {
       />
     </figure>
   );
+}
+
+/** Four even steps from zero to the top of the scale, whole numbers only. */
+function gridValues(top: number): number[] {
+  const step = top / 4;
+  if (!Number.isInteger(step)) return [0, top];
+  return [0, step, step * 2, step * 3, top];
 }
 
 function round(v: number): number {

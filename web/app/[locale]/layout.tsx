@@ -8,6 +8,7 @@ import { direction } from "@/lib/locale";
 import "../globals.css";
 import "../console.css";
 import "../console-kit.css";
+import "../console-screens.css";
 
 // Latin text: Manrope (console refresh, team choice over the brand guide's Arial, which stays the
 // fallback). Arabic titles use Monotype Koufi Bold, a paid font; Noto Kufi Arabic stands in for it on
