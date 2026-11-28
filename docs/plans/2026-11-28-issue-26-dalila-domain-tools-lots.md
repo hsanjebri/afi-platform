@@ -187,9 +187,12 @@ Test files are under `platform/modules/dalila_tools/tests/` unless they say `dal
   `modules.agent`, `httpx`, `requests`, `urllib.request`).
 - **T2 Every result names its rows and its data version.** Each tool result carries `data_version` (import run id,
   content digest, finished time) and every fact-bearing item carries `sources: list[RowRef]` naming the table, the
-  identifying column and its value. `test_search.py::test_every_lot_cites_its_rows`,
+  identifying column and its value. Every count, and every fact read from the presence or absence of rows, carries
+  a `CountSource` (the rows counted, or a stated aggregate citation; "Citation rule for counts and sets" below).
+  Every scalar fact of a zone sheet has a `FieldCitation`. `test_provenance.py::test_count_source_rule`,
+  `test_search.py::test_every_lot_cites_its_rows`, `test_search.py::test_counts_cite_their_rows`,
   `test_proximity.py::test_each_fact_cites_its_rows`, `test_ranking.py::test_each_part_cites_its_rows`,
-  `test_sheets.py::test_every_line_cites_its_row`.
+  `test_sheets.py::test_every_line_cites_its_row`, `test_sheets.py::test_every_sheet_field_has_a_citation`.
 - **T3 One data version per result.** A tool reads `last_import()` before and after its reads; if no import is
   recorded it raises `DataNotImported`; if the run id changed in between it reruns once, then raises
   `DataChanged`. `test_provenance.py::test_no_import_raises`, `::test_change_during_read_retries_once_then_raises`.
@@ -208,10 +211,12 @@ Test files are under `platform/modules/dalila_tools/tests/` unless they say `dal
   (`visible` false), absent from `zones`, or withheld (zone code NULL); searches count such lots by reason, and a
   direct request for one raises `SubjectNotFound` with that reason. `test_search.py::test_exclusions_counted`,
   `test_sheets.py::test_hidden_withheld_and_unknown_subjects_refused`.
-- **T7 Ranking is deterministic and explained.** Same inputs, same configuration, same data: same order and same
-  scores, computed in `Decimal` with fixed quantization; ties broken by zone code, lot number, lot id; each score
-  equals the sum of its parts' contributions; an unknown criterion contributes zero and is shown as unknown, never
-  imputed. `test_ranking.py` (boundaries, ties, sum, unknown).
+- **T7 Ranking is deterministic, explained and bounded.** Same inputs, same configuration, same data: same order
+  and same scores, computed in `Decimal`; ties broken by zone code, lot number, lot id; each score equals the sum of
+  its parts' contributions exactly; an unknown criterion contributes zero and is shown as unknown, never imputed;
+  `score <= max_score` always (weights have at most 4 decimal places, sub-scores are rounded down to 4, products
+  and sums are exact, so no rounding can lift a score above its maximum). `test_ranking.py` (boundaries, ties,
+  sum, unknown, `test_score_never_exceeds_max_score`), `test_config.py` (weight precision).
 - **T8 Choices come from files marked as such.** Weights, caps, the area column, the amenity-id mapping, the
   known service categories and the plausibility box come from `config/tools.yaml`, validated at load; every result
   built from it carries a `ConfigRef` with the file's digest and status (`to_confirm` today). `test_config.py`.
@@ -225,10 +230,14 @@ Test files are under `platform/modules/dalila_tools/tests/` unless they say `dal
   `::test_to_confirm_entry_is_marked`, `::test_inactive_entry_is_skipped`.
 - **T10 Personal data stays out.** `dalila_tools` reads only `modules.dalila_data.contract` (whose models carry no
   holder or conversation field, #25's G8), and its result models carry none of the personal field names.
-  `test_contract.py::test_no_personal_field_in_any_result`.
+  `test_models.py::test_no_personal_field_in_any_result`.
 - **T11 Agent-ready.** Each tool in `contract.TOOLS` builds a valid `modules.agent.contract.ToolSpec`
-  (`level="internal"`, `effect="read"`), and its function's keyword parameters equal its input model's fields.
-  `test_contract.py::test_every_tool_fits_the_agent_tool_spec`.
+  (`level="internal"`, `effect="read"`), its function's keyword parameters equal its input model's fields, and an
+  `AgentSpec` holding all nine tools, one route per tool, validates as the agent skeleton on this base defines it
+  (at most `MAX_DECIDED_PARAMS` = 8 non-context parameters per route, `platform/modules/agent/contract.py:32`,
+  `:405-416`). Every input model therefore has at most 8 fields. `test_models.py::test_every_input_fits_the_agent`
+  (U2, with placeholder callables), `test_contract.py::test_every_tool_fits_the_agent_tool_spec`,
+  `test_contract.py::test_all_tools_register_in_one_agent_spec` (U9, with the real functions).
 
 ### Additions to `dalila_data` (U1)
 
@@ -305,30 +314,47 @@ def lot_service_distances(lot_ids: Collection[int],
   `EXPOSED_TABLES`). Visibility is not applied by the amenity and distance functions (callers pass subjects they
   already filtered).
 
-### The `dalila_tools` module (U2 to U7)
+### The `dalila_tools` module (U2 to U9)
 
-Layout: `contract.py` (all models, errors, `TOOLS`, one keyword-argument function per tool delegating lazily to an
-implementation file), `service.py` (`health()`, the data seam, the configuration seam), `provenance.py`,
-`config.py`, `config/tools.yaml`, `search.py`, `proximity.py`, `ranking.py`, `sheets.py`, `catalogue.py`,
-`config/catalogue.yaml`, `migrations/dalila_tools_0001_schema.py` (empty schema, as `agent_0001_schema.py`),
-`README.md` (French). `SCHEMA = None` in the contract (owns no tables). No HTTP route, no health route (as `agent`):
-that keeps `app/api.py`, `app/access.py` and `app/tests/test_access.py` untouched, which #31 also edits.
+Layout: `models.py` (every input and output model, error and constant), `contract.py` (re-exports the models,
+`SCHEMA = None`, `health()`, and, written last, one keyword-argument function per tool and `TOOLS`), `service.py`
+(the data seam and the configuration seam), `provenance.py`, `config.py`, `config/tools.yaml`, `search.py`,
+`proximity.py`, `ranking.py`, `sheets.py`, `catalogue.py` (with its own catalogue seam), `config/catalogue.yaml`,
+`migrations/dalila_tools_0001_schema.py` (empty schema, as `agent_0001_schema.py`), `README.md` (French). No HTTP
+route, no health route (as `agent`): that keeps `app/api.py`, `app/access.py` and `app/tests/test_access.py`
+untouched, which #31 also edits. `health()` is static, as `agent`'s (`platform/modules/agent/service.py:19`):
+`ModuleHealth(module="dalila_tools", status="ok", db_schema=None)`; it reads no file of a later unit.
+
+**Build order rule.** No unit's code or tests import, even lazily, a file that a later wave writes. The models come
+first (U2); configuration, provenance and the seams next (U3); the tools after (U4 to U8), each importing only
+earlier files; the contract's tool functions and `TOOLS`, which import every tool file, come last (U9).
 
 **Seams for tests.** `service.reads()` returns the object the tools read from: by default the module
 `modules.dalila_data.contract`; `service.use_reads(obj)` is a context manager that substitutes any object with the
 same function names (tests pass small in-memory fakes, so tool logic is tested without a database and without SQL
-on `dalila_data`). `service.config()` returns the validated `ToolsConfig` loaded once from `config/tools.yaml`;
-`service.use_config(cfg)` substitutes one. `service.catalogue()` / `service.use_catalogue(cat)` likewise for
-`config/catalogue.yaml`.
+on `dalila_data`). `service.config()` returns the validated `ToolsConfig` loaded once from `config/tools.yaml`
+(with its `ConfigRef`); `service.use_config(cfg, ref)` substitutes one. The catalogue has its own seam in
+`catalogue.py` (`catalogue.current()`, `catalogue.use_catalogue(cat, ref)`), so `service.py` never imports it.
 
-**Shared models** (contract; all frozen; no digit in any output field name, T11):
+**Shared models** (`models.py`, re-exported by the contract; all frozen; no digit in any output field name, T11):
 
 ```python
 TOOL_LEVEL: DataLevel = "internal"
+MAX_LISTED_ROWS = 50
 DistanceKind = Literal["port", "airport", "station"]
-SourceTable = Literal["zones", "lots", "lot_footprints", "zone_services", "zone_amenities", "zone_documents"]
+SourceTable = Literal["zones", "zone_outlines", "lots", "lot_footprints", "zone_services", "zone_amenities",
+                      "zone_documents", "zone_indicators"]
 
 class RowRef(_Model): table: SourceTable; column: str; value: str      # e.g. lots / lot_id / "12"
+class AggregateRef(_Model):                 # a stated aggregate citation, used instead of listing rows
+    kind: Literal["aggregate"] = "aggregate"
+    table: SourceTable
+    filter: str                             # plain words, e.g. "zone_code = 12 and state_code = 3"
+    count: int
+class CountSource(_Model):                  # the citation of a count or of a fact read from a set of rows
+    rows: list[RowRef]                      # every row counted, when 1 <= count <= MAX_LISTED_ROWS
+    aggregate: AggregateRef | None = None   # otherwise (0 rows, or more than MAX_LISTED_ROWS), and rows is empty
+class FieldCitation(_Model): field: str; source: CountSource
 class DataVersion(_Model): run_id: str; content_digest: str; finished_at: datetime
 class ConfigRef(_Model): file: str; digest: str; status: Literal["to_confirm", "confirmed"]
 class Citation(_Model): text: str; article: str; version: str
@@ -343,8 +369,15 @@ class ConfigError(ValueError): ...
 
 Row references: a lot cites `lots/lot_id`, its zone `zones/code`, its outline `lot_footprints/lot_id` (unique: one
 outline per lot by the exact pair match of #25) when the outline status is not `missing`; a service
-`zone_services/id`; an amenity `zone_amenities/id`; a document `zone_documents/id`. Results never carry a free-text
-"source" string in place of these.
+`zone_services/id`; an amenity `zone_amenities/id`; a document `zone_documents/id`; an indicator
+`zone_indicators/id`; a zone outline `zone_outlines/zone_code`. Results never carry a free-text "source" string in
+place of these.
+
+**Citation rule for counts and sets (T2).** A count, or a fact that comes from the presence or absence of rows,
+cites a `CountSource`: the rows counted when there are between 1 and `MAX_LISTED_ROWS` (50) of them; otherwise a
+stated aggregate citation (`AggregateRef`: table, filter in plain words, count, `kind="aggregate"`), never the
+zone row alone. `CountSource` is valid only with exactly one of the two filled (model validator; `rows` length
+equal to the count it stands for is asserted by the tests).
 
 **Configuration** (`config/tools.yaml`, validated by Pydantic models with `extra="forbid"` in `config.py`; digest =
 sha256 of the file bytes). Content to write, verbatim:
@@ -393,7 +426,8 @@ Validation (each a `ConfigError` naming the key, never a value from the data): `
 integers, kinds matching `^[a-z][a-z_]*$`, no kind given to two ids (so each of port, airport, station maps to at
 most one id; a missing one means `no_mapping`); `distance_unit` non-blank; `services.categories` non-empty, unique;
 box bounds inside WGS84 with min < max; `0 < default_top <= max_top`; criteria exactly {area_fit, port, airport,
-station}; weights parse as finite `Decimal` >= 0 with a positive sum; `max_km` > 0 for distance criteria. Weights
+station}; weights parse as finite `Decimal` >= 0 with at most 4 decimal places (`-weight.as_tuple().exponent <= 4`
+after parsing the string; `"0.2000006"` is refused) and a positive sum; `max_km` > 0 for distance criteria. Weights
 are strings in YAML so they parse exactly as `Decimal`. The proximity kinds of the tools are `DistanceKind`
 (port, airport, station); their amenity id is the id whose configured kind has that name.
 
@@ -404,11 +438,15 @@ are strings in YAML so they parse exactly as `Decimal`. The proximity kinds of t
 
 ### The tools
 
-All tools are in `contract.TOOLS` as `ToolDescriptor(name, description, input_model, output_model, func)` with an
-English description (the agent's model reads it; it must pass the agent's visible-alphabet rule). `#30` builds
-`ToolSpec`s from them; nothing here registers them with an agent.
+All tools are in `contract.TOOLS` (U9) as `ToolDescriptor(name, description, input_model, output_model, func)`
+with an English description (the agent's model reads it; it must pass the agent's visible-alphabet rule). `#30`
+builds `ToolSpec`s from them; nothing here registers them with an agent outside tests.
 
-Common input fields (all Optional, bindable): `zone_code: int`, `governorate_id: int`, `state_code: int`,
+Parameter budget: the agent binds at most 8 non-context parameters per route, optional ones included. Each tool's
+input model has at most 8 fields: `search_lots` 8, `group_lots` 8, `rank_lots` 8, `check_incentives` and
+`qualify_project` 5, proximity tools 2, sheet tools 1.
+
+Common filter fields (all Optional, bindable): `zone_code: int`, `governorate_id: int`, `state_code: int`,
 `nature_code: int`, `step_code: int`, `min_area: int`, `max_area: int`. One value per code filter (agent arguments
 cannot be lists); the tool turns each into a one-item list for `LotFilter`, and always sets
 `visible_zones_only=True`, `area_column` from the configuration.
@@ -420,15 +458,20 @@ Built by `search.lot_facts(lot, zone, config)`, reused by ranking and sheets.
 
 1. **`search_lots`** (`search.py`). Input `LotSearchInput` = common fields + `limit: int | None`. Limit defaults to
    `search.default_limit`; above `max_limit` it is a `ValueError` (the agent sees a tool failure, not a silent cut).
-   Output `LotSearchResult(lots: list[LotFacts], total, returned, excluded: list[ExcludedCount],
-   code_meanings: Literal["undocumented"], data_version, config)`. Excluded reasons ordered by name.
+   Output `LotSearchResult(lots: list[LotFacts], total, total_source: CountSource, returned, excluded:
+   list[ExcludedCount], code_meanings: Literal["undocumented"], data_version, config)`;
+   `ExcludedCount(reason, count, source: CountSource)`. Excluded reasons ordered by name. `total_source` lists the
+   matching lots when 1 to 50 match, else an aggregate "lots matching the filters" with the filter in words;
+   an exclusion count is cited by an aggregate naming the table `lots`, the reason and the filters (the data
+   module returns counts, not the excluded ids).
 2. **`group_lots`** (`search.py`). Input `LotGroupInput` = common fields + `by: str` (validated in {zone,
    governorate, state_code, nature_code, step_code}; a `str` because Literal is not bindable). Uses
    `search_lots` with no limit. Output `LotGrouping(by, groups: list[LotGroup], total_lots, excluded,
    code_meanings, data_version, config)`; `LotGroup(key: int | None, zone_name_fr: str | None (by zone only),
-   lot_count, area_sum: int, area_missing: int, lot_ids: list[int], sources)` where `area_sum` adds the configured
-   area over lots that have one and `area_missing` counts the others; groups ordered by key ascending, the
-   `None` key (code missing) last; `sources` cites the zone row for `by=zone`, the lots otherwise.
+   lot_count, area_sum: int, area_missing: int, lot_ids: list[int], source: CountSource, zone_source: RowRef |
+   None)` where `area_sum` adds the configured area over lots that have one and `area_missing` counts the others;
+   groups ordered by key ascending, the `None` key (code missing) last; `lot_ids` lists every lot of the group;
+   `source` cites the lots counted by the citation rule; `zone_source` cites the zone row for `by=zone` (the name).
 3. **`zone_proximity`** and **`lot_proximity`** (`proximity.py`). Inputs `ZoneProximityInput(zone_code: int, kind:
    str | None)`, `LotProximityInput(lot_id: int, kind: str | None)`; `kind` validated in `DistanceKind`, None means
    all three in the order port, airport, station. The subject must pass T6, else `SubjectNotFound`. Output
@@ -461,12 +504,17 @@ Built by `search.lot_facts(lot, zone, config)`, reused by ranking and sheets.
      row and the zone row or the lot and its outline; unknown `subject_location_<status>` then
      `service_location_<status>` (status missing / invalid / unparsable), then `outside_plausibility_box` (either
      point outside `services.plausibility_box`, edges inside; the computed value is dropped, not returned).
-4. **`rank_lots`** (`ranking.py`). Input `RankingInput` = common fields + `requested_area: int | None`, `top: int |
-   None` (default `default_top`, above `max_top` a `ValueError`, below 1 a `ValueError`). Candidates: the
-   `search_lots` set with the same filters, no limit. Amenities for all candidate zones in one
+4. **`rank_lots`** (`ranking.py`). Input `RankingInput(zone_code, governorate_id, state_code, nature_code,
+   min_area, max_area, requested_area: int | None, top: int | None)`: the common filters without `step_code`, the
+   least useful one (step codes are uninterpreted), so the tool stays at 8 parameters; a caller needing a step
+   filter uses `search_lots`. `top` defaults to `default_top`; above `max_top` or below 1 it is a `ValueError`.
+   Candidates: the `search_lots` set with the same filters, no limit. Amenities for all candidate zones in one
    `list_zone_amenities(zone_codes, ids of port, airport, station)` call, through the same per-kind function as
-   `zone_proximity` (`proximity.kind_proximity`). Criteria and formulas, every sub-score quantized to 4 places and
-   every contribution to 6 places, `ROUND_HALF_EVEN`:
+   `zone_proximity` (`proximity.kind_proximity`). Arithmetic: every sub-score is a `Decimal` in [0, 1] rounded
+   down (`ROUND_FLOOR`) to 4 decimal places; weights have at most 4 decimal places (validated at load);
+   `contribution = sub_score * weight` is exact (at most 8 decimal places, never rounded); `score` and `max_score`
+   are exact sums, kept as exact `Decimal`s (no rounding, no `.normalize()`). Since
+   every sub-score is <= 1, every contribution is <= its weight, so `score <= max_score`. Criteria:
    - `area_fit`: requested area `A` (> 0, else `ValueError`) and lot area `L` (configured column):
      `min(A, L) / max(A, L)`; `L` None or <= 0 gives `unknown`; `A` None gives `not_requested` for every lot, and
      its weight is left out of `max_score`.
@@ -475,8 +523,8 @@ Built by `search.lot_facts(lot, zone, config)`, reused by ranking and sheets.
      distance gives `unknown`. The part cites the amenity row whose distance was used.
    - `score = sum(contributions)`; `max_score = sum(weights of criteria not "not_requested")`.
    Order: score descending, then `zone_code`, `lot_number` (string order, None last), `lot_id` ascending; `rank`
-   1-based. Output `RankingResult(ranked: list[RankedLot], candidates: int, excluded, tie_break: str (the sentence
-   above), code_meanings, data_version, config)`; `RankedLot(rank, lot: LotFacts, score: Decimal, max_score:
+   1-based. Output `RankingResult(ranked: list[RankedLot], candidates: int, candidates_source: CountSource, excluded,
+   tie_break: str (the sentence above), code_meanings, data_version, config)`; `RankedLot(rank, lot: LotFacts, score: Decimal, max_score:
    Decimal, parts: list[ScorePart])`; `ScorePart(criterion, status: Literal["scored", "unknown", "not_requested"],
    raw_value: Decimal | None, distance_method: Literal["as_recorded"] | None, sub_score: Decimal, weight:
    Decimal, contribution: Decimal, sources: list[RowRef])`, parts in the order area_fit, port, airport, station.
@@ -492,11 +540,21 @@ Built by `search.lot_facts(lot, zone, config)`, reused by ranking and sheets.
    None` (the configured kind of that id, or None), `label_fr` and `label_ar` stripped (T12), `distance`, `unit`,
    `value` exactly as stored, no unit converted, `sources`), `proximity: list[KindProximity]` (port, airport,
    station, as `zone_proximity`), `documents: list[DocumentLine]` (`doc_type`, `original_name`, `sources`),
-   `lot_count`, `lots_by_state: list[CodeCount(code: int | None, count)]` (code ascending, None last),
-   `outline_ok_count`, `direct_jobs: int | None` (empty table today), `code_meanings`, `sources` (the zone row),
-   `data_version`, `config`. `LotSheet`: `lot: LotFacts`, `zone: ZoneSheet`, `services: list[ServiceLine]` (the
-   zone's OSM services with the straight line measured from the lot centroid, from `lot_service_distances([lot])`),
-   `data_version`, `config`. `file_name` (an internal storage path) is not exposed.
+   `lot_count`, `lots_by_state: list[CodeCount(code: int | None, count, source: CountSource)]` (code ascending,
+   None last), `outline_ok_count`, `direct_jobs: int | None` (empty table today), `code_meanings`,
+   `citations: list[FieldCitation]`, `data_version`, `config`.
+   `citations` holds exactly one entry per scalar fact field of `ZoneSheet` (every field except `services`,
+   `amenities`, `proximity`, `documents`, `lots_by_state`, `code_meanings`, `citations`, `data_version`, `config`,
+   whose items carry their own sources): the zone's stored fields and `location_status` cite the zone row
+   (`zones/code`); `has_outline` (true only for an `ok` outline) cites the `zone_outlines/zone_code` row when
+   `reads().zone_outline(code)` returns one, whatever its status, else an aggregate ("zone_outlines with
+   zone_code = Z", count 0); `lot_count` cites the zone's lots (`lots/lot_id`) by
+   the citation rule; `outline_ok_count` cites the counted outlines (`lot_footprints/lot_id`) by the citation rule;
+   `direct_jobs` cites the `zone_indicators/id` row when there is one, else an aggregate with count 0. Each
+   `CodeCount` cites its lots by the citation rule.
+   `LotSheet`: `lot: LotFacts`, `zone: ZoneSheet`, `services: list[ServiceLine]` (the zone's OSM services with the
+   straight line measured from the lot centroid, from `lot_service_distances([lot])`), `data_version`, `config`.
+   `file_name` (an internal storage path) is not exposed.
 6. **`check_incentives`** and **`qualify_project`** (`catalogue.py`). Input `ProjectProfileInput(sector: str |
    None, investment_amount: Decimal | None, direct_jobs: int | None, area_needed: int | None, zone_code: int |
    None)`; a zone, when given, must pass T6. Catalogue `config/catalogue.yaml`:
@@ -584,91 +642,111 @@ used by integration tests is provided by the dispatcher.
     `test_every_query_is_parameterised`, and to `test_no_holder_field_in_any_returned_model`.
 - **Done when:** `cd platform && lint-imports && pytest modules/dalila_data -rs` is green.
 
-### U2: `dalila_tools` module, contract, configuration and provenance
+### U2: `dalila_tools` models and module shape
 
 - **Module:** `platform/modules/dalila_tools` (new), `platform/pyproject.toml`
-- **Depends on:** none (it uses only names of `modules.dalila_data.contract` that exist already: `GeoPoint`,
-  `GeometryStatus`, `ImportReport`, `last_import`)
-- **Files:** `platform/modules/dalila_tools/__init__.py` (empty), `contract.py`, `service.py`, `provenance.py`,
-  `config.py`, `config/tools.yaml`, `migrations/dalila_tools_0001_schema.py`, `tests/__init__.py` (empty),
-  `tests/real.py`, `tests/test_contract.py`, `tests/test_config.py`, `tests/test_provenance.py`, `README.md`, all
-  under `platform/modules/dalila_tools/`; `platform/pyproject.toml`. Many files, but most are fixed boilerplate
-  given verbatim here; this is the shared contract the other units consume, so it stays one unit.
+- **Depends on:** none (it uses only names of `modules.dalila_data.contract` that exist before U1: `GeoPoint`,
+  `GeometryStatus`; and `kernel.results.RuleKind`, `RuleStatus`, `kernel.data_levels.DataLevel`)
+- **Files:** `platform/modules/dalila_tools/__init__.py` (empty), `platform/modules/dalila_tools/models.py`,
+  `platform/modules/dalila_tools/contract.py`, `platform/modules/dalila_tools/migrations/dalila_tools_0001_schema.py`,
+  `platform/modules/dalila_tools/tests/__init__.py` (empty), `platform/modules/dalila_tools/tests/test_models.py`,
+  `platform/pyproject.toml`.
 - **Change:**
-  - `contract.py`: every model, error and constant of "The `dalila_tools` module" and "The tools" (inputs,
-    outputs, `LotFacts`, `DistanceFact`, `FacilityDistance`, `KindProximity`, `ScorePart`, `RankedLot`, sheets
-    (`ZoneSheet`, `LotSheet`, `ServiceLine`, `AmenityLine`, `DocumentLine`, `CodeCount`), catalogue models,
-    `ToolDescriptor`, `TOOLS` with the nine tools `search_lots`, `group_lots`, `zone_proximity`, `lot_proximity`,
-    `rank_lots`, `zone_sheet`, `lot_sheet`, `check_incentives`, `qualify_project`), `SCHEMA = None`, `health()`.
-    Each tool function takes keyword-only arguments named exactly like its input model's fields, validates them by
-    building the input model, and delegates lazily (`from modules.dalila_tools import search` inside the function)
-    to `search.search_lots(query)`, `search.group_lots(query)`, `proximity.zone_proximity(query)`,
-    `proximity.lot_proximity(query)`, `ranking.rank_lots(query)`, `sheets.zone_sheet(query)`,
-    `sheets.lot_sheet(query)`, `catalogue.check_incentives(query)`, `catalogue.qualify_project(query)` (written by
-    U3 to U7). Input validators (`kind`, `by`, limits that are static) live on the input models.
-  - `service.py`: `reads()`, `use_reads(obj)`, `config()`, `use_config(cfg)`, `catalogue()`, `use_catalogue(cat)`
-    (the catalogue loader itself is U5's `catalogue.load_catalogue`; `service.catalogue()` imports it lazily),
-    `health()` returning `ModuleHealth(module="dalila_tools", status="ok", db_schema=None, details={"config_status":
-    ..., "catalogue_entries": n})`, or `status="down"` with the exception type only if a file fails to load.
-  - `config.py`: Pydantic models for `tools.yaml`, `load_config(path=DEFAULT_PATH) -> tuple[ToolsConfig,
-    ConfigRef]` with every validation of the Approach; `yaml.safe_load`.
-  - `config/tools.yaml`: the content in the Approach, verbatim.
-  - `provenance.py`: `read_consistently(fn)` (T3) and `row_ref(table, column, value)` helpers.
+  - `models.py`: every model, error and constant of "The `dalila_tools` module" and "The tools": the shared models
+    (`RowRef`, `AggregateRef`, `CountSource` with its exactly-one validator, `FieldCitation`, `DataVersion`,
+    `ConfigRef`, `Citation`, `CatalogueRef`, `ExcludedCount`), errors, `TOOL_LEVEL`, `MAX_LISTED_ROWS`,
+    `DistanceKind`, `SourceTable`; the nine input models with their static validators (`kind`, `by`, `top >= 1`,
+    `limit >= 1`, `requested_area > 0`) and at most 8 fields each; the outputs (`LotFacts`, `LotSearchResult`,
+    `LotGrouping`, `LotGroup`, `DistanceFact`, `FacilityDistance`, `KindProximity`, `ProximityResult`,
+    `ScorePart`, `RankedLot`, `RankingResult`, `ZoneSheet`, `LotSheet`, `ServiceLine`, `AmenityLine`,
+    `DocumentLine`, `CodeCount`, the catalogue models `Condition`, `CatalogueEntry`, `ConditionCheck`,
+    `EntryEvaluation`, `CatalogueResult`); `ToolDescriptor(name, description, input_model, output_model, func)`.
+    Frozen models; no digit in an output field name.
+  - `contract.py`: module docstring, `SCHEMA = None  # owns no tables`, explicit re-export of every public name of
+    `models.py`, static `health()` (`ModuleHealth(module="dalila_tools", status="ok", db_schema=None)`). No tool
+    function yet (U9).
   - `migrations/dalila_tools_0001_schema.py`: copy of `platform/modules/agent/migrations/agent_0001_schema.py` with
     `revision = "dalila_tools_0001"`, `SCHEMA = "dalila_tools"`.
-  - `tests/real.py` (not a test file; a helper for the `dalila_dump` checks of U3 to U7):
-    `require_real_import() -> ImportReport` skips with a reason when `kernel.db.db_available()` is false, when
-    `modules.dalila_data.contract.last_import()` raises `RuntimeError` (unmigrated), or returns None; it never runs
-    SQL itself (a literal naming `dalila_data.<table>` here would fail `app/tests/test_schema_isolation.py`).
-  - `README.md` (French): purpose, the nine tools, T1 to T12 in one line each, the two kinds of distance (port,
-    airport, station from amenities, recorded only; OSM services, recorded and geodesic), the configuration and its
-    `to_confirm` status (the amenity-id mapping is inferred from AFI's application display, not from a data
-    dictionary), the catalogue shipped empty with its entries in issue #132 ("Dalila: incentive and qualification
-    catalogue from cited texts"), how to run the `dalila_dump` checks on an imported database.
   - `platform/pyproject.toml`: append `"modules.dalila_tools",` to the independence list (`:69-75`) on its own line
     after the `"modules.proc_execution", "modules.agent", "modules.dalila_data",` line; add
     `"modules.dalila_tools" = ["config/*.yaml"]` under `[tool.setuptools.package-data]` (`:46-47`).
+- **Tests:** `test_models.py`:
+  - `test_every_input_fits_the_agent` (T11, early check): a table in the test pairs each of the nine tool names
+    with its input and output model; for each, a placeholder function is built whose keyword-only parameters are
+    the input model's fields; `ToolSpec(name, description, input_model, output_model, func, level=TOOL_LEVEL)`
+    validates; then one `AgentSpec(name="dalila_tools_check", route_task="dalila.tools_route",
+    bind_task="dalila.tools_bind", draft_task="dalila.tools_draft", routes=[one Route per tool, distinct French
+    descriptions], tools=[the nine specs], system_prompt=...)` validates.
+  - `test_input_field_budget` (every input model has at most `MAX_DECIDED_PARAMS` fields, imported from
+    `modules.agent.contract`).
+  - `test_no_personal_field_in_any_result` (T10: walk every output model recursively; no field named `promoter`,
+    `project`, `file_ref`, `contract_ref`, `session_id`, `promoteur_id`, `question`, `answer`, `file_name`).
+  - `test_models_are_frozen`; `test_input_validation` (bad `kind`, bad `by`, `top` 0, `limit` 0, `requested_area`
+    0 raise `ValidationError`); `test_count_source_needs_exactly_one` (both empty, both filled: `ValidationError`);
+    `test_source_tables` (`SourceTable` holds the eight tables, all in `dalila_data`'s `EXPOSED_TABLES`);
+    `test_health_is_static`.
+- **Done when:** `cd platform && lint-imports && pytest modules/dalila_tools app/tests/test_architecture.py
+  app/tests/test_schema_isolation.py kernel/tests/test_migrations_all.py -rs` is green.
+
+### U3: configuration, provenance and seams
+
+- **Module:** `platform/modules/dalila_tools`
+- **Depends on:** U2 (models and errors)
+- **Files:** `platform/modules/dalila_tools/service.py`, `platform/modules/dalila_tools/config.py`,
+  `platform/modules/dalila_tools/config/tools.yaml`, `platform/modules/dalila_tools/provenance.py`,
+  `platform/modules/dalila_tools/tests/real.py`, `platform/modules/dalila_tools/tests/test_config.py`,
+  `platform/modules/dalila_tools/tests/test_provenance.py`.
+- **Change:**
+  - `service.py`: `reads()`, `use_reads(obj)`, `config()` (returns `(ToolsConfig, ConfigRef)`, loaded once),
+    `use_config(cfg, ref)`; both context managers restore the previous value on exit, also on an exception.
+  - `config.py`: Pydantic models for `tools.yaml`, `load_config(path=DEFAULT_PATH) -> tuple[ToolsConfig,
+    ConfigRef]` with every validation of the Approach (weights at most 4 decimal places included); `yaml.safe_load`.
+  - `config/tools.yaml`: the content in the Approach, verbatim.
+  - `provenance.py`: `read_consistently(fn)` (T3); `row_ref(table, column, value)`; `count_source(table, column,
+    values, filter_words) -> CountSource` (the citation rule: rows for 1 to `MAX_LISTED_ROWS` values, else
+    `AggregateRef(table, filter_words, len(values))`); `aggregate(table, filter_words, count) -> CountSource` for
+    counts whose rows the data module does not return.
+  - `tests/real.py` (not a test file; the helper of the `dalila_dump` checks of U4 to U9):
+    `require_real_import() -> ImportReport` skips with a reason when `kernel.db.db_available()` is false, when
+    `modules.dalila_data.contract.last_import()` raises `RuntimeError` (unmigrated), or returns None; it never runs
+    SQL itself (a literal naming `dalila_data.<table>` here would fail `app/tests/test_schema_isolation.py`).
 - **Tests:**
-  - `test_contract.py`: `test_every_tool_fits_the_agent_tool_spec` (T11: for each `TOOLS` item, build
-    `modules.agent.contract.ToolSpec(name=..., description=..., input_model=..., output_model=..., func=...,
-    level=TOOL_LEVEL)` without error, and `inspect.signature(func)` keyword names equal the input model's fields);
-    `test_tool_names_and_count` (the nine names, unique); `test_no_personal_field_in_any_result` (T10: walk every
-    output model recursively; no field named `promoter`, `project`, `file_ref`, `contract_ref`, `session_id`,
-    `promoteur_id`, `question`, `answer`, `file_name`); `test_no_model_or_network_import` (T1);
-    `test_models_are_frozen`; `test_input_validation` (bad `kind`, bad `by`, `top` 0, `limit` 0 raise
-    `ValidationError`).
   - `test_config.py` (T8): the shipped file loads, `status` and `amenities.status` are `to_confirm`, digest equals
     the sha256 of the file, ids 1, 2, 3 map to airport, port, station and the eleven service categories are listed;
     each validation rule of the Approach rejects a broken copy written to `tmp_path` (parametrised: unknown key,
     one kind given to two amenity ids, amenity id 0 or negative, kind with a capital or a digit, blank
     `distance_unit`, empty or duplicated service categories, weight negative, weights summing to zero, weight not a
-    number, `max_km` 0, criteria set different from the four, box min >= max, box outside WGS84,
-    `default_top > max_top`, `default_limit > max_limit`), and the error message names the key;
+    number, weight `"0.2000006"` (5th decimal place and beyond), `max_km` 0, criteria set different from the four,
+    box min >= max, box outside WGS84, `default_top > max_top`, `default_limit > max_limit`), and the error message
+    names the key; `test_weight_precision_accepted` (`"0.0001"`, `"1"`, `"0.25"` load);
     `test_missing_kind_mapping_is_allowed` (a copy without id 3 loads; station then has no amenity id).
-  - `test_provenance.py` (T3, with a fake `reads` via `service.use_reads`): `test_no_import_raises`,
-    `test_stable_version_is_returned`, `test_change_during_read_retries_once_then_raises` (sequence of run ids
-    a, b, b, b: one retry then success; a, b, c, d: `DataChanged`).
-  - `test_health_reports_config_status` (in `test_contract.py`).
-- **Done when:** `cd platform && lint-imports && pytest modules/dalila_tools app/tests/test_architecture.py
-  app/tests/test_schema_isolation.py kernel/tests/test_migrations_all.py -rs` is green.
+  - `test_provenance.py` (fake `reads` via `service.use_reads`): `test_no_import_raises`,
+    `test_stable_version_is_returned`, `test_change_during_read_retries_once_then_raises` (run ids a, b, b, b: one
+    retry then success; a, b, c, d: `DataChanged`), `test_count_source_rule` (0 values: aggregate with count 0;
+    1: one row; 50: 50 rows; 51: aggregate with count 51, rows empty), `test_seams_restore_on_exit` (also after an
+    exception).
+- **Done when:** `cd platform && lint-imports && pytest modules/dalila_tools -rs` is green.
 
-### U3: lot search and grouping tools
+### U4: lot search and grouping tools
 
 - **Module:** `platform/modules/dalila_tools`
-- **Depends on:** U1 (`LotFilter`, `search_lots`), U2 (contract, seams, config, provenance)
+- **Depends on:** U1 (`LotFilter`, `search_lots`), U2, U3
 - **Files:** `platform/modules/dalila_tools/search.py`, `platform/modules/dalila_tools/tests/test_search.py`,
   `platform/modules/dalila_tools/tests/test_real_search.py`.
 - **Change:** `search.lot_facts(lot, zone, config) -> LotFacts` (sources as in the Approach), `search.candidates(
   query, config, *, limit) -> (list[(Lot, Zone)], total, excluded)` (calls `reads().search_lots(LotFilter(...))`
-  and `reads().list_zones(visible_only=True)` once for names and governorates), `search.search_lots(query)`,
-  `search.group_lots(query)`, both wrapped in `provenance.read_consistently`. Exclusions converted to
-  `ExcludedCount` ordered by reason.
+  and `reads().list_zones(visible_only=True)` once for names and governorates; accepts `RankingInput` too, where
+  `step_code` is absent), `search.search_lots(query)`, `search.group_lots(query)`, both wrapped in
+  `provenance.read_consistently`. Exclusions converted to `ExcludedCount` ordered by reason, each with its
+  aggregate citation; `total_source` and each group's `source` by `provenance.count_source`.
 - **Tests:** `test_search.py` (fakes through `service.use_reads`, invented `Lot` and `Zone` models; no database):
   `test_filter_passed_to_data_module` (one-item lists, `visible_zones_only=True`, configured `area_column`, limit
   default and explicit), `test_limit_above_max_rejected`, `test_every_lot_cites_its_rows` (T2: lots, zones, and
-  `lot_footprints` only when the outline status is not missing), `test_codes_pass_through_unchanged` (T5),
-  `test_exclusions_counted` (T6), `test_group_by_each_key` (parametrised over the five keys: counts, `area_sum`,
-  `area_missing`, `lot_ids`, None key last, zone names only for `by=zone`), `test_group_sums_only_known_areas`,
+  `lot_footprints` only when the outline status is not missing), `test_counts_cite_their_rows` (T2: a total of 3
+  lists 3 lot rows; a total of 51 gives an aggregate with count 51; a group of 2 lists its 2 lots; an exclusion is
+  an aggregate on `lots` with its count), `test_codes_pass_through_unchanged` (T5), `test_exclusions_counted` (T6),
+  `test_group_by_each_key` (parametrised over the five keys: counts, `area_sum`, `area_missing`, `lot_ids`, None key
+  last, zone names and `zone_source` only for `by=zone`), `test_group_sums_only_known_areas`,
   `test_results_carry_data_version_and_config`.
   `test_real_search.py` (`pytestmark = pytest.mark.dalila_dump`, `require_real_import()` in a module fixture):
   search with no filter returns `total + sum(excluded) <= report.rows["lots"]`, every lot cites its `lots` row;
@@ -676,10 +754,10 @@ used by integration tests is provided by the dispatcher.
 - **Done when:** `cd platform && lint-imports && pytest modules/dalila_tools/tests/test_search.py
   modules/dalila_tools/tests/test_real_search.py -rs` is green (the second skips without an import).
 
-### U4: proximity tools
+### U5: proximity tools
 
 - **Module:** `platform/modules/dalila_tools`
-- **Depends on:** U1 (`list_zone_amenities`, `ServiceDistance`), U2
+- **Depends on:** U1 (`list_zone_amenities`, `ServiceDistance`), U2, U3
 - **Files:** `platform/modules/dalila_tools/proximity.py`, `platform/modules/dalila_tools/tests/test_proximity.py`,
   `platform/modules/dalila_tools/tests/test_real_proximity.py`.
 - **Change:** `proximity.kind_proximity(rows: list[ZoneAmenity], kind, config) -> KindProximity` (pure: facility
@@ -704,26 +782,28 @@ used by integration tests is provided by the dispatcher.
     exactly on a box edge is inside; one 0.0001 degree outside is not), `test_negative_recorded_is_unknown`;
   - common: `test_each_fact_cites_its_rows` (T2), `test_subject_refused` (unknown, hidden, withheld, unknown zone;
     T6), `test_kind_none_returns_three_in_order`.
-  `test_real_proximity.py` (`dalila_dump`): for every visible zone, `zone_proximity` runs; prints, per kind, the
-  number of zones with a known distance, with several facilities, and with each unknown reason; asserts every known
-  fact has `km >= 0`, `method == "as_recorded"` and cites a `zone_amenities` row.
+  `test_real_proximity.py` (`dalila_dump`): `zone_proximity` for every visible zone and `lot_proximity` for the
+  first lot (by `lot_id`) of each visible zone that has lots; prints, per kind, the number of zones with a known
+  distance, with several facilities, and with each unknown reason, and the number of lots checked; asserts every
+  known fact has `km >= 0`, `method == "as_recorded"` and cites a `zone_amenities` row, and that each lot's result
+  equals its zone's `kinds`.
 - **Done when:** `cd platform && lint-imports && pytest modules/dalila_tools/tests/test_proximity.py
   modules/dalila_tools/tests/test_real_proximity.py -rs` is green.
 
-### U5: incentive and qualification catalogue
+### U6: incentive and qualification catalogue
 
 - **Module:** `platform/modules/dalila_tools`
-- **Depends on:** U2
+- **Depends on:** U2, U3
 - **Files:** `platform/modules/dalila_tools/catalogue.py`, `platform/modules/dalila_tools/config/catalogue.yaml`,
   `platform/modules/dalila_tools/tests/test_catalogue.py`,
   `platform/modules/dalila_tools/tests/test_real_catalogue.py`.
 - **Change:** `catalogue.load_catalogue(path=DEFAULT_PATH) -> tuple[Catalogue, ConfigRef]` (schema and
-  validation of the Approach), `catalogue.evaluate(profile, kind, catalogue)` (pure),
-  `catalogue.check_incentives(query)`, `catalogue.qualify_project(query)` (zone read through `reads().get_zone`
-  inside `read_consistently` only when `zone_code` is given; T6). `config/catalogue.yaml` as in the Approach unless
-  the ruling on Q2 supplies cited entries.
+  validation of the Approach), `catalogue.current()` and `catalogue.use_catalogue(cat, ref)` (the catalogue seam,
+  loaded once), `catalogue.evaluate(profile, kind, catalogue)` (pure), `catalogue.check_incentives(query)`,
+  `catalogue.qualify_project(query)` (zone read through `reads().get_zone` inside `read_consistently` only when
+  `zone_code` is given; T6). `config/catalogue.yaml` as in the Approach (empty, ruling on Q2).
 - **Tests:** `test_catalogue.py` (an invented catalogue written to `tmp_path`, entries citing an invented text):
-  `test_shipped_catalogue_loads` (and, while it is empty, results say `empty_reason == "no_written_source"`),
+  `test_shipped_catalogue_loads_empty` (results say `empty_reason == "no_written_source"`),
   `test_entry_without_citation_cannot_be_active` (T9; also blank article or version), `test_to_confirm_entry_is_marked`
   (T9: `presented_as == "to_confirm"`), `test_inactive_entry_is_skipped`, `test_operator_boundaries` (parametrised:
   `gte` at equality met, `gt` at equality not met, `lte`/`lt` likewise, Decimal amounts compared exactly, `in` and
@@ -735,97 +815,144 @@ used by integration tests is provided by the dispatcher.
 - **Done when:** `cd platform && lint-imports && pytest modules/dalila_tools/tests/test_catalogue.py
   modules/dalila_tools/tests/test_real_catalogue.py -rs` is green.
 
-### U6: ranking tool
+### U7: ranking tool
 
 - **Module:** `platform/modules/dalila_tools`
-- **Depends on:** U3 (`candidates`, `lot_facts`), U4 (`kind_proximity`), U1 (`list_zone_amenities`), U2
+- **Depends on:** U4 (`candidates`, `lot_facts`), U5 (`kind_proximity`), U1 (`list_zone_amenities`), U2, U3
 - **Files:** `platform/modules/dalila_tools/ranking.py`, `platform/modules/dalila_tools/tests/test_ranking.py`,
   `platform/modules/dalila_tools/tests/test_real_ranking.py`.
 - **Change:** `ranking.score(lot_facts, kinds: dict[str, KindProximity], requested_area, config) -> (score,
-  max_score, parts)` (pure, the formulas of the Approach), `ranking.rank_lots(query)` (candidates from
-  `search.candidates` with no limit, one `list_zone_amenities` call over the candidates' distinct zone codes and the
-  configured ids of port, airport and station, `kind_proximity` once per zone and kind, sort, cut to `top`), inside
-  `read_consistently`.
+  max_score, parts)` (pure, the formulas and arithmetic of the Approach), `ranking.rank_lots(query)` (candidates
+  from `search.candidates` with no limit, one `list_zone_amenities` call over the candidates' distinct zone codes
+  and the configured ids of port, airport and station, `kind_proximity` once per zone and kind, sort, cut to `top`;
+  `candidates_source` by `count_source`), inside `read_consistently`.
 - **Tests:** `test_ranking.py` (pure and with fakes): `test_area_fit_boundaries` (L = A gives 1; L = 2A gives 0.5;
-  L = A/2 gives 0.5; L None and L 0 unknown; A None `not_requested` and out of `max_score`; A 0 rejected),
-  `test_distance_boundaries` (d 0 gives 1; d = max_km gives 0; d > max_km gives 0; d = max_km/4 gives 0.75),
-  `test_nearest_known_facility_is_used` (a zone with two airport rows uses the smaller known distance, the part
-  cites that row and says `as_recorded`; a zone whose only row has an unexpected unit gives `unknown`),
-  `test_amenities_read_once_for_all_candidates` (the fake counts one `list_zone_amenities` call),
-  `test_unknown_contributes_zero`,
-  `test_score_is_sum_of_contributions` (exact `Decimal`), `test_quantization_half_even`,
-  `test_ties_broken_by_zone_lot_number_lot_id` (three lots with equal scores, one with lot number None),
-  `test_same_input_same_output` (two runs equal), `test_top_default_max_and_bounds`,
-  `test_each_part_cites_its_rows` (T2), `test_config_ref_marks_to_confirm`.
+  L = A/2 gives 0.5; L = 3A gives 0.3333 (rounded down); L None and L 0 unknown; A None `not_requested` and out of
+  `max_score`), `test_distance_boundaries` (d 0 gives 1; d = max_km gives 0; d > max_km gives 0; d = max_km/4 gives
+  0.75; d = max_km/3 gives 0.6666, rounded down), `test_nearest_known_facility_is_used` (a zone with two airport
+  rows uses the smaller known distance, the part cites that row and says `as_recorded`; a zone whose only row has an
+  unexpected unit gives `unknown`), `test_amenities_read_once_for_all_candidates` (the fake counts one
+  `list_zone_amenities` call), `test_unknown_contributes_zero`, `test_score_is_sum_of_contributions` (exact
+  `Decimal`, no rounding of contributions), `test_score_never_exceeds_max_score` (weights `"0.3333"`, `"0.3333"`,
+  `"0.3333"`, `"0.0001"` with every sub-score 1 give `score == max_score == 1.0000`; the same weights with sub-scores
+  0.9999 give `score < max_score`; a parametrised grid of sub-scores in {0, 0.3333, 0.6666, 0.9999, 1} and the
+  shipped weights never gives `score > max_score`), `test_ties_broken_by_zone_lot_number_lot_id` (three lots with
+  equal scores, one with lot number None), `test_same_input_same_output` (two runs equal),
+  `test_top_default_max_and_bounds`, `test_each_part_cites_its_rows` (T2), `test_candidates_cite_their_rows`,
+  `test_config_ref_marks_to_confirm`.
   `test_real_ranking.py` (`dalila_dump`): `rank_lots()` with no filter and `rank_lots(requested_area=...)` for one
   invented area return at most `default_top` lots, ranks 1..n, scores non-increasing, each score equals the sum of
   its parts and is <= `max_score`; prints counts only (candidates, unknown parts by criterion).
 - **Done when:** `cd platform && lint-imports && pytest modules/dalila_tools/tests/test_ranking.py
   modules/dalila_tools/tests/test_real_ranking.py -rs` is green.
 
-### U7: service sheets and the end-to-end check
+### U8: service sheets
 
 - **Module:** `platform/modules/dalila_tools`
-- **Depends on:** U1, U2, U3 (`lot_facts`), U4 (`kind_proximity`, `service_facts`, subject checks), U5 and U6
-  (the end-to-end test calls every tool)
+- **Depends on:** U4 (`lot_facts`), U5 (`kind_proximity`, `service_facts`, subject checks), U1, U2, U3
 - **Files:** `platform/modules/dalila_tools/sheets.py`, `platform/modules/dalila_tools/tests/test_sheets.py`,
-  `platform/modules/dalila_tools/tests/test_real_sheets.py`,
-  `platform/modules/dalila_tools/tests/test_end_to_end.py`.
-- **Change:** `sheets.zone_sheet(query)` (reads `get_zone`, `zone_amenities`, `zone_documents`,
+  `platform/modules/dalila_tools/tests/test_real_sheets.py`.
+- **Change:** `sheets.zone_sheet(query)` (reads `get_zone`, `zone_outline`, `zone_amenities`, `zone_documents`,
   `zone_indicators`, `list_lots(zone_code)`, `zone_service_distances([zone], None)` (one row per service, so
   `zone_services` is not read separately); service lines from `proximity.service_facts`, `known_category` from
   `services.categories`; amenity lines with `kind` from `amenities.kinds` and labels stripped; `proximity` from
-  `proximity.kind_proximity` on the same amenity rows), `sheets.lot_sheet(query)` (lot facts, the zone sheet, and
-  service lines from `lot_service_distances([lot], None)` measured from the lot centroid), both inside
-  `read_consistently`, T6 through `proximity.subject_zone` / `subject_lot`.
+  `proximity.kind_proximity` on the same amenity rows; `citations` and each `CodeCount.source` by the citation rule
+  of the Approach), `sheets.lot_sheet(query)` (lot facts, the zone sheet, and service lines from
+  `lot_service_distances([lot], None)` measured from the lot centroid), both inside `read_consistently`, T6 through
+  `proximity.subject_zone` / `subject_lot`.
 - **Tests:** `test_sheets.py` (fakes): `test_zone_sheet_fields_as_stored`,
+  `test_every_sheet_field_has_a_citation` (the set of `citations[].field` equals the scalar fact fields of
+  `ZoneSheet` computed from the model, each citation non-empty; `has_outline` cites the outline row when one
+  exists and an aggregate with count 0 when none; `direct_jobs` cites the indicator row or an aggregate with count
+  0; `lot_count` lists the lot rows for a zone of 3 lots and is an aggregate for a zone of 51; `outline_ok_count`
+  cites exactly the counted outlines), `test_code_counts_cite_their_lots`,
   `test_services_with_recorded_and_geodesic_distances` (`known_category` true for a listed category, false for an
   invented one), `test_amenities_kind_units_and_values_as_stored` (ids 6 to 12: unit and value strings unchanged; an
   unmapped id has `kind` None), `test_amenity_labels_trimmed_only` (T12), `test_sheet_proximity_matches_zone_proximity`,
   `test_documents_hide_the_storage_file_name`, `test_lots_by_state_counts_and_none_last`,
   `test_every_line_cites_its_row` (T2), `test_hidden_withheld_and_unknown_subjects_refused` (T6),
   `test_lot_sheet_measures_services_from_the_lot_centroid`.
-  `test_end_to_end.py` (integration marker and `skipif(not db_available())`; temporary database, `migrations.upgrade`,
-  `modules.dalila_data.contract.load_synthetic(engine)`, then under `kernel.testing.configured_database(url)` and
-  `service.use_config` with a copy of the shipped config whose `services.plausibility_box` covers the synthetic
-  coordinates near (1, 1) and whose service categories include the synthetic `school`, `hospital`, `port`): every
-  tool in `TOOLS` is called through its contract function with valid arguments on the synthetic data and returns
-  its output model with a `data_version` equal to `last_import()`; `zone_proximity` for the synthetic zone that
-  holds amenity rows of ids 1 and 3 (zone 1, `synthetic.py:100-103`; id 2 points at an unknown zone) gives
-  known `as_recorded` distances for airport (amenity id 1) and station (id 3) and `no_amenity_row` for port;
-  `zone_sheet` for a synthetic zone with an `ok` point and an `ok` service point gives a known geodesic fact; no
-  SQL literal in the file.
   `test_real_sheets.py` (`dalila_dump`): `zone_sheet` for every visible zone and `lot_sheet` for the first lot of
-  each visible zone run; asserts every service category is in `services.categories` and every amenity id is in
-  `amenities.kinds` (a new value after a new dump fails here); prints counts only (services, amenities, documents,
-  lots per sheet: min, max, total; known geodesic facts; unknown reasons).
+  each visible zone run; asserts every service category is in `services.categories`, every amenity id is in
+  `amenities.kinds` (a new value after a new dump fails here) and every sheet field has a non-empty citation;
+  prints counts only (services, amenities, documents, lots per sheet: min, max, total; known geodesic facts;
+  unknown reasons; aggregate citations used).
+- **Done when:** `cd platform && lint-imports && pytest modules/dalila_tools/tests/test_sheets.py
+  modules/dalila_tools/tests/test_real_sheets.py -rs` is green.
+
+### U9: the contract's tools, agent fit, end-to-end and every-tool real check
+
+- **Module:** `platform/modules/dalila_tools`
+- **Depends on:** U1 to U8 (it imports every tool file)
+- **Files:** `platform/modules/dalila_tools/contract.py` (second editor, after U2),
+  `platform/modules/dalila_tools/tests/test_contract.py`, `platform/modules/dalila_tools/tests/test_end_to_end.py`,
+  `platform/modules/dalila_tools/tests/test_real_tools.py`, `platform/modules/dalila_tools/README.md`.
+- **Change:**
+  - `contract.py`: one function per tool (`search_lots`, `group_lots`, `zone_proximity`, `lot_proximity`,
+    `rank_lots`, `zone_sheet`, `lot_sheet`, `check_incentives`, `qualify_project`) taking keyword-only arguments
+    named exactly like its input model's fields, building the input model (validation), and calling the
+    implementation (`search.search_lots(query)`, and so on); `TOOLS: tuple[ToolDescriptor, ...]` with the nine
+    tools and English descriptions. Keep U2's re-exports and `health()`.
+  - `README.md` (French): purpose, the nine tools, T1 to T12 in one line each, the two kinds of distance (port,
+    airport, station from amenities, recorded only; OSM services, recorded and geodesic), the citation rule for
+    counts, the configuration and its `to_confirm` status (the amenity-id mapping is inferred from AFI's application
+    display, not from a data dictionary), the catalogue shipped empty with its entries in issue #132 ("Dalila:
+    incentive and qualification catalogue from cited texts"), how to run the `dalila_dump` checks on an imported
+    database.
+- **Tests:**
+  - `test_contract.py`: `test_every_tool_fits_the_agent_tool_spec` (T11: for each `TOOLS` item, build
+    `ToolSpec(..., func=item.func, level=TOOL_LEVEL)`; `inspect.signature(func)` keyword names equal the input
+    model's fields); `test_all_tools_register_in_one_agent_spec` (T11: the `AgentSpec` of U2's test, built from
+    `TOOLS` with the real functions, one route per tool, validates); `test_tool_names_and_count` (the nine names,
+    unique); `test_no_model_or_network_import` (T1: parses every non-test `.py` file of the module with `ast`;
+    fails on an import of `modules.inference`, `modules.agent`, `httpx`, `requests`, `urllib.request`);
+    `test_contract_function_validates_arguments` (a bad `kind` raises `ValidationError` before any read).
+  - `test_end_to_end.py` (integration marker and `skipif(not db_available())`; temporary database,
+    `migrations.upgrade`, `modules.dalila_data.contract.load_synthetic(engine)`, then under
+    `kernel.testing.configured_database(url)` and `service.use_config` with a copy of the shipped config whose
+    `services.plausibility_box` covers the synthetic coordinates near (1, 1) and whose service categories include
+    the synthetic `school`, `hospital`, `port`): every tool in `TOOLS` is called through its contract function with
+    valid arguments on the synthetic data and returns its output model with a `data_version` equal to
+    `last_import()`; `zone_proximity` for the synthetic zone that holds amenity rows of ids 1 and 3 (zone 1,
+    `synthetic.py:100-103`; id 2 points at an unknown zone) gives known `as_recorded` distances for airport and
+    station and `no_amenity_row` for port; `zone_sheet` for a synthetic zone with an `ok` point and an `ok` service
+    point gives a known geodesic fact; no SQL literal in the file.
+  - `test_real_tools.py` (`dalila_dump`): every tool in `TOOLS`, `lot_proximity` included, is called once through
+    its contract function on the real import (the first visible zone by code that has lots, its first lot by id,
+    no other argument for the search, grouping and ranking tools, `by="zone"` for grouping); each returns its
+    output model with `data_version.run_id == last_import().run_id`; prints the tool name and the number of items
+    it returned, nothing else.
 - **Done when:** `cd platform && lint-imports && pytest modules/dalila_tools -rs` is green.
 
 ## Dispatch waves
 
 | Wave | Units | Why these can run together |
 | --- | --- | --- |
-| 1 | U1, U2 | No dependency between them. U1 owns five `dalila_data` files; U2 owns new `dalila_tools` files and `platform/pyproject.toml`. U2 uses only `dalila_data` names that exist before U1. |
-| 2 | U3, U4, U5 | Each needs U2 (and U3, U4 need U1). Files disjoint: `search.py` and its two tests; `proximity.py` and its two tests; `catalogue.py`, `config/catalogue.yaml` and its two tests. No unit edits `contract.py` or `service.py` (U2 wrote the delegations). |
-| 3 | U6 | Needs U3 and U4. Owns `ranking.py` and its two tests. |
-| 4 | U7 | Needs U3, U4, U5 and U6 (its end-to-end test calls every tool, `rank_lots` included). Owns `sheets.py`, its two tests and `test_end_to_end.py`. |
+| 1 | U1, U2 | No dependency between them. U1 owns five `dalila_data` files; U2 owns `models.py`, the first `contract.py`, the migration, `test_models.py` and `platform/pyproject.toml`. U2 uses only `dalila_data` names that exist before U1. |
+| 2 | U3 | Needs U2's models. Owns `service.py`, `config.py`, `config/tools.yaml`, `provenance.py`, `tests/real.py` and two tests. |
+| 3 | U4, U5, U6 | Each needs U2 and U3 (U4, U5 also U1). Files disjoint: `search.py` and its two tests; `proximity.py` and its two tests; `catalogue.py`, `config/catalogue.yaml` and its two tests. |
+| 4 | U7, U8 | U7 needs U4 and U5; U8 needs U4 and U5. Files disjoint: `ranking.py` and its two tests; `sheets.py` and its two tests. |
+| 5 | U9 | Needs every earlier unit: the contract's tool functions import every tool file. Second editor of `contract.py`, after U2. |
 
-U7's sheet code does not need U6; only its end-to-end test does. It is a separate wave so that test never runs
-against a half-written `ranking.py`.
+Build-order check: no file of a unit imports a file written in a later wave, lazily or not. `contract.py` imports
+only `models.py` until U9; `service.py` never imports `catalogue.py`; `health()` is static.
 
 ## Test strategy
 
 - **Three points of truth.** The rulings, the dispatcher's answers and T1 to T12 are the spec; the named tests assert behaviour (which rows
   come back, which reason, which number at which boundary, which order), not structure; the code follows the
   Approach. Every formula has its boundaries tested: inclusive area bounds, `d = max_km`, `d = 0`, `L = A`, box
-  edges, half-even rounding, operator equality, tie order.
+  edges, half-even rounding of geodesic kilometres, rounding down of sub-scores with `score <= max_score`, weight
+  precision, the 50-row citation threshold, operator equality, tie order.
 - **Where each part runs.**
-  - Pure tool tests (U2 to U7, with fakes through `service.use_reads`): everywhere, no database.
+  - Pure tool tests (U2 to U9, with fakes through `service.use_reads`): everywhere, no database.
   - Integration tests (`dalila_data/tests/test_spatial.py`, `dalila_tools/tests/test_end_to_end.py`): need
     PostgreSQL with PostGIS, present in CI and in the image tests; marked `integration` with the existing
     `skipif(not db_available())`, which never skips there. The geodesic numbers are proven only here, by PostGIS.
   - `dalila_dump` checks (`test_real_*.py`): skip in CI and in the image (no import there), allowed by the gate.
-    They run on the dispatcher's imported database and print counts only. Ruling 26-8 adds a person checking a
+    They run on the dispatcher's imported database and print counts only. Every tool has one:
+    `test_real_tools.py` (U9) calls all nine through the contract, `lot_proximity` included, and each tool unit
+    adds its own deeper check (`lot_proximity` also in `test_real_proximity.py`). Ruling 26-8 adds a person checking a
     handful of answers by hand against AFI's data before the issue is closed; that is outside the automated gate.
 - **Commands.** Per unit as written. Whole gate: `cd platform && lint-imports && AFI_TESTS_FORBID_SKIPS=1 pytest
   -rs`. Real-import checks on an imported database: `cd platform && pytest -m dalila_dump modules/dalila_tools
@@ -872,7 +999,7 @@ against a half-written `ranking.py`.
   name, no distance, no zone).
 - **Documents and pages are data.** Not touched (no document or page is read).
 - **Module boundaries.** `dalila_tools` imports `modules.dalila_data.contract` and `kernel.*` only, plus
-  `modules.agent.contract` in one test; it runs no SQL on `dalila_data` (schema-isolation test). New entry in the
+  `modules.agent.contract` in two tests (`test_models.py`, `test_contract.py`); it runs no SQL on `dalila_data` (schema-isolation test). New entry in the
   import-linter list.
 - **Languages.** Tool descriptions are English (read by the agent's model); titles of catalogue entries carry
   French and Arabic; READMEs in French. No screen.
@@ -905,7 +1032,7 @@ No `BLOCKING` question remains. The questions raised by the first version of thi
   `config/tools.yaml`, marked `to_confirm` because the mapping is inferred from AFI's application display. The plan
   now reads amenities for proximity and ranking (recorded only, no geodesic: amenities have no geometry), keeps the
   recorded-plus-geodesic pair for OSM services on the sheets, and adds `list_zone_amenities` to U1.
-- **Q2 (decision), ruled as proposed.** U5 builds the engine and ships `config/catalogue.yaml` empty; both tools
+- **Q2 (decision), ruled as proposed.** U6 builds the engine and ships `config/catalogue.yaml` empty; both tools
   answer `no_written_source`. The entries are issue #132 "Dalila: incentive and qualification catalogue from cited
   texts", named in the module README. Activity admissibility per zone stays with #27.
 - **Q3, answered.** `source = osm` means OpenStreetMap. Every recorded distance, services and amenities, is
@@ -942,3 +1069,44 @@ zone (#27), incentive and qualification entries (#132), meanings of AFI's codes 
 (no geometry; no geocoding of facility names), merging spelling variants of facility names, motorway and main road
 as ranking criteria or proximity kinds (shown on the sheet only), road distances, nearest service across zones,
 HTTP routes and a health route for `dalila_tools`, any screen.
+
+## Design review
+
+Round 1, Codex `gpt-6.1-sol` at effort `max`, read-only, on commit `6d16661`. Rulings 1 to 5 of the decision-maker
+on these findings were applied as stated.
+
+- **Audit verdict:** SOUND WITH FIXES
+- **Red team verdict:** SOUND WITH FIXES
+- **Raised and fixed:**
+  - *Sheet provenance incomplete* (audit and red team, major). `SourceTable` lacked `zone_indicators` and
+    `zone_outlines`, and sheet counts cited only the zone row. Now: both tables are in `SourceTable`; a citation
+    rule for counts and sets (`CountSource`: the rows counted when 1 to 50, otherwise a stated `AggregateRef` with
+    table, filter in words and count, never the zone row alone); `ZoneSheet.citations` has one `FieldCitation` per
+    scalar fact field (`has_outline` from the outline row or a zero aggregate, `direct_jobs` from the indicator row or
+    a zero aggregate, `lot_count` and `outline_ok_count` from the rows counted), each `CodeCount` cites its lots.
+    The same rule now covers search totals, exclusions, groups and ranking candidates. Tests:
+    `test_sheets.py::test_every_sheet_field_has_a_citation`, `test_provenance.py::test_count_source_rule`,
+    `test_search.py::test_counts_cite_their_rows`.
+  - *Ranking over the agent's parameter limit* (audit, major). `AgentSpec` allows 8 non-context parameters per route
+    (`platform/modules/agent/contract.py:32`, `:405-416`); `rank_lots` had 9. Now `rank_lots` drops `step_code` (8
+    fields; step filtering stays in `search_lots`), every input model is capped at 8 fields, and two tests build an
+    `AgentSpec` holding all nine tools, one route per tool: early in U2 with placeholder functions, finally in U9
+    with the real ones (`test_all_tools_register_in_one_agent_spec`).
+  - *No real-import check for `lot_proximity`* (both, major). `test_real_proximity.py` now runs `lot_proximity` for
+    the first lot of each visible zone, and the new `test_real_tools.py` (U9) calls every tool once on the real
+    import.
+  - *U2 too large* (audit, major) and *U2 relying on a later wave* (red team, major). U2 is split along the seam
+    between types and behaviour: U2 holds `models.py`, a first `contract.py` that only re-exports the models with a
+    static `health()` (as `agent`), the migration and `pyproject.toml`; U3 holds configuration, provenance and the
+    seams; the catalogue seam moved into `catalogue.py` (U6), so `service.py` never imports it; the contract's tool
+    functions and `TOOLS`, which import every tool file, moved to a last unit U9. A build-order rule now forbids any
+    import, lazy or not, of a file written in a later wave. Units renumbered: U4 search, U5 proximity, U6
+    catalogue, U7 ranking, U8 sheets, U9 contract tools and end-to-end; five waves instead of four.
+  - *Rounded score above its maximum* (red team, minor). Weights are validated at load to at most 4 decimal
+    places (`"0.2000006"` refused); sub-scores are rounded down to 4 places; contributions and both sums are exact,
+    so `score <= max_score` holds by construction. Test: `test_ranking.py::test_score_never_exceeds_max_score`
+    with the 0.3333 / 0.0001 weights at sub-score 1 and a grid of sub-scores.
+- **Raised and rejected:** none.
+- **Could not be checked:** the runtime behaviour of the unbuilt tools, real-import counts and shapes, Docker and
+  image gates, and the manual comparison with AFI's data (ruling 26-8); both reviewers said so. The approach did not
+  change (same two modules, same tools, same distance rules), so no second round is planned.
