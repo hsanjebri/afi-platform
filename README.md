@@ -94,6 +94,8 @@ synthétique « simulé » si aucun dossier AFI n'est monté), arrêter (`docker
 volumes). L'interface web est sur http://localhost:3000, l'API sur http://localhost:8000. La pile démarre sans
 clé de fournisseur de modèle. Détails, santé des services, images et limites : [docs/docker.md](docs/docker.md).
 
+Le dump Dalila se charge à part, avec `sh docker/dalila/rebuild.sh` (voir « Données Dalila » dans [docs/docker.md](docs/docker.md)).
+
 ## Bus d'événements
 
 Le code publie et s'abonne sur `kernel.events.bus` ; les modules n'importent que `kernel.events`.
@@ -259,7 +261,9 @@ déclarer ses fonctions dans `contract.py`, l'ajouter à `MODULES` et au contrat
 
 **Données Dalila (`dalila_data`).** Le dump de la base Dalila se reconstruit en une commande, depuis la racine du dépôt :
 `sh docker/dalila/rebuild.sh`. Codes de sortie : `0` import terminé, `1` échec et rien n'a changé, `3` un autre import est
-en cours. Le reste (rapport, schéma, signalements) est dans `platform/modules/dalila_data/README.md`.
+en cours. Ses services Docker sont dans un fichier à part, `docker/dalila/import.compose.yml`. Le dump doit être lisible par
+les autres (`chmod o+r data/dalila/afi.sql`) : l'import s'exécute sous l'uid 10001 et MariaDB lit le fichier sous son propre
+utilisateur. Le reste (rapport, schéma, signalements) est dans `platform/modules/dalila_data/README.md`.
 
 **Journal d'audit.** La table `audit.events` (migration `audit_0002`) est en ajout seul : des déclencheurs
 PostgreSQL refusent tout `UPDATE`, `DELETE` et `TRUNCATE` (SQLSTATE `42501`), même sans ligne concernée.
