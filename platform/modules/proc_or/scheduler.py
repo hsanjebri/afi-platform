@@ -111,3 +111,36 @@ def solve(cands: list[Candidate], commission: list[tuple[int, int]], board: list
     used_c = [sum(solver.value(v) for (lid, j), v in x.items() if j == i) for i in range(len(commission))]
     used_b = [sum(solver.value(v) for (lid, j), v in y.items() if j == i) for i in range(len(board))]
     return Solution(status, slots, used_c, used_b)
+
+
+def first_come(cands: list[Candidate], commission: list[tuple[int, int]], board: list[tuple[int, int]],
+               lead_days: int, signature_delay: int) -> Solution:
+    """Current practice (#75): first come, first served. Lots are taken in the order they become ready
+    (release day, then lot id); each goes to the first commission session with room, then the first board
+    session with room at least `lead_days` later. Nothing is held back, so a lot that will be late still uses
+    a seat. Same calendars, capacities and waiting measure as `solve`, for a like-for-like comparison."""
+    used_c, used_b = [0] * len(commission), [0] * len(board)
+    slots: dict[str, Slot] = {}
+    for c in sorted(cands, key=lambda c: (c.release_day, c.lot_id)):
+        c_opts = [i for i, (d, _) in enumerate(commission) if d >= c.release_day] if c.needs_commission else []
+        min_board = ((commission[c_opts[0]][0] + lead_days) if c_opts else None) if c.needs_commission \
+            else c.release_day
+        b_opts = [i for i, (d, _) in enumerate(board) if min_board is not None and d >= min_board]
+        earliest = board[b_opts[0]][0] if b_opts else 0
+
+        ci = next((i for i in c_opts if used_c[i] < commission[i][1]), None) if c.needs_commission else None
+        if c.needs_commission and ci is None:
+            slots[c.lot_id] = Slot(None, None, True, None, ["no_session_in_horizon"])
+            continue
+        start = commission[ci][0] + lead_days if ci is not None else c.release_day
+        bi = next((i for i, (d, cap) in enumerate(board) if d >= start and used_b[i] < cap), None)
+        if bi is None:
+            slots[c.lot_id] = Slot(None, None, True, None, ["no_session_in_horizon"])
+            continue
+        if ci is not None:
+            used_c[ci] += 1
+        used_b[bi] += 1
+        bd = board[bi][0]
+        slots[c.lot_id] = Slot(commission[ci][0] if ci is not None else None, bd,
+                               bd + signature_delay > c.j120_day, bd - earliest)
+    return Solution("FIRST_COME", slots, used_c, used_b)
