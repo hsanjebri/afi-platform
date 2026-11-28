@@ -5,6 +5,7 @@ Numbers come from proc_contracts / proc_or contracts, never from a model.
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Literal, Protocol
 
 from pydantic import BaseModel, Field
@@ -26,6 +27,10 @@ HeadingKey = Literal[
     "durations.empty", "durations.allThin", "durations.slowest",
     "planGap.empty", "planGap.late", "planGap.noneLate",
     "watchlist.empty", "watchlist.onlyUndated", "watchlist.count",
+    "committeeLoad.empty", "committeeLoad.full", "committeeLoad.room",
+    "penalties.empty", "penalties.capped", "penalties.uncapped",
+    "budget.empty", "budget.progress",
+    "zones.empty", "zones.progress",
 ]
 RiskStatus = Literal["computed", "expired", "simulation_failed", "restricted"]
 RiskAccess = Literal["full", "restricted"]
@@ -256,6 +261,111 @@ class RassedDashboard(BaseModel):
     simulation: SimulationSnapshot | None   # None when restricted
 
 
+# ---- phase 2 charts (#77): sample data and simulations ---------------------------------------------------------
+ChartBasis = Literal["sample", "simulated", "tracking"]
+LoadPlan = Literal["optimised", "current_practice"]
+
+
+class CommitteeLoadPoint(BaseModel):
+    kind: Literal["commission", "board"]
+    date: date
+    used: int
+    capacity: int
+    full: bool                       # used >= capacity (capacity 0 counts as full)
+
+
+class CommitteeLoad(BaseModel):
+    optimised: list[CommitteeLoadPoint]          # sorted by (date, kind)
+    current_practice: list[CommitteeLoadPoint]   # [] when the solve gave no comparison
+    full_sessions: int                           # in `optimised`
+    basis: ChartBasis = "simulated"
+    label: Literal["simulé"] = "simulé"
+    filters_apply: Literal[False] = False
+    assumption: str                              # French: the supposed calendar and its capacity
+    heading: Heading
+
+
+class PenaltyBar(BaseModel):
+    ref: str
+    state: str                                   # PenaltyState
+    days_late: int
+    penalty: Decimal                             # capped (what is due)
+    uncapped: Decimal
+    cap: Decimal                                 # the 5 % mark of THIS contract, from proc_execution
+    capped: bool
+    flags: list[str] = []                        # e.g. final_amount_assumed_equal_to_amount
+
+
+class PenaltyExposureChart(BaseModel):
+    as_of: date
+    bars: list[PenaltyBar]                       # order of proc_execution.penalty_lines (most exposed first)
+    total: Decimal                               # == proc_execution.exposure(as_of).total
+    capped_contracts: int                        # == exposure.capped_contracts
+    basis: ChartBasis = "sample"
+    label: Literal["simulé"] = "simulé"
+    filters_apply: Literal[False] = False
+    heading: Heading
+
+
+class BudgetPoint(BaseModel):
+    month: str                                   # YYYY-MM
+    committed_cum: Decimal
+    paid_cum: Decimal
+
+
+class BudgetSeries(BaseModel):
+    as_of: date
+    points: list[BudgetPoint]                    # first start month .. as_of month, no gaps
+    committed_total: Decimal
+    paid_total: Decimal
+    undated: int                                 # contracts with start=None: not on the curve
+    basis: ChartBasis = "sample"
+    label: Literal["simulé"] = "simulé"
+    filters_apply: Literal[False] = False
+    heading: Heading
+
+
+class ZoneProgress(BaseModel):
+    zone: str
+    lots: int
+    signed: int
+    open: int
+    expired: int
+    unsuccessful: int
+    validated: int
+    proposed: int                                # location_status counts
+
+
+class GovernorateProgress(BaseModel):
+    governorate: str | None                      # None = zone known, governorate not
+    lots: int
+    signed: int
+    open: int
+    expired: int
+    unsuccessful: int
+    validated: int
+    proposed: int
+    zones: list[ZoneProgress]                    # sorted by -lots, zone
+
+
+class ZoneMap(BaseModel):
+    as_of: date
+    governorates: list[GovernorateProgress]      # sorted by -lots, governorate (None last)
+    unlocated: int                               # selected lots with zone None and governorate None
+    applied: AppliedFilters
+    basis: ChartBasis = "tracking"
+    heading: Heading
+
+
+class PhaseTwoCharts(BaseModel):
+    as_of: date
+    committee_load: CommitteeLoad | None         # None when not a risk reader (RISK_READERS), like `simulation`
+    committee_load_status: Literal["computed", "restricted", "unavailable"]
+    penalties: PenaltyExposureChart
+    budget: BudgetSeries
+    zones: ZoneMap
+
+
 MIN_SESSIONS = 5                # a breakdown is released only with at least this many distinct sessions
 SUMMARY_TZ = "Africa/Tunis"     # a summary day is a calendar day in this zone
 CAPTURED_EVENTS: tuple[str, ...] = (
@@ -377,6 +487,14 @@ def rassed_dashboard(filters: DashboardFilters, include_risk: bool) -> RassedDas
     """Every series of the Rassed dashboard, from one load of the portfolio (risk simulated at most once)."""
     from modules.insights import service
     return service.rassed_dashboard(filters, include_risk)
+
+
+def rassed_phase_two(filters: DashboardFilters, include_risk: bool,
+                     as_of: date | None = None) -> PhaseTwoCharts:
+    """The four phase 2 charts. Filters reach the zone map only. Raises ValueError on bad filters
+    (same rules as rassed_dashboard)."""
+    from modules.insights import dashboard_phase2
+    return dashboard_phase2.rassed_phase_two(filters, include_risk, as_of)
 
 
 def portfolio_status(filters: DashboardFilters, include_risk: bool = False) -> Summary:
