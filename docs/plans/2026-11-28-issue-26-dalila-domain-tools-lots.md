@@ -133,21 +133,49 @@ table about incentives, sectors or activities.
 - No distance code anywhere under `platform/`: no `ST_Distance`, no `geography` cast, no geodesic library.
 - No lot search beyond `list_lots(zone_code, state_codes)`, no grouping, ranking, service sheet, catalogue or
   incentive code; no `dalila_tools` module; no consumer of `modules.dalila_data.contract` outside its module.
-- No mapping from `zone_services.category` values to port, airport or station (Q1).
-- No meaning for lot state, nature, step and validity codes, `zone_type`, `regional_development`, or amenity ids,
-  anywhere in the repository or the dump.
+- No batch read of amenities across zones (`zone_amenities(zone_code)` reads one zone per call, and the adapter
+  opens and disposes an engine per call, `adapters/imported.py:54-62`).
+- No meaning for lot state, nature, step and validity codes, `zone_type` or `regional_development` anywhere in the
+  repository or the dump. The amenity-id meanings are known only from the dispatcher's answer to Q1 (below).
 - **No written source on investment incentives or project qualification anywhere in the repository**: no law,
   decree, article, version, guide or catalogue. Only plan lines name the feature (`docs/PLAN.md:115`, `:136`); the
-  eval sets (`eval/dalila/`) hold no incentive or qualification question (Q2).
+  eval sets (`eval/dalila/`) hold no incentive or qualification question (Q2, ruled: entries move to #132).
+
+**Answers from the dispatcher, who looked at the imported data (vocabulary only):**
+
+- `zone_services` holds OpenStreetMap points of interest, not ports or airports. Its 11 categories are exactly
+  `bank`, `clinique`, `college`, `ecole`, `faculte`, `hospital`, `hotel`, `lycee`, `parking`, `poste`, `restaurant`;
+  `source` has the single value `osm` (OpenStreetMap); one row per category per zone on 148 zones, with a valid
+  point and a `distance_km` on almost every row.
+- Port, airport and station are in `zone_commodites` (`zone_amenities`), identified by `amenity_id`, with a
+  recorded distance and, as label, the facility's name (not its kind). Mapping, inferred from how AFI's
+  application displays these amenities (not from a data dictionary, so `to_confirm`): 1 airport, 2 port, 3 railway
+  station, 4 motorway, 5 main road (GP / RN), all five with unit `km` and a distance on 132 zones; 6 electricity
+  (kVA per hectare), 7 drinking water (m3 per day per hectare), 8 natural gas (bar), 10 maintenance (GMG, value
+  active or not), 11 telephone network (pairs), 12 sanitation (OTC, value a status). Labels of 1 to 5 are free text
+  typed by AFI with spelling variants of the same place; they are returned as recorded, trimmed, and variants are
+  never merged.
+- Amenities have no geometry: proximity to port, airport and station is AFI's recorded distance only. A geodesic
+  distance is possible only for the OSM services, which have points.
+- Every recorded distance (services and amenities) is labelled `as_recorded`: how AFI measured it is unknown, and
+  it is never called a road or a straight-line distance.
 - No ranking criteria anywhere: the only expectation is "trois lots classés" (`docs/PLAN.md:119`).
 
 ## Approach
 
-**Two modules, one boundary.** `dalila_data` gains three read functions that need SQL on its schema (lot search,
-zone-to-service and lot-to-service distances), and nothing else. A new module `dalila_tools` ("Outils métier",
-D1-02) holds every tool: it reads only through `modules.dalila_data.contract`, applies the configuration and the
-catalogue, and returns typed results with their sources. `dalila_data` stays the owner of facts and of SQL;
-`dalila_tools` owns choices (ranking weights, which category is a port) and their explanation.
+**Two modules, one boundary.** `dalila_data` gains four read functions that need SQL on its schema (lot search,
+amenities of many zones in one read, zone-to-service and lot-to-service distances), and nothing else. A new module
+`dalila_tools` ("Outils métier", D1-02) holds every tool: it reads only through `modules.dalila_data.contract`,
+applies the configuration and the catalogue, and returns typed results with their sources. `dalila_data` stays the
+owner of facts and of SQL; `dalila_tools` owns choices (ranking weights, which amenity id is an airport) and their
+explanation.
+
+**Two kinds of distance, never mixed.** Port, airport and station come from amenities (ids 1, 2, 3): AFI's recorded
+distance only, with the facility's name; amenities have no geometry, so no geodesic distance exists for them. The
+OSM services (bank, hospital, school and the rest) carry a point: for them the tools give both AFI's recorded
+distance and a geodesic straight-line distance from the zone point or the lot centroid. Every recorded value is
+`as_recorded` (measurement method unknown); every computed value is `geodesic` (straight line on WGS84, not a road
+distance).
 
 ### Rules the tools guarantee, each with the test that fails if broken
 
@@ -165,11 +193,14 @@ Test files are under `platform/modules/dalila_tools/tests/` unless they say `dal
 - **T3 One data version per result.** A tool reads `last_import()` before and after its reads; if no import is
   recorded it raises `DataNotImported`; if the run id changed in between it reruns once, then raises
   `DataChanged`. `test_provenance.py::test_no_import_raises`, `::test_change_during_read_retries_once_then_raises`.
-- **T4 A distance is never estimated.** Each distance fact says `method` `recorded` (AFI's `distance_km`, as stored)
-  or `geodesic` (PostGIS distance on the WGS84 ellipsoid between two points whose status is `ok`), and `nature`
-  `as_recorded` or `straight_line`. Without a usable value it is `unknown` with a reason from a closed set, and `km`
-  is None. `dalila_data/tests/test_spatial.py::test_geodesic_needs_two_ok_points`,
-  `test_proximity.py::test_unknown_reasons` (parametrised per reason).
+- **T4 A distance is never estimated.** Each distance fact says `method` `as_recorded` (AFI's stored value:
+  `zone_services.distance_km`, or an amenity's `distance` whose trimmed unit is the configured `km`; how AFI
+  measured it is unknown and it is never called road or straight-line) or `geodesic` (PostGIS distance on the
+  WGS84 ellipsoid between two points whose status is `ok`; a straight line, not a road distance). No geodesic value
+  is ever produced for an amenity (no geometry). Without a usable value the fact is `unknown` with a reason from a
+  closed set, and `km` is None; no unit is converted. `dalila_data/tests/test_spatial.py::test_geodesic_needs_two_ok_points`,
+  `test_proximity.py::test_amenity_unknown_reasons`, `test_proximity.py::test_service_unknown_reasons` (both
+  parametrised per reason), `test_proximity.py::test_amenity_facts_are_never_geodesic`.
 - **T5 Codes are not interpreted.** No tool maps a state, nature, step, validity, zone type or regional-development
   code to a meaning; codes are returned and filtered as the integers AFI stores, and every result that carries codes
   says `code_meanings="undocumented"`. `test_search.py::test_codes_pass_through_unchanged`.
@@ -181,9 +212,13 @@ Test files are under `platform/modules/dalila_tools/tests/` unless they say `dal
   scores, computed in `Decimal` with fixed quantization; ties broken by zone code, lot number, lot id; each score
   equals the sum of its parts' contributions; an unknown criterion contributes zero and is shown as unknown, never
   imputed. `test_ranking.py` (boundaries, ties, sum, unknown).
-- **T8 Choices come from files marked as such.** Weights, caps, the area column, the category mapping and the
-  plausibility box come from `config/tools.yaml`, validated at load; every result built from it carries a
-  `ConfigRef` with the file's digest and status (`to_confirm` today). `test_config.py`.
+- **T8 Choices come from files marked as such.** Weights, caps, the area column, the amenity-id mapping, the
+  known service categories and the plausibility box come from `config/tools.yaml`, validated at load; every result
+  built from it carries a `ConfigRef` with the file's digest and status (`to_confirm` today). `test_config.py`.
+- **T12 Facility names are returned as recorded.** Amenity labels are returned trimmed of surrounding whitespace
+  and otherwise unchanged; two rows whose labels differ only by accents, case, spacing or a typo stay two
+  facilities, each with its own row; nothing merges, normalises or deduplicates them.
+  `test_proximity.py::test_label_variants_are_not_merged`, `test_sheets.py::test_amenity_labels_trimmed_only`.
 - **T9 Catalogue entries are never presented beyond their source.** An entry without a full citation (text,
   article, version) cannot be `active`; a `to_confirm` entry is evaluated but presented as `to_confirm`; an
   `inactive` entry is never evaluated. `test_catalogue.py::test_entry_without_citation_cannot_be_active`,
@@ -238,6 +273,8 @@ class ServiceDistance(_Model):
     geodesic_m: float | None = None             # only when both statuses are 'ok'
 
 def search_lots(filter: LotFilter, *, limit: int | None = None) -> LotSearch: ...
+def list_zone_amenities(zone_codes: Collection[int],
+                        amenity_ids: Collection[int] | None = None) -> list[ZoneAmenity]: ...
 def zone_service_distances(zone_codes: Collection[int],
                            categories: Collection[str] | None = None) -> list[ServiceDistance]: ...
 def lot_service_distances(lot_ids: Collection[int],
@@ -252,6 +289,11 @@ def lot_service_distances(lot_ids: Collection[int],
   lots whose code is in `zone_codes` when that is set; `zone_withheld` counts only when both zone filters are None
   (a withheld lot cannot be attributed to a zone). `ValueError` (nothing read) for `min_area > max_area`, a negative
   bound, or `limit < 1`. All values bound; lists bound as integer arrays.
+- **Amenities of many zones.** `list_zone_amenities` returns the existing `ZoneAmenity` model for every amenity row
+  whose `zone_code` is in `zone_codes` and, when given, whose `amenity_id` is in `amenity_ids`; order `zone_code`,
+  `amenity_id`, `id` (the per-zone order of `zone_amenities`, `adapters/imported.py:161`); values exactly as stored
+  (no trimming at this level); empty `zone_codes` returns `[]` without a query. One query, so ranking over thousands
+  of lots reads amenities once.
 - **Distances.** One row per (subject, service row of the subject's zone whose category is in `categories`, or
   every category when None). Zone subjects use `zones.location`; lot subjects use the lot's footprint centroid
   (same LATERAL choice as `_lots`, `adapters/imported.py:98-100`) and the lot's `zone_code`; a lot with a NULL
@@ -259,8 +301,9 @@ def lot_service_distances(lot_ids: Collection[int],
   `public.ST_Distance(a::public.geography, b::public.geography)` (spheroid by default, so a geodesic on WGS84),
   computed in a `CASE` only when both statuses are `ok`. Points returned as `ST_X`/`ST_Y` only when `ok`. Order:
   `subject_id`, `category`, `service_id`. Empty `zone_codes`/`lot_ids` returns `[]` without a query.
-- The adapter's SQL names only `zones`, `lots`, `lot_footprints`, `zone_services` (all in `EXPOSED_TABLES`).
-  Visibility is not applied by the distance functions (callers pass subjects they already filtered).
+- The adapter's SQL names only `zones`, `lots`, `lot_footprints`, `zone_services`, `zone_amenities` (all in
+  `EXPOSED_TABLES`). Visibility is not applied by the amenity and distance functions (callers pass subjects they
+  already filtered).
 
 ### The `dalila_tools` module (U2 to U7)
 
@@ -304,27 +347,40 @@ outline per lot by the exact pair match of #25) when the outline status is not `
 "source" string in place of these.
 
 **Configuration** (`config/tools.yaml`, validated by Pydantic models with `extra="forbid"` in `config.py`; digest =
-sha256 of the file bytes). Content to write, except the category lists which come from Q1:
+sha256 of the file bytes). Content to write, verbatim:
 
 ```yaml
 # Choix de l'équipe pour les outils Dalila, à confirmer par l'AFI. Rien ici n'est une règle légale.
 status: to_confirm
-source: "Valeurs de départ choisies par l'équipe (#26) ; à confirmer par l'AFI."
+source: "Valeurs de départ choisies par l'équipe ; à confirmer par l'AFI."
 lots:
   area_column: area_subdivided        # colonne de surface du lot ; unité non documentée dans le dump
 search:
   default_limit: 20
   max_limit: 200
-proximity:
-  kinds:                              # catégories de zone_services, réponse à la question Q1
-    port: {service_categories: []}
-    airport: {service_categories: []}
-    station: {service_categories: []}
+amenities:
+  # Correspondance déduite de l'affichage de l'application de l'AFI, pas d'un dictionnaire de données.
+  status: to_confirm
+  kinds:                              # amenity_id -> nature de l'équipement
+    1: airport
+    2: port
+    3: station                        # gare ferroviaire
+    4: motorway
+    5: main_road                      # route principale (GP / RN)
+    6: electricity                    # kVA par hectare
+    7: drinking_water                 # m3 par jour et par hectare
+    8: natural_gas                    # bar
+    10: maintenance                   # GMG ; valeur active ou non
+    11: telephone                     # paires
+    12: sanitation                    # OTC ; valeur = un statut
+  distance_unit: km                   # seule unité acceptée pour une distance d'équipement ; aucune conversion
+services:
+  source_meaning: "osm = OpenStreetMap"
+  categories: [bank, clinique, college, ecole, faculte, hospital, hotel, lycee, parking, poste, restaurant]
   plausibility_box: {min_lon: 7.4, max_lon: 11.7, min_lat: 30.2, max_lat: 37.6}   # Tunisie, marge comprise
 ranking:
   default_top: 3
   max_top: 20
-  distance_basis: [recorded, straight_line]   # ordre d'utilisation
   criteria:
     area_fit: {weight: "0.4"}
     port: {weight: "0.2", max_km: "100"}
@@ -332,12 +388,14 @@ ranking:
     station: {weight: "0.2", max_km: "50"}
 ```
 
-Validation (each a `ConfigError` naming the key, never a value from the data): `status` in {to_confirm,
-confirmed}; `area_column` an `AreaColumn`; `0 < default_limit <= max_limit`; the three kinds present and no others;
-a category listed under two kinds; box bounds inside WGS84 with min < max; `0 < default_top <= max_top`;
-`distance_basis` non-empty, items in {recorded, straight_line}, no duplicate; criteria exactly {area_fit, port,
-airport, station}; weights parse as finite `Decimal` >= 0 with a positive sum; `max_km` > 0 for distance criteria.
-Weights are strings in YAML so they parse exactly as `Decimal`.
+Validation (each a `ConfigError` naming the key, never a value from the data): `status` and `amenities.status` in
+{to_confirm, confirmed}; `area_column` an `AreaColumn`; `0 < default_limit <= max_limit`; amenity ids positive
+integers, kinds matching `^[a-z][a-z_]*$`, no kind given to two ids (so each of port, airport, station maps to at
+most one id; a missing one means `no_mapping`); `distance_unit` non-blank; `services.categories` non-empty, unique;
+box bounds inside WGS84 with min < max; `0 < default_top <= max_top`; criteria exactly {area_fit, port, airport,
+station}; weights parse as finite `Decimal` >= 0 with a positive sum; `max_km` > 0 for distance criteria. Weights
+are strings in YAML so they parse exactly as `Decimal`. The proximity kinds of the tools are `DistanceKind`
+(port, airport, station); their amenity id is the id whose configured kind has that name.
 
 **Data version (T3).** `provenance.read_consistently(fn)`: `before = reads().last_import()`; None raises
 `DataNotImported("no Dalila import is recorded")`; run `fn()`; `after = reads().last_import()`; if
@@ -374,70 +432,83 @@ Built by `search.lot_facts(lot, zone, config)`, reused by ranking and sheets.
 3. **`zone_proximity`** and **`lot_proximity`** (`proximity.py`). Inputs `ZoneProximityInput(zone_code: int, kind:
    str | None)`, `LotProximityInput(lot_id: int, kind: str | None)`; `kind` validated in `DistanceKind`, None means
    all three in the order port, airport, station. The subject must pass T6, else `SubjectNotFound`. Output
-   `ProximityResult(subject_kind, subject_id, zone_code, kinds: list[KindProximity], data_version, config)`;
-   `KindProximity(kind, service_category: str | None, service_name: str | None, recorded: DistanceFact,
-   straight_line: DistanceFact)`;
-   `DistanceFact(status: Literal["known", "unknown"], km: Decimal | None, method: Literal["recorded", "geodesic"] |
-   None, nature: Literal["as_recorded", "straight_line"] | None, measured_from: Literal["zone_location",
-   "lot_centroid"] | None, unknown_reason: str | None, recorded_source: str | None, recorded_manual: bool | None,
-   sources: list[RowRef])`.
-   - Rows come from `zone_service_distances([zone])` or `lot_service_distances([lot])` with the kind's configured
-     categories. For each fact independently: among the candidate rows (one per category; at most one per
-     category per zone by the unique key), the smallest known value wins, ties to the smallest service id; if none
-     is known, the fact is unknown with the reason of the first candidate in configured category order, then
-     service id.
-   - Recorded: `km = recorded_km` as stored (two decimals); `method="recorded"`, `nature="as_recorded"` (AFI's
-     value; whether it is a road or a straight-line distance is not documented, Q3); cites the service row. For a
-     lot, the recorded value is the zone's (the description says so: `measured_from` is None, the zone row is
-     cited).
-   - Straight line: `km = Decimal(str(geodesic_m)) / 1000` quantized to `0.01` with `ROUND_HALF_EVEN`;
-     `method="geodesic"`, `nature="straight_line"`, `measured_from` `zone_location` or `lot_centroid`; cites the
-     service row and the zone row or the lot and its outline.
-   - Unknown reasons (closed set, in this precedence): `no_mapping` (kind has no configured category),
-     `no_service_row`, then per fact: recorded `no_recorded_value`, `negative_recorded_value`; straight line
-     `subject_location_<status>` and `service_location_<status>` for status missing / invalid / unparsable, then
-     `outside_plausibility_box` (either point outside the configured box; the computed value is dropped, not
-     returned). A recorded value of exactly 0 is kept as AFI stored it.
+   `ProximityResult(subject_kind, subject_id, zone_code, scope: Literal["zone"], kinds: list[KindProximity],
+   data_version, config)`; `scope` is always `zone`: the recorded distances belong to the zone, also when the
+   subject is a lot (the lot's zone is cited).
+   `KindProximity(kind, amenity_id: int | None, facilities: list[FacilityDistance], nearest_km: Decimal | None,
+   unknown_reason: str | None, sources: list[RowRef])`;
+   `FacilityDistance(amenity_id, facility_name_fr: str | None, facility_name_ar: str | None, distance:
+   DistanceFact)`;
+   `DistanceFact(status: Literal["known", "unknown"], km: Decimal | None, method: Literal["as_recorded",
+   "geodesic"] | None, measured_from: Literal["zone_location", "lot_centroid"] | None (geodesic only),
+   unknown_reason: str | None, recorded_unit: str | None (amenity unit as stored), recorded_source: str | None
+   (service `source`, `osm`), recorded_manual: bool | None, sources: list[RowRef])`.
+   - Rows come from `list_zone_amenities([zone], [id])` for the kind's configured amenity id (proximity never reads
+     services). Every amenity row of that id for the zone becomes one `FacilityDistance` (the table has no unique
+     key, so a zone may have several): `facility_name_*` = the label `strip()`ped, None when blank, never merged
+     with another row (T12). Order: known distances ascending, then unknown ones, ties and unknowns by row id.
+     `nearest_km` is the first known distance, or None. `KindProximity.sources` cites every row listed.
+   - A facility's distance is known when `distance` is not NULL, `distance >= 0` and the unit, stripped, equals
+     `amenities.distance_unit` (`km`, compared exactly); then `km = distance` as stored, `method="as_recorded"`,
+     cites the amenity row. A recorded 0 is kept as AFI stored it. No geodesic fact exists for amenities.
+   - Unknown reasons, closed set. On the kind (facilities empty): `no_mapping` (no amenity id configured for the
+     kind), `no_amenity_row`. On a facility: `no_recorded_value`, `negative_recorded_value`, `unexpected_unit`.
+   - `proximity.service_facts(row: ServiceDistance, config) -> tuple[DistanceFact, DistanceFact]` (recorded,
+     straight line) is the pure function sheets use for OSM services: recorded `km = recorded_km` as stored,
+     `method="as_recorded"`, `recorded_source` and `recorded_manual` from the row, unknown `no_recorded_value` or
+     `negative_recorded_value`; straight line `km = Decimal(str(geodesic_m)) / 1000` quantized to `0.01` with
+     `ROUND_HALF_EVEN`, `method="geodesic"`, `measured_from` `zone_location` or `lot_centroid`, cites the service
+     row and the zone row or the lot and its outline; unknown `subject_location_<status>` then
+     `service_location_<status>` (status missing / invalid / unparsable), then `outside_plausibility_box` (either
+     point outside `services.plausibility_box`, edges inside; the computed value is dropped, not returned).
 4. **`rank_lots`** (`ranking.py`). Input `RankingInput` = common fields + `requested_area: int | None`, `top: int |
    None` (default `default_top`, above `max_top` a `ValueError`, below 1 a `ValueError`). Candidates: the
-   `search_lots` set with the same filters, no limit. Proximity for all candidates in one
-   `lot_service_distances(ids, categories)` call, through the same per-kind selection as `lot_proximity`
-   (`proximity.kind_facts`). Criteria and formulas, every sub-score quantized to 4 places and every contribution to
-   6 places, `ROUND_HALF_EVEN`:
+   `search_lots` set with the same filters, no limit. Amenities for all candidate zones in one
+   `list_zone_amenities(zone_codes, ids of port, airport, station)` call, through the same per-kind function as
+   `zone_proximity` (`proximity.kind_proximity`). Criteria and formulas, every sub-score quantized to 4 places and
+   every contribution to 6 places, `ROUND_HALF_EVEN`:
    - `area_fit`: requested area `A` (> 0, else `ValueError`) and lot area `L` (configured column):
      `min(A, L) / max(A, L)`; `L` None or <= 0 gives `unknown`; `A` None gives `not_requested` for every lot, and
      its weight is left out of `max_score`.
-   - `port`, `airport`, `station`: distance `d` = the first known fact in `distance_basis` order;
-     `max(0, 1 - d / max_km)`, so `d = 0` gives 1 and `d >= max_km` gives 0; no known fact gives `unknown`.
+   - `port`, `airport`, `station`: distance `d` = the kind's `nearest_km` for the lot's zone (AFI's recorded
+     value, `as_recorded`); `max(0, 1 - d / max_km)`, so `d = 0` gives 1 and `d >= max_km` gives 0; no known
+     distance gives `unknown`. The part cites the amenity row whose distance was used.
    - `score = sum(contributions)`; `max_score = sum(weights of criteria not "not_requested")`.
    Order: score descending, then `zone_code`, `lot_number` (string order, None last), `lot_id` ascending; `rank`
    1-based. Output `RankingResult(ranked: list[RankedLot], candidates: int, excluded, tie_break: str (the sentence
    above), code_meanings, data_version, config)`; `RankedLot(rank, lot: LotFacts, score: Decimal, max_score:
    Decimal, parts: list[ScorePart])`; `ScorePart(criterion, status: Literal["scored", "unknown", "not_requested"],
-   raw_value: Decimal | None, distance_method: Literal["recorded", "geodesic"] | None, sub_score: Decimal, weight:
+   raw_value: Decimal | None, distance_method: Literal["as_recorded"] | None, sub_score: Decimal, weight:
    Decimal, contribution: Decimal, sources: list[RowRef])`, parts in the order area_fit, port, airport, station.
    Price is not a criterion: the unit of `unit_price` and `private_price` is not documented (Out of scope).
 5. **`zone_sheet`** and **`lot_sheet`** (`sheets.py`). Inputs `ZoneSheetInput(zone_code: int)`,
    `LotSheetInput(lot_id: int)`; T6 applies. `ZoneSheet`: the zone's fields as stored (`code`, `name_fr`,
    `name_ar`, `governorate_id`, `area_total`, `area_to_develop`, `unit_price`, `private_price`, `price_rate`,
    `created_year`, `sanitized`, `sanitation_year`, `zone_type`, `regional_development`, `location_status`,
-   `has_outline`), `services: list[ServiceLine]` (one per service row, ordered by category then id:
-   `category`, `name`, `kind: str | None` (the configured kind of that category, or None), `recorded` and
-   `straight_line` `DistanceFact`s from the zone location, `sources`), `amenities: list[AmenityLine]`
-   (`amenity_id`, `label_fr`, `label_ar`, `distance`, `unit`, `value`, all as stored, units not converted,
-   `sources`), `documents: list[DocumentLine]` (`doc_type`, `original_name`, `sources`), `lot_count`,
-   `lots_by_state: list[CodeCount(code: int | None, count)]` (code ascending, None last), `outline_ok_count`,
-   `direct_jobs: int | None` (empty table today), `code_meanings`, `sources` (the zone row), `data_version`,
-   `config`. `LotSheet`: `lot: LotFacts`, `zone: ZoneSheet`, `proximity: list[KindProximity]` (lot subject, as
-   `lot_proximity`), `data_version`, `config`. `file_name` (an internal storage path) is not exposed.
+   `has_outline`), `services: list[ServiceLine]` (one per OSM service row, ordered by category then id:
+   `category` and `name` as stored, `known_category: bool` (category is in `services.categories`), `recorded` and
+   `straight_line` `DistanceFact`s from `proximity.service_facts` measured from the zone location, `sources`),
+   `amenities: list[AmenityLine]` (one per amenity row, ordered by amenity id then id: `amenity_id`, `kind: str |
+   None` (the configured kind of that id, or None), `label_fr` and `label_ar` stripped (T12), `distance`, `unit`,
+   `value` exactly as stored, no unit converted, `sources`), `proximity: list[KindProximity]` (port, airport,
+   station, as `zone_proximity`), `documents: list[DocumentLine]` (`doc_type`, `original_name`, `sources`),
+   `lot_count`, `lots_by_state: list[CodeCount(code: int | None, count)]` (code ascending, None last),
+   `outline_ok_count`, `direct_jobs: int | None` (empty table today), `code_meanings`, `sources` (the zone row),
+   `data_version`, `config`. `LotSheet`: `lot: LotFacts`, `zone: ZoneSheet`, `services: list[ServiceLine]` (the
+   zone's OSM services with the straight line measured from the lot centroid, from `lot_service_distances([lot])`),
+   `data_version`, `config`. `file_name` (an internal storage path) is not exposed.
 6. **`check_incentives`** and **`qualify_project`** (`catalogue.py`). Input `ProjectProfileInput(sector: str |
    None, investment_amount: Decimal | None, direct_jobs: int | None, area_needed: int | None, zone_code: int |
    None)`; a zone, when given, must pass T6. Catalogue `config/catalogue.yaml`:
 
    ```yaml
    status: to_confirm
-   entries: []     # aucune source écrite dans le dépôt (question Q2)
+   entries: []     # aucune source écrite dans le dépôt ; les entrées viendront de textes cités (voir README)
    ```
+
+   Shipped empty by ruling on Q2: both tools answer `empty_reason="no_written_source"`. The entries are issue #132
+   ("Dalila: incentive and qualification catalogue from cited texts"), named in the module README (not in code or
+   YAML).
 
    Entry schema (validated, `extra="forbid"`): `id` (unique, `^[a-z][a-z0-9_-]*$`), `kind` (incentive |
    qualification), `label` (`RuleKind`), `status` (`RuleStatus`), `citation` (`Citation` or null), `title_fr`,
@@ -459,9 +530,10 @@ Built by `search.lot_facts(lot, zone, config)`, reused by ranking and sheets.
    Activity admissibility per zone (cahiers des charges) is #27, not here.
 
 **Rejected alternatives.** All tools inside `dalila_data`: mixes the import's owner with choices that will change
-often (weights, mapping) and grows one contract file for every later consumer. Nearest port among every zone's
-recorded service points when a zone has none: it would present "nearest among the ports AFI happened to record"
-as a fact about the zone; the tool says `no_service_row` instead. Geodesic in Python (new dependency) instead of
+often (weights, mapping) and grows one contract file for every later consumer. A geodesic distance to a port,
+airport or station by geocoding the facility name: it would turn free text into an estimated location; amenities
+have no geometry, so only AFI's recorded value is given. Picking one row when a zone has several rows of the same
+amenity id: all are listed and only the ranking uses the nearest known, by a stated rule. Geodesic in Python (new dependency) instead of
 PostGIS: PostGIS is already there and its spheroid distance is the reference. Renormalising weights over known
 criteria: it would rank a lot with missing data above a lot with a known poor value.
 
@@ -477,14 +549,15 @@ used by integration tests is provided by the dispatcher.
 - **Files:** `platform/modules/dalila_data/contract.py`, `platform/modules/dalila_data/adapters/imported.py`,
   `platform/modules/dalila_data/tests/test_spatial.py` (new),
   `platform/modules/dalila_data/tests/test_imported_source.py`, `platform/modules/dalila_data/README.md`.
-- **Change:** add `AreaColumn`, `LotExclusion`, `LotFilter`, `LotSearch`, `ServiceDistance`, and the three
-  functions exactly as in the Approach ("Additions to `dalila_data`"): Protocol methods, module wrappers (lazy
+- **Change:** add `AreaColumn`, `LotExclusion`, `LotFilter`, `LotSearch`, `ServiceDistance`, and the four
+  functions (`search_lots`, `list_zone_amenities`, `zone_service_distances`, `lot_service_distances`) exactly as in
+  the Approach ("Additions to `dalila_data`"): Protocol methods, module wrappers (lazy
   `service` import like `:191-243`), `ImportedSchemaSource` methods. Text SQL only, every table qualified
   `{SCHEMA}.<table>` after `FROM`/`JOIN`, every value bound, arrays with `bindparam(..., type_=ARRAY(Integer))` or
   `ARRAY(Text)` for categories, PostGIS calls qualified `public.` with `::public.geography` casts. Keep
   `adapters/imported.py` free of any name outside `EXPOSED_TABLES` and `import_runs`. README (French): a
-  "Recherche et distances" section stating the exclusion reasons, that a distance is either recorded or geodesic on
-  WGS84 between two `ok` points, and that codes are raw.
+  "Recherche et distances" section stating the exclusion reasons, that a service distance is either AFI's recorded
+  value or a geodesic on WGS84 between two `ok` points, that amenities have no geometry, and that codes are raw.
 - **Tests:** `test_spatial.py` (integration marker and `skipif(not db_available())` as `test_imported_source.py:18`;
   own module fixture copying the pattern of `test_imported_source.py:83-93` with its own invented rows):
   - `test_search_filters_each_criterion` (parametrised: state, nature, step, zone, governorate, footprint only).
@@ -503,8 +576,11 @@ used by integration tests is provided by the dispatcher.
     `recorded_km` is still returned; statuses are reported.
   - `test_lot_distances_use_the_centroid`, `test_lot_distances_skip_withheld_unknown_and_missing_lots`,
     `test_categories_filter_none_means_all_and_order`, `test_empty_subject_list_returns_nothing`.
-  - In `test_imported_source.py`: add `search_lots(LotFilter())`, `zone_service_distances([1])` and
-    `lot_service_distances([11])` to the call lists of `test_adapter_reads_only_exposed_tables` and
+  - `test_zone_amenities_batch`: rows of two zones in one call, `amenity_ids` filter, `None` means all ids, order
+    `zone_code`, `amenity_id`, `id`, two rows with the same zone and amenity id both returned, labels with surrounding
+    spaces returned unchanged, empty `zone_codes` returns `[]`, an unknown zone returns nothing.
+  - In `test_imported_source.py`: add `search_lots(LotFilter())`, `list_zone_amenities([1])`,
+    `zone_service_distances([1])` and `lot_service_distances([11])` to the call lists of `test_adapter_reads_only_exposed_tables` and
     `test_every_query_is_parameterised`, and to `test_no_holder_field_in_any_returned_model`.
 - **Done when:** `cd platform && lint-imports && pytest modules/dalila_data -rs` is green.
 
@@ -520,7 +596,8 @@ used by integration tests is provided by the dispatcher.
   given verbatim here; this is the shared contract the other units consume, so it stays one unit.
 - **Change:**
   - `contract.py`: every model, error and constant of "The `dalila_tools` module" and "The tools" (inputs,
-    outputs, `LotFacts`, `DistanceFact`, `KindProximity`, `ScorePart`, `RankedLot`, sheets, catalogue models,
+    outputs, `LotFacts`, `DistanceFact`, `FacilityDistance`, `KindProximity`, `ScorePart`, `RankedLot`, sheets
+    (`ZoneSheet`, `LotSheet`, `ServiceLine`, `AmenityLine`, `DocumentLine`, `CodeCount`), catalogue models,
     `ToolDescriptor`, `TOOLS` with the nine tools `search_lots`, `group_lots`, `zone_proximity`, `lot_proximity`,
     `rank_lots`, `zone_sheet`, `lot_sheet`, `check_incentives`, `qualify_project`), `SCHEMA = None`, `health()`.
     Each tool function takes keyword-only arguments named exactly like its input model's fields, validates them by
@@ -535,7 +612,7 @@ used by integration tests is provided by the dispatcher.
     ..., "catalogue_entries": n})`, or `status="down"` with the exception type only if a file fails to load.
   - `config.py`: Pydantic models for `tools.yaml`, `load_config(path=DEFAULT_PATH) -> tuple[ToolsConfig,
     ConfigRef]` with every validation of the Approach; `yaml.safe_load`.
-  - `config/tools.yaml`: the content in the Approach, with the category lists from the answer to Q1.
+  - `config/tools.yaml`: the content in the Approach, verbatim.
   - `provenance.py`: `read_consistently(fn)` (T3) and `row_ref(table, column, value)` helpers.
   - `migrations/dalila_tools_0001_schema.py`: copy of `platform/modules/agent/migrations/agent_0001_schema.py` with
     `revision = "dalila_tools_0001"`, `SCHEMA = "dalila_tools"`.
@@ -543,8 +620,11 @@ used by integration tests is provided by the dispatcher.
     `require_real_import() -> ImportReport` skips with a reason when `kernel.db.db_available()` is false, when
     `modules.dalila_data.contract.last_import()` raises `RuntimeError` (unmigrated), or returns None; it never runs
     SQL itself (a literal naming `dalila_data.<table>` here would fail `app/tests/test_schema_isolation.py`).
-  - `README.md` (French): purpose, the nine tools, T1 to T11 in one line each, the configuration and its
-    `to_confirm` status, the catalogue and Q2, how to run the `dalila_dump` checks on an imported database.
+  - `README.md` (French): purpose, the nine tools, T1 to T12 in one line each, the two kinds of distance (port,
+    airport, station from amenities, recorded only; OSM services, recorded and geodesic), the configuration and its
+    `to_confirm` status (the amenity-id mapping is inferred from AFI's application display, not from a data
+    dictionary), the catalogue shipped empty with its entries in issue #132 ("Dalila: incentive and qualification
+    catalogue from cited texts"), how to run the `dalila_dump` checks on an imported database.
   - `platform/pyproject.toml`: append `"modules.dalila_tools",` to the independence list (`:69-75`) on its own line
     after the `"modules.proc_execution", "modules.agent", "modules.dalila_data",` line; add
     `"modules.dalila_tools" = ["config/*.yaml"]` under `[tool.setuptools.package-data]` (`:46-47`).
@@ -557,11 +637,14 @@ used by integration tests is provided by the dispatcher.
     `promoteur_id`, `question`, `answer`, `file_name`); `test_no_model_or_network_import` (T1);
     `test_models_are_frozen`; `test_input_validation` (bad `kind`, bad `by`, `top` 0, `limit` 0 raise
     `ValidationError`).
-  - `test_config.py` (T8): the shipped file loads, `status == "to_confirm"`, digest equals the sha256 of the file;
+  - `test_config.py` (T8): the shipped file loads, `status` and `amenities.status` are `to_confirm`, digest equals
+    the sha256 of the file, ids 1, 2, 3 map to airport, port, station and the eleven service categories are listed;
     each validation rule of the Approach rejects a broken copy written to `tmp_path` (parametrised: unknown key,
-    missing kind, category under two kinds, weight negative, weights summing to zero, weight not a number,
-    `max_km` 0, box min >= max, box outside WGS84, empty or duplicate `distance_basis`, `default_top > max_top`,
-    `default_limit > max_limit`), and the error message names the key.
+    one kind given to two amenity ids, amenity id 0 or negative, kind with a capital or a digit, blank
+    `distance_unit`, empty or duplicated service categories, weight negative, weights summing to zero, weight not a
+    number, `max_km` 0, criteria set different from the four, box min >= max, box outside WGS84,
+    `default_top > max_top`, `default_limit > max_limit`), and the error message names the key;
+    `test_missing_kind_mapping_is_allowed` (a copy without id 3 loads; station then has no amenity id).
   - `test_provenance.py` (T3, with a fake `reads` via `service.use_reads`): `test_no_import_raises`,
     `test_stable_version_is_returned`, `test_change_during_read_retries_once_then_raises` (sequence of run ids
     a, b, b, b: one retry then success; a, b, c, d: `DataChanged`).
@@ -596,25 +679,34 @@ used by integration tests is provided by the dispatcher.
 ### U4: proximity tools
 
 - **Module:** `platform/modules/dalila_tools`
-- **Depends on:** U1 (`zone_service_distances`, `lot_service_distances`, `ServiceDistance`), U2
+- **Depends on:** U1 (`list_zone_amenities`, `ServiceDistance`), U2
 - **Files:** `platform/modules/dalila_tools/proximity.py`, `platform/modules/dalila_tools/tests/test_proximity.py`,
   `platform/modules/dalila_tools/tests/test_real_proximity.py`.
-- **Change:** `proximity.kind_facts(rows: list[ServiceDistance], kind, config, subject_kind) -> KindProximity`
-  (pure; the selection, rounding, box check and unknown reasons of the Approach),
-  `proximity.subject_zone(zone_code)` and `proximity.subject_lot(lot_id)` (T6 checks through `reads().get_zone` /
-  `reads().get_lot`, raising `SubjectNotFound` with the reason), `proximity.zone_proximity(query)`,
-  `proximity.lot_proximity(query)`.
-- **Tests:** `test_proximity.py` (pure on invented `ServiceDistance` rows plus fakes):
-  `test_recorded_and_straight_line_are_both_reported`, `test_geodesic_rounding` (111319.49 m gives 111.32;
-  1234.5 m gives 1.23; 1235.0 m gives 1.24 half-even; 0 gives 0.00), `test_unknown_reasons` (parametrised over every
-  reason, including precedence `no_mapping` before `no_service_row`), `test_outside_box_drops_the_value` (a point
-  exactly on a box edge is inside; one 0.0001 degree outside is not), `test_negative_recorded_is_unknown_zero_kept`,
-  `test_smallest_known_value_wins_ties_to_smallest_id` (two categories mapped to one kind),
-  `test_lot_recorded_value_cites_the_zone_service_row`, `test_each_fact_cites_its_rows` (T2),
-  `test_subject_refused` (unknown, hidden, withheld, unknown zone; T6), `test_kind_none_returns_three_in_order`.
+- **Change:** `proximity.kind_proximity(rows: list[ZoneAmenity], kind, config) -> KindProximity` (pure: facility
+  list, trimming, order, `nearest_km`, unit check, unknown reasons of the Approach),
+  `proximity.service_facts(row: ServiceDistance, config) -> tuple[DistanceFact, DistanceFact]` (pure: recorded and
+  geodesic facts, rounding, box check, reasons), `proximity.subject_zone(zone_code)` and
+  `proximity.subject_lot(lot_id)` (T6 checks through `reads().get_zone` / `reads().get_lot`, raising
+  `SubjectNotFound` with the reason), `proximity.zone_proximity(query)`, `proximity.lot_proximity(query)` (one
+  `list_zone_amenities([zone], ids)` call; never reads services).
+- **Tests:** `test_proximity.py` (pure on invented `ZoneAmenity` and `ServiceDistance` rows plus fakes):
+  - amenities: `test_recorded_distance_with_facility_name` (km as stored, `method == "as_recorded"`, cites the
+    amenity row), `test_amenity_facts_are_never_geodesic` (every facility fact has `method` `as_recorded` or None
+    and `measured_from` None), `test_amenity_unknown_reasons` (parametrised: `no_mapping`, `no_amenity_row`,
+    `no_recorded_value`, `negative_recorded_value`, `unexpected_unit` for `m`, for `KM` (compared exactly) and for a
+    blank unit; `" km "` with surrounding spaces is accepted), `test_zero_recorded_is_kept`,
+    `test_label_variants_are_not_merged` (T12: two rows of one id whose labels differ by an accent and a trailing
+    space give two facilities, labels stripped only), `test_several_rows_ordered_nearest_first` (known ascending,
+    unknown last, ties by id; `nearest_km` the first known), `test_lot_uses_its_zone_amenities_scope_zone`;
+  - services: `test_service_recorded_and_straight_line`, `test_geodesic_rounding` (111319.49 m gives 111.32;
+    1234.5 m gives 1.23; 1235.0 m gives 1.24 half-even; 0 gives 0.00), `test_service_unknown_reasons`
+    (parametrised over the subject and service statuses and the box), `test_outside_box_drops_the_value` (a point
+    exactly on a box edge is inside; one 0.0001 degree outside is not), `test_negative_recorded_is_unknown`;
+  - common: `test_each_fact_cites_its_rows` (T2), `test_subject_refused` (unknown, hidden, withheld, unknown zone;
+    T6), `test_kind_none_returns_three_in_order`.
   `test_real_proximity.py` (`dalila_dump`): for every visible zone, `zone_proximity` runs; prints, per kind, the
-  number of known recorded, known straight-line and each unknown reason; asserts every known fact has `km >= 0` and
-  cites a `zone_services` row.
+  number of zones with a known distance, with several facilities, and with each unknown reason; asserts every known
+  fact has `km >= 0`, `method == "as_recorded"` and cites a `zone_amenities` row.
 - **Done when:** `cd platform && lint-imports && pytest modules/dalila_tools/tests/test_proximity.py
   modules/dalila_tools/tests/test_real_proximity.py -rs` is green.
 
@@ -646,18 +738,21 @@ used by integration tests is provided by the dispatcher.
 ### U6: ranking tool
 
 - **Module:** `platform/modules/dalila_tools`
-- **Depends on:** U3 (`candidates`, `lot_facts`), U4 (`kind_facts`), U2
+- **Depends on:** U3 (`candidates`, `lot_facts`), U4 (`kind_proximity`), U1 (`list_zone_amenities`), U2
 - **Files:** `platform/modules/dalila_tools/ranking.py`, `platform/modules/dalila_tools/tests/test_ranking.py`,
   `platform/modules/dalila_tools/tests/test_real_ranking.py`.
 - **Change:** `ranking.score(lot_facts, kinds: dict[str, KindProximity], requested_area, config) -> (score,
   max_score, parts)` (pure, the formulas of the Approach), `ranking.rank_lots(query)` (candidates from
-  `search.candidates` with no limit, one `lot_service_distances` call over all candidate ids and all configured
-  categories, `kind_facts` per lot and kind, sort, cut to `top`), inside `read_consistently`.
+  `search.candidates` with no limit, one `list_zone_amenities` call over the candidates' distinct zone codes and the
+  configured ids of port, airport and station, `kind_proximity` once per zone and kind, sort, cut to `top`), inside
+  `read_consistently`.
 - **Tests:** `test_ranking.py` (pure and with fakes): `test_area_fit_boundaries` (L = A gives 1; L = 2A gives 0.5;
   L = A/2 gives 0.5; L None and L 0 unknown; A None `not_requested` and out of `max_score`; A 0 rejected),
   `test_distance_boundaries` (d 0 gives 1; d = max_km gives 0; d > max_km gives 0; d = max_km/4 gives 0.75),
-  `test_distance_basis_order` (recorded used when known; straight line only when recorded is unknown; basis
-  reversed in a test config reverses the choice; part names the method), `test_unknown_contributes_zero`,
+  `test_nearest_known_facility_is_used` (a zone with two airport rows uses the smaller known distance, the part
+  cites that row and says `as_recorded`; a zone whose only row has an unexpected unit gives `unknown`),
+  `test_amenities_read_once_for_all_candidates` (the fake counts one `list_zone_amenities` call),
+  `test_unknown_contributes_zero`,
   `test_score_is_sum_of_contributions` (exact `Decimal`), `test_quantization_half_even`,
   `test_ties_broken_by_zone_lot_number_lot_id` (three lots with equal scores, one with lot number None),
   `test_same_input_same_output` (two runs equal), `test_top_default_max_and_bounds`,
@@ -671,27 +766,39 @@ used by integration tests is provided by the dispatcher.
 ### U7: service sheets and the end-to-end check
 
 - **Module:** `platform/modules/dalila_tools`
-- **Depends on:** U1, U2, U3 (`lot_facts`), U4 (`kind_facts`, subject checks), U5 and U6 (the end-to-end test
-  calls every tool)
+- **Depends on:** U1, U2, U3 (`lot_facts`), U4 (`kind_proximity`, `service_facts`, subject checks), U5 and U6
+  (the end-to-end test calls every tool)
 - **Files:** `platform/modules/dalila_tools/sheets.py`, `platform/modules/dalila_tools/tests/test_sheets.py`,
   `platform/modules/dalila_tools/tests/test_real_sheets.py`,
   `platform/modules/dalila_tools/tests/test_end_to_end.py`.
-- **Change:** `sheets.zone_sheet(query)` (reads `get_zone`, `zone_services`, `zone_amenities`, `zone_documents`,
-  `zone_indicators`, `list_lots(zone_code)`, `zone_service_distances([zone], None)`; services matched to their
-  distance rows by service id, `kind` from the configured mapping), `sheets.lot_sheet(query)`, both inside
+- **Change:** `sheets.zone_sheet(query)` (reads `get_zone`, `zone_amenities`, `zone_documents`,
+  `zone_indicators`, `list_lots(zone_code)`, `zone_service_distances([zone], None)` (one row per service, so
+  `zone_services` is not read separately); service lines from `proximity.service_facts`, `known_category` from
+  `services.categories`; amenity lines with `kind` from `amenities.kinds` and labels stripped; `proximity` from
+  `proximity.kind_proximity` on the same amenity rows), `sheets.lot_sheet(query)` (lot facts, the zone sheet, and
+  service lines from `lot_service_distances([lot], None)` measured from the lot centroid), both inside
   `read_consistently`, T6 through `proximity.subject_zone` / `subject_lot`.
-- **Tests:** `test_sheets.py` (fakes): `test_zone_sheet_fields_as_stored`, `test_services_with_both_distances_and_kind`,
-  `test_amenities_units_not_converted`, `test_documents_hide_the_storage_file_name`,
-  `test_lots_by_state_counts_and_none_last`, `test_every_line_cites_its_row` (T2),
-  `test_hidden_withheld_and_unknown_subjects_refused` (T6), `test_lot_sheet_combines_lot_zone_and_proximity`.
+- **Tests:** `test_sheets.py` (fakes): `test_zone_sheet_fields_as_stored`,
+  `test_services_with_recorded_and_geodesic_distances` (`known_category` true for a listed category, false for an
+  invented one), `test_amenities_kind_units_and_values_as_stored` (ids 6 to 12: unit and value strings unchanged; an
+  unmapped id has `kind` None), `test_amenity_labels_trimmed_only` (T12), `test_sheet_proximity_matches_zone_proximity`,
+  `test_documents_hide_the_storage_file_name`, `test_lots_by_state_counts_and_none_last`,
+  `test_every_line_cites_its_row` (T2), `test_hidden_withheld_and_unknown_subjects_refused` (T6),
+  `test_lot_sheet_measures_services_from_the_lot_centroid`.
   `test_end_to_end.py` (integration marker and `skipif(not db_available())`; temporary database, `migrations.upgrade`,
   `modules.dalila_data.contract.load_synthetic(engine)`, then under `kernel.testing.configured_database(url)` and
-  `service.use_config` with a config mapping the synthetic `port` category): every tool in `TOOLS` is called
-  through its contract function with valid arguments on the synthetic data and returns its output model with a
-  `data_version` equal to `last_import()`; `zone_proximity` for a synthetic zone with an `ok` point and the
-  synthetic port gives a known geodesic straight-line fact; no SQL literal in the file.
+  `service.use_config` with a copy of the shipped config whose `services.plausibility_box` covers the synthetic
+  coordinates near (1, 1) and whose service categories include the synthetic `school`, `hospital`, `port`): every
+  tool in `TOOLS` is called through its contract function with valid arguments on the synthetic data and returns
+  its output model with a `data_version` equal to `last_import()`; `zone_proximity` for the synthetic zone that
+  holds amenity rows of ids 1 and 3 (zone 1, `synthetic.py:100-103`; id 2 points at an unknown zone) gives
+  known `as_recorded` distances for airport (amenity id 1) and station (id 3) and `no_amenity_row` for port;
+  `zone_sheet` for a synthetic zone with an `ok` point and an `ok` service point gives a known geodesic fact; no
+  SQL literal in the file.
   `test_real_sheets.py` (`dalila_dump`): `zone_sheet` for every visible zone and `lot_sheet` for the first lot of
-  each visible zone run; prints counts only (services, amenities, documents, lots per sheet: min, max, total).
+  each visible zone run; asserts every service category is in `services.categories` and every amenity id is in
+  `amenities.kinds` (a new value after a new dump fails here); prints counts only (services, amenities, documents,
+  lots per sheet: min, max, total; known geodesic facts; unknown reasons).
 - **Done when:** `cd platform && lint-imports && pytest modules/dalila_tools -rs` is green.
 
 ## Dispatch waves
@@ -708,7 +815,7 @@ against a half-written `ranking.py`.
 
 ## Test strategy
 
-- **Three points of truth.** The rulings and T1 to T11 are the spec; the named tests assert behaviour (which rows
+- **Three points of truth.** The rulings, the dispatcher's answers and T1 to T12 are the spec; the named tests assert behaviour (which rows
   come back, which reason, which number at which boundary, which order), not structure; the code follows the
   Approach. Every formula has its boundaries tested: inclusive area bounds, `d = max_km`, `d = 0`, `L = A`, box
   edges, half-even rounding, operator equality, tie order.
@@ -728,13 +835,18 @@ against a half-written `ranking.py`.
 
 - No import recorded: every tool raises `DataNotImported`; a re-import during a call: one rerun, then
   `DataChanged` (T3).
-- A zone with no service row (37 of 185 today): proximity unknown `no_service_row`, ranking parts unknown.
-- A kind with no mapped category (Q1 answered "none"): unknown `no_mapping` everywhere, never an estimate.
+- A zone with no airport, port or station row (port, airport, station and the two roads have a distance on 132 of
+  185 zones today): `no_amenity_row`, ranking parts unknown.
+- A kind whose amenity id is removed from the configuration: `no_mapping` everywhere, never an estimate.
+- Several amenity rows of one id for a zone, or the same place spelled differently: every row listed, names
+  stripped only, never merged (T12); ranking uses the nearest known.
+- An amenity distance whose unit is not `km` once stripped: `unexpected_unit`, never converted.
+- A zone with no OSM service row (37 of 185): an empty services list on its sheet.
 - The 3 service rows without point or distance: unknown with the matching reasons.
 - Service or subject point outside the country box (swapped coordinates): straight line unknown
   `outside_plausibility_box`; the recorded value is still shown.
-- A lot with an invalid or missing outline: no centroid; its straight-line fact is unknown, its recorded (zone)
-  value still known.
+- A lot with an invalid or missing outline: no centroid; on its sheet the straight-line service facts are unknown,
+  the recorded values still known; its port, airport and station distances are the zone's (unaffected).
 - Lots with a withheld zone code (collisions, letters) or an unknown zone: never returned, counted (T6).
 - A recorded distance of exactly 0: kept as stored; negative: unknown.
 - A requested area of 0 or negative: `ValueError`. A lot area of 0: `unknown`.
@@ -750,12 +862,14 @@ against a half-written `ranking.py`.
   agent's forbidden-word check passes on every name, T11).
 - **Citations and labels.** Catalogue entries carry `RuleKind`, `RuleStatus` and a citation (text, article,
   version); an entry without a source is never presented as a rule (T9). No entry exists today because no source
-  exists (Q2). Configuration values are marked `to_confirm` and every result says so (T8).
+  exists (Q2, ruled: entries in #132). Configuration values, including the amenity-id mapping inferred from AFI's
+  application, are marked `to_confirm` and every result says so (T8).
 - **Data protection.** The tools read only `dalila_data`'s contract, which exposes no holder or conversation table;
   result models carry no personal field (T10). Results are level `internal` (`TOOL_LEVEL`); whether they may reach
   an external model is decided where the agent is wired (#30), through `guards` and `inference`. Tests use invented
-  rows; `dalila_dump` checks print counts only; nothing from the dump enters the repository except the category
-  strings of Q1 if the dispatcher allows it.
+  rows; `dalila_dump` checks print counts only; nothing from the dump enters the repository except vocabulary the
+  dispatcher cleared (the eleven OSM category strings and the amenity-id kinds in `config/tools.yaml`; no facility
+  name, no distance, no zone).
 - **Documents and pages are data.** Not touched (no document or page is read).
 - **Module boundaries.** `dalila_tools` imports `modules.dalila_data.contract` and `kernel.*` only, plus
   `modules.agent.contract` in one test; it runs no SQL on `dalila_data` (schema-isolation test). New entry in the
@@ -766,7 +880,7 @@ against a half-written `ranking.py`.
 
 ## Interaction surface
 
-- **`dalila_data` contract:** three new functions, five new models, three Protocol methods. No existing function,
+- **`dalila_data` contract:** four new functions, five new models and two type aliases, four Protocol methods. No existing function,
   model, ordering or table changes. `DalilaSource` gains methods, so any other implementation must add them; the
   only one is `ImportedSchemaSource` (`service.py:20-25`). No consumer outside the module exists today (checked:
   grep of `modules.dalila_data` under `platform/`).
@@ -783,32 +897,27 @@ against a half-written `ranking.py`.
 
 ## Risks and open questions
 
-- **BLOCKING (data, for the dispatcher) Q1. Which `zone_services.category` values are a port, an airport, a
-  station?** The dump has 11 distinct categories in `zone_services` (one row per category per zone), and these
-  rows are the only source of recorded distances and service points. Answer wanted: for each of port, airport,
-  station, the exact category string or strings, or "none". Also say whether these category strings (vocabulary,
-  not row content) may be written in `config/tools.yaml` in the repository; if not, the decision-maker must say
-  where the mapping lives, since only files under `platform/modules` reach the image. If a kind exists only among
-  the 11 amenity ids of `zone_commodites` instead, say which, and the plan adds an amenity source for recorded
-  distances (units then need a mapping too: 14 distinct unit strings).
-- **BLOCKING (decision) Q2. No written source on incentives or project qualification exists in the repository**
-  (no law, decree, article, version, guide or catalogue; checked across `docs/`, `data/`, `eval/`, every README
-  and YAML). By ruling 26-6 no rule may be invented. Proposed ruling: build the catalogue engine and its tests
-  (U5) and ship `config/catalogue.yaml` empty, so `check_incentives` and `qualify_project` answer "no written
-  source"; move the entries to a follow-up issue ("Dalila: incentive and qualification catalogue from cited
-  texts") that starts when the decision-maker supplies the texts with their versions (for example the investment
-  law and its decrees, and AFI's own allocation rules for qualification). Alternative: supply the texts now and
-  U5 encodes them as cited entries. Activity admissibility per zone stays with #27.
-- Non-blocking Q3: what the single `zone_services.source` value means and whether `distance_km` is a road or a
-  straight-line distance. Until answered, recorded distances are labelled `as_recorded` (method not documented).
-- Non-blocking Q4: meaning of lot state, nature, step and validity codes, `zone_type`, `regional_development`,
-  amenity ids. Until AFI gives a source, tools expose and filter raw codes (T5) and no tool says "available".
-  The dispatcher can tell which state code AFI's own site treats as free, but only a written source may let a tool
-  say so.
-- Non-blocking Q5: which area column is the lot's surface and in which unit (`area_subdivided` assumed, unit not
-  stated), the box, the weights and caps: all `to_confirm` in `config/tools.yaml`.
-- Non-blocking Q6: hidden zones (`visible` false) are never served (T6), assuming Dalila shows what AFI's public
-  site shows.
+No `BLOCKING` question remains. The questions raised by the first version of this plan, with their answers:
+
+- **Q1 (data), answered by the dispatcher.** Port, airport and station are not `zone_services` categories; they
+  are amenity ids 1 (airport), 2 (port), 3 (railway station) of `zone_amenities`, with a recorded distance in km and
+  the facility's name as label; the full id mapping (1 to 8, 10 to 12) and the eleven OSM categories go into
+  `config/tools.yaml`, marked `to_confirm` because the mapping is inferred from AFI's application display. The plan
+  now reads amenities for proximity and ranking (recorded only, no geodesic: amenities have no geometry), keeps the
+  recorded-plus-geodesic pair for OSM services on the sheets, and adds `list_zone_amenities` to U1.
+- **Q2 (decision), ruled as proposed.** U5 builds the engine and ships `config/catalogue.yaml` empty; both tools
+  answer `no_written_source`. The entries are issue #132 "Dalila: incentive and qualification catalogue from cited
+  texts", named in the module README. Activity admissibility per zone stays with #27.
+- **Q3, answered.** `source = osm` means OpenStreetMap. Every recorded distance, services and amenities, is
+  `as_recorded`, method unknown, never called road or straight-line.
+- **Q4, confirmed.** Codes stay raw (T5); no tool says "available". The unit and value strings of amenities 6 to 12
+  are returned as recorded.
+- **Q5, confirmed as assumed.** `area_subdivided` is the area column, `to_confirm`, unit not stated; the box, the
+  weights and caps are `to_confirm` too.
+- **Q6, confirmed.** Hidden zones are never served (T6).
+- Non-blocking: the amenity-id mapping is inferred, not documented. If AFI's data dictionary later disagrees, only
+  `config/tools.yaml` changes; `test_real_sheets.py` fails if an unmapped amenity id or an unlisted service category
+  appears after a new dump.
 - Risk: PostGIS `geography` casts must resolve: the adapter qualifies them `public.` as `build.py:462` does.
 - Open blocker issues: #25 is open (its branch is this plan's base); the contract assumed is the one in its
   worktree at `739a341`, quoted above.
@@ -828,6 +937,8 @@ against a half-written `ranking.py`.
 ## Out of scope
 
 Ontology and SPARQL (#28, #29), the conversation and agent wiring (#30), the map (#32, D1-09), activity rules per
-zone (#27), incentive and qualification entries without a written source (Q2), meanings of AFI's codes (Q4),
-price as a ranking criterion (unit undocumented), unit conversion of amenity distances, road distances, nearest
-service across zones, HTTP routes and a health route for `dalila_tools`, any screen.
+zone (#27), incentive and qualification entries (#132), meanings of AFI's codes (Q4), price as a ranking criterion
+(unit undocumented), unit conversion of amenity distances or values, geodesic distances to port, airport or station
+(no geometry; no geocoding of facility names), merging spelling variants of facility names, motorway and main road
+as ranking criteria or proximity kinds (shown on the sheet only), road distances, nearest service across zones,
+HTTP routes and a health route for `dalila_tools`, any screen.
