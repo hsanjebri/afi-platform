@@ -49,6 +49,7 @@ def test_shared_settings_have_no_product_prefix(isolated):
     assert set(Settings.model_fields) == {
         "database_url", "redis_url", "events_transport", "events_stream", "events_maxlen", "audit_store", "as_of",
         "rassed", "inference", "drafts_store", "execution_store",
+        "legal_store",
     }
 
 
@@ -166,3 +167,14 @@ def test_shared_env_names_and_driver(isolated):
     assert s.database_url == "postgresql+psycopg://u:p@db:5432/x"
     assert s.redis_url == "redis://cache:6379/1"
     assert s.as_of is None
+
+
+def test_legal_store_default_env_and_invalid(monkeypatch):
+    _isolate(monkeypatch)
+    monkeypatch.delenv("LEGAL_STORE", raising=False)
+    assert Settings(_env_file=None).legal_store == "db"
+    monkeypatch.setenv("LEGAL_STORE", "memory")
+    assert Settings(_env_file=None).legal_store == "memory"
+    monkeypatch.setenv("LEGAL_STORE", "file")
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None)
