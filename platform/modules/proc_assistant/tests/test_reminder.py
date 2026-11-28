@@ -1,6 +1,5 @@
 """The reminder request: a pending draft made by code, only for an editor role, never validated or sent."""
 import ast
-import itertools
 from datetime import date, datetime
 from pathlib import Path
 
@@ -19,8 +18,7 @@ from modules.proc_drafts import contract as drafts
 NOW = datetime(2026, 11, 28, 9, 0)
 
 
-class ALERT:  # the alert id of the running test, fresh for each
-    id = 0
+ALERT_ID = 7000
 
 
 def stored_alert(alert_id, status="new"):
@@ -31,21 +29,15 @@ def stored_alert(alert_id, status="new"):
         audience=["procurement_officer"], status=status, first_raised_at=NOW, last_seen_at=NOW)
 
 
-ALERT_IDS = itertools.count(7000)
-
-
 @pytest.fixture(autouse=True)
-def fresh_alert():
-    ALERT.id = next(ALERT_IDS)
-
-
-@pytest.fixture(autouse=True)
-def memory_store(monkeypatch, fresh_alert):
-    """The trust gate on its memory store; each test owns a fresh alert id, so no draft of another test shows."""
+def memory_store(monkeypatch):
+    """The trust gate on its memory store, emptied before and after each test."""
     monkeypatch.setenv("DRAFTS_STORE", "memory")
     get_settings.cache_clear()
-    monkeypatch.setattr(contracts, "list_stored_alerts", lambda *a, **k: [stored_alert(ALERT.id)])
+    drafts.reset_memory_store_for_tests()
+    monkeypatch.setattr(contracts, "list_stored_alerts", lambda *a, **k: [stored_alert(ALERT_ID)])
     yield
+    drafts.reset_memory_store_for_tests()
     get_settings.cache_clear()
 
 
@@ -56,12 +48,12 @@ def no_graph(monkeypatch):
     monkeypatch.setattr(agent, "run", forbidden)
 
 
-def drafts_of_alert():
-    return drafts.list_drafts(target=f"alert:{ALERT.id}")
+def stored_drafts():
+    return drafts.list_drafts()
 
 
 def remind(roles, alert_id=None, actor="u7", **kw):
-    return service.brief(BriefingRequest(reminder_alert_id=alert_id or ALERT.id, **kw), actor_id=actor,
+    return service.brief(BriefingRequest(reminder_alert_id=alert_id or ALERT_ID, **kw), actor_id=actor,
                          actor_roles=frozenset(roles))
 
 
@@ -71,9 +63,9 @@ def test_reminder_is_a_pending_draft():
     assert "projet à valider" in reply.text and "rien n'est envoyé" in reply.text
     ref = reply.draft
     assert ref.kind == "reminder_letter" and ref.status == "pending" and ref.label == "projet à valider"
-    [stored] = drafts_of_alert()
+    [stored] = stored_drafts()
     assert stored.id == ref.id and stored.status == "pending" and stored.decided_by is None
-    assert stored.created_by == "u7" and stored.target == f"alert:{ALERT.id}"
+    assert stored.created_by == "u7" and stored.target == f"alert:{ALERT_ID}"
     assert [e.action for e in drafts.get_draft(ref.id).history] == ["created"]
 
 
@@ -83,9 +75,12 @@ def test_reminder_text_follows_the_language():
 
 
 def test_the_same_alert_twice_returns_the_same_draft():
-    first = remind({"procurement_officer"})
+    first = remind({"procurement_officer"}, actor="u-first")
     second = remind({"director_general"}, actor="u8")
-    assert first.draft.id == second.draft.id and len(drafts_of_alert()) == 1
+    assert first.draft.id == second.draft.id
+    [stored] = stored_drafts()
+    assert stored.id == first.draft.id and stored.created_by == "u-first"
+    assert [e.action for e in drafts.get_draft(stored.id).history] == ["created"]
 
 
 @pytest.mark.parametrize("roles", [{"finance", "procurement_officer"}, {"evaluation_member", "committee_secretariat"},
@@ -98,20 +93,20 @@ def test_multi_role_account_with_one_editor_role_is_allowed(roles):
 def test_reading_roles_only_are_refused(roles):
     with pytest.raises(ReminderNotAllowed):
         remind(roles)
-    assert drafts_of_alert() == []
+    assert stored_drafts() == []
 
 
 def test_unknown_alert_is_not_found():
     with pytest.raises(ReminderAlertNotFound):
-        remind({"procurement_officer"}, alert_id=ALERT.id + 1)
-    assert drafts_of_alert() == []
+        remind({"procurement_officer"}, alert_id=ALERT_ID + 1)
+    assert stored_drafts() == []
 
 
 def test_resolved_alert_is_rejected(monkeypatch):
-    monkeypatch.setattr(contracts, "list_stored_alerts", lambda *a, **k: [stored_alert(ALERT.id, status="resolved")])
+    monkeypatch.setattr(contracts, "list_stored_alerts", lambda *a, **k: [stored_alert(ALERT_ID, status="resolved")])
     with pytest.raises(ReminderRejected):
         remind({"procurement_officer"})
-    assert drafts_of_alert() == []
+    assert stored_drafts() == []
 
 
 def test_the_reminder_never_decides_or_sends(monkeypatch):

@@ -4,7 +4,6 @@ No network, no real model: the fake model is scripted, each call (route decision
 the next entry. `proc_or` and `proc_contracts` answers are invented and set on their contract modules. Every
 tender, reference, name and amount here is invented.
 """
-import itertools
 import re
 from datetime import date, datetime
 
@@ -398,12 +397,12 @@ def test_arabizi_question_gets_tunisian_prompt_and_arabic_labels(harness, world)
 
 
 # ---- through the API --------------------------------------------------------------------------------------------------
-ALERT_IDS = itertools.count(9100)
+REMINDER_ALERT_ID = 9100
 
 
 @pytest.fixture
 def stored_alert(monkeypatch):
-    alert_id = next(ALERT_IDS)
+    alert_id = REMINDER_ALERT_ID
     now = datetime(2026, 11, 28, 9, 0)
     stored = StoredAlert(
         id=alert_id, alert_key="901.1:j120", lot_id="901.1", n=901, milestone="j120", level="overdue",
@@ -411,8 +410,10 @@ def stored_alert(monkeypatch):
         rule_status="active", source="Tracking sheet: opening + 1 + 120 days", message="invented",
         audience=["procurement_officer"], status="new", first_raised_at=now, last_seen_at=now)
     get_settings.cache_clear()
+    drafts.reset_memory_store_for_tests()
     monkeypatch.setattr(contracts, "list_stored_alerts", lambda *a, **k: [stored])
     yield alert_id
+    drafts.reset_memory_store_for_tests()
     get_settings.cache_clear()
 
 
@@ -423,7 +424,7 @@ def test_reminder_through_the_api_is_pending(monkeypatch, stored_alert):
     body = r.json()
     assert body["outcome"] == "draft_prepared" and body["model_written"] is False
     assert body["draft"]["status"] == "pending" and body["draft"]["label"] == "projet à valider"
-    [stored] = drafts.list_drafts(target=f"alert:{stored_alert}")
+    [stored] = drafts.list_drafts()
     assert stored.id == body["draft"]["id"] and stored.status == "pending" and stored.created_by == user.id
 
 
@@ -435,7 +436,7 @@ def test_reading_role_gets_briefing_but_not_reminder(harness, world, monkeypatch
     assert answer.status_code == 200 and answer.json()["outcome"] == "answered"
     refused = client.post("/assistant/briefing", json={"reminder_alert_id": stored_alert})
     assert refused.status_code == 403
-    assert drafts.list_drafts(target=f"alert:{stored_alert}") == []
+    assert drafts.list_drafts() == []
 
 
 @pytest.mark.parametrize("question", ["   ", "\n\t ", "\u200b\u200b", "\u00a0\u2003", "\ufeff \u200f"])
