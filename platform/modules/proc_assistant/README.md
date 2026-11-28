@@ -76,5 +76,5 @@ avant le graphe. L'arabe de droite à gauche est l'affaire de l'écran (aucun é
 
 - Les lexiques stricts rejetteront beaucoup de réponses naturelles d'un vrai modèle : la réponse du code les remplace, et on ne mesure pas ici la fréquence.
 - La qualité du tunisien produit par un modèle local n'est pas vérifiée par un test.
-- Un défaut amont de `proc_or` (un seul lot incomplet fait échouer `open_lot_risks`) est contourné par un calcul marché par marché, pas corrigé.
+- La liste des lots à risque vient d'un seul appel `proc_or` (`lot_risks_and_steps`) par tranche de `MAX_LOTS_PER_CALL` lots ouverts : risques et étapes bloquantes calculés dans un même contexte, identiques à ceux de `tender_risk`.
 - Les risques sont « simulé » : ils ne sont pas des mesures.

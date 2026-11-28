@@ -18,6 +18,7 @@ SCHEMA = "proc_or"  # reserved: results are computed on demand
 OPEN_STATUSES = ("published", "opened", "under_evaluation", "evaluated", "at_commission",
                  "approved_waiting_signature")
 NEEDS_BOARD = ("published", "opened", "under_evaluation", "evaluated", "at_commission")
+MAX_LOTS_PER_CALL = 200  # most distinct lot ids one lot_risks_and_steps call accepts
 
 
 class Session(BaseModel):
@@ -153,6 +154,18 @@ class LotRiskFailure(BaseModel):
 
 class LotRiskBatch(BaseModel):
     risks: list[LotRisk]
+    failed: list[LotRiskFailure]
+    run_info: RunInfo
+
+
+class LotRiskStep(BaseModel):
+    lot_id: str
+    risk: LotRisk
+    critical_path: CriticalPathResult | None   # None when the lot is not open or has no step date
+
+
+class LotRiskStepBatch(BaseModel):
+    lots: list[LotRiskStep]            # in the order asked
     failed: list[LotRiskFailure]
     run_info: RunInfo
 
@@ -411,6 +424,16 @@ def lot_risks_for(lot_ids: list[str], settings: ORSettings | None = None, lots: 
     `lots` is the whole portfolio (duration samples come from it); None reads the repository."""
     from modules.proc_or import service
     return service.lot_risks_for(lot_ids, settings or ORSettings(), lots, as_of)
+
+
+def lot_risks_and_steps(lot_ids: list[str], settings: ORSettings | None = None,
+                        lots: list[TenderLot] | None = None, as_of: date | None = None) -> LotRiskStepBatch:
+    """Risk and critical path of the requested lots, in the given order, in one context per call.
+    At most MAX_LOTS_PER_CALL distinct ids (more, or a repeated id: ValueError); a lot that fails is
+    reported, not raised. `lots` is the whole portfolio (duration samples come from it); None reads
+    the repository."""
+    from modules.proc_or import service
+    return service.lot_risks_and_steps(lot_ids, settings or ORSettings(), lots, as_of)
 
 
 def schedule(request: ScheduleRequest) -> ScheduleResult:
