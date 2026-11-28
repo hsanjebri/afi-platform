@@ -1,5 +1,6 @@
 import os
 import re
+from unittest import mock
 
 import pytest
 from pydantic import ValidationError
@@ -12,10 +13,16 @@ FIELDS = ("enabled", "listing_url", "page_param", "max_pages", "run_seconds", "f
 
 
 @pytest.fixture(autouse=True)
-def clean_env(monkeypatch):
-    for name in list(os.environ):
-        if name.startswith("WATCH_"):
-            monkeypatch.delenv(name)
+def clean_env():
+    # the helpers below write os.environ directly: the whole environment is restored afterwards, and the cached
+    # settings are dropped on both sides so no other test sees a value written here
+    get_watch_settings.cache_clear()
+    with mock.patch.dict(os.environ):
+        for name in list(os.environ):
+            if name.startswith("WATCH_"):
+                del os.environ[name]
+        yield
+    get_watch_settings.cache_clear()
 
 
 def build(**env):
