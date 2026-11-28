@@ -244,7 +244,56 @@ def test_tool_output_is_wrapped_and_planted_number_is_rejected(monkeypatch):
     assert any(s.problems == ["number_outside_token"] for s in reply.trace)
 
 
-def test_trace_and_logs_hold_no_text_or_value(monkeypatch, caplog):
+# A step's duration is a number the trace and the step log may carry. Digit sentinels can occur inside it
+# by chance (a step of 18.8888 ms holds "8888"), so the leak checks mask timings, and only timings, first.
+TIMING_RE = re.compile(r"\b(\w*ms)=\d+(?:\.\d+)?")
+# Step increments of a fake clock whose durations contain the digit sentinels (18.8888 ms, 4242.4242 ms).
+COLLIDING_CLOCKS = {"real": None, "ms_holds_8888": 0.0188888, "ms_holds_4242": 4.2424242}
+
+
+def without_timings(text: str) -> str:
+    return TIMING_RE.sub(r"\1=#", text)
+
+
+def masked_args(args):
+    if isinstance(args, dict):
+        return {k: "#" if isinstance(v, float) else v for k, v in args.items()}
+    return tuple("#" if isinstance(v, float) else v for v in (args or ()))
+
+
+def logged_without_timings(records) -> str:
+    return " ".join(f"{without_timings(r.getMessage())} {masked_args(r.args)!r} {r.exc_text}" for r in records)
+
+
+def trace_without_timings(trace) -> list:
+    assert all(isinstance(s.ms, float) and s.ms >= 0 for s in trace)
+    return [s.model_copy(update={"ms": 0.0}) for s in trace]
+
+
+def assert_clock_collides(clock, trace) -> None:
+    """The colliding clocks must really put the sentinel into the raw trace, or they prove nothing."""
+    if COLLIDING_CLOCKS[clock] is not None:
+        assert clock.removeprefix("ms_holds_") in repr(trace)
+
+
+def use_clock(monkeypatch, clock):
+    step = COLLIDING_CLOCKS[clock]
+    if step is None:
+        return
+    ticks = iter(range(1, 1_000_000))
+    monkeypatch.setattr(graph, "time", type("FakeTime", (), {"perf_counter": staticmethod(lambda: next(ticks) * step)}))
+
+
+def test_without_timings_masks_durations_only():
+    text = "step node=draft ms=18.8888 left=4242 latency_ms=4242.4 count=8888"
+    assert without_timings(text) == "step node=draft ms=# left=4242 latency_ms=# count=8888"
+    assert masked_args(("draft", 18.8888, 4242, "8888")) == ("draft", "#", 4242, "8888")
+    assert masked_args({"ms": 1.5, "left": 4242}) == {"ms": "#", "left": 4242}
+
+
+@pytest.mark.parametrize("clock", list(COLLIDING_CLOCKS))
+def test_trace_and_logs_hold_no_text_or_value(monkeypatch, caplog, clock):
+    use_clock(monkeypatch, clock)
     class DatedIn(BaseModel):
         amount: int
         due: str
@@ -260,9 +309,11 @@ def test_trace_and_logs_hold_no_text_or_value(monkeypatch, caplog):
                    question="Délai spécial du dossier 7654321 avant le 2031-04-09 ?")
     assert reply.outcome == "answered"
     assert reply.text == "Il reste 4242 jours, zébrure incluse."
-    logged = " ".join(r.getMessage() for r in caplog.records if r.name == "afi.agent")
+    logged = without_timings(" ".join(r.getMessage() for r in caplog.records if r.name == "afi.agent"))
     assert "node=draft" in logged and "node=render" in logged
-    dump = logged + repr(reply.trace) + " ".join(s.model_dump_json() for s in reply.trace)
+    assert_clock_collides(clock, reply.trace)
+    trace = trace_without_timings(reply.trace)
+    dump = logged + repr(trace) + " ".join(s.model_dump_json() for s in trace)
     for secret in ("7654321", "2031-04-09", "4242", "zébrure", "Délai spécial", "dossier"):
         assert secret not in dump
     assert "⟦F1⟧" in logged  # token names are allowed
@@ -302,7 +353,9 @@ REFUSED_DRAFT = "BROUILLON-SENTINELLE 8888 jours."
     ("fallback_after_refused_drafts", "fallback", None),
     ("refused_preflight", "refused", "TracingEnabled"),
 ])
-def test_trace_and_logs_hold_no_text_or_value_on_error_paths(monkeypatch, caplog, name, outcome, error):
+@pytest.mark.parametrize("clock", list(COLLIDING_CLOCKS))
+def test_trace_and_logs_hold_no_text_or_value_on_error_paths(monkeypatch, caplog, name, outcome, error, clock):
+    use_clock(monkeypatch, clock)
     question = SECRET_QUESTION
     if name == "tool_failure":
         spec, models = agent(tools=[secret_tool(raising)]), FakeModels()
@@ -322,8 +375,10 @@ def test_trace_and_logs_hold_no_text_or_value_on_error_paths(monkeypatch, caplog
         assert models.calls == 0
     records = [r for r in caplog.records if r.name.startswith("afi")]
     assert any(r.name == "afi.agent" for r in records)
-    logged = " ".join(f"{r.getMessage()} {r.args!r} {r.exc_text}" for r in caplog.records)
-    dump = " ".join([repr(reply.trace), *(s.model_dump_json() for s in reply.trace),
+    logged = logged_without_timings(caplog.records)
+    assert_clock_collides(clock, reply.trace)
+    trace = trace_without_timings(reply.trace)
+    dump = " ".join([repr(trace), *(s.model_dump_json() for s in trace),
                      *(c.model_dump_json() for c in reply.tool_calls), repr(reply.tool_calls)])
     for secret in SECRETS:
         assert secret not in dump, (name, secret)
