@@ -205,8 +205,13 @@ def haystack(server) -> list[str]:
     """Every form of everything one server received: raw body, parsed and re-serialised body, headers, path."""
     out: list[str] = []
     for r in list(server.requests):
+        # the client's own Host (this server's address, its port chosen by the system) and an honest
+        # Content-Length are not content; any other value of those two headers is searched like the rest
+        headers = {name: value for name, value in r.headers.items()
+                   if not (name == "host" and value == f"{server.host}:{server.port}")
+                   and not (name == "content-length" and value == str(len(r.body)))}
         out += [r.body.decode("utf-8", "replace"), json.dumps(r.json, ensure_ascii=False),
-                json.dumps(r.headers, ensure_ascii=False), r.path]
+                json.dumps(headers, ensure_ascii=False), r.path]
     return out
 
 
@@ -1163,3 +1168,63 @@ def _forced_failure():
     guards = MemoryGuards()
     guards.scan_failure_codes = [["input_too_complex"]]
     return guards
+
+
+# -- the leak check does not read the server's own port as a marker ---------------------------------------
+
+PORT_FAMILIES = {"nines": (49999, 39999, 59999), "zeros": (50000, 40000)}
+
+
+def server_on_port_of(world, family: str) -> FakeHTTPServer:
+    for port in PORT_FAMILIES[family]:
+        try:
+            return world.server(port=port)
+        except OSError:
+            continue
+    pytest.fail(f"none of the ports {PORT_FAMILIES[family]} could be bound")
+
+
+EMPTY_INPUT = b'{"input": []}'
+
+
+def raw_request(server, headers: dict[str, str], body: bytes = EMPTY_INPUT) -> None:
+    """One raw HTTP request, headers exactly as given (nothing added, nothing normalised)."""
+    head = "POST /v1/embeddings HTTP/1.1\r\n" + "".join(f"{k}: {v}\r\n" for k, v in headers.items())
+    with socket.create_connection((server.host, server.port), timeout=5) as sock:
+        sock.sendall(head.encode("latin-1") + b"\r\n" + body)
+        sock.settimeout(5)
+        sock.recv(65_536)
+
+
+@pytest.mark.parametrize("family", PORT_FAMILIES)
+def test_clean_request_on_a_port_made_of_marker_digits_is_not_a_leak(world, family):
+    server = server_on_port_of(world, family)
+    rt = world.runtime({"lunaroute": server}, guards=MemoryGuards(amounts=tuple(AMOUNT_FORMS.values())))
+    request = build_request("generate-user", "proc.only_luna", CIN, None)
+    with use_runtime(rt):
+        call("generate-user", request)
+    assert server.request_count() == 1
+    assert str(server.port) in server.requests[0].headers["host"]
+    assert leaks([server]) == []
+
+
+def test_a_marker_in_a_host_that_is_not_the_servers_own_address_is_a_leak(world):
+    server = server_on_port_of(world, "nines")
+    raw_request(server, {"Host": f"{server.host}:{server.port}9999", "Content-Length": str(len(EMPTY_INPUT))})
+    assert "9999" in leaks([server])
+
+
+def test_a_marker_in_a_content_length_that_does_not_match_the_body_is_a_leak(world):
+    server = server_on_port_of(world, "zeros")
+    honest = str(len(EMPTY_INPUT))
+    raw_request(server, {"Host": f"{server.host}:{server.port}", "Content-Length": honest})
+    assert leaks([server]) == []  # the honest length is not read as a marker
+    raw_request(server, {"Host": f"{server.host}:{server.port}", "Content-Length": "00000" + honest})
+    assert "0000" in leaks([server])
+
+
+def test_a_marker_in_a_body_is_a_leak_on_the_port_of_nines(world):
+    server = server_on_port_of(world, "nines")
+    body = json.dumps({"input": [f"montant {AMOUNT}"]}).encode()
+    raw_request(server, {"Host": f"{server.host}:{server.port}", "Content-Length": str(len(body))}, body=body)
+    assert "9999" in leaks([server])
