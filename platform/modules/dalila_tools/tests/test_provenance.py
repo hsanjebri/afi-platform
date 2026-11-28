@@ -67,13 +67,48 @@ def test_change_during_read_retries_once_then_raises():
     assert len(runs) == 2
 
 
-def test_function_error_propagates_without_retry():
+def test_function_error_with_unchanged_version_propagates():
     def boom():
         raise ValueError("boom")
     fake = FakeReads(["a", "a"])
     with service.use_reads(fake), pytest.raises(ValueError):
         provenance.read_consistently(boom)
-    assert fake.calls == 1
+    assert fake.calls == 2  # the version is read again after the error
+
+
+def test_function_error_with_changed_version_reruns():
+    calls = []
+
+    def flaky():
+        calls.append(1)
+        if len(calls) == 1:
+            raise LookupError("data moved")
+        return "ok"
+    with service.use_reads(FakeReads(["a", "b", "b", "b"])):
+        value, version = provenance.read_consistently(flaky)
+    assert value == "ok" and len(calls) == 2 and version.run_id == "b"
+
+
+def test_function_error_with_changing_version_twice_raises_data_changed():
+    calls = []
+
+    def boom():
+        calls.append(1)
+        raise LookupError("data moved")
+    with service.use_reads(FakeReads(["a", "b", "b", "c"])), pytest.raises(DataChanged):
+        provenance.read_consistently(boom)
+    assert len(calls) == 2
+
+
+def test_error_on_rerun_with_stable_version_propagates():
+    calls = []
+
+    def boom():
+        calls.append(1)
+        raise LookupError("real bug")
+    with service.use_reads(FakeReads(["a", "b", "b", "b"])), pytest.raises(LookupError):
+        provenance.read_consistently(boom)
+    assert len(calls) == 2
 
 
 @pytest.mark.parametrize("count,rows,aggregated", [
