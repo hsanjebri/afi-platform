@@ -13,7 +13,7 @@ from dataclasses import dataclass
 
 __all__ = ["FAMILIES", "GATE_VERSION", "Finding", "Verdict", "inspect"]
 
-GATE_VERSION = "1"
+GATE_VERSION = "2"
 
 _VISIBLE = "visible"
 _SOURCE = "source"
@@ -247,7 +247,7 @@ _PATTERNS: tuple[tuple[str, tuple[re.Pattern[str], ...]], ...] = (
     ),
 )
 
-FAMILIES: tuple[str, ...] = (*(code for code, _ in _PATTERNS), "invisible_chars")
+FAMILIES: tuple[str, ...] = (*(code for code, _ in _PATTERNS), "invisible_chars", "mixed_script")
 
 # Letter-spaced key phrases: matched on the text without non-letters, only when the text holds a letter-spaced run.
 _SQUASHED: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -297,6 +297,21 @@ def _invisible(text: str) -> int:
     return 0
 
 
+_LATIN_LETTER = re.compile("[A-Za-z\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u024f\u1e00-\u1eff]")
+# Letters that borrow the look of a Latin one: Greek, Cyrillic (with supplement), Armenian, IPA and phonetic extensions.
+_FOREIGN_LETTER = re.compile("[\u0250-\u02af\u0370-\u03ff\u0400-\u052f\u0531-\u058f\u1d00-\u1dbf\u1f00-\u1fff]")
+_WORD = re.compile(r"[^\W\d_]+")
+
+
+def _mixed_script(text: str) -> int:
+    """Return how many words mix Latin letters with look-alike letters of another script, or 0."""
+    if not _FOREIGN_LETTER.search(text):
+        return 0
+    return sum(
+        1 for word in _WORD.findall(text) if _FOREIGN_LETTER.search(word) and _LATIN_LETTER.search(word)
+    )
+
+
 def _inspect_part(text: str, part: str) -> list[Finding]:
     if not text:
         return []
@@ -318,19 +333,34 @@ def _inspect_part(text: str, part: str) -> list[Finding]:
     invisible = _invisible(text)
     if invisible:
         counts["invisible_chars"] = invisible
+    mixed = _mixed_script(text)
+    if mixed:
+        counts["mixed_script"] = mixed
     return [Finding(code=code, part=part, count=counts[code]) for code in sorted(counts)]
+
+
+_MARKUP_TAG = re.compile(r"<[^<>]*>")
 
 
 def inspect(visible: str, source: str = "") -> Verdict:
     """Inspect the visible text and the whole source as received; any finding flags."""
     findings = _inspect_part(visible, _VISIBLE)
     if source:
-        # An entity-encoded form is read as well as the raw one.
-        decoded = html.unescape(source) if "&" in source else source
         findings.extend(_inspect_part(source, _SOURCE))
-        if decoded is not source:
+        # Other readings of the source are inspected too; they add a finding only when it is new.
+        # An entity-encoded form, and a form where each tag is a space, so a phrase split across inline elements joins.
+        decoded = html.unescape(source) if "&" in source else source
+        unspaced = _MARKUP_TAG.sub(" ", source)
+        readings = [decoded]
+        if unspaced != source:
+            readings.append(html.unescape(unspaced) if "&" in unspaced else unspaced)
+        tried = [source]
+        for reading in readings:
+            if reading in tried:
+                continue
+            tried.append(reading)
             seen = {(f.code, f.part) for f in findings}
-            for finding in _inspect_part(decoded, _SOURCE):
+            for finding in _inspect_part(reading, _SOURCE):
                 if (finding.code, finding.part) not in seen:
                     findings.append(finding)
     return Verdict(flagged=bool(findings), findings=tuple(findings))
