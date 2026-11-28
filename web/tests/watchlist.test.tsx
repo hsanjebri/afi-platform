@@ -9,7 +9,7 @@ import ar from "@/messages/ar.json";
 import fr from "@/messages/fr.json";
 import { dialArc } from "@/lib/chart-scale";
 import { formatNumber, intlLocale } from "@/lib/format";
-import type { DialMark, RiskStatus, WatchBand, WatchRow, Watchlist as WatchlistData } from "@/lib/rassed-dashboard";
+import type { DialMark, RiskAccess, RiskStatus, WatchBand, WatchRow, Watchlist as WatchlistData } from "@/lib/rassed-dashboard";
 
 const catalogues = { fr, ar } as const;
 
@@ -51,6 +51,7 @@ function row(n: number, over: Partial<WatchRow> = {}): WatchRow {
     risk: 0.42,
     risk_display: "42 %",
     risk_label: "simulé",
+    blocking_step: null,
     ...over,
   };
 }
@@ -66,8 +67,10 @@ function data(rows: WatchRow[], over: Partial<WatchlistData> = {}): WatchlistDat
   };
 }
 
-function render(list: WatchlistData, locale: AppLocale = "fr"): string {
-  return renderToStaticMarkup(<Watchlist watchlist={list} locale={locale} t={translator(locale)} />);
+function render(list: WatchlistData, locale: AppLocale = "fr", riskAccess: RiskAccess = "full"): string {
+  return renderToStaticMarkup(
+    <Watchlist watchlist={list} locale={locale} t={translator(locale)} riskAccess={riskAccess} />,
+  );
 }
 
 function arcs(html: string, lotId: string): string[] {
@@ -174,5 +177,38 @@ describe("Watchlist", () => {
   it("shows the unknown band as text", () => {
     const html = render(data([row(1, { band: "unknown" })]));
     expect(html).toContain('<span class="watch-band">inconnu</span>');
+  });
+
+  it("shows the blocking step next to the risk and in the table", () => {
+    const list = data([row(1, { blocking_step: "evaluation_report" })]);
+    const frHtml = render(list, "fr");
+    expect(frHtml).toContain('<span class="watch-step">Étape bloquante : rapport d’évaluation</span>');
+    expect(rowCellsFromHtml(frHtml, "lot-1")[7]).toBe("Étape bloquante : rapport d’évaluation");
+    const arHtml = render(list, "ar");
+    expect(arHtml).toContain('<span class="watch-step">المرحلة المعطلة : تقرير التقييم</span>');
+    expect(rowCellsFromHtml(arHtml, "lot-1")[7]).toBe("المرحلة المعطلة : تقرير التقييم");
+  });
+
+  it("shows no blocking line for a computed row without a step", () => {
+    const html = render(data([row(1)]));
+    expect(html).not.toContain("watch-step");
+    expect(rowCellsFromHtml(html, "lot-1")[7]).toBe("");
+  });
+
+  it("says offers expired on an expired row in full access", () => {
+    const expired = row(1, { band: "expired", risk_status: "expired", risk: 1, risk_display: "100 %" });
+    const html = render(data([expired]));
+    expect(html).toContain('<span class="watch-step">Offres expirées, contrat non signé</span>');
+  });
+
+  it("shows no blocking line to a restricted reader", () => {
+    const restricted = row(1, { risk_status: "restricted", risk: null, risk_display: null, risk_label: null });
+    const expired = row(2, { band: "expired", risk_status: "expired", risk: null, risk_display: null });
+    const html = render(data([restricted, expired]), "fr", "restricted");
+    expect(html).not.toContain("watch-step");
+    expect(html).not.toContain("Étape bloquante :");
+    expect(html).not.toContain("Offres expirées");
+    expect(rowCellsFromHtml(html, "lot-1")[7]).toBe("");
+    expect(rowCellsFromHtml(html, "lot-2")[7]).toBe("");
   });
 });

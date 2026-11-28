@@ -502,7 +502,21 @@
         "overrunDays": "التجاوز (أيام)",
         "band": "المستوى",
         "risk": "الخطر",
+        "blocking": "المرحلة المعطلة",
         "reason": "ملاحظة"
+      },
+      "blocking": {
+        "label": "المرحلة المعطلة : {step}",
+        "expired": "انقضت صلاحية العروض دون إمضاء العقد",
+        "steps": {
+          "tuneps_insertion": "الإدراج في منظومة تونبس",
+          "opening": "فتح الظروف",
+          "sent_for_evaluation": "الإحالة على التقييم",
+          "evaluation_report": "تقرير التقييم",
+          "commission_submission": "العرض على اللجنة",
+          "board_date": "جلسة مجلس الإدارة",
+          "signature_date": "إمضاء العقد"
+        }
       }
     },
     "ledger": {
