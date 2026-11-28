@@ -23,6 +23,7 @@ celery.conf.timezone = "Africa/Tunis"
 celery.conf.beat_schedule = {
     "rassed-daily-alerts": {"task": "proc_contracts.daily_alerts", "schedule": crontab(hour=7, minute=0)},
     "insights-nightly-summaries": {"task": "insights.nightly_summaries", "schedule": crontab(hour=2, minute=30)},
+    "dalila-sources-daily": {"task": "dalila_sources.read_sources", "schedule": crontab(hour=5, minute=0)},
 }
 
 _consumer: RedisStreamConsumer | None = None
@@ -96,3 +97,11 @@ def nightly_summaries() -> dict:
     """Rebuild the daily summaries of the last complete days (Tunis wall clock, never AS_OF), idempotently."""
     from modules.insights.contract import rebuild_recent_summaries
     return rebuild_recent_summaries().model_dump(mode="json")
+
+
+@celery.task(name="dalila_sources.read_sources")
+def read_sources() -> dict:
+    """Read the configured public web sources once (dalila_sources.run_sources): the report carries counts and
+    identifiers, never page text. A flagged page waits for a person (BF18)."""
+    from modules.dalila_sources.contract import run_sources
+    return run_sources("schedule").model_dump(mode="json")
