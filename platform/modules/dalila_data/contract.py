@@ -162,6 +162,50 @@ class ZoneIndicator(_Model):
     updated_at: datetime | None = None
 
 
+AreaColumn = Literal["area_subdivided", "area_staked", "area_sold"]
+LotExclusion = Literal["zone_withheld", "zone_unknown", "zone_hidden"]
+
+
+class LotFilter(_Model):
+    """Criteria of `search_lots`. `None` means no filter; an empty list matches nothing. Codes are the raw integers AFI
+    stores. Bounds are inclusive and a NULL area fails any bound."""
+    zone_codes: list[int] | None = None
+    governorate_ids: list[int] | None = None
+    state_codes: list[int] | None = None
+    nature_codes: list[int] | None = None
+    step_codes: list[int] | None = None
+    area_column: AreaColumn = "area_subdivided"
+    min_area: int | None = None
+    max_area: int | None = None
+    with_footprint_only: bool = False  # footprint_status == 'ok'
+    visible_zones_only: bool = True
+
+
+class LotSearch(_Model):
+    lots: list[Lot]  # order: zone_code, lot_number, lot_id
+    total: int  # matches before the limit
+    excluded: dict[LotExclusion, int]  # lots left out because of their zone, by reason; zero counts are omitted
+
+
+class ServiceDistance(_Model):
+    """One service row of a zone seen from a zone or from a lot. `recorded_km` is AFI's stored value, as stored;
+    `geodesic_m` is a straight line on the WGS84 ellipsoid, present only when both points have status `ok`."""
+    subject_kind: Literal["zone", "lot"]
+    subject_id: int  # zone code or lot id
+    zone_code: int
+    service_id: int
+    category: str
+    service_name: str | None = None
+    recorded_km: Decimal | None = None
+    source: str
+    manual: bool
+    subject_point: GeoPoint | None = None  # zone location, or the lot's footprint centroid; only when ok
+    subject_point_status: GeometryStatus  # zones.location_status, or the lot's footprint_status ('missing' without outline)
+    service_point: GeoPoint | None = None
+    service_point_status: GeometryStatus
+    geodesic_m: float | None = None
+
+
 class ImportReport(_Model):
     run_id: str
     finished_at: datetime
@@ -185,6 +229,13 @@ class DalilaSource(Protocol):
     def zone_amenities(self, zone_code: int) -> list[ZoneAmenity]: ...
     def zone_documents(self, zone_code: int) -> list[ZoneDocument]: ...
     def zone_indicators(self, zone_code: int) -> ZoneIndicator | None: ...
+    def search_lots(self, filter: LotFilter, *, limit: int | None = None) -> LotSearch: ...
+    def list_zone_amenities(self, zone_codes: Collection[int],
+                            amenity_ids: Collection[int] | None = None) -> list[ZoneAmenity]: ...
+    def zone_service_distances(self, zone_codes: Collection[int],
+                               categories: Collection[str] | None = None) -> list[ServiceDistance]: ...
+    def lot_service_distances(self, lot_ids: Collection[int],
+                              categories: Collection[str] | None = None) -> list[ServiceDistance]: ...
     def last_import(self) -> ImportReport | None: ...
 
 
@@ -236,6 +287,28 @@ def zone_documents(zone_code: int) -> list[ZoneDocument]:
 def zone_indicators(zone_code: int) -> ZoneIndicator | None:
     from modules.dalila_data import service
     return service.source().zone_indicators(zone_code)
+
+
+def search_lots(filter: LotFilter, *, limit: int | None = None) -> LotSearch:
+    from modules.dalila_data import service
+    return service.source().search_lots(filter, limit=limit)
+
+
+def list_zone_amenities(zone_codes: Collection[int], amenity_ids: Collection[int] | None = None) -> list[ZoneAmenity]:
+    from modules.dalila_data import service
+    return service.source().list_zone_amenities(zone_codes, amenity_ids)
+
+
+def zone_service_distances(zone_codes: Collection[int],
+                           categories: Collection[str] | None = None) -> list[ServiceDistance]:
+    from modules.dalila_data import service
+    return service.source().zone_service_distances(zone_codes, categories)
+
+
+def lot_service_distances(lot_ids: Collection[int],
+                          categories: Collection[str] | None = None) -> list[ServiceDistance]:
+    from modules.dalila_data import service
+    return service.source().lot_service_distances(lot_ids, categories)
 
 
 def last_import() -> ImportReport | None:

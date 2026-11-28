@@ -1,0 +1,36 @@
+# Choix de l'équipe pour les outils Dalila, à confirmer par l'AFI. Rien ici n'est une règle légale.
+status: to_confirm
+source: "Valeurs de départ choisies par l'équipe ; à confirmer par l'AFI."
+lots:
+  area_column: area_subdivided        # colonne de surface du lot ; unité non documentée dans le dump
+search:
+  default_limit: 20
+  max_limit: 200
+amenities:
+  # Correspondance déduite de l'affichage de l'application de l'AFI, pas d'un dictionnaire de données.
+  status: to_confirm
+  kinds:                              # amenity_id -> nature de l'équipement
+    1: airport
+    2: port
+    3: station                        # gare ferroviaire
+    4: motorway
+    5: main_road                      # route principale (GP / RN)
+    6: electricity                    # kVA par hectare
+    7: drinking_water                 # m3 par jour et par hectare
+    8: natural_gas                    # bar
+    10: maintenance                   # GMG ; valeur active ou non
+    11: telephone                     # paires
+    12: sanitation                    # OTC ; valeur = un statut
+  distance_unit: km                   # seule unité acceptée pour une distance d'équipement ; aucune conversion
+services:
+  source_meaning: "osm = OpenStreetMap"
+  categories: [bank, clinique, college, ecole, faculte, hospital, hotel, lycee, parking, poste, restaurant]
+  plausibility_box: {min_lon: 7.4, max_lon: 11.7, min_lat: 30.2, max_lat: 37.6}   # Tunisie, marge comprise
+ranking:
+  default_top: 3
+  max_top: 20
+  criteria:
+    area_fit: {weight: "0.4"}
+    port: {weight: "0.2", max_km: "100"}
+    airport: {weight: "0.2", max_km: "150"}
+    station: {weight: "0.2", max_km: "50"}
