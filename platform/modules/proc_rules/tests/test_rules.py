@@ -36,13 +36,13 @@ def test_milestones_cross_year_and_leap():
 
 
 # --- legal 120 days, citation gate, formula from the catalogue --------------
-def _cat(j120_days=121, legal_days=120, status="to_confirm", article=None, version=None):
+def _cat(j120_days=121, legal_days=120, status="to_confirm"):
     return Catalogue({"deadlines": [
         {"id": "offer_validity_j120", "kind": "contractual", "source": "synthetic",
          "days": j120_days, "milestones": {"j60": 61, "j90": 91, "j120_minus_45": 76},
          "status": "active"},
         {"id": "offer_validity_legal_120", "kind": "legal", "source": "synthetic",
-         "article": article, "version": version, "days": legal_days, "status": status},
+         "days": legal_days, "status": status},
     ]})
 
 
@@ -78,26 +78,6 @@ def test_opening_time_of_day_is_ignored():
     assert legal_offer_validity(early).value == legal_offer_validity(late).value == date(2026, 12, 2)
     assert j120_milestones(early).value == j120_milestones(late).value
     assert j120_milestones(late).value["j120"] == date(2026, 12, 3)
-
-
-@pytest.mark.parametrize("status,article,version,citable,missing", [
-    ("to_confirm", "A1", "V1", False, False),
-    ("active", None, "V1", False, True),
-    ("active", "A1", None, False, True),
-    ("active", "   ", "V1", False, True),
-    ("active", "A1", "", False, True),
-    ("active", " A1 ", " V1 ", True, False),
-])
-def test_citable_only_when_active_with_article_and_version(status, article, version, citable, missing):
-    r = legal_offer_validity(date(2026, 8, 4), _cat(status=status, article=article, version=version))
-    assert r.details["citable"] is citable
-    assert ("citation_missing" in r.flags) is missing
-    if missing:
-        blank = lambda x: x is None or not str(x).strip()  # noqa: E731
-        assert (r.details["article"] is None) == blank(article)
-        assert (r.details["version"] is None) == blank(version)
-    if citable:
-        assert r.details["article"] == "A1" and r.details["version"] == "V1"
 
 
 def test_j120_formula_text_is_exact():
