@@ -179,8 +179,8 @@ def _is_at_risk(risk: LotRisk) -> bool:
 
 def _not_listed(k: int, m: int, language: str) -> str:
     if lang_of(language) == "ar":
-        return f"غير مدرجة : {k} معرضة للخطر؛ {m} تعذّر حساب خطرها"
-    return (f"Non listés : {_plural(k, 'marché à risque', 'marchés à risque')} ; "
+        return f"غير مدرجة : عدد الأقساط المعرضة للخطر : {k}؛ عدد الأقساط التي تعذّر حساب خطرها : {m}"
+    return (f"Non listés : {_plural(k, 'lot à risque', 'lots à risque')} ; "
             f"{_plural(m, 'lot non calculable', 'lots non calculables')}")
 
 
@@ -215,10 +215,10 @@ def lots_at_risk(language: str) -> BriefingOutput:
     if cut:
         lines.append(_not_listed(cut, 0, language))
     if lang_of(language) == "ar":
-        summary = (f"المعرضة للخطر : {len(at_risk)}؛ المفتوحة : {len(opened)}؛ "
-                   f"تعذّر حساب خطرها : {len(uncomputed)}.")
+        summary = (f"عدد الأقساط المعرضة للخطر : {len(at_risk)}؛ عدد الأقساط المفتوحة : {len(opened)}؛ "
+                   f"عدد الأقساط التي تعذّر حساب خطرها : {len(uncomputed)}.")
     else:
-        summary = (f"{_plural(len(at_risk), 'marché à risque', 'marchés à risque')} sur {len(opened)} ouverts ; "
+        summary = (f"{_plural(len(at_risk), 'lot à risque', 'lots à risque')} sur {len(opened)} ouverts ; "
                    f"{_plural(len(uncomputed), 'lot non calculable', 'lots non calculables')}.")
     return _out(summary + _simulated_note(computed, language), lines)
 
@@ -254,7 +254,8 @@ def tender_status(tender: int, language: str) -> BriefingOutput:
 
 
 # ---- save proposals -----------------------------------------------------------------------------------------
-RECOMMENDATION = {"fr": "Recommandation (à confirmer) : ", "ar": "توصية (للتأكيد) : "}
+# the alternatives come from `proc_or` in French: in Arabic the prefix says so
+RECOMMENDATION = {"fr": "Recommandation (à confirmer) : ", "ar": "توصية للتأكيد (النص بالفرنسية) : "}
 
 
 def _save_lines(result: or_contract.SaveResult, language: str) -> list[str]:

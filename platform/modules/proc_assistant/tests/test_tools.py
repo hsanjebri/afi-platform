@@ -122,7 +122,7 @@ def test_at_risk_threshold_boundary(world):
     assert not any(x.startswith("AO 2 :") for x in lines)
     assert any(x.startswith("AO 3 :") for x in lines)     # expired, whatever its risk
     assert f"AO 4 : {UNCOMPUTABLE_FR}" in lines             # open lot with no risk: listed, no number
-    assert "2 marchés à risque sur 4 ouverts ; 1 lot non calculable" in out.summary
+    assert "2 lots à risque sur 4 ouverts ; 1 lot non calculable" in out.summary
 
 
 def test_risk_line_is_one_code_built_string(world):
@@ -159,15 +159,16 @@ def test_order_and_cap(world):
     lines = lines_of(out)
     assert len(lines) == MAX_LINES + 1
     assert [x.split(" :")[0] for x in lines[:3]] == ["AO 30", "AO 1", "AO 2"]
-    assert lines[-1] == "Non listés : 3 marchés à risque ; 0 lot non calculable"
+    assert lines[-1] == "Non listés : 3 lots à risque ; 0 lot non calculable"
     # exactly 12 at-risk lots: 2 left out, with the exact singular/plural wording of the plan
     world.risks = [risk_of(n, 0.95 - 0.02 * n) for n in range(1, 13)]
-    assert lines_of(tools.lots_at_risk(language="fr"))[-1] == "Non listés : 2 marchés à risque ; 0 lot non calculable"
-    assert "غير مدرجة : 2 معرضة للخطر؛ 0 تعذّر حساب خطرها" == lines_of(tools.lots_at_risk(language="ar"))[-1]
+    assert lines_of(tools.lots_at_risk(language="fr"))[-1] == "Non listés : 2 lots à risque ; 0 lot non calculable"
+    assert ("غير مدرجة : عدد الأقساط المعرضة للخطر : 2؛ عدد الأقساط التي تعذّر حساب خطرها : 0"
+            == lines_of(tools.lots_at_risk(language="ar"))[-1])
     # nothing at risk: a summary and no line
     world.risks = [risk_of(1, 0.1), risk_of(2, 0.2)]
     out = tools.lots_at_risk(language="fr")
-    assert out.items == [] and "0 marché à risque sur 2 ouverts" in out.summary
+    assert out.items == [] and "0 lot à risque sur 2 ouverts" in out.summary
 
 
 def test_uncomputable_line_survives_the_cap(world):
@@ -178,7 +179,7 @@ def test_uncomputable_line_survives_the_cap(world):
     # eleven computed plus one non-computable: the computed list is cut, the non-computable one never is
     world.risks.append(risk_of(11, 0.5))
     lines = lines_of(tools.lots_at_risk(language="fr"))
-    assert lines[0] == f"AO 50 : {UNCOMPUTABLE_FR}" and lines[-1].startswith("Non listés : 1 marché à risque ; 0 lot")
+    assert lines[0] == f"AO 50 : {UNCOMPUTABLE_FR}" and lines[-1].startswith("Non listés : 1 lot à risque ; 0 lot")
     assert lines_of(tools.lots_at_risk(language="ar"))[0] == f"طلب العروض 50 : {UNCOMPUTABLE_AR}"
 
 
@@ -421,7 +422,7 @@ def test_save_alternatives_are_recommendations(monkeypatch):
     monkeypatch.setattr(or_contract, "save_tender", lambda n, threshold=0.5, settings=None: [result])
     lines = lines_of(tools.save_tender_options(tender=1, language="fr"))
     assert lines[1] == "Recommandation (à confirmer) : Vérifier la prolongation (à confirmer). (AO 1)"
-    assert lines_of(tools.save_tender_options(tender=1, language="ar"))[1].startswith("توصية (للتأكيد) : ")
+    assert lines_of(tools.save_tender_options(tender=1, language="ar"))[1].startswith("توصية للتأكيد (النص بالفرنسية) : ")
     monkeypatch.setattr(or_contract, "save_all",
                         lambda threshold=0.5, settings=None: [save_result(n=k) for k in range(1, 14)])
     out = tools.save_all_options(language="fr")
@@ -569,3 +570,108 @@ def test_outputs_carry_no_confidential_field(world, monkeypatch):
         dump = out.model_dump_json()
         assert awardee not in dump and "123456" not in dump and obj not in dump
         assert set(out.model_dump()) == {"summary", "items"}
+
+
+# ---- amendments after the first build -------------------------------------------------------------------------
+def _count_outputs(world, monkeypatch, language):
+    """Every tool that states a count, on invented data with counts of 0, 1 and several."""
+    world.risks = [risk_of(1, 0.8), risk_of(2, 0.9), risk_of(3, None)]
+    lots = [TenderLot(id=str(k), n=k, status="opened") for k in (1, 2)]
+    monkeypatch.setattr(contracts, "list_tenders", lambda *a, **k: lots)
+    monkeypatch.setattr(contracts, "list_alerts", lambda *a, **k: [])
+    monkeypatch.setattr(or_contract, "save_tender", lambda n, threshold=0.5, settings=None: [save_result()])
+    monkeypatch.setattr(or_contract, "save_all",
+                        lambda threshold=0.5, settings=None: [save_result(n=k) for k in range(1, 14)])
+    monkeypatch.setattr(or_contract, "schedule", lambda request: schedule_result([assignment(1)]))
+    monkeypatch.setattr(or_contract, "what_if", lambda request: what_if_result(
+        [LotDelta(lot_id="1", n=1, old_risk=0.7, new_risk=0.3, delta=-0.4, saved=True)], saved=["1"]))
+    return [tools.lots_at_risk(language=language), tools.tender_status(tender=1, language=language),
+            tools.save_tender_options(tender=1, language=language), tools.save_all_options(language=language),
+            tools.commission_schedule(language=language),
+            tools.what_if_evaluation(evaluation_max_days=9, language=language),
+            tools.open_portfolio(language=language)]
+
+
+def test_counts_say_lots(world, monkeypatch):
+    for out in _count_outputs(world, monkeypatch, "fr"):
+        assert "lot" in out.summary and "marché" not in out.summary, out.summary
+    for out in _count_outputs(world, monkeypatch, "ar"):
+        assert "قسط" in out.summary or "قساط" in out.summary, out.summary
+    for language in ("fr", "ar", "aeb"):
+        assert all("marché" not in x for out in _count_outputs(world, monkeypatch, language)
+                   for x in lines_of(out) if x.startswith(("Non list", "غير مدرجة")))
+    # the not-listed line of lots_at_risk is code-written too, singular and plural, in both languages
+    world.risks = [risk_of(n, 0.95 - 0.02 * n) for n in range(1, 12)]
+    assert lines_of(tools.lots_at_risk(language="fr"))[-1] == "Non listés : 1 lot à risque ; 0 lot non calculable"
+    assert "marché" not in lines_of(tools.lots_at_risk(language="fr"))[-1]
+    assert "الأقساط" in lines_of(tools.lots_at_risk(language="ar"))[-1]
+    world.risks = []
+    assert tools.lots_at_risk(language="fr").summary.startswith("0 lot à risque sur 0 ouverts")
+    world.risks = [risk_of(1, 0.8)]
+    assert tools.lots_at_risk(language="fr").summary.startswith("1 lot à risque sur 1 ouverts")
+    world.risks = [risk_of(1, 0.8), risk_of(2, 0.8)]
+    assert tools.lots_at_risk(language="fr").summary.startswith("2 lots à risque sur 2 ouverts")
+
+
+def test_arabic_alternative_is_labelled_french_recommendation(monkeypatch):
+    text = "Vérifier la prolongation (à confirmer)."
+    results = [save_result(n=1, status="cannot_save", alternatives=[text]),
+               save_result(n=2, status="cannot_save", alternatives=[text])]      # identical texts, two lots
+    monkeypatch.setattr(or_contract, "save_all", lambda threshold=0.5, settings=None: results)
+    prefix = "توصية للتأكيد (النص بالفرنسية) : "
+    for language in ("ar", "aeb"):
+        lines = [x for x in lines_of(tools.save_all_options(language=language)) if text in x]
+        assert lines == [f"{prefix}{text} (طلب العروض 1)", f"{prefix}{text} (طلب العروض 2)"]
+        assert len(set(lines)) == 2                               # the lot keeps identical texts distinct facts
+    fr = [x for x in lines_of(tools.save_all_options(language="fr")) if text in x]
+    assert fr == [f"Recommandation (à confirmer) : {text} (AO 1)", f"Recommandation (à confirmer) : {text} (AO 2)"]
+
+
+@pytest.mark.parametrize("failure", ["raises", "none"])
+def test_stored_alerts_failure_is_tolerated(monkeypatch, failure):
+    monkeypatch.setattr(contracts, "list_alerts", lambda *a, **k: [alert(), alert(n=12, idx=1, milestone="j90")])
+
+    def stored_alerts(*a, **k):
+        if failure == "raises":
+            raise RuntimeError("database unavailable")
+        return None
+    monkeypatch.setattr(contracts, "list_stored_alerts", stored_alerts)
+    for language, word in (("fr", "alerte "), ("ar", "تنبيه ")):
+        out = tools.current_alerts(language=language)
+        assert len(out.items) == 2
+        assert not any(re.search(word + r"\d", x.line) for x in out.items)     # no stored id on any line
+    assert tools.current_alerts(language="fr").summary == "2 alertes actives."
+
+
+def test_tender_risk_called_once_per_tender(world, monkeypatch):
+    calls: list[int] = []
+    real = world.tender
+
+    def spy(n, settings=None):
+        calls.append(n)
+        return real(n, settings)
+    monkeypatch.setattr(or_contract, "tender_risk", spy)
+    # portfolio path: 10 at-risk lines over 4 tenders (some multi-lot): one call per tender, none per line
+    world.risks = [risk_of(1, 0.9, idx=1), risk_of(1, 0.89, idx=2), risk_of(1, 0.88, idx=3),
+                   risk_of(2, 0.87, idx=1), risk_of(2, 0.86, idx=2), risk_of(2, 0.85, idx=3),
+                   risk_of(3, 0.84, idx=1), risk_of(3, 0.83, idx=2), risk_of(4, 0.82, idx=1), risk_of(4, 0.81, idx=2)]
+    assert len(tools.lots_at_risk(language="fr").items) == 10
+    assert sorted(calls) == [1, 2, 3, 4]
+    # per-tender path (the portfolio call fails): one call per open tender, none extra for the blocking step
+    calls.clear()
+    world.raise_portfolio = True
+    lots = [TenderLot(id=r.lot_id, n=r.n, lot_index=int(r.lot_id.split(".")[1]), status="under_evaluation")
+            for r in world.risks]
+    monkeypatch.setattr(contracts, "list_tenders", lambda *a, **k: lots)
+    assert len(tools.lots_at_risk(language="fr").items) == 10
+    assert sorted(calls) == [1, 2, 3, 4]
+    # a tender whose call raised is not retried for the step either
+    calls.clear()
+    world.raise_tender = {2}
+    tools.lots_at_risk(language="fr")
+    assert sorted(calls) == [1, 2, 3, 4]
+    # tender_status: one call
+    calls.clear()
+    world.raise_portfolio, world.raise_tender = False, set()
+    tools.tender_status(tender=1, language="fr")
+    assert calls == [1]
