@@ -4,7 +4,7 @@
 and Arabic here; the dump has no governorate name column, so the governorate label is the code itself (data gap
 stated in the README). Lot buttons never carry a value the screen did not show.
 """
-from modules.dalila_conversation.contract import RESTART_KEY, ChoiceOption, DialogueState
+from modules.dalila_conversation.contract import MAX_CHOSEN_LOTS, RESTART_KEY, ChoiceOption, DialogueState
 from modules.dalila_tools import contract as tools
 
 ANY_ZONE_KEY = "zone:any"
@@ -63,7 +63,10 @@ def choices_for(state: DialogueState) -> list[ChoiceOption]:
         return widen_choices(state) if not state.shown_lot_ids else [*lot_choices(state.shown_lot_ids),
                                                                     restart_choice()]
     if state.step == "done":
-        return [restart_choice()]
+        # another shown lot can still be chosen, up to the cap; a chosen lot is never offered twice
+        remaining = tuple(lot_id for lot_id in state.shown_lot_ids if lot_id not in state.chosen_lot_ids)
+        return [*lot_choices(remaining), restart_choice()] if len(state.chosen_lot_ids) < MAX_CHOSEN_LOTS \
+            else [restart_choice()]
     return []
 
 

@@ -75,18 +75,38 @@ def test_restart_keeps_language_and_clears_the_rest():
     assert fresh == DialogueState(language="ar", script="arabic")
 
 
-@pytest.mark.parametrize("chosen", [(), (1,), (1, 2)])
-def test_chosen_lot_ids_limit_accepts_up_to_three(chosen):
-    state = DialogueState(step="ranked", shown_lot_ids=(1, 2, 3), chosen_lot_ids=chosen)
+@pytest.mark.parametrize("chosen, step", [((), "ranked"), ((1,), "done"), ((1, 2), "done")])
+def test_chosen_lot_ids_limit_accepts_up_to_three(chosen, step):
+    # the cap is reachable: the first choice moves to `done`, the next ones stay there
+    state = DialogueState(step=step, shown_lot_ids=(1, 2, 3), chosen_lot_ids=chosen)
     moved = next_state(state, choice=option("lot:3", 3))
     assert moved.chosen_lot_ids == (*chosen, 3)
 
 
-def test_chosen_lot_ids_limit_refuses_a_fourth():
-    # a ranking shows at most three lots, so the cap can only be reached by choosing one twice
-    state = DialogueState(step="ranked", shown_lot_ids=(1, 2, 3), chosen_lot_ids=(1, 2, 3))
+def test_done_accepts_a_second_and_third_shown_lot():
+    first = DialogueState(step="done", shown_lot_ids=(1, 2, 3), chosen_lot_ids=(1,))
+    second = next_state(first, choice=option("lot:2", 2))
+    third = next_state(second, choice=option("lot:3", 3))
+    assert (second.chosen_lot_ids, second.step) == ((1, 2), "done")
+    assert (third.chosen_lot_ids, third.step) == ((1, 2, 3), "done")
+
+
+def test_done_refuses_a_fourth_lot_at_the_cap():
+    state = DialogueState(step="done", shown_lot_ids=(1, 2, 3), chosen_lot_ids=(1, 2, 3))
     with pytest.raises(TransitionRefused):
         next_state(state, choice=option("lot:2", 2))
+
+
+def test_done_refuses_a_lot_chosen_twice():
+    state = DialogueState(step="done", shown_lot_ids=(1, 2, 3), chosen_lot_ids=(1,))
+    with pytest.raises(TransitionRefused):
+        next_state(state, choice=option("lot:1", 1))
+
+
+def test_done_refuses_a_lot_not_shown():
+    state = DialogueState(step="done", shown_lot_ids=(1, 2, 3), chosen_lot_ids=(1,))
+    with pytest.raises(TransitionRefused):
+        next_state(state, choice=option("lot:4004", 4004))
 
 
 def test_lot_choice_must_be_a_shown_lot():
