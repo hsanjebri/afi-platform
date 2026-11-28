@@ -67,7 +67,10 @@ from modules.inference.resilience import Attempt, policy_for, run_chain
 from modules.inference.runtime import Runtime, describe, runtime
 
 MAX_TOP_LOGPROBS = 20  # OpenAI-compatible APIs cap top_logprobs here
+# A metric channel, not diagnostics: a call with a cost must cost a line even where nothing configures
+# logging (the root default is WARNING, which would drop INFO before any handler sees it).
 metrics_log = logging.getLogger("modules.inference.metrics")
+metrics_log.setLevel(logging.INFO)
 
 
 @dataclass

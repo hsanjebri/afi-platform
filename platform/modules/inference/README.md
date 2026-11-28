@@ -83,8 +83,10 @@ passe au modèle suivant sans dormir. Une réponse 2xx doit être un WAV mono 16
 
 Le coût et le solde (`X-Tapra-Cost-Tnd`, `X-Tapra-Balance-Tnd`) sont lus dans l'adaptateur et écrits
 en une ligne de métrique `speak_cost task=… model=… cost_tnd=… balance_tnd=…` sur le logger
-`modules.inference.metrics` ; jamais le texte, jamais la voix. Le compteur `inference.calls` garde
-`cost_usd` à 0 pour la parole : persister le TND demande une migration séparée.
+`modules.inference.metrics`, fixé à `INFO` : la ligne sort même là où rien ne configure le logging
+(la racine reste à `WARNING` par défaut dans `api` et `worker`) ; jamais le texte, jamais la voix. Le
+compteur `inference.calls` garde `cost_usd` à 0 pour la parole : persister le TND demande une migration
+séparée.
 
 Décisions ouvertes (une personne tranche) : l'habilitation reste `internal` le temps de connaître la
 conservation et l'usage d'entraînement de Tapra ; l'ordre reste Azure puis Tapra ; l'absence de clé
