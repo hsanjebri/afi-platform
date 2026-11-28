@@ -144,7 +144,8 @@ tool processes reparented after a kill are reaped (R5d).
    format, pixel size checked from the header before decode, frames counted by seeking up to
    `max_pages + 1`, every page re-encoded as grayscale PNG; PDFs counted by `pdfinfo` and rendered by
    `pdftoppm` page by page), read each page with
-   `tesseract page.png out -l ara+fra --dpi 300 --psm 3 txt tsv`, measure, and write `result.json` or
+   `tesseract page.png out -l ara+fra --dpi 300 --psm 4 txt tsv` (`--psm` is the constant
+   `TESSERACT_PSM = 4`, chosen by measurement, see the U7 amendment), measure, and write `result.json` or
    `error.json`. Tools are started by absolute path, without a shell, in the worker's process group,
    with stdout redirected to a file in the directory (or `/dev/null`) and stderr to `/dev/null`; each
    tool has its own timeout, capped by the time left.
@@ -244,9 +245,13 @@ fails if it breaks. Test files ending in `_tools.py` need the system packages (s
   (parametrized over the five paths; the fake tools record their pid; afterwards each is gone or a
   zombie, never running), `test_service.py::test_repeated_crashing_reads_leave_nothing_running`
   (20 reads whose fake worker starts a sleeping tool then exits 1; afterwards no running process has
-  any of the 20 group ids), `test_end_to_end_tools.py::test_no_zombie_accumulates_in_the_image`
-  (container, under `tini`: 10 reads that time out during a real Tesseract run; within 1 s no zombie
-  has parent 1), `ops_tests/test_ocr_packages.py::test_platform_image_runs_under_tini`.
+  any of the 20 group ids), `test_end_to_end_tools.py::test_no_zombie_accumulates_under_tini`
+  (U10: runs in CI and in the image, never depends on what PID 1 is; repeated timed-out reads run in a
+  child process started as `tini -s -- python ...`, so `tini` is that subtree's subreaper; after them
+  no zombie remains among the subtree; a control run of the same reads under a subreaper that never
+  reaps shows the orphaned tool zombies do appear, so the test can fail),
+  `ops_tests/test_ocr_packages.py::test_platform_image_runs_under_tini` and
+  `::test_ocr_capable_services_run_under_tini` (static: production runs under `tini` as PID 1).
 - **R5b, memory and size bounds.** The parent reads at most `result_bytes + 1` bytes of worker output
   and never reads tool output; the worker reads at most `tool_output_bytes + 1` bytes of any tool file,
   probe outputs included (the probe receives the cap from the read's limits);
@@ -869,11 +874,53 @@ Two things were wrong in the spec, and one guarantee was missing:
   `test_no_logger_carries_scan_content_with_real_tools` (R7 with real Pillow, Poppler and Tesseract;
   PDF Info marker and the marker rendered as page text), `test_deadline_with_real_tools`
   (`deadline_s=1` on a ten-page rendered PDF: `OcrTimeout` in under 3 s, temp root empty),
-  `test_no_zombie_accumulates_in_the_image` (R5d; meaningful only under the image's `tini`: when the
-  container's PID 1 is not `tini`, the test fails with that reason rather than skipping),
+  `test_no_zombie_accumulates_in_the_image` (superseded by U10's
+  `test_no_zombie_accumulates_under_tini`, which does not depend on PID 1),
   `test_health_ok_with_real_tools`.
 - **Done when:** `cd platform && lint-imports && pytest modules/ocr app -rs` is green locally and
   `pytest modules/ocr/tests/*_tools.py -rs` passes in the image with no skip.
+
+### U10: spec-audit fixes (zombie test independent of PID 1, worker command pinned)
+
+- **Module:** `platform/modules/ocr/tests`, CI and ops tests
+- **Depends on:** U2, U9 (all built)
+- **Files:** `.github/workflows/tests.yml`, `platform/ops_tests/test_ocr_packages.py`,
+  `platform/modules/ocr/tests/test_end_to_end_tools.py`, `platform/modules/ocr/tests/test_service.py`.
+  Nothing else; the Dockerfile already installs `tini`.
+- **D1, R5d's zombie test failed wherever PID 1 is not `tini`** (the CI runner, where PID 1 is
+  systemd and the OCR tools are installed, so the test neither skips nor can pass). Decision: the
+  dynamic test no longer looks at PID 1. It creates its own reaper with `tini -s` (subreaper mode,
+  which does not need PID 1), so the same test runs and can fail in CI and in the image. Production's
+  PID 1 stays covered by the two static checks. Changes:
+  - `.github/workflows/tests.yml`, the `Install OCR tools` step of the `platform` job: add `tini` to
+    the package list.
+  - `platform/ops_tests/test_ocr_packages.py`: keep `OCR_PACKAGES` (the seven); add
+    `test_ci_installs_tini` (the same step installs `tini`); `test_ci_installs_the_same_tools`
+    still requires the seven.
+  - `platform/modules/ocr/tests/test_end_to_end_tools.py`: delete `test_no_zombie_accumulates_in_the_image`
+    and add `test_no_zombie_accumulates_under_tini`, with `require_system(tools=("tini",))` (in CI and
+    the image `tini` is installed, so it does not skip; on a developer machine without it, it skips
+    with that reason). It writes a small driver script into `tmp_path` that, for N = 10 reads, calls
+    `read_scan` with fake tools whose Tesseract sleeps 30 s and `deadline_s=1`, then sleeps 1 s, then
+    writes to a file the number of zombie processes (`/proc/<pid>/stat` state `Z`) whose parent is the
+    driver itself or the driver's parent, and the number of running processes left in any of the
+    reads' process groups.
+    - Main run: `[tini_path, "-s", "--", sys.executable, driver]`. Assert both counts are 0.
+    - Control run: `[sys.executable, driver, "--subreaper-no-reap"]`, where the driver first calls
+      `prctl(PR_SET_CHILD_SUBREAPER, 1)` through `ctypes` and never reaps orphans. Assert the zombie
+      count is at least 1 (the killed tools are orphaned and need a reaper) and the running count is 0.
+      If the control finds no zombie, the scenario no longer produces orphans and the main assertion
+      proves nothing, so the test fails.
+    - The tools used are the fakes; only `tini` is a system requirement.
+- **G1, the default worker command was not pinned.** Add to `test_service.py`
+  `test_default_worker_command_is_isolated_without_bytecode`: a `read_scan` with fake tools and **no**
+  `worker_argv`, with `runner.start` wrapped by a spy that records `argv` and delegates; assert
+  `argv[:4] == [sys.executable, "-I", "-B", str(Path(service.__file__).resolve().with_name("worker.py"))]`
+  and that `argv[4]` is the read's temporary directory. Dropping `-I` or `-B` fails it.
+- **Done when:** `cd platform && pytest modules/ocr ops_tests -rs` is green locally (the `tini` test
+  skips there only if `tini` is absent), and `pytest modules/ocr/tests/test_end_to_end_tools.py -rs`
+  passes in the image and in an environment like the CI runner (Tesseract and `tini` installed, PID 1
+  not `tini`).
 
 ## Dispatch waves
 
@@ -884,6 +931,7 @@ Two things were wrong in the spec, and one guarantee was missing:
 | 3 | U6, U7 | Both need U1, U3, U4; disjoint new files |
 | 4 | U8 | Needs U3, U4, U6, U7 |
 | 5 | U9 | Needs U8; rewrites `service.py` (created by U1, untouched since) |
+| 6 | U10 | Spec-audit fixes after the build; needs U2 and U9 |
 
 After wave 1 the dispatching session reinstalls the platform package (`pip install -e ".[dev]"`) so
 Pillow is present. From wave 2 on (U2 brings the tools and `tini`), after each wave, it builds the
@@ -996,6 +1044,15 @@ installed in the container, started through the image's entrypoint so `tini` is 
 - Non-blocking: `worker_memory_bytes = 2 GiB` is an estimate for Tesseract `ara+fra` on a 12 MP page;
   if a real-tool container test fails on memory, the planner raises it.
 - Non-blocking: no audit-trail event per OCR call; the consumer records its own action.
+- **Recorded residuals (spec audit; no code change):**
+  - A worker or tool that calls `setsid` (or `setpgid`) leaves the read's process group and escapes
+    the group kill of R5d. The platform's own worker does not, and real Tesseract and Poppler do not;
+    a compromised parser could.
+  - `RLIMIT_FSIZE` caps each file a process writes, not the total of the temporary directory: a tool
+    writing many files under the cap can use more disk in total (bounded in practice by the deadline
+    and the page count).
+  - Tool paths come from the parent's `PATH` through `shutil.which`; whoever controls the platform
+    process's `PATH` chooses the binaries. In the image `PATH` is the base image's default.
 - Open blocker issues: none (#6 is closed and merged).
 
 ## Verification
@@ -1127,3 +1184,19 @@ Build finding (no audit round), U7 container test `test_arabic_clean_page_reads_
   wrong reading order cannot show in a confidence; the failing single-line page is kept as a test that
   must come back flagged. Two implementer deviations accepted (smaller degraded page, script check
   for the language test). All changes are in U7's three files; `synthetic.py` is unchanged.
+
+Spec audit after the build (no audit round): all ten rules implemented and covered by tests that can
+fail; R1, R2, R5, R6 and R7 probed directly with no breach.
+
+- **D1 (defect), fixed by U10:** `test_no_zombie_accumulates_in_the_image` required PID 1 to be `tini`,
+  so it failed on the CI runner (Tesseract installed, PID 1 systemd) instead of testing anything. It is
+  replaced by `test_no_zombie_accumulates_under_tini`, which makes its own reaper with `tini -s` and
+  carries a control run under a non-reaping subreaper; CI installs `tini`. Production's PID 1 remains
+  covered by the static checks `test_platform_image_runs_under_tini` and
+  `test_ocr_capable_services_run_under_tini`. Rejected alternative: running CI's tool tests inside the
+  image, which would move the whole `platform` job's model and is larger than the defect.
+- **G1 (test gap), fixed by U10:** `test_default_worker_command_is_isolated_without_bytecode` pins
+  `[sys.executable, "-I", "-B", worker.py, workdir]`.
+- **Residuals recorded** under Risks: `setsid` escapes the group kill; `RLIMIT_FSIZE` is per file;
+  tool paths come from the parent's `PATH`.
+- **Prose fixed:** the Approach now names `TESSERACT_PSM = 4` instead of `--psm 3`.
