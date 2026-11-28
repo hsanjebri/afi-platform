@@ -5,8 +5,10 @@ import sys
 import textwrap
 from pathlib import Path
 
+import pytest
+
 import kernel
-from kernel.pytest_skip_gate import ENV, unexpected_skips
+from kernel.pytest_skip_gate import ALLOWED_KEYWORDS, ENV, unexpected_skips
 
 PLATFORM = Path(kernel.__file__).parents[1]
 
@@ -22,6 +24,11 @@ DALILA_SKIP = (
 OTHER_MARKER_SKIP = (
     "import pytest\n\n@pytest.mark.integration\ndef test_other():\n    pytest.skip('other reason')\n"
 )
+
+def _marked_skip(marker: str) -> str:
+    return f"import pytest\n\n@pytest.mark.{marker}\ndef test_marked():\n    pytest.skip('marked reason')\n"
+
+
 FAILING = "def test_bad():\n    assert False\n"
 
 
@@ -86,3 +93,14 @@ def test_unexpected_skips_accepts_a_single_keyword_string():
     assert unexpected_skips(records) == [("c.py::z", "r")]
     assert unexpected_skips(records, ["afi_data", "dalila_dump"]) == [("c.py::z", "r")]
     assert unexpected_skips([("d.py::w", "r", {"afi_dat"})], "afi_data") == [("d.py::w", "r")]
+
+
+def test_exactly_two_markers_are_allowed():
+    assert ALLOWED_KEYWORDS == ("afi_data", "dalila_dump")
+
+
+@pytest.mark.parametrize("marker", ["redis", "afi_data_x", "dalila"])
+def test_gate_refuses_look_alike_markers(tmp_path, marker):
+    result = run_session(tmp_path, {"test_a.py": PASSING, "test_b.py": _marked_skip(marker)}, "1")
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "test_b.py::test_marked: marked reason" in result.stdout

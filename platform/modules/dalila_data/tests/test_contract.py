@@ -1,5 +1,11 @@
 import pytest
 from pydantic import ValidationError
+from sqlalchemy import text
+
+from kernel import migrations
+from kernel.db import db_available
+from kernel.testing import guarded_engine, temporary_database
+from modules.dalila_data import build, contract
 
 from modules.dalila_data import service
 from modules.dalila_data.contract import (EXPOSED_TABLES, TABLE_LEVELS, Footprint, Lot, Zone, ZoneAmenity,
@@ -81,3 +87,61 @@ def test_health_down_reports_type_only(monkeypatch):
     assert result.status == "down"
     assert result.details == {"error": "ConnectionError"}
     assert "secret" not in result.model_dump_json()
+
+
+@pytest.fixture(scope="module")
+def migrated_url():
+    with temporary_database() as database_url:
+        engine = guarded_engine(database_url)
+        try:
+            migrations.upgrade(engine=engine)
+        finally:
+            engine.dispose()
+        yield database_url
+
+
+@pytest.fixture
+def empty_engine(migrated_url):
+    engine = guarded_engine(migrated_url)
+    try:
+        with engine.begin() as conn:
+            conn.execute(text("DELETE FROM dalila_data.import_issues"))
+            conn.execute(text("DELETE FROM dalila_data.import_runs"))
+        yield engine
+    finally:
+        engine.dispose()
+
+
+def _digest(engine) -> str:
+    with engine.connect() as conn:
+        return build.content_digest(conn)
+
+
+def _runs(engine) -> list[str]:
+    with engine.connect() as conn:
+        return list(conn.execute(text("SELECT run_id FROM dalila_data.import_runs ORDER BY run_id")).scalars())
+
+
+needs_db = pytest.mark.skipif(not db_available(), reason="PostgreSQL not reachable")
+
+
+@needs_db
+@pytest.mark.integration
+def test_load_synthetic_refuses_a_database_holding_a_real_import(empty_engine):
+    contract.load_synthetic(empty_engine)
+    with empty_engine.begin() as conn:
+        conn.execute(text("UPDATE dalila_data.import_runs SET source_sha256 = :sha"), {"sha": "0" * 64})
+        conn.execute(text("DELETE FROM dalila_data.zones WHERE code = (SELECT min(code) FROM dalila_data.zones)"))
+    digest, runs = _digest(empty_engine), _runs(empty_engine)
+    with pytest.raises(RuntimeError, match="source file"):
+        contract.load_synthetic(empty_engine)
+    assert _digest(empty_engine) == digest and _runs(empty_engine) == runs
+
+
+@needs_db
+@pytest.mark.integration
+def test_load_synthetic_accepts_empty_and_synthetic_only_databases(empty_engine):
+    first = contract.load_synthetic(empty_engine)
+    assert first.source_sha256 is None
+    second = contract.load_synthetic(empty_engine)  # only a synthetic run is there
+    assert second.run_id != first.run_id and len(_runs(empty_engine)) == 2

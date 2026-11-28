@@ -31,8 +31,13 @@ sh docker/dalila/rebuild.sh
 | 1 | l'import a échoué : les tables Dalila sont inchangées |
 | 3 | un autre import est en cours (verrou) : rien n'a été touché |
 
-Après le commit, plus rien ne peut faire échouer la commande : un nettoyage qui échoue donne un avertissement
-(`warning:`), et le lancement suivant retire les restes.
+Après le commit, plus rien ne fait échouer la commande : un nettoyage qui échoue donne un avertissement
+(`warning:`), et le lancement suivant retire les restes ; une sortie standard fermée (tube sans lecteur) est ignorée
+et le code reste 0. Seule exception : le processus tué entre le commit et la sortie, qui ne rend aucun code.
+
+Limite : `sh docker/dalila/rebuild.sh` est la seule façon prise en charge de lancer un import. Démarrer directement
+le service `dalila-import` avec Compose saute le verrou du script : l'étape de chargement pourrait vider le schéma de
+passage sous un import en cours, qui échouerait alors avec les tables inchangées.
 
 ### Garanties
 

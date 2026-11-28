@@ -5,6 +5,7 @@ Output holds table names, issue kinds and counts only, never a row value or a da
 """
 import argparse
 import hashlib
+import os
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -159,5 +160,20 @@ def main(argv: list[str] | None = None) -> int:
         engine.dispose()
 
 
+def _settle_output() -> None:
+    """Flush now; a stream that cannot be flushed (closed pipe) is pointed at /dev/null so the interpreter's own flush
+    at exit cannot turn a committed import into a failing exit status."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.flush()
+        except Exception:
+            try:
+                os.dup2(os.open(os.devnull, os.O_WRONLY), stream.fileno())
+            except Exception:
+                pass
+
+
 if __name__ == "__main__":
-    raise SystemExit(main())
+    status = main()
+    _settle_output()
+    raise SystemExit(status)
