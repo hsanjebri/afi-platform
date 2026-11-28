@@ -19,7 +19,7 @@ export function Ledger({ summary, locale, t, tDashboard, ariaLabel }: LedgerProp
   const n = (value: number) => formatNumber(value, locale);
   const watched = summary.j120_expired > 0;
   return (
-    <section className="ledger" data-testid="rassed-dashboard" aria-label={ariaLabel}>
+    <section className="ledger" data-testid="ledger" aria-label={ariaLabel}>
       <div className="ledger-cell">
         <span className="counter">{n(summary.in_progress)}</span>
         <span className="ledger-label">{tDashboard("inProgress")}</span>
