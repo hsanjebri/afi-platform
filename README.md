@@ -186,6 +186,8 @@ Dans Docker, `data/rassed` est monté en lecture seule ; l'image ne contient que
 | GET | `/drafts/{id}` | Un projet et son historique (créé, modifié, validé, écarté) |
 | GET | `/drafts/{id}/document` | Le courrier Word, rempli par le code ; « PROJET À VALIDER » tant qu'il n'est pas validé |
 | POST | `/drafts/reminders` | Préparer une relance depuis une alerte enregistrée, `{alert_id}` |
+| POST | `/drafts/opening-checklists` | Préparer la liste de contrôle d'ouverture des plis d'un appel d'offres, `{tender_n}` |
+| POST | `/drafts/opening-minutes` | Préparer le procès-verbal d'ouverture des plis, `{tender_n}` ; refusé (409) tant que la séance n'a pas eu lieu |
 | POST | `/drafts/{id}/edit` | Changer la formulation (destinataire, objet, paragraphe) ; les valeurs calculées sont refusées |
 | POST | `/drafts/{id}/validate` | Validation par une personne habilitée : prêt à être signé et envoyé par une personne, rien n'est envoyé |
 | POST | `/drafts/{id}/discard` | Écarter le projet |
@@ -264,8 +266,9 @@ de la table peut encore désactiver ou supprimer les déclencheurs ; l'empêcher
 distinct, hors du périmètre actuel.
 
 **Sas de confiance (`proc_drafts`, #50).** Toute action qui sortirait de l'AFI attend dans une file sous forme de
-projet marqué « projet à valider » : relance depuis une alerte, courrier de pénalités. Le code remplit chaque
-projet à partir des faits calculés ailleurs (alertes, pénalités) ; aucun modèle n'est appelé, donc un document
+projet marqué « projet à valider » : relance depuis une alerte, courrier de pénalités, liste de contrôle et procès-verbal
+d'ouverture des plis (un fait que Rassed ne détient pas, comme les membres ou les plis reçus, reste un blanc à
+compléter à la main). Le code remplit chaque projet à partir des faits calculés ailleurs (alertes, pénalités) ; aucun modèle n'est appelé, donc un document
 confidentiel est produit sans que rien ne quitte l'AFI. Une personne peut changer la formulation (destinataire,
 objet, un paragraphe), jamais les dates, jours, montants ou taux. Un responsable des achats ou le directeur
 général valide ou écarte ; le secrétariat de la commission peut formuler mais pas valider. Valider ne fait que
