@@ -186,7 +186,7 @@ _READ = frozenset({
     "procurement_officer", "committee_secretariat", "evaluation_member", "technical", "finance", "director_general",
 })
 _PLAN = frozenset({"procurement_officer", "committee_secretariat", "director_general"})
-_HEALTH = ("inference", "language", "voice", "retrieval", "guards", "identity", "audit", "insights",
+_HEALTH = ("inference", "language", "voice", "retrieval", "guards", "identity", "audit", "insights", "ocr",
            "proc_importers", "proc_rules", "proc_legal", "proc_contracts", "proc_or", "proc_drafts",
            "proc_execution", "proc_assistant", "dalila_data", "proc_watch", "dalila_sources",
            "dalila_activities", "dalila_ontology")
@@ -269,8 +269,8 @@ LITERAL_ROLE_ROUTES = [
 def test_literal_matrix_equals_policy():
     assert set(ROLES) == _ALL_BUSINESS | {"super_admin"}
     # 23 public: "/", "/health", "/ready", 20 modules; then the briefing: 1; then tender location (#51): 2,
-    # plan matching (#52): 3; regulatory watch: 2 routes; dalila sources: 5; legal assistant: 1; dalila activities: 7 routes and its public health route; dalila ontology: its public health route
-    assert len(LITERAL_MATRIX) == 22 + 1 + 2 + 2 + 1 + 6 + 2 + 6 + 1 + 2 + 10 + 5 + 2 + 3 + 3 + 1 + 2 + 5 + 1 + 7 + 1 + 1 + 1 + 2  # legal corpus: 3 read routes; Rassed dashboard: 1 read route; conversation reset: 1; execution analysis (#159): 2
+    # plan matching (#52): 3; regulatory watch: 2 routes; dalila sources: 5; legal assistant: 1; dalila activities: 7 routes and its public health route; dalila ontology: its public health route; ocr: its public health route
+    assert len(LITERAL_MATRIX) == 22 + 1 + 2 + 2 + 1 + 6 + 2 + 6 + 1 + 2 + 10 + 5 + 2 + 3 + 3 + 1 + 2 + 5 + 1 + 7 + 1 + 1 + 1 + 2 + 1  # legal corpus: 3 read routes; Rassed dashboard: 1 read route; conversation reset: 1; execution analysis (#159): 2
     assert set(LITERAL_MATRIX) == set(POLICY)
     for key, expected in LITERAL_MATRIX.items():
         assert POLICY[key] == expected, key
