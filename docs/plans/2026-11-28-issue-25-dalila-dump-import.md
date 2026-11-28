@@ -115,6 +115,10 @@ only (table and column names, types, formats); no value from it appears here, in
 **Module.** A new module `platform/modules/dalila_data` with schema `dalila_data` ("Données AFI", D1-01). Later
 Dalila modules (`dalila_tools`, ...) read it through `modules.dalila_data.contract` only.
 
+> **Superseded in part by "Amendment after the rebase on the new Docker stack" below:** the three stage A services
+> now live in `docker/dalila/import.compose.yml`, not in `docker-compose.yml`, and have no profile; digests, password
+> and mount rules are stated there. Everything else in this paragraph still holds.
+
 **Stage A, outside Python (run by the one command, needs Docker).** A compose profile `dalila-import` adds three
 services that `docker compose up` never starts:
 
@@ -304,8 +308,9 @@ are touched by open PRs #114 and #115). Fields: `source`, `dump_file: Path = Pat
   `test_stage_a_files.py::test_dump_is_mounted_read_only`, `test_cli.py::test_source_file_is_only_hashed`.
 - **G10 Source by setting.** `DALILA_SOURCE` defaults to `imported`, rejects any other value, and selects the
   adapter. `test_contract.py::test_source_setting`, `test_imported_source.py::test_service_selects_imported_source`.
-- **G11 Stage A is throwaway and opt-in.** MariaDB data on tmpfs, all three services in profile `dalila-import`.
-  `test_stage_a_files.py::test_stage_a_services_are_profiled_and_throwaway`.
+- **G11 Stage A is throwaway and invisible to the stack.** Restated by the Amendment (A-G11) below; the test named
+  here before is replaced there.
+- **G14 Stage A follows the stack's rules.** Stated by the Amendment (A-G14) below.
 
 **Rejected alternatives.** Building in a temporary schema and renaming it: the module's tables are owned by
 Alembic and listed in `EXPECTED_RELATIONS`, so a swap would fight the migration inventory; one transaction with
@@ -448,6 +453,8 @@ Paths are relative to the repository root. "Exhaustive" means the implementer to
 - **Done when:** `cd platform && pytest kernel/tests/test_skip_gate.py -rs` is green.
 
 ### U5: Stage A files (compose profile, load file, script)
+
+> Built as written, then changed by U11 in the Amendment: the services move out of `docker-compose.yml`.
 
 - **Module:** repository root, `docker/dalila/`
 - **Depends on:** U1 (tests package and the `dalila_dump` marker), U4 (the marker's skips are accepted)
@@ -708,6 +715,7 @@ Paths are relative to the repository root. "Exhaustive" means the implementer to
 | 2 | U2, U3, U5, U6 | Each needs only U1 (and U4 for U5, U6). Files disjoint: migrations and `test_migrations_all.py`; `parsing.py`; compose, `docker/dalila/*`; `README.md`, `.env.example`; each its own test file. |
 | 3 | U7, U8, U10 | U7 needs U1-U3, U8 needs U1-U2, U10 needs U1-U2. Files disjoint: `build.py`, `synthetic.py`, `test_build.py`; `adapters/*`, `test_imported_source.py`; `app/api.py`, `app/access.py`. The module has no `conftest.py` in any wave, so no unit collects a file another unit writes. |
 | 4 | U9 | Needs U7 and U8; the only second editor of `contract.py`, after U1. |
+| 5 | U11, U12 | Amendment. U11 owns `docker-compose.yml`, `docker/dalila/import.compose.yml`, `docker/dalila/rebuild.sh`, `test_stage_a_files.py`; U12 owns `docs/docker.md`, `README.md`, `.env.example`, `platform/modules/dalila_data/README.md`. No shared file; U12 documents U11's names, which are fixed in this plan. |
 
 ## Test strategy
 
@@ -832,6 +840,172 @@ Domain tools and spatial queries (#26), activity rules and OCR (#27), ontology (
 `chatbot_sources` and `chatbot_knowledge` (#29, #31), any HTTP route or screen, a live connection to AFI's MariaDB
 (`docs/PLAN.md:243`), the meaning of AFI's status codes, and repairing geometry.
 
+## Amendment after the rebase on the new Docker stack
+
+**Why.** After U1 to U10 were built, the branch was rebased on `origin/main`, which now holds the Docker stack of
+issue 17 (PR #121). Its Docker-free checks, `platform/ops_tests/test_compose.py`, pin the exact service list of
+`docker-compose.yml` (`LONG_RUNNING` + `ONE_SHOT`, `:14-15`, asserted at `:244-245` and `:71-73`), require every
+external image pinned by digest (`:105-111`), refuse a literal default for a secret-named variable except
+`POSTGRES_PASSWORD=afi_local` (`:114-127`), allow a host mount (`:142-155`) and a profile (`:191-193`) only on `load`,
+and require `service_healthy` for any dependency other than `migrate` and `load` (`:158-172`). U5's three services
+in `docker-compose.yml` break seven of them. `platform/ops_tests/test_commands.py:158-159` also checks every
+`docker compose ...` command written in the README's "Pile Docker complète" section and in `docs/docker.md` against
+the services of `docker-compose.yml` (`:41-42`, `:73-114`). The decision-maker ruled (amendment rulings 1 to 6) that
+stage A leaves the main Compose file and follows the stack's rules in a file of its own. Nothing else changes: stage
+B, the CLI, the lock, the exit codes, the contract and every other unit stay as built.
+
+**Design.**
+
+- **`docker/dalila/import.compose.yml`** holds exactly `dalila-mariadb`, `dalila-pgloader` and `dalila-import`, with
+  no profile. `rebuild.sh` passes `-f docker-compose.yml -f docker/dalila/import.compose.yml` to **every** `docker
+  compose` call, in that order. With several `-f` files Compose resolves relative paths against the first file's
+  folder (the repository root), so `./docker/dalila/...` and `./data/dalila/afi.sql` keep their meaning, and the
+  merged project reuses the stack's `postgres`, `migrate`, network and platform image. A plain `docker compose
+  up`/`config` reads only `docker-compose.yml` and cannot see the three services.
+- **`docker-compose.yml` returns to exactly `origin/main`** (`git checkout origin/main -- docker-compose.yml`);
+  main's ops tests are not edited.
+- **YAML anchors do not cross files**, so `dalila-import` cannot use `<<: *platform`. It states the same values
+  itself: `image: afi-platform:${AFI_IMAGE_TAG:-dev}`, `pull_policy: never`, `env_file: [{path:
+  ${AFI_ENV_FILE:-.env}, required: false}]`, `environment: {DATABASE_URL: <the anchor's DATABASE_URL, character for
+  character>}`, `healthcheck: {disable: true}`, `restart: "no"`, `command: [python, -m, modules.dalila_data,
+  rebuild, --source-file, /srv/data/dalila/afi.sql]`. A test compares the image and `DATABASE_URL` with
+  `x-platform` of `docker-compose.yml` so they cannot drift.
+- **Images by digest** (pulled by the dispatcher; a real run of exactly these two loaded the 13 tables with no
+  error): `mariadb:10.11@sha256:e5fe75b2b9de0eb9f6f9a4d9c97272fb3a7480e389ccd487a786bab2a12cc0d7` and
+  `dimitri/pgloader:v3.6.7@sha256:d29ea680cf1aaaf7269690a922dd69167567b91b35e9c48a0b54a99cef96c0ed`.
+- **No literal secret default.** Both references are `${DALILA_MARIADB_PASSWORD:?DALILA_MARIADB_PASSWORD is not set:
+  run sh docker/dalila/rebuild.sh}` (in `MARIADB_ROOT_PASSWORD` and inside `DALILA_SOURCE_URL`), so Compose refuses
+  to start the file without it. `rebuild.sh` keeps a password given in the environment if it is letters and digits
+  only (it goes into a URL), refuses any other with exit 1, and otherwise generates one per run (`od -An -tx1 -N16
+  /dev/urandom | tr -d ' \n'`, 32 hex characters) and exports it; it is never printed. `DALILA_TARGET_URL` keeps
+  `${POSTGRES_PASSWORD:-afi_local}`, the stack's one allowed default.
+- **Mounts.** From the host, only `${DALILA_DUMP_FILE:-./data/dalila/afi.sql}` (into `dalila-mariadb` and
+  `dalila-import`), `./docker/dalila/zz_ready.sql` and `./docker/dalila/staging.load`, each `:ro`. `dalila-mariadb`
+  keeps `tmpfs: [/var/lib/mysql]`. No service publishes a port.
+- **Health and dependencies.** `dalila-mariadb` keeps its TCP readiness check and states all five keys the stack
+  requires of a long-running check (`test`, `interval`, `timeout`, `retries`, `start_period`). `dalila-pgloader`
+  depends on `dalila-mariadb` and `postgres` with `service_healthy` and on `migrate` with
+  `service_completed_successfully`; `dalila-import` depends on `dalila-pgloader` with
+  `service_completed_successfully`. Both one-shots have `restart: "no"` and `healthcheck: {disable: true}`.
+- **Building the image (amendment ruling 3, confirmed).** In the new stack only `api` builds `afi-platform`
+  (`docker-compose.yml:76-81`, `build:` with `pull_policy: missing`; the `x-platform` anchor has `pull_policy:
+  never`, `:1-3`), so `docker compose build dalila-import` builds nothing. The script runs `docker compose -f ... -f
+  ... build api`, which tags `afi-platform:${AFI_IMAGE_TAG:-dev}`, the same expression `dalila-import` uses; `up -d
+  --wait postgres` builds `afi-postgres` when it is missing, as the stack documents. The script passes no
+  `--env-file`: Compose reads the project's `.env` for interpolation, and the services read `${AFI_ENV_FILE:-.env}`
+  at run time, exactly as the stack does (`docs/docker.md:53`, `:61`). An operator using per-copy tags runs `export
+  $(scripts/docker/checkout-env.sh)` first (`docs/docker.md:72-83`); the lock name already follows
+  `COMPOSE_PROJECT_NAME`.
+- **The dump must be readable by the containers (amendment ruling 4).** `dalila-import` runs as the image's user,
+  uid 10001 (`platform/Dockerfile:25-26`), and MariaDB's entrypoint reads init files as its own `mysql` user, so a
+  bind-mounted dump needs read permission for "others". Before the lock and before any `docker` call, the script
+  checks that the dump exists and that `find "$DUMP" -prune -perm -0004` finds it; otherwise it prints `the dump must
+  be readable by uid 10001 (the image's user) and by MariaDB: chmod o+r <path>` and exits 1. The README tells the
+  operator the same (parent folders must also be traversable, which a normal checkout is).
+- **Order in `rebuild.sh`.** Checks (password format, dump readable) touch nothing and run before the lock; then
+  the lock (unchanged, exit 3 when held); then password generation if unset; then the steps of the Approach,
+  unchanged, every `docker compose` call carrying both `-f` options.
+- **Documentation (amendment ruling 5).** The passages of `docs/docker.md` that announce Dalila loading "avec une
+  autre demande (n° 25)" (`:104-105` and `:285-286`) are replaced by a short "Données Dalila" subsection under
+  "Charger les données": the command `sh docker/dalila/rebuild.sh`, what it needs (Docker, the dump readable by uid
+  10001), that its services live in `docker/dalila/import.compose.yml` and are invisible to `docker compose up`,
+  the generated password, the exit codes, and that `load` still loads Rassed only. The README's "Pile Docker
+  complète" section gains one sentence pointing to that command. No `docker compose` command naming a Dalila
+  service is written in those two files (`test_commands.py` would refuse it); the report command is documented as
+  `docker compose run --rm --no-deps api python -m modules.dalila_data report`, which names a stack service.
+
+**Guarantees touched** (each with the test that fails if it breaks; tests in
+`platform/modules/dalila_data/tests/test_stage_a_files.py`, all marked `dalila_dump` and skipping under that marker
+when the file they read is absent, as in the Docker image):
+
+- **A-G11 Stage A is throwaway and invisible to the stack** (replaces G11).
+  `test_main_compose_file_has_no_stage_a_service` (no service of `docker-compose.yml` starts with `dalila`, no volume
+  mentions `afi.sql` or `docker/dalila`, no top-level `include` names `docker/dalila`),
+  `test_import_file_holds_exactly_the_three_services`, `test_mariadb_is_throwaway` (tmpfs datadir),
+  `test_script_passes_both_compose_files_to_every_call` (stub docker: every `compose` call starts with `-f
+  docker-compose.yml -f docker/dalila/import.compose.yml`).
+- **A-G14 Stage A follows the stack's rules.** `test_import_file_follows_the_stack_rules`: imports
+  `check_external_images` and `check_environment_secrets` from `ops_tests.test_compose` **inside the test, after the
+  skip check** (the image has no `ops_tests`) and asserts both return `[]` on the new file; plus the two exact
+  digests above. `test_password_is_required_not_defaulted` (both references use `:?`, none uses `:-`).
+  `test_only_the_dump_and_two_stage_a_files_are_mounted` (every host-path volume is one of the three, each `:ro`,
+  and the two `docker/dalila` files exist at those paths from the repository root). `test_no_stage_a_port`.
+  `test_dependencies_use_health_or_completion_conditions` (conditions above; every `service_healthy` target has a
+  health check that is not disabled; `dalila-mariadb`'s check has the five keys; the two one-shots disable theirs
+  and have `restart: "no"`). `test_import_service_matches_the_platform_anchor` (image, `pull_policy: never`,
+  `env_file`, `DATABASE_URL` equal to `x-platform` of the main file; no `build`).
+- **G9 The dump is read, never written** (test moved to the new file): `test_dump_is_mounted_read_only`.
+- **Password and dump checks, through the stub docker:** `test_script_generates_a_password_when_unset` (every stub
+  call sees a 32-hex-character `DALILA_MARIADB_PASSWORD`, the same within one run and different between two runs,
+  and it appears in neither stdout nor stderr); `test_script_keeps_a_given_password`;
+  `test_script_refuses_a_password_with_other_characters` (exit 1, no stub call, no lock left);
+  `test_script_refuses_an_unreadable_dump` (a `chmod 600` copy given through `DALILA_DUMP_FILE`: exit 1, the message
+  names `chmod o+r`, no stub call, no lock left; a `chmod 644` copy proceeds); `test_script_builds_the_image_through_api`
+  (the build call is `build api`).
+- **Unchanged and still required:** every existing script test (lock refusal, lock for the whole life, leftover
+  staging dropped first, exit follows the import, failing before stage A still cleans and releases, stale and live
+  holders, own pid) keeps passing through the stub docker with the new `-f` options; `test_load_file_targets_staging_and_stops_on_error`
+  is unchanged. `platform/ops_tests` runs unchanged and green.
+
+### U11: Stage A in its own Compose file
+
+- **Module:** repository root, `docker/dalila/`
+- **Depends on:** U5, U9 (built); nothing in this amendment.
+- **Files:** `docker-compose.yml` (restored to `origin/main` exactly), `docker/dalila/import.compose.yml` (new),
+  `docker/dalila/rebuild.sh`, `platform/modules/dalila_data/tests/test_stage_a_files.py`. `staging.load` and
+  `zz_ready.sql` are not changed. Exhaustive.
+- **Change:** as in **Design** above. In `test_stage_a_files.py`: the three tests that read the services from
+  `docker-compose.yml` (`test_stage_a_services_are_profiled_and_throwaway`, `test_dump_is_mounted_read_only`,
+  `test_import_waits_for_pgloader_and_pgloader_for_mariadb`) are rewritten to read
+  `docker/dalila/import.compose.yml` (the first becomes `test_import_file_holds_exactly_the_three_services` plus
+  `test_mariadb_is_throwaway`; the third is folded into `test_dependencies_use_health_or_completion_conditions`);
+  the A-G11, A-G14 and password/dump tests above are added; the stub-docker harness records, per call, the full
+  argument list and whether `DALILA_MARIADB_PASSWORD` is set and its length (never its value in assertion messages),
+  and the existing script tests are adjusted only for the `-f` options. The worktree currently holds uncommitted
+  edits to `rebuild.sh` (`build api`) and `test_stage_a_files.py`; the implementer starts from them.
+- **Done when:** from `platform/`:
+  `pytest modules/dalila_data/tests/test_stage_a_files.py ops_tests/test_compose.py -rs` is green with no skip,
+  `sh -n ../docker/dalila/rebuild.sh` exits 0, and `git -C .. diff --exit-code origin/main -- docker-compose.yml`
+  exits 0.
+
+### U12: Documentation of the one command in the new stack
+
+- **Module:** docs
+- **Depends on:** none in code (the file and script names are fixed by this plan); runs beside U11.
+- **Files:** `docs/docker.md`, `README.md`, `.env.example`, `platform/modules/dalila_data/README.md`. Exhaustive.
+- **Change:**
+  - `docs/docker.md`: replace the two "n° 25" passages (`:104-105`, `:285-286`) as in **Design**; add rows
+    `DALILA_DUMP_FILE` (default `./data/dalila/afi.sql`, read-only, must be readable by uid 10001) and
+    `DALILA_MARIADB_PASSWORD` (empty: generated per run, never printed; otherwise letters and digits only) to the
+    variable table, or to a small table in the new subsection; keep "the only default password of the Compose file
+    itself is `afi_local`" true.
+  - `README.md`: one sentence in "Pile Docker complète" pointing to `sh docker/dalila/rebuild.sh` and the new
+    `docs/docker.md` subsection; the "Données Dalila (`dalila_data`)" paragraph gains the uid 10001 readability
+    note and the separate Compose file.
+  - `.env.example`: the Dalila block keeps `# DALILA_SOURCE=imported` and `# DALILA_DUMP_FILE=./data/dalila/afi.sql`;
+    the password line becomes `# DALILA_MARIADB_PASSWORD=` with a comment: empty or unset means generated for each
+    run; letters and digits only.
+  - `platform/modules/dalila_data/README.md`: the stage A description names `docker/dalila/import.compose.yml`,
+    the digest-pinned images, the generated password, the readability requirement; the "limite" paragraph says
+    starting `dalila-import` by hand needs both `-f` files and `DALILA_MARIADB_PASSWORD`, and skips the lock.
+  - No `docker compose` command naming `dalila-mariadb`, `dalila-pgloader` or `dalila-import` in `README.md`'s
+    "Pile Docker complète" section or in `docs/docker.md`. No AFI value anywhere.
+- **Done when:** from `platform/`: `pytest ops_tests -rs` is green (it includes `test_commands.py` on both docs and
+  `test_build_files.py::test_env_example_has_no_secret_values`).
+
+**Wave.** Wave 5 = U11, U12 (no shared file). Then the whole gate after the rebase on `origin/main`:
+`cd platform && lint-imports && AFI_TESTS_FORBID_SKIPS=1 pytest -rs` (which includes `ops_tests`), then the image
+tests.
+
+**Verification added for the dispatcher (real Docker).**
+
+1. `docker compose config --services` lists no `dalila-*` service.
+2. `env -u DALILA_MARIADB_PASSWORD docker compose -f docker-compose.yml -f docker/dalila/import.compose.yml config`
+   fails with the "is not set" message (nothing is started by `config`).
+3. `sh docker/dalila/rebuild.sh` twice: exit 0, same `content` line, the 13 staging tables loaded, no
+   `staging_type_differs` issue, no `dalila-*` container and no `dalila_data_staging` schema left afterwards.
+4. A dump copy with mode 600 through `DALILA_DUMP_FILE`: exit 1 with the `chmod o+r` message, nothing started.
+
 ## Design review
 
 Round 1, Codex `gpt-6.1-sol` at effort `max`, read only, on commit `06e70c5`. Rulings on the findings came from the
@@ -878,6 +1052,13 @@ decision-maker through the dispatching session and are applied as given.
 - **Raised and rejected:**
   - U1 has eight files (audit). Kept, per the decision-maker: small skeleton files with one owner. Splitting would
     put two units into the same new package in wave 1 for no gain.
+- **Amendment after the rebase on the new Docker stack (not audited by Codex).** The two-round audit cap is spent,
+  so U11 and U12 were not reviewed by Codex. They are checked by their own tests (A-G11, A-G14, the password and
+  dump tests, and the existing script tests through the stub docker), by main's `platform/ops_tests` run unchanged,
+  and by the dispatcher's real Docker run (Amendment verification 1 to 4). Raised by: seven failures of
+  `ops_tests/test_compose.py` after the rebase on PR #121. Decided by the decision-maker (amendment rulings 1 to
+  6); the planner confirmed ruling 3 (`build api` is the stack's only builder of `afi-platform`) and added the
+  per-file restatement of the `x-platform` values, which YAML anchors cannot share across Compose files.
 - **Could not be checked:** runtime behaviour (nothing is built yet), the pgloader image tag and load-file syntax,
   and the MariaDB healthcheck (Docker registry access was blocked for the reviewers). These are covered by the
   dispatcher's Verification steps 2 to 4.
