@@ -1,6 +1,6 @@
 """The PDF of a composed study: A4, 20 mm margins, every string drawn through `textline`.
 
-Headings, field names and sentences come from `labels.py`; the only data-borne text is zone names and lot numbers,
+Headings, field names and sentences come from `labels.py`; the only data-borne text is zone names, lot numbers and incentive titles,
 drawn with `draw_value` (a value that cannot be drawn is replaced by its code and the "name withheld" label).
 Facts are label/value rows, mirrored for Arabic. The output carries fixed metadata and no date in the content.
 """
@@ -216,7 +216,7 @@ class _Page:
     def proximity(self) -> None:
         self.heading("section_proximity")
         if not self.study.proximity:
-            self.paragraph(self.t("unknown"))
+            self.paragraph(self.t("none_recorded"))
         for item in self.study.proximity:
             label = KIND_LABELS.get(item.key, {}).get(self.lang) or LABELS["unknown"][self.lang]
             self.row(label, self.distance_text(item))
@@ -224,7 +224,7 @@ class _Page:
     def services(self) -> None:
         self.heading("section_services")
         if not self.study.services:
-            self.paragraph(self.t("unknown"))
+            self.paragraph(self.t("none_recorded"))
         order = list(CATEGORY_LABELS)
         position = {key: i for i, key in enumerate(order)}
         ordered = sorted(
@@ -238,7 +238,7 @@ class _Page:
         self.heading("section_amenities")
         known = [kind for kind in KIND_LABELS if kind in set(self.study.amenities)]
         if not known:
-            self.paragraph(self.t("unknown"))
+            self.paragraph(self.t("none_recorded"))
         for kind in known:
             self.paragraph(KIND_LABELS[kind][self.lang])
 
@@ -286,7 +286,7 @@ class _Page:
         if ranking.requested_area is None:
             self.paragraph(self.t("area_criterion_unused"))
         if not ranking.rows:
-            self.paragraph(self.t("unknown"))
+            self.paragraph(self.t("none_recorded"))
         else:
             xs = self._cell_xs()
             self.need(2 * LINE)
@@ -311,6 +311,11 @@ class _Page:
             self.paragraph(self.t("incentives_empty"))
             return
         for entry in incentives.entries:
+            if entry.title_masked:
+                self.paragraph(self.t("name_masked"))
+                if entry.to_confirm:
+                    self.paragraph(self.t("to_confirm"))
+                continue
             title = entry.title_ar or entry.title_fr if self.rtl else entry.title_fr
             if title is not None and self.lang != "ar" and _has_arabic(title):
                 title = None

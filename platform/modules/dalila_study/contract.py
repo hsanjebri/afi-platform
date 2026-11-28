@@ -1,7 +1,7 @@
 """dalila_study: the project study of a lot or a zone, as a PDF in French, Arabic or English.
 
 The study is composed by code only, from the `dalila_tools` and `dalila_data` contracts, into a language-neutral
-`Study`, then rendered. No model call is made here. Only zone names and lot numbers are copied from the data, and
+`Study`, then rendered. No model call is made here. Only zone names, lot numbers and incentive titles are copied from the data, and
 only after a publication filter; every other string comes from the module's own label table. The output is
 byte-deterministic. Results from synthetic data or unconfirmed weights are labelled "simulé".
 
@@ -98,6 +98,7 @@ class StudyRanking(_Model):
 class StudyIncentive(_Model):
     title_fr: str | None = None
     title_ar: str | None = None
+    title_masked: bool = False
     to_confirm: bool
 
 
@@ -157,6 +158,7 @@ class StudySource(Protocol):
     def lot_sheet(self, lot_id: int) -> LotSheet: ...
     def rank_lots(self, **filters: object) -> RankingResult: ...
     def check_incentives(self, **profile: object) -> CatalogueResult: ...
+    def amenity_kinds(self) -> dict[int, str]: ...
 
 
 def compose_study(request: StudyRequest) -> Study:

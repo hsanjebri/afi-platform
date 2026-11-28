@@ -105,7 +105,7 @@ def test_mixed_zone_name_exact_in_arabic_document():
     lines = [normalise(line) for line in extract_text(render_study(sample_study(), "ar")).splitlines()]
     expected = normalise(ZONE_NAME_AR)
     # the name row is the label cell followed by the name, on one extracted line
-    assert LABELS["field_name"]["ar"] + expected in [line.replace(" ", "", 0) for line in lines]
+    assert LABELS["field_name"]["ar"] + expected in lines
 
 
 def test_unrenderable_name_prints_code(monkeypatch):
@@ -165,6 +165,24 @@ def test_incentive_entry_to_confirm(lang):
     assert LABELS["to_confirm"][lang] in text
     assert LABELS["incentives_empty"][lang] not in text
     assert ("منحة الاستثمار" in text) == (lang == "ar")
+
+
+@pytest.mark.parametrize("lang", LANGUAGES)
+def test_empty_sections_print_none_recorded(lang):
+    study = sample_study(proximity=[], services=[], amenities=[])
+    study = with_ranking(study, rows=[], subject_rank=None, subject_in_top=False)
+    text = text_of(study, lang)
+    assert text.count(normalise(LABELS["none_recorded"][lang])) == 4
+    assert LABELS["unknown"][lang] not in text
+
+
+@pytest.mark.parametrize("lang", LANGUAGES)
+def test_masked_incentive_title_prints_label(lang):
+    study = sample_study(incentives=StudyIncentives(
+        entries=[StudyIncentive(title_masked=True, to_confirm=True)], empty=False))
+    text = text_of(study, lang)
+    assert LABELS["name_masked"][lang] in text and LABELS["to_confirm"][lang] in text
+    assert LABELS["incentives_empty"][lang] not in text
 
 
 @pytest.mark.parametrize("lang", LANGUAGES)

@@ -34,6 +34,9 @@ LABELS: dict[str, dict[str, str]] = {
     "yes": {"fr": "oui", "ar": "نعم", "en": "yes"},
     "no": {"fr": "non", "ar": "لا", "en": "no"},
     "unknown": {"fr": "inconnue", "ar": "غير معروفة", "en": "unknown"},
+    "none_recorded": {
+        "fr": "aucune donnée enregistrée", "ar": "لا توجد بيانات مسجلة", "en": "none recorded",
+    },
     "straight_line": {"fr": "à vol d'oiseau", "ar": "على خط مستقيم", "en": "as the crow flies"},
     "footer_simulated": {"fr": "simulé", "ar": "محاكاة", "en": "simulated"},
     "ranking_simulated": {

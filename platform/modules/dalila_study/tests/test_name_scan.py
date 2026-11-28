@@ -116,3 +116,20 @@ def test_guards_error_refuses_the_study(monkeypatch):
     with pytest.raises(StudyUnavailable) as raised:
         zone_study("Zone de Test")
     assert raised.value.reason == "guards_unavailable"
+
+
+def test_incentive_titles_are_scanned():
+    leaky_phone = fakes.evaluation(title_fr="Prime +216 71 234 567")
+    leaky_mail = fakes.evaluation(title_fr="Prime contact@example.org", presented_as="to_confirm")
+    clean = fakes.evaluation(title_fr="Prime d'investissement")
+    source = fakes.FakeSource(incentives=fakes.catalogue_result([leaky_phone, leaky_mail, clean]))
+    with use_source(source):
+        study = compose_study(ZONE)
+    phone, mail, kept = study.incentives.entries
+    for entry in (phone, mail):
+        assert entry.title_masked is True and entry.title_fr is None and entry.title_ar is None
+    assert mail.to_confirm is True
+    assert (kept.title_masked, kept.title_fr, kept.title_ar) == (False, "Prime d'investissement", "حافز")
+    text = study.model_dump_json()
+    for leak in ("234 567", "example.org"):
+        assert leak not in text

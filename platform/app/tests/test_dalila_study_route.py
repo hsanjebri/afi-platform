@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 from app.api import app
 from modules.dalila_study import service
 from modules.dalila_study.contract import MAX_LOT_ID, MAX_ZONE_CODE
+from modules.dalila_study.labels import LABELS
 from modules.dalila_study.tests import fakes
 from modules.dalila_study.tests.pdf_text import arabic_share, extract_text, normalise
 from modules.guards.contract import GuardsUnavailable
@@ -154,6 +155,24 @@ def test_personal_data_in_name_not_in_pdf(client, lang):
     assert "Zone 7" in text
     assert address not in text and "example.test" not in text
     assert address.encode() not in response.content
+
+
+def test_personal_data_in_arabic_name_not_in_pdf(client):
+    identifier = "12345678"
+    fake = fakes.FakeSource(zone_sheets={7: fakes.zone_sheet(name_fr=None, name_ar=f"منطقة الاختبار {identifier}")})
+    with service.use_source(fake):
+        response = client.get(URL, params={"zone_code": 7, "lang": "ar"})
+    assert response.status_code == 200
+    text = normalise(extract_text(response.content))
+    assert identifier not in text and identifier.encode() not in response.content
+    assert LABELS["name_masked"]["ar"] in text
+
+
+def test_non_integer_zone_code_is_422_without_echo(client, source):
+    response = client.get(URL, params={"zone_code": "abc", "lang": "fr"})
+    assert response.status_code == 422
+    assert "abc" not in response.text
+    assert source.calls == []
 
 
 def test_post_is_not_allowed(client, source):

@@ -176,12 +176,12 @@ def _ranking(
 
 
 def _incentives(result: CatalogueResult) -> StudyIncentives:
-    return StudyIncentives(
-        entries=[
-            StudyIncentive(
-                title_fr=item.title_fr, title_ar=item.title_ar, to_confirm=item.presented_as == "to_confirm")
-            for item in result.evaluations],
-        empty=not result.evaluations)
+    entries = []
+    for item in result.evaluations:
+        title_fr, title_ar, masked = _publish_name(item.title_fr, item.title_ar)
+        entries.append(StudyIncentive(
+            title_fr=title_fr, title_ar=title_ar, title_masked=masked, to_confirm=item.presented_as == "to_confirm"))
+    return StudyIncentives(entries=entries, empty=not result.evaluations)
 
 
 # ---- composition -----------------------------------------------------------------------------------------------
