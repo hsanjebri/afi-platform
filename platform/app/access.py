@@ -34,6 +34,7 @@ _HEALTH_MODULES = (
 POLICY: dict[tuple[str, str], Rule] = {
     ("GET", "/"): PUBLIC,
     ("GET", "/health"): PUBLIC,
+    ("GET", "/ready"): PUBLIC,
     **{("GET", f"/health/{name}"): PUBLIC for name in _HEALTH_MODULES},
     ("POST", "/auth/login"): PUBLIC,
     ("POST", "/auth/invitations/accept"): PUBLIC,

@@ -38,7 +38,7 @@ export default async function RassedDashboard() {
 
   return (
     <div className="dashboard">
-      <section className="ledger" aria-label={t("areaHints.rassed")}>
+      <section className="ledger" data-testid="rassed-dashboard" aria-label={t("areaHints.rassed")}>
         <div className="ledger-cell">
           <Counter value={s.inProgress} locale={locale} />
           <span className="ledger-label">{t("dashboard.inProgress")}</span>
