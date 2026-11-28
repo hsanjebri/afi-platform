@@ -111,3 +111,69 @@ def test_error_bodies_never_carry_the_words(monkeypatch):
     patch_inference(monkeypatch, text="MARKER-WORDS", transcribe_error=inference.NoModelAvailable("x"))
     r = client(monkeypatch, "director_general").post(PATH, content=clip(), headers=HEADERS)
     assert "MARKER-WORDS" not in r.text
+
+
+# ---- a Dalila visitor (#34) ----
+
+VISITOR = "/voice/visitor/transcribe"
+DEVICE = "device-abcdefghijklmnop"
+
+
+@pytest.fixture
+def fresh_limit(monkeypatch):
+    from modules.voice.adapters import http as voice_http
+    monkeypatch.setattr(voice_http, "VISITOR_LIMIT", voice_http._PerDevice(voice_http.VISITOR_CALLS_PER_MINUTE))
+
+
+def test_visitor_route_is_public():
+    assert POLICY[("POST", VISITOR)] == "public" and POLICY[("POST", "/dalila/conversation/spoken")] == "public"
+
+
+def test_visitor_needs_no_session_and_the_audit_never_holds_the_device_id(monkeypatch, fresh_limit):
+    from modules.audit import contract as audit
+    patch_inference(monkeypatch, text="صفاقس")
+    patch_detect(monkeypatch, "aeb")
+    r = TestClient(app).post(VISITOR, content=clip(), headers={**HEADERS, "x-device-id": DEVICE})
+    assert r.status_code == 200 and r.json()["text"] == "صفاقس"
+    (entry,) = audit.list_events(target=voice_service.PUSH_TO_TALK_TARGET)
+    assert entry.actor.startswith("visitor:") and DEVICE not in entry.model_dump_json()
+
+
+@pytest.mark.parametrize("device", [None, "short", "has spaces in it!!", "x" * 65])
+def test_visitor_device_id_is_checked(monkeypatch, fresh_limit, device):
+    log = patch_inference(monkeypatch)
+    headers = HEADERS if device is None else {**HEADERS, "x-device-id": device}
+    assert TestClient(app).post(VISITOR, content=clip(), headers=headers).status_code == 422
+    assert log.transcribe_requests == []
+
+
+def test_visitor_consent_and_format_are_checked(monkeypatch, fresh_limit):
+    log = patch_inference(monkeypatch)
+    c = TestClient(app)
+    assert c.post(VISITOR, content=clip(), headers={"content-type": "audio/wav", "x-device-id": DEVICE}).status_code == 428
+    assert c.post(VISITOR, content=clip(), headers={"content-type": "audio/ogg", "x-voice-consent": "v1",
+                                                    "x-device-id": DEVICE}).status_code == 415
+    assert log.transcribe_requests == []
+
+
+def test_visitor_calls_are_limited_per_device(monkeypatch, fresh_limit):
+    from modules.voice.adapters.http import VISITOR_CALLS_PER_MINUTE
+    patch_inference(monkeypatch)
+    patch_detect(monkeypatch)
+    c = TestClient(app)
+    codes = [c.post(VISITOR, content=clip(), headers={**HEADERS, "x-device-id": DEVICE}).status_code
+             for _ in range(VISITOR_CALLS_PER_MINUTE + 1)]
+    assert codes == [200] * VISITOR_CALLS_PER_MINUTE + [429]
+    other = c.post(VISITOR, content=clip(), headers={**HEADERS, "x-device-id": "another-device-123456"})
+    assert other.status_code == 200
+
+
+def test_limit_window_slides():
+    from modules.voice.adapters.http import _PerDevice
+    now = [0.0]
+    limit = _PerDevice(2, window_s=60, clock=lambda: now[0])
+    assert [limit.allow("d"), limit.allow("d"), limit.allow("d")] == [True, True, False]
+    now[0] = 59.9
+    assert limit.allow("d") is False
+    now[0] = 60.0
+    assert limit.allow("d") is True

@@ -82,3 +82,35 @@ describe("voice route checks", () => {
     expect(voiceRequestProblem(req({ ...OK, "content-length": String(VOICE_MAX_BYTES) }))).toBeNull();
   });
 });
+
+describe("Dalila visitor voice (#34)", async () => {
+  const { visitorVoiceProblem } = await import("@/lib/voice-route");
+  const { isSpokenReply } = await import("@/lib/dalila-conversation");
+  const DEVICE = "device-abcdefghijklmnop";
+
+  it("needs a well-formed device id on top of the console checks", () => {
+    expect(visitorVoiceProblem(req({ ...OK, "x-device-id": DEVICE }))).toBeNull();
+    expect(visitorVoiceProblem(req(OK))).toBe(422);
+    expect(visitorVoiceProblem(req({ ...OK, "x-device-id": "short" }))).toBe(422);
+    expect(visitorVoiceProblem(req({ ...OK, "x-device-id": DEVICE, origin: "https://evil.test" }))).toBe(403);
+  });
+
+  const reply = {
+    conversation_id: "0123456789abcdef0123456789abcdef",
+    step: "zone",
+    text: "Quelle zone ?",
+    tags: [],
+    choices: [],
+    ranked: [],
+    outcome: "question",
+    model_written: false,
+  };
+
+  it("accepts a spoken reply with or without audio and refuses a broken one", () => {
+    expect(isSpokenReply({ reply, matched_choice: null, audio_b64: null, audio_mime: null, spoken: false })).toBe(true);
+    expect(isSpokenReply({ reply, matched_choice: "governorate:34", audio_b64: "UklGRg==", audio_mime: "audio/wav", spoken: true })).toBe(true);
+    expect(isSpokenReply({ reply, audio_b64: "x", audio_mime: "text/html", spoken: true })).toBe(false);
+    expect(isSpokenReply({ reply: { ...reply, text: 3 }, spoken: false, audio_b64: null, audio_mime: null })).toBe(false);
+    expect(isSpokenReply(null)).toBe(false);
+  });
+});

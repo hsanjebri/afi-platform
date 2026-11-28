@@ -25,3 +25,6 @@ products:                 # per-product overrides of the table above; a language
       locale: ar-TN
       voice: ar-TN-ReemNeural
       provider_voices: {tapra: zeineb}
+    ar:                   # Dalila's Arabic replies are read by the Tunisian voice too (#34); no Tapra fallback
+      locale: ar-TN       # for written Arabic: Tapra's voices are for derja only (#197)
+      voice: ar-TN-ReemNeural

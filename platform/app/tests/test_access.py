@@ -271,6 +271,8 @@ LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("POST", "/assistant/conversations/reset"): _READ,
     ("POST", "/dalila/conversation"): "public",
     ("POST", "/dalila/conversation/resume"): "public",
+    ("POST", "/dalila/conversation/spoken"): "public",
+    ("POST", "/voice/visitor/transcribe"): "public",
     ("DELETE", "/dalila/conversation/{conversation_id}"): "public",
 }
 LITERAL_ROLE_ROUTES = [
@@ -280,7 +282,7 @@ LITERAL_ROLE_ROUTES = [
 
 def test_literal_matrix_equals_policy():
     assert set(ROLES) == _ALL_BUSINESS | {"super_admin"}
-    assert len(LITERAL_MATRIX) == len(POLICY) == 100  # main (#30 conversation, #198 dalila map) + voice push to talk (#61)
+    assert len(LITERAL_MATRIX) == len(POLICY) == 102  # main (#30 conversation, #198 dalila map) + voice push to talk (#61) + Dalila by voice (#34): 2
     assert set(LITERAL_MATRIX) == set(POLICY)
     for key, expected in LITERAL_MATRIX.items():
         assert POLICY[key] == expected, key

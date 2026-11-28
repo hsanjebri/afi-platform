@@ -124,6 +124,9 @@ POLICY: dict[tuple[str, str], Rule] = {
     # Dalila's guided conversation: the visitor is not signed in, so both routes are public
     ("POST", "/dalila/conversation"): PUBLIC,
     ("POST", "/dalila/conversation/resume"): PUBLIC,
+    # Dalila by voice (#34): a visitor has no session; the device id keys the consent and a per-minute limit
+    ("POST", "/dalila/conversation/spoken"): PUBLIC,
+    ("POST", "/voice/visitor/transcribe"): PUBLIC,
     ("DELETE", "/dalila/conversation/{conversation_id}"): PUBLIC,
 }
 
