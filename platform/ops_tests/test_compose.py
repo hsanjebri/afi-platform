@@ -228,6 +228,24 @@ def check_fuseki(compose: dict) -> list[str]:
     return problems
 
 
+def check_networks(compose: dict) -> list[str]:
+    problems = []
+    networks = {name: list(service.get("networks") or ["default"]) for name, service in services(compose).items()}
+    if networks.get("fuseki") != ["semantic"]:
+        problems.append("fuseki: is not on the network semantic only")
+    if not ((compose.get("networks") or {}).get("semantic") or {}).get("internal") is True:
+        problems.append("semantic: network is not internal")
+    for name in ("web", "postgres", "redis"):
+        if "semantic" in networks.get(name, []):
+            problems.append(f"{name}: is on the network semantic")
+    for name, service in services(compose).items():
+        if service.get("image") == PLATFORM_IMAGE and not {"default", "semantic"} <= set(networks[name]):
+            problems.append(f"{name}: platform service is not on default and semantic")
+    if "ENABLE_UPDATE" in (services(compose)["fuseki"].get("environment") or {}):
+        problems.append("fuseki: environment sets ENABLE_UPDATE")
+    return problems
+
+
 def check_ci_defaults(compose: dict) -> list[str]:
     found = {}
     for service in services(compose).values():
@@ -390,6 +408,25 @@ def test_fuseki_and_postgres_and_ci_checkers_reject_violations():
     assert check_fuseki(mutated(lambda d: d["services"]["fuseki"]["environment"].update(FUSEKI_ADMIN_PASSWORD="admin")))
     assert check_postgres_health(mutated(lambda d: d["services"]["postgres"]["healthcheck"].update(test=["CMD-SHELL", "pg_isready"])))
     assert check_ci_defaults(mutated(lambda d: d["services"]["api"].update(ports=["${AFI_BIND_ADDRESS:-127.0.0.1}:${API_HOST_PORT:-9000}:8000"])))
+
+
+def test_networks_isolate_fuseki(compose):
+    assert check_networks(compose) == []
+    assert {n for n, s in services(compose).items() if s.get("image") == PLATFORM_IMAGE} == {
+        "migrate", "api", "worker", "voice", "load"}
+    assert services(compose)["fuseki"]["environment"]["ENABLE_DATA_WRITE"] == "true"
+
+
+def test_networks_checker_rejects_violations():
+    assert check_networks(mutated(lambda d: d["services"]["fuseki"].update(networks=["default", "semantic"])))
+    assert check_networks(mutated(lambda d: d["services"]["fuseki"].pop("networks")))
+    assert check_networks(mutated(lambda d: d["networks"]["semantic"].pop("internal")))
+    assert check_networks(mutated(lambda d: d["services"]["web"].update(networks=["default", "semantic"])))
+    assert check_networks(mutated(lambda d: d["services"]["postgres"].update(networks=["semantic"])))
+    assert check_networks(mutated(lambda d: d["services"]["redis"].update(networks=["semantic"])))
+    assert check_networks(mutated(lambda d: d["services"]["worker"].update(networks=["default"])))
+    assert check_networks(mutated(lambda d: d["services"]["load"].update(networks=["semantic"])))
+    assert check_networks(mutated(lambda d: d["services"]["fuseki"]["environment"].update(ENABLE_UPDATE="true")))
 
 
 # --- health check commands ----------------------------------------------------------------------------------

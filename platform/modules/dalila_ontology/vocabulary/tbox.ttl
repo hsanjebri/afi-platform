@@ -1,0 +1,62 @@
+# Terminology of the Dalila concept graph: nine disjoint classes and their properties.
+# No individual lives here; individuals come from labels.yaml and, at build time, from the imported data.
+@prefix dal:  <https://afi-platform.invalid/dalila/ontology#> .
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+
+<https://afi-platform.invalid/dalila/ontology> a owl:Ontology .
+
+# Annotation properties (declared so the graph stays OWL 2 DL).
+skos:prefLabel   a owl:AnnotationProperty .
+skos:altLabel    a owl:AnnotationProperty .
+skos:hiddenLabel a owl:AnnotationProperty .
+owl:versionInfo  a owl:AnnotationProperty .
+dal:sourceImportRun a owl:AnnotationProperty .
+
+# Classes
+dal:Zone           a owl:Class .
+dal:Lot            a owl:Class .
+dal:Governorate    a owl:Class .
+dal:Infrastructure a owl:Class .
+dal:Utility        a owl:Class .
+dal:Service        a owl:Class .
+dal:ActivitySector a owl:Class .
+dal:Incentive      a owl:Class .
+dal:Procedure      a owl:Class .
+
+[] a owl:AllDisjointClasses ;
+   owl:members ( dal:Zone dal:Lot dal:Governorate dal:Infrastructure dal:Utility dal:Service
+                 dal:ActivitySector dal:Incentive dal:Procedure ) .
+
+# Object properties
+dal:inZone a owl:ObjectProperty , owl:FunctionalProperty ;
+    rdfs:domain dal:Lot ; rdfs:range dal:Zone .
+dal:inGovernorate a owl:ObjectProperty , owl:FunctionalProperty ;
+    rdfs:domain dal:Zone ; rdfs:range dal:Governorate .
+dal:hasInfrastructureInfo a owl:ObjectProperty ;
+    rdfs:domain dal:Zone ; rdfs:range dal:Infrastructure .
+dal:hasUtilityInfo a owl:ObjectProperty ;
+    rdfs:domain dal:Zone ; rdfs:range dal:Utility .
+dal:hasServiceInfo a owl:ObjectProperty ;
+    rdfs:domain dal:Zone ; rdfs:range dal:Service .
+dal:allowsSector a owl:ObjectProperty ;
+    rdfs:domain dal:Zone ; rdfs:range dal:ActivitySector .
+dal:appliesToSector a owl:ObjectProperty ;
+    rdfs:domain dal:Incentive ; rdfs:range dal:ActivitySector .
+dal:requiredFor a owl:ObjectProperty ;
+    rdfs:domain dal:Procedure ; rdfs:range dal:Lot .
+
+# Data properties
+dal:zoneCode a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:domain dal:Zone ; rdfs:range xsd:integer .
+dal:toolKind a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:domain [ a owl:Class ; owl:unionOf ( dal:Infrastructure dal:Utility ) ] ;
+    rdfs:range xsd:string .
+dal:amenityId a owl:DatatypeProperty ;
+    rdfs:domain [ a owl:Class ; owl:unionOf ( dal:Infrastructure dal:Utility ) ] ;
+    rdfs:range xsd:integer .
+dal:serviceCategory a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:domain dal:Service ; rdfs:range xsd:string .

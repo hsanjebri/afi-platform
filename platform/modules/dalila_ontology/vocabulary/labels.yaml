@@ -1,0 +1,341 @@
+# Curated labels of the Dalila concept graph: generic words only, never a zone name or a label taken from data.
+# Varieties are the language contract's tags: fr, ar, en, de, tr, aeb (Tunisian), aeb-Latn (Tunisian Arabizi),
+# arq (Algerian), ayl (Libyan).
+# TO REVIEW: the dialect (aeb, aeb-Latn, arq, ayl), German (de) and Turkish (tr) labels were written without a
+# native speaker and await review by native speakers before any production use.
+classes:
+  Zone:
+    pref: {fr: "zone", ar: "منطقة", en: "zone", de: "Zone", tr: "bölge", aeb: "منطقة", aeb-Latn: "mante9a", arq: "منطقة", ayl: "منطقة"}
+    alt:
+      fr: ["zone industrielle", "site d'accueil"]
+      ar: ["منطقة صناعية", "مجمع صناعي"]
+      en: ["industrial zone", "industrial area"]
+      de: ["Gewerbegebiet", "Industriegebiet"]
+      tr: ["sanayi bölgesi", "sanayi alanı"]
+      aeb: ["زون", "منطقة صناعية"]
+      aeb-Latn: ["zone", "zone industrielle"]
+      arq: ["زون", "منطقة صناعية"]
+      ayl: ["نطاق", "منطقة صناعية"]
+  Lot:
+    pref: {fr: "lot", ar: "قطعة أرض", en: "lot", de: "Grundstück", tr: "parsel", aeb: "قطعة", aeb-Latn: "9at3a", arq: "قطعة", ayl: "قطعة"}
+    alt:
+      fr: ["terrain", "parcelle"]
+      ar: ["أرض", "قطعة"]
+      en: ["plot", "parcel", "land"]
+      de: ["Parzelle", "Baugrundstück"]
+      tr: ["arsa", "lot"]
+      aeb: ["أرض", "تيران", "بلاصة"]
+      aeb-Latn: ["terrain", "lot", "ard", "blassa"]
+      arq: ["أرض", "تيران"]
+      ayl: ["أرض", "قطعة أرض"]
+  Governorate:
+    pref: {fr: "gouvernorat", ar: "ولاية", en: "governorate", de: "Gouvernorat", tr: "vilayet", aeb: "ولاية", aeb-Latn: "wilaya", arq: "ولاية", ayl: "شعبية"}
+    alt:
+      fr: ["province", "région administrative"]
+      ar: ["محافظة", "جهة"]
+      en: ["province", "region"]
+      de: ["Provinz", "Verwaltungsbezirk"]
+      tr: ["il", "idari bölge"]
+      aeb: ["جهة", "محافظة"]
+      aeb-Latn: ["gouvernorat", "jiha"]
+      arq: ["محافظة", "إقليم"]
+      ayl: ["محافظة", "ولاية"]
+  Infrastructure:
+    pref: {fr: "infrastructure", ar: "بنية تحتية", en: "infrastructure", de: "Infrastruktur", tr: "altyapı", aeb: "بنية تحتية", aeb-Latn: "infrastructure", arq: "بنية تحتية", ayl: "بنية تحتية"}
+    alt:
+      fr: ["infrastructure de transport", "desserte"]
+      ar: ["بنية تحتية للنقل", "شبكة نقل"]
+      en: ["transport infrastructure", "transport link"]
+      de: ["Verkehrsinfrastruktur", "Verkehrsanbindung"]
+      tr: ["ulaşım altyapısı", "ulaşım bağlantısı"]
+      aeb: ["وسائل نقل", "تجهيزات"]
+      aeb-Latn: ["transport", "tajhizet"]
+      arq: ["هياكل قاعدية", "نقل"]
+      ayl: ["طرق ومواصلات", "مواصلات"]
+  Utility:
+    pref: {fr: "réseau", ar: "شبكة مرافق", en: "utility", de: "Versorgungsnetz", tr: "şebeke", aeb: "شبكة", aeb-Latn: "reseau", arq: "شبكة", ayl: "شبكة"}
+    alt:
+      fr: ["réseaux divers", "viabilisation"]
+      ar: ["مرافق", "شبكات"]
+      en: ["utilities", "service network"]
+      de: ["Versorgung", "Ver- und Entsorgung"]
+      tr: ["kamu hizmeti", "şebeke hizmetleri"]
+      aeb: ["مرافق", "شبكات"]
+      aeb-Latn: ["chbaka", "utilities"]
+      arq: ["مرافق", "شبكات"]
+      ayl: ["مرافق", "شبكات عامة"]
+  Service:
+    pref: {fr: "service", ar: "خدمة", en: "service", de: "Dienstleistung", tr: "hizmet", aeb: "خدمة", aeb-Latn: "service", arq: "خدمة", ayl: "خدمة"}
+    alt:
+      fr: ["commodité", "équipement de proximité"]
+      ar: ["خدمات", "خدمة قريبة"]
+      en: ["amenity", "nearby service"]
+      de: ["Service", "Einrichtung"]
+      tr: ["tesis", "yakın hizmet"]
+      aeb: ["خدمات", "سيرفيس"]
+      aeb-Latn: ["khidma", "khadamet"]
+      arq: ["خدمات", "سيرفيس"]
+      ayl: ["مرفق خدمي", "خدمات عامة"]
+  ActivitySector:
+    pref: {fr: "secteur d'activité", ar: "قطاع نشاط", en: "activity sector", de: "Tätigkeitsbereich", tr: "faaliyet sektörü", aeb: "قطاع نشاط", aeb-Latn: "secteur", arq: "قطاع النشاط", ayl: "مجال عمل"}
+    alt:
+      fr: ["secteur", "domaine d'activité"]
+      ar: ["قطاع", "مجال النشاط"]
+      en: ["sector", "business sector"]
+      de: ["Branche", "Wirtschaftssektor"]
+      tr: ["sektör", "faaliyet alanı"]
+      aeb: ["قطاع", "ميدان"]
+      aeb-Latn: ["nachat", "domaine"]
+      arq: ["قطاع", "نشاط"]
+      ayl: ["قطاع", "نشاط تجاري"]
+  Incentive:
+    pref: {fr: "incitation", ar: "حافز", en: "incentive", de: "Anreiz", tr: "teşvik", aeb: "حافز", aeb-Latn: "incitation", arq: "حافز", ayl: "حافز"}
+    alt:
+      fr: ["avantage", "prime"]
+      ar: ["تحفيز", "امتياز"]
+      en: ["benefit", "grant"]
+      de: ["Förderung", "Vergünstigung"]
+      tr: ["destek", "avantaj"]
+      aeb: ["تشجيع", "امتياز"]
+      aeb-Latn: ["tachji3", "avantage"]
+      arq: ["امتياز", "تحفيز"]
+      ayl: ["تشجيع", "امتياز"]
+  Procedure:
+    pref: {fr: "procédure", ar: "إجراء", en: "procedure", de: "Verfahren", tr: "prosedür", aeb: "إجراء", aeb-Latn: "procedure", arq: "إجراء", ayl: "إجراء"}
+    alt:
+      fr: ["démarche", "formalité"]
+      ar: ["إجراءات", "معاملة"]
+      en: ["process", "formality"]
+      de: ["Prozedur", "Formalität"]
+      tr: ["işlem", "süreç"]
+      aeb: ["إجراءات", "معاملة"]
+      aeb-Latn: ["ijraa2at", "demarche"]
+      arq: ["إجراءات", "معاملة"]
+      ayl: ["إجراءات", "معاملات"]
+properties:
+  inZone:
+    pref: {fr: "dans la zone", ar: "في المنطقة", en: "in zone"}
+  inGovernorate:
+    pref: {fr: "dans le gouvernorat", ar: "في الولاية", en: "in governorate"}
+  hasInfrastructureInfo:
+    pref: {fr: "a une infrastructure", ar: "لديها بنية تحتية", en: "has infrastructure"}
+  hasUtilityInfo:
+    pref: {fr: "a un réseau", ar: "لديها شبكة مرافق", en: "has utility"}
+  hasServiceInfo:
+    pref: {fr: "a un service", ar: "لديها خدمة", en: "has service"}
+  allowsSector:
+    pref: {fr: "autorise le secteur", ar: "تسمح بالقطاع", en: "allows sector"}
+  appliesToSector:
+    pref: {fr: "s'applique au secteur", ar: "تنطبق على القطاع", en: "applies to sector"}
+  requiredFor:
+    pref: {fr: "requis pour", ar: "مطلوب من أجل", en: "required for"}
+  zoneCode:
+    pref: {fr: "code de zone", ar: "رمز المنطقة", en: "zone code"}
+  toolKind:
+    pref: {fr: "type d'équipement", ar: "نوع التجهيز", en: "equipment kind"}
+  amenityId:
+    pref: {fr: "identifiant d'équipement", ar: "معرف التجهيز", en: "equipment identifier"}
+  serviceCategory:
+    pref: {fr: "catégorie de service", ar: "فئة الخدمة", en: "service category"}
+individuals:
+  # Transport kinds (class Infrastructure)
+  port:
+    class: Infrastructure
+    tool_kind: port
+    pref: {fr: "port", ar: "ميناء", en: "port", de: "Hafen", tr: "liman", aeb: "ميناء", aeb-Latn: "mina", arq: "ميناء", ayl: "ميناء"}
+    alt:
+      fr: ["port maritime", "port commercial"]
+      ar: ["ميناء بحري", "مرفأ"]
+      en: ["seaport", "harbour"]
+      aeb-Latn: ["port", "mersa"]
+  airport:
+    class: Infrastructure
+    tool_kind: airport
+    pref: {fr: "aéroport", ar: "مطار", en: "airport", de: "Flughafen", tr: "havalimanı", aeb: "مطار", aeb-Latn: "matar", arq: "مطار", ayl: "مطار"}
+    alt:
+      fr: ["aérodrome", "aéroport international"]
+      ar: ["مطار دولي", "مدرج طائرات"]
+      en: ["airfield", "international airport"]
+      aeb-Latn: ["aeroport", "airport"]
+  station:
+    class: Infrastructure
+    tool_kind: station
+    pref: {fr: "gare", ar: "محطة قطار", en: "station", de: "Bahnhof", tr: "istasyon", aeb: "محطة", aeb-Latn: "gare", arq: "محطة قطار", ayl: "محطة"}
+    alt:
+      fr: ["gare ferroviaire", "station de train"]
+      ar: ["محطة سكة حديدية", "محطة"]
+      en: ["train station", "railway station"]
+      aeb-Latn: ["station", "mahatta"]
+  motorway:
+    class: Infrastructure
+    tool_kind: motorway
+    pref: {fr: "autoroute", ar: "طريق سيارة", en: "motorway", de: "Autobahn", tr: "otoyol", aeb: "طريق سيارة", aeb-Latn: "autoroute", arq: "طريق سيار", ayl: "طريق سريع"}
+    alt:
+      fr: ["voie rapide", "route à péage"]
+      ar: ["طريق سريع", "أوتوستراد"]
+      en: ["highway", "freeway"]
+      aeb-Latn: ["tari9 sayara", "autostrade"]
+  main_road:
+    class: Infrastructure
+    tool_kind: main_road
+    pref: {fr: "route nationale", ar: "طريق وطنية", en: "main road", de: "Hauptstraße", tr: "ana yol", aeb: "طريق رئيسية", aeb-Latn: "route nationale", arq: "طريق وطني", ayl: "طريق رئيسي"}
+    alt:
+      fr: ["route principale", "grande route"]
+      ar: ["طريق رئيسية", "طريق رئيسي"]
+      en: ["national road", "trunk road"]
+      aeb-Latn: ["route principale", "tari9"]
+  # Utility kinds (class Utility)
+  electricity:
+    class: Utility
+    tool_kind: electricity
+    pref: {fr: "électricité", ar: "كهرباء", en: "electricity", de: "Strom", tr: "elektrik", aeb: "كهرباء", aeb-Latn: "kahraba", arq: "كهرباء", ayl: "كهرباء"}
+    alt:
+      fr: ["courant électrique", "réseau électrique"]
+      ar: ["تيار كهربائي", "شبكة كهرباء"]
+      en: ["power", "power supply"]
+      aeb-Latn: ["electricite", "courant"]
+  drinking_water:
+    class: Utility
+    tool_kind: drinking_water
+    pref: {fr: "eau potable", ar: "ماء صالح للشرب", en: "drinking water", de: "Trinkwasser", tr: "içme suyu", aeb: "ماء الشرب", aeb-Latn: "ma", arq: "ماء الشرب", ayl: "مياه الشرب"}
+    alt:
+      fr: ["eau", "adduction d'eau"]
+      ar: ["ماء", "مياه الشرب"]
+      en: ["water", "water supply"]
+      aeb-Latn: ["eau potable", "water"]
+  natural_gas:
+    class: Utility
+    tool_kind: natural_gas
+    pref: {fr: "gaz naturel", ar: "غاز طبيعي", en: "natural gas", de: "Erdgas", tr: "doğal gaz", aeb: "غاز طبيعي", aeb-Latn: "gaz", arq: "غاز طبيعي", ayl: "غاز طبيعي"}
+    alt:
+      fr: ["gaz", "gaz de ville"]
+      ar: ["غاز", "غاز المدينة"]
+      en: ["gas", "gas supply"]
+      aeb-Latn: ["gaz naturel", "gas"]
+  sanitation:
+    class: Utility
+    tool_kind: sanitation
+    pref: {fr: "assainissement", ar: "تطهير", en: "sanitation", de: "Abwasser", tr: "kanalizasyon", aeb: "تطهير", aeb-Latn: "tat7ir", arq: "صرف صحي", ayl: "صرف صحي"}
+    alt:
+      fr: ["eaux usées", "égouts"]
+      ar: ["صرف صحي", "مياه الصرف"]
+      en: ["sewerage", "wastewater"]
+      aeb-Latn: ["assainissement", "egouts"]
+  telephone:
+    class: Utility
+    tool_kind: telephone
+    pref: {fr: "téléphone", ar: "هاتف", en: "telephone", de: "Telefon", tr: "telefon", aeb: "تلفون", aeb-Latn: "telifon", arq: "هاتف", ayl: "تلفون"}
+    alt:
+      fr: ["ligne téléphonique", "réseau téléphonique"]
+      ar: ["خط هاتفي", "شبكة هاتف"]
+      en: ["phone line", "landline"]
+      aeb-Latn: ["telephone", "ligne telephonique"]
+  maintenance:
+    class: Utility
+    tool_kind: maintenance
+    pref: {fr: "maintenance", ar: "صيانة", en: "maintenance", de: "Wartung", tr: "bakım", aeb: "صيانة", aeb-Latn: "siyana", arq: "صيانة", ayl: "صيانة"}
+    alt:
+      fr: ["entretien", "gestion et maintenance"]
+      ar: ["إدامة", "صيانة المنطقة"]
+      en: ["upkeep", "zone upkeep"]
+      aeb-Latn: ["maintenance", "entretien"]
+  # Service categories (class Service)
+  bank:
+    class: Service
+    service_category: bank
+    pref: {fr: "banque", ar: "بنك", en: "bank", de: "Bank", tr: "banka", aeb: "بنكة", aeb-Latn: "banka", arq: "بنك", ayl: "مصرف"}
+    alt:
+      fr: ["agence bancaire", "guichet"]
+      ar: ["مصرف", "وكالة بنكية"]
+      en: ["bank branch", "banking"]
+      aeb-Latn: ["banque", "bank"]
+  clinique:
+    class: Service
+    service_category: clinique
+    pref: {fr: "clinique", ar: "عيادة", en: "clinic", de: "Klinik", tr: "klinik", aeb: "كلينيك", aeb-Latn: "clinique", arq: "عيادة", ayl: "عيادة"}
+    alt:
+      fr: ["clinique privée", "établissement de soins"]
+      ar: ["مصحة", "مصحة خاصة"]
+      en: ["private clinic", "health clinic"]
+      aeb-Latn: ["clinic", "mosa7a"]
+  college:
+    class: Service
+    service_category: college
+    pref: {fr: "collège", ar: "إعدادية", en: "middle school", de: "Mittelschule", tr: "ortaokul", aeb: "إعدادية", aeb-Latn: "i3dadiya", arq: "متوسطة", ayl: "إعدادية"}
+    alt:
+      fr: ["école moyenne", "enseignement de base"]
+      ar: ["مدرسة إعدادية", "معهد إعدادي"]
+      en: ["college", "junior high school"]
+      aeb-Latn: ["college", "i3dedi"]
+  ecole:
+    class: Service
+    service_category: ecole
+    pref: {fr: "école", ar: "مدرسة", en: "school", de: "Schule", tr: "okul", aeb: "مدرسة", aeb-Latn: "madrasa", arq: "مدرسة", ayl: "مدرسة"}
+    alt:
+      fr: ["école primaire", "établissement scolaire"]
+      ar: ["مدرسة ابتدائية", "مؤسسة تعليمية"]
+      en: ["primary school", "elementary school"]
+      aeb-Latn: ["ecole", "primaire"]
+  faculte:
+    class: Service
+    service_category: faculte
+    pref: {fr: "faculté", ar: "كلية", en: "faculty", de: "Fakultät", tr: "fakülte", aeb: "كلية", aeb-Latn: "faculte", arq: "كلية", ayl: "كلية"}
+    alt:
+      fr: ["université", "établissement universitaire"]
+      ar: ["جامعة", "مؤسسة جامعية"]
+      en: ["university", "university faculty"]
+      aeb-Latn: ["kolliya", "universite", "jem3a"]
+  hospital:
+    class: Service
+    service_category: hospital
+    pref: {fr: "hôpital", ar: "مستشفى", en: "hospital", de: "Krankenhaus", tr: "hastane", aeb: "سبيطار", aeb-Latn: "sbitar", arq: "مستشفى", ayl: "مستشفى"}
+    alt:
+      fr: ["centre hospitalier", "hôpital public"]
+      ar: ["مستشفى عمومي", "مركز استشفائي"]
+      en: ["public hospital", "general hospital"]
+      aeb-Latn: ["hopital", "mostachfa"]
+  hotel:
+    class: Service
+    service_category: hotel
+    pref: {fr: "hôtel", ar: "فندق", en: "hotel", de: "Hotel", tr: "otel", aeb: "نزل", aeb-Latn: "nouzoul", arq: "فندق", ayl: "فندق"}
+    alt:
+      fr: ["hébergement", "établissement hôtelier"]
+      ar: ["نزل", "مؤسسة فندقية"]
+      en: ["accommodation", "lodging"]
+      aeb-Latn: ["hotel", "hebergement"]
+  lycee:
+    class: Service
+    service_category: lycee
+    pref: {fr: "lycée", ar: "معهد ثانوي", en: "high school", de: "Gymnasium", tr: "lise", aeb: "معهد", aeb-Latn: "ma3had", arq: "ثانوية", ayl: "ثانوية"}
+    alt:
+      fr: ["lycée secondaire", "enseignement secondaire"]
+      ar: ["ثانوية", "مدرسة ثانوية"]
+      en: ["secondary school", "lyceum"]
+      aeb-Latn: ["lycee", "secondaire"]
+  parking:
+    class: Service
+    service_category: parking
+    pref: {fr: "parking", ar: "موقف سيارات", en: "parking", de: "Parkplatz", tr: "otopark", aeb: "باركينغ", aeb-Latn: "parkin", arq: "باركينغ", ayl: "موقف سيارات"}
+    alt:
+      fr: ["stationnement", "aire de stationnement"]
+      ar: ["مأوى سيارات", "مرآب"]
+      en: ["car park", "parking lot"]
+      aeb-Latn: ["parking", "stationnement"]
+  poste:
+    class: Service
+    service_category: poste
+    pref: {fr: "poste", ar: "بريد", en: "post office", de: "Post", tr: "postane", aeb: "بوسطة", aeb-Latn: "bosta", arq: "بريد", ayl: "بريد"}
+    alt:
+      fr: ["bureau de poste", "la poste"]
+      ar: ["مكتب بريد", "مركز بريد"]
+      en: ["mail office", "postal service"]
+      aeb-Latn: ["poste", "bureau de poste"]
+  restaurant:
+    class: Service
+    service_category: restaurant
+    pref: {fr: "restaurant", ar: "مطعم", en: "restaurant", de: "Restaurant", tr: "restoran", aeb: "مطعم", aeb-Latn: "mat3am", arq: "مطعم", ayl: "مطعم"}
+    alt:
+      fr: ["restauration", "café restaurant"]
+      ar: ["مطاعم", "مكان أكل"]
+      en: ["diner", "eatery"]
+      aeb-Latn: ["restaurant", "resto"]

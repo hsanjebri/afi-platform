@@ -217,6 +217,29 @@ print("yes" if ok else "no")
 done
 pass
 
+# --- 5b. ontologie ---------------------------------------------------------------------------------------------
+step "ontology"
+sc exec -T api python -m modules.dalila_ontology reasoner-selftest >/dev/null 2>"$LOG_FILE" ||
+  { tail -n 5 "$LOG_FILE" || true; fail "reasoner-selftest"; }
+versions=""
+for run_no in 1 2; do
+  out="$(sc exec -T api python -m modules.dalila_ontology rebuild --json 2>"$LOG_FILE" | tr -d '\r' | grep '^{' | tail -n 1 || true)"
+  [ -n "$out" ] || { tail -n 5 "$LOG_FILE" || true; fail "ontology rebuild $run_no printed no result"; }
+  version="$(printf '%s' "$out" | python3 -c '
+import json, sys
+d = json.loads(sys.stdin.read())
+ok = d.get("loaded") is True and d.get("consistency", {}).get("consistent") is True and bool(d.get("version"))
+print(d["version"] if ok else "no")
+')"
+  [ "$version" != "no" ] || fail "ontology rebuild $run_no was not loaded and consistent"
+  versions="$versions $version"
+done
+# shellcheck disable=SC2086
+[ "$(printf '%s\n' $versions | sort -u | wc -l | tr -d ' ')" = "1" ] || fail "the two ontology rebuilds gave different versions"
+sc exec -T api python -m modules.dalila_ontology verify >/dev/null 2>"$LOG_FILE" ||
+  { tail -n 5 "$LOG_FILE" || true; fail "ontology verify"; }
+pass
+
 # --- 6. refus ------------------------------------------------------------------------------------------------
 step "refusals"
 env_value() { grep -m1 "^$1=" .env.example | cut -d= -f2-; }

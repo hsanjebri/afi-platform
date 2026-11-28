@@ -4,6 +4,7 @@ x-platform: &platform
   env_file:
     - path: ${AFI_ENV_FILE:-.env}
       required: false
+  networks: [default, semantic]
   environment: &platform-env
     DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-afi}:${POSTGRES_PASSWORD:-afi_local}@postgres:5432/${POSTGRES_DB:-afi}
     REDIS_URL: redis://redis:6379/0
@@ -53,9 +54,12 @@ services:
     command: ["java", "-cp", "*:/javalibs/*", "org.apache.jena.fuseki.cmd.FusekiCmd"]
     environment:
       FUSEKI_ADMIN_PASSWORD: "${FUSEKI_ADMIN_PASSWORD:-}"
+      ENABLE_DATA_WRITE: "true"
+      QUERY_TIMEOUT: "10000"
+    networks: [semantic]
     volumes:
       - fusekidata:/fuseki-base
-    # no ports: no module uses Fuseki yet
+    # no ports: only the platform services reach it, on the internal network semantic
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3030/$$/ping >/dev/null || exit 1"]
       interval: 10s
@@ -174,3 +178,8 @@ services:
 volumes:
   pgdata: {}
   fusekidata: {}
+
+networks:
+  default: {}
+  semantic:
+    internal: true
