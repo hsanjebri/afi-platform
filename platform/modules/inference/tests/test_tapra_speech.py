@@ -147,7 +147,7 @@ def test_timeout_is_timeout():
     with FakeHTTPServer(Hang()) as server:
         with pytest.raises(ProviderError) as exc:
             adapter(server).speak(speak_call(), budget(deadline_s=2.0, read_s=0.2))
-    assert exc.value.kind in ("timeout", "deadline")
+    assert exc.value.kind == "timeout"
 
 
 # -- checks before any byte ----------------------------------------------------------------------
