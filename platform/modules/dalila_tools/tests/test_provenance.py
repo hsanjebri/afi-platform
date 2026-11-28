@@ -33,6 +33,30 @@ def _counting():
     return runs, lambda: runs.append(1) or len(runs)
 
 
+class RaisingReads:
+    """last_import raises the given error, as dalila_data does on a database whose schema was never migrated."""
+
+    def __init__(self, exc):
+        self.exc = exc
+
+    def last_import(self):
+        raise self.exc
+
+
+def test_unmigrated_schema_counts_as_no_import():
+    runs, fn = _counting()
+    error = RuntimeError("schema dalila_data is not migrated: run python -m kernel.migrations upgrade")
+    with service.use_reads(RaisingReads(error)), pytest.raises(DataNotImported):
+        provenance.read_consistently(fn)
+    assert runs == []
+
+
+def test_other_runtime_errors_still_propagate():
+    with service.use_reads(RaisingReads(RuntimeError("connection reset"))), pytest.raises(RuntimeError) as caught:
+        provenance.read_consistently(lambda: 1)
+    assert not isinstance(caught.value, DataNotImported)
+
+
 def test_no_import_raises():
     runs, fn = _counting()
     with service.use_reads(FakeReads([None])), pytest.raises(DataNotImported):
