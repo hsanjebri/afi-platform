@@ -254,11 +254,9 @@ propres commandes, ajoutez-les, par exemple :
 export WSLENV="${WSLENV:+$WSLENV:}AFI_IMAGE_TAG:COMPOSE_PROJECT_NAME"
 ```
 
-## Intégration continue : à ajouter par le propriétaire du dépôt
+## Intégration continue
 
-La modification du workflow ne fait pas partie de cette branche (l'automatisation n'avait pas la permission
-d'écrire dans `.github/workflows/`). **Bloc pour le propriétaire du dépôt** : à ajouter sous `jobs:` dans
-`.github/workflows/tests.yml`.
+Le job `images` de `.github/workflows/tests.yml` tourne sur chaque pull request et sur `main` :
 
 ```yaml
   images:
