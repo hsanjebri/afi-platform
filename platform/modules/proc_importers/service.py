@@ -4,14 +4,16 @@ import json
 import logging
 from datetime import datetime, timezone
 from pathlib import Path
+from uuid import uuid4
 
 from kernel.config import get_settings
 from kernel.events import Event, bus
 from kernel.health import ModuleHealth
 from modules.audit import contract as audit
 from modules.proc_contracts import contract as contracts
-from modules.proc_importers.adapters import plan_xlsx, tracking_xlsx
-from modules.proc_importers.contract import ImportReport
+from modules.proc_importers.adapters import plan_xlsx, tracking_export, tracking_xlsx
+from modules.proc_importers.contract import ImportReport, TrackingExport
+from modules.proc_rules.contract import j120_milestones
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +60,24 @@ def run_import(from_raw: bool = False) -> ImportReport:
                  "reapplied_steps": result.reapplied_steps, "conflicts": len(result.conflicts),
                  "orphan_events": len(result.orphan_events)}))
     return result
+
+
+def export_tracking(actor: str) -> TrackingExport:
+    """AFI's tracking table from the current lots. Nothing is logged or published; the audit entry holds counts."""
+    as_of = get_settings().today()
+    lots = contracts.list_tenders()
+    r = j120_milestones(as_of)  # only the rule's metadata is used
+    wb = tracking_export.write_tracking(lots, as_of, tracking_export.ComputedLabel(r.rule_id, r.kind, r.status))
+    _write(audit.AuditEvent(
+        dedupe_key=f"proc_importers.tracking_exported:{uuid4().hex}",
+        at=datetime.now(timezone.utc),
+        actor=actor, actor_kind="user",
+        module="proc_importers", action="proc_importers.tracking_exported",
+        target=f"export:{as_of.isoformat()}",
+        sources=[audit.SourceRef(kind="record", ref="proc_contracts.tender_lots")],
+        details={"as_of": as_of.isoformat(), "rows": wb.rows, "cleaned_cells": wb.cleaned_cells}))
+    return TrackingExport(file_name=f"suivi_ao_rassed_{as_of:%Y-%m-%d}.xlsx", as_of=as_of, rows=wb.rows,
+                          content=wb.content)
 
 
 def _run_id(result: ImportReport, report: contracts.ReplaceReport,
