@@ -3,7 +3,15 @@ import { cookies } from "next/headers";
 import { SESSION_COOKIE } from "./auth/cookie";
 
 /** Thrown when the platform API cannot answer; screens show it as "data unavailable". */
-export class ApiUnavailable extends Error {}
+export class ApiUnavailable extends Error {
+  /** The HTTP status the API answered, or 0 when it could not be reached. */
+  constructor(
+    message: string,
+    readonly status = 0,
+  ) {
+    super(message);
+  }
+}
 
 /** The API URL for a path and the session cookie forwarded to it, so identity (#7) can check the caller's role. */
 async function target(path: string): Promise<{ url: string; headers: Record<string, string> }> {
@@ -22,7 +30,7 @@ export async function apiGet<T>(path: string): Promise<T> {
   } catch {
     throw new ApiUnavailable(`API unreachable at ${path}`);
   }
-  if (!res.ok) throw new ApiUnavailable(`${path} answered ${res.status}`);
+  if (!res.ok) throw new ApiUnavailable(`${path} answered ${res.status}`, res.status);
   return (await res.json()) as T;
 }
 
