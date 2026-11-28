@@ -212,7 +212,8 @@
   "rassedNav": {
     "label": "Écrans Rassed",
     "dashboard": "Tableau de bord",
-    "alerts": "Alertes"
+    "alerts": "Alertes",
+    "legal": "Assistant juridique"
   },
   "alerts": {
     "summary": "Résumé des alertes",
@@ -268,5 +269,56 @@
     "emptyResolvedTitle": "Aucune alerte close",
     "emptyResolvedBody": "Les alertes closes par la synchronisation quotidienne apparaîtront ici.",
     "foot": "Les alertes sont levées et closes chaque matin par la plateforme, à partir des règles du catalogue. Une prise en compte n’envoie rien et n’approuve rien."
+  },
+  "assistant": {
+    "title": "Assistant juridique",
+    "lede": "Posez une question sur la procédure, un article ou un marché suivi. Les réponses sont rédigées par le code, chacune avec son étiquette, son article et sa version.",
+    "question": "Votre question",
+    "questionHint": "Précisez le texte, le marché ou le lot visé.",
+    "questionCount": "{count} sur {max} caractères",
+    "tender": "Numéro du marché (facultatif)",
+    "lot": "Numéro du lot (facultatif)",
+    "submit": "Poser la question",
+    "facts": "Faits",
+    "sources": "Sources",
+    "article": "Article",
+    "version": "version",
+    "effective": "en vigueur le",
+    "conflicts": "Conflits",
+    "conflictBetween": "{a} et {b} ne concordent pas",
+    "notes": "Notes (recommandations)",
+    "notesUnavailable": "Les notes ne sont pas disponibles pour le moment.",
+    "fictitious": "Corpus fictif : ces textes servent à la démonstration et ne sont pas le droit en vigueur.",
+    "notAllowed": "Votre rôle ne permet pas d’interroger l’assistant juridique.",
+    "humansDecide": "L’assistant prépare, les personnes décident : aucune approbation, signature ou notification n’est faite ici.",
+    "labels": {
+      "legal": "Légal",
+      "contractual": "Contractuel",
+      "internal": "Interne",
+      "recommendation": "Recommandation"
+    },
+    "flags": {
+      "to_confirm": "à confirmer",
+      "inactive": "inactive",
+      "fictitious": "fictif",
+      "simulated": "simulé",
+      "boundary": "limite"
+    },
+    "basis": {
+      "confirmed": "version confirmée",
+      "corpus_unconfirmed": "version du corpus, non confirmée",
+      "not_loaded": "texte non chargé"
+    },
+    "ruleStatus": {
+      "active": "règle active",
+      "to_confirm": "règle à confirmer",
+      "inactive": "règle inactive"
+    },
+    "errors": {
+      "invalid": "La question ou les numéros ne sont pas valides.",
+      "forbidden": "Vous n’avez pas le droit de poser cette question.",
+      "unavailable": "L’assistant est indisponible, réessayez plus tard.",
+      "tooLong": "La question dépasse 2000 caractères : raccourcissez-la."
+    }
   }
 }
