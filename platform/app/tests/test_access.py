@@ -206,6 +206,8 @@ LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("GET", "/drafts/{draft_id}"): _READ,
     ("GET", "/drafts/{draft_id}/document"): _READ,
     ("POST", "/drafts/reminders"): _PLAN,
+    ("POST", "/drafts/opening-checklists"): _PLAN,
+    ("POST", "/drafts/opening-minutes"): _PLAN,
     ("POST", "/drafts/{draft_id}/edit"): _PLAN,
     ("POST", "/drafts/{draft_id}/validate"): frozenset({"procurement_officer", "director_general"}),
     ("POST", "/drafts/{draft_id}/discard"): frozenset({"procurement_officer", "director_general"}),
@@ -223,7 +225,7 @@ LITERAL_ROLE_ROUTES = [
 def test_literal_matrix_equals_policy():
     assert set(ROLES) == _ALL_BUSINESS | {"super_admin"}
     # 18 public: "/", "/health", "/ready", 15 modules; then tender location (#51): 2, plan matching (#52): 3
-    assert len(LITERAL_MATRIX) == 18 + 2 + 2 + 1 + 6 + 2 + 6 + 1 + 2 + 7 + 5 + 2 + 3
+    assert len(LITERAL_MATRIX) == 18 + 2 + 2 + 1 + 6 + 2 + 6 + 1 + 2 + 9 + 5 + 2 + 3
     assert set(LITERAL_MATRIX) == set(POLICY)
     for key, expected in LITERAL_MATRIX.items():
         assert POLICY[key] == expected, key
