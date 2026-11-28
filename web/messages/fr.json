@@ -1117,6 +1117,9 @@
       "at_risk": "Tableau de bord et liste J120",
       "alerts": "Registre des alertes",
       "briefing": "Briefing DG et synthèse"
-    }
+    },
+    "holdQuestion": "Maintenez pour dicter votre question",
+    "notWiredQuestion": "Dictée bientôt disponible : le service vocal de la plateforme n’est pas encore branché. Écrivez votre question.",
+    "emptyTurn": "Je n’ai rien entendu : réessayez ou écrivez votre question."
   }
 }

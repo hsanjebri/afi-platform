@@ -3,6 +3,7 @@
 import { useActionState, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { useTranslations } from "next-intl";
 import { ConsoleIcon, type ConsoleIconName } from "@/components/console-icons";
+import { VoiceMic } from "@/components/voice-mic";
 import {
   basisKey,
   flagKey,
@@ -334,6 +335,16 @@ export function AskForm({ locale }: { locale: string }) {
               <span>{t("chipLot")}</span>
               <input name="lot" aria-label={t("lot")} inputMode="numeric" pattern="[0-9]*" dir="ltr" placeholder="—" />
             </label>
+            <VoiceMic
+              disabled={pending}
+              onTranscript={(said) => {
+                if (!questionRef.current) return;
+                questionRef.current.value = said;
+                setCount([...said].length);
+                resize();
+                questionRef.current.focus();
+              }}
+            />
             <span className="chat-count" aria-hidden="true">
               {count > 0 ? `${count} / ${QUESTION_MAX}` : ""}
             </span>

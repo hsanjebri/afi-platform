@@ -18,7 +18,7 @@ export interface VoiceTransport {
 
 type Phase = "idle" | "listening" | "thinking" | "heard" | "no_match" | "not_wired" | "opening";
 
-const CONSENT_KEY = "afi_voice_consent";
+const CONSENT_KEY = "afi_voice_consent"; // shared with VoiceMic
 
 /** The Director General's voice button and panel: consent first, push to talk, commands that drive the screen. */
 export function VoiceDock({ transport = null }: { transport?: VoiceTransport | null }) {
