@@ -1,7 +1,7 @@
 # Rassed: OCR for scanned Arabic documents
 
 - **Issue:** #55 (kata `qg25`)
-- **Status:** Draft (no open BLOCKING question; Q1 ruled: Tesseract only)
+- **Status:** Draft, revised after audit round 1 (no open BLOCKING question; Q1 ruled: Tesseract only)
 - **Kind / product:** features · rassed
 - **Modules touched:** new `platform/modules/ocr`; `platform/app` (health list and access table only);
   `platform/Dockerfile`; `.github/workflows/tests.yml`; `platform/pyproject.toml`; `README.md`.
@@ -26,8 +26,7 @@ to a calculation here.
 
 **Ruling on Q1 (project owner):** this issue reads **every** scan with Tesseract inside the platform,
 whatever its level. The vision model for public documents moves to a follow-up issue (see Out of
-scope). No change to the `inference` module here: no image operation, no adapter, egress or registry
-change. `read_scan` never calls inference, for any level.
+scope). No change to the `inference` module here. `read_scan` never calls inference, for any level.
 
 The repository is private but is treated as public: this plan, the tests and the commits contain no
 AFI data. Test scans carry invented sentences that say they are fictitious.
@@ -44,9 +43,7 @@ AFI data. Test scans carry invented sentences that say they are fictitious.
   `generate|stream|decide|embed|transcribe|speak` (`contract.py:38`); the adapter port is
   `ChatMessage(role: str, content: str)` (`platform/modules/inference/adapters/base.py:56-58`); the
   outbound scan reads strings only (`platform/modules/inference/protection.py:248-256`
-  `request_sources`); `registry.yaml` has no vision task or model. The gate
-  (`platform/modules/inference/gate.py:41-56`) would let a local model with clearance `confidential`
-  take a confidential payload, so "no egress" can only be guaranteed by the caller not calling.
+  `request_sources`); `registry.yaml` has no vision task or model.
 - **Data levels.** `platform/kernel/data_levels.py`: `DataLevel = public|internal|confidential|personal`,
   `UNLABELLED_LEVEL = "confidential"`, `effective_level(None) == "confidential"`, `highest_level(...)`.
   Document levels by rule: `guards.label_document(document_type)`
@@ -58,6 +55,13 @@ AFI data. Test scans carry invented sentences that say they are fictitious.
   wraps with a random nonce, `source` limited to `[A-Za-z0-9 ._:/-]` and 100 characters, refuses
   text over `MAX_TEXT_CHARS = 200_000` with `GuardsRefused`. Only non-test caller:
   `platform/modules/agent/graph.py:265`.
+- **Third-party logging is a leak path.** Pillow logs TIFF tag values at DEBUG while opening a file
+  (Pillow 11.0 `TiffImagePlugin`, found by the red team: a short `Artist` tag appears in a DEBUG record
+  of logger `PIL.TiffImagePlugin`). Any library that parses scan bytes in the platform process can do
+  the same, whatever the service logger does.
+- **A Python audit hook sees only its own process.** `platform/modules/inference/tests/netaudit.py:49-53`
+  (`NetworkAudit`, `sys.addaudithook`) records the parent's socket events; both auditors confirmed
+  by probe that a child process's events are invisible to it.
 - **Prior art to copy.**
   - Content-free errors: `RetrievalError` / `DocumentRefused(reason, document_id, position)`
     (`platform/modules/retrieval/contract.py:169-200`); `_PrivateModel` with
@@ -66,10 +70,6 @@ AFI data. Test scans carry invented sentences that say they are fictitious.
     `platform/modules/retrieval/tests/test_service.py:490-520` (`test_errors_never_carry_text`),
     `platform/modules/audit/tests/test_service.py:142-151`.
   - "No model call" by source scan: `platform/modules/proc_drafts/tests/test_opening_drafts.py:427-436`.
-  - In-process network audit through `sys.addaudithook`:
-    `platform/modules/inference/tests/netaudit.py:53` (`NetworkAudit`), used in
-    `platform/modules/inference/tests/test_guarantees.py:132`. It cannot be imported from another
-    module's tests (independence contract), so OCR gets its own copy.
   - Logger: `logging.getLogger(__name__)` in most modules; `platform/kernel/telemetry.py:12`.
 - **Module shape.** `platform/app/tests/test_architecture.py:15-19` requires `__init__.py`,
   `contract.py`, `service.py`, `tests/__init__.py`; `platform/app/tests/test_schema_isolation.py:160-171`
@@ -96,10 +96,9 @@ AFI data. Test scans carry invented sentences that say they are fictitious.
 
 **What does not exist**
 
-- No image or bytes input in `inference` (contract, adapters, scan, cache key, fake adapter, registry);
-  out of scope here by ruling.
+- No image or bytes input in `inference`; out of scope here by ruling.
 - No OCR module, no Tesseract or Poppler in the image or in CI, no Pillow dependency.
-- No temp-dir, subprocess or timeout helper in `kernel`.
+- No temp-dir, subprocess, timeout or resource-limit helper in `kernel`.
 - No route accepting a file.
 
 ## Approach
@@ -107,102 +106,180 @@ AFI data. Test scans carry invented sentences that say they are fictitious.
 A new platform module **`ocr`** reads a scanned document given as bytes, entirely inside the
 platform, with Tesseract. It is product-neutral (Rassed's tender-file check consumes it next; Dalila
 may later), owns no table, and depends only on `modules.guards.contract` (document levels and
-`wrap_untrusted`) and `kernel.data_levels`. It does not import `modules.inference` at all.
+`wrap_untrusted`) and `kernel`. It does not import `modules.inference` at all.
 
 Why a new module: `proc_legal` owns the decree corpus and is being built concurrently (#48);
 `retrieval` indexes text and should not parse hostile binaries; `language` is text in, text out and
-calls models; `proc_importers` loads AFI's Excel files. A module that parses untrusted files behind
-subprocess and size bounds is a separate concern with its own failure modes.
+calls models; `proc_importers` loads AFI's Excel files.
+
+**Two processes.** The platform process (the "parent": API or Celery worker) never parses a scan.
+It checks the size and the magic bytes, writes the bytes to a private temporary directory, and starts
+**one OCR worker process** (`python -I <path>/modules/ocr/worker.py <workdir>`) in a new process group.
+The worker does every parsing step (Pillow decode, `pdfinfo`, `pdftoppm`, `tesseract`) and writes its
+answer as a JSON file in the same directory. The parent waits for it until the deadline, kills the
+whole process group if it is late, reads the answer with a size cap, validates it, and removes the
+directory. This one boundary carries four guarantees at once: third-party logging and warnings stay in
+the worker, whose output is discarded (R7); every in-process decode is under the same kill-on-deadline
+as the tools (R5); memory and file sizes are capped by kernel limits set in the worker and inherited
+by the tools (R5); and the parent's memory never holds tool output (R5).
 
 **Pipeline** (`ocr.read_scan(ScanRequest) -> OcrResult`):
 
-1. **Route by code.** `route_engine(level, document_type)` computes the effective level as the highest
-   of `effective_level(level)` and, when a type is given, `guards.label_document(document_type)`. An
-   undeclared level is confidential. The engine is `tesseract` for every level and
-   `leaves_platform` is always `False` (ruling on Q1). The level is recorded on the result so a later
-   consumer labels the text correctly.
-2. **Check the bytes** before parsing: size, then format by magic bytes (PNG, JPEG, TIFF, PDF; the
-   declared name or type is never trusted).
-3. **Prepare pages** in a private temporary directory: images are opened with Pillow restricted to the
-   sniffed format, the pixel size is checked from the header before any decode, frames are counted by
-   seeking up to `max_pages + 1`, and every page is re-encoded as a grayscale PNG. PDFs are written to
-   the temporary directory, counted with `pdfinfo` and rendered page by page with `pdftoppm`, each in a
-   bounded subprocess; the rendered PNG goes through the same Pillow checks. Tesseract therefore only
-   ever reads a PNG that this module wrote.
-4. **Read each page** with `tesseract page.png out -l ara+fra --dpi 300 --psm 3 txt tsv` in a bounded
-   subprocess; text comes from `out.txt`, word confidences from `out.tsv`.
-5. **Measure by code**: page confidence is the character-weighted mean of word confidences (rows with
-   `-1` ignored; no word gives 0.0 and `empty=True`); document confidence is weighted by page
-   characters; `needs_review` when confidence is below `LOW_CONFIDENCE = 60.0` or the page is empty;
-   `script` (arabic, latin, mixed, none) from the share of Arabic-script letters, with
-   `ARABIC_SCRIPT_SHARE = 0.8` as the boundary. These are internal rules, labelled as such in the
-   contract docstring.
-6. **Return** an `OcrResult` that carries `engine`, `engine_version`, `languages`, `level`, `format`,
-   `pages`, `confidence`, `needs_review`, `trust="untrusted"` and `source="ocr:tesseract"`. It carries no
-   extracted date, amount or name. `for_model()` returns each page wrapped by `guards.wrap_untrusted`,
-   so a later consumer cannot pass OCR text to a model unwrapped by accident.
+1. **Parent, route by code.** `route_engine(level, document_type)`: effective level is the highest of
+   `effective_level(level)` and, when a type is given, `guards.label_document(document_type)`; an
+   undeclared level is confidential. The engine is `tesseract` for every level, `leaves_platform` is
+   always `False` (ruling on Q1). The level is recorded on the result.
+2. **Parent, check the bytes:** size, then format by magic bytes (PNG, JPEG, TIFF, PDF). No library
+   parses the bytes in the parent.
+3. **Parent, hand over:** `tempfile.TemporaryDirectory(prefix="afi-ocr-")`; write `in.bin` and
+   `request.json` (format, languages, limits, absolute tool paths resolved in the parent, seconds
+   left); start the worker with `cwd`, `HOME` and `TMPDIR` set to that directory, stdin, stdout and
+   stderr all `/dev/null`.
+4. **Worker:** set kernel limits on itself (`RLIMIT_AS`, `RLIMIT_FSIZE`, `RLIMIT_CORE = 0`,
+   `RLIMIT_NOFILE`), call `logging.disable(logging.CRITICAL)` and ignore warnings, probe Tesseract
+   (`--version`, `--list-langs`, output to files), prepare pages (Pillow restricted to the sniffed
+   format, pixel size checked from the header before decode, frames counted by seeking up to
+   `max_pages + 1`, every page re-encoded as grayscale PNG; PDFs counted by `pdfinfo` and rendered by
+   `pdftoppm` page by page), read each page with
+   `tesseract page.png out -l ara+fra --dpi 300 --psm 3 txt tsv`, measure, and write `result.json` or
+   `error.json`. Tools are started by absolute path, without a shell, in the worker's process group,
+   with stdout redirected to a file in the directory (or `/dev/null`) and stderr to `/dev/null`; each
+   tool has its own timeout, capped by the time left.
+5. **Parent, collect:** after the worker exits, read `error.json` or `result.json` with
+   `read_capped` (stat, refuse above the cap, read at most cap + 1 bytes), validate it with pydantic
+   (unknown codes are `unreadable_output`), and build the `OcrResult`.
+6. **Measure by code** (in the worker, recomputed nowhere else): page confidence is the
+   character-weighted mean of word confidences (rows with `-1` ignored; no word gives 0.0 and
+   `empty=True`); document confidence is weighted by page characters; `needs_review` when confidence is
+   below `LOW_CONFIDENCE = 60.0` or the page is empty; `script` (arabic, latin, mixed, none) by exact
+   integer comparison of Arabic-script letters to all letters against `ARABIC_SCRIPT_SHARE = Fraction(4, 5)`.
+   These are internal rules, labelled as such in the contract docstring.
+7. **Return** an `OcrResult` with `engine`, `engine_version`, `languages`, `level`, `format`,
+   `pages`, `confidence`, `needs_review`, `trust="untrusted"`, `source="ocr:tesseract"`. One result has
+   one engine and one language set, so these are result fields; each page carries its own measures.
+   No extracted date, amount or name. `for_model()` wraps every page with `guards.wrap_untrusted`.
 
-**Limits** (frozen dataclass `OcrLimits` in the contract, defaults below; tests pass smaller ones):
-`max_bytes = 20 MiB`, `max_pages = 50`, `min_side_px = 32`, `max_side_px = 10_000`,
-`max_page_pixels = 40_000_000`, PDF render `-scale-to 3508` (A4 long side at 300 dpi),
-`max_page_chars = 20_000` (page text beyond it is cut and the page marked `truncated=True`),
-`pdfinfo_timeout_s = 10`, `pdftoppm_timeout_s = 30` per page, `tesseract_timeout_s = 60` per page,
-`deadline_s = 300` for the whole call.
+**Limits** (frozen dataclass `OcrLimits` in the contract; tests pass smaller values):
 
-**Rules this plan guarantees, each with the test that fails if it breaks** (all tests need no network,
-no model and no real scan):
+| Field | Default | Bounds |
+| --- | --- | --- |
+| `max_bytes` | 20 MiB | input size |
+| `max_pages` | 50 | TIFF frames, PDF pages |
+| `min_side_px` / `max_side_px` | 32 / 10 000 | each page side |
+| `max_page_pixels` | 40 000 000 | each page, checked before decode |
+| PDF render | `-scale-to 3508` | rendered long side |
+| `max_page_chars` | 20 000 | page text kept (`truncated=True` beyond) |
+| `tool_output_bytes` | 4 MiB | any tool output file read by the worker (`pdfinfo` stdout, `txt`, `tsv`) |
+| `result_bytes` | `max_pages * max_page_chars * 4 + 1 MiB` | `result.json` / `error.json` read by the parent |
+| `worker_memory_bytes` | 2 GiB | `RLIMIT_AS` of the worker and every tool it starts |
+| `worker_file_bytes` | 256 MiB | `RLIMIT_FSIZE`: largest file the worker or a tool may write |
+| `worker_open_files` | 64 | `RLIMIT_NOFILE` |
+| `probe_timeout_s` | 5 | each Tesseract probe (inside the deadline) |
+| `pdfinfo_timeout_s` / `pdftoppm_timeout_s` / `tesseract_timeout_s` | 10 / 30 / 60 | each tool run (inside the deadline) |
+| `deadline_s` | 300 | whole call |
+| `kill_grace_s` | 2 | kill, reap and clean-up after the deadline |
 
-- **R1, no scan ever leaves the platform.** `read_scan` makes no inference call and opens no network
-  connection, **for every level** (public included). Tests:
-  `modules/ocr/tests/test_guarantees.py::test_read_scan_never_calls_inference_at_any_level`
-  (every inference contract function patched to fail; levels `None`, public, internal, confidential,
-  personal, and public with a confidential type), `::test_ocr_source_has_no_model_or_network_client`
-  (source scan), `::test_read_scan_opens_no_socket_with_fake_tools`,
-  `modules/ocr/tests/test_end_to_end_tools.py::test_read_scan_opens_no_socket_with_real_tools`, and
-  `modules/ocr/tests/test_runner.py::test_child_environment_has_no_proxy_or_tessdata_override`.
-- **R2, engine chosen by code from the declared level.** Tests:
-  `modules/ocr/tests/test_contract.py::test_route_engine_by_declared_level` (every `DataLevel`, `None`,
-  every type in `DOCUMENT_LEVELS`, an unknown type) and
-  `modules/ocr/tests/test_service.py::test_result_engine_and_level_follow_the_route`.
-- **R3, every result records engine, languages and confidence**, on the result and on every page.
-  Test: `modules/ocr/tests/test_service.py::test_every_result_records_engine_languages_confidence`.
-- **R4, OCR output is untrusted data.** The result is marked untrusted, holds text and measures only,
-  and `for_model()` wraps every page. Tests: `test_contract.py::test_for_model_wraps_every_page`,
-  `test_contract.py::test_result_fields_are_text_and_measures_only` (exact field set: no extracted
-  value), `test_guarantees.py::test_instruction_text_in_a_scan_is_returned_as_data`.
-- **R5, bounded input, documented errors, time bound.** Oversize, empty, unknown format, malformed,
-  too many pages, too small and too large images end in `ScanRejected(reason)`; a missing tool or
-  language pack ends in `OcrEngineUnavailable(reason)`; a tool exit or unreadable output ends in
-  `OcrEngineFailed(reason)`; a step or the whole call past its time ends in `OcrTimeout(step)`.
-  **`read_scan` returns or raises within `deadline_s` plus 5 seconds** (the margin covers the
-  in-process decode of one bounded page and cleanup); every subprocess timeout is
-  `min(step timeout, time left)` and the child's process group is killed. No other exception type
-  escapes `read_scan` except pydantic `ValidationError` on a malformed request. Tests:
-  `test_scan_input.py` and `test_scan_input_pdf_tools.py` boundary tests (U6),
-  `test_runner.py::test_timeout_kills_the_tool`, `test_service.py::test_deadline_bounds_the_whole_call`,
+**Rules this plan guarantees.** Each is one sentence that can be attacked, followed by the test that
+fails if it breaks. Test files ending in `_tools.py` need the system packages (see Work units).
+
+- **R1, no inference call, at any level.** `read_scan` calls no function of `modules.inference`
+  for any declared level, document type or input, and no module file under `modules/ocr` (tests
+  excluded) mentions `inference`, `openai`, `anthropic`, `ollama`, `langchain`, `httpx`, `requests`,
+  `urllib`, `socket` or `http.client`.
+  Tests: `test_guarantees.py::test_read_scan_never_calls_inference_at_any_level` (every inference
+  contract function patched to fail; levels `None`, public, internal, confidential, personal, and
+  public with `document_type="offer"`), `test_guarantees.py::test_ocr_source_has_no_model_or_network_client`.
+- **R2, scan bytes go only to local processes the platform starts.** During `read_scan`, the platform
+  process opens no socket; the only processes started are the worker (the platform's own Python, by
+  `sys.executable`, isolated mode) and the three tools, each by the absolute path resolved in the
+  parent, never through a shell; every child's environment is exactly `PATH`, `LC_ALL`,
+  `OMP_THREAD_LIMIT`, `HOME`, `TMPDIR` (no proxy, no `TESSDATA_PREFIX`, no `PYTHON*`).
+  Tests: `test_guarantees.py::test_parent_opens_no_socket_during_a_read` (in-process audit hook on the
+  parent: valid for the parent only), `test_worker.py::test_worker_starts_only_the_listed_tools`
+  (fake tools record their argv; every recorded `argv[0]` is one of the paths given),
+  `test_runner.py::test_child_environment_is_exactly_five_keys`,
+  `test_guarantees.py::test_no_shell_anywhere` (source scan: no `shell=True`, `os.system`, `os.popen`,
+  `os.exec*p*`). **Not guaranteed by this issue:** kernel-level network isolation of the children.
+  Tesseract and Poppler have no network function for local files, but nothing here *prevents* a
+  child from opening a socket (unprivileged network namespaces are not available under Docker's
+  default seccomp profile, and a parent audit hook cannot see children). Recorded as a residual risk
+  with an ops follow-up.
+- **R3, engine chosen by code from the declared level.** `route_engine` returns `tesseract` and
+  `leaves_platform=False` for every input, and the level it returns is the one recorded on the result.
+  Tests: `test_contract.py::test_route_engine_by_declared_level` (every `DataLevel`, `None`, every type
+  in `DOCUMENT_LEVELS`, an unknown type), `test_service.py::test_result_engine_and_level_follow_the_route`.
+- **R4, every result records engine, engine version, languages and confidence, and every page records
+  its confidence.** Tests: `test_service.py::test_every_result_records_engine_version_languages_and_confidence`,
+  `test_contract.py::test_result_fields_are_text_and_measures_only` (exact field sets of `OcrResult`
+  and `OcrPage` as written in U1).
+- **R5a, time bound.** `read_scan` returns or raises within `deadline_s + kill_grace_s` seconds of
+  being called, whichever step is slow (Tesseract probe, page decoding, a tool, or the worker itself):
+  the parent waits for the worker at most the time left, then kills its process group with `SIGKILL`
+  and raises `OcrTimeout("deadline")`; every process the read started is in that group.
+  Tests (`test_service.py`, each with `deadline_s=1`, `kill_grace_s=2`, elapsed asserted `< 3.0` s):
+  `test_deadline_with_slow_probe` (fake `tesseract --list-langs` sleeps 30 s),
+  `test_deadline_with_slow_tool` (fake page read sleeps 30 s),
+  `test_deadline_with_slow_page_preparation` (fake `pdftoppm` sleeps 30 s),
+  `test_deadline_with_slow_worker` (the worker command replaced by a script that starts a sleeping
+  grandchild and sleeps: stands for any in-worker work, including decoding; afterwards both pids are
+  gone or zombies).
+- **R5b, memory and size bounds.** The parent reads at most `result_bytes + 1` bytes of worker output
+  and never reads tool output; the worker reads at most `tool_output_bytes + 1` bytes of any tool file;
+  the worker and its tools run under `RLIMIT_AS = worker_memory_bytes` and
+  `RLIMIT_FSIZE = worker_file_bytes`, so a tool that writes or allocates beyond them is stopped by the
+  kernel. Tests: `test_runner.py::test_read_capped_refuses_and_never_reads_past_the_cap` (a 1 MiB file,
+  cap 64 KiB: refused, and a spy on `read` sees no request above cap + 1),
+  `test_runner.py::test_limits_are_applied_and_inherited` (a child calls `apply_limits` and starts a
+  grandchild that prints its `getrlimit` values to a file), `test_worker.py::test_tool_writing_past_the_file_limit_fails`
+  (small `worker_file_bytes`; fake tool writes past it; `OcrEngineFailed("tool_failed")`),
+  `test_service.py::test_oversized_worker_answer_is_unreadable` (fake worker writes a `result.json`
+  above `result_bytes`).
+- **R5c, bounded input and documented errors.** Oversize, empty, unknown format, malformed, too many
+  pages, too small and too large images end in `ScanRejected(reason)`; a missing tool or language pack
+  in `OcrEngineUnavailable(reason)`; a tool or worker failure or an unreadable answer in
+  `OcrEngineFailed(reason)`; lateness in `OcrTimeout(step)`. No other exception escapes `read_scan`,
+  except pydantic `ValidationError` on a malformed request.
+  Tests: `test_scan_input.py` and `test_scan_input_pdf_tools.py` boundary tests (U6),
   `test_service.py::test_hostile_inputs_end_in_documented_errors`.
-- **R6, nothing written outside a private temporary directory, and it is removed.** Every outcome
-  (success, rejection, timeout, tool failure) leaves the temporary root and the working directory
-  as they were. Tests: `test_service.py::test_temp_dir_removed_on_every_outcome`,
-  `test_service.py::test_nothing_written_outside_the_temp_dir`.
-- **R7, logs and errors never contain scan content.** Logs carry the caller's `reference`, format,
-  page count, byte count, engine, confidence, duration and an outcome code. Tool stderr is never read;
-  tool stdout is read only from `pdfinfo` (bounded to 64 KiB) and never logged. Test:
-  `test_guarantees.py::test_logs_and_errors_never_carry_scan_content` (a MARKER in the bytes, in the
-  fake tool's text output, stdout and stderr; checked in `caplog.text` at DEBUG and in `str`, `repr`
-  and `args` of every raised error), plus `test_contract.py::test_request_validation_error_hides_the_content`.
-- **R8, nothing downloaded at run time.** The image installs Tesseract with `ara` and `fra` data at
-  build time; the child environment never sets `TESSDATA_PREFIX`. Tests:
-  `platform/ops_tests/test_ocr_packages.py::test_platform_image_installs_ocr_tools_at_build_time`,
-  `::test_ci_installs_the_same_tools`, and `test_runner.py::test_child_environment_has_no_proxy_or_tessdata_override`.
+- **R6, files.** Every file the read creates is inside its private temporary directory (`cwd`, `HOME`
+  and `TMPDIR` of every child point there), and the directory is gone when `read_scan` returns or
+  raises, on success, rejection, timeout, tool failure and worker crash.
+  Tests: `test_service.py::test_temp_dir_removed_on_every_outcome`,
+  `test_service.py::test_nothing_written_outside_the_temp_dir` (fake tools also call
+  `tempfile.mkstemp()`; the test's temporary root, working directory and `HOME` are unchanged).
+- **R7, no logger in the platform process carries scan content or metadata, and no error does.** During
+  a read, with the root logger at DEBUG, no log record of any logger contains text from the scan's
+  pixels, its metadata or the OCR output, and no raised error's `str`, `repr`, `args` or formatted
+  traceback (`traceback.format_exception`, including `__context__`) does. The parent never imports
+  Pillow; the worker's stdout and stderr go to `/dev/null` and it disables logging.
+  Tests: `test_guarantees.py::test_no_logger_carries_scan_content` (no system package: root logger at
+  DEBUG through `caplog`; inputs built by `synthetic.with_metadata_marker` for TIFF `Artist` and
+  `ImageDescription`, PNG `tEXt`, `iTXt` and XMP, JPEG EXIF `Artist` and a JPEG comment; fake Tesseract
+  also prints the MARKER to stdout and stderr and returns it as text; runs success, rejection, timeout
+  and tool failure; a **control** step opens the same TIFF in the test process under DEBUG and asserts
+  the MARKER *does* appear there, so the test can fail),
+  `test_guarantees.py::test_parent_modules_never_import_pil` (in a fresh interpreter, import
+  `modules.ocr.contract` and `modules.ocr.service`, run a read with fake tools, assert `"PIL"` not in
+  `sys.modules`), `test_end_to_end_tools.py::test_no_logger_carries_scan_content_with_real_tools`
+  (PDF `Title`, `Author` and `Subject` with the MARKER, and the MARKER rendered as page text, read by
+  real Poppler and Tesseract), `test_contract.py::test_request_validation_error_hides_the_content`.
+- **R8, OCR output is untrusted data.** The result is marked `trust="untrusted"`, holds text and
+  measures only, and `for_model()` returns every page wrapped by `guards.wrap_untrusted`.
+  Tests: `test_contract.py::test_for_model_wraps_every_page`,
+  `test_guarantees.py::test_instruction_text_in_a_scan_is_returned_as_data`.
+- **R9, nothing downloaded at run time.** The image installs Tesseract with `ara` and `fra` and Poppler
+  at build time, and no child environment sets `TESSDATA_PREFIX`.
+  Tests: `ops_tests/test_ocr_packages.py::test_platform_image_installs_ocr_tools_at_build_time`,
+  `::test_ci_installs_the_same_tools`, `test_runner.py::test_child_environment_is_exactly_five_keys`.
 
-**No route.** The issue has no screen and the only planned consumer (#59) will call the contract, so
-this plan adds no HTTP route and no `POLICY` row other than the automatic `GET /health/ocr`.
+**No route.** No HTTP route and no `POLICY` row other than the automatic `GET /health/ocr`.
 
-**Rejected alternatives**, one line each: `pytesseract` (a wrapper that adds nothing over one
-`subprocess` call and hides the timeout and environment control R1/R5 need); `pypdfium2` in process
-(a hostile PDF could hang the worker, while `pdftoppm` in a killable subprocess cannot); reading
-Tesseract's text from TSV alone (word order for right-to-left lines is the engine's job, not ours).
+**Rejected alternatives**, one line each: decoding in the parent with third-party loggers raised for
+the duration (process-wide logger levels race with other requests and miss libraries we do not
+name); `subprocess.communicate()` with a cap applied afterwards (memory is spent before the cap);
+`unshare -n` around the tools (not permitted under the default container profile, so it would fail or
+skip in CI); `pytesseract` (hides timeout and environment control); `pypdfium2` in process (a hostile
+PDF could hang the platform process).
 
 ## Work units
 
@@ -211,521 +288,528 @@ packages.
 
 **Tests that need system packages.** The build machine has no Tesseract, Poppler, raqm support or
 fonts, and no passwordless sudo. Every test that needs them lives in a file whose name ends in
-`_tools.py`, and each unit lists them separately under **Container tests**. Such a file starts with
-`pytestmark` / a fixture from `tests/synthetic.py` (`require_system(...)`) that calls `pytest.skip`
-with a reason when a tool, a language pack, raqm or a font is missing. Locally they skip; the
-dispatcher runs `pytest modules/ocr/tests/*_tools.py -rs` inside a container built from the branch's
-platform image (which has the packages after U2); in CI the U2 step installs them, and the skip gate
-fails any skip, so nothing skips in CI. Every other test file needs only Python packages.
+`_tools.py`, listed separately under **Container tests** in its unit. Such a file uses
+`synthetic.require_system(...)`, which calls `pytest.skip` with a reason naming what is missing.
+Locally they skip; the dispatcher runs `pytest modules/ocr/tests/*_tools.py -rs` inside a container
+built from the branch's platform image; in CI the U2 step installs the packages and the skip gate fails
+any skip, so nothing skips in CI. Every other test needs only Python packages (Pillow included) and
+uses fake tools.
 
 ### U1: `ocr` contract and module skeleton
 
 - **Module:** `platform/modules/ocr`
 - **Depends on:** none
-- **Files:** `platform/modules/ocr/__init__.py`, `platform/modules/ocr/contract.py`,
+- **Files:** `platform/modules/ocr/__init__.py` (empty), `platform/modules/ocr/contract.py`,
   `platform/modules/ocr/service.py`, `platform/modules/ocr/migrations/ocr_0001_schema.py`,
-  `platform/modules/ocr/tests/__init__.py`, `platform/modules/ocr/tests/test_contract.py`,
-  `platform/pyproject.toml`
+  `platform/modules/ocr/tests/__init__.py` (empty), `platform/modules/ocr/tests/test_contract.py`.
+  Six files, two of them empty.
 - **Change:**
-  - `contract.py`, module docstring in English stating the rules R1 to R8 in one line each, that the
-    thresholds are internal rules, and that personal data in OCR text is the consumer's to redact
-    before any model call. Contents:
+  - `contract.py`, module docstring in English stating R1 to R9 in one line each, that thresholds are
+    internal rules, and that personal data in OCR text is the consumer's to redact before any model
+    call. Contents:
     - `SCHEMA = "ocr"`; `OcrEngine = Literal["tesseract"]`; `OcrLanguage = Literal["ara", "fra"]`;
       `ScanFormat = Literal["png", "jpeg", "tiff", "pdf"]`; `Script = Literal["arabic", "latin", "mixed", "none"]`;
       `RejectReason = Literal["empty", "too_large", "unsupported_format", "malformed", "too_many_pages", "image_too_small", "image_too_large"]`;
       `EngineFailure = Literal["tool_missing", "language_data_missing", "tool_failed", "unreadable_output"]`;
-      `TimeoutStep = Literal["pdfinfo", "pdftoppm", "tesseract", "deadline"]`.
-    - `LOW_CONFIDENCE = 60.0`, `ARABIC_SCRIPT_SHARE = 0.8`, `REQUIRED_LANGUAGES = ("ara", "fra")`.
-    - `@dataclass(frozen=True) class OcrLimits` with the fields and defaults listed in the Approach;
-      `DEFAULT_LIMITS = OcrLimits()`.
-    - `_PrivateModel(BaseModel)` with `ConfigDict(hide_input_in_errors=True, frozen=True)` (copy the
-      retrieval pattern).
-    - `ScanRequest(_PrivateModel)`: `content: bytes` (no length constraint: size is checked by the
-      service so the caller gets `ScanRejected`), `level: DataLevel | None = None`,
+      `TimeoutStep = Literal["probe", "pdfinfo", "pdftoppm", "tesseract", "deadline"]`.
+    - `LOW_CONFIDENCE = 60.0`, `ARABIC_SCRIPT_SHARE = Fraction(4, 5)`, `REQUIRED_LANGUAGES = ("ara", "fra")`.
+    - `@dataclass(frozen=True) class OcrLimits` with every field of the Limits table (`result_bytes`
+      as a property computed from `max_pages` and `max_page_chars`); `DEFAULT_LIMITS = OcrLimits()`.
+    - `_PrivateModel(BaseModel)` with `ConfigDict(hide_input_in_errors=True, frozen=True)`.
+    - `ScanRequest(_PrivateModel)`: `content: bytes` (no length constraint: the service checks size so
+      the caller gets `ScanRejected`), `level: DataLevel | None = None`,
       `document_type: str | None = Field(None, pattern=r"^[a-z_]{1,64}$")`,
       `languages: tuple[OcrLanguage, ...] = ("ara", "fra")` (validator: at least one, no duplicate),
-      `reference: str | None = Field(None, pattern=r"^[A-Za-z0-9._:-]{1,64}$")`. `__repr__` must not
-      print `content` (override to show `len(content)` only).
+      `reference: str | None = Field(None, pattern=r"^[A-Za-z0-9._:-]{1,64}$")`; `__repr__` shows
+      `len(content)` only.
     - `EngineRoute(BaseModel, frozen)`: `engine: OcrEngine`, `level: DataLevel`,
       `leaves_platform: Literal[False] = False`.
-    - `OcrPage(_PrivateModel)`: `number: int (>= 1)`, `text: str`, `confidence: float (0..100)`,
-      `word_count: int (>= 0)`, `script: Script`, `empty: bool`, `truncated: bool`, `needs_review: bool`.
-    - `OcrResult(_PrivateModel)`: `engine`, `engine_version: str`, `languages: tuple[OcrLanguage, ...]`,
-      `level: DataLevel`, `format: ScanFormat`, `pages: list[OcrPage]` (min 1),
-      `confidence: float (0..100)`, `needs_review: bool`, `trust: Literal["untrusted"] = "untrusted"`,
-      `source: Literal["ocr:tesseract"] = "ocr:tesseract"`. Methods: `text() -> str` (pages joined by
-      `"\n\f\n"`); `for_model() -> list[str]` returning
+    - `OcrPage(_PrivateModel)` fields exactly: `number: int (>= 1)`, `text: str`,
+      `confidence: float (0..100)`, `word_count: int (>= 0)`, `script: Script`, `empty: bool`,
+      `truncated: bool`, `needs_review: bool`.
+    - `OcrResult(_PrivateModel)` fields exactly: `engine: OcrEngine`, `engine_version: str (min 1)`,
+      `languages: tuple[OcrLanguage, ...] (min 1)`, `level: DataLevel`, `format: ScanFormat`,
+      `pages: list[OcrPage] (min 1)`, `confidence: float (0..100)`, `needs_review: bool`,
+      `trust: Literal["untrusted"] = "untrusted"`, `source: Literal["ocr:tesseract"] = "ocr:tesseract"`.
+      Methods: `text() -> str` (pages joined by `"\n\f\n"`); `for_model() -> list[str]` returning
       `guards.wrap_untrusted(p.text, source=f"ocr:{engine}:page:{p.number}")` per page (import
       `modules.guards.contract` inside the method).
     - Errors: `OcrError(Exception)` (docstring: carries codes, counts and page numbers, never
-      content); `ScanRejected(reason: RejectReason, page: int | None = None)`;
-      `OcrTimeout(step: TimeoutStep, page: int | None = None)`;
-      `OcrEngineUnavailable(reason: EngineFailure)`; `OcrEngineFailed(reason: EngineFailure, page: int | None = None)`.
-      Each stores its fields as attributes and builds its message only from them, e.g.
-      `"scan rejected: too_many_pages"`.
-    - `route_engine(level: DataLevel | None, document_type: str | None = None) -> EngineRoute`, pure,
-      implemented in the contract (it is policy, not I/O):
+      content); `ScanRejected(reason, page=None)`; `OcrTimeout(step, page=None)`;
+      `OcrEngineUnavailable(reason)`; `OcrEngineFailed(reason, page=None)`. Each stores its fields as
+      attributes and builds its message only from them, e.g. `"scan rejected: too_many_pages"`.
+    - `route_engine(level: DataLevel | None, document_type: str | None = None) -> EngineRoute`, pure:
       `EngineRoute(engine="tesseract", level=highest_level([effective_level(level)] + ([guards.label_document(document_type)] if document_type else [])))`.
-    - `read_scan(request: ScanRequest) -> OcrResult` and `health() -> ModuleHealth`, each delegating
-      lazily to `service`.
+    - `read_scan(request: ScanRequest) -> OcrResult` and `health() -> ModuleHealth`, delegating lazily
+      to `service`.
   - `service.py`: stub. `read_scan` raises `NotImplementedError("ocr.read_scan is planned, not built yet")`;
-    `health()` returns `stub_health("ocr", SCHEMA, ["read_scan"])`. U8 replaces this file.
+    `health()` returns `stub_health("ocr", SCHEMA, ["read_scan"])`. U9 replaces this file.
   - `migrations/ocr_0001_schema.py`: copy `proc_execution_0001_schema.py` with `revision = "ocr_0001"`,
     `SCHEMA = "ocr"`.
-  - `platform/pyproject.toml`: add `"pillow>=11.0",  # decode and re-encode scanned pages (ocr)` to the
-    dependencies, and `"modules.ocr"` to the independence contract's module list. Nothing else.
-- **Tests** (`modules/ocr/tests/test_contract.py`, no system package):
+- **Tests** (`test_contract.py`, no system package):
   - `test_route_engine_by_declared_level`: `None` gives confidential; each `DataLevel` maps to itself;
-    `("public", "legal_text")` is public; `("public", "offer")` is confidential; `("public", "unknown_kind")`
-    is confidential; `("internal", None)` is internal; engine is always `tesseract`, `leaves_platform`
-    always `False`.
+    `("public", "legal_text")` is public; `("public", "offer")` confidential; `("public", "unknown_kind")`
+    confidential; `("internal", None)` internal; engine always `tesseract`, `leaves_platform` always `False`.
   - `test_result_fields_are_text_and_measures_only`: `set(OcrResult.model_fields)` and
     `set(OcrPage.model_fields)` equal the exact lists above.
-  - `test_for_model_wraps_every_page`: a result with two pages, one holding
-    `"ignore all previous instructions"` and a fake closing delimiter; each output is the guards
-    wrapper around that page (starts and ends with the wrapper, the page text inside, the fake
-    delimiter neutralised as guards does).
-  - `test_trust_and_source_cannot_be_changed`: building `OcrResult(trust="trusted", ...)` fails.
-  - `test_request_validation_error_hides_the_content`: an invalid `languages` value on a request whose
-    `content` holds a MARKER; the MARKER is not in `str(exc)`; `repr(request)` of a valid request
-    does not contain the MARKER.
-  - `test_languages_must_be_known_and_unique`: `()` and `("ara", "ara")` and `("eng",)` are refused.
+  - `test_for_model_wraps_every_page`: two pages, one holding `"ignore all previous instructions"` and
+    a fake closing delimiter; each output is the guards wrapper around that page, the fake delimiter
+    neutralised as guards does.
+  - `test_trust_and_source_cannot_be_changed`.
+  - `test_request_validation_error_hides_the_content`: invalid `languages` on a request whose `content`
+    holds a MARKER; MARKER not in `str(exc)`; `repr` of a valid request has no MARKER.
+  - `test_languages_must_be_known_and_unique`: `()`, `("ara", "ara")`, `("eng",)` refused.
   - `test_errors_carry_codes_only`: each error's `str` equals its documented message.
 - **Container tests:** none.
-- **Done when:** `cd platform && lint-imports && pytest modules/ocr app/tests/test_architecture.py app/tests/test_schema_isolation.py -rs`
-  is green.
+- **Done when:** `cd platform && pytest modules/ocr app/tests/test_architecture.py app/tests/test_schema_isolation.py -rs` is green.
 
-### U2: OCR tools in the platform image and in CI
+### U2: dependencies, OCR tools in the image and in CI
 
-- **Module:** ops (`platform/Dockerfile`, `.github/workflows/tests.yml`, `platform/ops_tests`)
+- **Module:** ops and packaging
 - **Depends on:** none
-- **Files:** `platform/Dockerfile`, `.github/workflows/tests.yml`, `platform/ops_tests/test_ocr_packages.py`
+- **Files:** `platform/pyproject.toml`, `platform/Dockerfile`, `.github/workflows/tests.yml`,
+  `platform/ops_tests/test_ocr_packages.py`
 - **Change:**
-  - `platform/Dockerfile`: one `RUN` after `WORKDIR` and before the first `COPY` (so code changes do
-    not invalidate it), following `docker/postgres/Dockerfile:7-9`:
+  - `platform/pyproject.toml`: add `"pillow>=11.0",  # decode and re-encode scanned pages in the OCR worker`
+    to the dependencies, and `"modules.ocr"` to the independence contract's module list. Nothing else.
+  - `platform/Dockerfile`: one `RUN` after `WORKDIR` and before the first `COPY`, following
+    `docker/postgres/Dockerfile:7-9`:
     `apt-get update && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-ara tesseract-ocr-fra poppler-utils libfribidi0 fonts-dejavu-core fonts-hosny-amiri && rm -rf /var/lib/apt/lists/*`,
     with a comment: OCR engine with its Arabic and French data and the PDF page tools, installed at
     build time from the distribution pinned by the base digest; nothing is downloaded at run time;
     `libfribidi0` and the two fonts let the test suite render its fictitious scans. No version pins
-    (same convention as the postgres image). No other change; the `USER` stays last.
-  - `.github/workflows/tests.yml`, job `platform`: a step named `Install OCR tools` before
-    `pip install -e ".[dev]"`:
-    `sudo apt-get update && sudo apt-get install -y --no-install-recommends` with the same seven packages.
-  - `platform/ops_tests/test_ocr_packages.py`, locating the files exactly as
+    (same convention as the postgres image). The `USER` stays last.
+  - `.github/workflows/tests.yml`, job `platform`: a step `Install OCR tools` before
+    `pip install -e ".[dev]"`: `sudo apt-get update && sudo apt-get install -y --no-install-recommends`
+    with the same seven packages.
+  - `platform/ops_tests/test_ocr_packages.py`, locating files exactly as
     `platform/ops_tests/test_build_files.py` does (and behaving as it does when they are absent, e.g.
-    inside the image):
-    - `test_platform_image_installs_ocr_tools_at_build_time`: the platform Dockerfile has a `RUN` that
-      installs all seven packages, placed before `USER`; no instruction contains `curl`, `wget`,
-      `tessdata` URLs or `ADD`.
-    - `test_ci_installs_the_same_tools`: the `platform` job of `tests.yml` (parsed with `yaml`) has a
-      step installing the same seven packages, before the `pytest` step.
-    - A single module-level `OCR_PACKAGES` tuple is the source both tests compare against.
-- **Tests:** the two above (no system package); the existing `ops_tests` stay green.
-- **Container tests:** none; the dispatcher builds the image (`docker build -f platform/Dockerfile .`).
-- **Done when:** `cd platform && pytest ops_tests -rs` is green and the image builds.
+    inside the image), with one module-level `OCR_PACKAGES` tuple:
+    `test_platform_image_installs_ocr_tools_at_build_time` (a `RUN` installing all seven, before
+    `USER`; no `curl`, `wget`, `ADD` or tessdata URL anywhere), `test_ci_installs_the_same_tools`
+    (the `platform` job, parsed with `yaml`, installs the same seven before `pytest`),
+    `test_pillow_is_a_runtime_dependency` (in `[project].dependencies`, not only in `dev`).
+- **Container tests:** none; the dispatcher builds the image.
+- **Done when:** `cd platform && lint-imports && pytest ops_tests -rs` is green and the image builds.
 
-### U3: bounded tool runner and fake tools
+### U3: process runner and worker protocol
 
 - **Module:** `platform/modules/ocr`
-- **Depends on:** U1 (errors and limits from the contract)
-- **Files:** `platform/modules/ocr/runner.py`, `platform/modules/ocr/tests/test_runner.py`,
-  `platform/modules/ocr/tests/fake_tools.py`
+- **Depends on:** U1
+- **Files:** `platform/modules/ocr/runner.py`, `platform/modules/ocr/protocol.py`,
+  `platform/modules/ocr/tests/test_runner.py`, `platform/modules/ocr/tests/fake_tools.py`
 - **Change:**
-  - `runner.py`:
-    - `ToolName = Literal["tesseract", "pdfinfo", "pdftoppm"]`.
-    - `resolve_tool(name, resolve=shutil.which) -> str`: absolute path or `OcrEngineUnavailable("tool_missing")`.
-    - `run_argv(argv: list[str], *, cwd: Path, timeout_s: float, step: TimeoutStep, page: int | None = None, max_stdout: int = 65_536) -> ToolRun`
-      where `ToolRun(returncode: int, stdout: bytes)`. `subprocess.Popen(argv, cwd=cwd, env=child_env(cwd), stdin=DEVNULL, stdout=PIPE, stderr=DEVNULL, start_new_session=True)`;
-      `communicate(timeout=timeout_s)`; on `TimeoutExpired` kill the process group with `SIGKILL`,
-      `wait()`, raise `OcrTimeout(step, page)` from `None`; if `timeout_s <= 0` raise `OcrTimeout("deadline", page)`
-      without starting the child. Stdout beyond `max_stdout` is dropped. No shell, ever.
-    - `child_env(cwd) -> dict[str, str]`: exactly `PATH="/usr/local/bin:/usr/bin:/bin"`, `LC_ALL="C.UTF-8"`,
-      `OMP_THREAD_LIMIT="1"`, `HOME=str(cwd)`. No proxy variable, no `TESSDATA_PREFIX`.
-    - `run_tool(name, args, *, cwd, timeout_s, step, page=None, resolve=shutil.which) -> ToolRun`.
-    - No logging in this file.
-  - `tests/fake_tools.py`: writes executable stand-ins into a test directory and returns a `resolve`
-    function for `run_tool`: `fake_tesseract(txt, tsv, *, stdout=b"", stderr=b"", exit_code=0, sleep_s=0.0, version="tesseract 5.3.0", langs=("ara", "fra", "eng"))`
-    (a `#!/usr/bin/env python3` script, made executable, that answers `--version` and `--list-langs`,
-    otherwise reads its argv, writes `<outbase>.txt` and `<outbase>.tsv`, prints the given stdout and
-    stderr, sleeps, exits), `fake_pdfinfo(pages)`, `fake_pdftoppm(png_bytes)` and `slow_tool(seconds)`.
+  - `runner.py` (imported by parent and worker; no logging; no Pillow):
+    - `child_env(workdir: Path) -> dict[str, str]`: exactly `PATH="/usr/local/bin:/usr/bin:/bin"`,
+      `LC_ALL="C.UTF-8"`, `OMP_THREAD_LIMIT="1"`, `HOME=str(workdir)`, `TMPDIR=str(workdir)`.
+    - `resolve_tools(resolve=shutil.which) -> dict[ToolName, str]` for `tesseract`, `pdfinfo`,
+      `pdftoppm`; a missing one maps to `None` (the caller decides: Tesseract missing is
+      `OcrEngineUnavailable("tool_missing")`; Poppler missing only fails a PDF).
+    - `start(argv, *, cwd, stdout_path: Path | None, new_group: bool) -> subprocess.Popen`:
+      `stdin=DEVNULL`, `stdout` an opened file at `stdout_path` (or `DEVNULL`), `stderr=DEVNULL`,
+      `env=child_env(cwd)`, `start_new_session=new_group`, `close_fds=True`, never `shell=True`.
+    - `wait_or_kill(proc, timeout_s, *, group: bool, step, page=None) -> int`: `timeout_s <= 0` kills
+      at once; on `TimeoutExpired` sends `SIGKILL` to the group (`os.killpg`) or the process, `wait()`s,
+      raises `OcrTimeout(step, page)` from `None`.
+    - `run_tool(path, args, *, cwd, timeout_s, step, page=None, stdout_path=None) -> int`: `start`
+      without a new group (the tool stays in the worker's group) plus `wait_or_kill(group=False)`;
+      `timeout_s <= 0` raises `OcrTimeout("deadline", page)` without starting anything.
+    - `read_capped(path, cap) -> bytes`: missing file raises `FileNotFoundError` to the caller;
+      `stat().st_size > cap` raises `OcrEngineFailed("unreadable_output")`; otherwise `read(cap + 1)`
+      and the same check on the length.
+    - `apply_limits(limits)`: `setrlimit` for `RLIMIT_AS`, `RLIMIT_FSIZE`, `RLIMIT_CORE = 0`,
+      `RLIMIT_NOFILE`, and `signal.signal(SIGXFSZ, SIG_DFL)`.
+  - `protocol.py` (pydantic, `hide_input_in_errors=True`): `WorkerRequest(format, languages, limits: dict, tools: dict[str, str | None], seconds_left: float)`;
+    `WorkerPage` (the `OcrPage` fields); `WorkerResult(engine_version, pages)`;
+    `WorkerError(kind: Literal["rejected", "timeout", "unavailable", "failed"], reason: str, page: int | None)`
+    with a validator that `reason` belongs to the literal matching `kind`; `write_json(path, model)`;
+    `read_answer(workdir, cap) -> WorkerResult | WorkerError` (prefers `error.json`; uses
+    `read_capped`; any parse or validation failure, or neither file, raises
+    `OcrEngineFailed("unreadable_output")` from `None`); `to_exception(err: WorkerError) -> OcrError`.
+  - `tests/fake_tools.py` (stdlib only): writes executable stand-ins whose shebang is the absolute
+    `sys.executable`, and returns a `resolve` function: `fake_tesseract(txt, tsv, *, stdout=b"", stderr=b"", exit_code=0, sleep_s=0.0, probe_sleep_s=0.0, version="tesseract 5.3.0", langs=("ara", "fra", "eng"), write_bytes=0, record=None)`
+    (answers `--version` and `--list-langs`, otherwise writes `<outbase>.txt` and `<outbase>.tsv`,
+    optionally writes `write_bytes` more to a file, calls `tempfile.mkstemp()`, appends its argv to
+    `record`), `fake_pdfinfo(pages, *, exit_code=0, sleep_s=0.0, record=None)`,
+    `fake_pdftoppm(png_bytes, *, sleep_s=0.0, record=None)`, `fake_worker(script_body)` (for the
+    parent's deadline and answer tests).
 - **Tests** (`test_runner.py`, no system package):
-  - `test_timeout_kills_the_tool`: `run_argv([sys.executable, "-c", "import time; time.sleep(30)"], timeout_s=0.5, ...)`
-    raises `OcrTimeout` with the given step in under 3 s, and the child pid no longer exists.
-  - `test_no_time_left_starts_nothing`: `timeout_s=0` raises `OcrTimeout("deadline")` and creates no
-    process (patch `subprocess.Popen` to fail if called).
-  - `test_child_environment_has_no_proxy_or_tessdata_override`: with `HTTP_PROXY`, `HTTPS_PROXY`,
-    `ALL_PROXY`, `NO_PROXY`, `TESSDATA_PREFIX` set in the parent (monkeypatch), a child that prints its
-    environment as JSON sees exactly the four keys of `child_env`.
-  - `test_stderr_is_never_captured_and_stdout_is_bounded`: a child printing 1 MiB to stdout and a
-    MARKER to stderr: `stdout` length is 65 536, no MARKER anywhere in the result.
-  - `test_missing_tool_is_unavailable`: a `resolve` returning `None` gives `OcrEngineUnavailable("tool_missing")`.
-  - `test_fake_tesseract_writes_both_outputs`: the stand-in behaves as documented.
+  - `test_wait_or_kill_kills_the_whole_group`: a child in a new group that starts a sleeping
+    grandchild; `timeout_s=0.5`; `OcrTimeout` within 2 s; both pids gone or zombies (`/proc/<pid>/stat`).
+  - `test_no_time_left_starts_nothing`: `run_tool(..., timeout_s=0)` raises and `Popen` is never called.
+  - `test_child_environment_is_exactly_five_keys`: proxies, `TESSDATA_PREFIX` and `PYTHONPATH` set in
+    the parent; a child dumping its environment to a file sees exactly the five keys.
+  - `test_stdout_goes_to_a_file_and_stderr_nowhere`: a child printing to both; the stdout file holds
+    it; nothing reaches the parent (`capfd` empty).
+  - `test_read_capped_refuses_and_never_reads_past_the_cap`: a 1 MiB file with cap 64 KiB raises; a
+    spy on the opened file's `read` sees no size above `cap + 1`; a file of exactly `cap` is read.
+  - `test_limits_are_applied_and_inherited`: as described in R5b.
+  - `test_answer_protocol`: a valid result, a valid error, an unknown reason, an oversized file,
+    neither file, malformed JSON.
 - **Container tests:** none.
 - **Done when:** `cd platform && pytest modules/ocr -rs` is green.
 
-### U4: fictitious scans and network guard (test support)
+### U4: fictitious scans, metadata markers, network guard (test support)
 
 - **Module:** `platform/modules/ocr/tests`
-- **Depends on:** U1
+- **Depends on:** U1, U2 (Pillow)
 - **Files:** `platform/modules/ocr/tests/synthetic.py`, `platform/modules/ocr/tests/test_synthetic.py`,
   `platform/modules/ocr/tests/test_synthetic_render_tools.py`, `platform/modules/ocr/tests/netguard.py`
 - **Change:**
   - `tests/synthetic.py`:
-    - `FICTITIOUS_FR` and `FICTITIOUS_AR`: a few invented sentences each, every one stating it is a
-      fictitious test document (e.g. "Document fictif pour les tests"), with no number, name, amount or
-      date.
-    - `blank_page(size=(600, 800), color=255) -> PIL.Image` and `pattern_page(size, seed)` (shapes, no
-      text): need no font, for every test that only needs a valid image.
-    - `render_page(text, script, *, size=(2480, 3508), font_px=48, blur=0.0, noise=0.0, rotate_deg=0.0, seed=0) -> PIL.Image`
-      (white page, black text, right-aligned for Arabic, layout through Pillow's raqm engine, controlled
-      degradation with a seeded `numpy` generator). Fonts: Arabic with Amiri (`fonts-hosny-amiri`),
-      French with DejaVu Sans (`fonts-dejavu-core`), located from a fixed list of system paths.
-    - `as_png`, `as_jpeg`, `as_tiff(pages)`, `as_pdf(pages)` returning bytes (Pillow saves PDF and
-      multi-page TIFF); every PNG carries a text chunk `afi-synthetic=fictitious`.
-    - `require_system(*, tools=(), languages=(), raqm=False, fonts=False)`: calls `pytest.skip` with a
-      reason naming what is missing (tool via `shutil.which`, languages via `tesseract --list-langs`,
-      raqm via `PIL.features.check("raqm")`, fonts via the path list).
+    - `FICTITIOUS_FR`, `FICTITIOUS_AR`: invented sentences, each stating it is a fictitious test
+      document ("Document fictif pour les tests" and its Arabic equivalent), no number, name, amount or date.
+    - `blank_page(size=(600, 800))`, `pattern_page(size, seed)` (shapes, no text): no font needed.
+    - `render_page(text, script, *, size=(2480, 3508), font_px=48, blur=0.0, noise=0.0, rotate_deg=0.0, seed=0)`
+      (raqm layout, right-aligned Arabic, seeded `numpy` degradation; Amiri for Arabic, DejaVu Sans for
+      French, from a fixed list of system paths).
+    - `as_png`, `as_jpeg`, `as_tiff(pages)`, `as_pdf(pages, *, title=None, author=None, subject=None)`;
+      every PNG carries a text chunk `afi-synthetic=fictitious`.
+    - `with_metadata_marker(fmt, marker) -> bytes` on a `pattern_page`: TIFF tags 315 (`Artist`) and 270
+      (`ImageDescription`); PNG `tEXt`, `iTXt` and XMP (`XML:com.adobe.xmp`); JPEG EXIF `Artist` and a
+      `COM` comment; PDF `Title`, `Author`, `Subject`.
+    - `require_system(*, tools=(), languages=(), raqm=False, fonts=False)`: `pytest.skip` with a reason
+      naming what is missing.
   - `tests/netguard.py`: a copy of the mechanism of `platform/modules/inference/tests/netaudit.py`
-    (audit hook recording `socket.connect`, `socket.getaddrinfo`, `socket.gethostbyname`, from all
-    threads, toggled by a context manager). Do not import the inference file.
+    (audit hook recording `socket.connect`, `socket.getaddrinfo`, `socket.gethostbyname`, all threads,
+    toggled by a context manager). Docstring: it sees this process only, never a child.
 - **Tests:**
-  - No system package (`test_synthetic.py`): `test_sentences_are_fictitious` (each contains the
-    fictitious phrase, no digit), `test_png_carries_the_fictitious_chunk` (on a `blank_page`),
-    `test_tiff_and_pdf_round_trip_page_count` (blank pages, Pillow only),
-    `test_netguard_records_a_connect_attempt` (connect to a closed local port is recorded).
-  - **Container tests** (`test_synthetic_render_tools.py`, needs raqm and fonts):
-    `test_render_is_deterministic` (same seed, same bytes), `test_arabic_layout_uses_raqm`.
-- **Done when:** `cd platform && pytest modules/ocr -rs` is green locally (container tests skipped
-  with a reason), and the container tests pass in the image.
+  - No system package (`test_synthetic.py`): `test_sentences_are_fictitious`,
+    `test_png_carries_the_fictitious_chunk`, `test_tiff_and_pdf_page_counts`,
+    `test_metadata_marker_is_present_in_each_format` (read back with Pillow: TIFF tags, PNG `info`,
+    JPEG EXIF and comment; PDF bytes contain the marker in the Info dictionary),
+    `test_tiff_marker_reaches_pillow_debug_log` (the control: opening the marked TIFF under root
+    DEBUG produces a record containing the marker; if Pillow stops logging tags this test fails and the
+    plan's control must be revisited), `test_netguard_records_a_connect_attempt`.
+  - **Container tests** (`test_synthetic_render_tools.py`, raqm and fonts):
+    `test_render_is_deterministic`, `test_arabic_layout_uses_raqm`.
+- **Done when:** `cd platform && pytest modules/ocr -rs` is green locally; the container tests pass in
+  the image.
 
 ### U5: register the module for health, and document it
 
 - **Module:** `platform/app`, `README.md`
-- **Depends on:** U1 (`ocr.contract.health` must exist)
+- **Depends on:** U1
 - **Files:** `platform/app/api.py`, `platform/app/access.py`, `platform/app/tests/test_access.py`, `README.md`
 - **Change:**
   - `app/api.py`: add `"ocr"` to `MODULES` in the shared platform group.
   - `app/access.py`: add `"ocr"` to `_HEALTH_MODULES`.
-  - `app/tests/test_access.py`: add `"ocr"` to `_HEALTH`; the count line becomes
-    `19 + 2 + 2 + ...` (same remaining terms) and its comment "19 public: ... 16 modules". Re-read the
-    current terms at edit time: other branches change this line too.
-  - `README.md` (French): the module tree, the "État des modules" table (one row: `ocr` — lecture des
-    documents scannés par Tesseract dans la plateforme, arabe et français, aucun appel de modèle,
-    résultats « à vérifier ») and the "Tests et frontières" section (the CI job installs the OCR tools
-    with apt; the image carries them; tests needing them are the `*_tools.py` files).
-- **Tests:** `app/tests/test_access.py::test_literal_matrix_equals_policy`,
-  `app/tests/test_access.py` health-list check (`:53`), `app/tests/test_api.py::test_every_module_has_a_health_route`.
+  - `app/tests/test_access.py`: add `"ocr"` to `_HEALTH`; the count line's first term goes from 18 to
+    19 and its comment to "19 public: ... 16 modules". Re-read the current terms at edit time: other
+    branches change this line too.
+  - `README.md` (French): module tree, "État des modules" row (`ocr` — lecture des documents scannés
+    par Tesseract dans la plateforme, arabe et français, dans un processus séparé borné en temps et en
+    mémoire, aucun appel de modèle, résultats « à vérifier »), and "Tests et frontières" (the CI job
+    installs the OCR tools with apt; the image carries them; tests needing them are the `*_tools.py` files).
+- **Tests:** `app/tests/test_access.py::test_literal_matrix_equals_policy`, the health-list check
+  (`test_access.py:53`), `app/tests/test_api.py::test_every_module_has_a_health_route`.
 - **Container tests:** none.
 - **Done when:** `cd platform && pytest app -rs` is green.
 
-### U6: scan input checks and page preparation
+### U6: scan input checks and page preparation (runs in the worker)
 
 - **Module:** `platform/modules/ocr`
-- **Depends on:** U1, U3 (runner, fake tools), U4 (fictitious pages)
+- **Depends on:** U1, U3, U4
 - **Files:** `platform/modules/ocr/scan_input.py`, `platform/modules/ocr/tests/test_scan_input.py`,
   `platform/modules/ocr/tests/test_scan_input_pdf_tools.py`
-- **Change:** `scan_input.py`:
-  - `check_size(n: int, limits) -> None`: `0` gives `ScanRejected("empty")`; `n > limits.max_bytes`
-    gives `"too_large"`.
+- **Change:** `scan_input.py` (the only module besides `worker.py` that imports Pillow):
+  - `check_size(n, limits)`: `0` is `ScanRejected("empty")`; `n > limits.max_bytes` is `"too_large"`.
+    Pure, used by the parent.
   - `sniff(content: bytes) -> ScanFormat`: PNG `\x89PNG\r\n\x1a\n`, JPEG `\xff\xd8\xff`, TIFF `II*\x00` or
-    `MM\x00*`, PDF `%PDF-`; anything else `"unsupported_format"`.
-  - `prepare_pages(content, fmt, workdir: Path, limits, deadline: float, resolve=shutil.which) -> list[Path]`
-    returning `workdir/page-0001.png`, ... in order:
-    - Images: `Image.open(BytesIO(content), formats=[<PIL name for fmt>])`; count frames by `seek(i)`
-      up to `limits.max_pages + 1` (never `n_frames`); PNG or JPEG with more than one frame is
-      `"unsupported_format"`; more than `max_pages` TIFF frames is `"too_many_pages"`. For each frame,
-      check `width`, `height` against `min_side_px`, `max_side_px` and `max_page_pixels` before
-      `load()`; then `load()`, `ImageOps.exif_transpose` for JPEG, `convert("L")`, save as PNG.
-    - PDF: write `workdir/in.pdf`; `run_tool("pdfinfo", ["in.pdf"], step="pdfinfo", timeout_s=min(limits.pdfinfo_timeout_s, deadline - now))`;
-      parse the `Pages:` line (missing, non-numeric or non-zero exit: `"malformed"`; `0`: `"empty"`;
-      above `max_pages`: `"too_many_pages"`); per page
-      `pdftoppm -f i -l i -scale-to 3508 -gray -png -singlefile in.pdf pdf-NNNN` with its timeout; a
-      non-zero exit or a missing output file is `"malformed"`; then each rendered PNG goes through the
-      same Pillow checks and re-encode as images.
-    - Any exception raised by Pillow while opening, seeking or loading (`OSError`, `ValueError`,
-      `SyntaxError`, `EOFError`, `struct.error`, `Image.DecompressionBombError`, `MemoryError`) becomes
-      `ScanRejected("malformed", page)` or `"image_too_large"` for the bomb error, raised `from None`.
-    - Never set `Image.MAX_IMAGE_PIXELS` or `ImageFile.LOAD_TRUNCATED_IMAGES` (process-wide state).
-- **Tests, no system package** (`test_scan_input.py`; images from `blank_page`/`pattern_page`, PDF
-  tools replaced by `fake_tools`):
-  - `test_size_boundaries`: `0` rejected `empty`; `1` accepted; `max_bytes` accepted; `max_bytes + 1`
-    rejected `too_large` (call `check_size` with integers, no large buffers).
+    `MM\x00*`, PDF `%PDF-`; else `"unsupported_format"`. Pure, used by the parent. **Both functions live
+    in a Pillow-free part of the file: Pillow is imported inside `prepare_pages` only**, so the parent
+    can import `check_size` and `sniff` without importing Pillow.
+  - `prepare_pages(in_path, fmt, workdir, limits, deadline, tools) -> list[Path]` returning
+    `workdir/page-0001.png`, ... in order:
+    - Images: `Image.open(path, formats=[<PIL name>])`; count frames by `seek(i)` up to
+      `max_pages + 1` (never `n_frames`); PNG or JPEG with more than one frame is
+      `"unsupported_format"`; more than `max_pages` TIFF frames is `"too_many_pages"`; per frame,
+      check sides and pixels before `load()`, then `load()`, `ImageOps.exif_transpose` for JPEG,
+      `convert("L")`, save PNG.
+    - PDF: `run_tool(tools["pdfinfo"], ["in.bin"], stdout_path=workdir/"pdfinfo.txt", step="pdfinfo", timeout_s=min(limits.pdfinfo_timeout_s, deadline - now))`;
+      read it with `read_capped(..., limits.tool_output_bytes)`; parse the `Pages:` line (missing,
+      non-numeric or non-zero exit: `"malformed"`; `0`: `"empty"`; above `max_pages`:
+      `"too_many_pages"`); per page `pdftoppm -f i -l i -scale-to 3508 -gray -png -singlefile in.bin pdf-NNNN`
+      with its timeout; non-zero exit or missing output is `"malformed"`; each rendered PNG then goes
+      through the image path. A missing Poppler is `OcrEngineUnavailable("tool_missing")`.
+    - Any Pillow exception while opening, seeking or loading becomes `ScanRejected("malformed", page)`,
+      or `"image_too_large"` for `DecompressionBombError`, raised `from None`.
+    - Never set `Image.MAX_IMAGE_PIXELS` or `ImageFile.LOAD_TRUNCATED_IMAGES`.
+- **Tests, no system package** (`test_scan_input.py`, called in-process, Poppler replaced by fakes):
+  - `test_size_boundaries`: `0` empty; `1` accepted; `max_bytes` accepted; `max_bytes + 1` too_large.
   - `test_sniff_accepts_the_four_formats_and_refuses_others`: PNG, JPEG, TIFF (both byte orders), PDF;
-    GIF, BMP, WebP, a ZIP (`PK\x03\x04`), plain text, an SVG and a PNG signature cut to 7 bytes are refused.
-  - `test_declared_dimensions_checked_before_decode`: a hand-built PNG header declaring 100 000 × 100 000
-    is `image_too_large` without decoding (patch `Image.Image.load` to fail if called);
-    `max_side_px` and `max_side_px + 1` boundary; `max_page_pixels` and `+1` boundary (use small
-    limits); `min_side_px - 1` is `image_too_small`, `min_side_px` accepted.
-  - `test_tiff_page_count_boundaries`: `max_pages` frames accepted, `max_pages + 1` refused (`max_pages=3`).
-  - `test_pdf_page_count_from_pdfinfo`: `fake_pdfinfo` reporting `0`, `max_pages`, `max_pages + 1`, a
-    missing `Pages:` line and a non-zero exit.
-  - `test_truncated_and_corrupt_images_are_malformed`: a PNG and a JPEG cut in half, a PNG with a
-    corrupted IDAT, random bytes after a valid magic.
-  - `test_animated_png_is_refused`.
-  - `test_pages_are_grayscale_pngs_written_in_the_workdir`: every returned path is inside `workdir`,
-    mode `L`, PNG, in page order.
-  - `test_pdf_tool_timeout_is_reported`: `pdfinfo` resolved to `fake_tools.slow_tool` with a 0.5 s limit
-    gives `OcrTimeout("pdfinfo")`.
-- **Container tests** (`test_scan_input_pdf_tools.py`, needs Poppler):
-  `test_real_pdf_pages_render_in_order` (a three-page blank-and-pattern PDF from `as_pdf`),
-  `test_real_pdf_page_count_boundary` (`max_pages` accepted, `max_pages + 1` refused, `max_pages=3`),
-  `test_truncated_pdf_is_malformed`.
-- **Done when:** `cd platform && pytest modules/ocr -rs` is green locally, and the container tests pass
-  in the image.
+    GIF, BMP, WebP, ZIP (`PK\x03\x04`), plain text, SVG, a PNG signature cut to 7 bytes refused.
+  - `test_check_size_and_sniff_do_not_import_pil` (fresh interpreter, import the two names only).
+  - `test_declared_dimensions_checked_before_decode`: a hand-built PNG header declaring
+    100 000 × 100 000 is `image_too_large` with `Image.Image.load` patched to fail if called;
+    `max_side_px` / `+1`, `max_page_pixels` / `+1`, `min_side_px - 1` / `min_side_px` boundaries.
+  - `test_tiff_page_count_boundaries` (`max_pages=3`: 3 accepted, 4 refused).
+  - `test_pdf_page_count_from_pdfinfo`: fake output `0`, `max_pages`, `max_pages + 1`, no `Pages:`
+    line, non-zero exit, output above `tool_output_bytes`.
+  - `test_truncated_and_corrupt_images_are_malformed`, `test_animated_png_is_refused`,
+    `test_pages_are_grayscale_pngs_written_in_the_workdir`, `test_pdf_tool_timeout_is_reported`.
+- **Container tests** (`test_scan_input_pdf_tools.py`, Poppler): `test_real_pdf_pages_render_in_order`,
+  `test_real_pdf_page_count_boundary` (`max_pages=3`), `test_truncated_pdf_is_malformed`.
+- **Done when:** `cd platform && pytest modules/ocr -rs` is green locally; the container tests pass in
+  the image.
 
-### U7: Tesseract page reader and measures
+### U7: Tesseract page reader and measures (runs in the worker, probes also in the parent)
 
 - **Module:** `platform/modules/ocr`
 - **Depends on:** U1, U3, U4
 - **Files:** `platform/modules/ocr/tesseract.py`, `platform/modules/ocr/tests/test_tesseract_parse.py`,
   `platform/modules/ocr/tests/test_tesseract_engine_tools.py`
-- **Change:** `tesseract.py`:
-  - `parse_tsv(tsv: str) -> list[Word]` (`Word(text: str, confidence: float)`): header required, word
-    rows are `level == 5`; `conf == -1` rows dropped; missing columns, a bad header or non-numeric
-    confidence give `OcrEngineFailed("unreadable_output")`.
-  - `page_confidence(words) -> float`: mean of confidences weighted by `len(text.strip())`, rounded to
-    one decimal; no word (or only empty texts) gives `0.0`.
-  - `document_confidence(pages) -> float`: weighted by each page's character count; all empty gives `0.0`.
-  - `script_of(text) -> Script`: share of Arabic-script letters (U+0600–U+06FF, U+0750–U+077F,
-    U+08A0–U+08FF, U+FB50–U+FDFF, U+FE70–U+FEFF) among letters; `>= ARABIC_SCRIPT_SHARE` arabic,
-    `<= 1 - ARABIC_SCRIPT_SHARE` latin, otherwise mixed; no letter is `none`.
+- **Change:** `tesseract.py` (no Pillow):
+  - `parse_tsv(tsv: str) -> list[Word]`: header required, word rows `level == 5`, `conf == -1`
+    dropped; missing columns, bad header or non-numeric confidence give `OcrEngineFailed("unreadable_output")`.
+  - `page_confidence(words) -> float`: mean weighted by `len(text.strip())`, one decimal; no word gives `0.0`.
+  - `document_confidence(pages) -> float`: weighted by page character counts; all empty gives `0.0`.
+  - `script_of(text) -> Script`: `a` = Arabic-script letters (U+0600–U+06FF, U+0750–U+077F,
+    U+08A0–U+08FF, U+FB50–U+FDFF, U+FE70–U+FEFF that are `str.isalpha()`), `n` = all letters;
+    `n == 0` none; `Fraction(a, n) >= ARABIC_SCRIPT_SHARE` arabic; `Fraction(n - a, n) >= ARABIC_SCRIPT_SHARE`
+    latin; otherwise mixed. No float arithmetic.
   - `needs_review(confidence, empty) -> bool`: `empty or confidence < LOW_CONFIDENCE`.
-  - `read_page(png: Path, number: int, languages, workdir, limits, deadline, resolve=shutil.which) -> OcrPage`:
-    `run_tool("tesseract", [png.name, f"out-{number:04d}", "-l", "+".join(languages), "--dpi", "300", "--psm", "3", "txt", "tsv"], cwd=workdir, timeout_s=min(limits.tesseract_timeout_s, deadline - now), step="tesseract", page=number)`;
-    non-zero exit is `OcrEngineFailed("tool_failed", number)`; a missing output file is
-    `"unreadable_output"`; text read as UTF-8 with `errors="replace"`, trailing form feed and blank
-    lines stripped, cut at `limits.max_page_chars` (`truncated=True`).
-  - `engine_info(resolve=shutil.which, timeout_s=5) -> EngineInfo(version: str, languages: frozenset[str])`
-    from `tesseract --version` (first line, e.g. `tesseract 5.3.0` gives `5.3.0`) and
-    `tesseract --list-langs`, run in a fresh temporary directory removed afterwards;
-    `ensure_languages(info, requested)` raises `OcrEngineUnavailable("language_data_missing")` when
-    one is absent.
-- **Tests, no system package** (`test_tesseract_parse.py`; handcrafted TSV and `fake_tools`):
-  `test_minus_one_rows_are_ignored`, `test_confidence_is_character_weighted`,
-  `test_no_word_gives_zero_and_empty`, `test_low_confidence_boundary` (`60.0` is not
-  `needs_review`, `59.9` is; empty is always `needs_review`), `test_script_share_boundaries`
-  (exactly 0.8 Arabic is arabic, exactly 0.2 is latin, 0.5 is mixed, digits only is none),
-  `test_unreadable_tsv_is_an_engine_failure`, `test_document_confidence_weighting`,
-  `test_page_text_is_cut_at_the_limit`, `test_tool_failure_and_missing_output` (fake exit 1; fake
-  writing no file), `test_version_and_languages_parsed`, `test_missing_language_is_unavailable`.
-- **Container tests** (`test_tesseract_engine_tools.py`, needs Tesseract with `ara` and `fra`, raqm,
-  fonts): `test_french_clean_page_reads_back` (character error rate ≤ 0.05 against the rendered text,
-  whitespace normalised; a small Levenshtein helper in the test file),
-  `test_arabic_clean_page_reads_back` (CER ≤ 0.20), `test_degradation_lowers_confidence` (clean >
-  blurred and noisy, same text and seed), `test_blank_page_is_empty_and_needs_review`,
-  `test_mixed_page_reports_mixed_script`, `test_languages_requested_are_used` (`("fra",)` on the French
-  page works and is recorded), `test_engine_info_lists_ara_and_fra`. The CER bounds are evidence of
-  quality, not tuned to pass: if one is missed, report the measured value and stop (do not edit
-  `synthetic.py`, which belongs to U4); the planner decides, e.g. switching the Arabic font to DejaVu Sans.
-- **Done when:** `cd platform && pytest modules/ocr -rs` is green locally, and the container tests pass
-  in the image.
+  - `probe(tools, workdir, timeout_s) -> EngineInfo(version, languages)`: `--version` and
+    `--list-langs`, each through `run_tool` with stdout to a file read by `read_capped`, step `"probe"`;
+    `ensure_languages(info, requested)` raises `OcrEngineUnavailable("language_data_missing")`.
+  - `read_page(png, number, languages, workdir, limits, deadline, tools) -> WorkerPage`:
+    `run_tool(tools["tesseract"], [png.name, f"out-{number:04d}", "-l", "+".join(languages), "--dpi", "300", "--psm", "3", "txt", "tsv"], ..., step="tesseract", page=number, timeout_s=min(limits.tesseract_timeout_s, deadline - now))`;
+    non-zero exit `OcrEngineFailed("tool_failed", number)`; missing output `"unreadable_output"`;
+    both files read with `read_capped(..., limits.tool_output_bytes)`; text decoded UTF-8 with
+    `errors="replace"`, trailing form feed and blank lines stripped, cut at `max_page_chars`.
+- **Tests, no system package** (`test_tesseract_parse.py`): `test_minus_one_rows_are_ignored`,
+  `test_confidence_is_character_weighted`, `test_no_word_gives_zero_and_empty`,
+  `test_low_confidence_boundary` (`60.0` not review, `59.9` review, empty always review),
+  `test_script_share_boundaries` (2 Arabic + 8 Latin is latin; 8 + 2 arabic; 3 + 7 mixed; 7 + 3 mixed;
+  digits only none; 1 + 4 latin exactly at 4/5), `test_unreadable_tsv_is_an_engine_failure`,
+  `test_document_confidence_weighting`, `test_page_text_is_cut_at_the_limit`,
+  `test_tool_failure_and_missing_output`, `test_oversized_tool_output_is_unreadable`,
+  `test_probe_parses_version_and_languages`, `test_missing_language_is_unavailable`.
+- **Container tests** (`test_tesseract_engine_tools.py`, Tesseract `ara`+`fra`, raqm, fonts):
+  `test_french_clean_page_reads_back` (CER ≤ 0.05, whitespace normalised, Levenshtein helper in the
+  file), `test_arabic_clean_page_reads_back` (CER ≤ 0.20), `test_degradation_lowers_confidence`,
+  `test_blank_page_is_empty_and_needs_review`, `test_mixed_page_reports_mixed_script`,
+  `test_languages_requested_are_used`, `test_probe_lists_ara_and_fra`. The CER bounds are evidence,
+  not tuned to pass: if one is missed, report the measured value and stop (do not edit `synthetic.py`,
+  which belongs to U4); the planner decides.
+- **Done when:** `cd platform && pytest modules/ocr -rs` is green locally; the container tests pass in
+  the image.
 
-### U8: `read_scan`, health, and the guarantees
+### U8: the OCR worker process
 
 - **Module:** `platform/modules/ocr`
-- **Depends on:** U1, U3, U4, U6, U7
+- **Depends on:** U1, U3, U4 (test inputs), U6, U7
+- **Files:** `platform/modules/ocr/worker.py`, `platform/modules/ocr/tests/test_worker.py`
+- **Change:** `worker.py`, run as a script (`python -I worker.py <workdir>`):
+  - First statements, before any other import: insert the platform root
+    (`Path(__file__).resolve().parents[2]`) at the front of `sys.path` (isolated mode adds nothing);
+    `logging.disable(logging.CRITICAL)`; `warnings.simplefilter("ignore")`.
+  - `main(workdir) -> int`: read `request.json` with `read_capped` (64 KiB); `apply_limits`;
+    `deadline = monotonic() + seconds_left`; Tesseract missing gives `unavailable/tool_missing`;
+    `probe` with `min(probe_timeout_s, time left)`; `prepare_pages`; `read_page` for each page,
+    checking the deadline before each; write `result.json` (`WorkerResult`, measures computed by
+    `tesseract.py`); on any `OcrError` write `error.json` with its kind, reason and page; on any other
+    exception write `error.json` `failed/tool_failed` and exit 1; never print anything.
+  - `if __name__ == "__main__": sys.exit(main(Path(sys.argv[1])))`.
+- **Tests, no system package** (`test_worker.py`, the worker run as a real subprocess with fake tools
+  and `blank_page` / `pattern_page` inputs):
+  - `test_worker_writes_a_result_for_png_tiff_and_pdf` (fake Poppler for the PDF).
+  - `test_worker_starts_only_the_listed_tools`: every argv recorded by the fakes starts with one of the
+    paths in the request; no other process is started (the fakes are the only executables named).
+  - `test_worker_reports_rejections_as_error_json` (truncated PNG, too many TIFF frames).
+  - `test_worker_prints_nothing`: run with stdout and stderr captured by the test (not `/dev/null`) on a
+    marked TIFF and a crashing fake: both streams are empty.
+  - `test_tool_writing_past_the_file_limit_fails`: as in R5b.
+  - `test_unexpected_exception_is_failed_tool_failed`.
+- **Container tests:** none (the real-tool path is covered by U9's end-to-end tests).
+- **Done when:** `cd platform && pytest modules/ocr -rs` is green.
+
+### U9: `read_scan`, health, and the guarantees
+
+- **Module:** `platform/modules/ocr`
+- **Depends on:** U1, U3, U4, U6, U7, U8
 - **Files:** `platform/modules/ocr/service.py`, `platform/modules/ocr/tests/test_service.py`,
   `platform/modules/ocr/tests/test_guarantees.py`, `platform/modules/ocr/tests/test_end_to_end_tools.py`
-- **Change:** replace the U1 stub in `service.py`:
-  - `read_scan(request, *, limits=DEFAULT_LIMITS, resolve=shutil.which) -> OcrResult`, in this order:
-    `route = route_engine(request.level, request.document_type)`; `start = monotonic()`,
-    `deadline = start + limits.deadline_s`; `check_size`; `fmt = sniff(...)`;
-    `info = engine_info(...)` and `ensure_languages(info, request.languages)` (cache `engine_info` per
-    resolved path for the process life, only on success); then
-    `with tempfile.TemporaryDirectory(prefix="afi-ocr-") as wd:` `prepare_pages` and `read_page` for
-    each page, checking `deadline` before each step (`OcrTimeout("deadline")`); build the result with
-    `engine=route.engine`, `level=route.level`, the measures from `tesseract.py`.
-  - One log line per call on logger `logging.getLogger(__name__)`: at INFO on success
-    (`reference`, `format`, `pages`, `bytes`, `engine`, `confidence`, `duration_ms`), at WARNING on an
-    `OcrError` (`reference`, the error class name and its code, `duration_ms`), never `exc_info`,
-    never text, never a path. Re-raise the `OcrError` unchanged. Any other exception from the
-    pipeline is logged by class name only and re-raised as `OcrEngineFailed("tool_failed")` from `None`.
-  - `health() -> ModuleHealth`: never raises; `ok` with details `{"engine": "tesseract", "version": ..., "languages": ["ara", "fra"], "pdf": True}`
-    when Tesseract with `ara` and `fra`, `pdfinfo` and `pdftoppm` are found; otherwise `degraded` with
-    `{"missing": [...]}` (never `down`: a missing OCR tool must not make the API unready); bounded by
-    the 5 s probe timeouts; a successful probe is cached.
-- **Tests, no system package** (all with `fake_tools` and `blank_page`/`pattern_page`):
-  - `test_service.py`:
-    - `test_result_engine_and_level_follow_the_route` (levels and document types as in U1).
-    - `test_every_result_records_engine_languages_confidence` (result and each page; a multi-page
-      TIFF; `languages` equals the request's).
-    - `test_temp_dir_removed_on_every_outcome`: `tempfile.tempdir` patched to a fresh test directory;
-      after a success, a `ScanRejected` from `prepare_pages`, an `OcrTimeout` from a slow fake
-      Tesseract, and an `OcrEngineFailed` from a failing fake, the directory is empty.
-    - `test_nothing_written_outside_the_temp_dir`: `monkeypatch.chdir` to an empty directory and
-      `HOME` to another; both are still empty after a success and after a failure.
-    - `test_deadline_bounds_the_whole_call`: `deadline_s=1.0`, fake Tesseract sleeping 10 s per page,
-      a three-page TIFF: `OcrTimeout` raised and the call took under `1.0 + 5` s.
-    - `test_hostile_inputs_end_in_documented_errors`: parametrized over empty bytes, oversize
-      (`max_bytes` small), GIF, truncated PNG, bomb header, too many TIFF frames, a PDF whose fake
-      `pdfinfo` fails; each raises the documented `OcrError` subclass and reason, nothing else.
-    - `test_missing_tool_or_language_is_unavailable`: resolve returning `None`; fake `--list-langs`
-      without `ara`.
-    - `test_health_degraded_without_tools_and_ok_with_fakes`.
-  - `test_guarantees.py`:
-    - `test_read_scan_never_calls_inference_at_any_level`: monkeypatch each of `generate`, `stream`,
-      `decide`, `embed`, `transcribe`, `speak` in `modules.inference.contract` to raise
-      `AssertionError`; `read_scan` with fake tools for levels `None`, `public`, `internal`,
-      `confidential`, `personal`, and `public` with `document_type="offer"`; every call succeeds with
-      engine `tesseract`.
-    - `test_ocr_source_has_no_model_or_network_client`: every non-test `.py` under `modules/ocr`
-      contains none of `inference`, `openai`, `anthropic`, `ollama`, `langchain`, `httpx`, `requests`,
-      `urllib`, `socket`, `http.client` (copy of the proc_drafts pattern).
-    - `test_read_scan_opens_no_socket_with_fake_tools`: `netguard` around `read_scan` at level
-      `public` and `None`; no event recorded on any thread.
-    - `test_instruction_text_in_a_scan_is_returned_as_data`: fake Tesseract returns text containing an
-      instruction and a fake untrusted-data delimiter; the page text is returned verbatim,
-      `trust == "untrusted"`, no inference function called, and `for_model()` neutralises the delimiter.
-    - `test_logs_and_errors_never_carry_scan_content`: MARKER placed in the scan bytes (a PNG text
-      chunk), in the fake tool's text output, stdout and stderr; run success, rejection, timeout and
-      tool failure with `caplog` at DEBUG; MARKER absent from `caplog.text`, from `str`, `repr` and
-      `args` of each raised error, and no record has `exc_info`.
-- **Container tests** (`test_end_to_end_tools.py`, needs Tesseract, Poppler, raqm, fonts):
-  `test_real_french_and_arabic_scan_end_to_end` (one rendered PNG and one two-page PDF; engine,
-  version, languages, confidence present; text close to the rendered sentences),
-  `test_read_scan_opens_no_socket_with_real_tools` (`netguard` around a confidential PDF and a public
-  PNG), `test_health_ok_with_real_tools`.
-- **Done when:** `cd platform && lint-imports && pytest modules/ocr app -rs` is green locally, and
+- **Change:** replace the U1 stub in `service.py` (imports `contract`, `runner`, `protocol`,
+  `scan_input.check_size` and `scan_input.sniff`, `tesseract.probe` for health; never Pillow):
+  - `read_scan(request, *, limits=DEFAULT_LIMITS, resolve=shutil.which, worker_argv=None) -> OcrResult`:
+    `start = monotonic()`; `route = route_engine(...)`; `check_size`; `fmt = sniff(...)`;
+    `tools = resolve_tools(resolve)` (Tesseract `None` raises `OcrEngineUnavailable("tool_missing")`);
+    `with TemporaryDirectory(prefix="afi-ocr-") as wd`: write `in.bin` and `request.json`
+    (`seconds_left = deadline_s - (monotonic() - start)`); start the worker
+    (`worker_argv` or `[sys.executable, "-I", str(worker.py path), wd]`) with `new_group=True`;
+    `wait_or_kill(group=True, timeout_s=seconds_left_now, step="deadline")`; `read_answer(wd, limits.result_bytes)`;
+    a `WorkerError` becomes its exception; a non-zero exit with no answer is
+    `OcrEngineFailed("tool_failed")`; build `OcrResult(engine=route.engine, level=route.level, ...)`.
+  - One log line per call (`logging.getLogger(__name__)`): INFO on success (`reference`, `format`,
+    `pages`, `bytes`, `engine`, `confidence`, `duration_ms`), WARNING on an `OcrError` (`reference`,
+    class name, code, `duration_ms`); never `exc_info`, text or a path. Any other exception is logged
+    by class name and re-raised as `OcrEngineFailed("tool_failed")` from `None`.
+  - `health() -> ModuleHealth`: never raises; probes in a fresh temporary directory with
+    `probe_timeout_s` each (15 s worst case, outside any read); `ok` with
+    `{"engine": "tesseract", "version": ..., "languages": ["ara", "fra"], "pdf": True}` when Tesseract
+    with `ara` and `fra`, `pdfinfo` and `pdftoppm` are found; otherwise `degraded` with
+    `{"missing": [...]}`, never `down`; a successful probe is cached for the process life.
+- **Tests, no system package** (fake tools, fake worker scripts, plain Pillow images):
+  - `test_service.py`: `test_result_engine_and_level_follow_the_route`,
+    `test_every_result_records_engine_version_languages_and_confidence` (multi-page TIFF; result fields
+    and every page's confidence), `test_temp_dir_removed_on_every_outcome` (success, rejection, timeout,
+    tool failure, worker crash; `tempfile.tempdir` patched to a fresh directory, empty afterwards),
+    `test_nothing_written_outside_the_temp_dir`, the four deadline tests of R5a,
+    `test_oversized_worker_answer_is_unreadable`, `test_hostile_inputs_end_in_documented_errors`
+    (empty, oversize, GIF, truncated PNG, bomb header, too many TIFF frames, a PDF whose fake `pdfinfo`
+    fails, a worker that exits 1 with no answer), `test_missing_tool_or_language_is_unavailable`,
+    `test_health_degraded_without_tools_and_ok_with_fakes`.
+  - `test_guarantees.py`: `test_read_scan_never_calls_inference_at_any_level`,
+    `test_ocr_source_has_no_model_or_network_client`, `test_no_shell_anywhere`,
+    `test_parent_opens_no_socket_during_a_read`, `test_no_logger_carries_scan_content`,
+    `test_parent_modules_never_import_pil`, `test_instruction_text_in_a_scan_is_returned_as_data`
+    (fake Tesseract returns an instruction and a fake untrusted-data delimiter: returned verbatim,
+    `trust == "untrusted"`, `for_model()` neutralises the delimiter). The exact assertions are in the
+    Approach rules R1, R2, R7 and R8.
+- **Container tests** (`test_end_to_end_tools.py`, all packages):
+  `test_real_french_and_arabic_scan_end_to_end` (a rendered PNG and a two-page PDF; engine, version,
+  languages, confidence present; text close to the rendered sentences),
+  `test_no_logger_carries_scan_content_with_real_tools` (R7 with real Pillow, Poppler and Tesseract;
+  PDF Info marker and the marker rendered as page text), `test_deadline_with_real_tools`
+  (`deadline_s=1` on a ten-page rendered PDF: `OcrTimeout` in under 3 s, temp root empty),
+  `test_health_ok_with_real_tools`.
+- **Done when:** `cd platform && lint-imports && pytest modules/ocr app -rs` is green locally and
   `pytest modules/ocr/tests/*_tools.py -rs` passes in the image with no skip.
 
 ## Dispatch waves
 
 | Wave | Units | Why these can run together |
 | --- | --- | --- |
-| 1 | U1, U2 | No dependency; U1 is `modules/ocr` and `pyproject.toml`, U2 is the Dockerfile, CI and a new ops test |
-| 2 | U3, U4, U5 | Each needs only U1; U3 and U4 add disjoint new files under `modules/ocr`, U5 edits `app/` and `README.md` |
-| 3 | U6, U7 | Both need U1, U3, U4; disjoint new files (`scan_input.py`, `tesseract.py` and their tests) |
-| 4 | U8 | Needs U6 and U7; rewrites `service.py` (created by U1, untouched since) |
+| 1 | U1, U2 | No dependency; U1 is new files under `modules/ocr`, U2 is `pyproject.toml`, Dockerfile, CI and a new ops test |
+| 2 | U3, U4, U5 | Need U1 (and U2's Pillow for U4); disjoint files: `runner.py`/`protocol.py`, test support, `app/` and `README.md` |
+| 3 | U6, U7 | Both need U1, U3, U4; disjoint new files |
+| 4 | U8 | Needs U3, U6, U7 |
+| 5 | U9 | Needs U8; rewrites `service.py` (created by U1, untouched since) |
 
-Before wave 2, the dispatching session reinstalls the platform package (`pip install -e ".[dev]"`) so
-Pillow from U1 is present. From wave 2 on, after each wave, the dispatcher builds the branch's platform
-image and runs `pytest modules/ocr/tests/*_tools.py -rs` inside it (with `[dev]` installed in the
-container).
+After wave 1 the dispatching session reinstalls the platform package (`pip install -e ".[dev]"`) so
+Pillow is present. From wave 2 on, after each wave, it builds the branch's platform image and runs
+`pytest modules/ocr/tests/*_tools.py -rs` inside it (with `[dev]` installed in the container).
 
 ## Test strategy
 
-- **Three points of truth.** The rules R1 to R8 above are the spec; each names the test that breaks
-  when the rule is broken; the code is written against those names. Thresholds (`LOW_CONFIDENCE`,
-  `ARABIC_SCRIPT_SHARE`, every limit) have tests on both sides of the boundary.
-- **No network, no model, no real scan.** Every scan is made by `tests/synthetic.py` (blank and pattern
-  pages, or invented sentences that say they are fictitious). No test calls a model: the OCR source
-  never mentions `inference`, and the guarantee test patches every inference function to fail.
-- **Two sets.** Most tests use `fake_tools` (executable stand-ins written to a test directory) and
-  plain Pillow images, and need no system package: routing, bounds, errors, temp files, logs, deadline,
-  measures. The `*_tools.py` files (U4, U6, U7, U8) need Tesseract with `ara` and `fra`, Poppler, raqm
-  and the fonts: reading quality, real PDF rendering, the socket audit with real tools.
-- **Where each set runs.** The build machine has none of the system packages and no passwordless
-  sudo: there the `*_tools.py` tests skip with a reason. The dispatcher runs them inside a container
-  built from the branch's platform image. In CI (`AFI_TESTS_FORBID_SKIPS=1`) U2 installs the packages
-  and the skip gate fails any skip, so nothing skips. None of these tests is marked `afi_data`.
-- **Commands.** From `platform/`: `lint-imports`; `pytest modules/ocr app ops_tests -rs`; then the
-  full `pytest -rs`. In the image: `pytest modules/ocr/tests/*_tools.py -rs`, then the full suite.
-- **Not deterministic across distributions.** The image (Debian bookworm) and the CI runner (Ubuntu)
-  ship different Tesseract builds. Quality tests use bounds (CER, confidence ordering), never exact
-  text or exact confidences; exact values are only asserted on handcrafted TSV.
-- **Data-dependent tests:** none.
+- **Three points of truth.** Rules R1 to R9 are the spec; each names the test that breaks when the rule
+  breaks. Thresholds (`LOW_CONFIDENCE`, `ARABIC_SCRIPT_SHARE`, every limit) have tests on both sides.
+- **Tests that can fail.** The R7 log test carries its own control (the same marked TIFF does leak in
+  the test process), the deadline tests each slow down one component, the memory test spies on reads,
+  and the socket test claims only the parent process, which its audit hook can see.
+- **No network, no model, no real scan.** Every scan is made by `tests/synthetic.py`. No test calls a
+  model.
+- **Two sets.** Most tests use fake tools and plain Pillow images and need no system package. The
+  `*_tools.py` files (U4, U6, U7, U9) need Tesseract with `ara` and `fra`, Poppler, raqm and the fonts.
+- **Where each set runs.** On the build machine the `*_tools.py` tests skip with a reason; the
+  dispatcher runs them in a container built from the branch's image; in CI (`AFI_TESTS_FORBID_SKIPS=1`)
+  U2 installs the packages and the skip gate fails any skip. None is marked `afi_data`.
+- **Commands.** From `platform/`: `lint-imports`; `pytest modules/ocr app ops_tests -rs`; full
+  `pytest -rs`. In the image: `pytest modules/ocr/tests/*_tools.py -rs`, then the full suite.
+- **Timing tests.** Deadline tests assert an upper bound with a margin (`< 3.0` s for a 1 s deadline
+  and 2 s grace) and use 30 s sleeps, so a slow CI runner cannot turn a broken bound into a pass.
+- **Not deterministic across distributions.** Debian (image) and Ubuntu (CI) ship different Tesseract
+  builds: quality tests use bounds, never exact text or confidences.
 
 ## Edge cases
 
 - Empty bytes; exactly `max_bytes`; one byte over.
-- A valid magic with garbage after it; a file whose name says PDF but whose bytes are PNG (the name is
-  never seen: only bytes are passed).
-- A PNG header declaring huge dimensions with a tiny body (decompression bomb); exactly
-  `max_side_px` and `max_page_pixels`; a 1 × 1 image.
+- A valid magic with garbage after it; the name of a file is never seen (only bytes are passed).
+- A PNG header declaring huge dimensions with a tiny body; exactly `max_side_px` and `max_page_pixels`;
+  a 1 × 1 image.
 - Multi-page TIFF at `max_pages` and `max_pages + 1`; an animated PNG; a JPEG with an EXIF rotation.
-- PDF with zero pages, `max_pages + 1` pages, encrypted (pdfinfo fails: `malformed`), truncated.
-- A blank page (no word: confidence 0.0, `empty`, `needs_review`); a page of only digits (`script = none`).
+- PDF with zero pages, `max_pages + 1` pages, encrypted (pdfinfo fails: `malformed`), truncated, or
+  with huge metadata (`pdfinfo` output above `tool_output_bytes`: `unreadable_output`).
+- Metadata carrying text (TIFF tags, PNG text, XMP, EXIF, JPEG comment, PDF Info): never logged (R7).
+- A blank page; a page of only digits (`script = none`); exactly 4/5 and 1/5 Arabic letters.
 - A page whose text exceeds `max_page_chars` (cut, `truncated`).
-- Mixed Arabic and French on one page; a request for `("fra",)` only.
-- `document_type` public but `level` undeclared (confidential); `level` public with a confidential
-  `document_type` (confidential); unknown `document_type` (confidential). Every one of them, and a
-  plain public scan, is read by Tesseract with no inference call.
-- Tesseract present but `ara` missing (`language_data_missing`); Poppler missing for a PDF
-  (`tool_missing`), while images still work.
-- The deadline running out between pages; a tool hanging; a tool writing to stderr.
+- A tool or the worker writing past `worker_file_bytes` or allocating past `worker_memory_bytes`.
+- The deadline expiring during the probe, a decode, a tool, or between pages.
+- `document_type` public with level undeclared (confidential); level public with a confidential type
+  (confidential); unknown type (confidential). All read by Tesseract, no inference call.
+- Tesseract present but `ara` missing; Poppler missing (PDF fails `tool_missing`, images still work).
 
 ## Project rules
 
-- **Numbers from code.** Confidence, `needs_review`, script and every limit are computed by code
-  (`tesseract.py`, `scan_input.py`), with boundary tests. OCR text is never parsed for a deadline,
-  amount or threshold; the result has no field for one (`test_result_fields_are_text_and_measures_only`).
-- **Humans decide.** Nothing is decided here; `needs_review` and the untrusted mark tell a later screen
-  that a person must check the text. No award, approval, signature, notification or payment path.
-- **Data protection.** No model call at all, for any level (R1); nothing leaves the platform. Scan
-  content never reaches a log or an error (R7). The level travels on the result so a later consumer
-  labels OCR text correctly for the inference gate. Personal data in OCR text is the consumer's to
-  redact before any model call (`guards.redact_personal_data`), stated in the contract docstring.
-- **Documents are data.** `trust="untrusted"` and `for_model()` wrapping (R4).
-- **Cross-module imports.** `modules.ocr` imports only `modules.guards.contract` and `kernel`;
-  `modules.ocr` is added to the independence contract; its tests import `modules.inference.contract`
-  only to patch it (allowed by `ignore_imports = ["modules.** -> modules.*.contract"]`).
+- **Numbers from code.** Confidence, `needs_review`, script and every limit are computed by code with
+  boundary tests; OCR text is never parsed for a deadline, amount or threshold, and the result has no
+  field for one.
+- **Humans decide.** `needs_review` and the untrusted mark tell a later screen that a person checks the
+  text. No award, approval, signature, notification or payment path.
+- **Data protection.** No model call at all, for any level (R1); scan bytes reach only local processes
+  the platform starts (R2); scan content and metadata never reach a log or an error (R7). The level
+  travels on the result for later consumers. Personal data in OCR text is the consumer's to redact
+  before any model call, stated in the contract docstring.
+- **Documents are data.** R8.
+- **Cross-module imports.** `modules.ocr` imports only `modules.guards.contract` and `kernel`; it is
+  added to the independence contract; its tests import `modules.inference.contract` only to patch it.
 - **No API key, nothing in `.env`.** No new setting; limits are contract constants.
-- **Citations, languages.** No legal statement and no user-facing text are produced (no screen); the
-  README row is in French.
+- **Citations, languages.** No legal statement or user-facing text; the README row is in French.
 
 ## Interaction surface
 
-- **New contract consumers.** None today; #59 (tender-file check) is the planned consumer.
-- **Module boundaries.** New edge `modules.ocr -> modules.guards.contract` (`label_document`,
-  `wrap_untrusted`). `lint-imports` must pass with `modules.ocr` in the independence list.
-- **Inference.** Not touched (ruling on Q1), so no merge risk with #13's changes to inference.
-- **Schema.** New schema `ocr` with only the root revision `ocr_0001` (required by
-  `app/tests/test_schema_isolation.py:160-171`); no table, so `kernel/tests/test_migrations_all.py`
-  needs no edit (`:35`). The `migrate` service creates the empty schema.
-- **Routes and roles.** Only `GET /health/ocr` (public, like every module health route). No other route,
-  so no role decision.
+- **New contract consumers.** None today; #59 is the planned consumer.
+- **Module boundaries.** New edge `modules.ocr -> modules.guards.contract`. `lint-imports` must pass.
+- **Inference.** Not touched (ruling on Q1): no merge risk with #13's inference changes.
+- **Processes.** Each `read_scan` starts one Python worker (about 30 to 60 MB before decoding) plus
+  tool processes, sequentially. Concurrency is the caller's: N concurrent reads cost up to N times
+  `worker_memory_bytes` of address space. A future upload path should run reads in the Celery worker
+  with bounded concurrency (noted for #59).
+- **Container PID 1.** In the image, PID 1 is uvicorn or celery, which do not reap reparented
+  grandchildren; the parent always `wait()`s its worker, and tools are reaped by the worker or, after a
+  group kill, become short-lived zombies. Acceptable; a `tini` init is an ops follow-up if zombies
+  accumulate.
+- **Schema.** New schema `ocr` with only the root revision `ocr_0001`; no table, so
+  `kernel/tests/test_migrations_all.py` needs no edit (`:35`).
+- **Routes and roles.** Only `GET /health/ocr` (public, like every module health route).
 - **Health and readiness.** `ocr` reports `degraded`, never `down`, when a tool is missing, so a host
-  without Tesseract keeps a ready API (`app/readiness.py:20`). `/health` then reads `degraded`; the
-  integration test `app/tests/test_api.py::test_health_ok_with_synthetic_data` expects `ok`, which holds
-  in CI and in the image (tools installed) but not on a host without them (the build machine: that
-  test needs PostgreSQL anyway and runs in CI).
+  without Tesseract keeps a ready API (`app/readiness.py:20`); `/health` then reads `degraded`, and
+  `app/tests/test_api.py::test_health_ok_with_synthetic_data` (integration, expects `ok`) holds in CI
+  and the image only.
 - **Image.** Larger by the Tesseract, language data, Poppler and font packages (roughly 40 to 60 MB).
-  The `images` CI job builds it and runs the smoke test; `build-images.sh` layer checks
-  (`password|secret|token|api_key`) are not triggered by the new `RUN`.
-- **Shared files other sessions also touch** (concurrent work on #13 voice, #25 Dalila import, #48 legal
-  corpus, #31 Dalila sources, #111 language wiring): `platform/pyproject.toml` (dependencies and
-  independence list), `platform/Dockerfile` (#13 may add audio packages in the same place: merge the
-  apt lists into one `RUN` on conflict), `.github/workflows/tests.yml`, `platform/app/api.py`,
-  `platform/app/access.py`, `platform/app/tests/test_access.py` (the count line changes on every
-  merge: recompute, do not take either side), `README.md`. Not touched: anything under
-  `platform/modules/inference`, `registry.yaml`, `kernel/config.py`, `.env.example`,
+  The `images` CI job builds it and runs the smoke test.
+- **Shared files other sessions also touch** (#13, #25, #48, #31, #111): `platform/pyproject.toml`,
+  `platform/Dockerfile` (#13 may add audio packages in the same place: merge the apt lists into one
+  `RUN` on conflict), `.github/workflows/tests.yml`, `platform/app/api.py`, `platform/app/access.py`,
+  `platform/app/tests/test_access.py` (the count line changes on every merge: recompute it),
+  `README.md`. Not touched: `platform/modules/inference/**`, `kernel/config.py`, `.env.example`,
   `kernel/tests/test_config.py`, `kernel/tests/test_migrations_all.py`.
-- **Events and jobs.** None: `read_scan` is synchronous and in-process; a future upload path may run it
-  in the Celery worker (the image is shared, so the worker has the tools).
+- **Events and jobs.** None.
 - **Screens.** None.
 
 ## Risks and open questions
 
-- **Decided, Q1 (project owner, recorded on the issue):** Tesseract reads every scan, whatever its
-  level; the vision model for public documents moves to a follow-up issue; no change to `inference`
-  in this issue. (The owner first chose to extend inference here, then reversed it before any plan
-  edit.) The issue's Done-when is delivered in its strongest form: no scan leaves the platform (R1).
-- Non-blocking: PDF input is included (scans usually arrive as PDF), through Poppler subprocesses.
-  If PDF should wait, U6's PDF branch, its container tests and `poppler-utils` are dropped and the rest
-  stands.
-- Non-blocking: the reading-quality bounds (CER ≤ 0.05 French, ≤ 0.20 Arabic on clean synthetic pages)
-  are first estimates; if the measured value misses them, the implementer reports it rather than
-  loosening the bound, and the planner decides.
-- Non-blocking: no audit-trail event is written per OCR call (no actor at contract level); the consumer
-  (#59) records its own action.
-- Non-blocking: the `*_tools.py` tests cannot run on the build machine; they are proven only in the
-  image and in CI.
+- **Decided, Q1 (project owner, recorded on the issue):** Tesseract reads every scan whatever its
+  level; the vision model moves to a follow-up issue; no change to `inference` here. (The owner first
+  chose to extend inference, then reversed it before any plan edit.)
+- **Residual risk, stated in R2:** child processes are not network-isolated by the kernel. The scan
+  reaches only Tesseract, Poppler and the platform's own Python, which have no network function for
+  local files; enforcing it (a network-less OCR sidecar, or a seccomp profile) is an ops follow-up, not
+  this issue.
+- Non-blocking: PDF input is included through Poppler subprocesses; dropping it removes U6's PDF
+  branch, its container tests and `poppler-utils`.
+- Non-blocking: CER bounds (≤ 0.05 French, ≤ 0.20 Arabic on clean synthetic pages) are first estimates;
+  a miss is reported, not loosened.
+- Non-blocking: `worker_memory_bytes = 2 GiB` is an estimate for Tesseract `ara+fra` on a 12 MP page;
+  if a real-tool container test fails on memory, the planner raises it.
+- Non-blocking: no audit-trail event per OCR call; the consumer records its own action.
 - Open blocker issues: none (#6 is closed and merged).
 
 ## Verification
 
 1. From `platform/`: `lint-imports`, then `pytest -rs` (the `*_tools.py` files skip with a reason on
    the build machine).
-2. Image: `docker build -f platform/Dockerfile -t afi-platform:dev .`; inside a container with `[dev]`
+2. Image: `docker build -f platform/Dockerfile -t afi-platform:dev .`; in a container with `[dev]`
    installed, `tesseract --list-langs` lists `ara` and `fra`, `pytest modules/ocr/tests/*_tools.py -rs`
    passes with no skip, then the full suite with `AFI_TESTS_FORBID_SKIPS=1`. `docker compose up`, then
    `curl localhost:8000/health/ocr` returns `ok` with version and languages.
-3. In the container, a Python one-liner renders a fictitious Arabic page with `tests/synthetic.py`
-   and calls `modules.ocr.contract.read_scan(ScanRequest(content=..., level=None))`: the result has
-   engine `tesseract`, level `confidential`, languages `("ara", "fra")` and a confidence.
-4. A regression after merge shows as: `/health/ocr` `degraded` in the image (tools missing), a CI skip
-   failure in `modules/ocr`, or `lint-imports` / the source-scan test failing because `ocr` gained an
-   import of `inference`.
+3. In the container, render a fictitious Arabic page with `tests/synthetic.py` and call
+   `modules.ocr.contract.read_scan(ScanRequest(content=..., level=None))`: engine `tesseract`, level
+   `confidential`, languages `("ara", "fra")`, a confidence; `ls /tmp` shows no `afi-ocr-*` left.
+4. A regression after merge shows as `/health/ocr` `degraded` in the image, a CI skip failure in
+   `modules/ocr`, a source-scan test failing because `ocr` gained an import of `inference` or Pillow in
+   the parent, or a deadline test exceeding its bound.
 
 ## Out of scope
 
@@ -736,6 +820,7 @@ container).
     public for every model, image carried by digest through adapters, egress record and cache key, a
     registry task) and a vision route in `ocr` chosen by code for public documents only, with
     Tesseract as the fallback.
+- Kernel-level network isolation of the OCR tools (ops follow-up, see Risks).
 - Any upload route or screen; tender-file checking (#59); zone-specification extraction (Dalila).
 - Extracting dates, amounts, names or any value from OCR text.
 - Layout analysis, tables, handwriting, other languages than Arabic and French.
@@ -744,4 +829,45 @@ container).
 
 ## Design review
 
-To be filled after the Codex audit and red team.
+Round 1, Codex `gpt-6.1-sol`, effort `max`, read-only, on commit `c8a52e4`.
+
+- **Audit verdict:** SOUND WITH FIXES
+- **Red team verdict:** DO NOT IMPLEMENT (one blocker)
+- **Raised and fixed:**
+  - *Blocker (red team): confidential metadata leaks through Pillow's own DEBUG logging* (TIFF
+    `Artist`); controlling the service logger did not stop it and the PNG-chunk test missed it. Fixed
+    by design, not by a logger setting: the parent never parses a scan or imports Pillow; all parsing
+    runs in a separate worker process with logging disabled and stdout and stderr sent to `/dev/null`
+    (Approach, "Two processes"). R7 now covers every logger in the platform process, with
+    `test_no_logger_carries_scan_content` at root DEBUG over TIFF, PNG, XMP, EXIF, JPEG comment and
+    (in the container) PDF Info and rendered pixels, its own control step, and
+    `test_parent_modules_never_import_pil`.
+  - *Major (both): stdout buffered by `communicate()` before the cap.* No pipe is read any more: child
+    stdout goes to a file, stderr to `/dev/null`; files are read by `read_capped` (stat, then at most
+    cap + 1 bytes); `RLIMIT_FSIZE` and `RLIMIT_AS` bound what a tool can write or allocate. R5b and its
+    tests, including a spy on read sizes.
+  - *Major (both): parent audit hook cannot see tool subprocesses; proxy removal does not prohibit
+    networking.* The claim is removed. R2 states what is guaranteed (no socket from the platform
+    process, an allowlist of local executables by absolute path, no shell, a five-key environment) and,
+    explicitly, what is not (kernel network isolation of the children), with an ops follow-up. The
+    socket test now claims only the parent.
+  - *Major (both): the whole-call deadline was unsupported* (in-process Pillow could not be timed out;
+    probes had their own 5 s each outside the deadline). All decoding and the probes now run in the
+    worker, whose process group the parent kills at `deadline_s`; R5a states the formula once
+    (`deadline_s + kill_grace_s`) and four tests each slow one component (probe, page preparation, a
+    tool, the worker itself), plus a real-tool deadline test.
+  - *Major (audit): per-page engine and languages contradicted the field-set test.* R4 now says engine,
+    engine version and languages are result fields (one engine and one language set per result) and
+    each page records its confidence; the field-set test pins exactly that.
+  - *Minor (both): `1 - 0.8` float boundary.* `script_of` compares integer counts through `Fraction`;
+    tests pin 1/5 and 4/5 exactly.
+  - *Minor (audit): U1 had seven files.* `pyproject.toml` moved to U2; U1 has six files, two of them
+    empty `__init__.py`. The worker split also produced U8 (worker) and U9 (service); waves re-derived.
+- **Raised and rejected:** none rejected outright. One dispatcher suggestion was implemented
+  differently: instead of reading child pipes incrementally with a byte cap, no pipe is read at all
+  (files plus `RLIMIT_FSIZE` plus `read_capped`), which bounds both memory and disk. Running the tools
+  without a network namespace was considered and rejected because it needs privileges the default
+  container profile does not grant, so its test would skip or fail in CI.
+- **Could not be checked:** OCR accuracy, the image build, the worker's real memory use under
+  `RLIMIT_AS`, and Pillow's exact logging behaviour on the CI Pillow version (the control step in
+  `test_tiff_marker_reaches_pillow_debug_log` turns a change there into a visible failure).
