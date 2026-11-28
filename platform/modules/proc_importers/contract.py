@@ -43,6 +43,25 @@ def write_synthetic_dataset(data_dir: Path, as_of: date | None = None) -> Synthe
     return SyntheticDataset(data_dir=data_dir, as_of=as_of, tender_lots=lots, plan_items=items)
 
 
+class DemoDataset(BaseModel):
+    out_dir: Path
+    tender_lots: int
+    plan_items: int
+    awardees_replaced: int           # distinct awardee names replaced by "Titulaire A", "Titulaire B"...
+    amounts_rounded: int             # amounts and estimates rounded to two significant figures
+
+
+def write_demo_dataset(source_clean: Path, out_dir: Path) -> DemoDataset:
+    """Build the pseudonymised demo set (#44) from AFI's real clean JSON: awardee names replaced by labels,
+    amounts and estimates rounded, every row labelled "démo". Refuses AFI's own folders and a non-empty
+    out_dir/clean. Raises DemoLeak (modules.proc_importers.demo) and keeps nothing if a real name remains.
+    The output belongs outside git (data/rassed/demo/ is ignored)."""
+    from modules.proc_importers import demo
+    r = demo.write_demo_dataset(source_clean, out_dir)
+    return DemoDataset(out_dir=r.out_dir, tender_lots=r.tender_lots, plan_items=r.plan_items,
+                       awardees_replaced=r.awardees_replaced, amounts_rounded=r.amounts_rounded)
+
+
 def health() -> ModuleHealth:
     from modules.proc_importers.service import health as _health
     return _health()
