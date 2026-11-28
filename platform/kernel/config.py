@@ -185,6 +185,9 @@ class Settings(BaseSettings):
     legal_store: Literal["db", "memory"] = Field("db", validation_alias="LEGAL_STORE")
     rules_store: Literal["db", "memory"] = Field("db", validation_alias="RULES_STORE")
     as_of: date | None = Field(None, validation_alias=AliasChoices("AS_OF", "RASSED_AS_OF"))  # None = today
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = Field("INFO", validation_alias="AFI_LOG_LEVEL")
+    telemetry_traces: Literal["none", "console", "otlp"] = Field("none", validation_alias="AFI_TELEMETRY_TRACES")
+    telemetry_metrics: Literal["none", "console", "otlp"] = Field("none", validation_alias="AFI_TELEMETRY_METRICS")
     rassed: RassedSettings = Field(default_factory=RassedSettings)
     inference: InferenceSettings = Field(default_factory=InferenceSettings)
 
@@ -229,7 +232,6 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     for legacy, neutral in legacy_env_names(os.environ):
-        msg = f"{legacy} is deprecated, use {neutral}"
-        warnings.warn(msg, DeprecationWarning, stacklevel=2)
-        log.warning(msg)
+        warnings.warn(f"{legacy} is deprecated, use {neutral}", DeprecationWarning, stacklevel=2)
+        log.warning("%s is deprecated, use %s", legacy, neutral)
     return Settings()

@@ -9,8 +9,8 @@ from opentelemetry import context as otel_context
 from opentelemetry import trace
 from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
 
-MINTED_ID_PATTERN = re.compile(r"^[0-9a-f]{32}$")
-TRACEPARENT_PATTERN = re.compile(r"^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$")
+MINTED_ID_PATTERN = re.compile(r"^[0-9a-f]{32}\Z")  # \Z, not $: $ would also accept a trailing newline
+TRACEPARENT_PATTERN = re.compile(r"^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}\Z")
 
 REQUEST_ID_KEY = "afi_request_id"
 TRACEPARENT_KEY = "traceparent"
