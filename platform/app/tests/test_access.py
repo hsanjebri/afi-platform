@@ -180,7 +180,8 @@ _READ = frozenset({
 _PLAN = frozenset({"procurement_officer", "committee_secretariat", "director_general"})
 _HEALTH = ("inference", "language", "voice", "retrieval", "guards", "identity", "audit", "insights",
            "proc_importers", "proc_rules", "proc_legal", "proc_contracts", "proc_or", "proc_drafts",
-           "proc_execution", "proc_assistant", "dalila_data", "proc_watch", "dalila_sources")
+           "proc_execution", "proc_assistant", "dalila_data", "proc_watch", "dalila_sources",
+           "dalila_ontology")
 LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("GET", "/"): "public",
     ("GET", "/health"): "public",
@@ -248,9 +249,9 @@ LITERAL_ROLE_ROUTES = [
 
 def test_literal_matrix_equals_policy():
     assert set(ROLES) == _ALL_BUSINESS | {"super_admin"}
-    # 22 public: "/", "/health", "/ready", 19 modules; then the briefing: 1; then tender location (#51): 2,
+    # 23 public: "/", "/health", "/ready", 20 modules; then the briefing: 1; then tender location (#51): 2,
     # plan matching (#52): 3; regulatory watch: 2 routes; dalila sources: 5; legal assistant: 1
-    assert len(LITERAL_MATRIX) == 22 + 1 + 2 + 2 + 1 + 6 + 2 + 6 + 1 + 2 + 9 + 5 + 2 + 3 + 3 + 1 + 2 + 5 + 1  # legal corpus: 3 read routes; Rassed dashboard: 1 read route
+    assert len(LITERAL_MATRIX) == 23 + 1 + 2 + 2 + 1 + 6 + 2 + 6 + 1 + 2 + 9 + 5 + 2 + 3 + 3 + 1 + 2 + 5 + 1  # legal corpus: 3 read routes; Rassed dashboard: 1 read route
     assert set(LITERAL_MATRIX) == set(POLICY)
     for key, expected in LITERAL_MATRIX.items():
         assert POLICY[key] == expected, key

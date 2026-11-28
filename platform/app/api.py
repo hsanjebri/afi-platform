@@ -39,6 +39,8 @@ MODULES = [
     "dalila_data",
     # Dalila (sources reader)
     "dalila_sources",
+    # Dalila (ontology)
+    "dalila_ontology",
 ]
 
 log = logging.getLogger(__name__)
