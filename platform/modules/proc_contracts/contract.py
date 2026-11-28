@@ -59,6 +59,11 @@ class TenderLot(BaseModel):
     status: TenderStatus
     days_left_to_j120: int | None = None    # snapshot at import date
     board_after_j120: bool = False
+    # where the tender is (#51): proposed by code from the object, or validated by a person; see locations.py
+    zone: str | None = None
+    governorate: str | None = None
+    directorate: str | None = None           # in none of AFI's files: set by a person only
+    location_status: Literal["validated", "proposed", "none"] = "none"
 
     @staticmethod
     def from_clean_rows(rows: list[dict[str, Any]]) -> list["TenderLot"]:
@@ -100,10 +105,15 @@ class PlanItem(BaseModel):
         return items
 
 
-def list_tenders(status: str | None = None) -> list[TenderLot]:
-    from modules.proc_contracts.service import repository
-    lots = repository().list_lots()
-    return [t for t in lots if status is None or t.status == status]
+LocationStatus = Literal["validated", "proposed", "none"]
+
+
+def list_tenders(status: str | None = None, zone: str | None = None, governorate: str | None = None,
+                 directorate: str | None = None, location_status: LocationStatus | None = None) -> list[TenderLot]:
+    """Every lot with its location filled in (validated by a person, else proposed from the object).
+    Each filter is an exact match on the filled-in value; None means no filter."""
+    from modules.proc_contracts import service
+    return service.list_tenders(status, zone, governorate, directorate, location_status)
 
 
 def get_tender(n: int) -> list[TenderLot]:
@@ -188,6 +198,49 @@ def record_event(event: LifecycleEvent) -> RecordedEvent:
 def list_events(lot_id: str | None = None) -> list[RecordedEvent]:
     from modules.proc_contracts import service
     return service.list_events(lot_id)
+
+
+# ---- tender location: zone, governorate, directorate (#51) -----------------
+class LocationRejected(ValueError):
+    """The location change breaks a rule (not confirmed, unknown tender, nothing set...). Nothing was written."""
+
+
+class LocationChange(BaseModel):
+    """What a person validates for one tender (all its lots). The agent prepares, a human decides (BF18)."""
+    n: int
+    zone: str | None = None
+    governorate: str | None = None
+    directorate: str | None = None
+    by: str                          # the person who validates
+    confirmed: bool = False          # must be True
+    note: str | None = None
+
+
+class TenderLocation(BaseModel):
+    """One validation, append-only: the latest row of a tender is its location; earlier rows are its history."""
+    id: int | None = None
+    n: int
+    zone: str | None = None
+    governorate: str | None = None
+    directorate: str | None = None
+    proposed_zone: str | None = None         # what code read from the object when the person decided
+    proposed_governorate: str | None = None
+    validated_by: str
+    validated_at: datetime
+    note: str | None = None
+
+
+def set_tender_location(change: LocationChange) -> TenderLocation:
+    """Validate or correct the location of tender n. Appends a row (nothing is overwritten) and writes
+    an audit entry. Raises LocationRejected or ReadOnlyStore."""
+    from modules.proc_contracts import service
+    return service.set_tender_location(change)
+
+
+def location_history(n: int) -> list[TenderLocation]:
+    """Every validation of tender n, oldest first (empty when never validated)."""
+    from modules.proc_contracts import service
+    return service.location_history(n)
 
 
 # ---- alerts (J-milestones of offer validity, legal deadlines) ---------------

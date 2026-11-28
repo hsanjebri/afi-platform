@@ -7,7 +7,7 @@ import logging
 from datetime import UTC, datetime
 
 from modules.audit import contract as audit
-from modules.proc_contracts.contract import AlertHistoryEntry, RecordedEvent, StoredAlert
+from modules.proc_contracts.contract import AlertHistoryEntry, RecordedEvent, StoredAlert, TenderLocation
 
 logger = logging.getLogger(__name__)
 
@@ -25,6 +25,10 @@ def alert_history_key(history_id: int) -> str:
 
 def step_key(event_id: int) -> str:
     return f"proc_contracts.step_recorded:{event_id}"
+
+
+def location_key(location_id: int) -> str:
+    return f"proc_contracts.location_validated:{location_id}"
 
 
 def _utc(moment: datetime) -> datetime:
@@ -74,6 +78,21 @@ def step_event(rec: RecordedEvent) -> audit.AuditEvent:
         validation=audit.Validation(by=rec.recorded_by, at=at, decision="confirmed"),
         details={"event_id": rec.id, "step": rec.step, "on": on, "previous": previous,
                  "correction": rec.correction, "flags": list(rec.flags), "has_note": bool(rec.note)})
+
+
+def location_event(loc: TenderLocation) -> audit.AuditEvent:
+    """A person validated where a tender is (#51). The proposal read by code sits beside the decision."""
+    at = _utc(loc.validated_at)
+    return audit.AuditEvent(
+        dedupe_key=location_key(loc.id), at=at, actor=loc.validated_by, actor_kind="user", module=MODULE,
+        action="proc_contracts.location_validated", target=f"tender:{loc.n}",
+        sources=[audit.SourceRef(kind="record", ref=f"tender:{loc.n}")],
+        calculation=audit.Calculation(
+            name="proc_contracts.locate", version=CODE_VERSION, inputs={"tender": loc.n},
+            output={"zone": loc.proposed_zone, "governorate": loc.proposed_governorate}),
+        validation=audit.Validation(by=loc.validated_by, at=at, decision="confirmed"),
+        details={"location_id": loc.id, "zone": loc.zone, "governorate": loc.governorate,
+                 "directorate": loc.directorate, "has_note": bool(loc.note)})
 
 
 def write(event: audit.AuditEvent) -> audit.AuditEvent:

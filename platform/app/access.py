@@ -35,6 +35,8 @@ POLICY: dict[tuple[str, str], Rule] = {
     ("POST", "/auth/logout"): ANY_SESSION,
     ("POST", "/admin/invitations"): frozenset({"super_admin"}),
     ("GET", "/tenders"): READ_TENDERS,
+    ("PUT", "/tenders/{n}/location"): frozenset({"procurement_officer"}),
+    ("GET", "/tenders/{n}/location/history"): READ_TENDERS,
     ("GET", "/alerts"): READ_TENDERS,
     ("GET", "/tenders/{n}/alerts"): READ_TENDERS,
     ("GET", "/alerts/stored"): READ_TENDERS,
