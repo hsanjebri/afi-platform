@@ -15,14 +15,14 @@ def _lexicon(*patterns: str) -> re.Pattern[str]:
 
 
 _NATURES: dict[Nature, re.Pattern[str]] = {
-    "works": _lexicon("travaux", "أشغال"),
-    "supplies": _lexicon("fournitures?", "acquisitions?", "تزويد", "اقتناء"),
+    "works": _lexicon("travaux", "works", "أشغال"),
+    "supplies": _lexicon("fournitures?", "acquisitions?", "supplies", "supply", "goods", "تزويد", "اقتناء"),
     # "service" alone names an organisational unit ("service des marchés"): only unambiguous forms count
-    "services": _lexicon("prestations?", "marché de services?", r"services d(?:e|u|es)(?!\w)", r"services d'\w+", "خدمات"),
-    "studies": _lexicon("études?", "دراسة", "دراسات"),
+    "services": _lexicon("prestations?", "marché de services?", r"services d(?:e|u|es)(?!\w)", r"services d'\w+", "services", "خدمات"),
+    "studies": _lexicon("études?", "studies", "study", "consultancy", "consulting", "دراسة", "دراسات"),
 }
-_NON_IT = _lexicon("non informatiques?", "hors informatique", "غير إعلامية")
-_IT = _lexicon("informatiques?", r"télécom\w*", "logiciels?", "إعلامية", "اتصالات")
+_NON_IT = _lexicon("non informatiques?", "hors informatique", r"non[- ]it", r"non[- ]computer", "غير إعلامية")
+_IT = _lexicon("informatiques?", r"télécom\w*", "logiciels?", "computer", "software", "information technology", "ict", "إعلامية", "اتصالات")
 
 _TENDER_KINDS: dict[str, Nature] = {"works": "works", "study": "studies"}
 
