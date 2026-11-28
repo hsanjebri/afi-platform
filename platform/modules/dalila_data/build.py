@@ -353,6 +353,7 @@ def _parse_all(conn: Connection, build: _Build) -> None:
             build.issue("lots", lot["lot_id"], KIND_LOT_WITHOUT_FOOTPRINT)
 
     # zone references of lots and unmatched outlines, collisions withheld
+    lot_keys = {(l["zone_code"], l["lot_number"]) for l in lots if l["zone_code"] is not None}
     _withhold_collisions(
         build, "lots", lots,
         lambda l: None if l["zone_code"] is None else (l["zone_code"], l["lot_number"]),
@@ -366,6 +367,11 @@ def _parse_all(conn: Connection, build: _Build) -> None:
         else:
             _zone_ref(build, "lot_footprints", item, f"{item['zone_code_raw']}/{item['lot_number']}")
             unmatched.append(item)
+    # an unmatched outline whose normalised key is a lot's (matched outlines carry their lot's key) is a guess
+    for item in unmatched:
+        if item["zone_code"] is not None and (item["zone_code"], item["lot_number"]) in lot_keys:
+            item["zone_code"] = None
+            build.issue("lot_footprints", f"{item['zone_code_raw']}/{item['lot_number']}", "zone_ref_collision")
     _withhold_collisions(
         build, "lot_footprints", unmatched,
         lambda f: None if f["zone_code"] is None else (f["zone_code"], f["lot_number"]),

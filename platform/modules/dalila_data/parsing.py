@@ -32,6 +32,9 @@ ISSUE_KINDS: frozenset[str] = frozenset(
         "no_polygon",
         "no_outer_ring",
         "empty_ring",
+        "multiple_outer_rings",
+        "multiple_boundary_rings",
+        "empty_boundary",
         # value parsers
         "bad_flag",
         "bad_year",
@@ -174,12 +177,13 @@ def _children(element: ET.Element, name: str) -> list[ET.Element]:
     return [child for child in element if _local(child.tag) == name]
 
 
-def _boundary_ring(boundary: ET.Element) -> str | None:
-    """The `coordinates` text of the first LinearRing of a boundary element, None when absent."""
+def _boundary_rings(boundary: ET.Element) -> list[str]:
+    """The `coordinates` text of every LinearRing of a boundary element (an absent `coordinates` counts as empty)."""
+    rings = []
     for ring in _children(boundary, "LinearRing"):
-        for coordinates in _children(ring, "coordinates"):
-            return coordinates.text or ""
-    return None
+        coordinates = _children(ring, "coordinates")
+        rings.append((coordinates[0].text or "") if coordinates else "")
+    return rings
 
 
 def parse_kml(text: str | None) -> GeometryResult:
@@ -200,12 +204,19 @@ def parse_kml(text: str | None) -> GeometryResult:
         return _fail("no_polygon")
     parts: list[str] = []
     for polygon in polygons:
-        outer = [ring for boundary in _children(polygon, "outerBoundaryIs") if (ring := _boundary_ring(boundary)) is not None]
-        if not outer:
+        outer_boundaries = _children(polygon, "outerBoundaryIs")
+        if not outer_boundaries or not _boundary_rings(outer_boundaries[0]):
             return _fail("no_outer_ring")
-        rings = outer[:1] + [
-            ring for boundary in _children(polygon, "innerBoundaryIs") if (ring := _boundary_ring(boundary)) is not None
-        ]
+        if len(outer_boundaries) > 1:
+            return _fail("multiple_outer_rings")
+        rings: list[str] = []
+        for boundary in outer_boundaries + _children(polygon, "innerBoundaryIs"):
+            found = _boundary_rings(boundary)
+            if not found:
+                return _fail("empty_boundary")
+            if len(found) > 1:
+                return _fail("multiple_boundary_rings")
+            rings += found
         wkts: list[str] = []
         for ring in rings:
             if _blank(ring):

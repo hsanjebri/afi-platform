@@ -9,6 +9,7 @@ from kernel import migrations
 from kernel.db import db_available
 from kernel.testing import guarded_engine, temporary_database
 from modules.dalila_data import build
+from modules.dalila_data.adapters.imported import ImportedSchemaSource
 from modules.dalila_data.build import StagingError, content_digest, drop_staging, rebuild
 from modules.dalila_data.contract import SCHEMA
 from modules.dalila_data.staging import STAGING_SCHEMA
@@ -30,8 +31,30 @@ EXPECTED_ISSUES = {
 }
 
 
+@pytest.fixture(scope="module")
+def _shared_engine():
+    with temporary_database() as url:
+        engine = guarded_engine(url)
+        try:
+            migrations.upgrade(engine=engine)
+            yield engine
+        finally:
+            engine.dispose()
+
+
 @pytest.fixture
-def migrated_engine():
+def migrated_engine(_shared_engine):
+    """The module's migrated database, emptied before the test: no rows, no import history, no staging."""
+    drop_staging(_shared_engine)
+    with _shared_engine.begin() as conn:
+        tables = ", ".join(f"{SCHEMA}.{t}" for t in (*build.DATA_TABLES, "import_runs", "import_issues"))
+        conn.execute(text(f"TRUNCATE {tables}"))
+    return _shared_engine
+
+
+@pytest.fixture
+def isolated_engine():
+    """A database of its own, for the tests of atomicity: a failure there must not depend on a shared state."""
     with temporary_database() as url:
         engine = guarded_engine(url)
         try:
@@ -72,6 +95,12 @@ def _data(mutate=None):
     if mutate:
         mutate(data)
     return data
+
+
+def _lot_row(lot_id, zone, number):
+    row = copy.deepcopy(default_set()["lots"][0])
+    row.update(lot_id=str(lot_id), zone_id=zone, lot_num=number)
+    return row
 
 
 def _without(table, column, value):
@@ -213,6 +242,26 @@ def test_collision_of_unmatched_outlines_is_withheld(migrated_engine):
                                     "AND table_name = 'lot_footprints'") == 2
 
 
+def test_unmatched_outline_colliding_with_a_lot_is_withheld(migrated_engine):
+    def mutate(data):
+        data["lots"].append(_lot_row(40, "7", "X1"))
+        data["lots_kml"] += [
+            {"zone_id": "7", "lot_num": "X1", "lot_coordinates": "1.0,1.0 1.1,1.0 1.1,1.1 1.0,1.0"},    # exact match
+            {"zone_id": "007", "lot_num": "X1", "lot_coordinates": "1.0,1.0 1.1,1.0 1.1,1.1 1.0,1.0"},  # no match
+        ]
+    load_synthetic_staging(migrated_engine, _data(mutate))
+    report = rebuild(migrated_engine)
+    rows = dict(_rows(migrated_engine, f"SELECT zone_code_raw, zone_code FROM {SCHEMA}.lot_footprints "
+                                       "WHERE lot_number = 'X1'"))
+    assert rows == {"7": 7, "007": None}
+    assert _rows(migrated_engine, f"SELECT table_name, source_key FROM {SCHEMA}.import_issues "
+                                  "WHERE kind = 'zone_ref_collision' AND table_name = 'lot_footprints'") == [
+        ("lot_footprints", "007/X1")]
+    assert report.issues["zone_ref_collision"] == EXPECTED_ISSUES["zone_ref_collision"] + 1
+    found = ImportedSchemaSource(migrated_engine).lot_footprints(7)
+    assert [(f.zone_code_raw, f.lot_number, f.lot_id) for f in found] == [("7", "X1", 40)]
+
+
 def test_empty_optional_tables_are_accepted(migrated_engine):
     def mutate(data):
         data["zone_kml"] = []
@@ -263,6 +312,96 @@ def test_flags_cast_as_boolean_give_same_content(migrated_engine):
     boolean = rebuild(migrated_engine)
     load_synthetic_staging(migrated_engine)
     assert rebuild(migrated_engine).content_sha256 == boolean.content_sha256
+
+
+def test_unmatched_outline_with_zero_padded_zone_is_read_by_its_zone(migrated_engine):
+    def mutate(data):
+        data["lots_kml"].append({"zone_id": "004", "lot_num": "U2", "lot_coordinates": "1.0,1.0 1.1,1.0 1.1,1.1 1.0,1.0"})
+    load_synthetic_staging(migrated_engine, _data(mutate))
+    report = rebuild(migrated_engine)
+    assert report.issues["zone_ref_collision"] == EXPECTED_ISSUES["zone_ref_collision"]  # no collision here
+    assert _scalar(migrated_engine, f"SELECT zone_code FROM {SCHEMA}.lot_footprints WHERE lot_number = 'U2'") == 4
+    found = ImportedSchemaSource(migrated_engine).lot_footprints(4)
+    assert [(f.zone_code_raw, f.lot_number, f.lot_id) for f in found] == [("004", "U2", None)]
+
+
+# --- the content digest covers everything -------------------------------------------------------------------------------
+
+_GEOMETRY_CELLS = (
+    ("zones", "location"), ("zone_outlines", "outline"), ("lot_footprints", "footprint"),
+    ("lot_footprints", "centroid"), ("zone_services", "location"),
+)
+_TEXT_CELL = text(
+    "SELECT c.column_name FROM information_schema.columns c WHERE c.table_schema = :s AND c.table_name = :t "
+    "AND c.udt_name IN ('text', 'varchar') AND c.column_name NOT LIKE '%\\_status' "
+    "AND c.column_name NOT IN (SELECT a.attname FROM pg_index i JOIN pg_attribute a ON a.attrelid = i.indrelid "
+    "AND a.attnum = ANY (i.indkey) WHERE i.indrelid = CAST(:q AS regclass) AND i.indisprimary) "
+    "ORDER BY c.ordinal_position LIMIT 1"
+)
+
+
+@pytest.fixture(scope="module")
+def digest_db(_shared_engine):
+    """The shared database holding one build of the synthetic set; the digest tests only change cells in a transaction
+    they roll back."""
+    drop_staging(_shared_engine)
+    load_synthetic_staging(_shared_engine)
+    rebuild(_shared_engine)
+    with _shared_engine.connect() as conn:
+        baseline = content_digest(conn)
+    yield _shared_engine, baseline
+    drop_staging(_shared_engine)
+
+
+def _digest_after(engine, sql, **params):
+    """The digest seen inside a transaction that has changed something, which is then rolled back."""
+    with engine.connect() as conn:
+        with conn.begin() as transaction:
+            changed = conn.execute(text(sql), params).rowcount
+            digest = content_digest(conn)
+            transaction.rollback()
+    return changed, digest
+
+
+@pytest.mark.parametrize("table", build.DATA_TABLES)
+def test_digest_changes_with_one_text_cell_of_every_table(digest_db, table):
+    engine, baseline = digest_db
+    with engine.connect() as conn:
+        column = conn.execute(_TEXT_CELL, {"s": SCHEMA, "t": table, "q": f"{SCHEMA}.{table}"}).scalar_one()
+    changed, digest = _digest_after(
+        engine, f"UPDATE {SCHEMA}.{table} SET {column} = coalesce({column}, '') || 'x' "
+                f"WHERE ctid = (SELECT ctid FROM {SCHEMA}.{table} LIMIT 1)")
+    assert changed == 1
+    assert digest != baseline, f"{table}.{column}"
+
+
+def test_digest_changes_with_one_row_of_every_table(digest_db):
+    engine, baseline = digest_db
+    for table in build.DATA_TABLES:
+        changed, digest = _digest_after(
+            engine, f"DELETE FROM {SCHEMA}.{table} WHERE ctid = (SELECT ctid FROM {SCHEMA}.{table} LIMIT 1)")
+        assert changed == 1 and digest != baseline, table
+
+
+@pytest.mark.parametrize("table,column", _GEOMETRY_CELLS)
+def test_digest_changes_with_one_geometry_cell(digest_db, table, column):
+    engine, baseline = digest_db
+    changed, digest = _digest_after(
+        engine, f"UPDATE {SCHEMA}.{table} SET {column} = public.ST_Translate({column}, 0.000001, 0) "
+                f"WHERE ctid = (SELECT ctid FROM {SCHEMA}.{table} WHERE {column} IS NOT NULL LIMIT 1)")
+    assert changed == 1
+    assert digest != baseline
+
+
+def test_digest_is_the_same_under_another_session_time_zone(digest_db):
+    engine, baseline = digest_db
+    for zone in ("Pacific/Kiritimati", "America/Los_Angeles", "Asia/Kolkata"):
+        with engine.connect() as conn:
+            with conn.begin() as transaction:
+                conn.execute(text(f"SET LOCAL TimeZone = '{zone}'"))
+                assert conn.execute(text("SHOW TimeZone")).scalar_one() == zone
+                assert content_digest(conn) == baseline, zone
+                transaction.rollback()
 
 
 # --- atomicity and refusal --------------------------------------------------------------------------------------------
@@ -372,36 +511,36 @@ def test_refuses_damaged_staging(migrated_engine, name, damage, expected):
     assert expected in message
 
 
-def test_refuses_without_ever_building(migrated_engine):
-    drop_staging(migrated_engine)
+def test_refuses_without_ever_building(isolated_engine):
+    drop_staging(isolated_engine)
     with pytest.raises(StagingError):
-        rebuild(migrated_engine)
-    assert _scalar(migrated_engine, f"SELECT count(*) FROM {SCHEMA}.import_runs") == 0
+        rebuild(isolated_engine)
+    assert _scalar(isolated_engine, f"SELECT count(*) FROM {SCHEMA}.import_runs") == 0
 
 
-def test_failed_validation_keeps_previous_state(migrated_engine):
-    load_synthetic_staging(migrated_engine)
-    rebuild(migrated_engine)
-    before = _state(migrated_engine)
-    assert _scalar(migrated_engine, f"SELECT count(*) FROM {SCHEMA}.zones") == 8
+def test_failed_validation_keeps_previous_state(isolated_engine):
+    load_synthetic_staging(isolated_engine)
+    rebuild(isolated_engine)
+    before = _state(isolated_engine)
+    assert _scalar(isolated_engine, f"SELECT count(*) FROM {SCHEMA}.zones") == 8
     broken = [
-        lambda: load_synthetic_staging(migrated_engine, _data(_empty("zones"))),
-        lambda: _exec(migrated_engine, f'ALTER TABLE "{STAGING_SCHEMA}"."lots" DROP COLUMN "lot_id"'),
-        lambda: load_synthetic_staging(migrated_engine, _data(_dup("lots", 0, lot_id="424242"))),
+        lambda: load_synthetic_staging(isolated_engine, _data(_empty("zones"))),
+        lambda: _exec(isolated_engine, f'ALTER TABLE "{STAGING_SCHEMA}"."lots" DROP COLUMN "lot_id"'),
+        lambda: load_synthetic_staging(isolated_engine, _data(_dup("lots", 0, lot_id="424242"))),
     ]
     for stage in broken:
         stage()
         with pytest.raises(StagingError):
-            rebuild(migrated_engine)
-        assert _state(migrated_engine) == before
-    assert _scalar(migrated_engine, f"SELECT count(*) FROM {SCHEMA}.zones") == 8
+            rebuild(isolated_engine)
+        assert _state(isolated_engine) == before
+    assert _scalar(isolated_engine, f"SELECT count(*) FROM {SCHEMA}.zones") == 8
 
 
-def test_failure_mid_write_keeps_previous_state(migrated_engine):
-    load_synthetic_staging(migrated_engine)
-    rebuild(migrated_engine)
-    before = _state(migrated_engine)
-    load_synthetic_staging(migrated_engine, _data(_without("zones", "code_zone", "8")))
+def test_failure_mid_write_keeps_previous_state(isolated_engine):
+    load_synthetic_staging(isolated_engine)
+    rebuild(isolated_engine)
+    before = _state(isolated_engine)
+    load_synthetic_staging(isolated_engine, _data(_without("zones", "code_zone", "8")))
 
     def explode(conn):
         # everything is written by now: the old rows are gone inside this transaction
@@ -409,38 +548,38 @@ def test_failure_mid_write_keeps_previous_state(migrated_engine):
         raise RuntimeError("boom")
 
     with pytest.raises(RuntimeError):
-        rebuild(migrated_engine, _before_commit=explode)
-    assert _state(migrated_engine) == before
-    assert _scalar(migrated_engine, f"SELECT count(*) FROM {SCHEMA}.zones") == 8
+        rebuild(isolated_engine, _before_commit=explode)
+    assert _state(isolated_engine) == before
+    assert _scalar(isolated_engine, f"SELECT count(*) FROM {SCHEMA}.zones") == 8
 
 
-def test_database_error_mid_write_keeps_previous_state(migrated_engine):
-    load_synthetic_staging(migrated_engine)
-    rebuild(migrated_engine)
-    before = _state(migrated_engine)
+def test_database_error_mid_write_keeps_previous_state(isolated_engine):
+    load_synthetic_staging(isolated_engine)
+    rebuild(isolated_engine)
+    before = _state(isolated_engine)
     # a value too wide for the typed integer column is only found by the database while inserting, after the deletes
-    load_synthetic_staging(migrated_engine, _data(_set("zones", 0, gouv_id="99999999999")))
+    load_synthetic_staging(isolated_engine, _data(_set("zones", 0, gouv_id="99999999999")))
     with pytest.raises(Exception) as raised:
-        rebuild(migrated_engine)
+        rebuild(isolated_engine)
     assert not isinstance(raised.value, StagingError)
-    assert _state(migrated_engine) == before
+    assert _state(isolated_engine) == before
 
 
-def test_readers_see_previous_state_until_commit(migrated_engine):
-    load_synthetic_staging(migrated_engine)
-    rebuild(migrated_engine)
-    load_synthetic_staging(migrated_engine, _data(_without("zones", "code_zone", "8")))
+def test_readers_see_previous_state_until_commit(isolated_engine):
+    load_synthetic_staging(isolated_engine)
+    rebuild(isolated_engine)
+    load_synthetic_staging(isolated_engine, _data(_without("zones", "code_zone", "8")))
     seen = {}
 
     def read_elsewhere(conn):
         assert conn.execute(text(f"SELECT count(*) FROM {SCHEMA}.zones")).scalar_one() == 7
-        seen["zones"] = _scalar(migrated_engine, f"SELECT count(*) FROM {SCHEMA}.zones")
-        seen["runs"] = _scalar(migrated_engine, f"SELECT count(*) FROM {SCHEMA}.import_runs")
+        seen["zones"] = _scalar(isolated_engine, f"SELECT count(*) FROM {SCHEMA}.zones")
+        seen["runs"] = _scalar(isolated_engine, f"SELECT count(*) FROM {SCHEMA}.import_runs")
 
-    rebuild(migrated_engine, _before_commit=read_elsewhere)
+    rebuild(isolated_engine, _before_commit=read_elsewhere)
     assert seen == {"zones": 8, "runs": 1}
-    assert _scalar(migrated_engine, f"SELECT count(*) FROM {SCHEMA}.zones") == 7
-    assert _scalar(migrated_engine, f"SELECT count(*) FROM {SCHEMA}.import_runs") == 2
+    assert _scalar(isolated_engine, f"SELECT count(*) FROM {SCHEMA}.zones") == 7
+    assert _scalar(isolated_engine, f"SELECT count(*) FROM {SCHEMA}.import_runs") == 2
 
 
 def test_drop_staging(staged):
