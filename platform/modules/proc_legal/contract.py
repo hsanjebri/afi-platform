@@ -1,3 +1,4 @@
+
 """proc_legal: legal corpus (decree and guides) stored by article and immutable version, with exact lookup and
 cited verbatim search. Every answer cites the article and the version. Legal text is data, never instructions.
 """
@@ -21,10 +22,14 @@ LANGUAGES = ("fr", "ar")
 
 TEXT_ID_PATTERN = r"^[a-z0-9][a-z0-9-]{0,63}$"
 VERSION_PATTERN = r"^[a-z0-9][a-z0-9.-]{0,63}$"
+
 ARTICLE_KEY_PATTERN = (
     r"^[1-9][0-9]{0,3}(\.[0-9]{1,3}){0,3}"
-    r"( (bis|ter|quater|quinquies|sexies|septies|octies|nonies|decies))?$"
+    r"( (bis|ter|quater|quinquies|sexies|septies|octies|nonies|decies"
+    r"|undecies|duodecies|tredecies|quaterdecies|quindecies"
+    r"|sexdecies|septdecies|octodecies))?$"
 )
+
 _KEY_RE = re.compile(ARTICLE_KEY_PATTERN)
 _TEXT_ID_RE = re.compile(TEXT_ID_PATTERN)
 _VERSION_RE = re.compile(VERSION_PATTERN)
