@@ -102,7 +102,8 @@ def _known(store: ActivityStore, ref: ZoneDocumentRef, sha256: str, now: datetim
     if stored is None:
         return None
     kind: DocumentOutcomeKind = "already_read" if stored.current else "restored"
-    store.make_current(stored.id, now)
+    if not stored.current:
+        store.make_current(stored.id, now)
     sources = [page.source for page in store.pages(stored.id)]
     return _outcome(ref, kind, pages=stored.page_count, ocr_pages=sources.count("ocr"),
                     unread_pages=sources.count("unread"))

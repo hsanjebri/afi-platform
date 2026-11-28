@@ -4,9 +4,9 @@ from pathlib import Path
 
 import pytest
 
-from modules.dalila_activities import ingest
+from modules.dalila_activities import checks, ingest, review
 from modules.dalila_activities.contract import (
-    DocumentNotFound, ExtractionRefused, ZoneDocumentRef, ZoneNotFound,
+    Actor, DocumentNotFound, ExtractionRefused, ZoneDocumentRef, ZoneNotFound,
 )
 from modules.dalila_activities.ingest import extract_zone, final_component, read_bounded
 from modules.dalila_activities.settings import DalilaActivitiesSettings
@@ -107,7 +107,7 @@ def test_same_file_twice_adds_nothing(store, vocab, tmp_path):
     outcome = one(run(store, vocab, tmp_path, [ref(1, "cahier.pdf")]))
     assert outcome.outcome == "already_read" and outcome.rows_proposed == 0
     assert (len(store.list_rows(ZONE)), len(store.list_documents(ZONE))) == before
-    assert store.current_document(1).last_read_at > first_read
+    assert store.current_document(1).last_read_at == first_read
 
 
 def test_changed_file_is_a_new_version(store, vocab, tmp_path):
@@ -400,3 +400,55 @@ def test_outcomes_hold_no_page_text(store, vocab, tmp_path):
     (tmp_path / "cahier.pdf").write_bytes(make_pdf([PAGE_A]))
     report = run(store, vocab, tmp_path, [ref(1, "cahier.pdf")])
     assert "industries" not in report.model_dump_json()
+
+
+def confirm_now(store, vocab):
+    fingerprint_of = review.current_fingerprint_for(vocab)
+    fp = fingerprint_of(store.list_rows(ZONE), store.list_documents(ZONE))
+    attempt = store.begin_confirmation(ZONE, fp, fingerprint_of, vocab.fingerprint, vocab.status,
+                                       Actor(id="reviewer", name="Reviewer One"), False, 0, 0, "n")
+    result, active = store.activate_confirmation(attempt.id, fingerprint_of)
+    assert result == "activated"
+    return active
+
+
+def test_rereading_the_current_version_keeps_a_confirmation_fresh(store, vocab, tmp_path):
+    refs = [ref(1, "cahier.pdf")]
+    (tmp_path / "cahier.pdf").write_bytes(make_pdf([PAGE_A]))
+    run(store, vocab, tmp_path, refs)
+    confirmation = confirm_now(store, vocab)
+    read_at = store.current_document(1).last_read_at
+    assert one(run(store, vocab, tmp_path, refs)).outcome == "already_read"
+    assert store.current_document(1).last_read_at == read_at
+    assert checks.staleness(store, vocab, confirmation) is None
+    answer = checks.check_activity(store, vocab, ZONE, "textile")
+    assert answer.answer != "not_confirmed" and answer.citations
+
+
+def test_restoring_an_older_version_after_confirmation_makes_it_stale(store, vocab, tmp_path):
+    refs = [ref(1, "cahier.pdf")]
+    path = tmp_path / "cahier.pdf"
+    path.write_bytes(make_pdf([PAGE_A]))
+    run(store, vocab, tmp_path, refs)
+    path.write_bytes(make_pdf(["Ce texte decrit seulement la parcelle et son acces par la route."]))
+    run(store, vocab, tmp_path, refs)
+    actor = Actor(id="reviewer", name="Reviewer One")
+    for row in store.list_rows(ZONE):
+        review.reject_row(store, row.id, row.version, actor)
+    confirmation = confirm_now(store, vocab)
+    assert checks.staleness(store, vocab, confirmation) is None
+    path.write_bytes(make_pdf([PAGE_A]))
+    assert one(run(store, vocab, tmp_path, refs)).outcome == "restored"
+    assert checks.staleness(store, vocab, confirmation) == "document_changed"
+
+
+def test_reading_a_new_version_after_confirmation_makes_it_stale(store, vocab, tmp_path):
+    refs = [ref(1, "cahier.pdf")]
+    path = tmp_path / "cahier.pdf"
+    path.write_bytes(make_pdf([PAGE_A]))
+    run(store, vocab, tmp_path, refs)
+    confirmation = confirm_now(store, vocab)
+    path.write_bytes(make_pdf([PAGE_B]))
+    assert one(run(store, vocab, tmp_path, refs)).outcome == "read"
+    assert checks.staleness(store, vocab, confirmation) == "document_changed"
+    assert checks.check_activity(store, vocab, ZONE, "textile").answer == "not_confirmed"
