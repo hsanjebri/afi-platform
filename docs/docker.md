@@ -17,7 +17,7 @@ docker compose up -d --wait
 | --- | --- | --- |
 | `postgres` | PostgreSQL + pgvector (image `afi-postgres`) | 5433 |
 | `redis` | Redis (événements, Celery) | 6379 |
-| `fuseki` | Apache Jena Fuseki, service nu (voir plus bas) | aucun |
+| `fuseki` | Apache Jena Fuseki, graphe de l'ontologie Dalila (réseau interne `semantic`, voir plus bas) | aucun |
 | `migrate` | exécute les migrations puis s'arrête (une fois) | aucun |
 | `api` | API FastAPI | 8000 |
 | `worker` | Celery avec le planificateur (alertes à 07:00, heure de Tunis) | aucun |
@@ -62,6 +62,15 @@ Toutes sont facultatives ; les valeurs par défaut sont celles de `.env.example`
 | `DALILA_DUMP_FILE` | `./data/dalila/afi.sql` | dump Dalila, monté en lecture seule par l'import Dalila seulement ; doit être lisible par l'uid 10001 |
 | `DALILA_MARIADB_PASSWORD` | vide | mot de passe de la base jetable de l'import Dalila ; vide = généré à chaque lancement, jamais affiché ; sinon lettres et chiffres seulement |
 | `FUSEKI_ADMIN_PASSWORD` | vide | mot de passe admin de Fuseki ; vide = 16 octets aléatoires à chaque démarrage, jamais affichés ; sinon lettres et chiffres seulement |
+| `DALILA_ONTOLOGY_STORE` | `fuseki` | magasin de l'ontologie Dalila : `fuseki` (graphe dans Fuseki) ou `memory` (tests) |
+| `DALILA_ONTOLOGY_FUSEKI_URL` | `http://fuseki:3030/ds` | jeu de données Fuseki, joignable depuis les conteneurs de la plateforme seulement |
+| `DALILA_ONTOLOGY_QUERY_TIMEOUT_S` | `10` | délai d'une requête SPARQL, en secondes |
+| `DALILA_ONTOLOGY_LOAD_TIMEOUT_S` | `60` | délai de l'écriture du graphe, en secondes |
+| `DALILA_ONTOLOGY_HEALTH_TIMEOUT_S` | `2` | délai du contrôle de santé du magasin, en secondes |
+| `DALILA_ONTOLOGY_REASONER_TIMEOUT_S` | `120` | délai du raisonneur HermiT, en secondes ; au-delà, son processus est tué |
+| `DALILA_ONTOLOGY_REASONER_MEMORY_MB` | `1024` | mémoire accordée au raisonneur, en Mo |
+
+Les variables `DALILA_ONTOLOGY_*` sont commentées dans `.env.example` ; sans elles, les défauts de la colonne s'appliquent.
 
 Le seul mot de passe par défaut du fichier Compose lui-même est `afi_local` (base locale, port lié à
 `127.0.0.1`), utilisé quand `POSTGRES_PASSWORD` n'est pas défini. Mais après `cp .env.example .env`, le mot de
@@ -213,6 +222,9 @@ docker compose run --rm --no-deps api python -m modules.dalila_data report
 - Les images de la plateforme et du web s'exécutent sans être root. La configuration se fait à l'exécution
   (`${AFI_ENV_FILE:-.env}`), jamais à la construction : aucun argument de construction.
 - Les images externes (Redis, Fuseki) sont figées par condensat (digest).
+- **Java** (`default-jre-headless`) n'est présent que dans l'image `afi-platform`, pour le raisonneur HermiT du
+  module `dalila_ontology`. Aucun Java n'est requis sur l'hôte : le vrai raisonneur tourne dans l'image de la
+  plateforme, et les tests Python n'en lancent aucun.
 
 ## Santé des services
 
@@ -241,9 +253,27 @@ Ce que vérifie chaque service :
 
 ## Fuseki
 
-Service nu : volume `fusekidata`, aucun port publié, aucune donnée, et aucun module ne l'utilise encore. Son
-image vient d'un éditeur tiers (`secoresearch/fuseki`), figée par condensat. Le mot de passe admin est
-`FUSEKI_ADMIN_PASSWORD`, ou un mot de passe aléatoire non affiché.
+Volume `fusekidata`, aucun port publié. Le module `dalila_ontology` y charge l'ontologie Dalila. Son image vient
+d'un éditeur tiers (`secoresearch/fuseki`), figée par condensat. Le mot de passe admin est
+`FUSEKI_ADMIN_PASSWORD`, ou un mot de passe aléatoire non affiché ; il ne protège que l'administration (`/$/**`),
+pas les points d'accès du jeu de données.
+
+- **Jeu de données** `ds`. Le graphe nommé `https://afi-platform.invalid/dalila/graph/ontology` contient
+  l'ontologie ; les lectures passent par `/ds/sparql`.
+- **Écriture activée, Update désactivé.** `ENABLE_DATA_WRITE` est `true` : une reconstruction remplace tout le
+  graphe nommé par une seule requête `PUT /ds/data?graph=...`. SPARQL Update reste désactivé (`ENABLE_UPDATE` n'est
+  pas défini). Le délai d'une requête est de 10 secondes (`QUERY_TIMEOUT`).
+- **Réseau `semantic`**, déclaré `internal: true` : sans accès à l'extérieur ni à l'hôte. Fuseki est sur ce réseau
+  seulement. Les services de la plateforme (`migrate`, `api`, `worker`, `voice`, `load`) sont sur `default` et
+  `semantic` ; `web`, `postgres` et `redis` restent sur `default` seulement. Seuls les conteneurs de la plateforme
+  atteignent donc Fuseki, jamais l'hôte ni `web`. Comme les points d'accès du jeu de données n'exigent pas
+  d'identifiant, cette frontière réseau est la protection de l'écriture : seuls les conteneurs qui détiennent déjà
+  les identifiants de la base peuvent écrire.
+- **Chargement.** Un import Dalila réussi (`sh docker/dalila/rebuild.sh`) se termine par
+  `python -m modules.dalila_ontology rebuild` : le graphe est construit, vérifié par HermiT, puis écrit.
+  Un graphe incohérent n'est jamais écrit. Commandes : `rebuild [--json]`, `check [--json]`, `verify`,
+  `reasoner-selftest` (lancées dans un conteneur de la plateforme, par exemple
+  `docker compose run --rm api python -m modules.dalila_ontology rebuild`).
 
 ## Construire et tester
 
@@ -276,9 +306,12 @@ scripts/docker/smoke.sh --no-build
   supprime que son propre projet, après avoir vérifié qu'un volume marqueur porte son jeton aléatoire ;
   sinon il affiche `TEARDOWN REFUSED` et ne supprime rien. Étapes (une ligne `PASS <étape>` ou `FAIL <étape>:
   <raison>` chacune) : `images`, `project guard`, `start`, `health`, `published ports`, `load twice`,
-  `refusals`, `products`, `logs`. Il démarre la pile avec la configuration vide de `.env.example`, vérifie la
+  `ontology`, `refusals`, `products`, `logs`. Il démarre la pile avec la configuration vide de `.env.example`, vérifie la
   santé et `/widget.js`, vérifie que les ports publiés sont sur `127.0.0.1`, charge le jeu synthétique
-  (21 lots, origine `synthetic`, provenance `generated`) deux fois, vérifie le refus d'une base sans marqueur
+  (21 lots, origine `synthetic`, provenance `generated`) deux fois, puis l'étape `ontology` : dans `api`,
+  `python -m modules.dalila_ontology reasoner-selftest` (le vrai HermiT, sur Java dans l'image) doit sortir avec 0,
+  `rebuild --json` lancé deux fois doit rendre `loaded: true`, `consistent: true` et la même `version`, et
+  `python -m modules.dalila_ontology verify` doit sortir avec 0. Il vérifie le refus d'une base sans marqueur
   (code 2) et celui d'une option de connexion forgée (code 4). Il se connecte ensuite avec un compte qu'il
   crée lui-même : il recrée `api` avec un super administrateur au mot de passe aléatoire, invite
   `smoke-user@example.com` avec un rôle Rassed et un rôle Dalila, accepte l'invitation, se connecte comme cet
@@ -328,4 +361,3 @@ les images qui viennent d'être construites et inspectées.
 - `load` ne charge que le suivi des appels d'offres et le plan annuel de Rassed ; les données de Dalila
   passent par `sh docker/dalila/rebuild.sh` (voir « Données Dalila »).
 - L'application mobile est livrée hors d'une image.
-- Fuseki n'est utilisé par aucun module pour l'instant.

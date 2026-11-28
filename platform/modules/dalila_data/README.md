@@ -23,6 +23,9 @@ sh docker/dalila/rebuild.sh
 - étape B (notre code, `python -m modules.dalila_data rebuild`) : contrôle la structure, analyse chaque valeur en
   Python, puis remplace les tables typées dans une seule transaction.
 
+Un import réussi se termine par le chargement de l'ontologie Dalila (`python -m modules.dalila_ontology rebuild`, dans
+Fuseki). Son échec est un avertissement, pas un code de sortie : l'import reste validé et le code reste 0.
+
 Le mot de passe de la base jetable est généré à chaque lancement et jamais affiché ; une valeur donnée dans
 `DALILA_MARIADB_PASSWORD` est gardée si elle ne contient que des lettres et des chiffres, refusée sinon (code 1). Le dump
 doit être lisible par les autres (`chmod o+r <dump>`) : l'import s'exécute sous l'uid 10001 et MariaDB lit le fichier
