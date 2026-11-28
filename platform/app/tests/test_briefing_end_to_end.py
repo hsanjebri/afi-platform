@@ -27,7 +27,8 @@ from modules.proc_contracts.contract import Alert, StoredAlert, TenderLot
 from modules.proc_drafts import contract as drafts
 from modules.proc_or import contract as or_contract
 from modules.proc_or.contract import (
-    CriticalPathResult, LotRisk, ORSettings, RunInfo, ScheduleResult, TenderRisk, WhatIfResult,
+    CriticalPathResult, LotRisk, LotRiskFailure, LotRiskStep, LotRiskStepBatch, ORSettings, RunInfo, ScheduleResult,
+    TenderRisk, WhatIfResult,
 )
 
 AS_OF = date(2026, 11, 27)
@@ -116,23 +117,32 @@ class World:
     def __init__(self):
         self.risks = [risk_of(901, 0.62, "1"), risk_of(902, 0.81)]
 
-    def portfolio(self, settings=None):
-        return [r for r in self.risks if r.status in or_contract.OPEN_STATUSES], run_info()
+    @staticmethod
+    def path_of(r):
+        return CriticalPathResult(lot_id=r.lot_id, n=r.n, status=r.status, critical_path=[], steps=[],
+                                  projected_signature=None, j120=J120, slack_days=None, bottleneck_step=None,
+                                  remaining_bottleneck_step="under_evaluation")
 
     def tender(self, n, settings=None):
         lots = [r for r in self.risks if r.n == n]
         if not lots:
             return None
-        paths = [CriticalPathResult(lot_id=r.lot_id, n=r.n, status=r.status, critical_path=[], steps=[],
-                                    projected_signature=None, j120=J120, slack_days=None, bottleneck_step=None,
-                                    remaining_bottleneck_step="under_evaluation") for r in lots]
-        return TenderRisk(n=n, risk=None, lots=lots, critical_paths=paths, run=run_info())
+        return TenderRisk(n=n, risk=None, lots=lots, critical_paths=[self.path_of(r) for r in lots],
+                          run=run_info())
+
+    def batch(self, lot_ids, settings=None, lots=None, as_of=None):
+        known = {r.lot_id: r for r in self.risks}
+        steps = [LotRiskStep(lot_id=i, risk=known[i], critical_path=self.path_of(known[i])
+                             if known[i].status in or_contract.OPEN_STATUSES else None)
+                 for i in lot_ids if i in known]
+        failed = [LotRiskFailure(lot_id=i, error="not_found") for i in lot_ids if i not in known]
+        return LotRiskStepBatch(lots=steps, failed=failed, run_info=run_info())
 
 
 @pytest.fixture
 def world(monkeypatch):
     w = World()
-    monkeypatch.setattr(or_contract, "open_lot_risks", w.portfolio)
+    monkeypatch.setattr(or_contract, "lot_risks_and_steps", w.batch)
     monkeypatch.setattr(or_contract, "tender_risk", w.tender)
     monkeypatch.setattr(or_contract, "save_tender", lambda n, threshold=0.5, settings=None: [])
     monkeypatch.setattr(or_contract, "save_all", lambda threshold=0.5, settings=None: [])
@@ -148,6 +158,17 @@ def world(monkeypatch):
         TenderLot(id="901.1", n=901, reference=REFERENCE, object=OBJECT, awardee=AWARDEE,
                   amount_tnd=float(AMOUNT), status="under_evaluation")])
     return w
+
+
+@pytest.fixture
+def at_risk_world(world, monkeypatch):
+    """`world`, with a lot in the portfolio for every invented risk: for the tests that need at-risk lines of lots
+    other than 901.1. It changes the open-lot count, so no test counting open lots uses it."""
+    confidential = TenderLot(id="901.1", n=901, reference=REFERENCE, object=OBJECT, awardee=AWARDEE,
+                             amount_tnd=float(AMOUNT), status="under_evaluation")
+    monkeypatch.setattr(contracts, "list_tenders", lambda *a, **k: [confidential] + [
+        TenderLot(id=r.lot_id, n=r.n, status=r.status) for r in world.risks if r.lot_id != "901.1"])
+    return world
 
 
 def ask(rt, question=QUESTION, roles=("director_general",), **request):
@@ -205,7 +226,7 @@ def test_token_numbering_summary_first_then_lines(harness, world):
 
 
 # ---- answers ----------------------------------------------------------------------------------------------------
-def test_at_risk_answer_lists_risk_and_blocking_step(harness, world):
+def test_at_risk_answer_lists_risk_and_blocking_step(harness, at_risk_world):
     rt = scripted(harness, f"reply:{ROUTE_LETTER['at_risk']}", good_draft())
     reply = ask(rt)
     summary, lines = lines_of()
@@ -446,9 +467,9 @@ def test_a_question_without_a_visible_character_is_422(monkeypatch, question):
     assert client.post("/assistant/briefing", json={"question": question, "topic": "alerts"}).status_code == 422
 
 
-def test_many_non_computable_tenders_fit_the_fact_budget(harness, world):
-    world.risks = [risk_of(901, 0.62, "1"), risk_of(902, 0.81), risk_of(903, 0.7, "2")]
-    world.risks += [risk_of(2000 + i, None) for i in range(250)]
+def test_many_non_computable_tenders_fit_the_fact_budget(harness, at_risk_world):
+    at_risk_world.risks = [risk_of(901, 0.62, "1"), risk_of(902, 0.81), risk_of(903, 0.7, "2")]
+    at_risk_world.risks += [risk_of(2000 + i, None) for i in range(250)]
     summary, lines = lines_of()
     [further] = [x for x in lines if "des lots dont le risque n'est pas calculable" in x]
     tokens = "\n".join(f"⟦F{i}⟧" for i in range(1, len(lines) + 2))

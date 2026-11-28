@@ -5,6 +5,7 @@ from datetime import date, datetime, timedelta
 
 import pytest
 
+import kernel.config
 from modules.agent.contract import MAX_FACTS, ToolSpec  # noqa: F401  (the convention below mirrors modules/agent/tools.py)
 from modules.proc_assistant import labels, tools
 from modules.proc_assistant.tools import (
@@ -14,8 +15,9 @@ from modules.proc_contracts import contract as contracts
 from modules.proc_contracts.contract import Alert, StoredAlert, TenderLot
 from modules.proc_or import contract as or_contract
 from modules.proc_or.contract import (
-    Assignment, CriticalPathResult, LotDelta, LotRisk, ORSettings, RunInfo, SaveAction, SaveOption, SaveResult,
-    ScheduleResult, TenderRisk, WhatIfResult,
+    MAX_LOTS_PER_CALL, Assignment, CriticalPathResult, LotDelta, LotRisk, LotRiskFailure, LotRiskStep,
+    LotRiskStepBatch, ORSettings, RunInfo, SaveAction, SaveOption, SaveResult, ScheduleResult, TenderRisk,
+    WhatIfResult,
 )
 
 AS_OF = date(2026, 11, 27)
@@ -31,8 +33,8 @@ def risk_of(n, risk, idx=None, simulated=True, days_left=30, step="opening", fla
                    current_step=step, elapsed_days=10, flags=list(flags))
 
 
-def run_info():
-    return RunInfo(as_of=AS_OF, n_runs=100, seed=42, assumptions=[], data_anomalies=[], observed_samples={},
+def run_info(as_of=AS_OF):
+    return RunInfo(as_of=as_of, n_runs=100, seed=42, assumptions=[], data_anomalies=[], observed_samples={},
                    settings=ORSettings(n_runs=100))
 
 
@@ -43,14 +45,20 @@ def path_of(risk, remaining=None, projected=None):
 
 
 class World:
-    """Invented `proc_or` answers: the portfolio, and one `TenderRisk` per tender."""
+    """Invented `proc_or` answers: the batch of lot risks and steps, and one `TenderRisk` per tender."""
 
     def __init__(self):
         self.risks: list[LotRisk] = []
         self.remaining: dict[str, str | None] = {}
         self.projected: dict[str, date] = {}
-        self.raise_portfolio = False
+        self.no_path: set[str] = set()          # open lots the batch answers without a critical path
+        self.fail_lots: set[str] = set()        # lots the batch reports in `failed`
+        self.omit_lots: set[str] = set()        # lots the batch silently leaves out
+        self.raise_batch = False
         self.raise_tender: set[int] = set()
+        self.as_of = AS_OF                      # the date the batch answers with
+        self.batch_calls: list[tuple[list[str], list[TenderLot] | None, date | None]] = []
+        self.legacy_calls: list[tuple] = []     # every call to a function the at-risk tool no longer uses
 
     def tender(self, n, settings=None):
         if n in self.raise_tender:
@@ -62,17 +70,48 @@ class World:
             path_of(r, self.remaining.get(r.lot_id), self.projected.get(r.lot_id)) for r in lots
             if r.status in or_contract.OPEN_STATUSES])
 
-    def portfolio(self, settings=None):
-        if self.raise_portfolio:
+    def batch(self, lot_ids, settings=None, lots=None, as_of=None):
+        self.batch_calls.append((list(lot_ids), lots, as_of))
+        if self.raise_batch:
             raise AttributeError("'NoneType' object has no attribute 'days'")
-        return [r for r in self.risks if r.status in or_contract.OPEN_STATUSES], run_info()
+        known = {r.lot_id: r for r in self.risks}
+        steps, failed = [], []
+        for lot_id in lot_ids:
+            risk = known.get(lot_id)
+            if lot_id in self.omit_lots:
+                continue
+            if risk is None:
+                failed.append(LotRiskFailure(lot_id=lot_id, error="not_found"))
+            elif lot_id in self.fail_lots:
+                failed.append(LotRiskFailure(lot_id=lot_id, error="ValueError"))
+            else:
+                path = None
+                if risk.status in or_contract.OPEN_STATUSES and lot_id not in self.no_path:
+                    path = path_of(risk, self.remaining.get(lot_id), self.projected.get(lot_id))
+                steps.append(LotRiskStep(lot_id=lot_id, risk=risk, critical_path=path))
+        return LotRiskStepBatch(lots=steps, failed=failed, run_info=run_info(self.as_of))
+
+    def tender_lots(self) -> list[TenderLot]:
+        return [TenderLot(id=r.lot_id, n=r.n, lot_index=int(r.lot_id.split(".")[1]) if "." in r.lot_id else None,
+                          status=r.status) for r in self.risks]
 
 
 @pytest.fixture
 def world(monkeypatch):
     w = World()
-    monkeypatch.setattr(or_contract, "open_lot_risks", w.portfolio)
-    monkeypatch.setattr(or_contract, "tender_risk", w.tender)
+
+    def tender_recorder(*args, **kwargs):
+        w.legacy_calls.append(("tender_risk", args, kwargs))
+        return w.tender(*args, **kwargs)
+
+    def portfolio_recorder(*args, **kwargs):
+        w.legacy_calls.append(("open_lot_risks", args, kwargs))
+        return [], run_info()
+
+    monkeypatch.setattr(or_contract, "lot_risks_and_steps", w.batch)
+    monkeypatch.setattr(or_contract, "tender_risk", tender_recorder)
+    monkeypatch.setattr(or_contract, "open_lot_risks", portfolio_recorder)
+    monkeypatch.setattr(contracts, "list_tenders", lambda *a, **k: w.tender_lots())
     return w
 
 
@@ -134,18 +173,18 @@ def test_risk_line_is_one_code_built_string(world):
     assert ar == "طلب العروض 901، القسط 1 : الخطر 62 % (محاكاة)، المرحلة المعطلة : تقييم العروض، أجل J120 بتاريخ 2026-12-20"
 
 
-def test_blocking_step_prefers_remaining_bottleneck(world, monkeypatch):
+def test_blocking_step_prefers_remaining_bottleneck(world):
     world.risks = [risk_of(1, 0.9, step="opening"), risk_of(2, 0.8, step="board_date"),
                    risk_of(3, 0.7, step=None), risk_of(4, 0.6, step="signature_date")]
     world.remaining["1"] = "evaluation_report"       # wins over current_step
-    world.remaining["4"] = None                      # no remaining bottleneck: current_step
-    world.raise_tender = {4}                         # tender_risk raises: current_step still used
+    world.remaining["4"] = None                      # path without remaining bottleneck: current_step
+    world.no_path = {"2", "3"}                       # no path: current_step, else undetermined
     lines = {x.split(" :")[0]: x for x in lines_of(tools.lots_at_risk(language="fr"))}
     assert "étape bloquante : évaluation des offres" in lines["AO 1"]
     assert "étape bloquante : conseil d'administration" in lines["AO 2"]
     assert "étape bloquante : étape non déterminée" in lines["AO 3"]
     assert "étape bloquante : signature," in lines["AO 4"]
-    world.raise_tender = {1, 2, 3}                   # no path at all: current_step, else undetermined
+    world.no_path = {"1", "2", "3", "4"}             # no path at all
     lines = {x.split(" :")[0]: x for x in lines_of(tools.lots_at_risk(language="fr"))}
     assert "étape bloquante : ouverture des offres" in lines["AO 1"]
     assert "étape bloquante : étape non déterminée" in lines["AO 3"]
@@ -200,28 +239,50 @@ def test_uncomputable_lines_grouped_past_bound(world):
     assert f"طلب العروض 1 : 8 أقساط، {UNCOMPUTABLE_AR}" == lines_of(tools.lots_at_risk(language="ar"))[0]
 
 
-def test_portfolio_failure_falls_back_per_tender(world, monkeypatch):
-    world.risks = [risk_of(1, 0.8), risk_of(2, 0.9), risk_of(2, 0.2, idx=2), risk_of(3, 0.1)]
-    world.risks[1] = risk_of(2, 0.9, idx=1)
-    world.raise_portfolio = True
-    world.raise_tender = {2}                               # tender 2 cannot be computed: all its open lots listed
-    lots = [TenderLot(id=r.lot_id, n=r.n, lot_index=int(r.lot_id.split(".")[1]) if "." in r.lot_id else None,
-                      status="under_evaluation") for r in world.risks]
-    lots.append(TenderLot(id="9", n=9, status="signed"))   # not open: never listed
-    monkeypatch.setattr(contracts, "list_tenders", lambda *a, **k: lots)
+def test_failed_call_lists_its_lots_without_retry(world):
+    world.risks = [risk_of(1, 0.8), risk_of(2, 0.9, idx=1), risk_of(2, 0.2, idx=2), risk_of(3, 0.1),
+                   risk_of(9, 0.9, status="signed")]            # signed: never requested, never listed
+    world.raise_batch = True
     out = tools.lots_at_risk(language="fr")
-    assert lines_of(out)[:2] == [f"AO 2, lot 1 : {UNCOMPUTABLE_FR}", f"AO 2, lot 2 : {UNCOMPUTABLE_FR}"]
-    assert any(x.startswith("AO 1 : risque 80 %") for x in lines_of(out))
-    assert "AO 9" not in " ".join(lines_of(out)) and "sur 4 ouverts" in out.summary
-    world.raise_tender = set()                             # tender_risk returns None: same line
-    monkeypatch.setattr(or_contract, "tender_risk", lambda n, settings=None: None)
-    assert len([x for x in lines_of(tools.lots_at_risk(language="fr")) if UNCOMPUTABLE_FR in x]) == 4
+    assert lines_of(out) == [f"AO 1 : {UNCOMPUTABLE_FR}", f"AO 2, lot 1 : {UNCOMPUTABLE_FR}",
+                             f"AO 2, lot 2 : {UNCOMPUTABLE_FR}", f"AO 3 : {UNCOMPUTABLE_FR}"]
+    assert "0 lot à risque sur 4 ouverts ; 4 lots non calculables" in out.summary
+    assert len(world.batch_calls) == 1 and world.batch_calls[0][0] == ["1", "2.1", "2.2", "3"]
+    assert world.legacy_calls == []
+    # a lot reported in `failed`, or absent from the answer, is listed alone
+    world.raise_batch = False
+    world.fail_lots, world.omit_lots = {"2.1"}, {"3"}
+    world.batch_calls.clear()
+    lines = lines_of(tools.lots_at_risk(language="fr"))
+    assert lines[:2] == [f"AO 2, lot 1 : {UNCOMPUTABLE_FR}", f"AO 3 : {UNCOMPUTABLE_FR}"]
+    assert [x for x in lines if UNCOMPUTABLE_FR in x] == lines[:2]
+    assert any(x.startswith("AO 1 : risque 80 %") for x in lines) and "AO 9" not in " ".join(lines)
+    assert len(world.batch_calls) == 1 and world.legacy_calls == []
+
+
+def test_failed_chunk_does_not_stop_the_next_chunk(world, monkeypatch):
+    world.risks = [risk_of(n, 0.9) for n in range(1, MAX_LOTS_PER_CALL + 2)]
+    first = {"done": False}
+
+    def flaky(lot_ids, settings=None, lots=None, as_of=None):
+        if not first["done"]:
+            first["done"] = True
+            world.batch_calls.append((list(lot_ids), lots, as_of))
+            raise RuntimeError("boom")
+        return world.batch(lot_ids, settings, lots, as_of)
+
+    monkeypatch.setattr(or_contract, "lot_risks_and_steps", flaky)
+    out = tools.lots_at_risk(language="fr")
+    assert [len(c[0]) for c in world.batch_calls] == [MAX_LOTS_PER_CALL, 1]
+    assert world.batch_calls[1][2] is None            # no date known: the first chunk never answered
+    assert f"1 lot à risque sur {MAX_LOTS_PER_CALL + 1} ouverts ; {MAX_LOTS_PER_CALL} lots non calculables" in out.summary
+    assert world.legacy_calls == []
 
 
 def test_missing_json_source_raises_inside_tool_only(monkeypatch):
     def missing(*a, **k):
         raise FileNotFoundError("tenders_2026.json")
-    monkeypatch.setattr(or_contract, "open_lot_risks", missing)
+    monkeypatch.setattr(or_contract, "lot_risks_and_steps", missing)
     monkeypatch.setattr(contracts, "list_tenders", missing)
     with pytest.raises(FileNotFoundError):
         tools.lots_at_risk(language="fr")
@@ -278,6 +339,43 @@ def test_real_proc_or_smoke_every_tool(monkeypatch):
     out = tools.what_if_evaluation(evaluation_max_days=20, language="fr")
     assert "20 jours" in out.summary
     assert tools.open_portfolio(language="fr").summary.startswith("2 lots ouverts")
+
+
+@pytest.fixture
+def pinned_date(monkeypatch):
+    monkeypatch.setenv("AS_OF", AS_OF.isoformat())
+    kernel.config.get_settings.cache_clear()
+    yield
+    monkeypatch.undo()
+    kernel.config.get_settings.cache_clear()
+
+
+def test_at_risk_lines_equal_the_per_tender_call(monkeypatch, pinned_date):
+    """With the real `proc_or`, each line of the tool is the line built from the per-tender call."""
+    def at(offset):
+        return datetime.combine(AS_OF + timedelta(days=offset), datetime.min.time())
+
+    lots = invented_lots() + [
+        TenderLot(id="905.1", n=905, lot_index=1, status="under_evaluation", opening=at(-40), j120=at(81),
+                  sent_for_evaluation=at(-30)),
+        TenderLot(id="905.2", n=905, lot_index=2, status="opened", opening=at(-30), j120=at(91))]
+    monkeypatch.setattr(contracts, "list_tenders", lambda *a, **k: lots)
+    monkeypatch.setattr(contracts, "list_plan", lambda: [])
+    monkeypatch.setattr(tools, "OR_SETTINGS", ORSettings(n_runs=100))
+    monkeypatch.setattr(tools, "AT_RISK_THRESHOLD", 0.0)            # every computed lot is shown
+    got = lines_of(tools.lots_at_risk(language="fr"))
+    expected = []
+    for n in (901, 902, 905):
+        result = or_contract.tender_risk(n, tools.OR_SETTINGS)
+        paths = {p.lot_id: p for p in result.critical_paths}
+        for r in result.lots:
+            if r.risk is not None and r.status in or_contract.OPEN_STATUSES:
+                path = paths.get(r.lot_id)
+                step = path.remaining_bottleneck_step if path is not None and path.remaining_bottleneck_step \
+                    else (r.current_step or None)
+                expected.append(tools._risk_line(r, step, "fr"))
+    assert len(expected) == 4 and all(line in got for line in expected)
+    assert len([x for x in got if "risque" in x and UNCOMPUTABLE_FR not in x]) == len(expected)
 
 
 # ---- labels and simulation ----------------------------------------------------------------------------------
@@ -554,7 +652,7 @@ def test_outputs_carry_no_confidential_field(world, monkeypatch):
     awardee, amount, obj = "SOCIETE INVENTEE SARL", "123456.789", "Travaux inventés de la zone zéro"
     world.risks = [risk_of(1, 0.8), risk_of(2, None)]
     lots = [TenderLot(id="1", n=1, status="under_evaluation", awardee=awardee, amount_tnd=123456.789, object=obj,
-                      j120=datetime(2026, 12, 20))]
+                      j120=datetime(2026, 12, 20)), TenderLot(id="2", n=2, status="under_evaluation")]
     monkeypatch.setattr(contracts, "list_tenders", lambda *a, **k: lots)
     monkeypatch.setattr(contracts, "list_alerts", lambda *a, **k: [alert(n=1, idx=1)])
     monkeypatch.setattr(contracts, "list_stored_alerts", lambda *a, **k: [])
@@ -576,7 +674,7 @@ def test_outputs_carry_no_confidential_field(world, monkeypatch):
 def _count_outputs(world, monkeypatch, language):
     """Every tool that states a count, on invented data with counts of 0, 1 and several."""
     world.risks = [risk_of(1, 0.8), risk_of(2, 0.9), risk_of(3, None)]
-    lots = [TenderLot(id=str(k), n=k, status="opened") for k in (1, 2)]
+    lots = [TenderLot(id=str(k), n=k, status="opened") for k in (1, 2, 3)]
     monkeypatch.setattr(contracts, "list_tenders", lambda *a, **k: lots)
     monkeypatch.setattr(contracts, "list_alerts", lambda *a, **k: [])
     monkeypatch.setattr(or_contract, "save_tender", lambda n, threshold=0.5, settings=None: [save_result()])
@@ -600,6 +698,7 @@ def test_counts_say_lots(world, monkeypatch):
     for language in ("fr", "ar", "aeb"):
         assert all("marché" not in x for out in _count_outputs(world, monkeypatch, language)
                    for x in lines_of(out) if x.startswith(("Non list", "غير مدرجة")))
+    monkeypatch.setattr(contracts, "list_tenders", lambda *a, **k: world.tender_lots())   # the lots follow `world` again
     # the not-listed line of lots_at_risk is code-written too, singular and plural, in both languages
     world.risks = [risk_of(n, 0.95 - 0.02 * n) for n in range(1, 12)]
     assert lines_of(tools.lots_at_risk(language="fr"))[-1] == "Non listés : 1 lot à risque ; 0 lot non calculable"
@@ -643,38 +742,46 @@ def test_stored_alerts_failure_is_tolerated(monkeypatch, failure):
     assert tools.current_alerts(language="fr").summary == "2 alertes actives."
 
 
-def test_tender_risk_called_once_per_tender(world, monkeypatch):
-    calls: list[int] = []
-    real = world.tender
-
-    def spy(n, settings=None):
-        calls.append(n)
-        return real(n, settings)
-    monkeypatch.setattr(or_contract, "tender_risk", spy)
-    # portfolio path: 10 at-risk lines over 4 tenders (some multi-lot): one call per tender, none per line
-    world.risks = [risk_of(1, 0.9, idx=1), risk_of(1, 0.89, idx=2), risk_of(1, 0.88, idx=3),
-                   risk_of(2, 0.87, idx=1), risk_of(2, 0.86, idx=2), risk_of(2, 0.85, idx=3),
-                   risk_of(3, 0.84, idx=1), risk_of(3, 0.83, idx=2), risk_of(4, 0.82, idx=1), risk_of(4, 0.81, idx=2)]
+def test_at_risk_makes_one_proc_or_call(world):
+    # 10 at-risk lots over 4 tenders (some multi-lot), listed out of order: one call holds every open lot id
+    world.risks = [risk_of(4, 0.82, idx=2), risk_of(1, 0.9, idx=1), risk_of(3, 0.84, idx=1),
+                   risk_of(2, 0.87, idx=1), risk_of(1, 0.89, idx=2), risk_of(2, 0.86, idx=2),
+                   risk_of(1, 0.88, idx=3), risk_of(4, 0.81, idx=1), risk_of(2, 0.85, idx=3),
+                   risk_of(3, 0.83, idx=2), risk_of(5, 0.7, status="signed")]
     assert len(tools.lots_at_risk(language="fr").items) == 10
-    assert sorted(calls) == [1, 2, 3, 4]
-    # per-tender path (the portfolio call fails): one call per open tender, none extra for the blocking step
-    calls.clear()
-    world.raise_portfolio = True
-    lots = [TenderLot(id=r.lot_id, n=r.n, lot_index=int(r.lot_id.split(".")[1]), status="under_evaluation")
-            for r in world.risks]
-    monkeypatch.setattr(contracts, "list_tenders", lambda *a, **k: lots)
-    assert len(tools.lots_at_risk(language="fr").items) == 10
-    assert sorted(calls) == [1, 2, 3, 4]
-    # a tender whose call raised is not retried for the step either
-    calls.clear()
-    world.raise_tender = {2}
-    tools.lots_at_risk(language="fr")
-    assert sorted(calls) == [1, 2, 3, 4]
-    # tender_status: one call
-    calls.clear()
-    world.raise_portfolio, world.raise_tender = False, set()
+    [(ids, _, _)] = world.batch_calls
+    assert ids == sorted((r.lot_id for r in world.risks if r.status != "signed"), key=tools._lot_sort_key)
+    assert len(ids) == 10 and world.legacy_calls == []
+    # tender_status: one tender, one `tender_risk` call
+    world.batch_calls.clear()
     tools.tender_status(tender=1, language="fr")
-    assert calls == [1]
+    assert [c[0] for c in world.legacy_calls] == ["tender_risk"] and world.legacy_calls[0][1][0] == 1
+    assert world.batch_calls == []
+
+
+def open_lots_world(world, count):
+    world.risks = [risk_of(n, 0.1) for n in range(1, count + 1)]     # not at risk: the lines stay few
+    world.as_of = date(2026, 11, 20)
+
+
+@pytest.mark.parametrize("count, chunks", [(0, []), (MAX_LOTS_PER_CALL, [MAX_LOTS_PER_CALL]),
+                                           (MAX_LOTS_PER_CALL + 1, [MAX_LOTS_PER_CALL, 1])])
+def test_open_lots_are_split_at_the_bound(world, count, chunks):
+    open_lots_world(world, count)
+    portfolio = world.tender_lots()
+    out = tools.lots_at_risk(language="fr")
+    assert [len(c[0]) for c in world.batch_calls] == chunks and len(world.batch_calls) == len(chunks)
+    requested = [i for c in world.batch_calls for i in c[0]]
+    assert sorted(requested) == sorted(r.lot_id for r in world.risks) and len(set(requested)) == count
+    assert world.legacy_calls == []
+    assert f"sur {count} ouverts" in out.summary
+    if len(chunks) == 2:
+        first, second = world.batch_calls
+        assert first[2] is None and second[2] == world.as_of          # the second chunk keeps the first one's date
+        assert first[1] is second[1] and first[1] == portfolio         # one portfolio for both
+        assert second[0] == [world.risks[-1].lot_id]                   # the sorted tail
+    elif chunks:
+        assert world.batch_calls[0][2] is None
 
 
 # ---- the fact budget of the agent skeleton ------------------------------------------------------------------

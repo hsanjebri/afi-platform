@@ -7,7 +7,7 @@ bidder name, amount or estimate is copied. A tool never writes anything: it read
 The functions take expanded keyword arguments, one per field of their input model, the way the agent
 skeleton calls a tool. A lot whose risk cannot be computed is listed, first and never cut, with no number.
 """
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import date
 
 from pydantic import BaseModel, Field
@@ -18,7 +18,7 @@ from modules.proc_assistant.labels import DATE_UNSPECIFIED, lang_of, lot_label
 from modules.proc_contracts import contract as contracts
 from modules.proc_or import contract as or_contract
 from modules.proc_or.contract import (
-    OPEN_STATUSES, LotRisk, ORSettings, ORSettingsChanges, ScheduleRequest, TenderRisk, WhatIfRequest,
+    MAX_LOTS_PER_CALL, OPEN_STATUSES, LotRisk, ORSettings, ORSettingsChanges, ScheduleRequest, WhatIfRequest,
 )
 
 MAX_LINES = 10                  # computed lines per answer; "non calculable" lines are never cut
@@ -107,35 +107,11 @@ def _simulated_note(risks: list[LotRisk], language: str) -> str:
     return " " + labels.SIMULATED_NOTE[lang_of(language)] if any(r.simulated and r.risk is not None for r in risks) else ""
 
 
-class _Steps:
-    """Blocking step per lot, from `tender_risk(n)`; one call per tender, each inside its own `try`."""
-
-    def __init__(self, cache: dict[int, TenderRisk | None] | None = None) -> None:
-        self.cache: dict[int, TenderRisk | None] = cache if cache is not None else {}
-
-    def tender(self, n: int) -> TenderRisk | None:
-        if n not in self.cache:
-            try:
-                self.cache[n] = or_contract.tender_risk(n, OR_SETTINGS)
-            except Exception:
-                self.cache[n] = None
-        return self.cache[n]
-
-    def step_of(self, risk: LotRisk) -> str | None:
-        tender = self.tender(risk.n)
-        if tender is not None:
-            for path in tender.critical_paths:
-                if path.lot_id == risk.lot_id and path.remaining_bottleneck_step:
-                    return path.remaining_bottleneck_step
-        return risk.current_step or None
-
-    def projected_of(self, risk: LotRisk) -> date | None:
-        tender = self.tender(risk.n)
-        if tender is not None:
-            for path in tender.critical_paths:
-                if path.lot_id == risk.lot_id:
-                    return path.projected_signature
-        return None
+def _blocking_step(risk: LotRisk, path: or_contract.CriticalPathResult | None) -> str | None:
+    """The step still blocking the lot: the path's remaining bottleneck, else the lot's current step."""
+    if path is not None and path.remaining_bottleneck_step:
+        return path.remaining_bottleneck_step
+    return risk.current_step or None
 
 
 # ---- lots_at_risk -------------------------------------------------------------------------------------------
@@ -144,35 +120,38 @@ class _Open:
     lot_id: str
     n: int
     risk: LotRisk | None
-    tender_risk: TenderRisk | None = field(default=None, repr=False)
+    step: str | None = None
 
 
-def _open_lots() -> tuple[list[_Open], dict[int, TenderRisk | None]]:
-    """Every open lot with its risk (None when it cannot be computed), and the `tender_risk` results already got."""
-    try:
-        risks, _ = or_contract.open_lot_risks(OR_SETTINGS)
-        return [_Open(r.lot_id, r.n, r if r.risk is not None else None) for r in risks
-                if r.status in OPEN_STATUSES], {}
-    except Exception:
-        pass
-    # the portfolio call failed (one incomplete lot is enough): go tender by tender
-    by_tender: dict[int, list[str]] = {}
-    for lot in contracts.list_tenders():
+def _open_lots() -> list[_Open]:
+    """Every open lot with its risk (None when it cannot be computed) and blocking step, from one `proc_or` call
+    per chunk of at most MAX_LOTS_PER_CALL lots. All chunks share one portfolio and one date."""
+    portfolio = contracts.list_tenders()
+    tender_of: dict[str, int] = {}
+    for lot in portfolio:
         if lot.status in OPEN_STATUSES:
-            by_tender.setdefault(lot.n, []).append(lot.id)
-    cache: dict[int, TenderRisk | None] = {}
+            tender_of.setdefault(lot.id, lot.n)
+    ids = sorted(tender_of, key=_lot_sort_key)
     opened: list[_Open] = []
-    for n, ids in by_tender.items():
+    as_of: date | None = None
+    for start in range(0, len(ids), MAX_LOTS_PER_CALL):
+        chunk = ids[start:start + MAX_LOTS_PER_CALL]
+        answered: dict[str, or_contract.LotRiskStep] = {}
         try:
-            tender = or_contract.tender_risk(n, OR_SETTINGS)
+            batch = or_contract.lot_risks_and_steps(chunk, OR_SETTINGS, lots=portfolio, as_of=as_of)
+            answered = {x.lot_id: x for x in batch.lots}
+            if as_of is None:
+                as_of = batch.run_info.as_of
         except Exception:
-            tender = None
-        cache[n] = tender
-        known = {r.lot_id: r for r in tender.lots} if tender is not None else {}
-        for lot_id in ids:
-            risk = known.get(lot_id)
-            opened.append(_Open(lot_id, n, risk if risk is not None and risk.risk is not None else None))
-    return opened, cache
+            pass                       # the chunk's lots are listed "non calculable"; no retry
+        for lot_id in chunk:
+            found = answered.get(lot_id)
+            if found is not None and found.risk.risk is not None:
+                opened.append(_Open(lot_id, tender_of[lot_id], found.risk,
+                                    _blocking_step(found.risk, found.critical_path)))
+            else:
+                opened.append(_Open(lot_id, tender_of[lot_id], None))
+    return opened
 
 
 def _is_at_risk(risk: LotRisk) -> bool:
@@ -211,15 +190,15 @@ def _further_tenders(k: int, language: str) -> str:
 
 
 def lots_at_risk(language: str) -> BriefingOutput:
-    opened, cache = _open_lots()
+    opened = _open_lots()
     uncomputed = [x for x in opened if x.risk is None]
     computed = [x.risk for x in opened if x.risk is not None]
     at_risk = sorted((r for r in computed if _is_at_risk(r)),
                      key=lambda r: (-r.risk, r.days_left if r.days_left is not None else 10 ** 9,
                                     _lot_sort_key(r.lot_id)))
     shown, cut = at_risk[:MAX_LINES], max(0, len(at_risk) - MAX_LINES)
-    steps = _Steps(cache)
-    tail = [_risk_line(r, steps.step_of(r), language) for r in shown]
+    step_of = {x.lot_id: x.step for x in opened}
+    tail = [_risk_line(r, step_of[r.lot_id], language) for r in shown]
     if cut:
         tail.append(_not_listed(cut, 0, language))
     pairs = _uncomputed_lines(uncomputed, language)
@@ -255,7 +234,7 @@ def tender_status(tender: int, language: str) -> BriefingOutput:
     if result is None:
         text = f"{label} : الصفقة غير موجودة" if lang_of(language) == "ar" else f"{label} : marché introuvable"
         return _out(text, [])
-    steps = _Steps({tender: result})
+    path_of = {p.lot_id: p for p in result.critical_paths}
     lines: list[str] = []
     others: list[str] = []
     for risk in sorted(result.lots, key=lambda r: _lot_sort_key(r.lot_id)):
@@ -266,7 +245,9 @@ def tender_status(tender: int, language: str) -> BriefingOutput:
         elif risk.risk is None:
             lines.append(_uncomputable(lot, language))
         else:
-            others.append(_risk_line(risk, steps.step_of(risk), language, steps.projected_of(risk), True))
+            path = path_of.get(risk.lot_id)
+            others.append(_risk_line(risk, _blocking_step(risk, path), language,
+                                     path.projected_signature if path is not None else None, True))
     count = len(result.lots)
     if lang_of(language) == "ar":
         summary = f"{label} : عدد الأقساط {count}."
