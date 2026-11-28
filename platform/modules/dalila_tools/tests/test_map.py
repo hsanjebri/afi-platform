@@ -6,7 +6,7 @@ import pytest
 from modules.dalila_data.contract import EXPOSED_TABLES, ZoneOutline
 from modules.dalila_tools import map_views
 from modules.dalila_tools import models as m
-from modules.dalila_tools.models import DataNotImported, LotDetail, RowRef, SubjectNotFound, ZoneLots
+from modules.dalila_tools.models import DataChanged, DataNotImported, LotDetail, RowRef, SubjectNotFound, ZoneLots
 from modules.dalila_tools.tests.map_helpers import INSIDE, SQUARE, fake_reads, fake_world, make_lot, make_zone
 
 ZONE = 1
@@ -151,6 +151,22 @@ def test_lot_detail_proximity_scope_is_zone():
     assert detail.proximity.zone_code == ZONE and detail.proximity.scope == "zone"
     assert detail.sheet.data_version == detail.proximity.data_version == detail.data_version
     assert detail.data_version.run_id == "r1"
+
+
+def test_lot_detail_retries_once_when_the_versions_differ():
+    # each attempt reads the version twice per sheet: sheet "s" then proximity "p"; the second attempt agrees on "q"
+    with fake_reads(**fake_world(), run_ids=["s", "s", "p", "p", "q", "q", "q", "q"]) as fake:
+        detail = map_views.lot_detail(LOT)
+    assert detail.sheet.data_version.run_id == detail.proximity.data_version.run_id == "q"
+    assert detail.data_version.run_id == "q"
+    assert fake.import_calls == 8  # two version reads for the sheet and two for proximity, on two attempts
+
+
+def test_lot_detail_raises_data_changed_when_the_versions_differ_twice():
+    with fake_reads(**fake_world(), run_ids=["s", "s", "p", "p", "q", "q", "r", "r"]) as fake:
+        with pytest.raises(DataChanged):
+            map_views.lot_detail(LOT)
+    assert fake.import_calls == 8  # exactly one retry, never a third attempt
 
 
 def test_lot_detail_never_walks_a_hidden_zone():

@@ -41,7 +41,7 @@ class FakeReads:
     """The reads of `dalila_data.contract` the map views use, over invented rows; `imported=False` means no import."""
 
     def __init__(self, zones=(), lots=(), *, footprints=None, outlines=(), amenities=(), services=(), lot_services=(),
-                 documents=(), indicators=(), imported=True):
+                 documents=(), indicators=(), imported=True, run_ids=None):
         self.zones = {zone.code: zone for zone in zones}
         self.lots = {lot.lot_id: lot for lot in lots}
         self.footprints = {code: list(rows) for code, rows in (footprints or {}).items()}
@@ -52,14 +52,19 @@ class FakeReads:
         self.documents = list(documents)
         self.indicators = {indicator.zone_code: indicator for indicator in indicators}
         self.imported = imported
+        self.run_ids = list(run_ids or ["r1"])
+        self.import_calls = 0
         self.list_zones_calls: list[bool] = []
         self.outline_calls: list[int] = []
         self.footprint_calls: list[int] = []
 
     def last_import(self):
+        """Answer the scripted run ids in turn, repeating the last one; `imported=False` means no import."""
         if not self.imported:
             return None
-        return ImportReport(run_id="r1", finished_at=FINISHED, content_sha256="d1", rows={}, issues={})
+        run_id = self.run_ids[min(self.import_calls, len(self.run_ids) - 1)]
+        self.import_calls += 1
+        return ImportReport(run_id=run_id, finished_at=FINISHED, content_sha256="d1", rows={}, issues={})
 
     def list_zones(self, *, visible_only=False):
         self.list_zones_calls.append(visible_only)
