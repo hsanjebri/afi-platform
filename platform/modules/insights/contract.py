@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from kernel.events import Event
 from kernel.health import ModuleHealth
 from modules.audit.contract import ActorKind
+from modules.dalila_conversation.contract import INSIGHT_EVENTS
 from modules.identity.contract import Role
 
 SCHEMA = 'insights'  # PostgreSQL schema owned by this module
@@ -263,6 +264,7 @@ CAPTURED_EVENTS: tuple[str, ...] = (
     "proc_contracts.alert_acknowledged",
     "proc_contracts.alert_resolved",
     "proc_importers.import_completed",
+    *INSIGHT_EVENTS,                    # the coded Dalila conversation events (#36)
 )
 CaptureOutcome = Literal["stored", "duplicate", "ignored", "rejected"]
 
