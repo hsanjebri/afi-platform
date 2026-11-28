@@ -326,3 +326,24 @@ def test_eastern_digits_in_every_class():
     assert read_cues("٣٠ يوم").days == (30,)
     assert read_cues("القسط ٣").lot == 3
     assert read_cues("٥٠٠٠ دينار").has_amount
+
+
+# ---- percentages are their own class (#159) ---------------------------------------------------------------------
+@pytest.mark.parametrize("question", [
+    "Et réalisé à 40 %, 65 % du délai ?", "réalisé à 40,5 %", "40% du délai", "40 pour cent", "40 pourcents",
+    "٤٠ ٪ منجزة", "منجزة بنسبة 40 بالمائة", "65 في المائة من الأجل", "40 بالمئة",
+])
+def test_a_percentage_is_neither_an_amount_nor_a_bare_number(question):
+    c = read_cues(question)
+    assert (c.has_percent, c.has_amount, c.has_bare) == (True, False, False)
+    assert c.days == () and c.tenders == ()
+
+
+def test_percent_beside_other_numbers_keeps_their_classes():
+    c = read_cues("le marché 15, réalisé à 40 %, 20 jours, 5 000 dt")
+    assert c.has_percent and c.has_amount and c.tenders == (15,) and c.days == (20,) and not c.has_bare
+
+
+def test_a_number_without_percent_sign_stays_bare():
+    c = read_cues("Et pour 40 ?")
+    assert (c.has_percent, c.has_bare) == (False, True)

@@ -14,7 +14,7 @@ SCHEMA = "proc_conversation"  # reserved: the state lives in Redis, no table
 
 Assistant = Literal["briefing", "legal"]
 BriefingTopicRef = Literal["at_risk", "tender", "save_tender", "save_all", "schedule", "what_if", "alerts",
-                           "portfolio"]
+                           "portfolio", "execution_status"]
 LegalSectionRef = Literal["tender", "article", "procedure", "search"]
 NatureRef = Literal["works", "supplies", "services", "studies"]
 CategoryRef = Literal["works", "it_telecom_studies_and_supplies", "other_supplies_and_services", "other_studies"]
@@ -70,6 +70,7 @@ class Cues(BaseModel):
     lot_only: bool = False
     days: tuple[int, ...] = ()
     articles: tuple[str, ...] = ()
+    has_percent: bool = False   # a percentage (#159): its own class, never an amount nor a bare number
     has_amount: bool = False
     has_bare: bool = False
     language: LanguageRef | None = None

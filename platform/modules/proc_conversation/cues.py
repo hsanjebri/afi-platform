@@ -1,8 +1,9 @@
 """Number classification and cue lexicon, read by code before any routing. Pure: no I/O, no model.
 
-Every number run of a question is classified exactly once, in this order: amount, article, tender, lot, days, bare.
-Only the tender, lot, days and article runs are references. No value of an amount or bare run leaves `read_cues`:
-only `has_amount` and `has_bare` do. A digit attached to letters is a letter, never a number (`9asdi`, `la2`), except
+Every number run of a question is classified exactly once, in this order: percent, amount, article, tender, lot, days,
+bare. Only the tender, lot, days and article runs are references. No value of a percent, amount or bare run leaves
+`read_cues`: only `has_percent`, `has_amount` and `has_bare` do. A percent (« 40 % », « 40,5 % », « 40 ٪ »,
+« 40 pour cent », « 40 بالمائة ») is its own class: never an amount, never an unclear bare number (#159). A digit attached to letters is a letter, never a number (`9asdi`, `la2`), except
 when the letters after the digits are exactly one unit word (`5000dt`, `20j`).
 """
 import re
@@ -119,6 +120,8 @@ _AMOUNT_WORDS = (r"dt|tnd|dinars?|د\.ت|د|دينار|دنانير|الف|ال�
 _CURRENCY_SIGN = "[€$£]"
 _AMOUNT_AFTER = re.compile(rf"^\s*(?:{_CURRENCY_SIGN}|(?:{_AMOUNT_WORDS}){_NOT_ALNUM_AFTER})")
 _AMOUNT_BEFORE = re.compile(rf"(?:{_CURRENCY_SIGN}|{_NOT_ALNUM_BEFORE}(?:{_AMOUNT_WORDS}))\s*$")
+_PERCENT_AFTER = re.compile(rf"^\s*(?:%|٪|pour\s?cents?{_NOT_ALNUM_AFTER}|pourcents?{_NOT_ALNUM_AFTER}|"
+                            rf"(?:[بف]ال|في\s+ال)(?:ماية|مية|مايه|ميه){_NOT_ALNUM_AFTER})")  # folded: the hamza of مائة/مئة is dropped
 _DAYS_AFTER = re.compile(rf"^\s*(?:jours?|j|يوما?|ايام|nhar|iyem|ayam){_NOT_ALNUM_AFTER}")
 _UNITS = frozenset({"dt", "tnd", "k", "md", "mdt", "j", "د"})
 _LOT_SLASH = re.compile(r"^/(\d{1,2})(?![\d/])")
@@ -130,7 +133,7 @@ _LETTERS = re.compile(f"{_LETTER}+")
 
 @dataclass
 class _Run:
-    kind: str  # amount | article | tender | lot | days | bare
+    kind: str  # percent | amount | article | tender | lot | days | bare
     values: frozenset[int]
     value: int = 0
     tender: int | None = None
@@ -165,6 +168,9 @@ def _runs(text: str) -> list[_Run]:
         plain = not grouped and not decimal
         before, after = text[:start], text[end:]
 
+        if _PERCENT_AFTER.match(after):
+            scan.runs.append(_Run("percent", values))
+            continue
         amount_after = _AMOUNT_AFTER.match(after)
         amount_before = _AMOUNT_BEFORE.search(before)
         if amount_before and amount_before.start() in scan.claimed:
@@ -247,6 +253,7 @@ def read_cues(question: str) -> Cues:
         lot_only=lot is not None and not tenders,
         days=tuple(days),
         articles=tuple(articles),
+        has_percent=any(run.kind == "percent" for run in runs),
         has_amount=any(run.kind == "amount" for run in runs),
         has_bare=any(run.kind == "bare" for run in runs),
         language=language,
