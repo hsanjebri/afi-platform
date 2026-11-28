@@ -142,6 +142,8 @@ def test_build_runtime_defaults_to_contract_guards_without_io():
     assert isinstance(rt.guard_runner, GuardRunner)
     stats = rt.guard_runner.stats()
     assert stats["workers"] == 3 and stats["idle"] == 3
+    assert isinstance(rt.scan_runner, GuardRunner) and rt.scan_runner is not rt.guard_runner
+    assert rt.scan_runner.stats()["workers"] == 3
     double = MemoryGuards()
     other = build_runtime(settings(), guards=double)
     assert other.guards is double
@@ -155,6 +157,7 @@ def test_describe_reports_guards_stats_without_text():
     assert set(info["guards"]) == {"workers", "idle", "breaker_open", "completed", "timeouts", "busy",
                                    "breaker_rejected", "refused"}
     assert info["guards"]["workers"] == 2 and info["guards"]["breaker_open"] is False
+    assert set(info["guards_scan"]) == set(info["guards"]) and info["guards_scan"]["workers"] == 2
     assert all(isinstance(v, (int, bool)) for v in info["guards"].values())
     rt.guard_runner.run(lambda: "marker-value-not-real", call_deadline=rt.clock() + 5)
     after = describe(rt)
@@ -168,7 +171,7 @@ def test_shutdown_closes_the_guards_runner():
     before = set(threading.enumerate())
     rt = build_runtime(settings(guards_workers=2))
     mine = [t for t in threading.enumerate() if t not in before and t.name.startswith("inference-guards-")]
-    assert len(mine) == 2 and all(t.is_alive() for t in mine)
+    assert len(mine) == 4 and all(t.is_alive() for t in mine)  # two lanes of two workers
     shutdown(rt)
     for t in mine:
         t.join(2)
@@ -177,4 +180,7 @@ def test_shutdown_closes_the_guards_runner():
     with pytest.raises(ProviderError) as err:
         rt.guard_runner.run(lambda: 1, call_deadline=rt.clock() + 5)
     assert err.value.kind == "guard_unavailable"  # a closed runner refuses at once
+    with pytest.raises(ProviderError) as err:
+        rt.scan_runner.run(lambda: 1, call_deadline=rt.clock() + 5)
+    assert err.value.kind == "guard_unavailable"
     shutdown(rt)  # twice is harmless
