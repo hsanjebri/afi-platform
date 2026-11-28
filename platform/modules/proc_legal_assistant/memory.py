@@ -92,7 +92,7 @@ def _repair_amount(parsed: Parsed, cues: conversation.Cues) -> Parsed:
     return parsed.model_copy(update={"amount": amount, "amount_problem": problem})
 
 
-def _named(request: AskRequest, parsed: Parsed, cues: conversation.Cues) -> Named:
+def _named(request: AskRequest, parsed: Parsed, cues: conversation.Cues, english: bool) -> Named:
     tenders = [t.tender for t in parsed.targets if t.tender is not None]
     if request.tender is not None:
         tenders.append(request.tender)
@@ -104,13 +104,13 @@ def _named(request: AskRequest, parsed: Parsed, cues: conversation.Cues) -> Name
         lots.append(cues.lot)
     distinct_lots = tuple(dict.fromkeys(lots))
     articles = tuple(dict.fromkeys([*parsed.articles, *cues.articles]))
-    nature = nature_module.resolve(request.question, None)
+    nature = nature_module.resolve(request.question, None, english=english)
     return Named(tenders=tuple(dict.fromkeys(tenders)), lot=distinct_lots[0] if len(distinct_lots) == 1 else None,
                  article=articles[0] if len(articles) == 1 else None, article_count=len(articles),
                  nature=nature.nature, category=nature.category if nature.nature else None, language=cues.language)
 
 
-def open_turn(request: AskRequest, parsed: Parsed, owner_id: str | None) -> LegalTurn:
+def open_turn(request: AskRequest, parsed: Parsed, owner_id: str | None, english: bool = False) -> LegalTurn:
     """Steps 1 to 7 of the legal turn; `owner_id=None` changes nothing and saves nothing."""
     question = request.question
     cues = conversation.read_cues(question)
@@ -122,7 +122,7 @@ def open_turn(request: AskRequest, parsed: Parsed, owner_id: str | None) -> Lega
     if _amount_target(question, parsed, cues):  # R11: as today, no inheritance, no save
         return base
     repaired = _repair_amount(parsed, cues)
-    named = _named(request, repaired, cues)
+    named = _named(request, repaired, cues, english)
     res = conversation.resolve(turn.state, cues, named)
     if not res.valid or res.references is None:  # R10: as today, no save
         return base
@@ -150,7 +150,7 @@ def open_turn(request: AskRequest, parsed: Parsed, owner_id: str | None) -> Lega
     base.required_procedure = "procedure" in turn.state.sections and (
         cues.correction or (cues.continuation and not names_tender_or_article))
     if assisted and "nature" in res.inherited and repaired.amount is not None \
-            and nature_module.detect_nature(question) is None and refs.nature is not None:
+            and nature_module.detect_nature(question, english=english) is None and refs.nature is not None:
         it = nature_module.detect_it(question)
         category = nature_module.category_of(refs.nature, it) if it is not None else refs.category
         base.remembered_nature = NatureResult(nature=refs.nature, category=category, source="conversation")

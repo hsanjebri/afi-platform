@@ -333,3 +333,25 @@ def test_continuation_naming_an_article_does_not_require_procedure():
     assert answer.outcome == "answered", answer
     assert "procedure" not in answer.sections
     assert state_of(cid).article == "50"
+
+
+def test_explicit_english_is_remembered_for_a_french_looking_follow_up():
+    cid = start("Où en est le marché 12 ? in English please")
+    assert state_of(cid).language == "en"
+    follow_up = turn("Et ce même marché ?", cid)
+    assert follow_up.outcome == "answered" and follow_up.language == "en"
+
+
+@pytest.mark.parametrize("cue", ["en tunisien", "bel tounsi"])
+def test_tunisian_request_is_answered_in_arabic(cue):
+    answer = turn(f"Où en est le marché 12 ? {cue}", language="fr")
+    assert answer.outcome == "answered" and answer.language == "ar"
+
+
+def test_english_services_nature_is_inherited_for_a_new_amount():
+    cid = start("What procedure applies to services for 80,000 TND?")
+    assert state_of(cid).nature == "services"
+    follow_up = turn("And what about the same case for 90,000 TND?", cid)
+    assert follow_up.outcome == "answered" and follow_up.sections == ["procedure"] and follow_up.language == "en"
+    assert any("services" in s.text.lower() or "other supplies" in s.text.lower() for s in follow_up.sentences)
+    assert "90" not in raw_of(cid)

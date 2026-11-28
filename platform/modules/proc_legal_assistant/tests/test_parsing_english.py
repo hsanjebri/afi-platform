@@ -68,4 +68,38 @@ def test_english_natures():
     assert detect_it("non-IT supplies") is False
     assert detect_it("Does it apply?") is None
     assert detect_nature("consultancy studies") == "studies"
-    assert detect_nature("services for the agency") == "services"
+    assert detect_nature("services for the agency", english=True) == "services"
+
+
+def unsure(question: str):
+    return parse(question, normalize_article_key, amounts_unsure=True)
+
+
+@pytest.mark.parametrize("question", ["350,000 TND works", "procedure for 350,000 TND works", "350,000 TND"])
+def test_unsure_language_single_comma_group_is_ambiguous(question):
+    parsed = unsure(question)
+    assert parsed.amount is None and parsed.amount_problem == "amount_ambiguous"
+
+
+def test_unsure_language_leaves_other_readings_alone():
+    assert unsure("350000 TND").amount == Decimal("350000")
+    assert unsure("350,5 TND").amount == Decimal("350.5")
+    assert unsure("1,350,000 TND").amount == Decimal("1350000")
+    assert run("350,000 DT").amount == Decimal("350.000")  # confident French: today's reading
+    assert run("350,000 TND", english=True).amount == Decimal("350000")
+
+
+def test_currency_before_the_number_is_an_amount():
+    for question in ("dinars 350000", "TND 350000", "dt: 350000"):
+        assert run(question).amount == Decimal("350000")
+    assert run("dinars 350000").targets == []
+
+
+def test_bare_services_is_english_only():
+    assert detect_nature("services for the agency") is None
+    assert detect_nature("services for the agency", english=True) == "services"
+    assert detect_nature("Les services concernés pour un montant de 80 000 DT") is None
+    assert detect_nature("Quelle procédure pour des services informatiques ?") is None
+    assert detect_nature("works and services", english=True) is None
+    assert resolve("services for the agency", english=True).nature == "services"
+    assert resolve("services for the agency").nature is None

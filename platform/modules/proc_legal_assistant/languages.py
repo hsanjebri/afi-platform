@@ -6,14 +6,19 @@ from modules.language import contract as language
 logger = logging.getLogger(__name__)
 
 
-def question_is_english(question: str) -> bool:
-    """True only when code detects English with confidence; any failure means not English."""
+def confident_language(question: str) -> str | None:
+    """The language code detects with confidence; None when it is not confident or detection fails."""
     try:
         detection = language.detect(question, level="confidential", use_model=False)
     except Exception as error:
         logger.warning("language detection failed: %s", type(error).__name__)
-        return False
-    return detection.language == "en" and not detection.low_confidence
+        return None
+    return None if detection.low_confidence else detection.language
+
+
+def question_is_english(question: str) -> bool:
+    """True only when code detects English with confidence; any failure means not English."""
+    return confident_language(question) == "en"
 
 
 def reply_language(chosen: str | None, english: bool, screen: str) -> str:

@@ -56,7 +56,7 @@ def _ascii_digits(value: str) -> str:
     return "".join(str(unicodedata.decimal(c)) if unicodedata.category(c) == "Nd" else c for c in value)
 
 
-def _to_decimal(integer: str, tail: str, english_amounts: bool = False) -> Decimal | str:
+def _to_decimal(integer: str, tail: str, english_amounts: bool = False, unsure: bool = False) -> Decimal | str:
     """The exact value of a number token, or the name of the problem that stops us reading it."""
     whole = integer.replace(" ", "")
     seps = re.findall(r"([.,])(\d+)", tail)
@@ -68,6 +68,8 @@ def _to_decimal(integer: str, tail: str, english_amounts: bool = False) -> Decim
             if len(last_digits) == 3 and " " not in integer and len(whole) <= 3:
                 return Decimal(whole + last_digits)
             return "amount_ambiguous"
+        if unsure and last_char == "," and len(last_digits) == 3:
+            return "amount_ambiguous"  # thousands or millimes: the language does not say
         if len(last_digits) > MAX_DECIMALS:
             return "amount_too_precise"
         if last_char == "." and len(last_digits) == 3:
@@ -86,14 +88,14 @@ def _to_decimal(integer: str, tail: str, english_amounts: bool = False) -> Decim
     return Decimal(whole + "".join(d for _, d in groups) + "." + last_digits)
 
 
-def _amount(text: str, english_amounts: bool = False) -> tuple[Decimal | None, str | None]:
+def _amount(text: str, english_amounts: bool = False, unsure: bool = False) -> tuple[Decimal | None, str | None]:
     marked: list[Decimal | str] = []
     plain: list[Decimal | str] = []
     for m in _NUMBER.finditer(text):
         is_marked = bool(_MARK_AFTER.match(text[m.end():]) or _MARK_BEFORE.search(text[:m.start()]))
         if not is_marked and not m.group("tail") and _YEAR.fullmatch(m.group("int")):
             continue
-        (marked if is_marked else plain).append(_to_decimal(m.group("int"), m.group("tail"), english_amounts))
+        (marked if is_marked else plain).append(_to_decimal(m.group("int"), m.group("tail"), english_amounts, unsure))
     candidates = marked or plain
     if not candidates:
         return None, None
@@ -121,11 +123,12 @@ def _blank(text: str, matches: list[re.Match[str]]) -> str:
 
 
 def parse(question: str, normalize_article_key: Callable[[str], str | None], *,
-          english_amounts: bool = False) -> Parsed:
+          english_amounts: bool = False, amounts_unsure: bool = False) -> Parsed:
     """Target references, article keys and the amount of a question; reference digits are never amounts.
 
     A tender or lot number that reads as an amount is not a reference: its text stays for the amount reader.
-    `english_amounts` (a confidently English question) reads a single ",ddd" as thousands."""
+    `english_amounts` (a confidently English question) reads a single ",ddd" as thousands;
+    `amounts_unsure` (language not confidently detected) asks about it instead of reading millimes."""
     text = _ascii_digits(normalise(question))
     articles: list[str] = []
     for m in _ARTICLE.finditer(text):
@@ -142,6 +145,6 @@ def parse(question: str, normalize_article_key: Callable[[str], str | None], *,
     lots = [int(m.group("l")) for m in lot_matches]
     text = _blank(text, lot_matches)
 
-    amount, problem = _amount(text, english_amounts)
+    amount, problem = _amount(text, english_amounts, amounts_unsure)
     return Parsed(amount=amount, amount_problem=problem,  # type: ignore[arg-type]
                   articles=articles, targets=_targets(tenders, lots))

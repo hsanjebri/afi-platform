@@ -7,7 +7,7 @@ from modules.agent.contract import run
 from modules.proc_legal_assistant import facts as facts_module
 from modules.proc_legal_assistant import memory
 from modules.proc_legal_assistant import notes as notes_module
-from modules.proc_legal_assistant.languages import question_is_english, reply_language
+from modules.proc_legal_assistant.languages import confident_language, reply_language
 from modules.proc_legal_assistant.models import AnswerConflict, AskRequest, AssistantAnswer, Section, SelectedNote
 from modules.proc_legal_assistant.nature import NatureResult, resolve
 from modules.proc_legal_assistant.parsing import Parsed, TargetRef, parse
@@ -39,19 +39,21 @@ def ask(request: AskRequest, *, can_read_risk: bool, as_of: date | None = None, 
 
     `owner_id` (the signed-in user) turns conversation memory on; `None` means no memory and no conversation id."""
     ports = ports or default_ports()
-    english = question_is_english(request.question)
-    parsed = parse(request.question, ports.normalize_article_key, english_amounts=english)
-    turn = memory.open_turn(request, parsed, owner_id)
+    detected = confident_language(request.question)
+    english = detected == "en"
+    parsed = parse(request.question, ports.normalize_article_key, english_amounts=english,
+                   amounts_unsure=detected not in ("en", "fr", "ar", "aeb"))
+    turn = memory.open_turn(request, parsed, owner_id, english)
     lang = reply_language(turn.language, english, request.language)
     if turn.ask_reason:
         return turn.close(_needs(lang, turn.ask_reason))
     answer = _answer(request, lang, turn.parsed, turn.remembered_nature, turn.required_procedure,
-                     can_read_risk=can_read_risk, as_of=as_of, ports=ports, runner=runner)
+                     can_read_risk=can_read_risk, as_of=as_of, ports=ports, runner=runner, english=english)
     return turn.close(answer)
 
 
 def _answer(request: AskRequest, lang: str, parsed: Parsed, remembered_nature: NatureResult | None, required_procedure: bool, *,
-            can_read_risk: bool, as_of: date | None, ports: Ports, runner) -> AssistantAnswer:
+            can_read_risk: bool, as_of: date | None, ports: Ports, runner, english: bool) -> AssistantAnswer:
     today = as_of or _today()
     if parsed.amount_problem:
         return _needs(lang, parsed.amount_problem)
@@ -65,7 +67,7 @@ def _answer(request: AskRequest, lang: str, parsed: Parsed, remembered_nature: N
     if required_procedure and parsed.amount is None:
         return _needs(lang, "amount_missing")
 
-    nature = resolve(request.question, tender_target.lot.kind if tender_target else None)
+    nature = resolve(request.question, tender_target.lot.kind if tender_target else None, english=english)
     if remembered_nature is not None and tender_target is None and nature.nature is None:
         nature = remembered_nature
     if parsed.amount is not None:

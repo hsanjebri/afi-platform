@@ -107,3 +107,74 @@ def test_english_needs_input_prompt_is_english():
     answer = go("Where is tender 99?", runner=ForbiddenRunner())
     assert answer.reason == "target_unknown" and answer.language == "en"
     assert answer.prompt.startswith(TEXTS["needs_target_unknown"]["en"].split("{")[0])
+
+
+@pytest.mark.parametrize("question", ["procedure for 350,000 TND works", "350,000 TND works"])
+def test_low_confidence_language_asks_about_a_single_comma_group(question):
+    answer = go(question, runner=ForbiddenRunner())
+    assert answer.outcome == "needs_input" and answer.reason == "amount_ambiguous"
+    assert not answer.sentences
+
+
+def test_confident_french_comma_group_keeps_today_reading():
+    answer = go("Quelle procédure pour des travaux de 350,000 DT ?", runner=Runner(reply(NONE_ROUTE)))
+    assert answer.outcome == "answered" and answer.language == "fr"
+    assert "procedure" in answer.sections
+    assert "350 DT" in " ".join(s.text for s in answer.sentences)  # read as 350 dinars, not 350 000
+
+
+def test_english_done_when_question_still_reads_thousands():
+    answer = go("What procedure applies to a 350,000 TND works contract?", ports=versioned_ports())
+    assert answer.outcome == "answered" and answer.language == "en"
+
+
+def test_bare_services_names_the_nature_only_in_english():
+    english = go("What procedure applies to services for 80,000 TND?", runner=Runner(reply(NONE_ROUTE)))
+    assert english.language == "en" and english.outcome == "answered" and "procedure" in english.sections
+    nameless = go("Les services concernés pour un montant de 80 000 DT", runner=ForbiddenRunner())
+    assert (nameless.language, nameless.outcome, nameless.reason) == ("fr", "needs_input", "nature_unknown")
+    it = go("Quelle procédure pour des services informatiques ?", runner=Runner(reply(NONE_ROUTE)))
+    assert (it.language, it.outcome, it.sections) == ("fr", "answered", ["search"])
+
+
+def test_low_confidence_english_falls_back_to_screen_language():
+    answer = go("tender", language="ar")
+    assert answer.language == "ar"
+    assert go("procedure for 350,000 TND works", language="ar", runner=ForbiddenRunner()).language == "ar"
+
+
+def test_question_is_english_asks_for_confidential_model_free_detection(monkeypatch):
+    from modules.language import contract as language
+    from modules.proc_legal_assistant.languages import question_is_english
+    calls = []
+    real = language.detect
+
+    def spy(text, **kwargs):
+        calls.append(kwargs)
+        return real(text, **kwargs)
+
+    monkeypatch.setattr(language, "detect", spy)
+    assert question_is_english("What procedure applies to a works contract?") is True
+    assert calls == [{"level": "confidential", "use_model": False}]
+
+
+def _confident(monkeypatch, code, script):
+    from modules.language import contract as language
+    monkeypatch.setattr(language, "detect", lambda *a, **k: language.Detection(
+        language=code, script=script, confidence=1.0, low_confidence=False, decided_by="code",
+        model_status="not_needed", mixed=False))
+
+
+@pytest.mark.parametrize("code, script", [("aeb", "Arab"), ("ar", "Arab")])
+def test_confident_tunisian_and_arabic_keep_the_millime_reading(monkeypatch, code, script):
+    _confident(monkeypatch, code, script)
+    answer = go("أشغال بقيمة 350,000 دينار", runner=Runner(reply(NONE_ROUTE)))
+    assert answer.outcome == "answered" and "procedure" in answer.sections
+    assert answer.reason != "amount_ambiguous"
+
+
+@pytest.mark.parametrize("code", ["de", "tr"])
+def test_confident_german_and_turkish_are_unsure_about_the_comma_group(monkeypatch, code):
+    _confident(monkeypatch, code, "Latn")
+    answer = go("works 350,000 TND", runner=ForbiddenRunner())
+    assert answer.outcome == "needs_input" and answer.reason == "amount_ambiguous"
