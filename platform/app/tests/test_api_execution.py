@@ -1,0 +1,73 @@
+"""Penalties over HTTP (#58): exposure, recording a delivery, the penalty letter in the trust gate, roles."""
+from decimal import Decimal
+
+import pytest
+
+from app.api import app
+from modules.audit import service as audit_service
+from modules.identity.testing import signed_in_client
+from modules.proc_drafts import documents
+from modules.proc_drafts import service as drafts_service
+from modules.proc_execution import service as execution_service
+
+
+@pytest.fixture(autouse=True)
+def stores():
+    for reset in (drafts_service._reset_memory_store, audit_service._reset_memory_store,
+                  execution_service._reset_memory_store):
+        reset()
+    yield
+    for reset in (drafts_service._reset_memory_store, audit_service._reset_memory_store,
+                  execution_service._reset_memory_store):
+        reset()
+
+
+def test_exposure_and_lines_are_labelled_simulated(monkeypatch):
+    finance, _ = signed_in_client(app, monkeypatch, ["finance"])
+    e = finance.get("/execution/exposure").json()
+    assert Decimal(e["total"]) == Decimal("102020") and e["label"] == "simulé"
+    lines = finance.get("/execution/penalties").json()
+    assert lines[0]["contract"]["ref"] == "S-04" and all(x["label"] == "simulé" for x in lines)
+
+
+def test_technical_service_records_a_delivery(monkeypatch):
+    technical, user = signed_in_client(app, monkeypatch, ["technical"])
+    r = technical.post("/execution/contracts/S-04/deliveries", json={"delivered": "2026-11-12", "confirmed": True})
+    assert r.status_code == 201
+    assert (r.json()["days_late"], Decimal(r.json()["penalty"])) == (12, Decimal("30000"))
+    history = technical.get("/execution/contracts/S-04/deliveries").json()
+    assert [(h["delivered"], h["recorded_by"]) for h in history] == [("2026-11-12", user.id)]
+    refused = technical.post("/execution/contracts/S-04/deliveries", json={"delivered": "2026-11-12",
+                                                                          "confirmed": False})
+    assert refused.status_code == 409
+    assert technical.post("/execution/contracts/S-04/deliveries",
+                          json={"delivered": "2026-11-12", "confirmed": True, "by": "x"}).status_code == 422
+    assert technical.post("/execution/contracts/S-99/deliveries",
+                          json={"delivered": "2026-11-12", "confirmed": True}).status_code == 404
+
+
+def test_penalty_letter_waits_in_the_trust_gate(monkeypatch):
+    officer, _ = signed_in_client(app, monkeypatch, ["procurement_officer"])
+    r = officer.post("/execution/contracts/S-03/penalty-letter")
+    assert r.status_code == 201
+    d = r.json()
+    assert (d["kind"], d["status"], d["label"]) == ("penalty_letter", "pending", "projet à valider")
+    text = documents.docx_text(officer.get(f"/drafts/{d['id']}/document").content)
+    assert documents.BANNER_PENDING in text and "(plafonnée)" in text and "simulé" in text
+    assert officer.post("/execution/contracts/S-02/penalty-letter").status_code == 409   # no delay
+    assert officer.post("/execution/contracts/S-99/penalty-letter").status_code == 404
+
+
+def test_roles(monkeypatch):
+    finance, _ = signed_in_client(app, monkeypatch, ["finance"])
+    assert finance.post("/execution/contracts/S-04/deliveries",
+                        json={"delivered": "2026-11-12", "confirmed": True}).status_code == 403
+    assert finance.post("/execution/contracts/S-03/penalty-letter").status_code == 403
+    legal, _ = signed_in_client(app, monkeypatch, ["legal_admin"])
+    assert legal.get("/execution/exposure").status_code == 200
+
+
+def test_access_table_matches_the_module_roles():
+    from app.access import DELIVERY_RECORDERS
+    from modules.proc_execution.contract import RECORDER_ROLES
+    assert DELIVERY_RECORDERS == RECORDER_ROLES

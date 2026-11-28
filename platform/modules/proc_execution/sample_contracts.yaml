@@ -1,0 +1,55 @@
+# Labelled sample execution data (#57). AFI has provided no execution records, payments or penalty rates, so these
+# contracts are INVENTED by the team to demonstrate penalties end to end. Every result built on them is labelled
+# "simulé" / "exemple". No real contract, supplier, amount or date appears here.
+# Days late are calendar days after the contractual end date, minus suspension days, as each contract's CCAP sets.
+label: "Données d'exécution d'exemple (simulé)"
+source: "CCAP d'exemple : pénalité = montant HT × taux journalier × jours de retard, plafond 5 % (note AFI)"
+contracts:
+  - ref: S-01
+    tender_label: "AO exemple 1"
+    subject: "Travaux de voirie, zone d'exemple A"
+    amount_excl_vat: 1200000
+    daily_rate: "1/1000"
+    due: 2026-06-30
+    delivered: 2026-07-20
+    suspension_days: 0
+  - ref: S-02
+    tender_label: "AO exemple 2"
+    subject: "Fourniture de candélabres, zone d'exemple B"
+    amount_excl_vat: 350000
+    daily_rate: "1/600"
+    due: 2026-09-15
+    delivered: 2026-09-10
+    suspension_days: 0
+  - ref: S-03
+    tender_label: "AO exemple 3"
+    subject: "Étude géotechnique, zone d'exemple C"
+    amount_excl_vat: 180000
+    daily_rate: "1/400"
+    due: 2026-08-31
+    delivered: 2026-11-05
+    suspension_days: 0
+  - ref: S-04
+    tender_label: "AO exemple 4"
+    subject: "Assainissement, zone d'exemple D"
+    amount_excl_vat: 2500000
+    daily_rate: "1/1000"
+    due: 2026-10-31
+    delivered: null
+    suspension_days: 0
+  - ref: S-05
+    tender_label: "AO exemple 5"
+    subject: "Réseau informatique du siège (exemple)"
+    amount_excl_vat: 95000
+    daily_rate: "1/600"
+    due: 2027-01-31
+    delivered: null
+    suspension_days: 0
+  - ref: S-06
+    tender_label: "AO exemple 6"
+    subject: "Clôture et portail, zone d'exemple E"
+    amount_excl_vat: 760000
+    daily_rate: "1/1000"
+    due: 2026-11-20
+    delivered: null
+    suspension_days: 5
