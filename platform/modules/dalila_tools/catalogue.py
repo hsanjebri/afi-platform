@@ -39,6 +39,7 @@ _LABELS_WITHOUT_REPO_FORMAT = ("internal", "contractual")
 # test them until a written mapping is cited and this guard is lifted (a conscious change, with its own issue).
 _FIELDS_NEEDING_AFI_MAPPING = ("zone.regional_development", "zone.zone_type")
 _TEXT_ID_RE = re.compile(TEXT_ID_PATTERN)
+_SECTOR_SLUG_RE = re.compile(r"[a-z][a-z0-9_]*")
 Kind = Literal["incentive", "qualification"]
 
 # field -> value type
@@ -95,6 +96,8 @@ def _normalise(condition: Condition) -> Condition:
 
 class Catalogue(_Model):
     status: str
+    # The closed sector vocabulary: slugs written by a person from the sector list of the cited text, in file order.
+    sectors: list[str] = []
     entries: list[CatalogueEntry] = []
 
     @field_validator("status")
@@ -102,6 +105,16 @@ class Catalogue(_Model):
     def _status_known(cls, value: str) -> str:
         if value not in _STATUSES:
             raise ValueError(f"status must be one of {_STATUSES}")
+        return value
+
+    @field_validator("sectors")
+    @classmethod
+    def _sectors_well_formed(cls, value: list[str]) -> list[str]:
+        if any(_SECTOR_SLUG_RE.fullmatch(slug) is None for slug in value):
+            raise ValueError("each sector must be a slug of lowercase ASCII letters, digits and underscores, "
+                             "starting with a letter")
+        if len(set(value)) != len(value):
+            raise ValueError("sectors must be unique")
         return value
 
     @model_validator(mode="before")
@@ -150,6 +163,12 @@ class Catalogue(_Model):
                 conditions = [_normalise(c) for c in entry.conditions]
             except ValueError as exc:
                 raise ValueError(f"entries.{entry.id}.conditions: {exc}") from None
+            for cond in conditions:
+                if cond.field == "project.sector":
+                    values = cond.value if isinstance(cond.value, list) else [cond.value]
+                    if any(value not in self.sectors for value in values):
+                        raise ValueError(f"entries.{entry.id}.conditions: a sector value is outside the sectors "
+                                         "vocabulary of the catalogue")
             normalised.append(entry.model_copy(update={"conditions": conditions}))
         object.__setattr__(self, "entries", normalised)
         return self
@@ -272,9 +291,19 @@ def use_catalogue(cat: Catalogue, ref: ConfigRef) -> Iterator[tuple[Catalogue, C
 
 # ---- evaluation (pure) -----------------------------------------------------------------------------------------
 
-def _actual(field: str, profile: ProjectProfileInput, zone: Zone | None) -> str | int | Decimal | None:
+def _fold_sector(raw: str) -> str:
+    return unicodedata.normalize("NFC", raw).strip().casefold()
+
+
+def _actual(field: str, profile: ProjectProfileInput, zone: Zone | None,
+            sectors: list[str]) -> str | int | Decimal | None:
+    """The profile or zone value of `field`, or None when it is missing. A profile sector is folded (NFC, trimmed,
+    case-folded) and read as None when it is outside the vocabulary: an unknown sector is never "not this sector"."""
     scope, name = field.split(".")
     value = getattr(profile if scope == "project" else zone, name, None) if (scope == "project" or zone) else None
+    if field == "project.sector" and isinstance(value, str):
+        folded = _fold_sector(value)
+        return folded if folded in sectors else None
     if isinstance(value, Decimal) and not value.is_finite():
         return None
     return value
@@ -302,8 +331,9 @@ def _text(value: Any) -> str:
     return ", ".join(str(v) for v in value) if isinstance(value, list) else str(value)
 
 
-def _check(condition: Condition, profile: ProjectProfileInput, zone: Zone | None) -> ConditionCheck:
-    actual = _actual(condition.field, profile, zone)
+def _check(condition: Condition, profile: ProjectProfileInput, zone: Zone | None,
+           sectors: list[str]) -> ConditionCheck:
+    actual = _actual(condition.field, profile, zone, sectors)
     outcome: ConditionOutcome
     if actual is None:
         outcome = "unknown"
@@ -322,7 +352,7 @@ def evaluate(profile: ProjectProfileInput, kind: Kind, catalogue: Catalogue,
     for entry in sorted(catalogue.entries, key=lambda e: e.id):
         if entry.kind != kind or entry.status == "inactive":
             continue
-        checks = [_check(c, profile, zone) for c in entry.conditions]
+        checks = [_check(c, profile, zone, catalogue.sectors) for c in entry.conditions]
         outcomes = {c.outcome for c in checks}
         outcome = "does_not_apply" if "not_met" in outcomes else "undetermined" if "unknown" in outcomes else "applies"
         presented_as = "cited_rule" if entry.status == "active" and entry.citation is not None else "to_confirm"

@@ -46,13 +46,13 @@ def load(tmp_path: Path, entries: list[dict], status="to_confirm", **top):
     return load_catalogue(write_catalogue(tmp_path, entries, status, **top))
 
 
-def only(tmp_path, kind="incentive", **over):
-    cat, _ = load(tmp_path, [entry(kind=kind, **over)])
+def only(tmp_path, kind="incentive", sectors=(), **over):
+    cat, _ = load(tmp_path, [entry(kind=kind, **over)], **({"sectors": list(sectors)} if sectors else {}))
     return cat
 
 
-def outcome_of(tmp_path, condition, **profile):
-    cat = only(tmp_path, conditions=[condition])
+def outcome_of(tmp_path, condition, sectors=(), **profile):
+    cat = only(tmp_path, conditions=[condition], sectors=sectors)
     return evaluate(ProjectProfileInput(**profile), "incentive", cat)[0].checks[0].outcome
 
 

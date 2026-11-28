@@ -1,8 +1,9 @@
 """Guards the catalogue enforces in code, so that they do not rest on a sentence of the README."""
 import pytest
 
-from modules.dalila_tools.models import ConfigError
-from modules.dalila_tools.tests.catalogue_helpers import cond, entry, load
+from modules.dalila_tools.catalogue import evaluate
+from modules.dalila_tools.models import ConfigError, ProjectProfileInput
+from modules.dalila_tools.tests.catalogue_helpers import cond, entry, load, only
 
 ZONE_CODE_FIELDS = ("zone.regional_development", "zone.zone_type")
 
@@ -34,3 +35,70 @@ def test_zone_code_condition_allowed_on_inactive_entry(tmp_path, field):
 def test_governorate_condition_still_allowed(tmp_path):
     cat, _ = load(tmp_path, [entry(conditions=[cond("zone.governorate_id", "in", [5, 6])])])
     assert cat.entries[0].conditions[0].value == [5, 6]
+
+
+# ---- the closed sector vocabulary ------------------------------------------------------------------------------
+
+SECTORS = ["industrie", "textile"]
+SECTOR_CONDITIONS = {
+    "eq": cond("project.sector", "eq", "textile"),
+    "ne": cond("project.sector", "ne", "textile"),
+    "in": cond("project.sector", "in", ["textile"]),
+    "not_in": cond("project.sector", "not_in", ["industrie"]),
+}
+
+
+@pytest.mark.parametrize("condition", [
+    cond("project.sector", "eq", "inconnu"),
+    cond("project.sector", "ne", "inconnu"),
+    cond("project.sector", "in", ["textile", "inconnu"]),
+    cond("project.sector", "not_in", ["inconnu"]),
+])
+def test_sector_condition_value_outside_vocabulary_refused(tmp_path, condition):
+    with pytest.raises(ConfigError, match="vocabulary") as err:
+        load(tmp_path, [entry(conditions=[condition])], sectors=SECTORS)
+    assert "inconnu" not in str(err.value)
+    load(tmp_path, [entry(conditions=[cond("project.sector", "eq", "textile")])], sectors=SECTORS)
+
+
+def test_empty_vocabulary_refuses_any_sector_condition(tmp_path):
+    with pytest.raises(ConfigError, match="vocabulary"):
+        load(tmp_path, [entry(conditions=[cond("project.sector", "eq", "textile")])])
+    with pytest.raises(ConfigError, match="vocabulary"):
+        load(tmp_path, [entry(conditions=[cond("project.sector", "eq", "textile")])], sectors=[])
+
+
+@pytest.mark.parametrize("sectors", [
+    ["textile", "textile"], ["Textile"], ["1textile"], ["tex tile"], ["textile-bis"], [""], [" textile"], ["texé"],
+])
+def test_duplicate_or_malformed_sector_slug_refused(tmp_path, sectors):
+    with pytest.raises(ConfigError, match="sectors"):
+        load(tmp_path, [], sectors=sectors)
+
+
+def test_well_formed_sector_slugs_load_in_file_order(tmp_path):
+    cat, _ = load(tmp_path, [], sectors=["textile", "agro_industrie", "t2"])
+    assert cat.sectors == ["textile", "agro_industrie", "t2"]
+
+
+@pytest.mark.parametrize("raw", ["industrie", "  Industrie ", "INDUSTRIE", "\tindustrie\n"])
+def test_profile_sector_folded_case_and_spaces(tmp_path, raw):
+    cat = only(tmp_path, conditions=[cond("project.sector", "eq", "industrie")], sectors=SECTORS)
+    done = evaluate(ProjectProfileInput(sector=raw), "incentive", cat)[0]
+    assert done.checks[0].outcome == "met" and done.checks[0].actual == "industrie"
+    assert done.outcome == "applies"
+
+
+@pytest.mark.parametrize("op", ["eq", "ne", "in", "not_in"])
+@pytest.mark.parametrize("raw", ["inconnu", "indus", "   ", ""])
+def test_profile_sector_outside_vocabulary_is_undetermined_for_eq_ne_in_not_in(tmp_path, op, raw):
+    cat = only(tmp_path, conditions=[SECTOR_CONDITIONS[op]], sectors=SECTORS)
+    done = evaluate(ProjectProfileInput(sector=raw), "incentive", cat)[0]
+    assert done.checks[0].outcome == "unknown" and done.checks[0].actual is None
+    assert done.outcome == "undetermined"
+
+
+@pytest.mark.parametrize("op,expected", [("eq", "met"), ("ne", "not_met"), ("in", "met"), ("not_in", "met")])
+def test_profile_sector_inside_vocabulary_is_compared(tmp_path, op, expected):
+    cat = only(tmp_path, conditions=[SECTOR_CONDITIONS[op]], sectors=SECTORS)
+    assert evaluate(ProjectProfileInput(sector="Textile"), "incentive", cat)[0].checks[0].outcome == expected

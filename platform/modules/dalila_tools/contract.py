@@ -39,7 +39,7 @@ __all__ = [
     "LotSearchInput", "LotGroupInput", "ZoneProximityInput", "LotProximityInput", "RankingInput",
     "ZoneSheetInput", "LotSheetInput", "ProjectProfileInput", "ToolDescriptor",
     "search_lots", "group_lots", "zone_proximity", "lot_proximity", "rank_lots", "zone_sheet", "lot_sheet",
-    "check_incentives", "qualify_project", "amenity_kinds", "service_categories", "TOOLS",
+    "check_incentives", "qualify_project", "amenity_kinds", "service_categories", "incentive_sectors", "TOOLS",
     "use_reads",
     "zone_markers", "zone_map", "zone_lots", "lot_detail",
     "GovernorateName", "governorate_names",
@@ -165,6 +165,10 @@ def zone_lots(*, zone_code: int) -> ZoneLots:
 def lot_detail(*, lot_id: int) -> LotDetail:
     """One lot on the map: its sheet and the recorded distances of its zone (never measured from the lot)."""
     return map_views.lot_detail(lot_id)
+def incentive_sectors() -> tuple[str, ...]:
+    """Sector slugs of the catalogue, in file order (a copy). The agent maps the promoter's words to one of these
+    slugs when it prepares the project profile; a sector outside this list is answered as undetermined."""
+    return tuple(catalogue.current()[0].sectors)
 
 
 TOOLS: tuple[ToolDescriptor, ...] = (

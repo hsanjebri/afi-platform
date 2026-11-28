@@ -165,10 +165,11 @@ def test_decimal_amounts_are_compared_exactly(tmp_path, op, actual, expected):
     assert outcome == expected
 
 
-def test_sector_equality_is_exact_and_in_works(tmp_path):
-    assert outcome_of(tmp_path, cond("project.sector", "eq", "textile"), sector="textile") == "met"
-    assert outcome_of(tmp_path, cond("project.sector", "eq", "textile"), sector="Textile") == "not_met"
-    assert outcome_of(tmp_path, cond("project.sector", "in", ["a", "textile"]), sector="textile") == "met"
+def test_sector_equality_and_in_work_inside_the_vocabulary(tmp_path):
+    sectors = ["a", "textile"]
+    assert outcome_of(tmp_path, cond("project.sector", "eq", "textile"), sectors, sector="textile") == "met"
+    assert outcome_of(tmp_path, cond("project.sector", "eq", "textile"), sectors, sector="a") == "not_met"
+    assert outcome_of(tmp_path, cond("project.sector", "in", ["a", "textile"]), sectors, sector="textile") == "met"
 
 
 @pytest.mark.parametrize("condition,profile", [
@@ -179,7 +180,7 @@ def test_sector_equality_is_exact_and_in_works(tmp_path):
     (cond("zone.governorate_id", "eq", 1), {}),
 ])
 def test_missing_value_is_unknown_never_assumed(tmp_path, condition, profile):
-    cat = only(tmp_path, conditions=[condition])
+    cat = only(tmp_path, conditions=[condition], sectors=["textile"])
     done = evaluate(ProjectProfileInput(**profile), "incentive", cat)[0]
     assert done.checks[0].outcome == "unknown" and done.checks[0].actual is None
     assert done.outcome == "undetermined"
@@ -195,7 +196,8 @@ def test_outcome_combination(tmp_path):
                             cond("project.investment_amount", "gte", "10"))
 
     def run(conditions, **profile):
-        return evaluate(ProjectProfileInput(**profile), "incentive", only(tmp_path, conditions=conditions))[0].outcome
+        cat = only(tmp_path, conditions=conditions, sectors=["textile"])
+        return evaluate(ProjectProfileInput(**profile), "incentive", cat)[0].outcome
 
     assert run([jobs, sector], direct_jobs=9, sector="textile") == "applies"
     assert run([jobs, sector], direct_jobs=9) == "undetermined"
