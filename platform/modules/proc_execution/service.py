@@ -19,6 +19,7 @@ from modules.proc_execution.contract import (
     Exposure, Payment, PenaltyLine,
 )
 from modules.proc_rules import contract as rules
+from modules.proc_rules.contract import Suspension
 
 logger = logging.getLogger(__name__)
 
@@ -83,11 +84,21 @@ def parse_sample(data: dict) -> tuple[str, tuple[ExecutionContract, ...]]:
         amount = Decimal(str(c["amount_excl_vat"]))
         if sum((p.amount_excl_vat for p in payments), Decimal("0")) > amount:
             raise SampleDataError(f"contract {c['ref']}: payments exceed the contract amount")
+        suspensions = [Suspension(start=x["start"], end=x["end"], document=x.get("document"),
+                                  validated_by=x.get("validated_by"))
+                       for x in c.get("suspensions") or [] if _row_label(x, f"suspension of {c['ref']}")]
+        suspension_days = int(c.get("suspension_days") or 0)
+        if suspensions and sum((x.end - x.start).days + 1 for x in suspensions if x.counts) != suspension_days:
+            raise SampleDataError(f"contract {c['ref']}: suspension periods do not add up to suspension_days")
+        if c.get("start") and c["start"] >= c["due"]:
+            raise SampleDataError(f"contract {c['ref']}: start must be before due")
+        progress = c.get("physical_progress")
         contracts.append(ExecutionContract(
             ref=c["ref"], tender_label=c["tender_label"], subject=c["subject"], amount_excl_vat=amount,
             daily_rate=str(c["daily_rate"]), due=c["due"], delivered=c.get("delivered"),
             delivered_source="sample" if c.get("delivered") else None,
-            suspension_days=int(c.get("suspension_days") or 0), payments=payments))
+            suspension_days=suspension_days, start=c.get("start"), suspensions=suspensions,
+            physical_progress=None if progress is None else Decimal(str(progress)), payments=payments))
     refs = [c.ref for c in contracts]
     if len(refs) != len(set(refs)):
         raise SampleDataError("duplicate contract ref in sample_contracts.yaml")
