@@ -1,6 +1,7 @@
 """proc_execution HTTP adapter: penalties and exposure on sample contracts (« simulé »), delivery recording, and the
 penalty letter prepared in the trust gate. Who acts comes from the session (request.state.user), never the body."""
 from datetime import date
+from decimal import Decimal
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
@@ -8,7 +9,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from modules.proc_drafts.contract import Draft
 from modules.proc_execution import contract
 from modules.proc_execution.contract import (
-    MAX_NOTE_LENGTH, ContractNotFound, Delivery, DeliveryRejected, Exposure, PenaltyLine,
+    MAX_NOTE_LENGTH, AnalysisInput, AnalysisRejected, ContractNotFound, Delivery, DeliveryRejected,
+    ExecutionAnalysis, Exposure, PenaltyLine,
 )
 
 router = APIRouter(tags=["execution"])
@@ -32,7 +34,40 @@ def _user(request: Request):
 
 
 def _error(exc: Exception) -> HTTPException:
+    if isinstance(exc, AnalysisRejected):
+        return HTTPException(422, str(exc))   # the message is a question back to the person
     return HTTPException(404 if isinstance(exc, ContractNotFound) else 409, str(exc))
+
+
+class AnalysisIn(_Body):
+    """Percentages typed by a person (0–100), or dates; never text from a model."""
+    physical_progress: Decimal
+    financial_progress: Decimal | None = None
+    time_consumed: Decimal | None = None
+    start: date | None = None
+    duration_days: int | None = Field(None, gt=0)
+    as_of: date | None = None
+    amount_excl_vat: Decimal | None = Field(None, gt=0)
+    daily_rate: str | None = Field(None, max_length=20)
+
+
+@router.post("/execution/analysis", response_model=ExecutionAnalysis)
+def post_analysis(body: AnalysisIn) -> ExecutionAnalysis:
+    """Progress versus time consumed (#159), computed by code; status thresholds labelled « interne »."""
+    try:
+        return contract.analyse(AnalysisInput(**body.model_dump()))
+    except (AnalysisRejected, ValueError) as exc:
+        raise HTTPException(422, str(exc) if isinstance(exc, AnalysisRejected)
+                            else "Taux journalier invalide : quel est le taux du marché (ex. 1/1000) ?") from None
+
+
+@router.get("/execution/contracts/{ref}/analysis", response_model=ExecutionAnalysis)
+def get_contract_analysis(ref: str, as_of: date | None = None) -> ExecutionAnalysis:
+    """The analysis of a sample contract from its dates and validated suspensions (« simulé »)."""
+    try:
+        return contract.analyse_contract(ref, as_of)
+    except (ContractNotFound, AnalysisRejected) as exc:
+        raise _error(exc) from None
 
 
 @router.get("/execution/penalties", response_model=list[PenaltyLine])

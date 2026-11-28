@@ -12,6 +12,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from kernel.health import ModuleHealth
+from modules.proc_rules.contract import Suspension
 
 SCHEMA = "proc_execution"  # PostgreSQL schema owned by this module
 
@@ -43,6 +44,9 @@ class ExecutionContract(BaseModel):
     delivered: date | None = None         # actual delivery: recorded by a person, else the sample's value
     delivered_source: Literal["sample", "recorded"] | None = None
     suspension_days: int = Field(0, ge=0)
+    start: date | None = None             # service order: the contractual duration runs from it to `due`
+    physical_progress: Decimal | None = Field(None, ge=0, le=100)  # reported by the technical service, %
+    suspensions: list[Suspension] = []    # dated stop orders, counted by proc_rules when validated
     payments: list[Payment] = []          # sample payments, oldest first
     sample: bool = True
     label: str = SAMPLE_LABEL
@@ -96,6 +100,94 @@ class Delivery(BaseModel):
     note: str | None = None
 
 
+# ---- execution analysis: progress versus time consumed (#159) ------------------------------------------------------
+ExecutionStatus = Literal["on_track", "watch", "significant_delay", "critical"]
+STATUS_LABEL_FR: dict[str, str] = {"on_track": "dans les temps", "watch": "à surveiller",
+                                   "significant_delay": "retard significatif", "critical": "critique"}
+# Internal thresholds (« interne », à valider par l'AFI), never legal. gap = time consumed − progress, in points,
+# compared on exact values: on track if progress ≥ time; watch if gap ≤ 10; significant delay if gap ≤ 25;
+# critical above 25, or with no progress while time has run.
+WATCH_MAX_GAP = Decimal("10")
+SIGNIFICANT_MAX_GAP = Decimal("25")
+# Payment signal (interne): financial − physical progress beyond this many points is an over- or under-payment.
+PAYMENT_GAP_TOLERANCE = Decimal("5")
+THRESHOLD_KIND = "interne"
+THRESHOLD_NOTE = "Seuils internes, à valider par l'AFI : ils ne sont pas une règle légale."
+
+PaymentSignal = Literal["over_payment", "under_payment", "aligned"]
+RecommendationCode = Literal["follow_up", "site_meeting", "check_suspensions", "recovery_schedule",
+                             "formal_notice", "check_payments", "record_delivery", "penalty_letter", "close_out"]
+
+
+class AnalysisInput(BaseModel):
+    """Figures for an analysis: percentages typed by a person, or dates. Every figure is a number, never text."""
+    physical_progress: Decimal
+    financial_progress: Decimal | None = None
+    time_consumed: Decimal | None = None          # %, used when no dates are given
+    start: date | None = None
+    duration_days: int | None = Field(None, gt=0)  # contractual duration, calendar days
+    as_of: date | None = None
+    suspensions: list[Suspension] = []
+    amount_excl_vat: Decimal | None = Field(None, gt=0)
+    daily_rate: str | None = None
+
+
+class Recommendation(BaseModel):
+    code: RecommendationCode
+    text: str                                     # French; the screen translates by code
+    label: Literal["recommandation"] = "recommandation"
+
+
+class PenaltyExposure(BaseModel):
+    """Penalty for the projected delay, through the capped rule of proc_rules (5 %). None when not computable."""
+    days: int | None
+    penalty: Decimal | None = None
+    uncapped: Decimal | None = None
+    cap: Decimal | None = None
+    capped: bool | None = None
+    formula: str | None = None
+    rule_id: str = "late_penalty"
+    missing: list[str] = []                       # French names of the missing inputs
+    message: str
+
+
+class ExecutionAnalysis(BaseModel):
+    contract_ref: str | None = None
+    as_of: date | None = None
+    physical_progress: Decimal
+    financial_progress: Decimal | None
+    time_consumed: Decimal                         # %, rounded to 0.1 for display (status uses exact values)
+    time_source: Literal["typed", "dates"]
+    gap_points: Decimal                            # time − progress
+    progress_index: Decimal | None                 # progress ÷ time, 2 decimals
+    projected_total_pct: Decimal | None            # time ÷ progress × 100: % of the contractual duration
+    projected_overrun_pct: Decimal | None
+    contractual_duration_days: int | None
+    contractual_end: date | None
+    projected_duration_days: Decimal | None
+    projected_end: date | None
+    projected_delay_days: int | None               # whole days, rounded down: no penalty day is invented
+    contractual_late: bool                         # time consumed ≥ 100 % and progress < 100 %
+    days_past_end: int | None
+    suspended_days: int = 0
+    exposure: PenaltyExposure
+    financial_gap_points: Decimal | None           # financial − physical progress
+    payment_signal: PaymentSignal | None
+    status: ExecutionStatus
+    status_label: str
+    status_rule: str                               # French, the threshold that applied
+    threshold_kind: str = THRESHOLD_KIND
+    threshold_note: str = THRESHOLD_NOTE
+    recommendations: list[Recommendation]
+    messages: list[str] = []                       # French, e.g. why no index
+    label: str | None = None                       # « simulé » on sample data
+    flags: list[str] = []
+
+
+class AnalysisRejected(Exception):
+    """An input is missing or out of range; the French message is a question back to the person."""
+
+
 class ExecutionError(Exception):
     """French messages, no field value."""
 
@@ -147,6 +239,18 @@ def penalty_letter(ref: str, *, created_by: str, as_of: date | None = None):
     """Prepare the penalty letter as a draft in the trust gate; returns the proc_drafts Draft."""
     from modules.proc_execution import service
     return service.penalty_letter(ref, created_by=created_by, as_of=as_of)
+
+
+def analyse(data: AnalysisInput) -> ExecutionAnalysis:
+    """Progress versus time consumed, computed by code only (#159). Raises AnalysisRejected with a question."""
+    from modules.proc_execution import analysis
+    return analysis.analyse(data)
+
+
+def analyse_contract(ref: str, as_of: date | None = None) -> ExecutionAnalysis:
+    """The analysis of a sample contract from its dates, suspensions, reported progress and payments (« simulé »)."""
+    from modules.proc_execution import analysis
+    return analysis.analyse_contract(ref, as_of)
 
 
 def health() -> ModuleHealth:

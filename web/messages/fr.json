@@ -255,7 +255,8 @@
     "dashboard": "Tableau de bord",
     "alerts": "Alertes",
     "legal": "Assistant juridique",
-    "sessions": "Séances"
+    "sessions": "Séances",
+    "execution": "Exécution"
   },
   "alerts": {
     "summary": "Résumé des alertes",
@@ -624,5 +625,94 @@
       "forbidden": "Simulation réservée à la direction générale, au service des marchés et au secrétariat des commissions.",
       "failed": "La simulation n’a pas abouti : l’API de la plateforme ne répond pas. Réessayez dans un instant."
     }
+  },
+  "execution": {
+    "title": "Analyse de l’exécution",
+    "lede": "Compare l’avancement réalisé au délai consommé, projette la fin et chiffre la pénalité plafonnée à 5 %. Tous les chiffres sont calculés par le code ; les seuils de statut sont internes et restent à valider par l’AFI.",
+    "askLabel": "Choisir un marché ou saisir les chiffres",
+    "samplesTitle": "Marchés d’exemple",
+    "simulated": "simulé",
+    "typedTitle": "Ou saisir les chiffres",
+    "fieldProgress": "Avancement réalisé (%)",
+    "fieldTime": "Délai consommé (%)",
+    "fieldFinancial": "Montant payé (% du marché, facultatif)",
+    "analyse": "Analyser",
+    "emptyTitle": "Aucune analyse affichée",
+    "emptyBody": "Choisissez un marché d’exemple ou saisissez l’avancement et le délai consommé, par exemple 40 % et 65 %.",
+    "problem": {
+      "refusedTitle": "Chiffres à corriger",
+      "refusedBody": "Chaque pourcentage doit être compris entre 0 et 100. Quel est l’avancement réel, et quelle part du délai est écoulée ?",
+      "notFoundTitle": "Marché introuvable",
+      "notFoundBody": "Ce marché ne fait pas partie des données d’exemple. Choisissez-en un dans la liste.",
+      "unavailableTitle": "Analyse indisponible",
+      "unavailableBody": "La plateforme ne répond pas. Réessayez dans un instant."
+    },
+    "unavailableTitle": "Données indisponibles",
+    "unavailableBody": "La plateforme ne répond pas. Réessayez dans un instant.",
+    "forbiddenTitle": "Accès non autorisé",
+    "forbiddenBody": "Votre rôle ne permet pas de consulter l’exécution des marchés.",
+    "typedHeading": "Chiffres saisis",
+    "asOf": "Au {date}",
+    "status": {
+      "on_track": "Dans les temps",
+      "watch": "À surveiller",
+      "significant_delay": "Retard significatif",
+      "critical": "Critique"
+    },
+    "rulerAria": "Avancement {progress} pour un délai consommé de {time}",
+    "rulerEnd": "fin contractuelle",
+    "legendProgress": "Avancement {v}",
+    "legendTime": "Délai consommé {v}",
+    "legendProjected": "Durée projetée {v}",
+    "gap": "Écart",
+    "points": "{v} points",
+    "index": "Indice d’avancement",
+    "projectedTotal": "Durée totale projetée",
+    "projectedTotalValue": "{v} du délai contractuel (+{over})",
+    "projectedDelay": "Retard projeté",
+    "days": "{n, plural, =0 {aucun jour} one {# jour} other {# jours}}",
+    "contractualEnd": "Fin contractuelle",
+    "suspended": "(dont {n} jours de suspension validés)",
+    "projectedEnd": "Fin projetée",
+    "financial": "Montant payé",
+    "payment": {
+      "over_payment": "payé au-delà de l’avancement",
+      "under_payment": "payé en deçà de l’avancement",
+      "aligned": "en ligne avec l’avancement"
+    },
+    "noIndex": "Aucun délai écoulé : l’indice d’avancement n’est pas calculable.",
+    "noExtrapolation": "Aucun avancement : pas d’extrapolation possible.",
+    "late": "Délai contractuel épuisé : le retard court depuis la fin contractuelle.",
+    "lateDays": "Délai contractuel dépassé de {n, plural, one {# jour} other {# jours}}.",
+    "rule": {
+      "on_track": "Statut : l’avancement atteint ou dépasse le délai consommé.",
+      "watch": "Statut : écart de 10 points au plus.",
+      "significant_delay": "Statut : écart de plus de 10 et d’au plus 25 points.",
+      "critical": "Statut : écart de plus de 25 points, ou aucun avancement alors que le délai court."
+    },
+    "internal": "Seuil interne, à valider par l’AFI : ce n’est pas une règle légale.",
+    "exposureTitle": "Pénalité pour le retard projeté",
+    "exposureValue": "{days, plural, =0 {Aucun jour de retard projeté} one {# jour de retard projeté} other {# jours de retard projeté}} : {amount} TND",
+    "capped": "(plafonnée à 5 %)",
+    "exposureMissing": "Plafonnée à 5 % du montant ; montant non calculable, il manque : {missing}.",
+    "missing": {
+      "amount": "montant du marché",
+      "rate": "taux journalier de pénalité",
+      "duration": "durée contractuelle"
+    },
+    "recommendationsTitle": "Pistes",
+    "recommendationTag": "recommandation",
+    "reco": {
+      "follow_up": "Poursuivre le suivi de l’avancement à chaque situation de travaux.",
+      "site_meeting": "Organiser une réunion de chantier avec le titulaire pour comprendre l’écart.",
+      "check_suspensions": "Vérifier au dossier les ordres d’arrêt et de reprise : seules les suspensions validées prolongent le délai.",
+      "recovery_schedule": "Demander au titulaire un planning de rattrapage daté.",
+      "formal_notice": "Préparer un projet de mise en demeure, à valider par une personne avant tout envoi.",
+      "check_payments": "Vérifier les décomptes avant le prochain paiement : le payé dépasse l’avancement physique.",
+      "record_delivery": "Faire constater la réception et enregistrer la date de livraison.",
+      "penalty_letter": "Préparer le courrier de pénalités de retard (projet à valider) pour le retard constaté.",
+      "close_out": "Prestation livrée dans les délais : clôturer le suivi d’exécution."
+    },
+    "foot": "Calculé par le code, sans modèle de langage. Ces pistes ne sont pas des décisions, et rien n’est envoyé depuis Rassed."
   }
 }

@@ -4045,3 +4045,405 @@ html[dir="rtl"] .save-simulated {
     justify-items: start;
   }
 }
+
+/* ---- Execution analysis (#159): the délai ruler -------------------------------------------------------------- */
+.exec {
+  display: grid;
+  gap: var(--space-6);
+  max-width: 72rem;
+}
+
+.exec-head h2 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--step-2);
+  color: var(--fir);
+}
+
+.exec-lede {
+  margin: 0;
+  max-width: 68ch;
+  color: var(--text-muted);
+}
+
+.exec-grid {
+  display: grid;
+  grid-template-columns: minmax(15rem, 20rem) minmax(0, 1fr);
+  gap: var(--space-6);
+  align-items: start;
+}
+
+.exec-ask h3,
+.exec-result h3 {
+  margin: 0 0 var(--space-3);
+  font-size: var(--step-0);
+  color: var(--fir);
+}
+
+.exec-ask h3 + .exec-form,
+.exec-samples + h3 {
+  margin-block-start: var(--space-6);
+}
+
+.sample-tag {
+  display: inline-block;
+  padding: 0 var(--space-2);
+  font-size: var(--step--1);
+  font-weight: 600;
+  color: var(--afi-navy-deep);
+  border: 1px dashed var(--afi-teal);
+}
+
+.exec-samples {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+}
+
+.exec-samples a {
+  display: grid;
+  grid-template-columns: 3.25rem 1fr;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-2);
+  color: var(--text);
+  text-decoration: none;
+  border-inline-start: 3px solid transparent;
+  font-size: var(--step--1);
+}
+
+.exec-samples a:hover {
+  background: var(--paper);
+}
+
+.exec-samples a[aria-current="true"] {
+  border-inline-start-color: var(--ochre);
+  background: var(--paper);
+  font-weight: 600;
+}
+
+.exec-samples a:focus-visible,
+.exec-form input:focus-visible {
+  outline: 2px solid var(--ochre);
+  outline-offset: 2px;
+}
+
+.exec-ref {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--fir);
+}
+
+.exec-form {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.exec-form label {
+  display: grid;
+  gap: var(--space-1);
+  font-size: var(--step--1);
+  color: var(--text-muted);
+}
+
+.exec-form input {
+  font: inherit;
+  font-size: var(--step-0);
+  padding: var(--space-2);
+  border: 1px solid var(--plot-line);
+  border-radius: var(--radius-control);
+  max-width: 8rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.exec-form .button {
+  justify-self: start;
+}
+
+.exec-result {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.exec-result-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: start;
+  gap: var(--space-3);
+}
+
+.exec-result-head h3 {
+  margin: 0;
+  font-size: var(--step-2);
+}
+
+.exec-result-head p {
+  margin: var(--space-1) 0 0;
+  color: var(--text-muted);
+}
+
+.exec-asof {
+  font-size: var(--step--1);
+}
+
+.exec-badges {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.exec-status {
+  padding: 2px var(--space-3);
+  font-weight: 700;
+  color: #fff;
+  background: color-mix(in srgb, var(--tone) 82%, #000);
+}
+
+/* The ruler: 0 → contractual end (100 %) → projected end. Logical insets mirror it in Arabic. */
+.ruler {
+  margin: var(--space-4) 0 0;
+}
+
+.ruler-track {
+  position: relative;
+  height: 2.25rem;
+  margin-block: var(--space-8) var(--space-3);
+  background: var(--paper);
+}
+
+.ruler-plan,
+.ruler-progress,
+.ruler-gap,
+.ruler-projected {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+}
+
+.ruler-plan {
+  background: var(--plot);
+  border-block: 1px solid var(--plot-line);
+}
+
+.ruler-projected {
+  background: repeating-linear-gradient(90deg, var(--plot-line) 0 6px, transparent 6px 12px);
+  inset-block: 40%;
+}
+
+.ruler-progress {
+  inset-block: 22%;
+  background: var(--tone);
+  transform-origin: left center;
+  animation: ruler-fill 0.9s var(--ease-out) both;
+}
+
+html[dir="rtl"] .ruler-progress {
+  transform-origin: right center;
+}
+
+.ruler-gap {
+  inset-block: 22%;
+  background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--afi-orange) 35%, transparent) 0 4px, transparent 4px 9px);
+  border-block: 1px solid color-mix(in srgb, var(--afi-orange) 60%, transparent);
+}
+
+.ruler-end,
+.ruler-time {
+  position: absolute;
+  inset-block: -0.5rem;
+  width: 0;
+}
+
+.ruler-end {
+  border-inline-start: 2px solid var(--fir);
+}
+
+.ruler-end span {
+  position: absolute;
+  inset-block-end: calc(100% + 2px);
+  inset-inline-start: 0;
+  translate: -50% 0;
+  white-space: nowrap;
+  font-size: var(--step--1);
+  color: var(--fir);
+}
+
+html[dir="rtl"] .ruler-end span {
+  translate: 50% 0;
+}
+
+.ruler-time {
+  border-inline-start: 3px solid var(--afi-blue);
+}
+
+.ruler-time span {
+  position: absolute;
+  inset-block-start: calc(100% + 2px);
+  inset-inline-start: 0;
+  translate: -50% 0;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--afi-blue);
+}
+
+html[dir="rtl"] .ruler-time span {
+  translate: 50% 0;
+}
+
+.ruler-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-6);
+  margin-block-start: var(--space-6);
+  font-size: var(--step--1);
+  color: var(--text-muted);
+}
+
+.key::before {
+  content: "";
+  display: inline-block;
+  width: 0.9rem;
+  height: 0.55rem;
+  margin-inline-end: var(--space-2);
+  vertical-align: middle;
+}
+
+.key-progress::before {
+  background: var(--tone);
+}
+
+.key-time::before {
+  width: 3px;
+  height: 0.9rem;
+  background: var(--afi-blue);
+}
+
+.key-projected::before {
+  background: repeating-linear-gradient(90deg, var(--plot-line) 0 4px, transparent 4px 7px);
+}
+
+@keyframes ruler-fill {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ruler-progress {
+    animation: none;
+  }
+}
+
+.exec-figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: var(--space-3) var(--space-6);
+  margin: 0;
+}
+
+.exec-figures div {
+  border-block-start: 1px solid var(--plot-line);
+  padding-block-start: var(--space-2);
+}
+
+.exec-figures dt {
+  font-size: var(--step--1);
+  color: var(--text-muted);
+}
+
+.exec-figures dd {
+  margin: var(--space-1) 0 0;
+  font-size: var(--step-1);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+html[dir="rtl"] .exec-figures dd[dir="ltr"] {
+  text-align: right;
+}
+
+.exec-note {
+  font-size: var(--step--1);
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+p.exec-note {
+  margin: 0;
+}
+
+.exec-late {
+  margin: 0;
+  padding-inline-start: var(--space-3);
+  border-inline-start: 3px solid var(--afi-red);
+  font-weight: 600;
+}
+
+.exec-rule {
+  margin: 0;
+}
+
+.exec-internal {
+  display: block;
+  font-size: var(--step--1);
+  color: var(--text-muted);
+}
+
+.exec-exposure h4,
+.exec-recos h4 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--step-0);
+  color: var(--fir);
+}
+
+.exec-exposure p {
+  margin: 0;
+}
+
+.exec-formula {
+  margin-block-start: var(--space-1) !important;
+  font-size: var(--step--1);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.exec-recos ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: var(--space-2);
+}
+
+.reco-tag {
+  display: inline-block;
+  margin-inline-end: var(--space-2);
+  padding: 0 var(--space-2);
+  font-size: var(--step--1);
+  color: var(--afi-navy-deep);
+  background: color-mix(in srgb, var(--afi-light-blue) 18%, #fff);
+}
+
+.exec-foot {
+  margin: 0;
+  font-size: var(--step--1);
+  color: var(--text-muted);
+}
+
+.exec-problem h3,
+.exec-empty h3 {
+  margin: 0 0 var(--space-2);
+}
+
+.exec-problem p,
+.exec-empty p {
+  margin: 0;
+  max-width: 60ch;
+}
+
+@media (max-width: 60rem) {
+  .exec-grid {
+    grid-template-columns: 1fr;
+  }
+}
