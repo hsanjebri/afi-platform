@@ -8,6 +8,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
+from kernel.data_levels import DataLevel
 from kernel.health import ModuleHealth
 
 SCHEMA = 'proc_legal'  # PostgreSQL schema owned by this module
@@ -259,10 +260,14 @@ def get_article(text_id: str, article: str, version: str | None = None, at: date
 
 
 def search(query: str, k: int = 5, language: Language | None = None, text_id: str | None = None,
-           all_versions: bool = False) -> list[LegalHit]:
-    """Search articles; every hit is verbatim and cited. Raises SearchUnavailable rather than answer incompletely."""
+           all_versions: bool = False, level: DataLevel | None = None) -> list[LegalHit]:
+    """Search articles; every hit is verbatim and cited. Raises SearchUnavailable rather than answer incompletely.
+
+    `level` is the caller's data level, forwarded to retrieval so the query is routed accordingly (a confidential
+    caller never reaches an external model); None keeps the default behaviour.
+    """
     from modules.proc_legal import service
-    return service.search(query, k, language, text_id, all_versions)
+    return service.search(query, k, language, text_id, all_versions, level=level)
 
 
 def health() -> ModuleHealth:

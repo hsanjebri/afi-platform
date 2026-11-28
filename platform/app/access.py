@@ -91,6 +91,7 @@ POLICY: dict[tuple[str, str], Rule] = {
     ("GET", "/dalila/sources/documents"): SOURCE_REVIEWERS,
     ("GET", "/dalila/sources/documents/{document_id}"): SOURCE_REVIEWERS,
     ("POST", "/dalila/sources/documents/{document_id}/decision"): SOURCE_REVIEWERS,
+    ("POST", "/assistant/ask"): READ_TENDERS,
 }
 
 
