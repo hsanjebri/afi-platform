@@ -22,6 +22,7 @@ def _reminder(request: BriefingRequest, actor_id: str, actor_roles: frozenset[st
     if not (actor_roles & drafts.EDITOR_ROLES):
         log.info("reminder refused: no editor role")
         raise ReminderNotAllowed("reminder reserved to draft editors")
+    language = request.language or "fr"
     try:
         draft = drafts.reminder_from_alert(request.reminder_alert_id, created_by=actor_id)
     except drafts.DraftNotFound as exc:
@@ -30,7 +31,10 @@ def _reminder(request: BriefingRequest, actor_id: str, actor_roles: frozenset[st
     except drafts.DraftRejected as exc:
         log.info("reminder: draft rejected")
         raise ReminderRejected("draft rejected") from exc
-    language = request.language or "fr"
+    except Exception as exc:
+        log.warning("reminder failed: %s", type(exc).__name__)
+        return BriefingReply(text=briefing.DRAFT_FAILED[lang_of(language)], outcome="unavailable",
+                             language=language, route=None, model_written=False)
     log.info("reminder draft prepared")
     return BriefingReply(
         text=code_answer.TEXTS["draft_prepared"][lang_of(language)],

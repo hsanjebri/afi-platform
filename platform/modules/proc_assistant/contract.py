@@ -6,10 +6,11 @@
 - the confidential data level: only a local model may receive the question or a tool view
 - a reminder draft is prepared by code, only on an explicit request naming an alert, and stays « projet à valider »
 """
+import unicodedata
 from collections.abc import Collection
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from kernel.health import ModuleHealth
 from modules.agent.contract import Step
@@ -29,6 +30,14 @@ class BriefingRequest(_AssistantModel):
     topic: BriefingTopic | None = None
     reminder_alert_id: int | None = Field(default=None, ge=1)
     language: ReplyLanguage | None = None
+
+    @field_validator("question")
+    @classmethod
+    def _question_has_a_visible_character(cls, value: str | None) -> str | None:
+        if value is not None and not any(ch.isprintable() and not ch.isspace() and unicodedata.category(ch) != "Cf"
+                                         for ch in value):
+            raise ValueError("the question holds no visible character")
+        return value
 
     @model_validator(mode="after")
     def _one_kind_of_request(self) -> "BriefingRequest":

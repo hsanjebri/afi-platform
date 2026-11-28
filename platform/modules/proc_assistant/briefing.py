@@ -126,10 +126,14 @@ _ROUTE_DESCRIPTIONS = {
 }
 
 REMINDER_HELP = {
-    "fr": ("Une relance n'est préparée que sur demande explicite portant sur une alerte précise. "
-           "Elle reste un projet à valider par une personne et rien n'est envoyé."),
+    "fr": ("La relance n'est préparée que sur demande explicite portant sur l'alerte visée. "
+           "Elle reste à l'état de projet à valider par les personnes habilitées, et rien n'est envoyé."),
     "ar": ("لا يُعدّ التذكير إلا بطلب صريح يخص تنبيها محددا. "
            "ويبقى مشروعا يجب أن يصادق عليه شخص ولا يُرسل أي شيء."),
+}
+DRAFT_FAILED = {
+    "fr": "Le projet de relance n'a pas pu être préparé ; rien n'a été créé.",
+    "ar": "تعذّر إعداد مشروع التذكير ولم يُنشأ شيء.",
 }
 OUT_OF_SCOPE = {
     "fr": ("Cette question est hors du périmètre de cet assistant : "
