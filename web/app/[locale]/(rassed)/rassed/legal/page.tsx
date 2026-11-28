@@ -1,4 +1,5 @@
 import { getLocale, getTranslations } from "next-intl/server";
+import { ConsoleIcon } from "@/components/console-icons";
 import { canAsk } from "@/lib/assistant";
 import { currentUser } from "@/lib/session";
 import { AskForm } from "./ask-form";
@@ -11,11 +12,16 @@ export default async function LegalAssistant() {
   const allowed = user !== null && canAsk(user.roles);
 
   return (
-    <div className="register">
-      <section className="register-head">
-        <h2>{t("title")}</h2>
-        <p className="register-lede">{t("lede")}</p>
-      </section>
+    <div className="legal">
+      <header className="panel legal-hero">
+        <span className="legal-hero-icon" aria-hidden="true">
+          <ConsoleIcon name="legal" size={28} />
+        </span>
+        <div>
+          <h2>{t("title")}</h2>
+          <p>{t("lede")}</p>
+        </div>
+      </header>
       {allowed ? (
         <AskForm locale={locale} />
       ) : (

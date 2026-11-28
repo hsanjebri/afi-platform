@@ -567,7 +567,24 @@
     "conversation": {
       "new": "Nouvelle conversation",
       "active": "Conversation en cours : vous pouvez dire « ce marché » ou « cet article »."
-    }
+    },
+    "you": "Vous",
+    "assistantName": "Assistant juridique",
+    "welcomeTitle": "Posez votre question",
+    "welcomeBody": "Une procédure, un article du décret ou un marché suivi : chaque réponse est rédigée par le code, avec son étiquette, son article et sa version.",
+    "composer": "Nouvelle question",
+    "suggestionsTitle": "Exemples de questions",
+    "suggestion1": "Quelle est la durée de validité des offres pour ce marché ?",
+    "suggestion2": "Quel est le plafond des pénalités de retard ?",
+    "suggestion3": "Que faire si les offres expirent avant la signature ?",
+    "suggestion4": "Quels délais s’appliquent à la commission d’ouverture des plis ?",
+    "forTender": "marché {n}",
+    "legendTitle": "Lire une réponse",
+    "legendLegal": "Texte réglementaire, article et version cités",
+    "legendContractual": "Clause du marché ou du cahier des charges",
+    "legendInternal": "Règle interne de l’AFI, à confirmer par note",
+    "legendRecommendation": "Proposition : une personne décide",
+    "pending": "Recherche en cours…"
   },
   "seances": {
     "summary": "Plan des séances en chiffres",
