@@ -179,3 +179,52 @@ def test_committee_routing_ships_empty():
     assert cat.data["committee_routing"] == []
     assert cat.committee_routing == []
     assert Catalogue({}).committee_routing == []
+
+
+def test_shipped_catalogue_maps_the_decree_text_to_confirm():
+    cat = shipped()
+    assert cat.data["citation_texts"] == {"decree": "to_confirm"}
+    assert cat.corpus_text_id("decree") is None  # nobody has loaded the consolidated decree
+
+
+@pytest.mark.parametrize("value", ["reel-decret-v1", "a", "0-x", "to_confirm"])
+def test_valid_citation_texts_values_are_no_problem(value):
+    cat = Catalogue({"citation_texts": {"decree": value}})
+    assert catalogue_problems(cat) == []
+    assert cat.corpus_text_id("decree") == (None if value == "to_confirm" else value)
+
+
+@pytest.mark.parametrize("value", [None, "", "Decret", "decret v1", "-decret", "décret", 3, True, ["a"], "x" * 65])
+def test_invalid_citation_texts_value_is_a_problem_and_unbound(value):
+    cat = Catalogue({"citation_texts": {"decree": value}})
+    assert catalogue_problems(cat) == [f"citation_texts.decree = {value!r} is not a valid corpus text id"]
+    assert cat.corpus_text_id("decree") is None
+
+
+def test_citation_texts_that_is_not_a_mapping_is_a_problem():
+    cat = Catalogue({"citation_texts": "decree"})
+    assert catalogue_problems(cat) == ["citation_texts = 'decree' is not a mapping"]
+    assert cat.corpus_text_id("decree") is None
+    assert Catalogue({}).corpus_text_id("decree") is None and catalogue_problems(Catalogue({})) == []
+
+
+@pytest.mark.parametrize("spelled", ["Legal", "legal ", " LEGAL", "legale", "", "recommendation", None, 3])
+def test_a_misspelt_kind_is_a_problem_and_the_entry_is_read_as_legal(spelled):
+    cat = mini(kind=spelled)
+    assert catalogue_problems(cat) == [f"r1: kind = {spelled!r} is not one of legal, contractual, internal"]
+    assert "r1" in cat.legal_rules()  # it carries a citation: fail closed
+
+
+def test_a_deadline_without_kind_is_a_problem():
+    rule = {"id": "r1", "source": "x", "days": 5, "status": "active", "citation": {"text": "decree", "article": "1"}}
+    cat = Catalogue({"deadlines": [rule]})
+    assert catalogue_problems(cat) == ["r1: kind = None is not one of legal, contractual, internal"]
+    assert "r1" in cat.legal_rules()
+    plain = Catalogue({"deadlines": [{"id": "r2", "source": "x", "days": 5, "status": "active"}]})
+    assert catalogue_problems(plain) == ["r2: kind = None is not one of legal, contractual, internal"]
+    assert plain.legal_rules() == {}
+
+
+@pytest.mark.parametrize("kind", ["legal", "contractual", "internal"])
+def test_exact_kinds_are_no_problem(kind):
+    assert catalogue_problems(mini(kind=kind)) == []

@@ -27,6 +27,8 @@ PLACEHOLDER = "to_confirm"
 ARTICLE_50_ID = "article_50_thresholds"
 READING_VALUES = ("period", "ceiling")
 _PROCEDURE_ID = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+CORPUS_TEXT_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")  # the corpus text id pattern (proc_legal)
+VALID_KINDS = ("legal", "contractual", "internal")
 
 
 def _valid_reading(v: Any) -> bool:
@@ -72,6 +74,18 @@ def citation(entry: dict[str, Any]) -> tuple[str | None, str | None]:
     else:
         article = None
     return text, article
+
+
+def kind_is_valid(entry: dict[str, Any]) -> bool:
+    kind = entry.get("kind")
+    return isinstance(kind, str) and kind in VALID_KINDS
+
+
+def is_legal_entry(entry: dict[str, Any]) -> bool:
+    """A deadline is legal when its kind says so (even misspelt: "Legal", "legal ") or when it carries a citation,
+    whatever its spelled kind."""
+    kind = entry.get("kind")
+    return "citation" in entry or (isinstance(kind, str) and kind.strip().casefold() == "legal")
 
 
 _ABSENT = object()
@@ -157,6 +171,16 @@ class Catalogue:
         return self.deadlines[rule_id]
 
     @property
+    def citation_texts(self) -> dict[str, Any]:
+        value = self.data.get("citation_texts")
+        return value if isinstance(value, dict) else {}
+
+    def corpus_text_id(self, text_key: str | None) -> str | None:
+        """The corpus text id a citation text key is bound to; None while pending, absent or not a valid id."""
+        value = self.citation_texts.get(text_key) if isinstance(text_key, str) else None
+        return value if isinstance(value, str) and CORPUS_TEXT_ID.fullmatch(value) else None
+
+    @property
     def committee_routing(self) -> list[dict[str, Any]]:
         return list(self.data.get("committee_routing") or [])
 
@@ -164,7 +188,7 @@ class Catalogue:
         """(id, entry, is_legal) for every rule; ValueError on a duplicate id."""
         entries: list[tuple[str, dict[str, Any], bool]] = []
         for d in self.data.get("deadlines", []):
-            entries.append((d["id"], d, d.get("kind") == "legal"))
+            entries.append((d["id"], d, is_legal_entry(d)))
         th = self.data.get("simplified_procedure_thresholds")
         if th is not None:
             entries.append((th.get("id", ARTICLE_50_ID), th, True))
@@ -210,7 +234,15 @@ def catalogue_problems(cat: Catalogue) -> list[str]:
     except Exception as exc:  # noqa: BLE001 - a broken catalogue is reported, not raised
         return [f"catalogue: {exc}"]
     problems: list[str] = []
+    mapping = cat.data.get("citation_texts")
+    if mapping is not None and not isinstance(mapping, dict):
+        problems.append(f"citation_texts = {mapping!r} is not a mapping")
+    for key, value in (mapping.items() if isinstance(mapping, dict) else []):
+        if value != PLACEHOLDER and not (isinstance(value, str) and CORPUS_TEXT_ID.fullmatch(value)):
+            problems.append(f"citation_texts.{key} = {value!r} is not a valid corpus text id")
     for rule_id, entry, legal in entries:
+        if not kind_is_valid(entry):
+            problems.append(f"{rule_id}: kind = {entry.get('kind')!r} is not one of {', '.join(VALID_KINDS)}")
         if legal:
             try:
                 problems += _entry_problems(rule_id, entry)

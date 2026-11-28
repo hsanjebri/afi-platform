@@ -19,7 +19,7 @@ from modules.proc_rules import contract as rules
 
 J120 = "offer_validity_legal_120"
 ART72 = "control_commission_opinion"
-PERSON = "Personne de test"
+PERSON = "Personne Inventee"
 
 
 def corpus() -> tuple[str, str]:
@@ -43,8 +43,9 @@ class Catalogue:
         for sibling in get_settings().rules_path.parent.glob("holidays*.yaml"):  # read beside the rules file
             shutil.copy(sibling, tmp_path / sibling.name)
         self.monkeypatch = monkeypatch
-        self.entry(J120).update({"citation": {"text": text_id, "article": "51"}, "reading": reading})
-        self.entry(ART72)["citation"] = {"text": text_id, "article": "72"}
+        self.data["citation_texts"]["decree"] = text_id  # the decree is bound to the invented text
+        self.entry(J120).update({"citation": {"text": "decree", "article": "51"}, "reading": reading})
+        self.entry(ART72)["citation"] = {"text": "decree", "article": "72"}
         self.write()
 
     def entry(self, rule_id: str) -> dict:
