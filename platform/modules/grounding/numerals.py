@@ -213,6 +213,7 @@ class _Info(NamedTuple):
     adjacent_ar: bool
     article_en: bool
     en_count: bool
+    en_only_count: bool
     en_modifier: bool
     en_adjacent: bool
 
@@ -248,6 +249,7 @@ def _info(word: str) -> _Info:
         adjacent_ar=bool(forms & lexicon.COUNT_ADJACENT_AR),
         article_en=not arabic and folded in lexicon.COUNT_ARTICLES_EN,
         en_count=bool(forms & lexicon.EN_COUNT_WORDS),
+        en_only_count=bool(forms & lexicon.EN_ONLY_COUNT_WORDS),
         en_modifier=bool(forms & lexicon.EN_MODIFIERS),
         en_adjacent=bool(forms & lexicon.EN_COUNT_ADJACENT),
     )
@@ -340,6 +342,15 @@ def _flush(run: list[str], joined: list[str]) -> None:
             joined.append("".join(run[first:first + size]))
 
 
+def _window_hit(first: _Info, second: _Info) -> bool:
+    """« a long week », « a risky lot »: an English count word two words after `a`. A word that is also a French
+    count word (lot, point, session) counts only when the word between is no French quantity word, so
+    « Il y a plusieurs lots » keeps its French verdict."""
+    if second.en_only_count:
+        return True
+    return second.en_count and not (first.number or first.vague or first.adjacent or first.counted_quantifier)
+
+
 def word_problems(segment: str) -> list[str]:
     """Problem kinds found in the words of a text segment: `number_word`, `vague_quantity`, `count_article`,
     `measured_claim`; sorted, unique. Neighbours are taken across separators only."""
@@ -367,13 +378,15 @@ def word_problems(segment: str) -> list[str]:
             ):
                 problems.add(COUNT_ARTICLE)
         if info.article_en:
-            # English: the next word, or the word after a modifier (« a whole week »), or an adjacent word
+            # English: the next word, the word after a modifier (« a whole week »), an English-only count word two
+            # words on (« a long week »), or an adjacent word
             first = infos[after[0]] if after else None
             second = infos[after[1]] if len(after) > 1 else None
             left = infos[i - 1] if i > 0 and i - 1 in _previous(text, words, i) else None
             if (
                 (first is not None and first.en_count)
                 or (first is not None and first.en_modifier and second is not None and second.en_count)
+                or (second is not None and first is not None and _window_hit(first, second))
                 or any(n is not None and n.en_adjacent for n in (left, first))
             ):
                 problems.add(COUNT_ARTICLE)

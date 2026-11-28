@@ -8,7 +8,8 @@ from modules.proc_assistant.numerals import word_problems
 
 def english_quantity_phrases() -> list[str]:
     phrases = ["Expiry is a day away.", "It expires in an hour.", "The deadline is a minute away.",
-               "The extension lasts a semester.", "another week", "half a day", "The result is one."]
+               "The extension lasts a semester.", "another week", "half a day", "The result is one.",
+               "a long week", "an important day", "a good day", "a late tender", "a risky lot", "a quiet day"]
     for w in sorted(lexicon.EN_COUNT_WORDS):
         article = "an" if w[0] in "aeiou" else "a"
         phrases += [
@@ -27,7 +28,7 @@ def test_generated_quantity_phrases_are_rejected(phrase):
 def test_every_english_unit_word_is_covered():
     words = (
         "minute minutes hour hours day days week weeks month months semester semesters quarter year years "
-        "fortnight tender tenders lot lots session alert step delay contract committee deadline reminder "
+        "fortnight tender tenders lot lots session alert step delay contract committee deadline "
         "offer bid dinar dinars"
     ).split()
     for w in words:
@@ -44,6 +45,7 @@ def test_every_english_unit_word_is_covered():
         "Please check the offer validity with the legal adviser.",
         "A decision belongs to the Director General.",
         "The committee meets as planned.",
+        "As a reminder, the file is complete.",
         "Here is the situation of the tenders.",
     ],
 )
@@ -64,6 +66,18 @@ def test_french_verb_a_before_english_looking_words_passes():
     assert word_problems("il a du retard") == []
 
 
+def test_the_two_word_window_reads_only_english_only_count_words():
+    only = lexicon.EN_ONLY_COUNT_WORDS
+    assert {"week", "day", "tender", "file"} <= only
+    assert not only & {"lot", "lots", "point", "session", "minute", "dinar", "dinars"}  # also French count words
+    assert not only & (lexicon.COUNTED_NOUNS - lexicon.COUNTED_NOUNS_EN | lexicon.UNIT_WORDS - lexicon.UNIT_WORDS_EN)
+    assert "count_article" in word_problems("a long week")
+    assert "count_article" in word_problems("a risky lot")  # a shared word, behind a word that is no French quantity
+    assert word_problems("Il a deux belles minutes") == ["number_word"]  # French verdict unchanged
+    assert word_problems("As a reminder, the file is complete.") == []
+    assert "reminder" not in lexicon.EN_COUNT_WORDS and "point" in lexicon.EN_COUNT_WORDS
+
+
 @pytest.mark.parametrize(
     ("text", "kind"),
     [
@@ -76,7 +90,7 @@ def test_french_verb_a_before_english_looking_words_passes():
         ("a few", "vague_quantity"), ("a lot", "vague_quantity"), ("a number", "vague_quantity"),
         ("a couple", "vague_quantity"), ("the majority", "vague_quantity"), ("the bulk", "vague_quantity"),
         ("contract", "count_article"), ("committees", "count_article"), ("deadline", "count_article"),
-        ("reminders", "count_article"), ("offer", "count_article"), ("item", "count_article"),
+        ("offer", "count_article"), ("item", "count_article"),
         ("procedures", "count_article"), ("bids", "count_article"),
         ("another", "count_article"), ("additional", "count_article"), ("remaining", "count_article"),
         ("sole", "count_article"), ("couple", "count_article"), ("pair", "count_article"),

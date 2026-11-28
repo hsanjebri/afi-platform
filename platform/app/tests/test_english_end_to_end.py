@@ -19,6 +19,8 @@ from modules.proc_assistant import briefing, code_answer, labels, memory, servic
 from modules.proc_assistant.contract import BriefingReply, BriefingRequest, DraftRef
 from modules.proc_drafts import contract as drafts
 from modules.proc_legal_assistant import contract as assistant
+from modules.proc_assistant import tools as assistant_tools
+from modules.proc_legal_assistant import facts as legal_facts
 from modules.proc_legal_assistant import notes as legal_notes
 from modules.proc_legal_assistant import texts as legal_texts
 from modules.proc_or import contract as or_contract
@@ -286,20 +288,25 @@ def _pairs(obj):
 
 def _tables():
     tables = [briefing.TEXTS, briefing.REMINDER_HELP, briefing.DRAFT_FAILED, briefing.OUT_OF_SCOPE, code_answer.TEXTS,
-              memory.NUMBER_UNCLEAR, agent_prompts.DEFAULT_TEXTS, legal_texts.TEXTS, legal_notes.NONE_TEXT,
+              memory.NUMBER_UNCLEAR, agent_prompts.DEFAULT_TEXTS, legal_texts.TEXTS, legal_notes.NONE_TEXT, legal_facts.TEXTS, assistant_tools.RECOMMENDATION,
               *(note.text for note in legal_notes.NOTES)]
     tables += [v for name, v in vars(labels).items() if isinstance(v, dict) and not name.startswith("_")
                and name != "ALTERNATIVE_UNKEYED"]
     return tables
 
 
+# a French piece that is also an English word: the key's own English may keep it (the pieces of every other
+# key are still scanned, and the key's own English is checked against its French by test_english_catalogues)
+SHARED_WITH_ENGLISH = frozenset({"Article", "version", "signature", "services", "optimal"})
+
+
 def french_fragments() -> set[str]:
     out = set(FRENCH_TOOL_FRAGMENTS) | {s.strip() for s in or_save.ALTERNATIVES}
     for table in _tables():
-        for fr, en in _pairs(table):
+        for fr, _ in _pairs(table):
             for piece in re.split(r"\{[^}]*\}", fr):
                 piece = piece.strip()
-                if len(piece) >= MIN_FRAGMENT and piece not in en:
+                if len(piece) >= MIN_FRAGMENT and piece.strip(" ,.;:()") not in SHARED_WITH_ENGLISH:
                     out.add(piece)
     return {f for f in out if len(f) >= MIN_FRAGMENT or f in FRENCH_TOOL_FRAGMENTS}
 
@@ -408,6 +415,15 @@ def test_the_scan_bites_on_every_reply_field(harness, world, monkeypatch):
                                                                     label=labels.DRAFT_LABEL["fr"]))
     assert ("draft.label", labels.DRAFT_LABEL["fr"]) in [(p, s) for p, s in scanned(draft_reply, BRIEFING_MACHINE)]
     assert any(p == "draft.label" for p, _ in leaks(draft_reply, BRIEFING_MACHINE))
+
+
+def test_a_keys_own_french_copied_into_its_english_is_found(harness, monkeypatch):
+    """The fragments come from the French side only: a key whose English is its own French is not forgiven."""
+    monkeypatch.setitem(briefing.OUT_OF_SCOPE, "en", briefing.OUT_OF_SCOPE["fr"])
+    fragments = french_fragments()
+    assert any(f in briefing.OUT_OF_SCOPE["fr"] for f in fragments if len(f) >= 20)
+    reply = english_briefing(harness, "What is the weather like today?", "out_of_scope")
+    assert reply.text == briefing.OUT_OF_SCOPE["fr"] and leaks(reply, BRIEFING_MACHINE)
 
 
 def test_a_new_text_field_is_scanned_by_default():

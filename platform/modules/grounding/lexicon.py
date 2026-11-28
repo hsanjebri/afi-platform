@@ -76,21 +76,20 @@ COUNT_ARTICLES = _words("un une one")  # accents kept; `a` and `an` are not here
 # also French (minute, lot, point, session, dinar) stays in the French part too.
 COUNTED_NOUNS_EN = _words(
     """tender tenders day days week weeks month months year years hour hours alert alerts file files step steps
-    delay delays contract contracts committee committees deadline deadlines reminder reminders offer offers item
+    delay delays contract contracts committee committees deadline deadlines offer offers item
     items procedure procedures bid bids lot lots point points session sessions dinar dinars minute minutes"""
 )
 
-COUNTED_NOUNS = (
-    _words(
-        """jour jours journee journees semaine semaines mois an ans annee annees heure heures minute minutes
-        marche marches lot lots appel appels offre offres alerte alertes dossier dossiers seance seances
-        session sessions etape etapes commission commissions retard retards delai delais relance relances
-        point points unite unites dinar dinars projet projets
-        يوم ايام اسبوع اسابيع شهر اشهر سنه سنوات ساعه صفقه صفقات طلب قسط اقساط تنبيه تنبيهات ملف ملفات
-        جلسه جلسات مرحله مراحل لجنه تاخير نقطه دينار عرض عروض مارشي مارشيات نهار"""
-    )
-    | COUNTED_NOUNS_EN
+_COUNTED_NOUNS_FR = _words(
+    """jour jours journee journees semaine semaines mois an ans annee annees heure heures minute minutes
+    marche marches lot lots appel appels offre offres alerte alertes dossier dossiers seance seances
+    session sessions etape etapes commission commissions retard retards delai delais relance relances
+    point points unite unites dinar dinars projet projets
+    يوم ايام اسبوع اسابيع شهر اشهر سنه سنوات ساعه صفقه صفقات طلب قسط اقساط تنبيه تنبيهات ملف ملفات
+    جلسه جلسات مرحله مراحل لجنه تاخير نقطه دينار عرض عروض مارشي مارشيات نهار"""
 )
+
+COUNTED_NOUNS = _COUNTED_NOUNS_FR | COUNTED_NOUNS_EN
 
 COUNT_ADJACENT = _words(
     """seul seule seuls seules unique uniques supplementaire supplementaires autre autres premier premiere
@@ -109,22 +108,22 @@ UNIT_WORDS_EN = _words(
     semester semesters fortnight fortnights quarter quarters working business calendar dinar dinars tnd dt"""
 )
 
-UNIT_WORDS = (
-    _words(
-        """jour jours journee journees semaine semaines mois an ans annee annees heure heures minute minutes
-        trimestre trimestres semestre semestres ouvrable ouvrables ouvre ouvres calendaire calendaires
-        dinar dinars dt tnd kdt mdt millime millimes euro euros dollar dollars pourcent pourcentage pourcentages
-        point points unite unites fois k
-        يوم ايام يوما نهار نهارات اسبوع اسابيع جمعه جمعات شهر اشهر شهور سنه سنوات سنين عام اعوام ساعه ساعات
-        دينار دنانير مليم مليمات ملاليم بالمايه بالميه نقطه نقاط مره مرات"""
-    )
-    | _MULTIPLIERS
-    | UNIT_WORDS_EN
-)
+_UNIT_WORDS_FR = _words(
+    """jour jours journee journees semaine semaines mois an ans annee annees heure heures minute minutes
+    trimestre trimestres semestre semestres ouvrable ouvrables ouvre ouvres calendaire calendaires
+    dinar dinars dt tnd kdt mdt millime millimes euro euros dollar dollars pourcent pourcentage pourcentages
+    point points unite unites fois k
+    يوم ايام يوما نهار نهارات اسبوع اسابيع جمعه جمعات شهر اشهر شهور سنه سنوات سنين عام اعوام ساعه ساعات
+    دينار دنانير مليم مليمات ملاليم بالمايه بالميه نقطه نقاط مره مرات"""
+) | _MULTIPLIERS
+
+UNIT_WORDS = _UNIT_WORDS_FR | UNIT_WORDS_EN
 
 # `a` is also the French verb "avoir" (« il a retard »): the English article rule has its own sets, read only
 # against English count words, so French replies are judged as before. Derived, never edited by hand.
 EN_COUNT_WORDS = COUNTED_NOUNS_EN | UNIT_WORDS_EN
+# the two-word window (« a long week ») reads only the words that are not also French count or unit words
+EN_ONLY_COUNT_WORDS = EN_COUNT_WORDS - _COUNTED_NOUNS_FR - _UNIT_WORDS_FR
 COUNT_ARTICLES_EN = _words("a an another")
 EN_MODIFIERS = _words("whole full entire further working business calendar")
 EN_COUNT_ADJACENT = _words("single only extra additional couple pair dozen handful")
