@@ -23,7 +23,7 @@ from modules.agent.placeholders import (
 )
 from modules.agent.ports import ModelPort
 from modules.agent.prompts import (
-    BIND_RULES, DEFAULT_TEXTS, DRAFT_RULES, ROUTE_RULES, feedback, fixed_text, pick,
+    BIND_RULES, DEFAULT_TEXTS, ROUTE_RULES, draft_system, feedback, fixed_text, pick,
 )
 from modules.agent.tools import Binding, NeedsInput, ToolFailure, bind, invoke
 from modules.guards.contract import wrap_untrusted
@@ -266,7 +266,7 @@ def build_graph(spec: AgentSpec, models: ModelPort):
                                         level=tool.level))
                 base = [
                     Message(role="system", level="public",
-                            content=f"{spec.system_prompt}\nLangue de la réponse : {request.language}.\n{DRAFT_RULES}"),
+                            content=draft_system(spec.system_prompt, request.language)),
                     Message(role="user", content=state["masked"], level=request.level),
                     *data,
                 ]
@@ -295,7 +295,7 @@ def build_graph(spec: AgentSpec, models: ModelPort):
         level = highest_level(m.level for m in state["base"])
         retry = [
             Message(role="assistant", content=_without_values(text), level=level),
-            Message(role="user", content=feedback(problems), level="public"),
+            Message(role="user", content=feedback(problems, state["request"].language), level="public"),
         ]
         step = _step("validate", started, outcome="invalid", problems=verdict.kinds)
         return {"retry": retry, "redrafts": redrafts + 1, "next": "draft", "trace": [step]}

@@ -427,7 +427,8 @@ def test_texts_are_picked_by_language_then_default(monkeypatch):
     spec = agent(two_routes=True, texts={"unavailable": {"fr": "Texte français personnalisé."}})
     for language, expected in [
         ("ar", prompts.DEFAULT_TEXTS["unavailable"]["ar"]),  # the Arabic default beats an fr-only override
-        ("en", "Texte français personnalisé."),  # an unknown language gets the fr override
+        ("de", "Texte français personnalisé."),  # an unknown language gets the fr override
+        ("en", prompts.DEFAULT_TEXTS["unavailable"]["en"]),  # the English default beats an fr-only override
         ("fr", "Texte français personnalisé."),
     ]:
         reply = go(monkeypatch, spec, FakeModels(decide=[RuntimeError("down")]), language=language)
@@ -437,8 +438,11 @@ def test_texts_are_picked_by_language_then_default(monkeypatch):
     reply = go(monkeypatch, agent(two_routes=True), FakeModels(decide=[RuntimeError("down")]), language="ar")
     assert reply.text == prompts.DEFAULT_TEXTS["unavailable"]["ar"]
     reply = go(monkeypatch, agent(two_routes=True, texts={"unavailable": {"ar": "نص مخصص."}}),
-               FakeModels(decide=[RuntimeError("down")]), language="en")
+               FakeModels(decide=[RuntimeError("down")]), language="de")
     assert reply.text == prompts.DEFAULT_TEXTS["unavailable"]["fr"]
+    reply = go(monkeypatch, agent(two_routes=True, texts={"unavailable": {"ar": "نص مخصص."}}),
+               FakeModels(decide=[RuntimeError("down")]), language="en")
+    assert reply.text == prompts.DEFAULT_TEXTS["unavailable"]["en"]
     assert prompts.pick({"fr": "a", "ar": "b"}, "ar") == "b"
     assert prompts.pick({"fr": "a"}, "ar") == "a"
     assert prompts.pick({"ar": "b"}, "en") is None and prompts.pick(None, "fr") is None
@@ -447,7 +451,8 @@ def test_texts_are_picked_by_language_then_default(monkeypatch):
 def test_fallback_labels_by_language(monkeypatch):
     labelled = tool(labels={"days_left": {"fr": "Jours restants", "ar": "الأيام المتبقية"}})
     for language, label, other in [("fr", "Jours restants", "Valeur"), ("ar", "الأيام المتبقية", "القيمة"),
-                                   ("en", "Jours restants", "Valeur")]:
+                                   ("de", "Jours restants", "Valeur"),
+                                   ("en", "Jours restants", prompts.DEFAULT_TEXTS["fact_label"]["en"])]:
         models = FakeModels(generate=[gen(BAD)])
         reply = go(monkeypatch, agent(tools=[labelled], max_redrafts=0), models, language=language)
         assert reply.outcome == "fallback"
