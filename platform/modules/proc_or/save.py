@@ -228,6 +228,8 @@ def save_lot(lot: TenderLot, as_of: date, s: ORSettings, samples: dict[str, np.n
         return SaveResult(**base, status="not_open")
     if "expired" in current.flags:
         return SaveResult(**base, status="expired", alternatives=ALTERNATIVES)
+    if current.risk is None:
+        return SaveResult(**base, status="missing_dates", flags=current.flags)
     if current.risk < threshold:
         return SaveResult(**base, status="already_safe")
 

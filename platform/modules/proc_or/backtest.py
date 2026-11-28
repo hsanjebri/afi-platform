@@ -15,6 +15,8 @@ def outcome_of(lot: TenderLot, truth_date: date) -> tuple[Outcome, str]:
     """Outcome of a lot as known on truth_date (lot = today's data)."""
     if lot.status == "unsuccessful":
         return "unsuccessful", "lot infructueux"
+    if lot.j120 is None:
+        return "unknown", "J120 inconnue : J120 manquant"
     j120 = lot.j120.date()
     if lot.signature_date:
         signed = lot.signature_date.date()
