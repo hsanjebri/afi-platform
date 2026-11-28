@@ -293,6 +293,18 @@ def test_context_helper_builds_without_io():
 
 # ---- aggregate --------------------------------------------------------------------------------
 
+def fake_builder_module(monkeypatch, name, fake):
+    """Replace a builder module both in sys.modules and as the package attribute.
+
+    Once the real module has been imported by another test, `from modules.insights import x`
+    reads the package attribute, so patching sys.modules alone has no effect.
+    """
+    import modules.insights as package
+
+    monkeypatch.setitem(sys.modules, f"modules.insights.{name}", fake)
+    monkeypatch.setattr(package, name, fake, raising=False)
+
+
 def test_aggregate_assembles_the_response(monkeypatch):
     seen = {}
 
@@ -304,8 +316,8 @@ def test_aggregate_assembles_the_response(monkeypatch):
 
     timeline = SimpleNamespace(**{k: builder(k) for k in ("build_summary", "build_timeline", "build_watchlist")})
     plan = SimpleNamespace(**{k: builder(k) for k in ("build_signed", "build_durations", "build_plan_gaps")})
-    monkeypatch.setitem(sys.modules, "modules.insights.dashboard_timeline", timeline)
-    monkeypatch.setitem(sys.modules, "modules.insights.dashboard_plan", plan)
+    fake_builder_module(monkeypatch, "dashboard_timeline", timeline)
+    fake_builder_module(monkeypatch, "dashboard_plan", plan)
 
 
     ctx = context([lot(1, "opened", opening=-10, zone="North"), lot(2, zone="South")],
@@ -329,8 +341,8 @@ def test_aggregate_restricted_has_no_simulation(monkeypatch):
     noop = SimpleNamespace(**{k: (lambda ctx: None) for k in (
         "build_summary", "build_timeline", "build_watchlist", "build_signed", "build_durations",
         "build_plan_gaps")})
-    monkeypatch.setitem(sys.modules, "modules.insights.dashboard_timeline", noop)
-    monkeypatch.setitem(sys.modules, "modules.insights.dashboard_plan", noop)
+    fake_builder_module(monkeypatch, "dashboard_timeline", noop)
+    fake_builder_module(monkeypatch, "dashboard_plan", noop)
     ctx = context([lot(1)], include_risk=False)
     monkeypatch.setattr(dashboard_context, "load_context", lambda filters, include_risk: ctx)
     monkeypatch.setattr(dashboard, "RassedDashboard", lambda **kw: SimpleNamespace(**kw))
