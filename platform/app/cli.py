@@ -136,16 +136,16 @@ def _import_legal(args: argparse.Namespace) -> int:
         try:
             source, preamble_chars = legal.load_source_file(path)
             if source.fictitious and not args.fictitious:
-                print("Refusé : texte fictif, ajouter --fictitious", file=sys.stderr)
+                print(f"{path} : Refusé : texte fictif, ajouter --fictitious", file=sys.stderr)
                 failed += 1
                 continue
             report = legal.import_source(source, preamble_chars)
             print(report.model_dump_json())
         except (legal.SourceRefused, legal.VersionConflict) as e:
-            print(f"Refusé : {e.reason}", file=sys.stderr)
+            print(f"{path} : Refusé : {e.reason}", file=sys.stderr)
             failed += 1
         except Exception as e:  # class name only: a message could carry legal text
-            print(f"Échec : {type(e).__name__}", file=sys.stderr)
+            print(f"{path} : Échec : {type(e).__name__}", file=sys.stderr)
             failed += 1
     return 2 if failed else 0
 

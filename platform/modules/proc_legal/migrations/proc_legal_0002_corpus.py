@@ -1,4 +1,4 @@
-"""The legal corpus: texts, immutable versions, per-language rows and articles, with triggers that refuse changes.
+"""The legal corpus: texts, immutable versions, per-language rows and articles, with triggers that refuse changes (row UPDATE and DELETE, statement TRUNCATE).
 
 Frozen copy of the definitions in adapters/sql.py at the time of this revision; later changes need a new
 proc_legal_000N.
@@ -39,6 +39,14 @@ CREATE TRIGGER version_languages_no_delete BEFORE DELETE ON proc_legal.version_l
   FOR EACH ROW EXECUTE FUNCTION proc_legal.refuse_change();
 CREATE TRIGGER version_languages_indexing_only BEFORE UPDATE ON proc_legal.version_languages
   FOR EACH ROW EXECUTE FUNCTION proc_legal.refuse_language_change();
+CREATE TRIGGER texts_no_truncate BEFORE TRUNCATE ON proc_legal.texts
+  FOR EACH STATEMENT EXECUTE FUNCTION proc_legal.refuse_change();
+CREATE TRIGGER versions_no_truncate BEFORE TRUNCATE ON proc_legal.versions
+  FOR EACH STATEMENT EXECUTE FUNCTION proc_legal.refuse_change();
+CREATE TRIGGER version_languages_no_truncate BEFORE TRUNCATE ON proc_legal.version_languages
+  FOR EACH STATEMENT EXECUTE FUNCTION proc_legal.refuse_change();
+CREATE TRIGGER articles_no_truncate BEFORE TRUNCATE ON proc_legal.articles
+  FOR EACH STATEMENT EXECUTE FUNCTION proc_legal.refuse_change();
 """
 
 
@@ -102,6 +110,10 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute("DROP TRIGGER articles_no_truncate ON proc_legal.articles")
+    op.execute("DROP TRIGGER version_languages_no_truncate ON proc_legal.version_languages")
+    op.execute("DROP TRIGGER versions_no_truncate ON proc_legal.versions")
+    op.execute("DROP TRIGGER texts_no_truncate ON proc_legal.texts")
     op.execute("DROP TRIGGER version_languages_indexing_only ON proc_legal.version_languages")
     op.execute("DROP TRIGGER version_languages_no_delete ON proc_legal.version_languages")
     op.execute("DROP TRIGGER articles_immutable ON proc_legal.articles")

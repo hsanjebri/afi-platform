@@ -151,6 +151,72 @@ def test_sql_articles_refuse_update_and_delete(engine):
     assert indexed_at is not None and model == "model-x"
 
 
+CORPUS_TABLES = ("texts", "versions", "version_languages", "articles")
+
+
+def refusal(sql, engine):
+    """Run one statement and return the database error it raised (the test fails if it succeeded)."""
+    with pytest.raises(DBAPIError) as info:
+        with engine.begin() as conn:
+            conn.execute(text(sql))
+    return info.value.orig
+
+
+# What a plain TRUNCATE of each table must name for PostgreSQL to get past its own foreign-key check.
+WITH_REFERENCING = {
+    "texts": "texts, versions, version_languages, articles",
+    "versions": "versions, version_languages, articles",
+    "version_languages": "version_languages, articles",
+    "articles": "articles",
+}
+
+
+@integration
+@pytest.mark.parametrize("cascade", [False, True], ids=["plain", "cascade"])
+@pytest.mark.parametrize("table", CORPUS_TABLES)
+def test_sql_corpus_refuses_truncate(engine, table, cascade):
+    """Each table's own TRUNCATE trigger refuses: the other three are disabled so none can hide a missing one."""
+    put(SqlCorpusStore(engine), source())
+    with engine.begin() as conn:
+        for other in CORPUS_TABLES:
+            if other != table:
+                conn.execute(text(f"ALTER TABLE proc_legal.{other} DISABLE TRIGGER {other}_no_truncate"))
+    targets = f"proc_legal.{table} CASCADE" if cascade else ", ".join(
+        f"proc_legal.{t}" for t in WITH_REFERENCING[table].split(", "))
+    error = refusal(f"TRUNCATE {targets}", engine)
+    assert error.sqlstate == "42501" and "TRUNCATE refused" in str(error), str(error)
+    assert f"proc_legal.{table} is immutable" in str(error), str(error)
+    assert [count(engine, t) for t in CORPUS_TABLES] == [1, 1, 1, 2]
+
+
+@integration
+def test_sql_truncate_is_refused_with_all_triggers_in_place(engine):
+    put(SqlCorpusStore(engine), source())
+    for statement in ("TRUNCATE proc_legal.articles", "TRUNCATE proc_legal.version_languages CASCADE",
+                      "TRUNCATE proc_legal.texts CASCADE"):
+        assert "TRUNCATE refused" in str(refusal(statement, engine))
+    assert [count(engine, t) for t in CORPUS_TABLES] == [1, 1, 1, 2]
+
+
+@integration
+@pytest.mark.parametrize("sql", [
+    "DELETE FROM proc_legal.texts",
+    "DELETE FROM proc_legal.versions",
+    "DELETE FROM proc_legal.version_languages",
+    "DELETE FROM proc_legal.articles",
+    "UPDATE proc_legal.texts SET rank = 'law'",
+    "UPDATE proc_legal.versions SET label = 'internal'",
+    "UPDATE proc_legal.version_languages SET title = 'autre'",
+    "UPDATE proc_legal.articles SET body = 'autre'",
+])
+def test_sql_row_changes_are_refused_by_the_trigger_itself(engine, sql):
+    """The trigger's own error, not a foreign-key error: the children exist, so a missing trigger would show here."""
+    put(SqlCorpusStore(engine), source())
+    error = refusal(sql, engine)
+    assert error.sqlstate == "42501" and "immutable" in str(error), str(error)
+    assert [count(engine, t) for t in CORPUS_TABLES] == [1, 1, 1, 2]
+
+
 @integration
 def test_sql_concurrent_conflicting_imports(engine):
     store = SqlCorpusStore(engine)
@@ -279,3 +345,32 @@ def test_mark_indexed_sets_every_listed_version(store):
 
 def test_ping(store):
     assert store.ping()["store"] in {"memory", "db"}
+
+
+# ---- verbatim text ----
+# Invented text holding every character a normalisation would alter: a ligature, a full-width letter, Arabic-Indic
+# digits, an Arabic presentation form, a non-breaking space, tatweel, doubled inner spaces, a trailing blank line.
+AWKWARD = ("Le \ufb01nancement fictif de zorbilon co\u00fbte \uff21\uff22\uff23 \u0661\u0662\u0663 unit\u00e9s,\n"
+           "avec\u00a0espace ins\u00e9cable, deux  espaces, \u0643\u0640\u0640\u0640\u062a\u0627\u0628 \ufedf\ufe8e,"
+           "\n\nligne apr\u00e8s un blanc.\n\n")
+
+
+@pytest.fixture
+def served(store, monkeypatch):
+    from modules.proc_legal import service
+    monkeypatch.setattr(service, "store", lambda: store)
+    return service
+
+
+def test_text_is_stored_returned_and_excerpted_verbatim(store, served):
+    from modules.proc_legal.search_index import MemoryIndex
+    src = source(articles=[("1", "Article 1", AWKWARD)])
+    assert src.articles[0].text == AWKWARD  # the source model itself does not touch it
+    ix = MemoryIndex()
+    assert served.import_source(src, store=store, index=ix).indexed is True
+    assert store.version_articles("fictif-t", "v1", "fr")[0].text.encode() == AWKWARD.encode()
+    found = served.get_article("fictif-t", "1", version="v1")
+    assert found.fr.text.encode() == AWKWARD.encode()
+    hits = served.search("zorbilon", 5, store=store, index=ix)
+    assert len(hits) == 1 and hits[0].excerpt in AWKWARD and hits[0].excerpt.strip()
+    assert hits[0].excerpt.encode() == AWKWARD.encode()  # MemoryIndex excerpts the whole article
