@@ -98,6 +98,8 @@ class Catalogue(_Model):
     status: str
     # The closed sector vocabulary: slugs written by a person from the sector list of the cited text, in file order.
     sectors: list[str] = []
+    # The unit of every amount written in a condition; required as soon as a condition tests the investment amount.
+    amount_unit: Literal["TND"] | None = None
     entries: list[CatalogueEntry] = []
 
     @field_validator("status")
@@ -169,6 +171,9 @@ class Catalogue(_Model):
                     if any(value not in self.sectors for value in values):
                         raise ValueError(f"entries.{entry.id}.conditions: a sector value is outside the sectors "
                                          "vocabulary of the catalogue")
+            if self.amount_unit is None and any(c.field == "project.investment_amount" for c in conditions):
+                raise ValueError(f"entries.{entry.id}.conditions: a condition on the investment amount needs "
+                                 "amount_unit: TND at the top of the catalogue")
             normalised.append(entry.model_copy(update={"conditions": conditions}))
         object.__setattr__(self, "entries", normalised)
         return self

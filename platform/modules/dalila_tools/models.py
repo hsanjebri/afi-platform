@@ -567,9 +567,11 @@ class LotSheetInput(_Input):
 
 class ProjectProfileInput(_Input):
     sector: str | None = None
-    investment_amount: Decimal | None = None
-    direct_jobs: int | None = None
-    area_needed: int | None = None
+    investment_amount: Decimal | None = Field(
+        None, ge=0, description="Montant total de l'investissement en dinars tunisiens (TND), "
+                                "pas en milliers ni en millions")
+    direct_jobs: int | None = Field(None, ge=0)
+    area_needed: int | None = Field(None, ge=0)
     zone_code: int | None = None
 
 

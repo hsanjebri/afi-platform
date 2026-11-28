@@ -300,3 +300,32 @@ def test_contract_reexports_every_model():
             assert getattr(contract, model.__name__) is model
     # the citation verifier's diagnostic is internal: it is never part of a tool output
     assert "CitationProblem" not in contract.__all__
+
+
+@pytest.mark.parametrize("field,zero,below", [
+    ("investment_amount", Decimal("0"), Decimal("0").next_minus()),
+    ("direct_jobs", 0, -1),
+    ("area_needed", 0, -1),
+])
+def test_profile_zero_accepted_negative_refused(field, zero, below):
+    assert getattr(m.ProjectProfileInput(**{field: zero}), field) == zero
+    with pytest.raises(ValidationError, match=field):
+        m.ProjectProfileInput(**{field: below})
+
+
+def test_profile_decimal_boundary_values():
+    assert m.ProjectProfileInput(investment_amount=Decimal("0.000001")).investment_amount == Decimal("0.000001")
+    with pytest.raises(ValidationError):
+        m.ProjectProfileInput(investment_amount=Decimal("-0.000001"))
+    with pytest.raises(ValidationError):
+        m.ProjectProfileInput(investment_amount=Decimal("NaN"))
+
+
+def test_profile_amount_field_states_its_unit():
+    assert "TND" in m.ProjectProfileInput.model_fields["investment_amount"].description
+
+
+@pytest.mark.parametrize("name", ["check_incentives", "qualify_project"])
+def test_catalogue_tool_descriptions_state_amount_unit(name):
+    description = {tool.name: tool.description for tool in contract.TOOLS}[name]
+    assert "investment_amount" in description and "Tunisian dinars (TND)" in description

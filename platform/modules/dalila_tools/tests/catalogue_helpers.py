@@ -47,7 +47,11 @@ def load(tmp_path: Path, entries: list[dict], status="to_confirm", **top):
 
 
 def only(tmp_path, kind="incentive", sectors=(), **over):
-    cat, _ = load(tmp_path, [entry(kind=kind, **over)], **({"sectors": list(sectors)} if sectors else {}))
+    """A catalogue of one entry; the vocabulary and the amount unit are filled in only when the entry needs them."""
+    top: dict = {"sectors": list(sectors)} if sectors else {}
+    if any(c["field"] == "project.investment_amount" for c in over.get("conditions", [])):
+        top["amount_unit"] = "TND"
+    cat, _ = load(tmp_path, [entry(kind=kind, **over)], **top)
     return cat
 
 

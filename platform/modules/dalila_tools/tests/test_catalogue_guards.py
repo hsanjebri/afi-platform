@@ -102,3 +102,29 @@ def test_profile_sector_outside_vocabulary_is_undetermined_for_eq_ne_in_not_in(t
 def test_profile_sector_inside_vocabulary_is_compared(tmp_path, op, expected):
     cat = only(tmp_path, conditions=[SECTOR_CONDITIONS[op]], sectors=SECTORS)
     assert evaluate(ProjectProfileInput(sector="Textile"), "incentive", cat)[0].checks[0].outcome == expected
+
+
+# ---- the unit of amounts ---------------------------------------------------------------------------------------
+
+AMOUNT = cond("project.investment_amount", "gte", "1000000")
+
+
+def test_amount_condition_without_unit_refused(tmp_path):
+    with pytest.raises(ConfigError, match="amount_unit"):
+        load(tmp_path, [entry(conditions=[AMOUNT])])
+
+
+@pytest.mark.parametrize("unit", ["EUR", "KTND", "MTND", "tnd", "", "dinar"])
+def test_amount_unit_other_than_tnd_refused(tmp_path, unit):
+    with pytest.raises(ConfigError, match="amount_unit"):
+        load(tmp_path, [entry(conditions=[AMOUNT])], amount_unit=unit)
+
+
+def test_amount_condition_with_tnd_loads(tmp_path):
+    cat, _ = load(tmp_path, [entry(conditions=[AMOUNT])], amount_unit="TND")
+    assert cat.amount_unit == "TND"
+
+
+def test_amount_unit_without_amount_condition_loads(tmp_path):
+    assert load(tmp_path, [entry()], amount_unit="TND")[0].amount_unit == "TND"
+    assert load(tmp_path, [entry()])[0].amount_unit is None
