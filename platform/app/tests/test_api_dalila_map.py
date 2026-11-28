@@ -7,6 +7,7 @@ from kernel import migrations
 from kernel.db import db_available
 from kernel.testing import configured_database, guarded_engine, temporary_database
 from modules.dalila_data import contract as data
+from modules.dalila_tools import contract
 from modules.identity.testing import signed_in_client
 
 pytestmark = [pytest.mark.integration, pytest.mark.skipif(not db_available(), reason="PostgreSQL not reachable")]
@@ -142,6 +143,22 @@ def test_non_integer_ids_are_422(client, path):
 
 
 # ---- errors, roles and leaks ------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize(("path", "name"), [
+    ("/dalila/zones", "zone_markers"),
+    (f"/dalila/zones/{ZONE}", "zone_map"),
+    (f"/dalila/zones/{ZONE}/lots", "zone_lots"),
+    ("/dalila/lots/1", "lot_detail"),
+])
+def test_data_changed_gives_503(client, monkeypatch, path, name):
+    def changed(**_kwargs):
+        raise contract.DataChanged("the Dalila data changed twice while reading")
+
+    monkeypatch.setattr(contract, name, changed)
+    response = client.get(path)
+    assert response.status_code == 503, path
+    assert response.json() == {"detail": {"reason": "data_changed"}}
+
 
 def test_no_import_gives_503(monkeypatch):
     with temporary_database() as url:
