@@ -7,8 +7,8 @@ from pathlib import Path
 import pytest
 
 from modules.agent.contract import AgentReply
-from modules.proc_assistant import notes
-from modules.proc_assistant.notes import (
+from modules.proc_legal_assistant import notes
+from modules.proc_legal_assistant.notes import (
     BY_ID, MAX_NOTES, NONE_ROUTE, NOTES, NoteContext, build_round_spec, candidates, select_notes,
 )
 

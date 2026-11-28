@@ -4,21 +4,21 @@ from zoneinfo import ZoneInfo
 
 from kernel.health import ModuleHealth, stub_health
 from modules.agent.contract import run
-from modules.proc_assistant import facts as facts_module
-from modules.proc_assistant import notes as notes_module
-from modules.proc_assistant.models import AnswerConflict, AskRequest, AssistantAnswer, Section, SelectedNote
-from modules.proc_assistant.nature import resolve
-from modules.proc_assistant.parsing import TargetRef, parse
-from modules.proc_assistant.ports import Ports, default_ports
-from modules.proc_assistant.targets import Target, TargetProblem, resolve_target
-from modules.proc_assistant.texts import text
+from modules.proc_legal_assistant import facts as facts_module
+from modules.proc_legal_assistant import notes as notes_module
+from modules.proc_legal_assistant.models import AnswerConflict, AskRequest, AssistantAnswer, Section, SelectedNote
+from modules.proc_legal_assistant.nature import resolve
+from modules.proc_legal_assistant.parsing import TargetRef, parse
+from modules.proc_legal_assistant.ports import Ports, default_ports
+from modules.proc_legal_assistant.targets import Target, TargetProblem, resolve_target
+from modules.proc_legal_assistant.texts import text
 
 DEFAULT_RUNNER = run  # looked up at call time, so tests can patch it
 TIMEZONE = "Africa/Tunis"
 
 
 def health(db_schema: str) -> ModuleHealth:
-    return stub_health("proc_assistant", db_schema, ["ask"])
+    return stub_health("proc_legal_assistant", db_schema, ["ask"])
 
 
 def _today() -> date:

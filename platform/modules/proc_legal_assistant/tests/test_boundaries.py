@@ -1,7 +1,7 @@
 import ast
 from pathlib import Path
 
-from modules import proc_assistant as pkg
+from modules import proc_legal_assistant as pkg
 
 PACKAGE = Path(pkg.__file__).parent
 ALLOWED_CALLS = {

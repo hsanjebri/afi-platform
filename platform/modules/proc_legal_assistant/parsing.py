@@ -6,7 +6,7 @@ from typing import Callable, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from modules.proc_assistant.texts import normalise
+from modules.proc_legal_assistant.texts import normalise
 
 MAX_DECIMALS = 3  # a millime
 

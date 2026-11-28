@@ -19,7 +19,7 @@ from modules.inference.adapters.fake import FakeAdapter
 from modules.inference.meter import AsyncMeter, MemorySink
 from modules.inference.runtime import build_runtime, shutdown, use_runtime
 from modules.inference.tests.helpers import fake_model, http_model, write_registry
-from modules.proc_assistant import contract as assistant
+from modules.proc_legal_assistant import contract as assistant
 from modules.proc_legal import contract as legal
 from modules.proc_legal import service as legal_service
 
@@ -89,7 +89,7 @@ def harness(tmp_path):
     runtimes = []
 
     def build(models, script=None, adapters=None):
-        route, bind, draft = ("proc.assistant_route", "proc.assistant_bind", "proc.assistant_draft")
+        route, bind, draft = ("proc.legal_assistant_route", "proc.legal_assistant_bind", "proc.legal_assistant_draft")
         main = models[0]["id"]
         tasks = [{"task": route, "operation": "decide", "priority": "live", "model": main},
                  {"task": bind, "operation": "decide", "priority": "live", "model": main},
@@ -138,7 +138,7 @@ def assert_confidential_only(rt, expected_calls: int | None = None):
     assert rows
     assert {r.data_level for r in rows} == {"confidential"}
     assert {r.model for r in rows} <= {"fake.local", None}
-    assert {r.task for r in rows} <= {"proc.assistant_route", "proc.assistant_bind", "proc.assistant_draft"}
+    assert {r.task for r in rows} <= {"proc.legal_assistant_route", "proc.legal_assistant_bind", "proc.legal_assistant_draft"}
     assert {r.operation for r in rows} == {"decide"}  # no generate call: no model-written text exists
     if expected_calls is not None:
         assert len(rt.test_adapter.sent) == expected_calls

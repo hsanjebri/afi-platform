@@ -1,7 +1,7 @@
 """The shipped registry holds the three assistant tasks, on the local model only."""
 from modules.inference.registry import REGISTRY_FILE, load_registry
 
-ASSISTANT_TASKS = {"proc.assistant_route": "decide", "proc.assistant_bind": "decide", "proc.assistant_draft": "generate"}
+ASSISTANT_TASKS = {"proc.legal_assistant_route": "decide", "proc.legal_assistant_bind": "decide", "proc.legal_assistant_draft": "generate"}
 
 
 def test_assistant_tasks_local_only():

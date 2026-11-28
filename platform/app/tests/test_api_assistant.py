@@ -8,9 +8,9 @@ from app.access import POLICY
 from app.api import app
 from modules.agent.contract import AgentReply
 from modules.identity.testing import signed_in_client
-from modules.proc_assistant import service
-from modules.proc_assistant.contract import QUESTION_MAX, RISK_READERS
-from modules.proc_assistant.ports import default_ports
+from modules.proc_legal_assistant import service
+from modules.proc_legal_assistant.contract import QUESTION_MAX, RISK_READERS
+from modules.proc_legal_assistant.ports import default_ports
 from modules.proc_contracts.contract import TenderLot
 
 QUESTION = "Où en est le marché 12 ?"

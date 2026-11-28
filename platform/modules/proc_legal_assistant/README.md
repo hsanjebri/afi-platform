@@ -1,4 +1,4 @@
-# proc_assistant : assistant juridique Rassed
+# proc_legal_assistant : assistant juridique Rassed
 
 Répond à une question d'un agent AFI (français ou arabe) sur la procédure, la commission, un article ou un marché.
 Lecture seule : l'assistant n'écrit dans aucun module et ne décide rien (BF18).

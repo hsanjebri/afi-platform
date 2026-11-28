@@ -2,13 +2,13 @@ from datetime import date, datetime
 from dataclasses import replace
 
 from kernel.results import RuleResult
-from modules.proc_assistant.facts import caption, cite, nature_facts, tender_facts
-from modules.proc_assistant.models import ConflictFlag
-from modules.proc_assistant.nature import NatureResult
-from modules.proc_assistant.targets import Target
+from modules.proc_legal_assistant.facts import caption, cite, nature_facts, tender_facts
+from modules.proc_legal_assistant.models import ConflictFlag
+from modules.proc_legal_assistant.nature import NatureResult
+from modules.proc_legal_assistant.targets import Target
 from modules.proc_contracts.contract import TenderLot
 from modules.proc_legal import contract as legal
-from modules.proc_assistant.tests.test_facts import AS_OF, Recorder, lookup, state
+from modules.proc_legal_assistant.tests.test_facts import AS_OF, Recorder, lookup, state
 
 
 def validity(day, citable):

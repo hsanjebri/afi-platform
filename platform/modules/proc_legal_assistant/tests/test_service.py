@@ -5,11 +5,11 @@ import pytest
 
 from kernel.results import RuleResult
 from modules.agent.contract import AgentReply
-from modules.proc_assistant import service
-from modules.proc_assistant.models import AskRequest
-from modules.proc_assistant.notes import BY_ID, NONE_ROUTE
-from modules.proc_assistant.ports import default_ports
-from modules.proc_assistant.service import ask
+from modules.proc_legal_assistant import service
+from modules.proc_legal_assistant.models import AskRequest
+from modules.proc_legal_assistant.notes import BY_ID, NONE_ROUTE
+from modules.proc_legal_assistant.ports import default_ports
+from modules.proc_legal_assistant.service import ask
 from modules.proc_contracts.contract import TenderLot
 from modules.proc_legal import contract as legal
 

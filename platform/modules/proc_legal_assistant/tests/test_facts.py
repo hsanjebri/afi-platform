@@ -8,14 +8,14 @@ from pathlib import Path
 import pytest
 
 from kernel.results import RuleResult
-from modules.proc_assistant import facts as facts_module
-from modules.proc_assistant.facts import (
+from modules.proc_legal_assistant import facts as facts_module
+from modules.proc_legal_assistant.facts import (
     COMMITTEE_STAGE, LABEL_OF_KIND, article_facts, cite, procedure_facts, search_facts, status_clause, tender_facts,
 )
-from modules.proc_assistant.models import SentenceKind
-from modules.proc_assistant.nature import NatureResult
-from modules.proc_assistant.ports import default_ports
-from modules.proc_assistant.targets import Target
+from modules.proc_legal_assistant.models import SentenceKind
+from modules.proc_legal_assistant.nature import NatureResult
+from modules.proc_legal_assistant.ports import default_ports
+from modules.proc_legal_assistant.targets import Target
 from modules.proc_contracts.contract import TenderLot
 from modules.proc_legal import contract as legal
 from modules.proc_rules.contract import CitationState
@@ -488,7 +488,7 @@ def test_unscored_risk_has_no_qualifier():
 def test_every_tender_status_has_both_names():
     from typing import get_args
 
-    from modules.proc_assistant.texts import TEXTS
+    from modules.proc_legal_assistant.texts import TEXTS
     from modules.proc_contracts.contract import TenderStatus
     for status in get_args(TenderStatus):
         names = TEXTS[f"tender_status_{status}"]
