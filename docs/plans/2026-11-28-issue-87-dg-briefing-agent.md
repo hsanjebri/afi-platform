@@ -1,7 +1,7 @@
 # Rassed: Director General briefing agent ("what is at risk?")
 
 - **Issue:** #87 (kata `5c9b`)
-- **Status:** Draft, revised after audit round 1
+- **Status:** Draft, revised after audit rounds 1 and 2 (final)
 - **Kind / product:** features · rassed
 - **Modules touched:** new `platform/modules/proc_assistant`; append-only edits to `platform/pyproject.toml`,
   `platform/modules/inference/registry.yaml`, `platform/app/api.py`, `platform/app/access.py`,
@@ -170,7 +170,8 @@ display from `proc_or` (with its own « simulé » / « constaté » label), its
 string, so the model can place a line but can neither change it nor attach a risk to the wrong lot. The model
 writes the words around the lines. Every count the DG needs (how many at risk, how many open, how many not
 computable, how many left out) is stated by code in `summary`, so the model never has a reason to write a count.
-Lines are capped at `MAX_LINES = 10`; the summary states how many were left out. No tool output field is a bare
+Computed lines are capped at `MAX_LINES = 10`; « non calculable » lines are never cut (see below), and when a list is
+truncated a last code-written line states how many lines of each kind were left out. No tool output field is a bare
 number, so no tool fact ever has the display of a number the user typed.
 
 **Tool calling convention.** Each tool function takes expanded keyword arguments, one per field of its input
@@ -217,8 +218,14 @@ risk cannot be computed is **listed**, never dropped and never given a number, w
    gives one « non calculable » line per open lot of that tender; the others give their `LotRisk` as usual.
 2. A lot with `risk is None` in a successful result also gets the « non calculable » line.
 
-Order: computed at-risk lots by risk descending, then `days_left` ascending, then `lot_id`; then the non-computable
-lots by `lot_id`. The summary states three counts: at risk, not computable, open. Blocking step: the lot's
+Order and cap: the « non calculable » lines come **first** (by `lot_id`) and are **never cut**; then the computed
+at-risk lots by risk descending, then `days_left` ascending, then `lot_id`, capped at `MAX_LINES = 10` computed
+lines. When computed lines are cut, a last line written by code states the counts left out, per kind (« Non
+listés : <k> marchés à risque ; <m> lots non calculables », `m` being always `0` here since those are never cut;
+`ar` equivalent); the counts are computed by code. Bound: if the « non calculable » lines alone exceed
+`MAX_UNCOMPUTED_LINES = 150` (kept under the skeleton's `MAX_FACTS = 200`), they are grouped one line per tender
+(« AO <n> : <k> lots, risque non calculable : données manquantes »), still never dropped. The summary states
+three counts: at risk, not computable, open. Blocking step: the lot's
 `remaining_bottleneck_step` from `tender_risk(n).critical_paths`, else `current_step`, else « étape non
 déterminée »; each `tender_risk` call for the step sits in its own `try` (failure: « étape non déterminée »).
 `list_tenders()` itself raising (a missing source file) is not caught inside the tool: inside the graph it ends in
@@ -282,12 +289,12 @@ construction (each starts with its lot label), so token sharing loses nothing.
 3. **Separators.** `SEPARATORS` = every character of `WHITESPACE_OK` (`modules.agent.contract`), every character
    of Unicode category `Zs`, and tab. Every adjacency rule below (4c, 5, 6) treats any run of `SEPARATORS`
    characters, newline included, as the gap between two neighbours.
-4. Words outside the spans: maximal runs of Unicode letters and marks (hyphen, apostrophe and every other
-   character split words, so `l'une` gives `l`, `une`). Each word is normalised: casefold; Latin accents removed
-   (NFD, drop marks); Arabic diacritics and tatweel removed, `أ إ آ ٱ` to `ا`, `ى` to `ي`, `ة` to `ه`; then, for
-   an Arabic word, one clitic prefix of `وال بال فال كال لل ال و ف ب ل ك` stripped when at least two letters
-   remain (both the full and the stripped form are looked up). Then:
-   a. a word or a bigram of consecutive words in `NUMBER_WORDS` / `NUMBER_BIGRAMS`: `number_word`;
+4. Words outside the spans, segment by segment (a segment is the text between two located spans; the word rules
+   run through `numerals.word_problems(segment)`): maximal runs of Unicode letters and marks (hyphen, apostrophe
+   and every other character split words, so `l'une` gives `l`, `une`). A Latin word is casefolded and its accents
+   removed (NFD, drop marks); an Arabic word goes through the Arabic normaliser and stemmer below. Then:
+   a. `numerals.is_number_word(word)` (French and English whole-word lexicon, Arabic and Tunisian stemmer, Arabizi
+      stemmer, Arabic duals of counted nouns), or a bigram in `NUMBER_BIGRAMS`: `number_word`;
    b. a word in `VAGUE_QUANTIFIERS`, or a bigram in `VAGUE_BIGRAMS`, or a word in `COUNTED_QUANTIFIERS` followed
       within the next two words by a word of `COUNTED_NOUNS`: `vague_quantity`;
    c. a word in `COUNT_ARTICLES` (`un`, `une`, `a`, `an`, `one`) is a counting article, `count_article`, when one
@@ -297,33 +304,84 @@ construction (each starts with its lot label), so token sharing loses nothing.
       (« bloqué à l'étape ») is never read as the English article `a`; the neighbours are looked up normalised;
    d. a word in `MEASURED_WORDS`: `measured_claim`.
    Word neighbours for 4b and 4c are taken across separators only; a punctuation mark or a fact span ends the
-   look-ahead.
+   look-ahead. Arabic words of 4b to 4d are looked up on every stemmer candidate (so `وبعض` is `بعض`).
+
+**Arabic and Tunisian numerals by stem** (`numerals.py`; ruling of round 2):
+
+- *Normalise:* remove harakat, tanween, superscript alef (U+064B to U+0652, U+0670) and tatweel (U+0640); `أ إ آ
+  ٱ` to `ا`; hamza carriers `ؤ` to `و` and `ئ` to `ي`; `ى` to `ي`; `ة` to `ه`. A standalone `ء` is **kept**, so
+  `ثلاثاء` (Tuesday) stays distinct from `ثلاثا` (three, accusative) and `اثناء` (during) from `اثنا` (two).
+- *Candidates:* from the normalised word, strip proclitics **repeatedly** (longest first among `وال فال بال كال
+  لل ال و ف ب ل ك س`, every branch kept, while at least two letters remain), giving the proclitic-stripped
+  forms; from each, strip at most one ending among `تين تان ين ون ان ات ا ه ي` (longest first, at least two
+  letters left), giving the stems. Example: `وبثلاثة` → `وبثلاثه` → `بثلاثه` → `ثلاثه` → `ثلاث`; `واحدا` → `واحد`;
+  `مائتان` → `مايتان` → `ماي`; `ثلاثمائة` → `ثلاثمايه`.
+- *Match:* a word is a number word when one of its candidates matches a stem of the table, in the stated mode.
+  **exact**: a stem candidate equals the stem; **contained**: the stem is a substring of a proclitic-stripped
+  candidate or of a stem candidate, unless that proclitic-stripped candidate starts with an entry of the stem's
+  allow-list (prefix match, normalised). Short stems that occur inside ordinary words are exact; long distinctive
+  stems are contained, which also catches compounds written as one word (`ثلاثمائة`, `خمسمية`, `مائتين`).
+
+| Number | Stems (normalised) | Mode | Allow-list (prefixes) |
+| --- | --- | --- | --- |
+| zero | `صفر` | exact | |
+| one | `واحد` | contained | |
+| one | `احد`, `احدي`, `وحد` | exact (contained would hit `احداث`, `احدث`, `موحد`, `توحيد`) | |
+| two | `اثن` | contained | `اثناء` |
+| two | `ثنت`, `زوز`, `زوج` | exact | |
+| three | `ثلاث`, `تلات`, `تلاث` | contained | `ثلاثاء` |
+| four | `اربع` | contained | `اربعاء` |
+| four, quarter | `ربع` | exact (contained would hit `مربع`) | |
+| five, fifth | `خمس` | exact | |
+| six | `ست` | exact (contained would hit `مستند`, `استلام`) | |
+| seven | `سبع` | contained | |
+| eight | `ثمان` | contained | `اثمان` (prices) |
+| eight | `ثمني` | exact | |
+| nine | `تسع` | exact (contained would hit `تسعير`) | |
+| ten | `عشر` | exact (catches `عشره`, `عشرين`, `عشرون`, `عشرات`, and both words of `احد عشر`) | |
+| teens (Tunisian) | `طاش`, `طناش` | contained | |
+| teens (Tunisian) | `حداش` | exact | |
+| ordinals | `ثالث`, `رابع`, `خامس`, `سادس`, `سابع`, `ثامن`, `تاسع`, `عاشر` | contained | |
+| ordinals | `اول`, `اولي`, `ثاني` | exact (contained would hit `اولويه`) | |
+| hundred | `ماي` (`مائة`, `مائتان`, `ثلاثمائة`) | contained | `حماي`, `رماي`, `مايو`, `تماي` |
+| hundred | `مي`, `ميه`, `ميت`, `ميات` (`مئة`, `مئتان`, `مية`) | exact | |
+| thousand | `الف`, `الاف` | exact (contained would hit `الفصل`) | |
+| million | `مليون`, `ملاي`, `ملاين` | contained | |
+| billion | `مليار` | contained | |
+| fractions | `نصف`, `ثلث` | exact | |
+| double | `ضعف`, `اضعاف` | exact | |
+
+- *Duals:* a word whose proclitic-stripped candidate is an Arabic `COUNTED_NOUNS` stem plus `ان` / `ين` (or, for a
+  stem ending in `ه`, that `ه` replaced by `تان` / `تين`) is a number word (`يومين`, `مرحلتين`, `جلستان`); the
+  forms are generated from `COUNTED_NOUNS`, not listed.
+- *Arabizi* (Latin words): candidates by stripping the prefixes `wel bel fel el w b l f` repeatedly (at least three
+  letters left) and at most one ending among `een ine in at a`; contained stems `wahed`, `wehed`, `wahda`, `zouz`,
+  `zouj`, `thnin`, `tnin`, `tleth`, `tlath`, `thleth`, `thlath`, `arba`, `khams`, `sebaa`, `thman`, `tmen`,
+  `tesaa`, `tisaa`, `achra`, `ashra`, `ichrin`, `ashrin`, `mitin`, `malyoun`, `melyoun`, `milyar`, `alaf`; exact
+  stems `alf`, `mia`, `mya`, `miya`, `sett`, `setta`, `sitta`, `noss`, `nouss`. Spellings with digit-letters
+  (`wa7ed`, `arb3a`, `tes3a`) are already rejected by the digit rule (step 2). French words go through the
+  Arabizi stemmer too; the allow-list sentence test guards against French false positives (`nos` and `tes` are
+  deliberately not stems).
+- *Over-rejection is measured:* `tests/test_grounding_allow.py` holds a fixed list of ordinary Arabic, Tunisian
+  and French sentences of the procurement domain (with `الحماية`, `الثلاثاء`, `الأربعاء`, `أثناء`, `التسعيرة`,
+  `الأثمان`, `الفصل`, `الأولوية`, `موحد`, `الأحداث`, `مربع`, `مستند`, `استلام`, `قائمة`, `دائما`, « nos marchés
+  suivis », « bloqué à l'étape », « une synthèse », « le dossier est complet ») that must give `[]`; a stemmer
+  or lexicon change that starts rejecting one of them fails that test.
 5. For each located span: the word right after it, with only `SEPARATORS` between, in `UNIT_WORDS`:
    `unit_after_value`; the word right before it, same condition, in `SIGN_WORDS`: `sign_before_value`.
 6. Two consecutive spans whose gap is `SEPARATORS`, exactly one word, `SEPARATORS`: `word_between_values`.
 
-Lexicons (`lexicon.py`, every entry stored normalised; each listed entry has a test):
+Lexicons (`lexicon.py`, every entry stored normalised; the French, English and Arabic-script lists are each covered by the generator or parametrised tests of U2a):
 
 - `NUMBER_WORDS`
   - French: `zero`, `deux` to `seize`, `vingt`, `trente`, `quarante`, `cinquante`, `soixante`, `septante`,
-    `huitante`, `octante`, `nonante`, `cent`, `cents`, `mille`, `million(s)`, `milliard(s)`; ordinals
+    `huitante`, `octante`, `nonante`, `vingts`, `cent`, `cents`, `mille`, `million(s)`, `milliard(s)`; ordinals
     `premier(s)`, `premiere(s)`, `second(e)(s)`, `deuxieme` to `dixieme`, `vingtieme`, `centieme`, `millieme`;
     `demi`, `moitie`, `tiers`, `quart(s)`, `double`, `triple`, `quadruple`, `dizaine(s)`, `douzaine(s)`,
     `quinzaine(s)`, `vingtaine(s)`, `trentaine(s)`, `centaine(s)`, `millier(s)`, `huitaine`.
   - English: `two` to `twenty`, `thirty` to `ninety`, `hundred`, `thousand`, `million`, `billion`, `first`,
     `second`, `third`, `half`, `twice`, `percent`, `dozen`.
-  - Arabic: `صفر`; "one" as a numeral, always: `واحد`, `واحده`, `وحده`, `احد`, `احدي`; `اثنان`, `اثنين`,
-    `اثنتان`, `اثنتين`, `ثلاث`, `ثلاثه`, `اربع`, `اربعه`, `خمس`, `خمسه`, `ست`, `سته`, `سبع`, `سبعه`, `ثمان`,
-    `ثماني`, `ثمانيه`, `تسع`, `تسعه`, `عشر`, `عشره`, every ten in `-ون` and `-ين` form (`عشرون` ... `تسعين`),
-    `مائه`, `مئه`, `مئات`, `الف`, `الاف`, `مليون`, `ملايين`, `مليار`, `مليارات`, `نصف`, `ثلث`, `ربع`, `ضعف`,
-    `اضعاف`; ordinals `اول`, `اولي`, `ثاني`, `ثانيه`, `ثالث`, `رابع`, `خامس`, `سادس`, `سابع`, `ثامن`, `تاسع`,
-    `عاشر`; duals of counted nouns `يومان`, `يومين`, `شهران`, `شهرين`, `اسبوعان`, `اسبوعين`, `سنتان`,
-    `سنتين`, `عامان`, `عامين`, `مرتان`, `مرتين`, `صفقتان`, `صفقتين`, `قسطان`, `قسطين`, `ملفان`, `ملفين`,
-    `جلستان`, `جلستين`.
-  - Tunisian (Arabic script): `زوز`, `ربعه`, `ثمنيه`, `ميه`, `ملاين`, `نهارين`, `جمعتين`.
-  - Arabizi (letters only; digit forms like `wa7ed` are already caught as digits): `wahed`, `wahda`, `wehed`,
-    `zouz`, `tletha`, `thletha`, `arba`, `khamsa`, `setta`, `sebaa`, `thmanya`, `tesaa`, `achra`, `ichrin`,
-    `mya`, `alf`, `malyoun`.
+  - Arabic, Tunisian and Arabizi: by stem, see the table above (no whole-word list).
   - `NUMBER_BIGRAMS`: `pour cent`, `pour mille`, `في المائه`, `per cent`.
 - `VAGUE_QUANTIFIERS` (always rejected): `plusieurs`, `quelques`, `quelque`, `aucun`, `aucune`, `nul`, `nulle`,
   `tous`, `toutes`, `chacun`, `chacune`, `nombreux`, `nombreuses`, `majorite`, `minorite`, `plupart`,
@@ -373,20 +431,27 @@ reach an external model through them. Tools copy no `awardee`, `amount_tnd`, `ob
   `modules/proc_assistant/tests/test_grounding.py::test_unmatched_digit_*`,
   `::test_user_number_in_reply_is_rejected`;
   `app/tests/test_briefing_end_to_end.py::test_unknown_tender_number_repeated_in_reply_is_rejected`.
-- G2. A model reply containing a number word, an ordinal, a fraction or multiplier, or a dual of a counted noun,
-  in French, English, Arabic, Tunisian or Arabizi, including every form of "one" in Arabic and Tunisian, is
-  rejected. `test_grounding.py::test_number_word_rejected[<every NUMBER_WORDS entry>]`,
-  `::test_number_bigram_rejected`, `::test_arabic_one_is_always_a_numeral`, `::test_arabic_clitic_forms`;
-  `test_briefing_end_to_end.py::test_number_word_reply_is_replaced_by_code_answer` (French and Arabic drafts).
+- G2. A model reply containing a number written in words, an ordinal, a fraction or multiplier, or a dual of a
+  counted noun, in French, English, Arabic, Tunisian or Arabizi, in any case ending and with any attached
+  proclitic, including every form of "one" in Arabic and Tunisian, is rejected.
+  `modules/proc_assistant/tests/test_numerals.py::test_generated_arabic_numbers_rejected`,
+  `::test_generated_tunisian_numbers_rejected`, `::test_generated_arabizi_numbers_rejected`,
+  `::test_generated_french_numbers_rejected`, `::test_two_hundred_in_sentence` (`عدد الصفقات المعرضة للخطر
+  مائتان`), `::test_three_hundred_one_word` (`ثلاثمائة`), `::test_one_day_accusative` (`يتطلب الإجراء يوما
+  واحدا`), `::test_stacked_proclitics` (`وبثلاثة`), `::test_duals_generated_from_counted_nouns`;
+  `modules/proc_assistant/tests/test_grounding.py::test_reviewer_examples_through_grounding` (the same four
+  inside a reply with required facts); `modules/proc_assistant/tests/test_grounding_allow.py::test_ordinary_sentences_pass`;
+  `app/tests/test_briefing_end_to_end.py::test_number_word_reply_is_replaced_by_code_answer` (French and Arabic
+  drafts).
 - G3. A model reply using `un` / `une` / `a` / `an` / `one` in a counting context (a counted noun or unit within
   the next two words, or a `COUNT_ADJACENT` word right before or after) is rejected; elsewhere it is accepted.
-  `test_grounding.py::test_un_seul_marche_supplementaire_is_rejected`, `::test_une_semaine_is_rejected`
+  `test_numerals.py::test_un_seul_marche_supplementaire_is_rejected`, `::test_une_semaine_is_rejected`
   (« Délai restant : une semaine »), `::test_une_before_non_counted_noun_is_accepted` (« Voici une synthèse des
   marchés suivis »), `::test_count_article_rejected[<each COUNTED_NOUNS and COUNT_ADJACENT entry>]`,
   `::test_english_count_article`.
 - G4. A model reply using a vague quantifier (`plusieurs`, `aucun`, `la plupart`, `tous`, `chaque` + counted
   noun, `بعض`, `برشا`, ...) is rejected, because the counts are stated by code in the summary.
-  `test_grounding.py::test_vague_quantifier_rejected[<each entry>]`, `::test_chaque_before_counted_noun`.
+  `test_numerals.py::test_vague_quantifier_rejected[<each entry>]`, `::test_chaque_before_counted_noun`.
 - G5. A unit word after a value, a sign word before a value, or exactly one word between two values rejects the
   reply, whatever separator sits between them (space, U+00A0, U+202F, newline).
   `test_grounding.py::test_unit_after_value[sep]`, `::test_sign_before_value[sep]`,
@@ -420,11 +485,13 @@ reach an external model through them. Tools copy no `awardee`, `amount_tnd`, `ob
 - G12. Every risk shown keeps its `proc_or` label (« simulé » or « constaté ») inside the same fact, the summary
   says the risks are simulated when one is, and a reply calling a risk measured is rejected.
   `test_tools.py::test_simulated_label_is_carried_in_every_risk_line`, `::test_summary_states_simulation`;
-  `test_grounding.py::test_measured_claim_is_rejected`.
+  `test_numerals.py::test_measured_claim_is_rejected`.
 - G13. "What is at risk?" lists every open lot at or above the threshold or expired, with its risk and blocking
   step, and lists every open lot whose risk cannot be computed with a « non calculable » line and no number.
   `test_tools.py::test_at_risk_threshold_boundary`, `::test_blocking_step_prefers_remaining_bottleneck`,
-  `::test_order_and_cap`, `::test_published_tender_without_opening_is_listed_not_computable`;
+  `::test_order_and_cap`, `::test_published_tender_without_opening_is_listed_not_computable`,
+  `::test_uncomputable_line_survives_the_cap` (ten computed at-risk lots plus one non-computable lot: the
+  non-computable line is present, first);
   `test_briefing_end_to_end.py::test_at_risk_answer_lists_risk_and_blocking_step`.
 - G14. `brief` ends every question in a documented outcome with a code-written text and raises nothing but the
   three reminder exceptions, including when the code answer's own tool call fails.
@@ -486,48 +553,77 @@ five files are accepted where the extra files are scaffolding or one-line edits 
   `pytest app/tests/test_architecture.py app/tests/test_schema_isolation.py app/tests/test_api.py kernel/tests -rs`
   are green.
 
-### U2: Grounding check
+### U2a: Quantity words, lexicon and Arabic stemmer
 
 - **Module:** `platform/modules/proc_assistant`
 - **Depends on:** U1
-- **Files:** `platform/modules/proc_assistant/grounding.py`, `platform/modules/proc_assistant/lexicon.py`,
-  `platform/modules/proc_assistant/tests/test_grounding.py`
-- **Change:** `lexicon.py`: `normalise_word(word) -> str` (rules of Approach step 4), `arabic_forms(word) ->
-  tuple[str, ...]` (full and clitic-stripped forms), and the frozensets `NUMBER_WORDS`, `NUMBER_BIGRAMS`,
+- **Files:** `platform/modules/proc_assistant/lexicon.py`, `platform/modules/proc_assistant/numerals.py`,
+  `platform/modules/proc_assistant/tests/number_forms.py`, `platform/modules/proc_assistant/tests/test_numerals.py`
+- **Change:** `lexicon.py`: the frozensets `NUMBER_WORDS` (French and English only), `NUMBER_BIGRAMS`,
   `VAGUE_QUANTIFIERS`, `VAGUE_BIGRAMS`, `COUNTED_QUANTIFIERS`, `COUNT_ARTICLES`, `COUNTED_NOUNS`,
   `COUNT_ADJACENT`, `UNIT_WORDS`, `SIGN_WORDS`, `MEASURED_WORDS`, exactly as listed in the Approach (stored
-  normalised, with the singular/plural and feminine forms written out). `grounding.py`: `SEPARATORS` (Approach
-  step 3, built from `modules.agent.contract.WHITESPACE_OK`), `PROBLEM_KINDS` = (`unmatched_digit`,
-  `user_number_in_reply`, `number_word`, `vague_quantity`, `count_article`, `measured_claim`,
-  `unit_after_value`, `sign_before_value`, `word_between_values`) and `grounding_problems(text: str, facts:
-  Sequence[Fact]) -> list[str]` implementing steps 1 to 6. Imports `modules.agent.contract` only. Pure: no I/O,
-  no logging.
-- **Tests** (`tests/test_grounding.py`; build `Fact` objects directly; displays like
-  `"AO 901, lot 1 : risque 62 % (simulé)"`):
-  - clean French and Arabic texts around tool facts give `[]`; `ثمن`, `dernier`, `pour` alone, `lot` alone pass;
-  - `test_number_word_rejected` parametrised over every `NUMBER_WORDS` entry (in a sentence), plus capitalised,
-    accented and Arabic-prefixed forms (`وثلاثة`, `بالثلاثة`, `الاثنين`, `Deuxième`); `test_number_bigram_rejected`;
-    `test_arabic_one_is_always_a_numeral` (`صفقة واحدة`, `مارشي وحدة`, `wahed`, `أحد الملفات`);
-  - `test_un_seul_marche_supplementaire_is_rejected` (`count_article`); `test_une_semaine_is_rejected`
-    (« Délai restant : une semaine », `count_article`); `test_une_before_non_counted_noun_is_accepted`
-    (« Voici une synthèse des marchés suivis : » gives `[]`); `test_count_article_rejected` over each
-    `COUNTED_NOUNS` entry (article then noun, and article, adjective, noun) and each `COUNT_ADJACENT` entry
-    (before and after); `l'un des lots` rejected; `test_english_count_article` (`one tender`, `a single lot`
-    rejected; `a summary` accepted);
-  - `test_vague_quantifier_rejected` over every `VAGUE_QUANTIFIERS` entry and bigram; `test_chaque_before_counted_noun`
-    (« chaque marché » rejected; « chaque fois que » accepted, since `fois` is not in `COUNTED_NOUNS`);
-  - `test_accented_a_is_not_an_article`: « bloqué à l'étape <fact> » gives `[]` (« à » keeps its accent for the
-    `COUNT_ARTICLES` lookup);
-  - `test_unit_after_value`, `test_sign_before_value`, `test_word_between_values`, each parametrised over the
-    separators `" "`, `" "`, `" "`, `"\n"` (rejected), plus: a comma between value and unit passes; a
-    unit two words after passes; `"moins de <fact>"` passes; `"<f1>, <f2>"` and `"<f1> et puis <f2>"` pass;
-  - `test_unmatched_digit_*`: an ASCII digit, an Arabic-Indic digit, a superscript digit outside spans;
-  - `test_user_number_in_reply_is_rejected`: a user fact located in the text fails even if its token was a tool
-    argument; leftmost-longest: a user fact `"901"` inside the tool display `"AO 901, lot 1 : ..."` is not
-    reported;
-  - `test_measured_claim_is_rejected` (`risque mesuré`, `خطر فعلي`); a display containing « constaté » passes;
-  - the returned list is sorted and unique.
-- **Done when:** `pytest modules/proc_assistant/tests/test_grounding.py -rs` and `lint-imports` are green.
+  normalised, singular/plural and feminine forms written out), plus `ARABIC_STEMS` (stem, mode, allow-list) and
+  `ARABIZI_STEMS` from the stem table. `numerals.py`: `normalise_arabic(word)`, `arabic_candidates(word) ->
+  (stripped: set[str], stems: set[str])`, `arabizi_candidates(word)`, `normalise_latin(word)`,
+  `is_number_word(word) -> bool`, and `word_problems(segment: str) -> list[str]` implementing Approach step 4
+  (rules a to d, with neighbours inside the segment) and returning problem kinds. Pure, no I/O.
+- **Tests:**
+  - `tests/number_forms.py` (test code, written from the grammar, never from `lexicon.py`): generators
+    `arabic_number_forms()` (1 to 1000 every value, plus 2 000, 3 000, 10 000, 100 000, 1 000 000 and
+    2 000 000 000: masculine and feminine units, nominative `-ون`/`-ان` and accusative/genitive `-ين`/`-ا` forms,
+    tanween variants with and without harakat, duals, `احد عشر` to `تسعة عشر` teens, `واحد وعشرون` style
+    compounds, hundreds as one word `ثلاثمائة` and two words `ثلاث مائة`, `مئة`/`مائة`, `مائتان`/`مائتين`/`مئتين`,
+    `ألف`/`ألفان`/`ألفين`/`آلاف`, `مليون`/`ملايين`, `مليار`, the ordinals one to ten, the fractions), and
+    `with_proclitics(form)` attaching each of `و ف ب ل ك وب ول فب بال وال لل وبال` to every word of a form;
+    `tunisian_number_forms()` (`زوز`, `وحدة`, `ثلاثة`/`تلاثة`, `ربعة`, `خمسة`, `ستة`, `سبعة`, `ثمنية`, `تسعة`,
+    `عشرة`, `حداش`, `اطناش`, `تلطاش` to `تسعطاش`, `عشرين` to `تسعين`, `مية`, `ميتين`, `ثلاثمية`, `ألف`, `ألفين`,
+    `ملاين`); `arabizi_number_forms()` (letter-only spellings of the same, with prefixes `w`, `b`, `l`, `f`, `el`);
+    `french_number_words(n)` for 0 and 2 to 999 999 999 (every value to 2 000, then a fixed-seed sample of 2 000
+    larger values; hyphenated and « et » forms, `quatre-vingts`, `soixante-dix`, `cent`/`cents`, `mille`,
+    `million(s)`, `milliard(s)`; the value 1 is covered by the counting-article tests).
+  - `tests/test_numerals.py`: `test_generated_arabic_numbers_rejected`, `test_generated_tunisian_numbers_rejected`,
+    `test_generated_arabizi_numbers_rejected`, `test_generated_french_numbers_rejected`: each generated form, put
+    in a carrier sentence that alone gives `[]` (asserted once per carrier), makes `word_problems` return
+    `number_word`; the four reviewer examples as named tests `test_two_hundred_in_sentence`,
+    `test_three_hundred_one_word`, `test_one_day_accusative`, `test_stacked_proclitics`;
+    `test_duals_generated_from_counted_nouns`; `test_arabic_one_is_always_a_numeral` (`صفقة واحدة`, `مارشي
+    وحدة`, `wahed`, `أحد الملفات`); every allow-list prefix of the stem table is accepted on its own word
+    (`الثلاثاء`, `أثناء`, `الأثمان`, `الحماية`); the counting-article, vague-quantifier and measured-claim tests
+    of the Approach (`test_un_seul_marche_supplementaire_is_rejected`, `test_une_semaine_is_rejected`,
+    `test_une_before_non_counted_noun_is_accepted`, `test_count_article_rejected[...]`,
+    `test_english_count_article`, `test_accented_a_is_not_an_article`, `test_vague_quantifier_rejected[...]`,
+    `test_chaque_before_counted_noun` (« chaque marché » rejected, « chaque fois que » accepted),
+    `test_measured_claim_is_rejected`).
+- **Done when:** `pytest modules/proc_assistant/tests/test_numerals.py -rs` and `lint-imports` are green.
+
+### U2b: Grounding check (placement and adjacency)
+
+- **Module:** `platform/modules/proc_assistant`
+- **Depends on:** U1, U2a
+- **Files:** `platform/modules/proc_assistant/grounding.py`, `platform/modules/proc_assistant/tests/test_grounding.py`,
+  `platform/modules/proc_assistant/tests/test_grounding_allow.py`
+- **Change:** `grounding.py`: `SEPARATORS` (Approach step 3, built from `modules.agent.contract.WHITESPACE_OK`),
+  `PROBLEM_KINDS` = (`unmatched_digit`, `user_number_in_reply`, `number_word`, `vague_quantity`,
+  `count_article`, `measured_claim`, `unit_after_value`, `sign_before_value`, `word_between_values`) and
+  `grounding_problems(text: str, facts: Sequence[Fact]) -> list[str]` implementing steps 1 to 6, calling
+  `numerals.word_problems` on each segment between spans and `numerals` normalisation for the unit and sign
+  words of step 5. Imports `modules.agent.contract` only across modules. Pure: no I/O, no logging.
+- **Tests:**
+  - `tests/test_grounding.py` (build `Fact` objects directly; displays like `"AO 901, lot 1 : risque 62 %
+    (simulé)"`): clean French and Arabic texts around tool facts give `[]`; `test_unit_after_value`,
+    `test_sign_before_value`, `test_word_between_values`, each parametrised over `" "`, `"\u00a0"`, `"\u202f"`,
+    `"\n"` (rejected), plus: a comma between value and unit passes, a unit two words after passes, `"moins de
+    <fact>"` passes, `"<f1>, <f2>"` and `"<f1> et puis <f2>"` pass; Arabic unit with proclitic after a value
+    (`<fact> يوما`, `<fact> وبالمئة`); `test_unmatched_digit_*` (ASCII, Arabic-Indic, superscript);
+    `test_user_number_in_reply_is_rejected` and the leftmost-longest case (user `"901"` inside `"AO 901, lot 1 :
+    ..."` not reported); `test_reviewer_examples_through_grounding` (the four reviewer sentences placed around
+    required facts give `number_word`); a number word right after a span and right before one is still found
+    (segments end at spans); the returned list is sorted and unique.
+  - `tests/test_grounding_allow.py::test_ordinary_sentences_pass`: the fixed list of ordinary sentences of the
+    Approach ("Over-rejection is measured"), each placed around tool facts, gives `[]`; the list has at least
+    thirty Arabic and Tunisian and twenty French sentences.
+- **Done when:** `pytest modules/proc_assistant/tests/test_grounding.py modules/proc_assistant/tests/test_grounding_allow.py -rs`
+  and `lint-imports` are green.
 
 ### U3: Tools, labels and code answer
 
@@ -551,8 +647,9 @@ five files are accepted where the extra files are scaffolding or one-line edits 
     arguments). Import `modules.proc_or.contract` and `modules.proc_contracts.contract` as module objects (so
     tests can monkeypatch). Lot label: `"AO <n>"` plus `", lot <lot_index>"` when present (`ar`: `"طلب العروض
     <n>"`, `"، القسط <lot_index>"`). Rules:
-    - `lots_at_risk`: the two-step algorithm, ordering, three summary counts and blocking step of the Approach
-      ("At risk, and incomplete data"); every `tender_risk` call in its own `try`.
+    - `lots_at_risk`: the two-step algorithm, ordering and cap (« non calculable » first and never cut, the
+      « Non listés » line, `MAX_UNCOMPUTED_LINES = 150` grouping), three summary counts and blocking step of the
+      Approach ("At risk, and incomplete data"); every `tender_risk` call in its own `try`.
     - `tender_status`: unknown tender (`None`) or a raising call gives the summary « AO <n> : marché
       introuvable » or « AO <n> : risque non calculable : données manquantes » and no line; otherwise one line
       per lot with risk, blocking step, J120, projected signature.
@@ -586,8 +683,12 @@ five files are accepted where the extra files are scaffolding or one-line edits 
     `list_tenders` / `open_lot_risks` to raise `FileNotFoundError`); `lots_at_risk` raises `FileNotFoundError`;
   - `test_blocking_step_prefers_remaining_bottleneck` (then `current_step`, then « non déterminée », including
     when `tender_risk` raises);
-  - `test_order_and_cap`: 12 at-risk lots give 10 lines in order and a summary naming the 2 left out; 0 lots give
-    a summary and no line;
+  - `test_order_and_cap`: 12 computed at-risk lots give 10 lines in order plus the code line « Non listés : 2
+    marchés à risque ; 0 lot non calculable »; 0 lots give a summary and no line;
+  - `test_uncomputable_line_survives_the_cap`: ten computed at-risk lots plus one non-computable lot give the
+    non-computable line first, then the ten computed lines, and no line is cut;
+  - `test_uncomputable_lines_grouped_past_bound`: 151 non-computable lots over 20 tenders give 20 grouped lines,
+    none dropped;
   - `test_simulated_label_is_carried_in_every_risk_line`, `test_summary_states_simulation`, Arabic label
     replacement;
   - `test_outputs_carry_no_confidential_field`: an invented awardee, amount and object never appear in any
@@ -655,7 +756,7 @@ five files are accepted where the extra files are scaffolding or one-line edits 
 ### U6: Service orchestration and reminder
 
 - **Module:** `platform/modules/proc_assistant`
-- **Depends on:** U2, U3, U4, U5
+- **Depends on:** U2b, U3, U4, U5
 - **Files:** `platform/modules/proc_assistant/service.py`, `platform/modules/proc_assistant/tests/test_service.py`,
   `platform/modules/proc_assistant/tests/test_reminder.py`
 - **Change:** implement `service.brief(request, *, actor_id, actor_roles)` per the Approach "Request flow" (keep
@@ -760,9 +861,9 @@ five files are accepted where the extra files are scaffolding or one-line edits 
 | Wave | Units | Why these can run together |
 | --- | --- | --- |
 | 1 | U1 | Contract, package, migration and linter entry everyone imports |
-| 2 | U2, U3, U4, U7 | Each needs only U1 (U7's health check passes because health is unconditionally `ok`); files are disjoint (grounding/lexicon; tools/labels/code_answer; languages; adapters + app files + README) |
-| 3 | U5 | Needs U3's tool functions and output model |
-| 4 | U6 | Needs U2, U3, U4, U5 |
+| 2 | U2a, U3, U4, U7 | Each needs only U1 (U7's health check passes because health is unconditionally `ok`); files are disjoint (lexicon/numerals/number_forms/test_numerals; tools/labels/code_answer; languages; adapters + app files + README) |
+| 3 | U2b, U5 | U2b needs U2a's `numerals`; U5 needs U3's tools; files are disjoint (grounding and its two tests; briefing, its two tests, registry.yaml) |
+| 4 | U6 | Needs U2b, U3, U4, U5 |
 | 5 | U8 | Needs the real service (U6) and the route (U7) |
 
 Between waves every commit keeps `pytest app/tests -rs` green: after U1 the module exists outside `MODULES`;
@@ -774,8 +875,10 @@ raises `NotImplementedError` only until U6, and no test calls it unstubbed befor
 Three points of truth: the guarantees G1 to G16, the named tests, the code. Module tests (U1 to U6) are pure or
 use monkeypatched contracts and the memory drafts store; they never start an inference runtime.
 `app/tests/test_briefing_end_to_end.py` goes through the real `inference` contract, gate and meter with the fake
-adapter, so the data-level guarantee is proven by the real gate, not by a stub. The lexicon tests are
-parametrised over every entry, so removing an entry fails a test. No test needs AFI data: tools are fed invented
+adapter, so the data-level guarantee is proven by the real gate, not by a stub. The number-word tests are
+generators written from the grammar (Arabic, Tunisian, Arabizi, French), independent of `lexicon.py`, so a gap in
+the stem table fails a test; the allow-list sentence test measures over-rejection so that it cannot grow
+silently. No test needs AFI data: tools are fed invented
 `proc_or` / `proc_contracts` objects, and the smoke and incomplete-lot tests run real `proc_or` on invented lots.
 Nothing is skipped (CI sets `AFI_TESTS_FORBID_SKIPS=1`), and nothing needs PostgreSQL except the existing
 integration health test (no table; the stored alert is monkeypatched).
@@ -791,7 +894,8 @@ Tunisian wording.
 ## Edge cases
 
 - No open lot, or no lot at risk: a summary and no line; the model text needs only the summary token.
-- More than `MAX_LINES` lines: ten lines, summary names the remainder.
+- More than `MAX_LINES` computed at-risk lots: ten computed lines and a code line with the counts left out.
+- Non-computable lots: always listed, first, never cut; above 150 they are grouped one line per tender.
 - Risk exactly `0.5`: listed. Expired lot below the threshold: listed.
 - Open lot without opening or J120: `open_lot_risks` raises; per-tender path; that tender's open lots listed
   « non calculable », others keep their risk. Every tender failing: every open lot « non calculable ».
@@ -867,7 +971,11 @@ Tunisian wording.
   and `COUNT_ADJACENT` is accepted. A model can still state a wrong qualitative claim around correct tokens
   (« le marché est sauvé »), though every line and the summary are required to appear.
 - Residual: the strict lexicons make many natural model replies fall back to the code answer; accepted by ruling
-  (over-rejection preferred).
+  (over-rejection preferred), and measured by `test_grounding_allow.py`.
+- Residual (ruling of round 2): a number written in a form the stemmer does not know (an unlisted spelling, a
+  dialect form outside the table, a rare compound) can pass the check. The reply still cannot change a figure a
+  tool returned: every tool value is an opaque code-built fact that the skeleton renders unchanged, and the
+  counts the DG needs are in the code-built summary.
 - Residual: `proc_or`'s French texts (`SaveAction.description`, alternatives) are not used in Arabic; Arabic save
   lines are built from the action fields, and alternatives are shown in French replies only.
 - Residual: the question's own wording (a name typed by the user) is not pseudonymised by this module; it goes
@@ -942,3 +1050,26 @@ real skeleton. Decision-maker rulings 1 to 9 on the findings are binding and app
 - **Could not be checked:** the future implementation and tests (they do not exist yet); live-model behaviour and
   database execution; whether `proc_or.tender_risk` raises or returns for a tender whose lots are all incomplete
   (the plan handles both).
+
+Round 2 (last round): audit and red team on Codex (`gpt-6.1-sol`, effort `max`), read-only, with probes.
+
+- **Audit verdict:** DO NOT IMPLEMENT
+- **Red team verdict:** DO NOT IMPLEMENT
+- **Raised and fixed (by the decision-maker's ruling of round 2, last comment on the issue):**
+  - *Blocker (both): Arabic number forms escape the whole-word lookup* (`مائتان`, `ثلاثمائة`, `يوما واحدا`,
+    `وبثلاثة` all passed the skeleton and the planned check). Now: Arabic and Tunisian numerals are detected by
+    stem after normalisation (hamza carriers unified, standalone `ء` kept), repeated proclitic stripping and one
+    ending strip, with a per-stem mode (exact or contained, with a tested allow-list) given in the stem table;
+    compounds written as one word are caught by containment; Arabizi gets the same treatment. Tests are
+    generators over a wide range (Arabic, Tunisian, Arabizi, French), the four reviewer examples are named tests,
+    and an allow-list sentence test measures over-rejection. The grounding unit is split into U2a (lexicon,
+    stemmer, generator tests) and U2b (placement and adjacency); waves re-derived (U2b moves to wave 3 beside U5).
+  - *Major (red team): non-computable lots disappear at the cap* (eleventh line cut). Now: « non calculable »
+    lines come first and are never cut; computed lines are capped at ten with a code line stating the counts left
+    out per kind; above 150 non-computable lots, they are grouped per tender, still never dropped. Named test
+    `test_uncomputable_line_survives_the_cap`.
+  - *Residual stated (ruling 4):* a number in a form the stemmer does not know can pass; the reply still cannot
+    change a figure a tool returned (Risks).
+- **Raised and rejected:** none.
+- **Could not be checked:** the future implementation and tests; the exact over-rejection rate of a real local
+  model's replies under the stemmer (measured only on the fixed allow-list sentences).
