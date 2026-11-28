@@ -59,6 +59,8 @@ Toutes sont facultatives ; les valeurs par défaut sont celles de `.env.example`
 | `WEB_HOST_PORT` | `3000` | port hôte de l'interface web |
 | `AFI_DATA_DIR` | `./data/rassed` | dossier monté en lecture seule dans `load` seulement |
 | `AFI_ENV_FILE` | `.env` | fichier de configuration lu à l'exécution par les services de la plateforme |
+| `DALILA_DUMP_FILE` | `./data/dalila/afi.sql` | dump Dalila, monté en lecture seule par l'import Dalila seulement ; doit être lisible par l'uid 10001 |
+| `DALILA_MARIADB_PASSWORD` | vide | mot de passe de la base jetable de l'import Dalila ; vide = généré à chaque lancement, jamais affiché ; sinon lettres et chiffres seulement |
 | `FUSEKI_ADMIN_PASSWORD` | vide | mot de passe admin de Fuseki ; vide = 16 octets aléatoires à chaque démarrage, jamais affichés ; sinon lettres et chiffres seulement |
 
 Le seul mot de passe par défaut du fichier Compose lui-même est `afi_local` (base locale, port lié à
@@ -101,8 +103,8 @@ Exemple : `docker compose run --rm load --json`.
 
 ### Ce qui est chargé
 
-La commande charge ce qui existe : le suivi des appels d'offres et le plan annuel de Rassed. Les données de
-Dalila n'ont pas encore de chargeur ni de tables : elles arrivent avec une autre demande (n° 25).
+La commande charge ce qui existe : le suivi des appels d'offres et le plan annuel de Rassed. `load` ne charge
+pas les données de Dalila : voir « Données Dalila » plus bas.
 
 Le dossier monté (`AFI_DATA_DIR`) détermine la forme, d'après les fichiers seulement, dans cet ordre :
 
@@ -151,6 +153,49 @@ La première adopte la base existante, depuis le conteneur de la pile ; la secon
 | 2 | ce n'est pas la base de la pile (marqueur absent) |
 | 3 | dossier de données ambigu (un fichier de la paire manque) |
 | 4 | options de connexion refusées |
+
+### Données Dalila
+
+Le dump de la base Dalila (confidentiel, jamais modifié) se charge avec une seule commande, depuis la racine du
+dépôt. C'est la seule façon prise en charge de l'importer :
+
+```bash
+sh docker/dalila/rebuild.sh
+```
+
+Elle demande Docker et le dump à son emplacement (`DALILA_DUMP_FILE`, par défaut `./data/dalila/afi.sql`). Deux
+étapes : l'étape A (Docker) charge le dump dans une base MariaDB jetable, puis pgloader le copie dans un schéma de
+passage ; l'étape B (code Python) contrôle la structure, analyse chaque valeur et remplace les tables typées de
+Dalila en une seule transaction.
+
+- Les services de l'étape A sont dans `docker/dalila/import.compose.yml`, un fichier à part : ils sont invisibles
+  pour `docker compose up`, qui ne lit que `docker-compose.yml`. Ne les démarrez pas à la main : le script
+  prend un verrou et nettoie le schéma de passage.
+- Le dump doit être lisible par les autres (`chmod o+r data/dalila/afi.sql`), car l'import s'exécute sous un
+  utilisateur sans droits particuliers (uid 10001) et MariaDB lit le fichier sous son propre utilisateur. Sinon le
+  script s'arrête avant tout appel à Docker, code 1.
+- Le mot de passe de la base jetable est généré à chaque lancement et jamais affiché. Pour en imposer un,
+  définissez `DALILA_MARIADB_PASSWORD` avec des lettres et des chiffres seulement ; tout autre mot de passe est
+  refusé (code 1).
+- Avec une étiquette d'images par copie du dépôt, exportez d'abord l'environnement de la copie, comme
+  décrit plus haut : `export $(scripts/docker/checkout-env.sh)`.
+
+Codes de sortie :
+
+| Code | Sens |
+| --- | --- |
+| 0 | import terminé |
+| 1 | échec : les tables Dalila sont inchangées |
+| 3 | un autre import est en cours : rien n'a été touché |
+
+Le rapport de l'import (noms de tables et de colonnes, types de problèmes, comptages, jamais une ligne) se lit
+avec :
+
+```bash
+docker compose run --rm --no-deps api python -m modules.dalila_data report
+```
+
+`load` continue de ne charger que les données de Rassed.
 
 ## Ce que contiennent les images
 
@@ -280,7 +325,7 @@ les images qui viennent d'être construites et inspectées.
   différentes peuvent différer.
 - `web/public/widget.js` est un substitut (un commentaire, servi à `/widget.js`) ; le vrai paquet du widget
   est un travail à part.
-- Le chargement des données de Dalila arrive avec une autre demande (n° 25) ; `load` ne charge que le suivi
-  des appels d'offres et le plan annuel de Rassed.
+- `load` ne charge que le suivi des appels d'offres et le plan annuel de Rassed ; les données de Dalila
+  passent par `sh docker/dalila/rebuild.sh` (voir « Données Dalila »).
 - L'application mobile est livrée hors d'une image.
 - Fuseki n'est utilisé par aucun module pour l'instant.

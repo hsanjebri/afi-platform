@@ -28,7 +28,7 @@ DELIVERY_RECORDERS: frozenset[Role] = frozenset({"procurement_officer", "technic
 _HEALTH_MODULES = (
     "inference", "language", "voice", "retrieval", "guards", "identity", "audit", "insights",
     "proc_importers", "proc_rules", "proc_legal", "proc_contracts", "proc_or", "proc_drafts",
-    "proc_execution", "proc_assistant",
+    "proc_execution", "proc_assistant", "dalila_data",
 )
 
 POLICY: dict[tuple[str, str], Rule] = {

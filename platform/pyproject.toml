@@ -56,6 +56,7 @@ markers = [
     "integration: needs a running PostgreSQL (docker compose up)",
     "afi_data: real-data-only check, needs AFI's own files in data/rassed/ (not in git); everything else runs on the generated synthetic set",
     "redis: needs a running Redis (docker compose up -d redis)",
+    "dalila_dump: needs Dalila files kept out of the Docker image (data/dalila/afi.sql, docker-compose.yml, docker/dalila/) or a database built by the import command; skips are allowed",
 ]
 addopts = "-q"
 
@@ -72,7 +73,7 @@ modules = [
     "modules.guards", "modules.identity", "modules.audit", "modules.insights",
     "modules.proc_importers", "modules.proc_rules", "modules.proc_legal",
     "modules.proc_contracts", "modules.proc_or", "modules.proc_drafts",
-    "modules.proc_execution", "modules.agent", "modules.proc_assistant",
+    "modules.proc_execution", "modules.agent", "modules.proc_assistant", "modules.dalila_data",
 ]
 ignore_imports = ["modules.** -> modules.*.contract"]  # the one allowed door between modules
 
