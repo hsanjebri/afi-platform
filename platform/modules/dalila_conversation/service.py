@@ -206,9 +206,18 @@ def _advance(state: DialogueState, conversation_id: str) -> tuple[DialogueState,
 
 def _turn(request: ConverseRequest, state: DialogueState,
           conversation_id: str) -> tuple[DialogueState, ConverseReply]:
+    """One turn of the flow.
+
+    `request.language` is the screen locale: when it is set, it is written into the state before the turn, so the
+    reply text follows the labels on the screen. Typed-text detection still converts Arabizi digits for parsing but
+    does not change the language in that case. `None` keeps the stored or detected one.
+    """
+    if request.language is not None:
+        state = state.model_copy(update={
+            "language": request.language, "script": "arabic" if request.language == "ar" else "latin"})
     if request.text is not None:
         reply_language, script, text = _language_of(request.text)
-        if reply_language is not None and script is not None:
+        if request.language is None and reply_language is not None and script is not None:
             state = state.model_copy(update={"language": reply_language, "script": script})
         if state.step != "area":
             return state, _question(state, conversation_id, "restate")

@@ -91,6 +91,7 @@ class ConverseRequest(BaseModel):
     conversation_id: str | None = Field(default=None, pattern=CONVERSATION_ID_PATTERN)
     text: str | None = Field(default=None, min_length=1, max_length=MAX_TEXT_CHARS)
     choice: str | None = Field(default=None, pattern=CHOICE_KEY_PATTERN)
+    language: Literal["fr", "ar"] | None = None   # the screen locale; None keeps the stored/detected one
 
     @model_validator(mode="after")
     def _one_of_text_or_choice(self):

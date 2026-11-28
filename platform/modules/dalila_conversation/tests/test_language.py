@@ -57,3 +57,41 @@ def test_a_choice_keeps_the_stored_language(monkeypatch):
     reply = ask(monkeypatch, state, "d" * 32, choice="governorate:10")
     assert reply.text == TEXTS["question_zone"]["ar"]
     assert memory.begin(DEVICE, "d" * 32)[0].language == "ar"
+
+
+def test_ar_screen_gets_arabic_question_on_a_button_turn(monkeypatch):
+    stub_agent(monkeypatch)
+    reply = ask(monkeypatch, DialogueState(language="fr", script="latin"), "01" * 16,
+                choice="governorate:10", language="ar")
+    assert reply.text == TEXTS["question_zone"]["ar"]
+    assert reply.text == "في أي منطقة صناعية ؟"
+
+
+def test_fr_screen_keeps_french_when_arabic_is_typed(monkeypatch):
+    stub_agent(monkeypatch)
+    reply = ask(monkeypatch, DialogueState(language="ar", script="arabic"), "02" * 16,
+                text="نحب أرض في صفاقس", language="fr")
+    assert reply.text == TEXTS["question_governorate"]["fr"]
+    stored = memory.begin(DEVICE, "02" * 16)[0]
+    assert (stored.language, stored.script) == ("fr", "latin")
+
+
+def test_language_none_keeps_detection(monkeypatch):
+    stub_agent(monkeypatch)
+    reply = ask(monkeypatch, DialogueState(language="fr", script="latin"), "03" * 16,
+                text="نحب أرض في صفاقس", language=None)
+    assert reply.text == TEXTS["question_governorate"]["ar"]
+    assert memory.begin(DEVICE, "03" * 16)[0].language == "ar"
+
+
+def test_request_language_is_stored_for_the_next_turn(monkeypatch):
+    stub_agent(monkeypatch)
+    conversation_id = "04" * 16
+    first = ask(monkeypatch, DialogueState(language="fr", script="latin"), conversation_id,
+                choice="governorate:10", language="ar")
+    with using(world()):
+        # the second turn carries no language: the one stored by the first turn is used
+        second = service.converse(ConverseRequest(device_id=DEVICE, conversation_id=conversation_id,
+                                                  choice="zone:1"))
+    assert first.text == TEXTS["question_zone"]["ar"]
+    assert second.text == TEXTS["question_area"]["ar"]

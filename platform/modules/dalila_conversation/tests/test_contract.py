@@ -90,3 +90,10 @@ def test_ranked_view_carries_no_price_and_no_date():
     fields = set(RankedLotView.model_fields)
     assert fields == {"rank", "lot_id", "zone_code", "zone_name_fr", "zone_name_ar", "area", "score", "max_score"}
     assert not fields & {"price", "unit_price", "private_price", "date", "deadline"}
+
+
+def test_converse_request_refuses_unknown_language():
+    assert _request(choice="flow:restart", language=None).language is None
+    assert _request(choice="flow:restart", language="ar").language == "ar"
+    with pytest.raises(ValidationError):
+        _request(choice="flow:restart", language="en")
