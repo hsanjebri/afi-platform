@@ -65,12 +65,14 @@ export default async function AlertRegister({ searchParams }: PageProps<"/[local
   return (
     <div className="register">
       <section className="register-head" aria-label={t("alerts.summary")}>
+        <h2 className="register-title">{t("alerts.title")}</h2>
         <p className="register-lede">
           {counts.toAcknowledge === 0
             ? t("alerts.ledeNone", { open: counts.open })
             : t("alerts.lede", { pending: counts.toAcknowledge, open: counts.open })}
           {counts.urgent > 0 && <strong> {t("alerts.ledeUrgent", { count: counts.urgent })}</strong>}
         </p>
+        <div className="register-toolbar">
         <nav className="register-views" aria-label={t("alerts.views")}>
           {VIEWS.map((v) => (
             <Link key={v} href={registerHref(v, null)} aria-current={v === view ? "page" : undefined}>
@@ -96,6 +98,7 @@ export default async function AlertRegister({ searchParams }: PageProps<"/[local
             ))}
           </nav>
         )}
+        </div>
       </section>
 
       {rows.length === 0 ? (
@@ -104,6 +107,13 @@ export default async function AlertRegister({ searchParams }: PageProps<"/[local
           <p>{t(view === "open" ? "alerts.emptyOpenBody" : "alerts.emptyResolvedBody")}</p>
         </section>
       ) : (
+        <div className="register-table">
+        <div className="register-columns" aria-hidden="true">
+          <span>{t("alerts.columns.tender")}</span>
+          <span>{t("alerts.columns.due")}</span>
+          <span>{t("alerts.columns.level")}</span>
+          <span>{t("alerts.columns.action")}</span>
+        </div>
         <ol className="register-list">
           {rows.map((a, i) => {
             const isOpen = a.id === openId;
@@ -115,6 +125,9 @@ export default async function AlertRegister({ searchParams }: PageProps<"/[local
                 style={{ "--i": Math.min(i, 12) } as CSSProperties}
               >
                 <div className="entry-main">
+                  <span className="entry-avatar" aria-hidden="true">
+                    {a.n}
+                  </span>
                   <div className="entry-what">
                     <span className="entry-lot">{lotName(a)}</span>
                     <span className="entry-milestone">{milestoneName(a.milestone)}</span>
@@ -202,6 +215,7 @@ export default async function AlertRegister({ searchParams }: PageProps<"/[local
             );
           })}
         </ol>
+        </div>
       )}
 
       <p className="dashboard-foot">{t("alerts.foot")}</p>

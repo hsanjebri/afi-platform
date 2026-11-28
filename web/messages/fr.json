@@ -316,7 +316,14 @@
     "emptyOpenBody": "Les délais suivis sont tous dans les temps pour ce filtre.",
     "emptyResolvedTitle": "Aucune alerte close",
     "emptyResolvedBody": "Les alertes closes par la synchronisation quotidienne apparaîtront ici.",
-    "foot": "Les alertes sont levées et closes chaque matin par la plateforme, à partir des règles du catalogue. Une prise en compte n’envoie rien et n’approuve rien."
+    "foot": "Les alertes sont levées et closes chaque matin par la plateforme, à partir des règles du catalogue. Une prise en compte n’envoie rien et n’approuve rien.",
+    "title": "Registre des alertes",
+    "columns": {
+      "tender": "Appel d’offres",
+      "due": "Échéance",
+      "level": "Niveau",
+      "action": "Action"
+    }
   },
   "charts": {
     "simulated": "simulé",
@@ -633,6 +640,29 @@
       "simulated": "Simulé : rien n’est réservé ni envoyé.",
       "forbidden": "Simulation réservée à la direction générale, au service des marchés et au secrétariat des commissions.",
       "failed": "La simulation n’a pas abouti : l’API de la plateforme ne répond pas. Réessayez dans un instant."
+    },
+    "calendar": {
+      "title": "Calendrier des séances",
+      "today": "Aujourd’hui",
+      "prev": "Mois précédent",
+      "next": "Mois suivant",
+      "month": "Mois",
+      "timeline": "Chronologie",
+      "views": "Affichage",
+      "commission": "Commission",
+      "board": "CA",
+      "j120": "J120",
+      "lots": "{count, plural, one {# lot} other {# lots}}",
+      "load": "{used} sur {capacity} places",
+      "more": "+{count} autres",
+      "upcoming": "Prochaines séances",
+      "upcomingEmpty": "Aucune séance à venir dans le plan proposé.",
+      "legendCommission": "Séance de commission",
+      "legendBoard": "Séance du CA",
+      "legendJ120": "Fin de validité des offres (J120)",
+      "expired": "offres expirées",
+      "planned": "Plan proposé par la plateforme (simulé) : à valider, aucune séance n’est réservée.",
+      "free": "places libres"
     }
   },
   "execution": {
@@ -722,6 +752,32 @@
       "penalty_letter": "Préparer le courrier de pénalités de retard (projet à valider) pour le retard constaté.",
       "close_out": "Prestation livrée dans les délais : clôturer le suivi d’exécution."
     },
-    "foot": "Calculé par le code, sans modèle de langage. Ces pistes ne sont pas des décisions, et rien n’est envoyé depuis Rassed."
+    "foot": "Calculé par le code, sans modèle de langage. Ces pistes ne sont pas des décisions, et rien n’est envoyé depuis Rassed.",
+    "portfolio": {
+      "title": "Portefeuille des marchés d’exemple",
+      "lede": "Avancement, échéance et pénalité de chaque marché suivi. Choisissez un marché pour l’analyser.",
+      "contracts": "marchés suivis",
+      "late": "en retard",
+      "exposure": "pénalités en cours (TND)",
+      "capped": "plafonnées à 5 %",
+      "columns": {
+        "contract": "Marché",
+        "amount": "Montant HT (TND)",
+        "progress": "Avancement",
+        "due": "Fin contractuelle",
+        "state": "État",
+        "penalty": "Pénalité (TND)"
+      },
+      "analyse": "Analyser",
+      "selected": "Analysé",
+      "noProgress": "non renseigné",
+      "daysLate": "{n, plural, =0 {à jour} one {# jour de retard} other {# jours de retard}}",
+      "state": {
+        "on_time": "À temps",
+        "in_progress": "En cours",
+        "late_ongoing": "En retard, non livré",
+        "late_delivered": "Livré en retard"
+      }
+    }
   }
 }
