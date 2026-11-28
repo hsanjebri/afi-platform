@@ -13,7 +13,17 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StrictFloat,
+    StrictInt,
+    StrictStr,
+    ValidationError,
+    field_validator,
+)
 
 from modules.inference.contract import (
     InferenceError,
@@ -31,6 +41,8 @@ REGISTRY_FILE = Path(__file__).with_name("registry.yaml")  # the shipped registr
 _TOP_KEYS = {"version", "models", "tasks"}
 _EGRESS_MODEL = re.compile(EGRESS_MODEL_PATTERN)
 _EGRESS_TASK = re.compile(EGRESS_TASK_PATTERN)
+# request options a model may add to its chat bodies: a small allow-list, scalar values only
+ALLOWED_REQUEST_OPTIONS: frozenset[str] = frozenset({"reasoning_effort"})
 _DIGIT_RUN = re.compile(r"[0-9]{5,}")  # the egress record refuses such a run in a model id
 
 
@@ -59,6 +71,10 @@ class ModelEntry(BaseModel, extra="forbid"):
         return self.spec.name
 
     @property
+    def request_options(self) -> dict[str, str | int | float | bool]:
+        return self.spec.request_options
+
+    @property
     def clearance(self):
         return self.spec.clearance
 
@@ -77,6 +93,15 @@ class _RawModel(BaseModel, extra="forbid"):
     price_in_per_mtok: float = Field(0.0, ge=0.0)
     price_out_per_mtok: float = Field(0.0, ge=0.0)
     to_confirm: bool = True
+    request_options: dict[str, StrictStr | StrictInt | StrictFloat | StrictBool] = Field(default_factory=dict)
+
+    @field_validator("request_options")
+    @classmethod
+    def _allowed_request_options(cls, value):
+        unknown = sorted(set(value) - ALLOWED_REQUEST_OPTIONS)
+        if unknown:
+            raise ValueError(f"request option(s) {unknown} not allowed (allowed: {sorted(ALLOWED_REQUEST_OPTIONS)})")
+        return value
 
 
 class _RawTask(TaskSpec):
@@ -169,7 +194,8 @@ def load_registry(
         try:
             m = _RawModel.model_validate(item)
             spec = ModelSpec(id=m.id, provider=m.provider, name=m.name, clearance=m.clearance,
-                             operations=m.operations, enabled=m.enabled)
+                             operations=m.operations, enabled=m.enabled,
+                             request_options=m.request_options)
             entry = ModelEntry(spec=spec, decide_mode=m.decide_mode, dimensions=m.dimensions,
                                price_in_per_mtok=m.price_in_per_mtok,
                                price_out_per_mtok=m.price_out_per_mtok, to_confirm=m.to_confirm)

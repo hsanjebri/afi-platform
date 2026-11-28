@@ -358,3 +358,42 @@ def test_error_text_and_logs_never_contain_key_or_body(caplog):
     joined = "\n".join(texts)
     for secret in (KEY, BODY_MARKER, PROMPT_MARKER, "reply-text-marker", "Bearer"):
         assert secret not in joined
+
+
+def _sent(http) -> dict:
+    return json.loads(http.calls[0]["body"])
+
+
+def test_chat_request_options_reach_the_body():
+    http = ScriptedHttp(ScriptedResponse(body=chat_body()))
+    adapter(http).chat(chat_call(request_options={"reasoning_effort": "none"}), budget())
+    assert _sent(http)["reasoning_effort"] == "none"
+
+
+def test_chat_request_options_cannot_override_reserved_fields():
+    http = ScriptedHttp(ScriptedResponse(body=chat_body()))
+    hostile = {"model": "evil", "messages": [], "max_tokens": 9999, "logprobs": True, "stream": True,
+               "temperature": 2.0, "top_logprobs": 7, "reasoning_effort": "none"}
+    adapter(http).chat(chat_call(request_options=hostile), budget())
+    sent = _sent(http)
+    assert sent["model"] == "model-x" and sent["max_tokens"] == 50 and sent["stream"] is False
+    assert sent["messages"][0]["content"] == PROMPT_MARKER and sent["temperature"] == 0.0
+    assert "logprobs" not in sent and "top_logprobs" not in sent
+    assert sent["reasoning_effort"] == "none"
+
+
+def test_chat_without_request_options_sends_exactly_the_same_body():
+    http = ScriptedHttp(ScriptedResponse(body=chat_body()))
+    adapter(http).chat(chat_call(), budget())
+    assert _sent(http) == {"model": "model-x", "messages": [{"role": "user", "content": PROMPT_MARKER}],
+                           "max_tokens": 50, "temperature": 0.0, "stream": False}
+
+
+def test_stream_request_options_reach_the_body_without_overriding():
+    events = [b'data: {"choices": [{"delta": {"content": "a"}}]}\n\n', b"data: [DONE]\n\n"]
+    http = ScriptedHttp(ScriptedResponse(chunks=events))
+    call = chat_call(request_options={"reasoning_effort": "none", "stream": False, "stream_options": {}})
+    list(adapter(http).chat_stream(call, budget(), stream_deadline=time.monotonic() + 30))
+    sent = _sent(http)
+    assert sent["reasoning_effort"] == "none" and sent["stream"] is True
+    assert sent["stream_options"] == {"include_usage": True}

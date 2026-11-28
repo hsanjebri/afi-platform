@@ -194,3 +194,32 @@ def test_shipped_speech_models_are_external_internal_and_to_confirm():
         assert entry.spec.operations == [op] and entry.spec.enabled and entry.to_confirm is True
     assert [m.name for m in reg.chain("voice.transcribe")] == ["short-audio-v1"]
     assert [m.name for m in reg.chain("voice.speak")] == ["neural-tts-v1"]
+
+
+def test_shipped_lunaroute_chat_is_verbalized_with_reasoning_off():
+    reg = load_registry(REGISTRY_FILE, allow_fake=False)
+    luna = reg._models["lunaroute.chat"]
+    assert (luna.name, luna.decide_mode, luna.to_confirm) == ("glm-5.3-flash", "verbalized", True)
+    assert luna.request_options == {"reasoning_effort": "none"}
+    assert reg._models["ollama.chat"].request_options == {}
+
+
+def test_request_options_are_loaded_and_change_the_fingerprint(tmp_path):
+    task = {**TASK, "model": "m1"}
+    plain = _load(tmp_path, [http_model("m1")], [task])
+    with_opts = _load(tmp_path, [http_model("m1", request_options={"reasoning_effort": "none"})], [task])
+    assert plain.chain("proc.legal_qa")[0].request_options == {}
+    assert with_opts.chain("proc.legal_qa")[0].request_options == {"reasoning_effort": "none"}
+    assert plain.fingerprint("proc.legal_qa") != with_opts.fingerprint("proc.legal_qa")
+
+
+@pytest.mark.parametrize("options", [
+    {"top_p": 0.5},                       # key outside the allow-list
+    {"model": "other"},                   # a reserved field is not allow-listed either
+    {"reasoning_effort": {"a": 1}},       # non-scalar value
+    {"reasoning_effort": ["none"]},
+    {"reasoning_effort": None},
+])
+def test_refuses_bad_request_options(tmp_path, options):
+    with pytest.raises(RegistryError, match="model 'm1'"):
+        _load(tmp_path, [http_model("m1", request_options=options)], [TASK])
