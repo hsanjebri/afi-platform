@@ -1,5 +1,13 @@
 """The tests-only reset of the memory drafts store: it empties, it refuses on the database, it is on the contract,
-and an AST scan proves no production code references it."""
+and an AST scan proves no production code references it.
+
+Known limits, accepted:
+- The scan targets accidental production use, not hostile code: a name built letter by letter (for example with
+  chr() or a join) is not detected. Any string constant containing the stem, a computed getattr, a vars() or
+  __dict__ subscript on the contract module, and any import of a tests package or a conftest module are flagged.
+- The consumer fixtures reset the store before each test as well as after; only the reset after is pinned
+  (it covers isolation within a file). The reset before is not pinned by any test.
+"""
 from __future__ import annotations
 
 import ast
@@ -11,6 +19,7 @@ from kernel.config import get_settings
 from modules.proc_drafts import contract as drafts
 
 NAME = "reset_memory_store_for_tests"
+STEM = "reset_memory_store"
 PLATFORM = Path(__file__).parents[3]
 SERVICE = "modules/proc_drafts/service.py"
 CONTRACT = "modules/proc_drafts/contract.py"
@@ -123,6 +132,53 @@ def references(tree: ast.AST) -> list[ast.AST]:
     return found
 
 
+def contract_aliases(tree: ast.AST) -> set[str]:
+    """Names bound to the drafts contract module by an import."""
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module == "modules.proc_drafts":
+            names |= {a.asname or a.name for a in node.names if a.name == "contract"}
+        elif isinstance(node, ast.Import):
+            names |= {a.asname for a in node.names if a.name == "modules.proc_drafts.contract" and a.asname}
+    return names
+
+
+def indirect_references(tree: ast.AST) -> list[ast.AST]:
+    """A string constant holding the stem (a getattr with a computed name, a subscript with the name), and a
+    vars(...)[...] or ....__dict__[...] subscript applied to a name bound to the contract module."""
+    aliases = contract_aliases(tree)
+    found: list[ast.AST] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and STEM in node.value:
+            found.append(node)
+        elif isinstance(node, ast.Subscript):
+            target = node.value
+            if (isinstance(target, ast.Call) and isinstance(target.func, ast.Name) and target.func.id == "vars"
+                    and any(isinstance(a, ast.Name) and a.id in aliases for a in target.args)):
+                found.append(node)
+            elif (isinstance(target, ast.Attribute) and target.attr == "__dict__"
+                  and isinstance(target.value, ast.Name) and target.value.id in aliases):
+                found.append(node)
+    return found
+
+
+def imports_of_tests(tree: ast.AST) -> list[ast.AST]:
+    """An import whose module path has a tests segment or ends in conftest."""
+    def bad(path: str) -> bool:
+        parts = path.split(".")
+        return "tests" in parts or parts[-1] == "conftest"
+
+    found: list[ast.AST] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            base = node.module or ""
+            if (base and bad(base)) or any(bad(f"{base}.{a.name}" if base else a.name) for a in node.names):
+                found.append(node)
+        elif isinstance(node, ast.Import) and any(bad(a.name) for a in node.names):
+            found.append(node)
+    return found
+
+
 def module_level_def(tree: ast.Module) -> ast.FunctionDef | None:
     return next((n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == NAME), None)
 
@@ -140,8 +196,9 @@ def findings(rel: str, source: str) -> list[str]:
                                  and isinstance(n.value, ast.Name) and n.value.id == "service"), None)
                 if delegate is not None:
                     allowed.append(delegate)
-    return [f"{rel}:{n.lineno} {type(n).__name__}" for n in references(tree)
-            if not any(n is a for a in allowed)]
+    own = [f"{rel}:{n.lineno} {type(n).__name__}" for n in references(tree) + indirect_references(tree)
+           if not any(n is a for a in allowed)]
+    return own + [f"{rel}:{n.lineno} tests import" for n in imports_of_tests(tree)]
 
 
 @pytest.mark.parametrize("source", [
@@ -156,14 +213,29 @@ def findings(rel: str, source: str) -> list[str]:
     f"{NAME}()\n",
     f"def {NAME}(): pass\n",
     f"async def {NAME}(): pass\n",
+    f"import modules.proc_drafts.contract as _c\ngetattr(_c, \"{STEM}_\" + \"for_tests\")()\n",
+    f"from modules.proc_drafts import contract as _c\nvars(_c)[\"{NAME}\"]()\n",
+    f"from modules.proc_drafts import contract as _c\n_c.__dict__[\"{NAME}\"]()\n",
+    f"x = \"{NAME}\"\n",
+    "from modules.proc_drafts import contract as _c\nvars(_c)[key]()\n",
+    "from modules.proc_drafts import contract as _c\n_c.__dict__[key]()\n",
+    "from app.tests.leak import clean\n",
+    "from app.tests import leak\n",
+    "from app import tests\n",
+    "import app.tests.leak\n",
+    "from conftest import helper\n",
+    "from modules.proc_drafts import conftest\n",
+    "import conftest\n",
 ])
 def test_the_scan_flags_every_reference_form(source):
     assert findings("modules/x/y.py", source) != []
 
 
 @pytest.mark.parametrize("source", [
-    f"x = \"{NAME}\"\n",
     f"# {NAME}\ny = 1\n",
+    "x = \"reset_memory\"\n",
+    "import ops_tests\nfrom ops_tests.dockerignore import is_excluded\nfrom a import testsuite\n",
+    "d = {}\nd.__dict__[key]\nvars(d)[key]\n",
     "_reset_memory_store()\n",
     "reset_memory_store_for_testsuite()\n",
 ])
