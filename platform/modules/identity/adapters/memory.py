@@ -16,6 +16,9 @@ class MemoryRepository:
     def _by_email(self, email: str) -> UserRecord | None:
         return next((r for r in self._users.values() if r.user.email == email), None)
 
+    def _has_super_admin(self) -> bool:
+        return any("super_admin" in r.user.roles for r in self._users.values())
+
     def get_user(self, user_id: str) -> UserRecord | None:
         with self._lock:
             return self._users.get(user_id)
@@ -38,12 +41,16 @@ class MemoryRepository:
 
     def seed_super_admin(self, record: UserRecord) -> bool:
         with self._lock:
-            if any("super_admin" in r.user.roles for r in self._users.values()):
+            if self._has_super_admin():
                 return False
             if self._by_email(record.user.email) is not None:
                 raise AccountConflict("Un compte existe déjà pour cet e-mail.")
             self._users[record.user.id] = record
             return True
+
+    def has_super_admin(self) -> bool:
+        with self._lock:
+            return self._has_super_admin()
 
     def add_invitation(self, record: InvitationRecord) -> None:
         with self._lock:
