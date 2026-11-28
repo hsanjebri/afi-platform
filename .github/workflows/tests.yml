@@ -62,3 +62,12 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+
+  images:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build every image (contexts checked on a decoy skeleton, no data, non-root)
+        run: scripts/docker/build-images.sh
+      - name: Start the stack, load the synthetic set, sign in, check both products, tear down
+        run: scripts/docker/smoke.sh --no-build
