@@ -4,6 +4,7 @@ import { getLocale, getTranslations } from "next-intl/server";
 import { signOut } from "@/app/[locale]/sign-in/actions";
 import { Link, redirect } from "@/i18n/navigation";
 import { canOpen, openAreas, type Area } from "@/lib/access";
+import { canUseVoice } from "@/lib/voice";
 import { AuthUnavailable } from "@/lib/auth";
 import { currentUser } from "@/lib/session";
 import { AfiLogo } from "./afi-logo";
@@ -12,6 +13,7 @@ import { LocaleSwitcher } from "./locale-switcher";
 import { Notice } from "./notice";
 import { SIDEBAR_COOKIE } from "@/lib/sidebar";
 import { SidebarToggle } from "./sidebar-toggle";
+import { VoiceDock } from "./voice-dock";
 
 const TIME_ZONE = "Africa/Tunis";
 
@@ -138,6 +140,7 @@ export async function ConsoleShell({
           )}
         </main>
       </div>
+      {area === "rassed" && allowed && canUseVoice(user.roles) && <VoiceDock />}
     </div>
   );
 }

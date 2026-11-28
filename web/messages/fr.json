@@ -1087,5 +1087,36 @@
     },
     "edit": "Modifier",
     "pastBy": "passé depuis {days} j"
+  },
+  "voice": {
+    "open": "Commande vocale",
+    "close": "Fermer",
+    "title": "Assistant vocal",
+    "subtitle": "Parlez à Rassed : la commande ouvre l’écran voulu.",
+    "status": "Service vocal en préparation",
+    "statusBody": "Le micro sera branché sur le module vocal de la plateforme. En attendant, touchez une commande ci-dessous.",
+    "consentTitle": "Avant de parler",
+    "consentBody": "Le micro n’écoute que pendant que vous maintenez le bouton. L’audio reste sur la plateforme de l’AFI, il n’est envoyé à aucun service extérieur. Limité aux questions générales tant que le fournisseur vocal n’est pas validé.",
+    "consentAccept": "J’ai compris, activer",
+    "hold": "Maintenez pour parler",
+    "listening": "Je vous écoute…",
+    "thinking": "Je cherche…",
+    "speaking": "Réponse en cours",
+    "notWired": "Le service vocal n’est pas encore branché : touchez une commande ci-dessous.",
+    "youSaid": "Vous avez dit",
+    "noMatch": "Je n’ai pas reconnu de commande. Essayez l’une de celles-ci.",
+    "commandsTitle": "Ce que vous pouvez dire",
+    "toConfirm": "Formulations à confirmer avec le document d’architecture.",
+    "opening": "Ouverture de l’écran…",
+    "commands": {
+      "at_risk": "« Quels marchés sont à risque ? »",
+      "alerts": "« Lis-moi les alertes »",
+      "briefing": "« Prépare le briefing »"
+    },
+    "commandHints": {
+      "at_risk": "Tableau de bord et liste J120",
+      "alerts": "Registre des alertes",
+      "briefing": "Briefing DG et synthèse"
+    }
   }
 }

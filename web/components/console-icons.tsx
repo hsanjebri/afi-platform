@@ -7,6 +7,7 @@ import {
   mdiInformationOutline,
   mdiPlus,
   mdiMenu,
+  mdiMicrophone,
   mdiBellAlertOutline,
   mdiBellOutline,
   mdiCalendar,
@@ -60,6 +61,7 @@ const PATHS = {
   sparkle: mdiCreationOutline,
   info: mdiInformationOutline,
   menu: mdiMenu,
+  mic: mdiMicrophone,
 } as const;
 
 export type ConsoleIconName = keyof typeof PATHS;
