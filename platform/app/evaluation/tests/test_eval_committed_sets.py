@@ -21,8 +21,8 @@ def sets_of(corpus, product, task):
 
 def test_all_committed_sets_load():
     corpus = load_all()
-    assert len(corpus.sets) == 22
-    assert len({s.set_id for s in corpus.sets}) == 22
+    assert len(corpus.sets) == 23
+    assert len({s.set_id for s in corpus.sets}) == 23
 
 
 def test_counts_per_language_and_task():
@@ -46,15 +46,15 @@ def test_counts_per_language_and_task():
     assert sum(len(s.items) for s in sets_of(corpus, "dalila", "no_answer")) == 45
 
     legal = sets_of(corpus, "rassed", "legal_citation")
-    assert sorted((s.items[0].language, len(s.items)) for s in legal) == [("ar", 12), ("fr", 12)]
+    assert sorted((s.items[0].language, len(s.items)) for s in legal) == [("ar", 12), ("en", 12), ("fr", 12)]
     calc = sets_of(corpus, "rassed", "calculation")
     assert [len(s.items) for s in calc] == [45]
     speech = sets_of(corpus, "dalila", "speech_transcription")
     assert [(s.status, len(s.items)) for s in speech] == [("pending", 0)]
 
-    assert len(corpus.sets) == 22
-    assert sum(len(s.items) for s in corpus.sets) == 186
-    assert len(list((EVAL / "dalila").rglob("*.yaml")) + list((EVAL / "rassed").rglob("*.yaml"))) == 22
+    assert len(corpus.sets) == 23
+    assert sum(len(s.items) for s in corpus.sets) == 198
+    assert len(list((EVAL / "dalila").rglob("*.yaml")) + list((EVAL / "rassed").rglob("*.yaml"))) == 23
 
 
 def test_language_table_counts_8_languages(capsys):
@@ -98,7 +98,7 @@ def test_legal_expected_article_matches_rules_catalogue():
             entry = rules[item.source_ref]
             assert f"Art. {item.expected_article}" in entry["source"], item.id
             checked += 1
-    assert checked == 20
+    assert checked == 30
 
 
 def test_no_legal_item_is_verified_while_no_law_text_is_committed():
@@ -109,6 +109,18 @@ def test_no_legal_item_is_verified_while_no_law_text_is_committed():
                 assert item.expectation_status == "to_confirm", item.id
                 assert item.expected_version is None, item.id
         assert s.target is not None and s.target.status == "to_confirm"
+
+
+def test_rassed_english_line_printed(capsys):
+    assert main([]) == 0
+    out = capsys.readouterr().out
+    cells = [[c.strip() for c in line.split("|")] for line in out.splitlines() if "|" in line]
+    assert any(r[:4] == ["rassed", "legal_citation", "en", "auto-test (simulé)"] for r in cells)
+    per_language = out.split("\nPar langue\n", 1)[1]
+    assert any(
+        line.split("|")[0].strip() == "en" and "auto-test (simulé)" in line
+        for line in per_language.splitlines()
+    )
 
 
 def test_default_command_prints_every_task(capsys):

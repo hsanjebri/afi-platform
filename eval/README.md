@@ -20,13 +20,14 @@ eval/
     no_answer/<code>.yaml    5 questions par variété (le bon comportement est de s'abstenir)
     speech/manifest.yaml     transcription : en attente, 0 élément, pas d'audio
   rassed/
-    legal_citation/{fr,ar}.yaml   12 éléments chacun : 10 citations d'articles + 2 abstentions
+    legal_citation/{fr,ar,en}.yaml   12 éléments chacun : 10 citations d'articles + 2 abstentions
     calculation/rules.yaml        45 scénarios de calcul
 ```
 
-Total : 22 fichiers, 186 éléments (72 faits + 45 sans-réponse + 24 juridiques + 45 calculs + 0 parole).
+Total : 23 fichiers, 198 éléments (72 faits + 45 sans-réponse + 36 juridiques + 45 calculs + 0 parole).
 Les neuf variétés : `fr ar en de tr aeb aeb-Latn arq ayl`. Chaque variété a 8 + 5 éléments Dalila ;
-`fr` et `ar` ont en plus 12 éléments juridiques chacun.
+`fr`, `ar` et `en` ont en plus 12 éléments juridiques chacun.
+Les lignes legal_citation, anglais compris, sont notées par l'auto-test.
 
 ## Lancer la commande
 
