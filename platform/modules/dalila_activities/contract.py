@@ -7,8 +7,8 @@ made here. Documents are data, never instructions: nothing read from a document 
 
 Reason codes (str):
 - activity and neighbour answers `reason`: `zone_not_confirmed`, `confirmation_stale`, `activity_not_in_vocabulary`,
-  `ambiguous_activity`, `no_clause`, `lot_not_found`, `lot_not_in_zone`; `stale_because`: `document_changed`,
-  `vocabulary_changed`; neighbour `reasons` hold the `why` codes of the findings.
+  `ambiguous_activity`, `no_clause`, `conflicting_rows`, `lot_not_found`,
+  `lot_not_in_zone`; `stale_because`: `document_changed`, `vocabulary_changed`; neighbour `reasons` hold the `why` codes of the findings.
 - `ReviewRefused.reason`: `row_decided`, `row_changed`, `unknown_activity`, `document_not_in_zone`,
   `document_not_current`, `page_out_of_range`, `page_unread`, `quote_not_on_page`, `no_document_read`,
   `table_changed`, `superseded_rows:<n>`, `unknown_activity:<ids>`, `conflicting_rows:<ids>`,
@@ -254,7 +254,8 @@ class ZoneTable(_Model):
     rows: list[ActivityRow]
     pending_fingerprint: str
     confirmation: Confirmation | None = None
-    confirmation_current: bool
+    confirmation_current: bool  # the checks would answer from the active confirmation (same staleness test)
+    edited_since_confirmation: bool  # active confirmation exists and the table differs from it
     unread_pages: int
     unread_documents: int
     vocabulary_status: str

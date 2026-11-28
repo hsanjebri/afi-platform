@@ -574,3 +574,62 @@ def test_confirmation_turns_stale_when_a_document_or_the_vocabulary_changes(env)
     assert review.get_zone_table(env.store, env.directory, other, env.zone).confirmation_current is False
     env.store.save_extraction(env.zone, 1, "cahier.pdf", "2" * 64, [(1, "text_layer", PAGE_1)], [], T0)
     assert _table(env).confirmation_current is False
+
+
+def test_confirmation_is_not_current_when_a_document_is_read_after_it(env):
+    for row in env.store.list_rows(env.zone):
+        review.reject_row(env.store, row.id, row.version, ALICE)
+    _confirm(env)
+    assert _table(env).confirmation_current is True
+    env.store.save_extraction(env.zone, 2, "annexe.pdf", "3" * 64, [(1, "text_layer", PAGE_1)], [], datetime.now(UTC))
+    assert _table(env).confirmation_current is False
+
+
+def test_edit_after_confirmation_keeps_the_snapshot_current_but_flags_the_edit(env):
+    _confirm(env)
+    table = _table(env)
+    assert table.confirmation_current is True and table.edited_since_confirmation is False
+    row = env.store.list_rows(env.zone)[0]
+    review.edit_row(env.store, env.vocab, row.id, row.version, RowChanges(status="allowed"), ALICE)
+    table = _table(env)
+    assert table.confirmation_current is True and table.edited_since_confirmation is True
+    assert [r.state for r in table.rows if r.id == row.id] == ["pending"]
+
+
+def test_edited_since_confirmation_is_false_without_a_confirmation(env):
+    assert _table(env).edited_since_confirmation is False
+    row = env.store.list_rows(env.zone)[0]
+    review.edit_row(env.store, env.vocab, row.id, row.version, RowChanges(status="allowed"), ALICE)
+    assert _table(env).edited_since_confirmation is False
+
+
+def _apply_cause(e, cause):
+    if cause == "conflicting_rows":
+        _add(e, quote=Q_CHEM, activity_id="chemical", status="allowed")
+    elif cause == "unknown_activity":
+        e.vocab = _vocab_without(e.vocab, "chemical")
+    elif cause == "incomplete":
+        e.directory.listed.append(ZoneDocumentRef(id=2, zone_code=e.zone, doc_type="Cahier_Charges", file_name="d.pdf"))
+    elif cause == "superseded_rows":
+        e.store.save_extraction(e.zone, 1, "cahier.pdf", "4" * 64, [(1, "text_layer", PAGE_1)], [], T0)
+
+
+_CAUSE_ORDER = ["conflicting_rows", "unknown_activity", "incomplete", "superseded_rows"]  # apply rows before supersede
+
+
+@pytest.mark.parametrize("causes, expected", [
+    (("table_changed", "superseded_rows"), "table_changed"),
+    (("superseded_rows", "conflicting_rows"), "superseded_rows:2"),
+    (("superseded_rows", "incomplete"), "superseded_rows:1"),
+    (("unknown_activity", "superseded_rows"), "superseded_rows:1"),
+    (("unknown_activity", "conflicting_rows"), "unknown_activity:chemical"),
+    (("conflicting_rows", "incomplete"), "conflicting_rows:chemical"),
+    (("unknown_activity", "incomplete"), "unknown_activity:chemical"),
+])
+def test_confirm_reports_the_first_refusal_in_the_documented_order(env, causes, expected):
+    for cause in sorted((c for c in causes if c != "table_changed"), key=_CAUSE_ORDER.index):
+        _apply_cause(env, cause)
+    fingerprint = "stale" if "table_changed" in causes else _table(env).pending_fingerprint
+    with pytest.raises(ReviewRefused) as excinfo:
+        review.confirm_zone(env.store, env.directory, env.vocab, env.zone, fingerprint, ALICE)
+    assert _reason(excinfo) == expected
