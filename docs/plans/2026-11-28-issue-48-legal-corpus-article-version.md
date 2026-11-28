@@ -1,7 +1,7 @@
 # Rassed: legal corpus indexed by article and version
 
 - **Issue:** #48 (kata `j4mq`)
-- **Status:** Draft
+- **Status:** Audited (round 1: SOUND WITH FIXES from both runs; fixes applied)
 - **Kind / product:** features · rassed
 - **Modules touched:** `platform/modules/proc_legal` (main), `platform/app` (route mounting, permission table, CLI),
   `platform/kernel` (one settings field, migration inventory test), `platform/conftest.py`, `.env.example`, `README.md`
@@ -52,9 +52,13 @@ The repository is public: fixtures are invented French and Arabic sentences abou
   - Excerpts are verbatim: `chunking.py:35,40,51` (`chunk_text(max_chars=1200, overlap=150)`, a text of 1200 chars or
     fewer is exactly one chunk, `Span.text = text[s:e]`), stored as is (`service.py:186`) and returned as
     `Hit.excerpt` (`service.py:246`). The title is only prepended to the embedded string (`service.py:164`).
-  - Filters are JSONB containment on `metadata` only (`adapters/sql.py:167`).
+  - Filters are JSONB containment on `metadata` only, applied inside the SQL query (`adapters/sql.py:167`:
+    `metadata @> CAST(:filters AS jsonb)`); metadata values may be `bool` (`CitationValue`, `contract.py:20`). There is
+    no paging: at most `MAX_K = 50` hits per call.
   - Re-indexing the same `(collection, id)` replaces its chunks in one transaction (`adapters/sql.py:288-315`).
-  - An empty collection returns `[]` without a model call (`service.py:205-207`).
+  - An empty collection returns `[]` without a model call (`service.py:155`), so a corpus whose indexing failed
+    looks, to retrieval, exactly like an empty one; an empty batch is refused (`DocumentRefused("empty_batch")`,
+    `service.py:96`).
   - `retrieval.embed` maps only to the local `ollama.bge-m3` (`modules/inference/registry.yaml:38`); a public document
     is embedded locally and the stored text is never altered by guards (`inference/service.py:227`).
   - The module functions build a fresh `Retrieval()` with `SqlStore` and the real `inference.embed` on each call
@@ -82,8 +86,8 @@ The repository is public: fixtures are invented French and Arabic sentences abou
   - `platform/kernel/tests/test_migrations_all.py:33-48` `EXPECTED_RELATIONS` (proc_legal defaults to
     `{"alembic_version"}`; tables must be listed, e.g. `:42` for proc_execution), plus round trip, no cross-schema FK.
   - `platform/kernel/tests/test_config.py:47-52` `test_shared_settings_have_no_product_prefix` pins
-    `set(Settings.model_fields)`; it is **already red on main** (it omits `drafts_store`, `execution_store`), fixed by
-    open PR #114.
+    `set(Settings.model_fields)`; since PR #114 (merged, `c496e7a`) the set ends with `"drafts_store",
+    "execution_store"` at `:51`. The worktree is rebased onto that main before the build.
   - `platform/app/tests/test_access.py:48-53` (`test_policy_covers_every_route_exactly`), `:216-221`
     (`test_literal_matrix_equals_policy`, hard-coded count at `:218`), `:222-240` (matrix through the app for every
     role: an allowed role must get neither 401 nor 403), `SAMPLE_PARAMS` at `:38`.
@@ -141,6 +145,17 @@ Rank and label must agree: `law`, `decree`, `order` require `legal`; `guide` req
 takes `legal` or `recommendation` (explicit). `contractual` is not a corpus label. The file is read with
 `yaml.safe_load`, `\r\n` becomes `\n`, and nothing else in article text is changed.
 
+Malformed input is refused at validation, before any fingerprint, store or index call, and no refusal echoes text:
+
+- any string anywhere in the source (header or article) that contains NUL (U+0000) or does not encode as UTF-8 (a
+  lone surrogate, which YAML's `"\ud800"` escape can produce) → `SourceRefused("unsupported_character", key=<article
+  key or None>)`;
+- a YAML syntax error → `SourceRefused("invalid_yaml", line=n)`;
+- an unreadable or non-UTF-8 file → `SourceRefused("unreadable")`;
+- a schema violation → `SourceRefused("invalid_source")`.
+
+A YAML number given as an article key is converted with `str()` before normalisation.
+
 **Article splitter** (`split_articles(body, language)`), on headings at the start of a line:
 
 - French: `Article` or `Art.` (any case), then `premier`, `1er` or 1 to 4 digits, optional suffix
@@ -189,24 +204,67 @@ asked for, or the one with the greatest `effective_date <= at`, or (neither give
 `effective_date`. Giving both is a `ValueError`. The result carries both languages; a language absent from that
 version, or whose version lacks that article, is `None` and listed in `missing_languages`. Nothing is translated.
 
-**Search.** `search(query, k=5, language=None, text_id=None, all_versions=False) -> list[LegalHit]`. Empty corpus:
-`[]` without calling retrieval. Otherwise the index is asked for `min(50, 4k)` hits (metadata filters `language`,
-`text_id`). Unless `all_versions`, a hit is kept only if its version is the latest version of its text **that exists
-in the hit's language** (so a French-only amendment does not hide the Arabic text of the previous version). Each hit must match a
-stored article of exactly that `text_id, version, language, key`, and its excerpt must be a substring of that article's
-stored text, or it is dropped. Duplicate articles keep the first, best-ranked hit. At most `k` are returned.
-Retrieval and inference failures become `SearchUnavailable(error_class)`, which carries no content.
+**Current version.** For each `(text_id, language)`, the current version is the stored version with the greatest
+`effective_date` that exists in that language. A French-only amendment therefore does not hide the Arabic text of the
+previous version.
 
-**Indexing.** Each stored `(text_id, version, language)` is indexed as one retrieval `Document` per non-empty article:
+**Search.** `search(query, k=5, language=None, text_id=None, all_versions=False) -> list[LegalHit]`, in this order:
 
-- `id = f"{text_id}/{version}/{language}/{key}"`, `collection = "proc_legal"`, `level = "public"`;
-- `source = source_url or f"{text_id}@{version}"`, `title = f"{title} — {heading}"`, `text = article text`;
-- `citation = {text_id, version, language, article, label, rank, effective_date (ISO), fictitious}`;
-- `metadata = {text_id, version, language}`.
+1. **Coverage.** The covered set is every stored `(text_id, version, language)` that passes the `text_id` and
+   `language` arguments. Unless `all_versions` is set, it is restricted to the current version of each
+   `(text_id, language)`. An empty covered set (empty corpus, unknown text, a language never imported) returns `[]`
+   without calling the index.
+2. **Completeness.** If any member of the covered set is not indexed (`indexed_at` is null), search raises
+   `SearchUnavailable("index_incomplete")` (503 on the route). proc_legal decides this from its own state before any
+   index call. It does not wait for retrieval to fail: retrieval answers `[]` for an empty collection
+   (`retrieval/service.py:155`). A populated corpus never gives a silently incomplete answer.
+3. **Filter inside the query.** The index is queried with metadata filters that retrieval applies inside its SQL
+   query (`retrieval/adapters/sql.py:167`):
+   - `language` and `text_id` when given;
+   - `{"current": true}` unless `all_versions` is set.
+   Historical versions therefore never enter the candidate list of a default search, whatever `k` is.
+4. **Check.** A hit is kept only if:
+   - it names a member of the covered set;
+   - it matches a stored article of exactly that `text_id, version, language, key`;
+   - its excerpt is a substring of that article's stored text.
+   Duplicate articles keep the first, best-ranked hit.
+5. **Fetch size.** The first request asks for `min(50, 4k)`. If fewer than `k` hits survive and retrieval returned as
+   many as asked, search asks once more with `k = 50` (`MAX_K`). Retrieval has no paging, so 50 is the ceiling. At
+   most `k` hits are returned.
 
-Indexing runs after the storage transaction commits. A failure (no local embedding model, `PolicyBlocked`, store not
-migrated) leaves the version stored and readable, sets `indexed=False` and `index_error=<class name>` on the report,
-and re-running the same import retries the indexing. Storage is the truth; the index is rebuilt from it.
+Retrieval and inference failures become `SearchUnavailable(<class name>)`, which carries no content.
+
+**Indexing** rebuilds one `(text_id, language)` at a time, the unit in which "current" is defined.
+`sync_index(text_id, language)`:
+
+1. takes a per-text index lock and reads the store state only after taking it, so the last sync to run sees every
+   committed version:
+   - PostgreSQL: a session-level `pg_advisory_lock(hashtextextended('proc_legal:index:' || text_id, 0))` on a
+     connection of its own, released in `finally`;
+   - memory: one `threading.Lock` per text;
+2. builds one retrieval `Document` per non-empty article of **every** version of that text in that language:
+   - `id = f"{text_id}/{version}/{language}/{key}"`, `collection = "proc_legal"`, `level = "public"`;
+   - `source = source_url or f"{text_id}@{version}"`, `title = f"{title} — {heading}"`, `text = article text`;
+   - `citation = {text_id, version, language, article, label, rank, effective_date (ISO), fictitious}`;
+   - `metadata = {text_id, version, language, current}`, where `current` is true only for that language's current
+     version;
+3. sends them in one `retrieval.index` call. That call replaces the chunks of those ids in one transaction
+   (`retrieval/adapters/sql.py:288-315`), so `current` moves from the old version to the new one atomically;
+4. makes no retrieval call when there is no non-empty article at all (retrieval refuses an empty batch,
+   `retrieval/service.py:96`);
+5. then marks every version of that `(text_id, language)` as indexed, with the model id, or `none` when nothing was
+   sent. A version made only of empty or abrogated articles is therefore indexed and never retried.
+
+`import_source` calls `sync_index` after the storage transaction commits, for the imported `(text_id, language)`. It
+calls it also on an `unchanged` re-import when any version of that `(text_id, language)` is unindexed. A failure (no
+local embedding model, `PolicyBlocked`, store not migrated):
+
+- leaves the version stored and readable by lookup;
+- sets `indexed=False` and `index_error=<class name>` on the report;
+- makes searches covering it raise `index_incomplete`.
+
+The next import of any version of that text and language retries the rebuild. Storage is the truth; the index is
+rebuilt from it.
 
 **Fictitious guard.** `fictitious` is required in every source and is returned on every lookup, hit and listing. The
 CLI refuses a fictitious source unless `--fictitious` is passed, so test fixtures cannot be loaded into a real
@@ -230,9 +288,13 @@ environment until a person loads the texts, while the empty state is reported ex
 - `GET /legal/search?q=&k=&language=&text_id=&all_versions=` → `list[LegalHit]`, with `q` of 1 to 2000 characters and
   `k` from 1 to 20. `SearchUnavailable` gives 503 with a generic French message.
 
-**Import command.** `rassed import-legal FILE [FILE ...] [--fictitious]`. Each file is parsed and imported on its own,
-and one `ImportReport` JSON line is printed per file. A refused file prints `Refusé : <reason>` to stderr. The exit
-code is 2 if any file was refused, otherwise 0.
+**Import command.** `rassed import-legal FILE [FILE ...] [--fictitious]`. Each file is loaded and imported on its own:
+
+- success prints one `ImportReport` JSON line;
+- `SourceRefused` or `VersionConflict` prints `Refusé : <reason>` to stderr;
+- any other exception prints `Échec : <class name>` to stderr, never its message.
+
+In every case the command continues with the next file. It exits 2 at the end if any file failed, otherwise 0.
 
 Rejected alternative: lookup through retrieval. Retrieval is ranked and approximate; an exact citation must come from
 an exact table read. Rejected: `degraded` for an empty corpus (see Health).
@@ -255,7 +317,13 @@ an exact table read. Rejected: `degraded` for an empty corpus (see Health).
 | G12 | A split never merges two articles: a line that looks like a heading but does not parse refuses the whole source. | `modules/proc_legal/tests/test_articles.py::test_ambiguous_heading_refuses_split` |
 | G13 | Every lookup, hit and listing carries `fictitious`; the CLI refuses a fictitious source without `--fictitious`. | `test_service.py::test_fictitious_flag_carried_everywhere`, `app/tests/test_cli_import_legal.py::test_fictitious_source_needs_flag` |
 | G14 | `health()` reports `corpus: "empty"` on an empty store and never raises. | `test_service.py::test_health_reports_empty_corpus`, `::test_health_down_reports_class_only` |
-| G15 | By default, search keeps per text and language only the latest version that exists in that language. | `test_service.py::test_search_defaults_to_latest_version` |
+| G15 | By default, search covers per text and language only the current version (latest that exists in that language). | `test_service.py::test_search_defaults_to_latest_version` |
+| G16 | A search whose covered set holds a stored but unindexed version raises `SearchUnavailable("index_incomplete")` before any index call. A search whose covered set is empty returns `[]` (G8). | `test_service.py::test_search_unindexed_covered_version_raises`, `app/tests/test_legal_through_retrieval.py::test_no_embedder_keeps_version_unindexed`, `app/tests/test_api_legal.py::test_search_route_503_when_index_incomplete` |
+| G17 | Older versions never crowd out the current one: with five versions of identical article text and `k=1`, the hit returned is the current version's. | `app/tests/test_legal_through_retrieval.py::test_current_version_not_crowded_out_by_history` (real retrieval), `test_service.py::test_search_current_version_not_crowded_out` (memory index) |
+| G18 | A source containing NUL or a lone surrogate in any string is refused with `SourceRefused("unsupported_character")`, and the message does not echo the text. | `modules/proc_legal/tests/test_contract.py::test_source_refuses_nul_and_lone_surrogate`, `modules/proc_legal/tests/test_sources.py::test_yaml_escaped_nul_and_surrogate_refused` |
+| G19 | One failing file does not stop the others: the CLI prints only a reason or a class name for it, imports the rest, and exits 2. | `app/tests/test_cli_import_legal.py::test_one_bad_file_does_not_stop_the_others` |
+| G20 | A `(text_id, language)` with no indexable article is marked indexed without a retrieval call. | `test_service.py::test_blank_only_version_marked_indexed_without_index_call`, `test_search_index.py::test_empty_batch_makes_no_retrieval_call` |
+| G21 | After a new version is imported, exactly one version per `(text_id, language)` is marked `current` in the index, and the rebuild runs under the per-text index lock. | `test_service.py::test_sync_rebuild_flips_current`, `test_store.py::test_sql_index_lock_is_exclusive` |
 
 ### Stable contract for later issues
 
@@ -272,8 +340,9 @@ These are promised to #73, #54 and #49; changing one needs a new issue.
 - `import_source(source)` is the only write path. Nothing in proc_legal fetches, watches or imports by itself. A new
   publication becomes a new version label and never replaces one. #54 must hold publications outside the corpus until
   a person validates them, then import them through this function.
-- `search(...)` returns only verbatim, cited, checked hits (G7) and makes no model generation call (G10). #49's agent
-  tool wraps it as is.
+- `search(...)` returns only verbatim, cited, checked hits (G7) of the current versions unless `all_versions` (G15,
+  G17). It raises `SearchUnavailable` rather than answer from an incomplete index (G16), and makes no model generation
+  call (G10). #49's agent tool wraps it as is and tells the user when the search is unavailable.
 - Errors: `SourceRefused(reason, line=None, key=None)`, `VersionConflict(reason)`, `SearchUnavailable(error_class)`,
   all subclasses of `LegalError`. Their messages carry reasons, line numbers, keys and class names, never article text.
 
@@ -295,7 +364,9 @@ Paths below are relative to `platform/` unless they start with `/` or a top-leve
       `Language = Literal["fr","ar"]`, `COLLECTION = "proc_legal"`, `LANGUAGES = ("fr","ar")`;
     - models `SourceArticle(key, heading, text)`, `LegalSource` (header fields of the Approach plus
       `articles: list[SourceArticle]`, with validators for the `text_id`/`version` patterns, the rank/label table,
-      at least one article, every `key` already canonical, no duplicate keys), `ArticleText(language, title, heading,
+      at least one article, every `key` already canonical, no duplicate keys, and every string of the header and of
+      each article free of NUL and encodable as UTF-8, else `SourceRefused("unsupported_character", key=...)` raised
+      from the validator without the value), `ArticleText(language, title, heading,
       text, source_url)`, `ArticleLookup(text_id, article, version, effective_date, rank, label, fictitious,
       fr: ArticleText | None, ar: ArticleText | None, missing_languages: list[Language])`,
       `VersionLanguage(title, articles: int, indexed: bool)`, `LegalVersion(version, effective_date, published, label,
@@ -315,13 +386,17 @@ Paths below are relative to `platform/` unless they start with `/` or a top-leve
     language, key, position, heading, text)`, `LanguageState(title, source_url, content_hash, articles, indexed_at)`,
     `VersionState(version, effective_date, published, label, fictitious, languages: dict[str, LanguageState])`,
     `TextState(text_id, rank, versions: dict[str, VersionState])`, `NewRows(text_is_new: bool, version_is_new: bool,
-    source: LegalSource, content_hash: str)`, `IndexHit(text_id, version, language, key, excerpt, score)`.
+    source: LegalSource, content_hash: str)`, `IndexHit(text_id, version, language, key, excerpt, score)`,
+    `DocMeta(title, source_url, label, rank, effective_date, fictitious, current: bool)`.
 - **Tests:** rewrite `tests/test_contract.py`:
   - `test_source_rank_label_table` (every rank/label pair, accepted and refused);
   - `test_source_ids_pattern_boundaries` (64 characters accepted, 65 refused, uppercase refused, leading hyphen refused);
   - `test_source_requires_fictitious_and_one_article`;
   - `test_source_refuses_duplicate_or_noncanonical_keys`;
-  - `test_errors_carry_no_text` (`str(SourceRefused(...))` holds only the reason, line and key).
+  - `test_errors_carry_no_text` (`str(SourceRefused(...))` holds only the reason, line and key);
+  - `test_source_refuses_nul_and_lone_surrogate` (G18: parametrised over `title`, `source_url`, an article `heading`,
+    an article `text`, and both characters `"\x00"` and `"\ud800"`; the error is `SourceRefused("unsupported_character")`
+    and neither `str(err)` nor `repr(err)` contains the surrounding text).
   These fail on the stub (the models do not exist).
 - **Done when:** `cd platform && pytest modules/proc_legal/tests/test_contract.py -rs` is green.
 
@@ -342,7 +417,9 @@ Paths below are relative to `platform/` unless they start with `/` or a top-leve
   - `load_source_file` reads UTF-8 with `yaml.safe_load`, converts `\r\n`/`\r` to `\n` in every string, accepts
     exactly one of `articles`/`body`, normalises each `articles[].key` with `normalize_article_key` (unparseable →
     `SourceRefused("bad_key", key=...)`), splits `body` with `split_articles`, and returns `(LegalSource, preamble_chars)`.
-  - Validation errors become `SourceRefused("invalid_source")` with no field value.
+  - Errors as in Approach § Source format: `invalid_yaml` (with the line from the YAML error mark), `unreadable`
+    (`OSError`, `UnicodeDecodeError`), `unsupported_character`, and `invalid_source` for any other validation error.
+    None carries a field value. YAML numbers given as keys are converted with `str()` first.
   - `content_hash(source)` is SHA-256 hex of `json.dumps(source.model_dump(mode="json"), sort_keys=True,
     ensure_ascii=False, separators=(",", ":")).encode("utf-8")`.
   - Every fixture has `fictitious: true` and a title containing "texte fictif" or "نص وهمي"; every sentence is
@@ -371,7 +448,12 @@ Paths below are relative to `platform/` unless they start with `/` or a top-leve
   - `test_crlf_becomes_lf`;
   - `test_exactly_one_of_articles_or_body`;
   - `test_hash_stable_and_sensitive` (same source → same hash; one character of one article changed → different hash);
-  - `test_invalid_source_error_has_no_value`.
+  - `test_invalid_source_error_has_no_value`;
+  - `test_yaml_escaped_nul_and_surrogate_refused` (G18: a source written with YAML escapes `"\0"` in an article text
+    and `"\ud800"` in a heading, each refused `unsupported_character`; nothing hashed or stored);
+  - `test_invalid_yaml_and_unreadable_file` (bad indentation → `invalid_yaml` with a line; Latin-1 bytes →
+    `unreadable`);
+  - `test_numeric_yaml_key_is_accepted` (`key: 50` → `"50"`).
 - **Done when:** `cd platform && pytest modules/proc_legal/tests/test_articles.py modules/proc_legal/tests/test_sources.py -rs`
   is green.
 
@@ -397,7 +479,11 @@ Paths below are relative to `platform/` unless they start with `/` or a top-leve
     - `state(text_id) -> TextState | None`;
     - `articles(text_id, version, key) -> dict[str, StoredArticle]` (by language);
     - `version_articles(text_id, version, language) -> list[StoredArticle]` (by position);
-    - `mark_indexed(text_id, version, language, model: str) -> None`;
+    - `mark_indexed(text_id, language, versions: list[str], model: str) -> None` (sets `indexed_at = now()` and
+      `index_model` for those rows);
+    - `index_lock(text_id)`: a context manager. In SQL it is a session-level `pg_advisory_lock` on the key
+      `'proc_legal:index:' || text_id`, on a connection of its own, unlocked in `finally`. In memory it is one
+      `threading.Lock` per text. Callers read the state only inside it;
     - `ping() -> dict`.
   - Migration `proc_legal_0002` (`down_revision = "proc_legal_0001"`), a frozen copy of the definitions in
     `adapters/sql.py`, importing only `sqlalchemy` and `alembic`:
@@ -430,7 +516,11 @@ Paths below are relative to `platform/` unless they start with `/` or a top-leve
   - `test_sql_concurrent_conflicting_imports` (G4: two threads, each `resolve` sleeps briefly then inserts different
     content for the same new version; one returns `imported`, the other sees the first's state and raises
     `VersionConflict`; the stored hash is the winner's);
-  - `test_sql_store_not_migrated_message` (fresh temporary database without upgrade → the RuntimeError).
+  - `test_sql_store_not_migrated_message` (fresh temporary database without upgrade → the RuntimeError);
+  - `test_sql_index_lock_is_exclusive` (G21: while one thread holds `index_lock("t")`, a second thread's
+    `index_lock("t")` does not enter until the first exits, measured with events and a timeout; `index_lock("u")`
+    enters at once);
+  - `test_mark_indexed_sets_every_listed_version` (both stores).
   `kernel/tests/test_migrations_all.py` existing round-trip and inventory tests cover the migration.
 - **Done when:** `cd platform && pytest modules/proc_legal/tests/test_store.py kernel/tests/test_migrations_all.py -rs`
   is green against the provided PostgreSQL.
@@ -442,21 +532,26 @@ Paths below are relative to `platform/` unless they start with `/` or a top-leve
 - **Files:** `modules/proc_legal/search_index.py` (new: `SearchIndex` Protocol, `to_documents`, `RetrievalIndex`,
   `MemoryIndex`), `modules/proc_legal/tests/test_search_index.py` (new)
 - **Change:**
-  - `SearchIndex` Protocol: `index(articles: list[StoredArticle], meta) -> str` (returns the model id),
-    `search(query, k, language, text_id) -> list[IndexHit]`.
-  - `to_documents(articles, meta)` builds retrieval `Document`s exactly as in Approach § Indexing, skipping articles
-    with a blank text. `meta` carries title, source_url, label, rank, effective_date and fictitious from the
-    `TextState`.
+  - `SearchIndex` Protocol:
+    - `index(entries: list[tuple[StoredArticle, DocMeta]]) -> str | None` returns the model id, or `None` when no
+      document was sent;
+    - `search(query, k, language, text_id, current_only: bool) -> list[IndexHit]`.
+  - `to_documents(entries)` builds retrieval `Document`s exactly as in Approach § Indexing, skipping articles with a
+    blank text. `DocMeta.current` goes into `metadata["current"]`.
+  - `RetrievalIndex.index` returns `None` without calling retrieval when `to_documents` yields nothing (G20).
+    Otherwise it makes one `retrieval.contract.index` call with all the documents and returns
+    `report.model.model_id`.
   - `RetrievalIndex` calls only `modules.retrieval.contract.index` and `.search`:
-    - search uses `collection="proc_legal"`, `k=min(50, 4*k)`, `filters={"language": ..., "text_id": ...}` for the
-      given ones (or `None`), and `level=None`;
+    - search uses `collection="proc_legal"`, the `k` the service passes, and `level=None`. Its filters are built from
+      `language` and `text_id` when given and `"current": True` when `current_only`, or `None` when none applies;
     - each `Hit` becomes an `IndexHit` from `hit.citation`; a hit whose citation lacks a key or has a wrong type is
       dropped;
     - any `RetrievalError` or exception from the inference contract becomes `SearchUnavailable(type(e).__name__)`.
   - `MemoryIndex` (tests only, documented as such): in-process list of documents. It tokenises with its own
     `re.findall(r"\w+", text.casefold())` (it does not import `articles.py`, so U2 and U4 stay independent). The score
     is the count of shared query tokens; documents with score 0 are not returned; ties break by document id. The
-    excerpt is the whole article text, and the `language`/`text_id` filters apply.
+    excerpt is the whole article text. It stores each document's metadata and applies the same `language`, `text_id`
+    and `current` filters. Indexing an existing id replaces it.
 - **Tests:**
   - `test_documents_are_public_and_cited` (G9: level `public`, collection, id format, citation keys and values,
     metadata, `source` fallback);
@@ -466,7 +561,10 @@ Paths below are relative to `platform/` unless they start with `/` or a top-leve
   - `test_retrieval_errors_become_search_unavailable` (`StoreNotMigrated`, `EmbeddingModelMismatch`, a generic
     `RuntimeError` from embedding → `SearchUnavailable` whose message holds only the class name);
   - `test_retrieval_index_calls_index_once_with_all_articles` (monkeypatched `index` recorder);
-  - `test_memory_index_deterministic_and_filtered`.
+  - `test_empty_batch_makes_no_retrieval_call` (G20: only blank articles → returns `None`, recorder untouched);
+  - `test_retrieval_search_passes_current_filter` (`current_only=True` puts `"current": True` in the filters; `False`
+    omits it);
+  - `test_memory_index_deterministic_and_filtered` (including `current`, and replacement of an indexed id).
 - **Done when:** `cd platform && pytest modules/proc_legal/tests/test_search_index.py -rs` is green.
 
 ### U5: service, settings switch
@@ -485,14 +583,20 @@ Paths below are relative to `platform/` unless they start with `/` or a top-leve
   - `service.py`:
     - `store()` and `index()` select by `get_settings().legal_store`, with cached memory singletons under a lock and
       `_reset_memory()` for tests; `_use_store(given)` and `_use_index(given)` allow injection;
-    - `import_source(source, preamble_chars=0, *, store=None, index=None)` computes `content_hash`, calls
-      `store.write` with a `resolve` callback that applies the decision table of Approach § Versions. After the write, if the
-      `(text_id, version, language)` has no `indexed_at`, it calls `index.index(...)` then `store.mark_indexed`; an
-      exception there is caught and recorded as `indexed=False, index_error=type(e).__name__` (G11). It returns
-      `ImportReport`;
+    - `import_source(source, preamble_chars=0, *, store=None, index=None)`:
+      - computes `content_hash`;
+      - calls `store.write` with a `resolve` callback that applies the decision table of Approach § Versions;
+      - then, when the status is `imported` or any version of that `(text_id, language)` is unindexed, calls
+        `sync_index(text_id, language)`. An exception there is caught and recorded as `indexed=False,
+        index_error=type(e).__name__` (G11);
+      - returns `ImportReport`;
+    - `sync_index(text_id, language, *, store=None, index=None)` follows Approach § Indexing. Under
+      `store.index_lock(text_id)` it reads the state, computes the current version, builds the
+      `(StoredArticle, DocMeta)` entries for every version in that language, calls `index.index(entries)`, and then
+      `store.mark_indexed(text_id, language, all versions in that language, model_id or "none")`;
     - `list_texts`, `get_article` (resolution rules of Approach § Lookup; `normalize_article_key` on input; unknown key
-      → `None`; both `version` and `at` → `ValueError`), `search` (Approach § Search; latest version per text = max
-      `effective_date`), `health` (Approach § Health; catches every exception, returns the class name only).
+      → `None`; both `version` and `at` → `ValueError`), `search` (the five steps of Approach § Search, in order),
+      `health` (Approach § Health; catches every exception, returns the class name only).
   - No import of `modules.inference`; no attribute, name or imported name `generate`, `stream` or `decide`.
 - **Tests** (`test_service.py`, memory store and `MemoryIndex` or a recording fake index injected; fixtures from U2):
   - G1: `test_reimport_same_version_is_unchanged`;
@@ -514,6 +618,21 @@ Paths below are relative to `platform/` unless they start with `/` or a top-leve
   - G15: `test_search_defaults_to_latest_version` (French hits only from `v2`, Arabic hits from `v1`, since `v2` has
     no Arabic), plus `all_versions=True` returning both versions;
   - `test_search_dedupes_and_caps_at_k`;
+  - `test_search_refetches_with_max_k_when_short` (a recording fake index returns `min(50,4k)` hits of which too few
+    survive the check → a second call with `k=50`; when the first call returns fewer than asked, there is no second
+    call);
+  - G16: `test_search_unindexed_covered_version_raises` (corpus imported with an index that raises → `search` raises
+    `SearchUnavailable("index_incomplete")` and the index's `search` is never called; with `text_id` of another, fully
+    indexed text, search works);
+  - G17: `test_search_current_version_not_crowded_out` (five versions of one text, same article text, dates in
+    increasing order, built as `LegalSource` objects in the test; `MemoryIndex`; `k=1` → the hit's version is the
+    latest);
+  - G20: `test_blank_only_version_marked_indexed_without_index_call` (a source whose only article is abrogated and
+    empty → `indexed=True`, recording index never called);
+  - G21: `test_sync_rebuild_flips_current` (import `v1` then `v2` in French → the `MemoryIndex` holds `v1` documents
+    with `current=False` and `v2` with `current=True`; Arabic `v1` stays `current=True`);
+  - `test_unchanged_reimport_retries_unindexed` (first import with a failing index, second identical import with a
+    working one → `unchanged`, `indexed=True`);
   - G11: `test_index_failure_keeps_version_and_retry_indexes` (index raising `RuntimeError` first, succeeding
     second);
   - G13: `test_fictitious_flag_carried_everywhere`;
@@ -523,9 +642,8 @@ Paths below are relative to `platform/` unless they start with `/` or a top-leve
     `modules/retrieval/tests/test_service.py:523-535`, plus: no `Import`/`ImportFrom` of `modules.inference`).
   - In `kernel/tests/test_config.py`: `test_legal_store_default_env_and_invalid` (default `db`, env `memory`, invalid
     refused; same shape as `test_audit_store_default_env_and_invalid`).
-- **Done when:** `cd platform && pytest modules/proc_legal kernel/tests/test_config.py -rs` is green, except
-  `test_shared_settings_have_no_product_prefix` if PR #114 has not merged (red on main for `drafts_store` and
-  `execution_store`, not for `legal_store`).
+- **Done when:** `cd platform && pytest modules/proc_legal kernel/tests/test_config.py -rs` is green. PR #114 is merged,
+  and the pinned set at `kernel/tests/test_config.py:49-52` gains `"legal_store"` after `"execution_store"`.
 
 ### U6: read-only HTTP routes and permission entries
 
@@ -540,7 +658,8 @@ Paths below are relative to `platform/` unless they start with `/` or a top-leve
     - `app/access.py`: three `POLICY` entries;
     - `app/tests/test_access.py`: a `LEGAL_ROUTES` list, its addition to the subset assertion at `:51`, three
       `LITERAL_MATRIX` entries, `+ 3` appended to the count at `:218` with a comment, and `"text_id": "fictif-x"`,
-      `"article": "1"` in `SAMPLE_PARAMS`.
+      `"article": "1"` in `SAMPLE_PARAMS` at `:38`. The concurrent #50 branch appends two matrix entries and `+ 2` on
+      the same count line. Whichever merges second keeps both additions.
 - **Change:**
   - `router = APIRouter(prefix="/legal", tags=["legal"])` with the three GET routes of Approach § HTTP; the adapter
     imports only `modules.proc_legal.contract`.
@@ -555,6 +674,7 @@ Paths below are relative to `platform/` unless they start with `/` or a top-leve
   - `test_lookup_route_404_and_422`;
   - `test_search_route_returns_cited_hits`;
   - `test_search_route_503_without_content` (an injected index raising `SearchUnavailable`);
+  - `test_search_route_503_when_index_incomplete` (G16: fixtures imported with a failing index → 503, generic body);
   - `test_search_query_bounds` (`q` empty → 422, 2001 characters → 422, `k=0` and `k=21` → 422);
   - `test_legal_admin_reads_and_role_without_access_is_403`.
   The existing `test_policy_covers_every_route_exactly`, `test_literal_matrix_equals_policy`,
@@ -573,8 +693,12 @@ Paths below are relative to `platform/` unless they start with `/` or a top-leve
   - `/README.md` (shared: replace the two proc_legal lines at `:34` and `:239` that say "ébauche"/stub, nothing else).
 - **Change:**
   - CLI as in Approach § Import command: `nargs="+"` paths and `--fictitious`. The handler imports
-    `modules.proc_legal.contract` lazily, prints `report.model_dump_json()` per file, and prints `Refusé : <reason>` on
-    `SourceRefused`/`VersionConflict` (or `Refusé : texte fictif, ajouter --fictitious`).
+    `modules.proc_legal.contract` lazily. For each file, inside its own `try`, it calls `load_source_file`, checks the
+    fictitious flag, calls `import_source`, and prints `report.model_dump_json()`. Failures:
+    - `SourceRefused` or `VersionConflict` → `Refusé : <reason>`;
+    - a fictitious source without the flag → `Refusé : texte fictif, ajouter --fictitious`;
+    - any other `Exception` → `Échec : <class name>`, never `str(e)`.
+    The loop always continues; the return code is 2 if any file failed.
   - README (module): purpose, source format with an invented example, splitter rules and their limits, immutability,
     lookup and search rules, the `indexed=False` state and how to retry, the Arabic full-text limit inherited from
     retrieval, store setting, routes and roles, and the person-owed step: obtain the consolidated decree in French and
@@ -584,6 +708,10 @@ Paths below are relative to `platform/` unless they start with `/` or a top-leve
     - `test_import_prints_one_report_per_file`;
     - `test_fictitious_source_needs_flag` (G13);
     - `test_refused_file_exit_code_2_others_imported`;
+    - `test_one_bad_file_does_not_stop_the_others` (G19: three files: one with a YAML `"\0"` escape, one valid
+      fixture, one for which `import_source` is monkeypatched to raise `RuntimeError("secret text")`. The valid one is
+      imported. stderr shows `Refusé : unsupported_character` and `Échec : RuntimeError`, and not `secret text`. Exit
+      code 2);
     - `test_second_run_reports_unchanged`.
   - `test_legal_through_retrieval.py` (marked `integration`, no skip in CI): copy the pattern of
     `app/tests/test_retrieval_through_inference.py:50-68` (temporary database, `migrations.upgrade`, `write_registry`
@@ -595,9 +723,13 @@ Paths below are relative to `platform/` unless they start with `/` or a top-leve
       language, every hit's excerpt is a substring of `get_article(...)` text for the cited language);
     - `test_reimport_does_not_duplicate_chunks` (chunk count through `retrieval.contract.search` stable over two
       imports);
-    - `test_no_embedder_keeps_version_unindexed` (registry with no embedding model → `indexed=False`,
-      `get_article` still works, `search` raises `SearchUnavailable`);
-    - `test_new_version_search_defaults_to_latest`.
+    - `test_no_embedder_keeps_version_unindexed` (G16: registry with no embedding model → `indexed=False`,
+      `get_article` still works, `search` raises `SearchUnavailable("index_incomplete")`. Then, with an embedder, an
+      identical re-import reports `unchanged`, `indexed=True`, and search works);
+    - `test_new_version_search_defaults_to_latest`;
+    - `test_current_version_not_crowded_out_by_history` (G17: five fictitious versions of one text built in the test,
+      the same article text, increasing effective dates; `search(k=1)` through real retrieval returns the latest
+      version's hit; `all_versions=True, k=5` returns five versions).
 - **Done when:** `cd platform && pytest app/tests/test_cli_import_legal.py app/tests/test_legal_through_retrieval.py -rs`
   is green against the provided PostgreSQL, with no skip.
 
@@ -638,8 +770,12 @@ Note for U3 and U5: the store callback is named `resolve` (not `decide`), becaus
 - Two versions with the same effective date: refused at import.
 - Future effective date: it is the "latest" by the ruling's definition. The response carries `effective_date` so the
   caller can see it. A version-in-force-today default is not added, because the ruling says "latest unless asked".
-- An abrogated article with an empty body: stored, never indexed (retrieval refuses blank text), returned by lookup
-  with an empty text.
+- An abrogated article with an empty body: stored, never sent to retrieval (it refuses blank text), returned by lookup
+  with an empty text. A version made only of such articles is marked indexed without a retrieval call (G20).
+- A historical version imported after a newer one (backfill): the rebuild of that `(text_id, language)` keeps
+  `current` on the newer one.
+- A file with NUL or a lone surrogate, or one that raises anything unexpected: that file fails, the others are
+  imported (G18, G19).
 - An article longer than 1200 characters gives several retrieval chunks. Hits are deduplicated per article, so the
   result can hold fewer than `k`.
 - A later version imported in French only: the default lookup resolves that version and lists Arabic as missing
@@ -648,8 +784,9 @@ Note for U3 and U5: the store callback is named `resolve` (not `decide`), becaus
 - Articles present in French but not in Arabic for one version: no refusal. `list_texts` shows the counts per language.
 - Arabic full-text matching of prefixed forms fails (`retrieval/README.md:68-70`). Search still works through vectors.
   Documented, not fixed here.
-- Indexing failure: covered by G11. A model change in retrieval (`EmbeddingModelMismatch`) surfaces as
-  `SearchUnavailable` until a person re-imports. Re-import retries indexing only for languages not yet indexed. A full
+- Indexing failure: covered by G11 and G16. A model change in retrieval (`EmbeddingModelMismatch`) surfaces as
+  `SearchUnavailable` until a person re-imports. A re-import retries the rebuild for any `(text_id, language)` with an
+  unindexed version. A full
   re-index command after a model change is out of scope and noted in the module README.
 
 ## Project rules
@@ -678,7 +815,9 @@ Note for U3 and U5: the store callback is named `resolve` (not `decide`), becaus
 - **Contract consumers:** none today (see Current state). Future: #73 (`normalize_article_key`, `get_article`,
   `list_texts`), #54 (`import_source`), #49 (`search`, `get_article`).
 - **retrieval:** first consumer of `retrieval.contract.index/search` (no other consumer: `app/tests/
-  test_retrieval_through_inference.py` is a test). It uses collection `proc_legal`, which no one else uses.
+  test_retrieval_through_inference.py` is a test). It uses collection `proc_legal`, which no one else uses. The rebuild
+  per `(text_id, language)` re-embeds that text's articles in every version; on the real corpus that is a few hundred
+  short documents per import, run by a person, with the local model.
 - **Schema:** `proc_legal_0002` adds four tables, one function and triggers in schema `proc_legal`. There is no
   cross-schema foreign key. `kernel/tests/test_migrations_all.py` `EXPECTED_RELATIONS` gets one line.
 - **Roles:** `READ_TENDERS | {"legal_admin"}` reads. `afi_agent`, `dalila_admin` and `super_admin` get 403, and no
@@ -690,7 +829,12 @@ Note for U3 and U5: the store callback is named `resolve` (not `decide`), becaus
   - `app/cli.py`, `README.md` (U7);
   - `kernel/config.py`, `kernel/tests/test_config.py`, `conftest.py`, `.env.example` (U5);
   - `kernel/tests/test_migrations_all.py` (U3).
-- **PR #114** fixes the same pinned settings set. Whichever lands second adds its field names to the other's set.
+- **PR #114** is merged (`c496e7a`). U5 appends `"legal_store"` to the pinned set it fixed.
+- **Concurrent #50 branch:**
+  - It adds two `LITERAL_MATRIX` entries and `+ 2` on the count line of `app/tests/test_access.py`, two lines in
+    `app/access.py`, and route rows in `README.md`.
+  - It does not touch `app/api.py`, `kernel/config.py` or `kernel/tests/test_migrations_all.py`.
+  - Merge order is free. The second branch keeps both sets of additions.
 - **Events and jobs:** none. No Celery job, no event published.
 - **Screens:** none (#49). `web/` does not call `/legal` (checked: no fetch, no type).
 
@@ -716,9 +860,12 @@ Note for U3 and U5: the store callback is named `resolve` (not `decide`), becaus
    - `rassed import-legal modules/proc_legal/tests/fixtures/*.yaml --fictitious` prints one report per file
      (`indexed=false` on this machine, since there is no local `bge-m3`);
    - rerun it: every status is `unchanged`;
-   - `curl` with a `legal_admin` session `GET /legal/texts/fictif-decret-achats/articles/1` returns `fr` and `ar`,
-     version, effective date and `fictitious: true`;
-   - `GET /legal/search?q=...` returns 503 without an embedder, or verbatim cited hits with one;
+   - `curl` with a `legal_admin` session `GET /legal/texts/fictif-decret-achats/articles/50?version=v1` returns both
+     `fr` and `ar` text, version `v1`, effective date and `fictitious: true`;
+   - separately, `GET /legal/texts/fictif-decret-achats/articles/50` (no version) resolves `v2`, returns the French
+     text and lists `ar` in `missing_languages`;
+   - `GET /legal/search?q=...` returns 503 (`index_incomplete`) on this machine without an embedder, or verbatim cited
+     hits of the current versions with one;
    - `GET /health/proc_legal` shows `corpus: "fictitious_only"`.
 3. Regressions to watch after merge: `/health` turning degraded (a store failure, never an empty corpus), and the
    access matrix count.
@@ -735,4 +882,65 @@ Note for U3 and U5: the store callback is named `resolve` (not `decide`), becaus
 
 ## Design review
 
-To be filled in by the planner after the Codex audit and red team.
+Round 1 (the only round), Codex `gpt-6.1-sol` at effort `max`, read-only, on commit `e0a8b5f`. The decision-maker
+ruled on the findings; the rulings are applied as written.
+
+- **Audit verdict:** SOUND WITH FIXES.
+- **Red team verdict:** SOUND WITH FIXES.
+
+**Raised and fixed**
+
+1. **A populated but unindexed corpus would answer `[]`, not 503** (audit major, red team major).
+   - What was wrong: retrieval returns `[]` for an empty collection (`retrieval/service.py:155`), so the old wrapper
+     could never raise, and `test_no_embedder_keeps_version_unindexed` contradicted the code.
+   - The plan now says: search computes its covered set and raises `SearchUnavailable("index_incomplete")` from
+     proc_legal's own `indexed_at` state before any index call. An empty covered set still returns `[]`.
+   - Where: Approach § Search steps 1 and 2; G16 with three tests (service, real retrieval, route).
+2. **Older versions could crowd out the current one** (red team major).
+   - What was wrong: the version filter ran after the candidate cap.
+   - Evidence that retrieval can filter inside its query: `metadata @> CAST(:filters AS jsonb)` at
+     `retrieval/adapters/sql.py:167`, and `bool` metadata at `retrieval/contract.py:20`.
+   - The plan now says:
+     - every indexed document carries `metadata.current`;
+     - indexing rebuilds a whole `(text_id, language)` in one `retrieval.index` call, so `current` moves atomically
+       (`adapters/sql.py:288-315`);
+     - a default search filters `current=true` inside retrieval;
+     - the rebuild runs under a per-text index lock and reads state after taking it, so concurrent imports converge;
+     - if too few hits survive the check, one refetch at `MAX_K`.
+   - Where: G17 (five identical versions, `k=1`, current hit returned) with a real-retrieval test and a memory test;
+     G21 for the flip and the lock.
+3. **NUL and lone surrogates escaped validation and could abort the CLI loop** (red team major).
+   - The plan now says:
+     - every string of a source is checked in the `LegalSource`/`SourceArticle` validators →
+       `SourceRefused("unsupported_character")`, which does not echo text;
+     - the loader maps YAML errors and unreadable files to typed refusals;
+     - the CLI wraps each file in its own `try`, prints a class name only for an unexpected exception, continues, and
+       exits 2.
+   - Where: G18 and G19, with tests in `test_contract.py`, `test_sources.py` and `test_cli_import_legal.py`.
+4. **A version with no indexable article stayed unindexed forever** (red team minor).
+   - What was wrong: retrieval refuses `index([])` (`retrieval/service.py:96`).
+   - The plan now says: `RetrievalIndex.index` returns `None` without a call, and the rebuild marks the versions
+     indexed with model `none`.
+   - Where: G20.
+5. **The smoke check could not show both languages** (audit minor). Verification now looks up article `50` at
+   `version=v1` (both languages), and separately checks that the default lookup resolves the French-only `v2` and
+   lists Arabic as missing.
+6. **Stale evidence.** The empty-collection line was cited as `retrieval/service.py:205-207`; it is `:155`. The
+   `test_config.py` note is updated for merged PR #114. The concurrent #50 edits to `test_access.py`, `access.py` and
+   `README.md` are recorded under Interaction surface.
+
+**Raised and rejected**
+
+- **Unit sizes** (audit minor: U2 lists 8 files, U3 7, U5 6). Kept as they are, per the decision-maker's ruling 6:
+  - U2's extra files are four small YAML fixtures;
+  - U3's extra file is a one-line edit to `test_migrations_all.py`;
+  - U5's extras are one-line, append-only edits to `kernel/config.py`, `test_config.py`, `conftest.py` and
+    `.env.example`.
+  Each unit still reads well under fifteen files. Splitting them would add a wave and shared-file edges without making
+  any unit easier to hold in one context.
+
+**Could not be checked**
+
+- Both runs could not execute the proposed migrations, SQL concurrency, routes or tests, because none of them exist
+  yet.
+- The audit ran `lint-imports --no-cache` on the current tree: all three contracts passed.
