@@ -135,3 +135,36 @@ def test_catalogue_tools_say_no_written_source(world):
     for result in (contract.check_incentives(zone_code=ZONE), contract.qualify_project(zone_code=ZONE)):
         assert result.empty_reason == "no_written_source" and result.evaluations == []
         assert result.sources and result.data_version is not None
+
+
+def test_map_reads_on_synthetic_data(world):
+    markers = contract.zone_markers()
+    assert [marker.code for marker in markers.zones] == [1, 3, 4, 5, 7, 8]  # zones 2 and 6 are hidden
+    by_code = {marker.code: marker for marker in markers.zones}
+    assert by_code[1].centre is not None and by_code[1].centre_status == "ok"
+    assert (by_code[3].centre, by_code[3].centre_status) == (None, "missing")
+    assert (by_code[4].centre, by_code[4].centre_status) == (None, "unparsable")
+    assert markers.data_version.run_id == world.run_id
+
+    zone_map = contract.zone_map(zone_code=ZONE)
+    assert zone_map.outline is not None and zone_map.outline.status == "ok"
+    assert zone_map.outline.geometry["type"] == "MultiPolygon"
+    assert zone_map.sheet.code == ZONE and zone_map.sheet.data_version == zone_map.data_version
+
+    lots = contract.zone_lots(zone_code=ZONE)
+    by_lot = {lot.lot_id: lot for lot in lots.lots}
+    assert len(by_lot) == 8  # lots 1, 2, 7, 8, 9, 10, 11, 12
+    assert [len(by_lot[lot_id].footprints) for lot_id in (1, 2, 11, 12)] == [1, 1, 0, 0]
+    assert [lot.state_code for lot in lots.lots] == [2] * 8
+    assert all(lot.code_meanings == "undocumented" for lot in lots.lots)
+    assert [shape.sources[0].value for shape in lots.unmatched_footprints] == ["5"]
+    assert sum(len(lot.footprints) for lot in lots.lots) + len(lots.unmatched_footprints) == 7
+
+    empty = contract.zone_lots(zone_code=3)
+    assert empty.lots == []
+    assert [shape.sources[0].value for shape in empty.unmatched_footprints] == ["Z9"]
+
+    detail = contract.lot_detail(lot_id=LOT)
+    assert detail.proximity.scope == "zone" and detail.proximity.zone_code == ZONE
+    assert detail.data_version == detail.sheet.data_version == detail.proximity.data_version
+    assert detail.data_version.run_id == world.run_id
