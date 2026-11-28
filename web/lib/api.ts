@@ -56,3 +56,29 @@ export async function apiPost<T>(path: string, body: unknown): Promise<PostResul
   if (!res.ok) return { ok: false, status: res.status };
   return { ok: true, data: (await res.json()) as T };
 }
+
+export type BinaryResult =
+  | { ok: true; body: ArrayBuffer; contentType: string; disposition: string | null }
+  | { ok: false; status: number };
+
+/** GET a file from the platform API on the server, bytes unchanged. Status 0 means the API could not be reached. */
+export async function apiGetBinary(path: string): Promise<BinaryResult> {
+  const { url, headers } = await target(path);
+  let res: Response;
+  try {
+    res = await fetch(url, { cache: "no-store", headers });
+  } catch {
+    return { ok: false, status: 0 };
+  }
+  if (!res.ok) return { ok: false, status: res.status };
+  try {
+    return {
+      ok: true,
+      body: await res.arrayBuffer(),
+      contentType: res.headers.get("content-type") ?? "application/octet-stream",
+      disposition: res.headers.get("content-disposition"),
+    };
+  } catch {
+    return { ok: false, status: 0 };
+  }
+}
