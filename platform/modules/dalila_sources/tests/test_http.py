@@ -138,7 +138,7 @@ def test_audit_failure_is_503(client, monkeypatch):
     monkeypatch.setattr(contract, "decide_document", fake)
     response = client.post("/dalila/sources/documents/d1/decision", json={"decision": "confirmed"})
     assert response.status_code == 503
-    assert response.json()["detail"] == "Décision non enregistrée : journal d'audit indisponible."
+    assert response.json()["detail"] == "Décision non enregistrée."
     assert SECRET not in response.text
 
 

@@ -18,6 +18,7 @@ from modules.dalila_sources.contract import (
     IndexOutcome,
     SourceStatus,
     SourcesError,
+    check_reviewer,
 )
 from modules.dalila_sources.indexing import (
     GuardsRedactor,
@@ -71,8 +72,7 @@ def decide_document(document_id: str, decision: str, decided_by: str, *, store: 
                     _after_commit: Callable[[], None] | None = None) -> DecisionResult:
     if decision not in ("confirmed", "rejected"):
         raise ValueError("decision must be 'confirmed' or 'rejected'")
-    if not decided_by or not decided_by.strip():
-        raise ValueError("decided_by is required")
+    check_reviewer(decided_by)
     store = store if store is not None else default_store()
     at = now()
 

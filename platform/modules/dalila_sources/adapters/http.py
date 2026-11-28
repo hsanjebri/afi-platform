@@ -75,4 +75,4 @@ def decide_document(document_id: str, body: DecisionIn, request: Request) -> Dec
     except DecisionConflict as exc:
         raise HTTPException(409, {"code": exc.reason, "message": _CONFLICT_MESSAGES[exc.reason]}) from None
     except DecisionNotRecorded:
-        raise HTTPException(503, "Décision non enregistrée : journal d'audit indisponible.") from None
+        raise HTTPException(503, "Décision non enregistrée.") from None

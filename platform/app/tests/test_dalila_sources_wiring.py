@@ -39,10 +39,18 @@ def test_decision_takes_the_reviewer_from_the_session(monkeypatch):
 
     monkeypatch.setattr(sources_http.contract, "decide_document", fake)
     client, user = signed_in_client(app, monkeypatch, ["dalila_admin"])
-    r = client.post("/dalila/sources/documents/d-1/decision", json={"decision": "confirm", "decided_by": "someone-else"})
-    assert r.status_code in (404, 422)
-    if r.status_code == 404:
-        assert seen == [("d-1", "confirm", user.id)]
+    r = client.post("/dalila/sources/documents/d-1/decision", json={"decision": "confirmed"})
+    assert r.status_code == 404
+    assert seen == [("d-1", "confirmed", user.id)]
+
+
+def test_decision_body_cannot_name_the_reviewer(monkeypatch):
+    seen: list[tuple] = []
+    monkeypatch.setattr(sources_http.contract, "decide_document", lambda *args: seen.append(args))
+    client, _ = signed_in_client(app, monkeypatch, ["dalila_admin"])
+    r = client.post("/dalila/sources/documents/d-1/decision",
+                    json={"decision": "confirmed", "decided_by": "someone-else"})
+    assert r.status_code == 422 and seen == []
 
 
 def test_health_route_lists_module():

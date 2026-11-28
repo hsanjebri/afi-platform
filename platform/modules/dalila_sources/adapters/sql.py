@@ -492,4 +492,5 @@ class SqlSourcesStore:
             self._withdraw_if_current_and_not_ready(conn, doc, src, new_state)
             if self._fail_commit:
                 raise RuntimeError("commit failed")
-        return self.get_document(doc_uuid)
+            # Read back inside the transaction: nothing after the commit may turn a committed decision into a failure.
+            return self._detail(conn, doc_uuid)
