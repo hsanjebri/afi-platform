@@ -8,22 +8,27 @@ TEXTS: dict[str, dict[str, str]] = {
     "fallback": {
         "fr": "Voici la réponse établie par le code à partir des données des marchés.",
         "ar": "هذا هو الجواب الذي أعده النظام آليا انطلاقا من بيانات الصفقات.",
+        "en": "Here is the answer established by the code from the tender data.",
     },
     "no_model": {
         "fr": "Pas de modèle local disponible ; voici les marchés à risque établis par le code.",
         "ar": "لا يوجد نموذج محلي متاح ؛ هذه هي الصفقات المعرضة للخطر كما أعدها النظام آليا.",
+        "en": "No local model is available; here are the tenders at risk established by the code.",
     },
     "rejected": {
         "fr": "La rédaction proposée n'a pas pu être vérifiée ; voici la réponse établie par le code.",
         "ar": "تعذّر التحقق من الصياغة المقترحة ؛ هذا هو الجواب الذي أعده النظام آليا.",
+        "en": "The proposed wording could not be validated by the check; here is the answer established by the code.",
     },
     "data_unavailable": {
         "fr": "Les données des marchés sont indisponibles.",
         "ar": "بيانات الصفقات غير متاحة.",
+        "en": "The tender data is unavailable.",
     },
     "draft_prepared": {
         "fr": "Le projet de relance est prêt, « projet à valider » : une personne doit le valider, rien n'est envoyé.",
         "ar": "تم إعداد مشروع تذكير « مشروع للمصادقة » : يجب أن يصادق عليه شخص، ولم يُرسل أي شيء.",
+        "en": "The reminder draft is ready, draft to be validated: a person must validate it, nothing is sent.",
     },
 }
 HEADER_KEYS = ("fallback", "no_model", "rejected")

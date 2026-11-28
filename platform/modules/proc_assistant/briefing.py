@@ -26,34 +26,42 @@ TOPIC_QUESTIONS: dict[str, dict[str, str]] = {
     "at_risk": {
         "fr": "Quels sont les lots à risque ?",
         "ar": "ما هي الأقساط المعرضة للخطر ؟",
+        "en": "Which lots are at risk?",
     },
     "tender": {
         "fr": "Quelle est la situation de ce marché ?",
         "ar": "ما هي وضعية هذه الصفقة ؟",
+        "en": "What is the status of this tender?",
     },
     "save_tender": {
         "fr": "Que faire pour sauver ce marché ?",
         "ar": "ماذا يمكن فعله لإنقاذ هذه الصفقة ؟",
+        "en": "What can be done to save this tender?",
     },
     "save_all": {
         "fr": "Que faire pour sauver les marchés à risque ?",
         "ar": "ماذا يمكن فعله لإنقاذ الصفقات المعرضة للخطر ؟",
+        "en": "What can be done to save the tenders at risk?",
     },
     "schedule": {
         "fr": "Quel est le calendrier des commissions d'évaluation ?",
         "ar": "ما هو جدول لجان التقييم ؟",
+        "en": "What is the schedule of the evaluation commissions?",
     },
     "what_if": {
         "fr": "Que se passe-t-il si la durée d'évaluation est réduite ?",
         "ar": "ماذا يحدث إذا قُلّصت مدة التقييم ؟",
+        "en": "What happens if the evaluation duration is reduced?",
     },
     "alerts": {
         "fr": "Quelles sont les alertes en cours ?",
         "ar": "ما هي التنبيهات الحالية ؟",
+        "en": "What are the current alerts?",
     },
     "portfolio": {
         "fr": "Quel est l'état du portefeuille des marchés ouverts ?",
         "ar": "ما هي حالة محفظة الصفقات المفتوحة ؟",
+        "en": "What is the status of the portfolio of open tenders?",
     },
     "execution_status": {
         "fr": "Quelle est la situation d'exécution de ce marché ?",
@@ -62,8 +70,8 @@ TOPIC_QUESTIONS: dict[str, dict[str, str]] = {
 }
 
 _LINE_LABELS = {
-    "summary": {"fr": "Synthèse", "ar": "الخلاصة"},
-    "items.line": {"fr": "Élément", "ar": "العنصر"},
+    "summary": {"fr": "Synthèse", "ar": "الخلاصة", "en": "Summary"},
+    "items.line": {"fr": "Élément", "ar": "العنصر", "en": "Item"},
 }
 
 
@@ -145,42 +153,53 @@ REMINDER_HELP = {
            "Elle reste à l'état de projet à valider par les personnes habilitées, et rien n'est envoyé."),
     "ar": ("لا يُعدّ التذكير إلا بطلب صريح يخص تنبيها محددا. "
            "ويبقى مشروعا يجب أن يصادق عليه شخص ولا يُرسل أي شيء."),
+    "en": ("The reminder is prepared only on an explicit request about the alert concerned. "
+           "It stays a draft to be validated by the authorised people, and nothing is sent."),
 }
 DRAFT_FAILED = {
     "fr": "Le projet de relance n'a pas pu être préparé ; rien n'a été créé.",
     "ar": "تعذّر إعداد مشروع التذكير ولم يُنشأ شيء.",
+        "en": "The reminder draft could not be prepared; nothing was created.",
 }
 OUT_OF_SCOPE = {
     "fr": ("Cette question est hors du périmètre de cet assistant : "
            "il présente la situation des marchés, leurs risques, les alertes et les actions possibles."),
     "ar": ("هذا السؤال خارج نطاق هذا المساعد : "
            "فهو يعرض وضعية الصفقات ومخاطرها والتنبيهات والإجراءات الممكنة."),
+    "en": ("This question is outside the scope of this assistant: "
+           "it presents the status of the tenders, their risks, the alerts and the possible actions."),
 }
 
 TEXTS: dict[str, dict[str, str]] = {
     "fallback_header": {
         "fr": "Je n'ai pas pu rédiger une réponse fiable. Voici les éléments établis par le code :",
         "ar": "تعذّر عليّ صياغة جواب موثوق. هذه هي العناصر التي أعدها النظام آليا :",
+        "en": "I could not write a reliable answer. Here are the elements established by the code:",
     },
     "needs_input": {
         "fr": "Il manque une information pour répondre : indiquez le numéro du marché ou la durée demandée dans votre question.",
         "ar": "تنقص معلومة للإجابة : اذكروا رقم الصفقة أو المدة المطلوبة في سؤالكم.",
+        "en": "Information is missing to answer: state the tender number or the requested duration in your question.",
     },
     "unavailable": {
         "fr": "Le service de réponse est momentanément indisponible. Réessayez plus tard.",
         "ar": "خدمة الإجابة غير متاحة مؤقتا. أعيدوا المحاولة لاحقا.",
+        "en": "The answering service is temporarily unavailable. Try again later.",
     },
     "tool_failed": {
         "fr": "Les données des marchés sont indisponibles : je n'ai pas pu répondre à cette question.",
         "ar": "بيانات الصفقات غير متاحة : تعذّر عليّ الجواب عن هذا السؤال.",
+        "en": "The tender data is unavailable: I could not answer this question.",
     },
     "refused": {
         "fr": "Cette demande ne peut pas être traitée dans les conditions actuelles.",
         "ar": "لا يمكن معالجة هذا الطلب في الظروف الحالية.",
+        "en": "This request cannot be processed under the current conditions.",
     },
     "fact_label": {
         "fr": "Élément",
         "ar": "العنصر",
+        "en": "Item",
     },
 }
 
@@ -207,6 +226,18 @@ _PROMPT_AR = (
     "المخاطر محاكاة : لا تسمّها أبدا مقاسة ولا مثبتة. "
     "أنت تُعدّ وشخص يقرّر : لا تقرّر ولا تعتمد ولا تعلن شيئا."
 )
+_PROMPT_EN = (
+    "You are the Director General's summary assistant for the follow-up of public tenders. "
+    "The lines and the summary are provided as tokens: you write only the words around them. "
+    "Place each token once, without changing it. "
+    "Never write a number, a count, a unit or a quantity in words. "
+    "Never write \"a\", \"an\" or \"one\" before a counted thing. "
+    "Never write a word like \"several\", \"all\", \"none\", \"each\", \"some\" or \"many\". "
+    "Never write a word between two tokens: separate them with a line break. "
+    "The counts are in the summary token: do not repeat them. "
+    "The risks are simulated: never call them measured or observed. "
+    "You prepare, a person decides: do not decide, approve or announce anything."
+)
 _PROMPT_AEB = (
     " اكتب الجواب بالدارجة التونسية بالحروف العربية، وبجمل قصيرة."
 )
@@ -219,11 +250,15 @@ def _system_prompt(reply_language: str) -> str:
         return _PROMPT_FR
     if reply_language == "ar":
         return _PROMPT_AR
-    return _PROMPT_AR + _PROMPT_AEB
+    if reply_language == "en":
+        return _PROMPT_EN
+    if reply_language == "aeb":
+        return _PROMPT_AR + _PROMPT_AEB
+    raise ValueError("unknown reply language")
 
 
 def build_spec(reply_language: ReplyLanguage, topic: BriefingTopic | None = None) -> AgentSpec:
-    """The briefing agent. `reply_language` is `fr`, `ar` or `aeb` (Tunisian prompt, graph language `ar`).
+    """The briefing agent. `reply_language` is `fr`, `ar`, `en` or `aeb` (Tunisian prompt, graph language `ar`).
     With a `topic`, the spec holds only that route, so code routes without a model."""
     if reply_language not in get_args(ReplyLanguage):
         raise ValueError("unknown reply language")

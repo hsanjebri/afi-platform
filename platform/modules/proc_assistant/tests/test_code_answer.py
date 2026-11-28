@@ -1,8 +1,9 @@
 """The code answer: header, summary and one bullet per line; rebuilt from tool facts."""
 import pytest
 
-from modules.agent.contract import Fact
+from modules.agent.contract import Fact, alphabet_problems
 from modules.proc_assistant import code_answer
+from modules.proc_assistant.grounding import grounding_problems
 from modules.proc_assistant.code_answer import HEADER_KEYS, TEXTS, output_from_facts, render
 from modules.proc_assistant.tools import BriefingLine, BriefingOutput
 
@@ -17,24 +18,32 @@ def fact(n, display, path, source="tool"):
                 tool="lots_at_risk" if source == "tool" else None, path=path if source == "tool" else None)
 
 
-def test_every_text_has_both_languages():
+def test_every_text_has_three_languages():
     assert set(TEXTS) == {"fallback", "no_model", "rejected", "data_unavailable", "draft_prepared"}
     for key, by_language in TEXTS.items():
-        assert by_language["fr"].strip() and by_language["ar"].strip(), key
+        assert set(by_language) == {"fr", "ar", "en"}, key
+        assert all(text.strip() for text in by_language.values()), key
     assert "pas de modèle local disponible" in TEXTS["no_model"]["fr"].lower()
     assert "projet à valider" in TEXTS["draft_prepared"]["fr"]
+    assert "draft to be validated" in TEXTS["draft_prepared"]["en"]
     assert set(HEADER_KEYS) == {"fallback", "no_model", "rejected"}
 
 
-@pytest.mark.parametrize("language", ["fr", "ar", "aeb"])
+@pytest.mark.parametrize("language", ["fr", "ar", "aeb", "en"])
 @pytest.mark.parametrize("header_key", HEADER_KEYS)
 def test_render_header_summary_and_bullets(language, header_key):
     text = render(OUTPUT, language, header_key)
     lines = text.split("\n")
-    lang = "fr" if language == "fr" else "ar"
+    lang = {"fr": "fr", "en": "en"}.get(language, "ar")
     assert lines[0] == TEXTS[header_key][lang]
     assert lines[1] == OUTPUT.summary
     assert lines[2:] == [f"• {item.line}" for item in OUTPUT.items]
+
+
+def test_every_english_text_is_grounded_and_in_the_alphabet():
+    for key, by_language in TEXTS.items():
+        assert grounding_problems(by_language["en"], []) == [], key
+        assert alphabet_problems(by_language["en"]) == [], key
 
 
 def test_render_without_header_and_without_items():

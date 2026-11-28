@@ -5,10 +5,11 @@ from typing import get_args
 
 import pytest
 
-from modules.agent.contract import FORBIDDEN_TOOL_WORDS, TEXT_KEYS, AgentSpec
+from modules.agent.contract import FORBIDDEN_TOOL_WORDS, TEXT_KEYS, AgentSpec, alphabet_problems
 from modules.proc_assistant import briefing
 from modules.proc_assistant.briefing import TOPIC_QUESTIONS, build_spec
 from modules.proc_assistant.contract import BriefingTopic, ReplyLanguage
+from modules.proc_assistant.grounding import grounding_problems
 
 LANGUAGES = get_args(ReplyLanguage)
 TOPICS = get_args(BriefingTopic)
@@ -54,7 +55,7 @@ def test_topic_gives_exactly_its_route(topic):
 def test_every_route_but_the_fixed_replies_has_exactly_one_tool():
     for route in build_spec("fr").routes:
         if route.name in ("reminder_help", "out_of_scope"):
-            assert route.tools == [] and set(route.reply) == {"fr", "ar"}
+            assert route.tools == [] and set(route.reply) == {"fr", "ar", "en"}
         else:
             assert len(route.tools) == 1 and route.reply is None
 
@@ -97,29 +98,51 @@ def test_no_model_visible_text_holds_a_digit():
         assert not any(_has_digit(t) for t in by_language.values())
 
 
-def test_texts_cover_every_key_in_both_languages():
+def test_texts_cover_every_key_in_three_languages():
     spec = build_spec("fr")
     assert set(spec.texts) == set(TEXT_KEYS)
-    assert all({"fr", "ar"} <= set(v) for v in spec.texts.values())
+    assert all({"fr", "ar", "en"} <= set(v) for v in spec.texts.values())
 
 
-def test_topic_questions_cover_every_topic_in_both_languages():
+def test_topic_questions_cover_every_topic_in_three_languages():
     assert set(TOPIC_QUESTIONS) == set(TOPICS)
-    assert all(set(v) == {"fr", "ar"} for v in TOPIC_QUESTIONS.values())
+    assert all(set(v) == {"fr", "ar", "en"} for v in TOPIC_QUESTIONS.values())
+
+
+def test_line_labels_cover_every_key_in_three_languages():
+    assert set(briefing._LINE_LABELS) == {"summary", "items.line"}
+    for key, by_language in briefing._LINE_LABELS.items():
+        assert {"fr", "ar", "en"} <= set(by_language), key
+        assert all(by_language[lang].strip() for lang in ("fr", "ar", "en")), key
+        assert alphabet_problems(by_language["en"]) == [], key
+
+
+def test_english_texts_are_grounded():
+    spec = build_spec("en")
+    texts = [by_language["en"] for by_language in [*spec.texts.values(), briefing.REMINDER_HELP,
+                                                    briefing.DRAFT_FAILED, briefing.OUT_OF_SCOPE]]
+    assert len(texts) == len(spec.texts) + 3
+    for text in texts:
+        assert grounding_problems(text, []) == [], text
+        assert alphabet_problems(text) == [], text
 
 
 def test_prompt_follows_the_language_and_tunisian_asks_for_arabic_script():
-    fr, ar, aeb = (build_spec(language).system_prompt for language in LANGUAGES if language in ("fr", "ar", "aeb"))
+    fr, ar, aeb, en = (build_spec(language).system_prompt for language in ("fr", "ar", "aeb", "en"))
     assert "jeton" in fr and "simulés" in fr
+    assert en == briefing._PROMPT_EN and "token" in en and "simulated" in en
+    assert '"an"' in en and '"several"' in en and '"many"' in en
+    assert en not in (fr, ar, aeb)
     assert aeb.startswith(ar) and aeb != ar
     assert "التونسية" in aeb and "التونسية" not in ar
 
 
 def test_unknown_language_or_topic_is_refused():
     with pytest.raises(ValueError):
-        build_spec("en")
+        build_spec("de")
     with pytest.raises(ValueError):
         build_spec("fr", "award")
+    assert build_spec("en").system_prompt
 
 
 def test_task_constants():
