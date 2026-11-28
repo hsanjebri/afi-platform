@@ -4,7 +4,7 @@ import { useActionState, useId } from "react";
 import { useTranslations } from "next-intl";
 import { BriefingReply } from "@/components/rassed/briefing-reply";
 import type { AppLocale } from "@/i18n/routing";
-import { documentHref, QUESTION_MAX, SUGGESTIONS } from "@/lib/briefing";
+import { documentHref, QUESTION_MAX, offersSynthesis, SUGGESTIONS } from "@/lib/briefing";
 import { ask, prepareSynthesis, type AskState, type SynthesisState } from "./actions";
 
 const INITIAL_ASK: AskState = { view: null, error: null, question: "" };
@@ -13,16 +13,27 @@ const INITIAL_SYNTHESIS: SynthesisState = { draft: null, error: null };
 type Translate = (key: string, values?: Record<string, string | number>) => string;
 
 /** The question form, the reply and, for the roles that may, the synthesis draft. Reply text is shown as written by the API. */
-export function BriefingForm({ locale, canPrepare }: { locale: AppLocale; canPrepare: boolean }) {
+export function BriefingForm({
+  locale,
+  canPrepare,
+  initialAsk = INITIAL_ASK,
+  initialSynthesis = INITIAL_SYNTHESIS,
+}: {
+  locale: AppLocale;
+  canPrepare: boolean;
+  /** Starting states, only set by tests; the page leaves them out. */
+  initialAsk?: AskState;
+  initialSynthesis?: SynthesisState;
+}) {
   const t = useTranslations("briefing") as unknown as Translate;
-  const [state, action, pending] = useActionState<AskState, FormData>(ask, INITIAL_ASK);
+  const [state, action, pending] = useActionState<AskState, FormData>(ask, initialAsk);
   const [synthesis, synthesisAction, preparing] = useActionState<SynthesisState, FormData>(
     prepareSynthesis,
-    INITIAL_SYNTHESIS,
+    initialSynthesis,
   );
   const questionId = useId();
   const view = state.view;
-  const showSynthesis = canPrepare && view !== null && view.kind !== "unavailable";
+  const showSynthesis = canPrepare && offersSynthesis(view);
 
   return (
     <div className="assistant">

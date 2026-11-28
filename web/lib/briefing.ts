@@ -174,3 +174,8 @@ export function replyView(reply: BriefingReply): ReplyView {
 export function documentHref(id: number): string {
   return `/api/drafts/${id}/document`;
 }
+
+/** The synthesis can follow a reply that exists and is not « unavailable ». */
+export function offersSynthesis(view: ReplyView | null): boolean {
+  return view !== null && view.kind !== "unavailable";
+}

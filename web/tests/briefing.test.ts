@@ -15,6 +15,7 @@ import {
   isDraftSummary,
   isSuggestionTopic,
   replyView,
+  offersSynthesis,
   synthesisError,
   type BriefingReply,
 } from "@/lib/briefing";
@@ -177,5 +178,14 @@ describe("draft summary and href", () => {
 
   it("builds the download href", () => {
     expect(documentHref(12)).toBe("/api/drafts/12/document");
+  });
+});
+
+describe("offersSynthesis", () => {
+  it("is true after an answer or a note, false after unavailable or nothing", () => {
+    expect(offersSynthesis({ kind: "answer", caption: "code", blocks: [] })).toBe(true);
+    expect(offersSynthesis({ kind: "note", text: "x" })).toBe(true);
+    expect(offersSynthesis({ kind: "unavailable", text: "" })).toBe(false);
+    expect(offersSynthesis(null)).toBe(false);
   });
 });

@@ -101,6 +101,13 @@ describe("ask", () => {
     }
   });
 
+  it("a well-formed 2xx with an unknown outcome shows unavailable", async () => {
+    respond = () => json({ text: "x", outcome: "weird", model_written: true });
+    expect((await ask(INITIAL_ASK, form({ topic: "at_risk" }))).view).toEqual({ kind: "unavailable", text: "" });
+    respond = () => json({ text: "x", outcome: "answered", model_written: "yes" });
+    expect((await ask(INITIAL_ASK, form({ topic: "at_risk" }))).view).toEqual({ kind: "unavailable", text: "" });
+  });
+
   it("a body of the wrong shape, a 5xx and an unreachable API show unavailable", async () => {
     respond = () => json({ hello: "world" });
     expect((await ask(INITIAL_ASK, form({ topic: "at_risk" }))).view?.kind).toBe("unavailable");
