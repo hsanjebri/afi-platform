@@ -15,7 +15,7 @@ TOPICS = get_args(BriefingTopic)
 TOOL_OF_ROUTE = {
     "at_risk": "lots_at_risk", "tender": "tender_status", "save_tender": "save_tender_options",
     "save_all": "save_all_options", "schedule": "commission_schedule", "what_if": "what_if_evaluation",
-    "alerts": "current_alerts", "portfolio": "open_portfolio",
+    "alerts": "current_alerts", "portfolio": "open_portfolio", "execution_status": "execution_status",
 }
 
 
@@ -38,9 +38,9 @@ def test_full_spec_routes_in_order():
     assert {r.name: r.tools for r in spec.routes if r.tools} == {t: [n] for t, n in TOOL_OF_ROUTE.items()}
 
 
-def test_the_eight_topics_map_to_routes():
+def test_the_nine_topics_map_to_routes():
     assert set(TOPICS) == set(TOOL_OF_ROUTE)
-    assert len(TOPICS) == 8
+    assert len(TOPICS) == 9
     assert {r.name for r in build_spec("fr").routes} >= set(TOPICS)
 
 
@@ -66,11 +66,13 @@ def test_no_tool_name_holds_a_forbidden_word():
 
 def test_every_tool_is_confidential_and_read_only():
     tools = build_spec("fr").tools
-    assert len(tools) == 8
+    assert len(tools) == 9
     for tool in tools:
         assert tool.level == "confidential"
         assert tool.effect == "read"
-        assert tool.context_params == ["language"]
+        # the execution tool reads its figures from the context, filled by code (#159): the model binds none
+        assert tool.context_params == (list(briefing.EXECUTION_CONTEXT) if tool.name == "execution_status"
+                                       else ["language"])
         assert tool.opaque_fields == ["summary", "items.line"]
         assert tool.required_fields == ["summary", "items.line"]
         assert tool.units == {}

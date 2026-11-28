@@ -55,6 +55,26 @@ Les risques simulés gardent l'étiquette « simulé » dans leur ligne et dans 
 - G15. Les lignes de pistes en arabe et en tunisien portent la date ou le nombre de jours de chaque action.
 - G16. La langue de la réponse suit la question (français, arabe, tunisien en écriture arabe, arabizi).
 
+## Mémoire de conversation
+
+Une question peut porter un `conversation_id` (22 caractères, généré par le serveur ; un identifiant inconnu,
+expiré, ou d'un autre utilisateur donne une conversation neuve avec un nouvel identifiant). L'état retenu
+(`proc_conversation`) ne contient que des références : marché, route, durée en jours, langue demandée. Jamais de
+texte, de montant, de nom ni d'estimation. `memory.converse` encadre `_ask` et n'appelle aucun modèle.
+
+- Un suivi (« ce même marché », « non, je voulais dire… », « et… ») hérite de la référence mémorisée, et une
+  correction reprend la route. Un seul nombre hérité par tour, choisi par la route : durée pour `what_if`, marché
+  sinon. Il est ajouté à la question en chiffres seuls, ` (12)` : les modèles ne voient qu'un jeton. Si la question
+  contient déjà cette valeur, rien n'est ajouté et ce nombre ne compte que s'il porte son propre indice.
+- Un suivi sans marché mémorisé, un nombre nu (« Non, le 15 ») ou un montant (« Non, 5000 DT ») sont demandés sans
+  appeler l'agent (`needs_input`, état inchangé). Un numéro d'article n'est jamais ambigu.
+- Garde de liaison : sur un suivi, l'appel d'outil exécuté ne doit avoir lié qu'un nombre indiqué dans la question
+  ou le chiffre ajouté (repéré par son affichage exact, jamais par l'ordre des faits) ; sinon la réponse est
+  remplacée par `needs_input` et l'état reste inchangé.
+- Références prouvées : le marché retenu est celui que l'outil a réellement utilisé, indiqué ou hérité ; un nombre
+  non indiqué l'efface ; un montant laisse tout l'état inchangé. Même règle pour la durée sur `what_if`.
+- Un échec de la mémoire ne fait jamais échouer une question. La relance (reminder) ne porte aucune conversation.
+
 ## Résultats de `brief`
 
 `answered` (texte du modèle, contrôlé), `code_answer` (réponse bâtie par le code), `needs_input`, `out_of_scope`,

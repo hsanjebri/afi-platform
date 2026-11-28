@@ -209,6 +209,63 @@ def _opening_minutes(doc, f: dict) -> None:
     doc.add_paragraph(BLANK)
 
 
+SYNTHESIS_SCOPE_NOTE = ("Risques simulés par la plateforme (Monte Carlo), ce ne sont pas des mesures. Document "
+                        "préparé par Rassed : rien n'est envoyé ni signé sans validation par une personne.")
+
+
+def _more(k: int) -> str:
+    return f"+ {k} autre" + ("s" if k > 1 else "")
+
+
+def _dg_synthesis(doc, f: dict) -> None:
+    doc.add_paragraph(f"Situation au {_date_fr(f['as_of'])}")
+    doc.add_paragraph(f"Lots ouverts : {f['open_lots']} ; lots critiques : {f['critical_total']} ; "
+                      f"alertes en cours : {f['alerts_total']} dont urgentes : {f['alerts_urgent']}.")
+    doc.add_paragraph("Lots critiques")
+    if f["critical"]:
+        table = doc.add_table(rows=1, cols=4)
+        for cell, name in zip(table.rows[0].cells, ("Lot", "Risque", "J120", "Étape bloquante")):
+            cell.text = name
+        for lot in f["critical"]:
+            risk = lot["risk_display"] + (" — offres expirées" if lot["expired"] else "")
+            values = (lot["lot"], risk, _date_fr(lot["j120"]), lot["step"])
+            for cell, value in zip(table.add_row().cells, values):
+                cell.text = value
+    else:
+        doc.add_paragraph("Aucun lot critique.")
+    if f["not_listed"]:
+        doc.add_paragraph(f"Non listés : {f['not_listed']}")
+    if f["uncomputed_total"]:
+        shown = f["uncomputed"]
+        line = "Risque non calculable (données manquantes) : " + ", ".join(shown)
+        if f["uncomputed_total"] > len(shown):
+            line += f" {_more(f['uncomputed_total'] - len(shown))}"
+        doc.add_paragraph(line)
+    doc.add_paragraph("Alertes en cours")
+    if not f["alerts"]:
+        doc.add_paragraph("Aucune alerte en cours.")
+    for alert in f["alerts"]:
+        parts = [alert["message"], f"règle : {alert['kind_label']}"]
+        parts += alert["qualifications"]
+        if alert["article"]:
+            parts.append(f"art. {alert['article']}, version {alert['version']}")
+        doc.add_paragraph(" — ".join(parts))
+    if f["alerts_total"] > len(f["alerts"]):
+        doc.add_paragraph(_more(f["alerts_total"] - len(f["alerts"])))
+    doc.add_paragraph("Actions recommandées")
+    for rec in f["recommendations"]:
+        parts = [f"[{rec['label']}] {rec['lot']} : {rec['text']}"]
+        if rec["risk_display"]:
+            parts.append(rec["risk_display"])
+        parts += rec["alternatives"]
+        doc.add_paragraph(" — ".join(parts))
+    if f["recommendations_note"]:
+        doc.add_paragraph(f["recommendations_note"])
+    doc.add_paragraph(SYNTHESIS_SCOPE_NOTE)
+    if f.get("observations"):
+        doc.add_paragraph(f["observations"])
+
+
 def build_docx(draft: Draft) -> bytes:
     doc = Document()
     doc.core_properties.author = "Rassed"
@@ -219,7 +276,7 @@ def build_docx(draft: Draft) -> bytes:
     _header(doc, draft)
     _banner(doc, draft)
     {"reminder_letter": _reminder, "penalty_letter": _penalty, "opening_checklist": _opening_checklist,
-     "opening_minutes": _opening_minutes}[draft.kind](doc, draft.fields)
+     "opening_minutes": _opening_minutes, "dg_synthesis": _dg_synthesis}[draft.kind](doc, draft.fields)
     _banner(doc, draft)
     out = io.BytesIO()
     doc.save(out)

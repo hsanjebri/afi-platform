@@ -9,6 +9,7 @@ skeleton calls a tool. A lot whose risk cannot be computed is listed, first and 
 """
 from dataclasses import dataclass
 from datetime import date
+from decimal import Decimal
 
 from pydantic import BaseModel, Field
 
@@ -440,3 +441,137 @@ def open_portfolio(language: str) -> BriefingOutput:
         summary = (f"{_plural(len(open_lots), 'lot ouvert', 'lots ouverts')}"
                    + (" (" + " ; ".join(parts) + ")" if parts else "") + ".")
     return _out(summary, [])
+
+
+# ---- execution_status (#159) --------------------------------------------------------------------------------
+class ExecutionInput(BaseModel):
+    """Every field comes from the context: code read the figures in the question; the model binds nothing."""
+    language: str
+    exec_progress: str
+    exec_time: str
+    exec_financial: str
+    exec_ref: str
+
+
+_EXEC_TEXT = {
+    "ask_figures": {
+        "fr": "Pour analyser l'exécution, indiquez l'avancement réalisé et la part du délai écoulée : quels sont-ils ? "
+              "Par exemple « réalisé à 40 %, 65 % du délai », ou un marché d'exemple (S-01 à S-06).",
+        "ar": "لتحليل التنفيذ، اذكروا نسبة الإنجاز والجزء المنقضي من الأجل : ما هما ؟ مثلا « منجزة بنسبة 40 % و65 % "
+              "من الأجل »، أو صفقة نموذجية (S-01 إلى S-06).",
+    },
+    "unknown_ref": {
+        "fr": "Ce marché d'exemple n'existe pas : lequel voulez-vous analyser (S-01 à S-06) ?",
+        "ar": "هذه الصفقة النموذجية غير موجودة : أيها تريدون تحليلها (S-01 إلى S-06) ؟",
+    },
+    "out_of_range": {
+        "fr": "Chaque pourcentage doit être compris entre 0 et 100. Quel est l'avancement réel, et quelle part du "
+              "délai est écoulée ?",
+        "ar": "يجب أن تكون كل نسبة بين 0 و100. ما هي نسبة الإنجاز الفعلية، وما الجزء المنقضي من الأجل ؟",
+    },
+    "dates_win": {
+        "fr": "Le délai consommé vient des dates du marché d'exemple ; le pourcentage de délai de la question n'est pas utilisé.",
+        "ar": "المدة المستهلكة محسوبة من تواريخ الصفقة النموذجية ؛ ولا تُعتمد نسبة الأجل الواردة في السؤال.",
+    },
+}
+_EXEC_STATUS = {
+    "on_track": {"fr": "dans les temps", "ar": "في الآجال"},
+    "watch": {"fr": "à surveiller", "ar": "تحت المراقبة"},
+    "significant_delay": {"fr": "retard significatif", "ar": "تأخير ملحوظ"},
+    "critical": {"fr": "critique", "ar": "حرج"},
+}
+_EXEC_RECO_AR = {
+    "follow_up": "مواصلة متابعة الإنجاز عند كل كشف أشغال.",
+    "site_meeting": "عقد اجتماع ميداني مع صاحب الصفقة لفهم الفارق.",
+    "check_suspensions": "التثبت في الملف من أوامر التوقف والاستئناف: وحدها التوقفات المصادق عليها تمدد الأجل.",
+    "recovery_schedule": "مطالبة صاحب الصفقة بجدول تدارك مؤرخ.",
+    "formal_notice": "إعداد مشروع إنذار، يصادق عليه شخص قبل أي إرسال.",
+    "check_payments": "التثبت من الكشوفات قبل الدفع القادم: المدفوع يفوق الإنجاز الفعلي.",
+    "record_delivery": "معاينة الاستلام وتسجيل تاريخ التسليم.",
+    "penalty_letter": "إعداد مراسلة غرامات التأخير (مشروع للمصادقة) عن التأخير المعاين.",
+    "close_out": "سُلّمت الخدمة في الآجال: إغلاق متابعة التنفيذ.",
+}
+
+
+def _dec(text: str) -> Decimal | None:
+    return Decimal(text) if text else None
+
+
+def _num(value: Decimal, language: str) -> str:
+    """« 25.0 » -> « 25 », « 0.62 » -> « 0,62 » (French) or « 0.62 » (Arabic): the API already rounded."""
+    text = format(value.normalize(), "f") if value == value.to_integral() else format(value, "f").rstrip("0")
+    return text if lang_of(language) == "ar" else text.replace(".", ",")
+
+
+def _exec_lines(a, language: str) -> tuple[str, list[str]]:
+    ar = lang_of(language) == "ar"
+    pct = lambda v: f"{_num(v, language)} %"  # noqa: E731
+    sim = labels.SIMULATED_WORD[lang_of(language)]
+    status = _EXEC_STATUS[a.status][lang_of(language)]
+    index = "—" if a.progress_index is None else _num(a.progress_index, language)
+    if ar:
+        head = (f"تحليل التنفيذ ({sim}، الصفقة النموذجية {a.contract_ref})" if a.contract_ref else "تحليل التنفيذ")
+        summary = (f"{head} : الإنجاز {pct(a.physical_progress)}، المدة المستهلكة {pct(a.time_consumed)}، "
+                   f"الفارق {_num(a.gap_points, language)} نقطة، مؤشر الإنجاز {index}. "
+                   f"الوضعية (عتبة داخلية تخضع لمصادقة الوكالة) : {status}.")
+    else:
+        head = (f"Analyse d'exécution ({sim}, marché d'exemple {a.contract_ref})" if a.contract_ref
+                else "Analyse d'exécution")
+        summary = (f"{head} : avancement {pct(a.physical_progress)}, délai consommé {pct(a.time_consumed)}, "
+                   f"écart {_num(a.gap_points, language)} points, indice d'avancement {index}. "
+                   f"Statut (seuil interne, à valider par l'AFI) : {status}.")
+    lines: list[str] = []
+    if a.projected_total_pct is not None:
+        lines.append(f"المدة الجملية المتوقعة : {pct(a.projected_total_pct)} من الأجل التعاقدي "
+                     f"(+{pct(a.projected_overrun_pct)})" if ar else
+                     f"Durée totale projetée : {pct(a.projected_total_pct)} du délai contractuel "
+                     f"(+{pct(a.projected_overrun_pct)})")
+    if a.projected_delay_days is not None:
+        lines.append(f"التأخير المتوقع : {a.projected_delay_days} يوما" if ar
+                     else f"Retard projeté : {_plural(a.projected_delay_days, 'jour', 'jours')}")
+    if a.contractual_end is not None:
+        lines.append(f"نهاية الأجل التعاقدي : {_day(a.contractual_end, language)}" if ar
+                     else f"Fin contractuelle : {_day(a.contractual_end, language)}")
+    if a.contractual_late:
+        days = a.days_past_end or 0
+        lines.append(f"تجاوز الأجل التعاقدي بـ {days} يوما" if ar
+                     else f"Délai contractuel dépassé de {_plural(days, 'jour', 'jours')}")
+    if a.financial_progress is not None:
+        lines.append(f"المبلغ المدفوع : {pct(a.financial_progress)}" if ar
+                     else f"Montant payé : {pct(a.financial_progress)}")
+    e = a.exposure
+    if e.penalty is not None:
+        amount = f"{e.penalty:,.3f}".replace(",", " ")
+        lines.append(f"الغرامة عن التأخير المتوقع : {amount} دينار" + (" (في حدود 5 %)" if e.capped else "") if ar
+                     else f"Pénalité pour le retard projeté : {amount.replace('.', ',')} TND"
+                     + (" (plafonnée à 5 %)" if e.capped else ""))
+    else:
+        lines.append("الغرامة : في حدود 5 % من المبلغ، لا يمكن احتساب المبلغ" if ar else e.message)
+    for r in a.recommendations[: max(0, MAX_LINES - len(lines))]:
+        lines.append(f"توصية : {_EXEC_RECO_AR[r.code]}" if ar else f"Recommandation : {r.text}")
+    return summary, lines
+
+
+def execution_status(language: str, exec_progress: str, exec_time: str, exec_financial: str,
+                     exec_ref: str) -> BriefingOutput:
+    """Progress versus time consumed (#159), computed by proc_execution; the figures came from the question."""
+    from modules.proc_execution import contract as execution
+    lang = lang_of(language)
+    progress, time, financial = _dec(exec_progress), _dec(exec_time), _dec(exec_financial)
+    notes: list[str] = []
+    try:
+        if exec_ref:
+            a = execution.analyse_contract(exec_ref)
+            if time is not None:
+                notes.append(_EXEC_TEXT["dates_win"][lang])
+        elif progress is not None and time is not None:
+            a = execution.analyse(execution.AnalysisInput(physical_progress=progress, time_consumed=time,
+                                                          financial_progress=financial))
+        else:
+            return _out(_EXEC_TEXT["ask_figures"][lang], [])
+    except execution.ContractNotFound:
+        return _out(_EXEC_TEXT["unknown_ref"][lang], [])
+    except execution.AnalysisRejected:
+        return _out(_EXEC_TEXT["out_of_range"][lang], [])
+    summary, lines = _exec_lines(a, language)
+    return _out(summary, (notes + lines)[:MAX_LINES])

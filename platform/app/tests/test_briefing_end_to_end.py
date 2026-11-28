@@ -36,7 +36,8 @@ J120 = date(2026, 12, 20)
 DECISION_INSTRUCTION = "Choose exactly one of the following options."
 TASKS = ("proc.briefing_route", "proc.briefing_bind", "proc.briefing_draft")
 ROUTE_LETTER = {"at_risk": "A", "tender": "B", "save_tender": "C", "save_all": "D", "schedule": "E",
-                "what_if": "F", "alerts": "G", "portfolio": "H", "reminder_help": "I", "out_of_scope": "J"}
+                "what_if": "F", "alerts": "G", "portfolio": "H", "execution_status": "I", "reminder_help": "J",
+                "out_of_scope": "K"}
 QUESTION = "Quels marchés sont à risque ?"
 QUESTION_AR = "ما هي الأقساط المعرضة للخطر ؟"
 # confidential values of the invented tenders: none may ever reach a prompt

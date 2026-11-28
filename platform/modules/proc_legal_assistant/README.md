@@ -5,7 +5,7 @@ Lecture seule : l'assistant n'écrit dans aucun module et ne décide rien (BF18)
 
 ## Ce que fait `ask`
 
-`contract.ask(AskRequest, *, can_read_risk, as_of=None, ports=None, runner=None) -> AssistantAnswer`
+`contract.ask(AskRequest, *, can_read_risk, as_of=None, ports=None, runner=None, owner_id=None) -> AssistantAnswer`
 
 1. `parsing.py` lit la question : références de marché et de lot, articles, montant (`Decimal` exact, jamais de float).
 2. `targets.py` résout le marché par `proc_contracts` ; `nature.py` fixe la nature et la catégorie.
@@ -23,6 +23,21 @@ Lecture seule : l'assistant n'écrit dans aucun module et ne décide rien (BF18)
   réponse fixe). Le texte de sa réponse n'est jamais lu : seuls `outcome` et `route` le sont (tests AST).
 - Ajouter ou reformuler une note est un changement de code, relu en revue, avec son test.
 - Sans modèle local, la réponse contient les faits seuls et la remarque « notes explicatives indisponibles ».
+
+## Mémoire de conversation
+
+L'assistant n'écrit rien : le module `proc_conversation` garde des références seulement (marché, lot, article, nature,
+catégorie, sections, langue), jamais un montant ni un texte de question. La route passe `owner_id` (l'utilisateur
+connecté) ; sans `owner_id` (appel direct), il n'y a aucune mémoire et `conversation_id` reste vide.
+
+- Un suivi (« Et pour ce même marché ? », « Non, le marché 15. », « Et pour 90 000 DT ? ») reprend les références
+  gardées ; les faits sont recalculés par le code à chaque tour.
+- Un montant n'est jamais un marché ni un lot : « Non, le marché 5000 DT. » ou « marché 5000 dinars » reçoit la réponse
+  habituelle, sans mémoire. Un nombre seul dans un suivi donne `number_unclear`.
+- Raisons de demande ajoutées : `target_missing` (aucun marché gardé), `number_unclear`, `amount_missing` (la procédure
+  gardée a besoin d'un montant).
+- Les identifiants viennent du serveur ; l'identifiant d'un autre utilisateur, inconnu ou expiré repart d'un état vide.
+  `POST /assistant/conversations/reset` (`assistant: "legal"`) oublie la conversation de l'appelant (204).
 
 ## Local uniquement
 
