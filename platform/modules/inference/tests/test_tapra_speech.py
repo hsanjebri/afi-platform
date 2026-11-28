@@ -177,8 +177,9 @@ def test_empty_text_refused():
     _refused_without_network(speak_call(text=""))
 
 
-def test_unknown_voice_refused_without_socket():
-    _refused_without_network(speak_call(voice="hedi"))
+@pytest.mark.parametrize("voice", ["hedi", "Youssef"])
+def test_unknown_voice_refused_without_socket(voice):
+    _refused_without_network(speak_call(voice=voice))
 
 
 def test_azure_voice_name_refused_without_socket():
