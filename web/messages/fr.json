@@ -778,6 +778,13 @@
         "late_ongoing": "En retard, non livré",
         "late_delivered": "Livré en retard"
       }
-    }
+    },
+    "typedLede": "Pour un marché qui n’est pas dans la liste : la plateforme calcule l’écart, l’indice d’avancement, la fin projetée et la pénalité.",
+    "hintProgress": "Constaté par le service technique",
+    "hintTime": "Part de la durée contractuelle écoulée",
+    "hintFinancial": "Facultatif : part du marché déjà payée",
+    "examplesTitle": "Essayer un exemple",
+    "example": "{p} % réalisé, {t} % du délai",
+    "exampleFin": "{p} % réalisé, {t} % du délai, {f} % payé"
   }
 }

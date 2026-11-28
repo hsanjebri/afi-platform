@@ -16,6 +16,13 @@ import {
 } from "@/lib/execution";
 import { formatDate } from "@/lib/format";
 
+/** One-click scenarios for the empty state: typed figures only, analysed by the API like any other. */
+const EXAMPLES: ReadonlyArray<{ p: string; t: string; f?: string }> = [
+  { p: "40", t: "65" },
+  { p: "80", t: "75", f: "70" },
+  { p: "30", t: "90", f: "60" },
+];
+
 /** The three inputs the API may report missing, so the Arabic screen can name them too. */
 const MISSING_KEYS: Record<string, string> = {
   "montant du marché": "amount",
@@ -194,21 +201,44 @@ export default async function ExecutionAnalysisScreen({ searchParams }: PageProp
       <div className="exec-grid">
         <div className="exec-side">
         <section className="panel exec-typed" aria-labelledby="exec-typed-title">
-          <h3 id="exec-typed-title">{t("typedTitle")}</h3>
+          <div className="exec-typed-head">
+            <span className="exec-card-icon" aria-hidden="true">
+              <ConsoleIcon name="progress" size={22} />
+            </span>
+            <div>
+              <h3 id="exec-typed-title">{t("typedTitle")}</h3>
+              <p className="muted">{t("typedLede")}</p>
+            </div>
+          </div>
           <form className="exec-form" method="get">
-            <label>
-              <span>{t("fieldProgress")}</span>
-              <input name="p" inputMode="decimal" required pattern="\d{1,3}([.,]\d{1,2})?" defaultValue={typed?.progress ?? ""} dir="ltr" />
-            </label>
-            <label>
-              <span>{t("fieldTime")}</span>
-              <input name="t" inputMode="decimal" required pattern="\d{1,3}([.,]\d{1,2})?" defaultValue={typed?.time ?? ""} dir="ltr" />
-            </label>
-            <label>
-              <span>{t("fieldFinancial")}</span>
-              <input name="f" inputMode="decimal" pattern="\d{1,3}([.,]\d{1,2})?" defaultValue={typed?.financial ?? ""} dir="ltr" />
-            </label>
-            <button type="submit" className="button">
+            {(
+              [
+                { name: "p", label: t("fieldProgress"), hint: t("hintProgress"), value: typed?.progress, required: true },
+                { name: "t", label: t("fieldTime"), hint: t("hintTime"), value: typed?.time, required: true },
+                { name: "f", label: t("fieldFinancial"), hint: t("hintFinancial"), value: typed?.financial ?? undefined, required: false },
+              ] as const
+            ).map((field) => (
+              <label key={field.name} className="exec-field">
+                <span className="exec-field-label">{field.label}</span>
+                <span className="exec-field-input">
+                  <input
+                    name={field.name}
+                    inputMode="decimal"
+                    required={field.required}
+                    pattern="\d{1,3}([.,]\d{1,2})?"
+                    defaultValue={field.value ?? ""}
+                    placeholder="0"
+                    dir="ltr"
+                  />
+                  <span className="exec-field-suffix" aria-hidden="true">
+                    %
+                  </span>
+                </span>
+                <span className="exec-field-hint">{field.hint}</span>
+              </label>
+            ))}
+            <button type="submit" className="button exec-submit">
+              <ConsoleIcon name="execution" size={18} />
               {t("analyse")}
             </button>
           </form>
@@ -224,8 +254,24 @@ export default async function ExecutionAnalysisScreen({ searchParams }: PageProp
           )}
           {!problem && !analysis && (
             <div className="exec-empty">
+              <span className="exec-empty-icon" aria-hidden="true">
+                <ConsoleIcon name="execution" size={34} />
+              </span>
               <h3>{t("emptyTitle")}</h3>
               <p>{t("emptyBody")}</p>
+              <p className="exec-examples-title">{t("examplesTitle")}</p>
+              <ul className="exec-examples">
+                {EXAMPLES.map((e) => (
+                  <li key={`${e.p}-${e.t}-${e.f ?? ""}`}>
+                    <Link
+                      href={{ pathname: "/rassed/execution", query: e.f ? { p: e.p, t: e.t, f: e.f } : { p: e.p, t: e.t } }}
+                      className="exec-example"
+                    >
+                      {e.f ? t("exampleFin", { p: e.p, t: e.t, f: e.f }) : t("example", { p: e.p, t: e.t })}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
             </div>
           )}
           {analysis && <Result a={analysis} locale={locale} t={t} pct={pct} day={day} samples={samples} />}
