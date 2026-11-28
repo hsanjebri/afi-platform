@@ -108,6 +108,8 @@ POLICY: dict[tuple[str, str], Rule] = {
     ("GET", "/dalila/sources/documents/{document_id}"): SOURCE_REVIEWERS,
     ("POST", "/dalila/sources/documents/{document_id}/decision"): SOURCE_REVIEWERS,
     ("POST", "/assistant/ask"): READ_TENDERS,
+    # forgetting a conversation: the reading roles that can hold one
+    ("POST", "/assistant/conversations/reset"): READ_TENDERS,
 }
 
 
