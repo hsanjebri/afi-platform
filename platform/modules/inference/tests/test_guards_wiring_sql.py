@@ -14,6 +14,7 @@ of 240 s per child. The dead-database scenarios keep the fast defaults (call 1.5
 """
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -219,6 +220,9 @@ def test_egress_rows_hold_no_marker(migrated):
     assert isinstance(rows, list) and len(rows) == 2
     for row in rows:
         for field, value in row.items():
+            # a sha256 hex digest carries no text, and a 4-digit marker turns up in a random one ~1.5 % of the time
+            if isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value):
+                continue
             rendered = json.dumps(value)
             for marker in (CIN, PERSON, "Alpha", "9999", "dossier", "montant"):
                 assert marker not in rendered, f"marker in field {field}"

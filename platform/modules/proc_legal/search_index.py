@@ -2,6 +2,7 @@
 import re
 from typing import Protocol
 
+from kernel.data_levels import DataLevel
 from modules.proc_legal.contract import COLLECTION, SearchUnavailable
 from modules.proc_legal.types import DocMeta, IndexHit, StoredArticle
 from modules.retrieval import contract as retrieval
@@ -14,7 +15,7 @@ class SearchIndex(Protocol):
         """Index the articles; returns the model id, or None when no document was sent."""
 
     def search(self, query: str, k: int, language: str | None, text_id: str | None,
-               current_only: bool) -> list[IndexHit]: ...
+               current_only: bool, level: DataLevel | None = None) -> list[IndexHit]: ...
 
 
 def document_id(article: StoredArticle) -> str:
@@ -75,7 +76,7 @@ class RetrievalIndex:
         return report.model.model_id
 
     def search(self, query: str, k: int, language: str | None, text_id: str | None,
-               current_only: bool) -> list[IndexHit]:
+               current_only: bool, level: DataLevel | None = None) -> list[IndexHit]:
         filters: dict[str, str | bool] = {}
         if language is not None:
             filters["language"] = language
@@ -84,7 +85,7 @@ class RetrievalIndex:
         if current_only:
             filters["current"] = True
         try:
-            hits = retrieval.search(query, collection=COLLECTION, k=k, filters=filters or None, level=None)
+            hits = retrieval.search(query, collection=COLLECTION, k=k, filters=filters or None, level=level)
         except Exception as e:
             raise SearchUnavailable(type(e).__name__) from None
         return [h for h in (_hit_to_index_hit(hit) for hit in hits) if h is not None]
@@ -107,7 +108,7 @@ class MemoryIndex:
         return "memory" if sent else None
 
     def search(self, query: str, k: int, language: str | None, text_id: str | None,
-               current_only: bool) -> list[IndexHit]:
+               current_only: bool, level: DataLevel | None = None) -> list[IndexHit]:
         wanted = self._tokens(query)
         scored = []
         for doc_id, (article, meta) in self._docs.items():
