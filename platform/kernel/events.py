@@ -20,12 +20,15 @@ Logs never carry a payload, an exception message or a handler repr.
 import json
 from collections import defaultdict
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any, NamedTuple, Protocol
 from uuid import uuid4
 
-from kernel.telemetry import get_logger
+from opentelemetry.trace import SpanKind
+
+from kernel.telemetry import capture, clean_carrier, get_logger, restored
+from kernel.telemetry.tracing import operation_span
 
 log = get_logger("kernel.events")
 
@@ -39,6 +42,7 @@ class Event:
     source: str               # publishing module
     at: datetime = field(default_factory=lambda: datetime.now(UTC))
     id: str = field(default_factory=lambda: uuid4().hex)
+    trace: dict[str, str] = field(default_factory=dict, compare=False, repr=False)  # ids only
 
 
 class Delivery(NamedTuple):
@@ -54,15 +58,19 @@ def encode_event(event: Event) -> str:
     """JSON envelope. TypeError for a non-JSON payload, ValueError for NaN/inf or a naive `at`."""
     if event.at.tzinfo is None or event.at.utcoffset() is None:
         raise ValueError("event time must be timezone-aware")
+    envelope: dict[str, Any] = {
+        "v": ENVELOPE_VERSION,
+        "id": event.id,
+        "name": event.name,
+        "source": event.source,
+        "at": event.at.isoformat(),
+        "payload": event.payload,
+    }
+    trace = clean_carrier(event.trace)
+    if trace:
+        envelope["trace"] = trace
     return json.dumps(
-        {
-            "v": ENVELOPE_VERSION,
-            "id": event.id,
-            "name": event.name,
-            "source": event.source,
-            "at": event.at.isoformat(),
-            "payload": event.payload,
-        },
+        envelope,
         ensure_ascii=False,
         allow_nan=False,
         separators=(",", ":"),
@@ -105,7 +113,8 @@ def decode_event(data: str | bytes) -> Event:
         raise EventDecodeError("unparsable at") from None
     if at.tzinfo is None or at.utcoffset() is None:
         raise EventDecodeError("naive at")
-    return Event(name=obj["name"], payload=obj["payload"], source=obj["source"], at=at, id=obj["id"])
+    return Event(name=obj["name"], payload=obj["payload"], source=obj["source"], at=at, id=obj["id"],
+                 trace=clean_carrier(obj.get("trace")))
 
 
 class Transport(Protocol):
@@ -139,23 +148,33 @@ class EventBus:
     def transport(self) -> Transport | None:
         return self._transport
 
+    def registered_names(self) -> frozenset[str]:
+        """Exact-name subscriptions, without "*"."""
+        return frozenset(name for name, handlers in self._handlers.items() if handlers and name != "*")
+
     def deliver(self, event: Event) -> Delivery:
         """Run the local subscribers (exact name, then "*"); a failing handler is skipped."""
         ok = failed = 0
-        for handler in [*self._handlers.get(event.name, []), *self._handlers.get("*", [])]:
-            try:
-                handler(event)
-                ok += 1
-            except Exception as exc:
-                failed += 1
-                tb = exc.__traceback__
-                while tb is not None and tb.tb_next is not None:
-                    tb = tb.tb_next
-                where = (tb.tb_frame.f_code.co_filename, tb.tb_lineno) if tb else ("?", 0)
-                log.error(
-                    "event handler failed: %s %s -> %s: %s at %s:%d",
-                    event.name, event.id, _handler_name(handler), type(exc).__name__, *where,
-                )
+        name = event.name if event.name in self.registered_names() else "unknown"
+        with restored(event.trace), operation_span(
+            "event deliver", kind=SpanKind.CONSUMER, attributes={"afi.event": name}
+        ) as span:
+            for handler in [*self._handlers.get(event.name, []), *self._handlers.get("*", [])]:
+                try:
+                    handler(event)
+                    ok += 1
+                except Exception as exc:
+                    failed += 1
+                    tb = exc.__traceback__
+                    while tb is not None and tb.tb_next is not None:
+                        tb = tb.tb_next
+                    where = (tb.tb_frame.f_code.co_filename, tb.tb_lineno) if tb else ("?", 0)
+                    log.error(
+                        "event handler failed: %s %s -> %s: %s at %s:%d",
+                        event.name, event.id, _handler_name(handler), type(exc).__name__, *where,
+                    )
+            if failed:
+                span.set_outcome("error")
         return Delivery(ok, failed)
 
     def dispatch(self, event: Event) -> int:
@@ -165,6 +184,10 @@ class EventBus:
     def publish(self, event: Event) -> int:
         """Memory mode: deliver locally, return how many handlers succeeded. With a transport:
         send the envelope, run no handler, return 0. Raises only for a payload that is not JSON."""
+        if not event.trace:
+            carried = capture()
+            if carried:
+                event = replace(event, trace=carried)
         envelope = encode_event(event)
         transport = self._transport
         if transport is None:

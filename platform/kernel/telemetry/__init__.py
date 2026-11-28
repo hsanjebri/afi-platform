@@ -11,7 +11,17 @@ from kernel.telemetry.context import (
     request_scope,
     restored,
 )
+from kernel.telemetry.contracts import install_contract_tracing, trace_contract
 from kernel.telemetry.logs import JsonFormatter, configure_logging, get_logger, timed
+from kernel.telemetry.recent import (
+    WINDOW,
+    ContractCall,
+    ModuleStats,
+    clear_recent_calls,
+    module_stats,
+    recent_calls,
+    traced_modules,
+)
 from kernel.telemetry.tracing import (
     bounded_method,
     bounded_name,
@@ -23,21 +33,30 @@ from kernel.telemetry.tracing import (
 
 __all__ = [
     "MINTED_ID_PATTERN",
+    "WINDOW",
+    "ContractCall",
     "JsonFormatter",
+    "ModuleStats",
     "bounded_method",
     "bounded_name",
     "capture",
     "clean_carrier",
+    "clear_recent_calls",
     "configure_logging",
     "configure_telemetry",
     "current_ids",
     "current_request_id",
     "get_logger",
+    "install_contract_tracing",
+    "module_stats",
     "new_request_id",
     "operation_span",
+    "recent_calls",
     "record_measure",
     "request_scope",
     "restored",
     "shutdown_telemetry",
     "timed",
+    "trace_contract",
+    "traced_modules",
 ]
