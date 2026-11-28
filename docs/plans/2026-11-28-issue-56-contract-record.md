@@ -1,7 +1,7 @@
 # Rassed : dossier de marché en neuf phases (R2-01)
 
 - **Issue :** #56 (kata : à renseigner, le démon kata était indisponible au moment de la construction)
-- **Statut :** en construction
+- **Statut :** implémenté, en revue
 - **Type / produit :** features · rassed · wave-3
 - **Modules touchés :** `platform/modules/proc_contracts` (tout le dossier), `platform/modules/guards`
   (niveaux de données), `platform/app/access.py` et `platform/app/tests/test_access.py` (routes),
