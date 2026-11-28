@@ -1,0 +1,76 @@
+# Chemins sondés par check-contexts.sh (sur un squelette de leurres, jamais sur le dépôt réel)
+# et par ops_tests/test_contexts.py (comparateur Docker-free).
+# Format : <contexte> <deny|allow> <chemin relatif au contexte>
+#   deny  : ne doit jamais entrer dans le contexte de build
+#   allow : témoin qui doit y entrer (prouve que la sonde n'est pas vide)
+# Contextes : root (dépôt entier), web, postgres (docker/postgres).
+
+# --- root : données d'AFI
+root deny data/dalila/afi.sql
+root deny data/dalila/zz-probe.csv
+root deny data/rassed/raw/zz-probe.xlsx
+root deny data/rassed/clean/zz-probe.json
+root deny data/rassed/DATA_NOTES.md
+
+# --- root : secrets, à la racine et imbriqués
+root deny .env
+root deny platform/.env
+root deny platform/modules/zz/.env.local
+root deny platform/app/private.pem
+root deny data/rassed/rules/.env
+root deny eval/zz/private.pem
+
+# --- root : état local et dossiers hors image
+root deny .git/config
+root deny platform/ops_tests/zz.py
+root deny platform/.venv/zz
+root deny mobile/zz
+root deny widget/zz
+root deny docs/zz.md
+root deny web/package.json
+root deny docker-compose.yml
+
+# --- root : témoins
+root allow platform/pyproject.toml
+root allow platform/conftest.py
+root allow platform/app/zz_canary.py
+root allow platform/kernel/zz_canary.py
+root allow platform/modules/zz/zz_canary.py
+root allow platform/scripts/zz_canary.py
+root allow data/rassed/rules/zz_canary.yaml
+root allow eval/zz_canary.yaml
+
+# --- web : secrets imbriqués
+web deny app/.env.local
+web deny lib/.env.local
+web deny private.pem
+web deny app/zz/server.key
+web deny public/id_ed25519
+
+# --- web : état local
+web deny node_modules/zz/index.js
+web deny .next/zz
+web deny .env.example
+web deny tests/zz.test.ts
+
+# --- web : témoins
+web allow package.json
+web allow package-lock.json
+web allow .npmrc
+web allow next.config.ts
+web allow tsconfig.json
+web allow proxy.ts
+web allow app/zz_canary.ts
+web allow components/zz.tsx
+web allow i18n/zz.ts
+web allow lib/zz.ts
+web allow messages/zz.json
+web allow public/zz.js
+
+# --- postgres
+postgres deny .env
+postgres deny initdb/.env
+postgres deny initdb/key.pem
+postgres deny zz.sql
+postgres allow Dockerfile
+postgres allow initdb/20-afi-stack-marker.sh
