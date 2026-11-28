@@ -1,8 +1,8 @@
 # Rassed: conversation memory for the assistants (references and corrections across turns)
 
 - **Issue:** #155 (kata `ns2s`)
-- **Status:** Draft, revised after audit round 1 (Codex audit SOUND WITH FIXES, red team DO NOT IMPLEMENT; rulings of
-  the decision-maker applied, see "Design review")
+- **Status:** Final, revised after audit rounds 1 and 2 (round 2: both DO NOT IMPLEMENT; the decision-maker's rulings
+  applied as fixes and the residual risk accepted without a third round, see "Design review")
 - **Kind / product:** features · rassed
 - **Modules touched:** new `platform/modules/proc_conversation`; `platform/modules/proc_assistant` (contract, new
   `memory.py`, four small edits of `service.py` after line 16, README); `platform/modules/proc_legal_assistant`
@@ -31,9 +31,10 @@ reference resolution and corrections are done by code (French, Arabic, Tunisian 
 routing; facts are recomputed by the tools every turn; the legal dialogue uses the references the legal assistant
 handles (tender/lot, article, nature); the legal screen sends the id and gets « Nouvelle conversation »; the briefing
 screen belongs to #160, which wires the id this issue returns. The rulings after audit round 1 (recorded under
-"Design review") are binding too: a number is a reference only when a tender, lot or day cue sits next to it; an
-amount is never a reference; a bare number in a follow-up makes the assistant ask; the stored tender is the one the
-executed tool call used.
+"Design review") are binding too: a number is a reference only when a tender, lot, day or article cue sits next to
+it; a number next to a currency or amount word is an amount even after a tender cue, and an amount is never a
+reference; a digit attached to letters (arabizi) is a letter; a bare number in a follow-up makes the assistant ask;
+the stored tender is the one the executed tool call used.
 
 Parallel work constrains the file lists: #147 moves `proc_assistant/{grounding,numerals,lexicon}.py` and edits one
 import near the top of `proc_assistant/service.py` (line 11); #146 edits `proc_or/*` and `proc_assistant/tools.py`;
@@ -72,6 +73,9 @@ Briefing (`proc_assistant`):
   dict[str, str], ok)`, where `arguments` maps each parameter to the user-fact token it was bound from (or
   `"context"`); `AgentReply.tool_calls` (`contract.py:455`) is filled at `agent/graph.py:230-249` with `ok=True` for
   the executed call. With `AgentReply.facts`, the token gives the span the tool actually used.
+- `platform/modules/agent/placeholders.py:159-171`: `FactTable.issue` **deduplicates by display**: two spans with the
+  same text share one token. `Fact` carries `token` and `display` but no offset (`agent/contract.py:187-196`), so a
+  span is identified by its display, which is unique only if no other span has the same text.
 - `platform/modules/proc_assistant/briefing.py:72`: every tool has `context_params=["language"]`; tool inputs are
   `TenderInput(tender: int)` and `WhatIfInput(evaluation_max_days: int)` (`proc_assistant/tools.py:40-52`, a file
   this plan does not touch): **every route needs at most one number**. `briefing.py:150`: the code text for
@@ -91,7 +95,11 @@ Legal assistant (`proc_legal_assistant`):
   amount_problem, articles, targets)`; `_TENDER` needs one of `ao`, `marché`, `طلب العروض`, `الصفقة`, `appel
   d'offres` and a number. `parsing.py:118-127`: once references are removed, **every remaining number is an amount
   candidate**, so "Non, le 15" gives `amount=15` and no target, and "la, 9asdi el safka 15" (arabizi keyword) gives
-  `amount=15` too. A lot alone gives a `TargetRef(tender=None, lot=k)`.
+  `amount=15` too. A lot alone gives a `TargetRef(tender=None, lot=k)`. The amount scanner (`parsing.py:44` onward)
+  also reads digits inside arabizi words: "la, 9asdi el safka 15" gives `amount=None,
+  amount_problem="amount_ambiguous"` (the 9 of `9asdi` and 15), which `service.py:41` turns into a clarification.
+  `parsing.py:119`: `_TENDER` takes "marché 5000 DT" as tender 5000; `parsing.py:113`: `_ARTICLE` takes "l'article 50"
+  as an article.
 - `platform/modules/proc_legal_assistant/models.py:65-68`: `AskRequest.tender` and `.lot` are `ge=1` with no upper
   bound.
 - `platform/modules/proc_legal_assistant/nature.py:30-35`: `NatureResult(nature, category, source:
@@ -179,24 +187,38 @@ No other field: nothing for text, an amount, an estimate, a name, a date or a fa
 ### Number classification and cues (code, before routing)
 
 `read_cues(question) -> Cues` works on a folded copy (case folded, accents removed, Eastern Arabic digits mapped to
-ASCII, tatweel and diacritics removed, Arabic proclitics `و ل ب ف` allowed before a lexicon word). **Every number
-run is classified exactly once**, in this order (a "number run" is digits possibly grouped by spaces, no-break
-spaces, dots or commas, so `300 000`, `300.000`, `1,5` are one run):
+ASCII, tatweel and diacritics removed, Arabic proclitics `و ل ب ف` allowed before a lexicon word).
 
-1. `tender`: a tender keyword (`marché`, `marche`, `ao`, `appel(s) d'offre(s)`, `الصفقة`, `صفقة`, `طلب العروض`,
-   `طلب عروض`, `safka`, `safqa`, `sa9a`, `sfa9a`), optionally followed by `n°|no|numéro|رقم|عدد`, then a plain
-   integer 1-9999 in the same phrase; a `.k` or `/k` suffix gives its `lot`.
-2. `lot`: `lot`, `القسط`, `قسط`, `9ist`, `qist` then an integer 1-99.
-3. `days`: an integer 0-3650 followed by `jour(s)`, `j`, `يوم`, `يوما`, `أيام`, `ايام`, `nhar`, `iyem`, `ayam`.
-4. `amount`: a run next to an amount word (`dt`, `tnd`, `dinar(s)`, `د.ت`, `د`, `دينار`, `دنانير`, `ألف`, `الف`,
-   `آلاف`, `مليون`, `mille`, `million(s)`, `md`, `mdt`, `k`, `alf`, `malyoun`, `ttc`, `ht`, `€`), or any grouped or
-   decimal run (a thousands group or a decimal separator).
-5. `bare`: anything else.
+**Number runs.** A number run is digits possibly grouped by spaces, no-break spaces, dots or commas (`300 000`,
+`300.000`, `1,5` are one run). **A digit attached to letters is a letter, never a number** (`9asdi`, `3la`, `7aja`,
+`5dma`, `la2`, `n9sod`): a run touching a letter on either side is not a number run, except when the letters
+attached after the digits are exactly one unit word of steps 1 and 6 below (`dt`, `tnd`, `k`, `md`, `mdt`, `j`,
+`د`), as in `5000dt` or `20j`.
+
+**Every number run is classified exactly once**, in this order (amount first: currency wins over every cue):
+
+1. `amount`: a run with an amount word next to it, before or after (`dt`, `tnd`, `dinar(s)`, `د.ت`, `د`, `دينار`,
+   `دنانير`, `ألف`, `الف`, `آلاف`, `مليون`, `mille`, `million(s)`, `md`, `mdt`, `k`, `alf`, `malyoun`, `ttc`, `ht`,
+   `€`), or any grouped or decimal run (a thousands group or a decimal separator). **This holds even when a tender,
+   lot or article cue precedes it**: "Non, le marché 5000 DT." is an amount.
+2. `article`: an article keyword (`article`, `art.`, `art`, `l'article`, `الفصل`, `فصل`, `المادة`, `مادة`, `fasl`,
+   `el fasl`, `l fasl`), optionally `n°|no|numéro|رقم|عدد`, then a number with an optional `bis|ter|…|مكرر`; its key is
+   `proc_legal.contract.normalize_article_key(...)` (a key that does not normalise stays an article run with no key:
+   never `bare`).
+3. `tender`: a tender keyword (`marché`, `marche`, `ao`, `appel(s) d'offre(s)`, `الصفقة`, `صفقة`, `طلب العروض`,
+   `طلب عروض`, `safka`, `safqa`, `sa9a`, `sfa9a`), optionally `n°|no|numéro|رقم|عدد`, then a plain integer 1-9999 in
+   the same phrase; a `.k` or `/k` suffix gives its `lot`.
+4. `lot`: `lot`, `القسط`, `قسط`, `9ist`, `qist` then an integer 1-99.
+5. `days`: an integer 0-3650 followed by `jour(s)`, `j`, `يوم`, `يوما`, `أيام`, `ايام`, `nhar`, `iyem`, `ayam`.
+6. `bare`: anything else.
 
 `Cues` fields: `tender_anaphora`, `article_anaphora`, `correction`, `continuation` (booleans); `tenders:
 tuple[int, ...]` (distinct tender-cued values), `lot: int | None` (the lot of the single tender, or a lone lot cue),
-`lot_only: bool`, `days: tuple[int, ...]`, `has_amount: bool`, `has_bare: bool`; `language` (`fr|ar|aeb|None`).
-**No number value classified `amount` or `bare` ever leaves `read_cues`**: only the two booleans do.
+`lot_only: bool`, `days: tuple[int, ...]`, `articles: tuple[str, ...]` (normalised keys), `has_amount: bool`,
+`has_bare: bool`; `language` (`fr|ar|aeb|None`). **No value of a run classified `amount` or `bare` ever leaves `read_cues`**: only
+the two booleans do. Two contract predicates answer about any run without returning values: `mentions(question,
+value) -> bool` (some number run of the question, whatever its class, equals `value`; used by the briefing's suffix
+collision rule) and `is_amount(question, value) -> bool` (R11).
 
 Lexicon (the implementer may add synonyms, never remove these; each entry gets a test):
 
@@ -233,9 +255,15 @@ valid: bool)`. Rules, each with a test in `test_resolution.py`:
   inherits the references, not the route.
 - **R5, a fresh question starts fresh.** With no cue, nothing is inherited except `language`.
 - **R6, language is sticky.** Named language, else stored language.
-- **R7, a number is a reference only with its cue.** Only `tender`, `lot` and `days` runs are references. In a
-  memory-assisted turn, a `bare` run sets `unclear_number`: nothing is inherited for binding and the assistant asks
-  which tender (or duration) is meant (`needs_input`, state unchanged). "Non, le 15" and "Non, 5000" always ask.
+- **R7, a number is a reference only with its cue.** Only `tender`, `lot`, `days` and `article` runs are references
+  (an article number is never unclear). In a memory-assisted turn, a `bare` run sets `unclear_number`: nothing is
+  inherited for binding and the assistant asks which tender (or duration) is meant (`needs_input`, state unchanged).
+  "Non, le 15" and "Non, 5000" always ask; "que dit l'article 50 ?" never does.
+- **R11, an amount is never a reference, whatever parsed it.** A value classified `amount` never enters `Named` on
+  either assistant, even when the legal parser returned it as a target or the briefing binder bound it as a tender.
+  Such a turn is answered as today, statelessly for that value: no inheritance, and the state is left unchanged.
+  The adapters check it with the contract function `is_amount(question, value) -> bool` (true when a run of that
+  value is classified `amount`) before building `Named`; `resolve` never sees such a value.
 - **R8, two named tenders are never overwritten.** With two or more distinct named tenders, nothing is inherited for
   tender/lot; the assistant's own ambiguity handling stands.
 - **R9, a lot alone takes the stored tender.** A named lot with no named tender inherits the stored tender (the lot
@@ -272,22 +300,30 @@ The reminder path is unchanged and carries no conversation (`conversation_id=Non
    res.references.language` (else `None`, so detection decides). **At most one inherited number per turn**, chosen by
    the effective topic: `what_if` → the inherited duration only; `tender`/`save_tender` → the inherited tender only;
    no topic → the inherited tender only; never both, never a duration on a model-routed turn. It is appended to the
-   question as ` (N)` (digits only, so language detection and arabizi conversion are unaffected; the agent masks it as
-   the **last** user fact). For a topic-only request, the question is `TOPIC_QUESTIONS[topic][agent_language]` plus
-   the suffix, built in `memory.py`.
+   question as ` (N)` (digits only, so language detection and arabizi conversion are unaffected). **Collision rule:**
+   when `mentions(question, N)` is true (the question already holds a run of that value, in any digits or class), no
+   suffix is appended; that number then binds only if it carries its own cue (step 5). For a topic-only request, the
+   question is `TOPIC_QUESTIONS[topic][agent_language]` plus the suffix, built in `memory.py`.
 4. `reply = ask(effective_request, on_reply=captured.append)`.
 5. **Binding guard** (memory-assisted turns only): for the executed call (`ok=True`) in the captured
    `AgentReply.tool_calls`, each numeric argument's token is looked up in `AgentReply.facts`; its display gives an
    integer (`_int_of_display`: Eastern digits mapped, trailing `.,:;` stripped, then `^[0-9]{1,4}$`, else `None`).
-   Allowed sources: `tender` ← a value in `cues.tenders`, or the suffix token when the suffix is the inherited tender;
+   **The suffix token is identified by its span, never by fact order:** it is the token of the fact whose display is
+   exactly the appended digits. Facts carry no offset and are deduplicated by display (`placeholders.py:159-171`),
+   so the collision rule of step 3 is what makes that display, and therefore the suffix span, unique; no fact is
+   ever taken to be the suffix because it is the last one. Allowed sources: `tender` ← a value in `cues.tenders`
+   that is not an amount (`is_amount` false), or the suffix token when the suffix is the inherited tender;
    `evaluation_max_days` ← a value in `cues.days`, or the suffix token when the suffix is the inherited duration. Any
-   other binding (an inherited tender bound as a duration, a bare or amount number, an unparseable display) replaces
-   the reply by the `number_unclear` `needs_input`, and the state is left unchanged. No such reply is ever delivered.
+   other binding (an inherited tender bound as a duration, a bare, amount or article number, an unparseable display)
+   replaces the reply by the `number_unclear` `needs_input`, and the state is left unchanged. No such reply is ever
+   delivered.
 6. **Provable references** (all turns): after an `answered` or `code_answer` reply, `topic = reply.route` when it is
    a briefing topic. On a `tender`/`save_tender` route, the stored tender is the value the executed call used when
-   that value is tender-cued in the question or is the inherited tender; otherwise the stored tender is **cleared**.
-   On a `what_if` route, the same for `evaluation_max_days` with day cues. Other routes leave tender and duration as
-   they were. Any other outcome, or no captured reply, leaves the previous state with only `language` updated.
+   that value is tender-cued in the question or is the inherited tender; when the value used is an amount run
+   (`is_amount`, R11: "Quel est l'état du marché 5000 DT ?" in a fresh turn) the **whole state is left unchanged**;
+   otherwise (an uncued value) the stored tender is **cleared**. On a `what_if` route, the same for
+   `evaluation_max_days` with day cues. Other routes leave tender and duration as they were. Any other outcome, or no
+   captured reply, leaves the previous state with only `language` updated.
 7. Save (unless `res.valid` is false), return the reply with `conversation_id`.
 
 ### Legal turn (`proc_legal_assistant/memory.py`)
@@ -296,14 +332,20 @@ The reminder path is unchanged and carries no conversation (`conversation_id=Non
 `conversation_id=None`. The route passes `owner_id=user.id`. Today's body from line 41 moves into
 `_answer(request, parsed, remembered_nature, ...)`; the new `ask`:
 
-1. parses as today (line 40); `turn = memory.open_turn(request, parsed, owner_id)` reads the cues and builds
-   `named`: the distinct tenders of `parsed.targets` plus the screen's tender, plus tender-cued values the legal
-   parser missed (arabizi keyword, `صفقة` without article); the lot of a single target or a lone lot; the articles
+1. parses as today (line 40); `turn = memory.open_turn(request, parsed, owner_id)` reads the cues.
+   **R11 first:** when a tender or lot value of `parsed.targets` is an amount run (`is_amount(question, value)`:
+   "Non, le marché 5000 DT.", "marché 5000 dinars", « الصفقة 5000 دينار », "el safka 5000 dt"), the turn is answered
+   by `_answer(request, parsed, None, ...)` exactly as today, with no inheritance and no save. Otherwise `named` is
+   built: the distinct tenders of `parsed.targets` plus the screen's tender, plus tender-cued values the legal parser
+   missed (arabizi keyword, `صفقة` without article); the lot of a single target or a lone lot; the articles
    (`article` when exactly one, `article_count`); nature and category from `nature.resolve(question, None)` when the
-   question names them.
-2. **Reinterpreted numbers lose their amount role:** when a tender- or lot-cued value was taken by the legal parser
-   as the amount (`parsed.amount == value` and no amount word next to it), `parsed.amount` is cleared and the value
-   enters as a target. A run classified `amount` stays the amount, used for this turn only.
+   question names them. Article runs are references, never unclear (R7).
+2. **The parser's amount is repaired from the cues:** when a tender- or lot-cued value was taken by the legal parser
+   as the amount (`parsed.amount == value`), `parsed.amount` is cleared and the value enters as a target; and when
+   `read_cues` reports **no amount and no bare run** (`not has_amount and not has_bare`), any `parsed.amount` and
+   `parsed.amount_problem` can only come from digits inside words (arabizi `9asdi`) or from a cued reference the
+   parser missed, so both are cleared. "la, 9asdi el safka 15" thus gives tender 15 and no amount problem. A run
+   classified `amount` stays the amount, used for this turn only and never stored.
 3. `res = resolve(...)`; `res.valid` false → `_answer(request, parsed, None, ...)` exactly as today, no save.
 4. Ask at once: `missing_tender` → `needs_input` `target_missing` (« Indiquez le numéro du marché concerné. »);
    `unclear_number` → `needs_input` `number_unclear` (« Précisez s'il s'agit d'un marché (« marché 15 ») ou d'un
@@ -351,11 +393,20 @@ unchanged for its other callers); #160 calls it with `assistant="briefing"`.
 - **G3 An amount is never a reference.** `proc_conversation/tests/test_cues.py::test_amount_forms_are_never_references`,
   generated over amount forms (values 1, 15, 500, 5000, 9999, 12500, 300000; written plain, grouped by space, no-break
   space and dot, decimal comma; with `DT`, `TND`, `dinars`, `د.ت`, `دينار`, `ألف`, `mille`, `alf`, `malyoun`; before
-  and after the word; FR, AR, arabizi; with Eastern digits): `tenders`, `lot` and `days` stay empty.
+  and after the word; FR, AR, arabizi; with Eastern digits; **and each form also preceded by a tender, lot and article
+  cue**, e.g. "marché 5000 DT", "lot 5000 dinars", « الصفقة 5000 دينار », "el safka 5000 dt", "5000dt"): `tenders`,
+  `lot`, `days` and `articles` stay empty and `is_amount` is true.
   `test_briefing_conversation.py::test_amount_correction_never_binds` and
-  `test_legal_conversation.py::test_amount_correction_never_becomes_tender`: with tender 12 stored, "Non, 5000 DT." and
-  "Non, 5000" leave the stored tender 12, the raw state contains no `5000`, and no tool or port is called with 5000 as
-  a tender.
+  `test_legal_conversation.py::test_amount_correction_never_becomes_tender`: with tender 12 stored, "Non, 5000 DT.",
+  "Non, 5000", "Non, le marché 5000 DT." and "marché 5000 dinars" leave the stored tender 12, the raw state contains no
+  `5000`, and no tool or port is called with 5000 as a **stored or inherited** tender (the legal turn on "marché 5000
+  dinars" is answered as today, statelessly).
+- **G13 Article numbers are references, never unclear.** `test_cues.py::test_article_numbers_are_references`
+  ("l'article 50", "art. 50 bis", "article n° 12", « الفصل 50 », « المادة 50 », « الفصل 50 مكرر », "el fasl 50"):
+  `articles` holds the key and `has_bare` is false; the three-turn legal dialogues (U8) pass.
+- **G14 Arabizi digits are letters.** `test_cues.py::test_digits_inside_words_are_letters` (`9asdi`, `3la`, `7aja`,
+  `5dma`, `la2`, `n9sod`: no number run; `5000dt`, `20j`: number runs with their unit);
+  `proc_legal_assistant/tests/test_memory.py::test_arabizi_correction_has_no_amount_problem`.
 - **G4 Isolation.** `test_store.py::test_owner_and_assistant_are_part_of_the_key`;
   `test_legal_conversation.py::test_other_users_id_starts_empty` (two signed-in users over HTTP).
 - **G5 Idle expiry.** `test_store.py::test_state_expires_after_ttl_of_inactivity` (injected clock: alive at `ttl-1`
@@ -375,7 +426,12 @@ unchanged for its other callers); #160 calls it with `assistant="briefing"`.
 - **G11 Inherited values reach the tool as stored.** `test_memory.py::test_correction_on_what_if_keeps_duration`
   (state `{tender 12, days 30, topic what_if}` + "Non": the call uses 30, never 12) and
   `::test_inherited_tender_bound_as_duration_is_refused` (model routes to `what_if` with the tender suffix: the reply
-  is `needs_input`, no simulation text is delivered, state unchanged).
+  is `needs_input`, no simulation text is delivered, state unchanged) and `::test_suffix_collision_never_misbinds`
+  (stored tender 12, "Et concernant ce marché, après 12 jours ou 20 jours ?": no suffix is appended; with the bind
+  model choosing either token for `tender`, the reply is refused and tender 20 is never bound or stored; a `what_if`
+  call with 12 is admitted only because "12 jours" carries its own day cue, never from the stored tender) and
+  `::test_suffix_token_found_by_display_not_order` (scripted facts where the suffix fact is not the last one: the
+  guard still identifies it).
 - **G12 No model sees the state** beyond the masked digit suffix:
   `test_briefing_conversation.py::test_prompts_carry_no_inherited_digit`.
 
@@ -410,7 +466,8 @@ French; no issue number in code or comments. Unit sizes of 6-8 small files are a
     `CONVERSATION_ID_PATTERN`, `OWNER_ID_PATTERN`; models `ConversationState` (table above; frozen, `extra="forbid"`,
     `strict=True`; validator: `lot` needs `tender`, `category` needs `nature`), `Named`, `Cues`, `Resolution`,
     `Turn(conversation_id, state, continued: bool)`, `ResetRequest`, all with the fields given in Approach;
-    functions `read_cues`, `resolve`, `begin`, `save`, `forget`, `health`, each importing its implementation lazily
+    functions `read_cues`, `mentions`, `is_amount`, `resolve`, `begin`, `save`, `forget`, `health`, each importing
+    its implementation lazily
     (`cues`, `resolution`, `service`). `article` uses `ARTICLE_KEY_PATTERN` from `modules.proc_legal.contract`.
   - `service.py`: `health()`; the memory-store holder `_memory_store = None` and `_reset_memory_store()` (sets it
     back to `None`). U2 adds the store logic using this holder.
@@ -496,15 +553,23 @@ French; no issue number in code or comments. Unit sizes of 6-8 small files are a
 - **Depends on:** U1
 - **Files:** `platform/modules/proc_conversation/cues.py`, `.../resolution.py`, `.../tests/test_cues.py`,
   `.../tests/test_resolution.py`.
-- **Change:** `cues.py`: folding, the five-step number classification and the lexicon of the Approach,
-  `read_cues(question) -> Cues`; pure, no I/O, no model, no amount or bare value in its output. `resolution.py`:
-  `resolve(state, cues, named) -> Resolution` implementing R1-R10 exactly as written.
+- **Change:** `cues.py`: folding, the number-run rule (digits attached to letters are letters), the six-step
+  classification in its order (amount first, then article, tender, lot, days, bare) and the lexicon of the Approach;
+  `read_cues(question) -> Cues`, `mentions(question, value) -> bool`, `is_amount(question, value) -> bool`; pure, no
+  I/O, no model, no amount or bare value in any output. Article keys through `modules.proc_legal.contract.
+  normalize_article_key`. `resolution.py`: `resolve(state, cues, named) -> Resolution` implementing R1-R10 exactly as
+  written (R11 is applied by the adapters before `resolve`).
 - **Tests:** `test_cues.py`, parametrised, at least one case per lexicon entry in French, Arabic, Tunisian Arabic
   script and arabizi: anaphora with proclitics (`لنفس الصفقة`, `وهذه الصفقة`); look-alikes that must not trigger
   (`marché public`, `le mémoire`, `la procédure` is not a correction; `لا` at the start always is: documented);
   each classification step (`marché 12`, `marché n° 12`, `AO 12.2`, `12/2`, `lot 2`, `القسط 2`, `safka 15`, `sa9a 15`,
   `صفقة ١٥`, `20 jours`, `٢٠ يوما`, `30 nhar`); `test_amount_forms_are_never_references` (generator of G3);
-  `test_bare_numbers_are_flagged_not_returned`; `test_issue_turns_fr_ar`. `test_resolution.py`: `test_r1_...` to
+  `test_currency_wins_over_tender_cue` ("Non, le marché 5000 DT.", "marché 5000 dinars", « الصفقة 5000 دينار »,
+  "el safka 5000 dt": amount, no tender); `test_article_numbers_are_references` (G13);
+  `test_digits_inside_words_are_letters` (G14); `test_mentions_any_class` (`mentions` true for a day, bare, amount or
+  Eastern-digit run of the value, false otherwise); `test_bare_numbers_are_flagged_not_returned`;
+  `test_issue_turns_fr_ar` (including "Et pour ce même marché, que dit l'article 50 ?" and its Arabic form: anaphora,
+  article 50, no bare). `test_resolution.py`: `test_r1_...` to
   `test_r10_...`, `test_issue_dialogue_fr`, `test_issue_dialogue_ar`, `test_fresh_question_inherits_nothing_but_language`,
   `test_correction_of_duration` (`plutôt 20 jours` replaces 30, keeps the tender), `test_bare_correction_is_unclear`
   ("Non, le 15", "Non, 5000"), `test_amount_correction_keeps_tender` ("Non, 5000 DT." with tender 12: tender 12
@@ -555,7 +620,11 @@ French; no issue number in code or comments. Unit sizes of 6-8 small files are a
     scripted `AgentReply` (tool calls, facts) through `on_reply`: `test_inherited_tender_is_appended_as_digits`,
     `test_correction_reuses_topic`, `test_explicit_topic_beats_stored_topic`, `test_missing_tender_asks_without_agent`,
     `test_bare_correction_asks_without_agent` ("Non, le 15", "Non, 5000": stub not called, state unchanged),
-    `test_amount_in_follow_up_asks_without_agent` ("Non, 5000 DT."), `test_stored_tender_is_the_one_the_tool_used`,
+    `test_amount_in_follow_up_asks_without_agent` ("Non, 5000 DT.", "Non, le marché 5000 DT."),
+    `test_fresh_amount_tender_leaves_state_unchanged` ("Quel est l'état du marché 5000 DT ?" with tender 12 stored and
+    a call that used 5000: state still tender 12), `test_article_number_is_not_unclear` ("Et pour ce même marché, que
+    dit l'article 50 ?": the agent is called, no `number_unclear`), `test_suffix_collision_never_misbinds`,
+    `test_suffix_token_found_by_display_not_order`, `test_stored_tender_is_the_one_the_tool_used`,
     `test_tender_and_duration_in_one_question`, `test_uncued_number_is_not_stored` ("état du 12": answered, tender
     not stored), `test_correction_on_what_if_keeps_duration`, `test_inherited_tender_bound_as_duration_is_refused`,
     `test_one_inherited_number_per_turn`, `test_failed_outcome_keeps_previous_state`, `test_language_request_is_sticky`,
@@ -597,8 +666,13 @@ French; no issue number in code or comments. Unit sizes of 6-8 small files are a
   `test_article_anaphora_binds_stored_article`, `test_inherited_tender_that_no_longer_exists_is_target_unknown`,
   `test_screen_fields_beat_stored_tender`, `test_bare_correction_asks_number_unclear` ("Non, le 15", "Non, 5000":
   no procedure, state unchanged), `test_amount_correction_keeps_tender_and_stores_no_amount` ("Non, 5000 DT." with
-  tender 12: tender 12 kept, no `5000` in the raw state), `test_arabizi_tender_clears_parsed_amount` ("la, 9asdi el
-  safka 15" with tender 12 stored: tender 15, no `procedure` section), `test_two_named_targets_stay_ambiguous` (tender
+  tender 12: tender 12 kept, no `5000` in the raw state), `test_amount_tender_is_answered_statelessly` ("Non, le
+  marché 5000 DT.", "marché 5000 dinars", « الصفقة 5000 دينار », "el safka 5000 dt" with tender 12 stored: answered
+  exactly as with `owner_id=None`, state still tender 12, no `5000` stored), `test_arabizi_correction_has_no_amount_problem`
+  ("la, 9asdi el safka 15" with tender 12 stored: tender 15, `amount_problem` cleared, no `procedure` section, no
+  `amount_ambiguous`), `test_in_word_digits_do_not_clear_a_real_amount` ("9asdi 300 000 dt": the amount stays),
+  `test_article_follow_up_is_not_unclear` ("Et pour ce même marché, que dit l'article 50 ?" → `[tender, article]`),
+  `test_two_named_targets_stay_ambiguous` (tender
   20 stored, "Non, marché 12 et marché 15" → `target_ambiguous`, state unchanged), `test_lot_only_takes_stored_tender`
   ("Et pour le lot 2 ?" → tender kept, lot 2), `test_out_of_bounds_screen_values_answer_and_store_nothing` (tender
   10000 / lot 100: answered as today, nothing saved, one WARNING without the value),
@@ -643,7 +717,7 @@ French; no issue number in code or comments. Unit sizes of 6-8 small files are a
 
 ## Test strategy
 
-The plan states the behaviour (classification, R1-R10, the briefing and legal turn steps, G1-G12, the issue's
+The plan states the behaviour (classification, R1-R11, the briefing and legal turn steps, G1-G14, the issue's
 dialogue); tests are named after rules and dialogues; end-to-end tests assert which tender the **tool or port** was
 called with, not what the memory module returned, so the three points of truth stay separate.
 
@@ -679,6 +753,11 @@ the click path of the legal screen goes to browser QA beyond the mocked action t
 - A stored tender that has gone: legal `target_unknown`; briefing as for any unknown tender.
 - Redis down: answered as a first turn, fresh id, nothing remembered; at most the configured timeouts per call.
 - Two concurrent turns on one conversation: last save wins (accepted).
+- "Non, le marché 5000 DT.": currency wins; briefing asks; legal answers as today, statelessly; nothing stored.
+- "que dit l'article 50 ?" in a follow-up: an article reference, never `number_unclear`.
+- "la, 9asdi el safka 15": `9asdi` holds no number; tender 15; the parser's spurious `amount_ambiguous` is cleared.
+- Stored tender 12 and "Et concernant ce marché, après 12 jours ou 20 jours ?": no suffix (collision); a tender
+  binding is refused; 12 can reach `what_if` only as "12 jours".
 
 ## Project rules
 
@@ -807,3 +886,52 @@ for that amount (a legitimate amount correction), and its sections may record `p
 asks and the state is fully unchanged.
 
 **Could not be checked:** the future implementation, browser behaviour, and pending edits on the parallel branches.
+
+### Round 2 (Codex `gpt-6.1-sol`, effort `max`), the last round, then the decision-maker's rulings
+
+- **Audit verdict:** DO NOT IMPLEMENT
+- **Red team verdict:** DO NOT IMPLEMENT
+
+Both reports raised the same four findings, confirmed by read-only probes of the parser and binder. The decision-maker
+ruled on each; the rulings are applied below as fixes. **No third audit round runs:** the residual risk is accepted
+by the decision-maker, to be verified by the named tests, the spec audit of `/implement-plan` and the image tests.
+
+**Raised and fixed:**
+
+- *Blocker (both): currency lost to the tender cue.* Tender and lot were classified before amounts, so "Non, le
+  marché 5000 DT." became tender 5000 (the binder and `parsing.py:119` agree), and the cue-based storage accepted it.
+  Ruling 1: classification order is now **amount first**; a run next to a currency or amount word is an amount even
+  after a tender, lot or article cue. New R11: an amount value never enters `Named` on either assistant, even when
+  the legal parser returned it as a target or the binder bound it; the turn is answered as today, statelessly for that
+  value, state unchanged (legal step 1; briefing steps 2, 5 and 6 through the contract predicate `is_amount`). G3's
+  generator now also prefixes every amount form with tender, lot and article cues; named tests on both assistants for
+  "Non, le marché 5000 DT.", "marché 5000 dinars", and Arabic and arabizi forms.
+- *Blocker (audit), major (red team): article follow-ups asked for clarification.* The classifier had no article
+  class, so "que dit l'article 50 ?" was `bare` and returned `number_unclear`, breaking the planned dialogues.
+  Ruling 2: an `article` class (`article`, `art.`, `l'article`, `الفصل`, `المادة`, `fasl`, `el fasl`, …) before
+  `bare`, keyed by `proc_legal.contract.normalize_article_key`; an article number is a reference, never unclear (R7,
+  G13); cue tests and both three-turn dialogues cover it.
+- *Major (both): the arabizi repair missed the parser's error.* "la, 9asdi el safka 15" gives `amount_problem=
+  "amount_ambiguous"` (the 9 of `9asdi`, `parsing.py:44`), which the round-1 repair did not clear. Ruling 3: in
+  `read_cues`, a digit attached to letters is a letter (except an exact unit such as `5000dt`, `20j`); in the legal
+  adapter, when `read_cues` reports no amount and no bare run, the parser's `amount` and `amount_problem` are cleared
+  (legal step 2). Tests `test_arabizi_correction_has_no_amount_problem` (tender 15, no amount problem),
+  `test_in_word_digits_do_not_clear_a_real_amount`, `test_digits_inside_words_are_letters`.
+- *Major (audit): suffix identified by fact order.* `FactTable.issue` deduplicates by display
+  (`placeholders.py:159-171`), so "… après 12 jours ou 20 jours ? (12)" reuses the first token and "the last fact"
+  was 20. Ruling 4: the suffix token is found by its span, the fact whose display is exactly the appended digits,
+  never by order. Facts carry no offset (`agent/contract.py:187-196`), so the span is made unique by a collision
+  rule: when the question already mentions the inherited value (`mentions`), no suffix is appended and that number
+  must carry its own cue. Tests `test_suffix_collision_never_misbinds` (the audit's case: tender 20 never bound or
+  stored, no 12-day simulation from the tender) and `test_suffix_token_found_by_display_not_order`.
+
+**Raised and rejected:** none.
+
+**What changed in the units:** U1 contract gains `mentions` and `is_amount` (signatures) and the `articles` field of
+`Cues`; U3 implements the new classification, the letter rule and both predicates, with the new cue tests; U5 adds
+the collision rule, span identification of the suffix, the amount-used rule and five tests; U6 adds R11, the
+in-word-digit repair and five tests; U8's amount test covers the new forms. No file moved between units; the waves
+are unchanged.
+
+**Could not be checked:** the future implementation and its probes against the real binder, browser behaviour, and
+pending edits on the parallel branches.
