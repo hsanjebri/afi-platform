@@ -173,6 +173,7 @@ class Settings(BaseSettings):
     drafts_store: Literal["db", "memory"] = Field("db", validation_alias="DRAFTS_STORE")
     execution_store: Literal["db", "memory"] = Field("db", validation_alias="EXECUTION_STORE")
     legal_store: Literal["db", "memory"] = Field("db", validation_alias="LEGAL_STORE")
+    rules_store: Literal["db", "memory"] = Field("db", validation_alias="RULES_STORE")
     as_of: date | None = Field(None, validation_alias=AliasChoices("AS_OF", "RASSED_AS_OF"))  # None = today
     rassed: RassedSettings = Field(default_factory=RassedSettings)
     inference: InferenceSettings = Field(default_factory=InferenceSettings)
