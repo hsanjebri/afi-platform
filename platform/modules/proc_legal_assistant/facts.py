@@ -125,18 +125,23 @@ def _cut(value: str, limit: int = EXCERPT_MAX) -> str:
     return head.rstrip() + " […]"
 
 
+def _source_order(lang: str) -> tuple[str, str]:
+    """The source languages of the corpus, in reading order: the reply language when the corpus has it, and
+    French then Arabic for English (the corpus holds no English text)."""
+    return ("ar", "fr") if lang == "ar" else ("fr", "ar")
+
+
 def _excerpt(lookup, lang: str, facts: Facts) -> tuple[str | None, str, str | None]:
-    """(excerpt, its language, title): the reply language, or the other one with a remark."""
-    other = "ar" if lang == "fr" else "fr"
-    chosen = getattr(lookup, lang, None)
-    if chosen is None:
-        chosen = getattr(lookup, other, None)
+    """(excerpt, the source language of the excerpt, title): the first available source text, with a remark when
+    its language is not the reply language."""
+    order = _source_order(lang)
+    for source in order:
+        chosen = getattr(lookup, source, None)
         if chosen is not None:
-            _remark(facts, "remark_excerpt_other_language", lang)
-            lang = other
-    if chosen is None:
-        return None, lang, None
-    return _cut(chosen.text), lang, chosen.title
+            if source != lang:
+                _remark(facts, "remark_excerpt_other_language", lang)
+            return _cut(chosen.text), source, chosen.title
+    return None, order[0], None
 
 
 def _decree_text_id(ports: Ports) -> str | None:
@@ -185,7 +190,7 @@ def cite(rule_id: str, state, *, lang: str, as_of: date, ports: Ports) -> Facts:
             source_b=f"{text_id}: version {version}" if version else text_id))
         if active:
             basis = "not_loaded"
-    excerpt, ex_lang, title = (None, lang, None) if lookup is None else _excerpt(lookup, lang, facts)
+    excerpt, ex_lang, title = (None, _source_order(lang)[0], None) if lookup is None else _excerpt(lookup, lang, facts)
     fictitious = bool(lookup and lookup.fictitious)
     facts.fictitious_corpus = fictitious
     facts.citations.append(Citation(
@@ -299,7 +304,7 @@ def search_facts(question: str, *, lang: str, ports: Ports) -> Facts:
     """The closest passages; the query is embedded at the confidential level."""
     facts = Facts()
     try:
-        hits = ports.search(question, k=SEARCH_K, language=lang, level=LEVEL)
+        hits = ports.search(question, k=SEARCH_K, language=_source_order(lang)[0], level=LEVEL)
     except SearchUnavailable:
         facts.sentences.append(_plain("search_unavailable", text("search_unavailable", lang)))
         return facts

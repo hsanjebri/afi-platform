@@ -60,24 +60,27 @@ def _any(entries: tuple[str, ...]) -> re.Pattern:
 _SAME_BEFORE_ARTICLE = r"(?!\s+(?:l'article|article|art|الفصل|المادة|el\s+fasl|fasl)(?![^\W_]))"
 TENDER_ANAPHORA = re.compile("|".join((_any((
     "ce même marché", "même marché", "ce marché", "cet appel d'offres", "cet ao", "ce lot", "celui-ci", "celui-là",
+    "the same tender", "same tender", "this tender", "that tender", "this call for tenders", "this lot", "that lot",
     "نفس الصفقة", "الصفقة نفسها", "هذه الصفقة", "هذا الطلب",
     "هاذي الصفقة", "الصفقة هاذي", "هاك الصفقة",
     "nafs el sa9a", "nafs el safka", "nafs essafka", "nafs el safqa", "hedhi el safka", "el safka hedhi",
 )).pattern, f"(?:{_phrase('le même')}{_SAME_BEFORE_ARTICLE})")))  # « le même article » is article anaphora only
 ARTICLE_ANAPHORA = _any((
     "cet article", "ce même article", "le même article", "le même art", "le même fasl",
+    "this article", "that article", "the same article",
     "هذا الفصل", "نفس الفصل", "الفصل نفسه",
     "nafs el fasl", "hedha el fasl",
 ))
 _CORRECTION_START = re.compile(
-    rf"^[\W_]*(?:(?:non|pardon|la2){_NOT_ALNUM_AFTER}|(?:la|le)\s*(?:[,.;:!?،]|$)|لا(?![^\W\d_]))"
+    rf"^[\W_]*(?:(?:non|pardon|la2|sorry){_NOT_ALNUM_AFTER}|no{_NOT_ALNUM_AFTER}(?!\.?\s*\d)|(?:la|le)\s*(?:[,.;:!?،]|$)|لا(?![^\W\d_]))"
 )
 _CORRECTION_ANYWHERE = _any((
     "je voulais dire", "je parlais de", "plutôt", "pas celui-là",
     "قصدي", "أقصد", "كنت أقصد", "بل", "9asdi", "n9sod",
+    "i meant", "i mean", "i was talking about", "not that one", "rather",
 ))
 _CONTINUATION_START = re.compile(
-    rf"^[\W_]*(?:(?:et|w|aussi|ensuite|ou\s+bien){_NOT_ALNUM_AFTER}"
+    rf"^[\W_]*(?:(?:et|w|aussi|ensuite|ou\s+bien|and|also|then|what\s+about|how\s+about){_NOT_ALNUM_AFTER}"
     r"|و(?:\s|[,.;:!?،]|$)"
     rf"|و(?=(?:بالنسبة|ماذا|ما|فيما|نفس|هذه)(?!{_LETTER})))"
 )
@@ -85,16 +88,17 @@ _LANGUAGES = (
     ("ar", ("en arabe", "بالعربية", "بالعربي", "bel 3arbi", "bil 3arbi")),
     ("fr", ("en français", "en francais", "بالفرنسية", "بالفرنساوي", "bel fransi", "bel francais")),
     ("aeb", ("en tunisien", "بالتونسي", "bel tounsi")),
+    ("en", ("in english", "en anglais", "بالإنجليزية", "بالانجليزية", "bel anglais", "bel ingliz")),
 )
 _LANGUAGE_PATTERNS = tuple((lang, _any(entries)) for lang, entries in _LANGUAGES)
 
-_NUMBER_WORD = r"(?:n\s?°|no\.?|numero|رقم|عدد)"
+_NUMBER_WORD = r"(?:n\s?°|no\.?|numero|number|رقم|عدد)"
 _ARTICLE_KEYWORD = (
     rf"(?:{_NOT_ALNUM_BEFORE}(?:l'article|article|art\.?|el\s+fasl|l\s+fasl|fasl)"
     rf"|{_NOT_LETTER_BEFORE}[{_PROCLITICS}]?(?:الفصل|للفصل|فصل|المادة|مادة))"
 )
 _TENDER_KEYWORD = (
-    rf"(?:{_NOT_ALNUM_BEFORE}(?:marche|ao|appels?\s+d'offres?|safka|safqa|sa9a|sfa9a)"
+    rf"(?:{_NOT_ALNUM_BEFORE}(?:marche|ao|appels?\s+d'offres?|safka|safqa|sa9a|sfa9a|tenders?|calls?\s+for\s+tenders?)"
     rf"|{_NOT_LETTER_BEFORE}[{_PROCLITICS}]?(?:الصفقة|للصفقة|صفقة|طلب\s+العروض|طلب\s+عروض))"
 )
 _LOT_KEYWORD = (
@@ -114,15 +118,21 @@ _ARTICLE_SUFFIX = re.compile(
     rf"^\s*(bis|ter|quater|quinquies|sexies|septies|octies|nonies|decies|مكرر){_NOT_ALNUM_AFTER}"
 )
 _AMOUNT_WORDS = (r"dt|tnd|dinars?|د\.ت|د|دينار|دنانير|الف|الاف|مليون|ملايين|mille|millions?|md|mdt|k|alf|malyoun|"
-                 r"ttc|ht|"
+                 r"ttc|ht|thousands?|"
                  r"euros?|dollars?|usd|eur|hors\s+taxes?|hors\s+tva|toutes\s+taxes|"
-                 r"din\w*|dn\w*|دن\w*|دين\w*|tdn|dnr|d\.t|d\s?t|mil|alef|alaf|laf|milliers?|آلاف")
+                 r"(?:بال|لل|وال|ال|[وبل])?(?:دينار|دنانير|د\.ت)|din\w*|dn\w*|دن\w*|دين\w*|tdn|dnr|d\.t|d\s?t|mil|alef|alaf|laf|milliers?|آلاف")
 _CURRENCY_SIGN = "[€$£]"
-_AMOUNT_AFTER = re.compile(rf"^\s*(?:{_CURRENCY_SIGN}|(?:{_AMOUNT_WORDS}){_NOT_ALNUM_AFTER})")
-_AMOUNT_BEFORE = re.compile(rf"(?:{_CURRENCY_SIGN}|{_NOT_ALNUM_BEFORE}(?:{_AMOUNT_WORDS}))\s*$")
-_PERCENT_AFTER = re.compile(rf"^\s*(?:%|٪|pour\s?cents?{_NOT_ALNUM_AFTER}|pourcents?{_NOT_ALNUM_AFTER}|"
+_PERCENT_AFTER = re.compile(rf"^\s*(?:%|٪|per\s?cents?{_NOT_ALNUM_AFTER}|percents?{_NOT_ALNUM_AFTER}|pct{_NOT_ALNUM_AFTER}|pour\s?cents?{_NOT_ALNUM_AFTER}|pourcents?{_NOT_ALNUM_AFTER}|"
                             rf"(?:[بف]ال|في\s+ال)(?:ماية|مية|مايه|ميه){_NOT_ALNUM_AFTER})")  # folded: the hamza of مائة/مئة is dropped
-_DAYS_AFTER = re.compile(rf"^\s*(?:jours?|j|يوما?|ايام|nhar|iyem|ayam){_NOT_ALNUM_AFTER}")
+# up to two filler tokens may sit between a number and its currency word; a comma, "et", "and", "و" or ";" is not one
+_FILLER_WORDS = (r"tunisian|tunisiens?|tunisiennes?|تونسي|تونسية|التونسي|التونسية|in|en|of|de|بال")
+_FILLER = rf"(?:[()\[\]]|d'|(?:{_FILLER_WORDS}){_NOT_ALNUM_AFTER})"
+_FILLER_BEFORE = rf"(?:[()\[\]]|{_NOT_ALNUM_BEFORE}d'|{_NOT_ALNUM_BEFORE}(?:{_FILLER_WORDS}){_NOT_ALNUM_AFTER})"
+_AMOUNT_AFTER = re.compile(
+    rf"^\s*(?:{_FILLER}\s*){{0,2}}(?P<w>{_CURRENCY_SIGN}|(?:{_AMOUNT_WORDS}){_NOT_ALNUM_AFTER})")
+_AMOUNT_BEFORE = re.compile(
+    rf"(?P<w>{_CURRENCY_SIGN}|{_NOT_ALNUM_BEFORE}(?:{_AMOUNT_WORDS}))(?:\s*{_FILLER_BEFORE}){{0,2}}\s*$")
+_DAYS_AFTER = re.compile(rf"^\s*(?:jours?|(?:calendar\s+|working\s+|business\s+)?days?|j|يوما?|ايام|nhar|iyem|ayam){_NOT_ALNUM_AFTER}")
 _UNITS = frozenset({"dt", "tnd", "k", "md", "mdt", "j", "د"})
 _LOT_SLASH = re.compile(r"^/(\d{1,2})(?![\d/])")
 _DOTTED_LOT = re.compile(r"(\d{1,4})\.(\d{1,2})")
@@ -139,12 +149,18 @@ class _Run:
     tender: int | None = None
     lot: int | None = None
     article: str | None = None
+    reference_amount: bool = False
 
 
 @dataclass
 class _Scan:
     runs: list[_Run] = field(default_factory=list)
     claimed: set[int] = field(default_factory=set)  # starts of amount words already used by an earlier run
+
+
+def _prefixed_amount(text: str, start: int, end: int) -> bool:
+    """`بـ5000 دينار`: the attached Arabic preposition ب does not make the digits a letter when a currency follows."""
+    return text[start - 1] == "ب" and (start < 2 or not text[start - 2].isalpha()) and bool(_AMOUNT_AFTER.match(text[end:]))
 
 
 def _runs(text: str) -> list[_Run]:
@@ -154,7 +170,7 @@ def _runs(text: str) -> list[_Run]:
         start, end = match.span()
         if start < skip_until:
             continue
-        if start > 0 and text[start - 1].isalpha():
+        if start > 0 and text[start - 1].isalpha() and not _prefixed_amount(text, start, end):
             continue
         attached = _LETTERS.match(text, end)
         if attached and attached.group() not in _UNITS:
@@ -173,13 +189,12 @@ def _runs(text: str) -> list[_Run]:
             continue
         amount_after = _AMOUNT_AFTER.match(after)
         amount_before = _AMOUNT_BEFORE.search(before)
-        if amount_before and amount_before.start() in scan.claimed:
+        if amount_before and amount_before.start("w") in scan.claimed:
             amount_before = None
         if amount_after:
-            word = amount_after.group()
-            scan.claimed.add(end + len(word) - len(word.lstrip()))
+            scan.claimed.add(end + amount_after.start("w"))
         if amount_after or amount_before:
-            scan.runs.append(_Run("amount", values))
+            scan.runs.append(_Run("amount", values, reference_amount=_after_reference_keyword(before)))
             continue
         run = _classify(match.group(), before, after, plain, values, int(digits))
         if run.kind == "tender" and run.lot is None:
@@ -192,6 +207,10 @@ def _runs(text: str) -> list[_Run]:
     return scan.runs
 
 
+def _after_reference_keyword(before: str) -> bool:
+    return bool(_TENDER_BEFORE.search(before) or _LOT_BEFORE.search(before))
+
+
 def _classify(whole: str, before: str, after: str, plain: bool, values: frozenset[int], value: int) -> _Run:
     if not plain:
         dotted = _DOTTED_LOT.fullmatch(whole)
@@ -201,7 +220,7 @@ def _classify(whole: str, before: str, after: str, plain: bool, values: frozense
                         lot=int(dotted.group(2)))
         if _DOTTED_ARTICLE.fullmatch(whole) and _ARTICLE_BEFORE.search(before):
             return _Run("article", values, article=normalize_article_key(whole))
-        return _Run("amount", values)
+        return _Run("amount", values, reference_amount=_after_reference_keyword(before))
     if _ARTICLE_BEFORE.search(before):
         suffix = _ARTICLE_SUFFIX.match(after)
         key = normalize_article_key(f"{whole} {suffix.group(1)}" if suffix else whole)
@@ -256,6 +275,7 @@ def read_cues(question: str) -> Cues:
         has_percent=any(run.kind == "percent" for run in runs),
         has_amount=any(run.kind == "amount" for run in runs),
         has_bare=any(run.kind == "bare" for run in runs),
+        reference_amount=any(run.reference_amount for run in runs),
         language=language,
     )
 

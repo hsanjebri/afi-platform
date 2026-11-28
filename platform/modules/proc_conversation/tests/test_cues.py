@@ -185,7 +185,8 @@ def _amount_forms():
     words = ("DT", "TND", "dinars", "د.ت", "دينار", "ألف", "mille", "alf", "malyoun", "euros", "euro", "EUR", "USD",
              "dollars", "$", "€", "£", "hors taxes", "hors tva", "toutes taxes", "tdn", "dnr", "d.t", "D T", "dinnar",
              "dinar", "dnanir", "dinaar", "دنانير", "دينارات", "mil", "alef", "alaf", "laf", "milliers", "آلاف", "الف",
-             "مليون", "ملايين")
+             "مليون", "ملايين", "en dinars", "dinars tunisiens", "(TND)", "Tunisian dinars", "in dinars", "دينار تونسي",
+             "بالدينار", "للدينار", "والدينار", "بالدنانير", "بالدينار التونسي", "دينارا")
     for value in values:
         plain = str(value)
         grouped = f"{value:,}"
@@ -347,3 +348,30 @@ def test_percent_beside_other_numbers_keeps_their_classes():
 def test_a_number_without_percent_sign_stays_bare():
     c = read_cues("Et pour 40 ?")
     assert (c.has_percent, c.has_bare) == (False, True)
+
+
+@pytest.mark.parametrize("question", [
+    "marché 5000 dinars tunisiens", "marché 5000 en dinars", "marché 5000 (TND)", "marché 5000 d'euros",
+    "الصفقة 5000 دينار تونسي", "الصفقة 5000 بال دينار", "القسط 300 دينار تونسية",
+    "الصفقة 5000 بالدينار", "الصفقة 5000 بالدينار التونسي", "الصفقة 5000 دينارا", "الصفقة بـ5000 دينار",
+    "الصفقة 5000 للدينار", "الصفقة 5000 والدنانير", "الصفقة 5000 بد.ت", "الصفقة 5000 بدينار", "القسط 300 بالدنانير",
+])
+def test_currency_after_filler_words_is_an_amount_fr_ar(question):
+    cues = read_cues(question)
+    assert cues.has_amount and not cues.has_bare
+    assert cues.tenders == () and cues.lot is None and cues.days == ()
+
+
+def test_filler_window_keeps_references_fr():
+    assert read_cues("AO 12 et 5000 DT").tenders == (12,) and read_cues("AO 12 et 5000 DT").has_amount
+    assert read_cues("marché 12, lot 2").tenders == (12,) and read_cues("marché 12, lot 2").lot == 2
+
+
+@pytest.mark.parametrize("question", [
+    "marché 12, 5 % de 3 000 dinars", "marché 12, 3 000 dinars de 5 %", "tender 12, 5 % of 3,000 dinars",
+    "الصفقة 12 ، 5 % من 3000 دينار",
+])
+def test_percent_and_currency_amount_in_one_question_keep_their_own_classes(question):
+    c = read_cues(question)
+    assert c.has_percent and c.has_amount and not c.has_bare
+    assert c.tenders == (12,) and c.days == ()

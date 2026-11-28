@@ -1,7 +1,7 @@
 """The figures of an execution question, read by code (#159): never by a model.
 
 « Le marché est réalisé à 40 %, alors que 65 % du délai contractuel est écoulé » gives progress 40 and time 65.
-Each percentage takes the class of the nearest keyword (time, payment or progress, in French or Arabic); a class
+Each percentage takes the class of the nearest keyword (time, payment or progress, in French, Arabic or English); a class
 named twice with different values, or a percentage with no keyword, is left out and reported, so the tool asks
 back instead of guessing. A sample contract reference (« S-05 ») is read too. Decimals keep one number (« 40,5 % »).
 """
@@ -12,13 +12,16 @@ from decimal import Decimal
 
 _PCT = re.compile(
     r"(?<![\d.,])(\d{1,3}(?:[.,]\d{1,2})?)\s*"
-    r"(?:%|٪|pour\s?cents?(?![^\W_])|pourcents?(?![^\W_])|(?:[بف]ال|في\s+ال)(?:ماية|مية|مايه|ميه)(?![^\W_]))")
+    r"(?:%|٪|pour\s?cents?(?![^\W_])|pourcents?(?![^\W_])|per\s?cents?(?![^\W_])|percents?(?![^\W_])|pct(?![^\W_])|(?:[بف]ال|في\s+ال)(?:ماية|مية|مايه|ميه)(?![^\W_]))")
 _REF = re.compile(r"(?<![^\W_])s\s?-?\s?(0[1-9]|[1-9]\d)(?![\d])")
 
 _KEYWORDS: dict[str, re.Pattern] = {
-    "time": re.compile(r"delai|duree|temps|ecoul|consomm|اجل|مده|مدة|الوقت|مضى|مضت|انقض|مستهلك|الزمن"),
-    "financial": re.compile(r"paye|paie|decaiss|financ|regle|verse|مدفوع|دفع|صرف|مالي|خلاص"),
-    "progress": re.compile(r"realis|avancement|execut|physique|achev|travaux|انجاز|منجز|انجز|تقدم|اشغال"),
+    "time": re.compile(r"delai|duree|temps|ecoul|consomm|اجل|مده|مدة|الوقت|مضى|مضت|انقض|مستهلك|الزمن"
+                      r"|\b(?:time|elapsed|duration|deadline|contractual period)\b|\bof the (?:time|deadline|contractual period)\b"),
+    "financial": re.compile(r"paye|paie|decaiss|financ|regle|verse|مدفوع|دفع|صرف|مالي|خلاص"
+                           r"|\b(?:paid|payments?|invoiced)\b"),
+    "progress": re.compile(r"realis|avancement|execut|physique|achev|travaux|انجاز|منجز|انجز|تقدم|اشغال"
+                           r"|\b(?:done|completed?|achieved|physical|work)\b|(?<!financial )\bprogress\b"),
 }
 _PRIORITY = ("time", "financial", "progress")  # on equal distance
 

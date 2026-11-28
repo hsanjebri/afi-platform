@@ -57,7 +57,8 @@ def test_question_length_bounds():
 
 def test_unknown_language_is_refused():
     with pytest.raises(ValidationError):
-        BriefingRequest(question="x", language="en")
+        BriefingRequest(question="x", language="de")
+    assert BriefingRequest(question="x", language="en").language == "en"
     assert BriefingRequest(question="x", language="aeb").language == "aeb"
 
 

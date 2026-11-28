@@ -146,6 +146,20 @@ def test_amount_tender_is_answered_statelessly(question):
     assert "5000" not in raw_of(cid)
 
 
+@pytest.mark.parametrize("question", ["No, tender 5000 dinars.", "tender 5000 TND", "Non, le marché 5000 DT.",
+                                      "lot 300 dinars"])
+def test_currency_filtered_reference_is_stateless_en_fr(question):
+    cid = start()
+    before = state_of(cid)
+    sections_before = before.sections
+    answer = turn(question, cid)
+    assert comparable(answer) == comparable(turn(question, owner=None))
+    assert answer.conversation_id == cid
+    assert state_of(cid) == before and state_of(cid).tender == 12
+    assert state_of(cid).sections == sections_before
+    assert "5000" not in raw_of(cid) and "300" not in raw_of(cid)
+
+
 def test_arabizi_correction_has_no_amount_problem():
     cid = start()
     answer = turn("la, 9asdi el safka 15", cid)
@@ -319,3 +333,25 @@ def test_continuation_naming_an_article_does_not_require_procedure():
     assert answer.outcome == "answered", answer
     assert "procedure" not in answer.sections
     assert state_of(cid).article == "50"
+
+
+def test_explicit_english_is_remembered_for_a_french_looking_follow_up():
+    cid = start("Où en est le marché 12 ? in English please")
+    assert state_of(cid).language == "en"
+    follow_up = turn("Et ce même marché ?", cid)
+    assert follow_up.outcome == "answered" and follow_up.language == "en"
+
+
+@pytest.mark.parametrize("cue", ["en tunisien", "bel tounsi"])
+def test_tunisian_request_is_answered_in_arabic(cue):
+    answer = turn(f"Où en est le marché 12 ? {cue}", language="fr")
+    assert answer.outcome == "answered" and answer.language == "ar"
+
+
+def test_english_services_nature_is_inherited_for_a_new_amount():
+    cid = start("What procedure applies to services for 80,000 TND?")
+    assert state_of(cid).nature == "services"
+    follow_up = turn("And what about the same case for 90,000 TND?", cid)
+    assert follow_up.outcome == "answered" and follow_up.sections == ["procedure"] and follow_up.language == "en"
+    assert any("services" in s.text.lower() or "other supplies" in s.text.lower() for s in follow_up.sentences)
+    assert "90" not in raw_of(cid)

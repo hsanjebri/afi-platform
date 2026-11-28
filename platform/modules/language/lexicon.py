@@ -32,8 +32,9 @@ _FR = _weights(
 _EN = _weights(
     ones="""of to is are were with for this that these those have has had would could should from
     about do does my it be been there here you your we our they their but not any some each every
-    other than then them very also only without between after before when where""",
-    twos="""the and thank thanks please hello dear regards sincerely what why how which who""",
+    other than then them very also only without between after before when where
+    tender tenders deadline deadlines expire expires expiry status risk show""",
+    twos="""the and thank thanks please hello dear regards sincerely what why how which who meant""",
 )
 
 _DE = _weights(

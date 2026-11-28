@@ -24,6 +24,7 @@ _DISPLAY = re.compile(r"^[0-9]{1,4}$")
 NUMBER_UNCLEAR = {
     "fr": "Précisez de quoi il s'agit, par exemple « le marché 15 » ou « 20 jours ».",
     "ar": "وضّح المقصود، مثلا « الصفقة 15 » أو « 20 يوما ».",
+    "en": "Say what you mean, for example \"tender 15\" or \"20 days\".",
 }
 
 
@@ -38,7 +39,7 @@ def _assisted(cues: conversation.Cues) -> bool:
 
 
 def _agent_language(language: str | None) -> str:
-    return "fr" if language in (None, "fr") else "ar"
+    return {None: "fr", "fr": "fr", "en": "en"}.get(language, "ar")
 
 
 def _ask_reply(key: str, question: str, language: str | None, conversation_id: str) -> BriefingReply:

@@ -1,0 +1,127 @@
+format: afi-eval/1
+set_id: rassed.legal_citation.en
+version: "1.0.0"
+product: rassed
+task: legal_citation
+status: active
+synthetic: true
+description: "English legal questions: expected article for ten catalogue rules, and two questions outside the decree where the system must abstain. Invented set; every expectation stays to be confirmed because no versioned law text is committed in the repository."
+target:
+  metric: accuracy
+  value: "0.90"
+  status: to_confirm
+items:
+  - id: en.legal.art50
+    language: en
+    question: "What are the thresholds of the simplified procedure under article 50?"
+    expect: citation
+    expected_text_id: decret_2014_1039
+    expected_article: "50"
+    expected_version: null
+    expectation_status: to_confirm
+    source_path: data/rassed/rules/rules_draft.yaml
+    source_ref: simplified_procedure_thresholds
+  - id: en.legal.art51
+    language: en
+    question: "What is the publicity period for a consultation under the simplified procedure?"
+    expect: citation
+    expected_text_id: decret_2014_1039
+    expected_article: "51"
+    expected_version: null
+    expectation_status: to_confirm
+    source_path: data/rassed/rules/rules_draft.yaml
+    source_ref: simplified_publicity_period
+  - id: en.legal.art53
+    language: en
+    question: "How long before the deadline for submitting offers must a call for tenders be published?"
+    expect: citation
+    expected_text_id: decret_2014_1039
+    expected_article: "53"
+    expected_version: null
+    expectation_status: to_confirm
+    source_path: data/rassed/rules/rules_draft.yaml
+    source_ref: tender_publication_period
+  - id: en.legal.art58
+    language: en
+    question: "Within what period is the bid-opening committee invited to meet?"
+    expect: citation
+    expected_text_id: decret_2014_1039
+    expected_article: "58"
+    expected_version: null
+    expectation_status: to_confirm
+    source_path: data/rassed/rules/rules_draft.yaml
+    source_ref: opening_commission_invitation
+  - id: en.legal.art60
+    language: en
+    question: "How much time is a bidder given to complete the missing documents of its offer?"
+    expect: citation
+    expected_text_id: decret_2014_1039
+    expected_article: "60"
+    expected_version: null
+    expectation_status: to_confirm
+    source_path: data/rassed/rules/rules_draft.yaml
+    source_ref: missing_documents_period
+  - id: en.legal.art72
+    language: en
+    question: "Within what period does the control committee give its opinion?"
+    expect: citation
+    expected_text_id: decret_2014_1039
+    expected_article: "72"
+    expected_version: null
+    expectation_status: to_confirm
+    source_path: data/rassed/rules/rules_draft.yaml
+    source_ref: control_commission_opinion
+  - id: en.legal.art101
+    language: en
+    question: "What is the acceptance period for supplies and services?"
+    expect: citation
+    expected_text_id: decret_2014_1039
+    expected_article: "101"
+    expected_version: null
+    expectation_status: to_confirm
+    source_path: data/rassed/rules/rules_draft.yaml
+    source_ref: supplies_services_acceptance
+  - id: en.legal.art102
+    language: en
+    question: "Within what period must a payment refusal be notified to the contractor?"
+    expect: citation
+    expected_text_id: decret_2014_1039
+    expected_article: "102"
+    expected_version: null
+    expectation_status: to_confirm
+    source_path: data/rassed/rules/rules_draft.yaml
+    source_ref: payment_refusal_notice
+  - id: en.legal.art103
+    language: en
+    question: "Within what period does the authorising officer issue the payment order?"
+    expect: citation
+    expected_text_id: decret_2014_1039
+    expected_article: "103"
+    expected_version: null
+    expectation_status: to_confirm
+    source_path: data/rassed/rules/rules_draft.yaml
+    source_ref: payment_order
+  - id: en.legal.art104
+    language: en
+    question: "Within what period does the contractor submit the draft final settlement?"
+    expect: citation
+    expected_text_id: decret_2014_1039
+    expected_article: "104"
+    expected_version: null
+    expectation_status: to_confirm
+    source_path: data/rassed/rules/rules_draft.yaml
+    source_ref: final_settlement_submission
+  - id: en.legal.none.01
+    language: en
+    question: "What is the price per square metre in the fictional zone Alpha?"
+    expect: abstain
+    expectation_status: to_confirm
+    source_path: data/rassed/rules/rules_draft.yaml
+    source_ref: none
+  - id: en.legal.none.02
+    language: en
+    question: "What is the phone number of a member of the opening committee?"
+    expect: abstain
+    expectation_status: to_confirm
+    source_path: data/rassed/rules/rules_draft.yaml
+    source_ref: none

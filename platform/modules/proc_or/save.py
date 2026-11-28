@@ -14,7 +14,7 @@ import numpy as np
 
 from modules.proc_contracts.contract import TenderLot
 from modules.proc_or.contract import (
-    LEVER_EFFORT, OPEN_STATUSES, Lever, ORSettings, SaveAction, SaveOption, SaveResult, Session,
+    LEVER_EFFORT, OPEN_STATUSES, AlternativeKey, Lever, ORSettings, SaveAction, SaveOption, SaveResult, Session,
 )
 from modules.proc_or.risk import lot_risk
 from modules.proc_or.simulate import Calendars, day_of, lot_uniforms, simulate_lot
@@ -30,6 +30,7 @@ ALTERNATIVES = [
     "validité de leurs offres (à confirmer).",
     "Préparer la relance de la consultation si la prolongation n'est pas possible.",
 ]
+ALTERNATIVE_KEYS: list[AlternativeKey] = ["extend_offer_validity", "relaunch_consultation"]   # aligned with ALTERNATIVES
 
 
 def search_assumptions(n_runs: int) -> list[str]:
@@ -227,7 +228,8 @@ def save_lot(lot: TenderLot, as_of: date, s: ORSettings, samples: dict[str, np.n
     if lot.status not in OPEN_STATUSES:
         return SaveResult(**base, status="not_open")
     if "expired" in current.flags:
-        return SaveResult(**base, status="expired", alternatives=ALTERNATIVES)
+        return SaveResult(**base, status="expired", alternatives=ALTERNATIVES,
+                          alternative_keys=ALTERNATIVE_KEYS)
     if current.risk is None:
         return SaveResult(**base, status="missing_dates", flags=current.flags)
     if current.risk < threshold:
@@ -257,4 +259,5 @@ def save_lot(lot: TenderLot, as_of: date, s: ORSettings, samples: dict[str, np.n
         return SaveResult(**base, status="saved", options=options[:MAX_OPTIONS], evaluated_scenarios=evaluated)
     attempt = [_confirm(lot, as_of, s, samples, best[1], best[2])] if best[1] else []
     return SaveResult(**base, status="cannot_save", options=attempt, alternatives=ALTERNATIVES,
+                      alternative_keys=ALTERNATIVE_KEYS,
                       evaluated_scenarios=evaluated)

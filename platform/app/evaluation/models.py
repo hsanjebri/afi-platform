@@ -194,7 +194,7 @@ class NoAnswerItem(_Item):
 
 
 class LegalItem(_Item):
-    language: Literal["fr", "ar"]
+    language: Literal["fr", "ar", "en"]
     question: StrictStr
     expect: Literal["citation", "abstain"]
     expected_text_id: StrictStr | None = None

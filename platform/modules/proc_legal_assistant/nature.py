@@ -15,14 +15,16 @@ def _lexicon(*patterns: str) -> re.Pattern[str]:
 
 
 _NATURES: dict[Nature, re.Pattern[str]] = {
-    "works": _lexicon("travaux", "أشغال"),
-    "supplies": _lexicon("fournitures?", "acquisitions?", "تزويد", "اقتناء"),
+    "works": _lexicon("travaux", "works", "أشغال"),
+    "supplies": _lexicon("fournitures?", "acquisitions?", "supplies", "supply", "goods", "تزويد", "اقتناء"),
     # "service" alone names an organisational unit ("service des marchés"): only unambiguous forms count
     "services": _lexicon("prestations?", "marché de services?", r"services d(?:e|u|es)(?!\w)", r"services d'\w+", "خدمات"),
-    "studies": _lexicon("études?", "دراسة", "دراسات"),
+    "studies": _lexicon("études?", "studies", "study", "consultancy", "consulting", "دراسة", "دراسات"),
 }
-_NON_IT = _lexicon("non informatiques?", "hors informatique", "غير إعلامية")
-_IT = _lexicon("informatiques?", r"télécom\w*", "logiciels?", "إعلامية", "اتصالات")
+# the bare plural names the services nature only in a confidently English question ("les services concernés" is French)
+_ENGLISH_SERVICES = _lexicon("services")
+_NON_IT = _lexicon("non informatiques?", "hors informatique", r"non[- ]it", r"non[- ]computer", "غير إعلامية")
+_IT = _lexicon("informatiques?", r"télécom\w*", "logiciels?", "computer", "software", "information technology", "ict", "إعلامية", "اتصالات")
 
 _TENDER_KINDS: dict[str, Nature] = {"works": "works", "study": "studies"}
 
@@ -35,10 +37,14 @@ class NatureResult(BaseModel):
     tender_nature: Nature | None = None
 
 
-def detect_nature(question: str) -> Nature | None:
-    """The one nature the question names; None when it names none or several."""
+def detect_nature(question: str, *, english: bool = False) -> Nature | None:
+    """The one nature the question names; None when it names none or several.
+
+    `english` (a confidently English question) also lets the bare plural "services" name the services nature."""
     text = normalise(question)
     found = [nature for nature, pattern in _NATURES.items() if pattern.search(text)]
+    if english and "services" not in found and _ENGLISH_SERVICES.search(text):
+        found.append("services")
     return found[0] if len(found) == 1 else None
 
 
@@ -70,9 +76,9 @@ def category_of(nature: Nature | None, it: bool | None) -> Category | None:
     return None
 
 
-def resolve(question: str, tender_kind: str | None = None) -> NatureResult:
+def resolve(question: str, tender_kind: str | None = None, *, english: bool = False) -> NatureResult:
     """The tender's nature wins over the question's; a disagreement shows in both fields."""
-    question_nature = detect_nature(question)
+    question_nature = detect_nature(question, english=english)
     tender_nature = nature_of_tender_kind(tender_kind)
     nature = tender_nature or question_nature
     source: Literal["tender", "question", "conversation", "unknown"] = (

@@ -41,7 +41,7 @@ class Citation(BaseModel):
     label: Label
     rule_status: RuleStatus
     fictitious: bool = False
-    language: Literal["fr", "ar"] = "fr"
+    language: Literal["fr", "ar"] = "fr"  # the source text's language, never the reply language
     excerpt: str | None = None
 
 
@@ -65,7 +65,7 @@ class SelectedNote(BaseModel):
 
 class AskRequest(BaseModel):
     question: str = Field(min_length=1, max_length=QUESTION_MAX)
-    language: Literal["fr", "ar"] = "fr"
+    language: Literal["fr", "ar", "en"] = "fr"  # the screen's language, used when the question's language is uncertain
     tender: int | None = Field(default=None, ge=1)
     lot: int | None = Field(default=None, ge=1)
     conversation_id: str | None = Field(default=None, pattern=CONVERSATION_ID_PATTERN)
@@ -74,7 +74,7 @@ class AskRequest(BaseModel):
 class AssistantAnswer(BaseModel):
     outcome: Literal["answered", "needs_input"]
     reason: str | None = None
-    language: Literal["fr", "ar"] = "fr"
+    language: Literal["fr", "ar", "en"] = "fr"
     sections: list[Section] = Field(default_factory=list)
     sentences: list[Sentence] = Field(default_factory=list)
     citations: list[Citation] = Field(default_factory=list)

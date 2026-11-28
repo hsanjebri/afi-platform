@@ -20,7 +20,7 @@ SCHEMA = None  # the module holds no table
 
 BriefingTopic = Literal["at_risk", "tender", "save_tender", "save_all", "schedule", "what_if", "alerts", "portfolio",
                         "execution_status"]
-ReplyLanguage = Literal["fr", "ar", "aeb"]
+ReplyLanguage = Literal["fr", "ar", "aeb", "en"]
 
 
 class _AssistantModel(BaseModel):

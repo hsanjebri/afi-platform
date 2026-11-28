@@ -13,7 +13,7 @@ from modules.proc_assistant import briefing, code_answer, execution_figures, lan
 from modules.proc_assistant.contract import (
     BriefingReply, BriefingRequest, DraftRef, ReminderAlertNotFound, ReminderNotAllowed, ReminderRejected,
 )
-from modules.proc_assistant.labels import lang_of
+from modules.proc_assistant.labels import DRAFT_LABEL, lang_of
 from modules.proc_drafts import contract as drafts
 from modules.proc_assistant import memory
 
@@ -41,7 +41,8 @@ def _reminder(request: BriefingRequest, actor_id: str, actor_roles: frozenset[st
     return BriefingReply(
         text=code_answer.TEXTS["draft_prepared"][lang_of(language)],
         outcome="draft_prepared", language=language, route=None, model_written=False,
-        draft=DraftRef(id=draft.id, kind=draft.kind, status=draft.status, label=draft.label))
+        draft=DraftRef(id=draft.id, kind=draft.kind, status=draft.status,
+                       label=DRAFT_LABEL[lang_of(language)]))
 
 
 def _no_model_reply(reply_language: str, agent_language: str) -> BriefingReply:

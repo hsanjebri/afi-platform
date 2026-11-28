@@ -344,8 +344,9 @@ def test_citation_item_needs_article() -> None:
         "source_ref": "R-001",
     }
     assert LegalItem.model_validate(abstain).expect == "abstain"
+    assert LegalItem.model_validate({**abstain, "language": "en"}).language == "en"
     with pytest.raises(ValidationError):
-        LegalItem.model_validate({**abstain, "language": "en"})
+        LegalItem.model_validate({**abstain, "language": "de"})
 
 
 def _entry(code: str, kind: str = "language", variant_of: str | None = None) -> LanguageEntry:

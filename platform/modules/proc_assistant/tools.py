@@ -62,6 +62,11 @@ def _plural(k: int, one: str, many: str) -> str:
     return f"{k} {one if k < 2 else many}"
 
 
+def _plural_en(k: int, one: str, many: str) -> str:
+    """English agreement: only 1 takes the singular."""
+    return f"{k} {one if k == 1 else many}"
+
+
 def _day(value: date | None, language: str) -> str:
     return value.isoformat() if value is not None else DATE_UNSPECIFIED[lang_of(language)]
 
@@ -69,6 +74,8 @@ def _day(value: date | None, language: str) -> str:
 def _uncomputable(label: str, language: str) -> str:
     if lang_of(language) == "ar":
         return f"{label} : تعذّر حساب الخطر : بيانات ناقصة"
+    if lang_of(language) == "en":
+        return f"{label} : risk cannot be computed : data missing"
     return f"{label} : risque non calculable : données manquantes"
 
 
@@ -84,6 +91,8 @@ def _risk_text(risk: LotRisk, language: str) -> str:
 def _j120_text(value: date | None, language: str) -> str:
     if lang_of(language) == "ar":
         return f"أجل J120 بتاريخ {value.isoformat()}" if value else f"أجل J120 : {DATE_UNSPECIFIED['ar']}"
+    if lang_of(language) == "en":
+        return f"J120 on {value.isoformat()}" if value else f"J120 : {DATE_UNSPECIFIED['en']}"
     return f"J120 le {value.isoformat()}" if value else f"J120 : {DATE_UNSPECIFIED['fr']}"
 
 
@@ -92,14 +101,19 @@ def _risk_line(risk: LotRisk, step: str | None, language: str, projected: date |
     label = lot_label(risk.n, risk.lot_id, language)
     expired = "expired" in risk.flags
     ar = lang_of(language) == "ar"
-    parts = [f"{label} : " + (f"الخطر {_risk_text(risk, language)}" if ar else f"risque {_risk_text(risk, language)}")]
+    en = lang_of(language) == "en"
+    parts = [f"{label} : " + (f"الخطر {_risk_text(risk, language)}" if ar else
+                              f"risk {_risk_text(risk, language)}" if en else f"risque {_risk_text(risk, language)}")]
     if expired:
         parts.append(labels.SAVE_STATUS["expired"][lang_of(language)])
-    parts.append(("المرحلة المعطلة : " if ar else "étape bloquante : ") + labels.step_label(step, language))
+    parts.append(("المرحلة المعطلة : " if ar else "blocking step : " if en else "étape bloquante : ")
+                 + labels.step_label(step, language))
     parts.append(_j120_text(risk.j120, language))
     if with_projection:
-        parts.append(("التوقيع المتوقع " if ar else "signature projetée le ") + _day(projected, language)
-                     if projected else ("التوقيع المتوقع : " if ar else "signature projetée : ")
+        parts.append(("التوقيع المتوقع " if ar else "projected signature on " if en else "signature projetée le ")
+                     + _day(projected, language)
+                     if projected else ("التوقيع المتوقع : " if ar else "projected signature : " if en
+                                        else "signature projetée : ")
                      + DATE_UNSPECIFIED[lang_of(language)])
     return ("، " if ar else ", ").join(parts)
 
@@ -160,6 +174,9 @@ def _is_at_risk(risk: LotRisk) -> bool:
 def _not_listed(k: int, m: int, language: str) -> str:
     if lang_of(language) == "ar":
         return f"غير مدرجة : عدد الأقساط المعرضة للخطر : {k}؛ عدد الأقساط التي تعذّر حساب خطرها : {m}"
+    if lang_of(language) == "en":
+        return (f"Not listed : {_plural_en(k, 'lot at risk', 'lots at risk')} ; "
+                f"{_plural_en(m, 'lot not computable', 'lots not computable')}")
     return (f"Non listés : {_plural(k, 'lot à risque', 'lots à risque')} ; "
             f"{_plural(m, 'lot non calculable', 'lots non calculables')}")
 
@@ -177,6 +194,8 @@ def _uncomputed_lines(items: list[_Open], language: str) -> list[tuple[int, str]
         k = per_tender[n]
         if lang_of(language) == "ar":
             lines.append((n, f"طلب العروض {n} : {k} أقساط، تعذّر حساب الخطر : بيانات ناقصة"))
+        elif lang_of(language) == "en":
+            lines.append((n, f"tender {n} : {_plural_en(k, 'lot', 'lots')}, risk cannot be computed : data missing"))
         else:
             lines.append((n, f"AO {n} : {_plural(k, 'lot', 'lots')}, risque non calculable : données manquantes"))
     return lines
@@ -185,6 +204,8 @@ def _uncomputed_lines(items: list[_Open], language: str) -> list[tuple[int, str]
 def _further_tenders(k: int, language: str) -> str:
     if lang_of(language) == "ar":
         return f"طلبات عروض أخرى فيها أقساط تعذّر حساب خطرها : {k}"
+    if lang_of(language) == "en":
+        return f"{_plural_en(k, 'other tender has', 'other tenders have')} lots whose risk cannot be computed"
     return f"{_plural(k, 'autre AO a', 'autres AO ont')} des lots dont le risque n'est pas calculable"
 
 
@@ -215,6 +236,11 @@ def lots_at_risk(language: str) -> BriefingOutput:
                    f"عدد الأقساط التي تعذّر حساب خطرها : {len(uncomputed)}.")
         if truncated:
             summary += " القائمة الكاملة في قائمة المراقبة بلوحة القيادة."
+    elif lang_of(language) == "en":
+        summary = (f"{_plural_en(len(at_risk), 'lot at risk', 'lots at risk')} out of {len(opened)} open ; "
+                   f"{_plural_en(len(uncomputed), 'lot not computable', 'lots not computable')}.")
+        if truncated:
+            summary += " The full list is in the watchlist of the dashboard."
     else:
         summary = (f"{_plural(len(at_risk), 'lot à risque', 'lots à risque')} sur {len(opened)} ouverts ; "
                    f"{_plural(len(uncomputed), 'lot non calculable', 'lots non calculables')}.")
@@ -224,6 +250,12 @@ def lots_at_risk(language: str) -> BriefingOutput:
 
 
 # ---- tender_status ------------------------------------------------------------------------------------------
+def _tender_not_found(label: str, language: str) -> str:
+    if lang_of(language) == "ar":
+        return f"{label} : الصفقة غير موجودة"
+    return f"{label} : tender not found" if lang_of(language) == "en" else f"{label} : marché introuvable"
+
+
 def tender_status(tender: int, language: str) -> BriefingOutput:
     label = lot_label(tender, str(tender), language)
     try:
@@ -231,7 +263,7 @@ def tender_status(tender: int, language: str) -> BriefingOutput:
     except Exception:
         return _out(_uncomputable(label, language), [])
     if result is None:
-        text = f"{label} : الصفقة غير موجودة" if lang_of(language) == "ar" else f"{label} : marché introuvable"
+        text = _tender_not_found(label, language)
         return _out(text, [])
     path_of = {p.lot_id: p for p in result.critical_paths}
     lines: list[str] = []
@@ -240,7 +272,8 @@ def tender_status(tender: int, language: str) -> BriefingOutput:
         lot = lot_label(risk.n, risk.lot_id, language)
         if risk.status not in OPEN_STATUSES:
             word = labels.status_label(risk.status, language)
-            others.append(f"{lot} : {'الحالة' if lang_of(language) == 'ar' else 'statut'} {word}")
+            status_word = {"ar": "الحالة", "en": "status"}.get(lang_of(language), "statut")
+            others.append(f"{lot} : {status_word} {word}")
         elif risk.risk is None:
             lines.append(_uncomputable(lot, language))
         else:
@@ -250,14 +283,19 @@ def tender_status(tender: int, language: str) -> BriefingOutput:
     count = len(result.lots)
     if lang_of(language) == "ar":
         summary = f"{label} : عدد الأقساط {count}."
+    elif lang_of(language) == "en":
+        summary = f"{label} : {_plural_en(count, 'lot tracked', 'lots tracked')}."
     else:
         summary = f"{label} : {_plural(count, 'lot suivi', 'lots suivis')}."
     return _out(summary + _simulated_note(result.lots, language), lines + others)
 
 
 # ---- save proposals -----------------------------------------------------------------------------------------
-# the alternatives come from `proc_or` in French: in Arabic the prefix says so
-RECOMMENDATION = {"fr": "Recommandation (à confirmer) : ", "ar": "توصية للتأكيد (النص بالفرنسية) : "}
+# a keyed alternative is rendered from `labels.ALTERNATIVE` in the reply language; a keyless one (a hand-built
+# result) keeps `proc_or`'s French text, flagged as French in Arabic and replaced by a fixed sentence in English
+RECOMMENDATION = {"fr": "Recommandation (à confirmer) : ", "ar": "توصية للتأكيد : ",
+                  "en": "Recommendation (to be confirmed): "}
+RECOMMENDATION_UNKEYED_AR = "توصية للتأكيد (النص بالفرنسية) : "
 
 
 def _save_lines(result: or_contract.SaveResult, language: str) -> list[str]:
@@ -265,21 +303,31 @@ def _save_lines(result: or_contract.SaveResult, language: str) -> list[str]:
     lot = lot_label(result.n, result.lot_id, language)
     status = labels.lookup(labels.SAVE_STATUS, result.status, language)
     if result.current_risk is None:
-        current = "تعذّر حساب الخطر" if lang == "ar" else "risque non calculable"
+        current = {"ar": "تعذّر حساب الخطر", "en": "risk cannot be computed"}.get(lang, "risque non calculable")
     else:
         current = labels.localise_risk(result.current_display, language)
     head = f"{lot} : {status}"
-    head += f"، الخطر الحالي {current}" if lang == "ar" else f", risque actuel {current}"
+    head += (f"، الخطر الحالي {current}" if lang == "ar" else
+             f", current risk {current}" if lang == "en" else f", risque actuel {current}")
     if result.options:
         option = result.options[0]
         actions = ("؛ " if lang == "ar" else " ; ").join(
             labels.save_action_text(a.lever, a.on, a.days, language) for a in option.actions)
         after = labels.localise_risk(option.risk_display, language)
         head += (f"؛ الإجراءات : {actions}؛ الخطر بعد الإجراءات {after}" if lang == "ar"
+                 else f" ; actions : {actions} ; risk with these actions {after}" if lang == "en"
                  else f" ; actions : {actions} ; risque avec ces actions {after}")
     lines = [head]
-    for text in result.alternatives:
-        lines.append(f"{RECOMMENDATION[lang]}{text} ({lot})")
+    keyed = len(result.alternative_keys) == len(result.alternatives)
+    for i, text in enumerate(result.alternatives):
+        if keyed:
+            lines.append(f"{RECOMMENDATION[lang]}{labels.ALTERNATIVE[result.alternative_keys[i]][lang]} ({lot})")
+        elif lang == "en":
+            lines.append(f"{RECOMMENDATION['en']}{labels.ALTERNATIVE_UNKEYED['en']} ({lot})")
+        elif lang == "ar":
+            lines.append(f"{RECOMMENDATION_UNKEYED_AR}{text} ({lot})")
+        else:
+            lines.append(f"{RECOMMENDATION[lang]}{text} ({lot})")
     return lines
 
 
@@ -288,12 +336,17 @@ def _save_output(results: list[or_contract.SaveResult], language: str, empty: st
     lines = [line for r in shown for line in _save_lines(r, language)]
     if cut:
         lines.append(f"غير مدرجة : {cut} أقساط" if lang_of(language) == "ar"
+                     else f"Not listed : {_plural_en(cut, 'lot', 'lots')}" if lang_of(language) == "en"
                      else f"Non listés : {_plural(cut, 'lot', 'lots')}")
     saved = sum(1 for r in results if r.status == "saved")
     if empty is not None and not results:
         return _out(empty, [])
     if lang_of(language) == "ar":
         summary = f"الأقساط المفحوصة : {len(results)}؛ القابلة للإنقاذ : {saved}. الإجراءات مقترحات تُؤكَّد من قبل الإدارة."
+    elif lang_of(language) == "en":
+        summary = (f"{_plural_en(len(results), 'lot examined', 'lots examined')} ; "
+                   f"{_plural_en(saved, 'can be saved', 'can be saved')}. "
+                   "Simulated proposals, to be confirmed by the Management.")
     else:
         summary = (f"{_plural(len(results), 'lot examiné', 'lots examinés')} ; "
                    f"{_plural(saved, 'peut être sauvé', 'peuvent être sauvés')}. "
@@ -304,7 +357,7 @@ def _save_output(results: list[or_contract.SaveResult], language: str, empty: st
 def save_tender_options(tender: int, language: str) -> BriefingOutput:
     results = or_contract.save_tender(tender, AT_RISK_THRESHOLD, OR_SETTINGS)
     label = lot_label(tender, str(tender), language)
-    unknown = f"{label} : الصفقة غير موجودة" if lang_of(language) == "ar" else f"{label} : marché introuvable"
+    unknown = _tender_not_found(label, language)
     return _save_output(results, language, empty=unknown)
 
 
@@ -315,6 +368,7 @@ def save_all_options(language: str) -> BriefingOutput:
 # ---- commission_schedule ------------------------------------------------------------------------------------
 def commission_schedule(language: str) -> BriefingOutput:
     ar = lang_of(language) == "ar"
+    en = lang_of(language) == "en"
     result = or_contract.schedule(ScheduleRequest(settings=OR_SETTINGS or ORSettings()))
     ordered = sorted(result.assignments, key=lambda a: (not a.expired, a.j120, _lot_sort_key(a.lot_id)))
     shown, cut = ordered[:MAX_LINES], max(0, len(ordered) - MAX_LINES)
@@ -323,20 +377,28 @@ def commission_schedule(language: str) -> BriefingOutput:
         parts = [lot_label(a.n, a.lot_id, language) + " : "]
         pieces = []
         if a.needs_commission:
-            pieces.append((f"جلسة اللجنة " if ar else "commission le ") + _day(a.commission_session, language))
-        pieces.append((f"جلسة المجلس " if ar else "conseil le ") + _day(a.board_session, language))
-        pieces.append(("التوقيع المتوقع " if ar else "signature projetée le ") + _day(a.projected_signature, language))
+            pieces.append((f"جلسة اللجنة " if ar else "committee on " if en else "commission le ")
+                          + _day(a.commission_session, language))
+        pieces.append((f"جلسة المجلس " if ar else "board on " if en else "conseil le ")
+                      + _day(a.board_session, language))
+        pieces.append(("التوقيع المتوقع " if ar else "projected signature on " if en else "signature projetée le ")
+                      + _day(a.projected_signature, language))
         pieces.append(_j120_text(a.j120, language))
         if a.expired:
             pieces.append(labels.SAVE_STATUS["expired"][lang_of(language)])
         lines.append(parts[0] + ("، " if ar else ", ").join(pieces))
     if cut:
-        lines.append(f"غير مدرجة : {cut} أقساط" if ar else f"Non listés : {_plural(cut, 'lot', 'lots')}")
+        lines.append(f"غير مدرجة : {cut} أقساط" if ar else f"Not listed : {_plural_en(cut, 'lot', 'lots')}" if en
+                     else f"Non listés : {_plural(cut, 'lot', 'lots')}")
     solver = labels.lookup(labels.SOLVER_STATUS, result.solver_status, language)
     expired = sum(1 for a in result.assignments if a.expired)
     if ar:
         summary = (f"جدول الجلسات المحاكى (الحل : {solver}) : الأقساط {len(result.assignments)}؛ "
                    f"المنتهية صلاحيتها {expired}.")
+    elif en:
+        summary = (f"Committee calendar (simulated), solver : {solver} ; "
+                   f"{_plural_en(len(result.assignments), 'lot to place', 'lots to place')} ; "
+                   f"{_plural_en(expired, 'offer expired', 'offers expired')}.")
     else:
         summary = (f"Calendrier des séances (simulé), solveur : {solver} ; "
                    f"{_plural(len(result.assignments), 'lot à placer', 'lots à placer')} ; "
@@ -347,6 +409,7 @@ def commission_schedule(language: str) -> BriefingOutput:
 # ---- what_if_evaluation -------------------------------------------------------------------------------------
 def what_if_evaluation(evaluation_max_days: int, language: str) -> BriefingOutput:
     ar = lang_of(language) == "ar"
+    en = lang_of(language) == "en"
     sim = labels.SIMULATED_WORD[lang_of(language)]
     base = OR_SETTINGS or ORSettings()
     result = or_contract.what_if(WhatIfRequest(
@@ -356,7 +419,7 @@ def what_if_evaluation(evaluation_max_days: int, language: str) -> BriefingOutpu
                if (d.old_risk, d.old_simulated) != (d.new_risk, d.new_simulated)]
     changed.sort(key=lambda d: (d.lot_id not in saved_ids, d.delta if d.delta is not None else 0.0,
                                 _lot_sort_key(d.lot_id)))
-    none_text = "تعذّر الحساب" if ar else "non calculable"
+    none_text = "تعذّر الحساب" if ar else "not computable" if en else "non calculable"
 
     def shown(display: str, risk: float | None) -> str:
         return none_text if risk is None else labels.localise_risk(display, language)
@@ -366,19 +429,27 @@ def what_if_evaluation(evaluation_max_days: int, language: str) -> BriefingOutpu
         text = (f"{lot_label(d.n, d.lot_id, language)} : "
                 f"{'الخطر' if ar else 'risque'} {shown(d.old_display, d.old_risk)} ← {shown(d.new_display, d.new_risk)}"
                 if ar else
+                f"{lot_label(d.n, d.lot_id, language)} : risk {shown(d.old_display, d.old_risk)} "
+                f"→ {shown(d.new_display, d.new_risk)}" if en else
                 f"{lot_label(d.n, d.lot_id, language)} : risque {shown(d.old_display, d.old_risk)} "
                 f"→ {shown(d.new_display, d.new_risk)}")
         if d.lot_id in saved_ids:
-            text += "، خرج من منطقة الخطر" if ar else ", sort de la zone de risque"
+            text += "، خرج من منطقة الخطر" if ar else ", leaves the risk zone" if en else ", sort de la zone de risque"
         lines.append(text)
     cut = max(0, len(changed) - MAX_LINES)
     if cut:
-        lines.append(f"غير مدرجة : {cut} أقساط" if ar else f"Non listés : {_plural(cut, 'lot', 'lots')}")
+        lines.append(f"غير مدرجة : {cut} أقساط" if ar else f"Not listed : {_plural_en(cut, 'lot', 'lots')}" if en
+                     else f"Non listés : {_plural(cut, 'lot', 'lots')}")
     old, new = f"{result.expected_expirations_old:.1f}", f"{result.expected_expirations_new:.1f}"
     if ar:
         summary = (f"السقف المختبر لمدة التقييم : {evaluation_max_days} يوما. الانتهاءات المتوقعة : "
                    f"{old} ({sim}) مقابل {new} ({sim}). الأقساط التي تخرج من منطقة الخطر : {len(saved_ids)} "
                    f"من أصل {len(changed)} تتغير مخاطرها.")
+    elif en:
+        summary = (f"Evaluation ceiling tested : {_plural_en(evaluation_max_days, 'day', 'days')}. "
+                   f"Expected expirations : {old} ({sim}) against {new} ({sim}). "
+                   f"{_plural_en(len(saved_ids), 'lot leaves', 'lots leave')} the risk zone "
+                   f"out of {_plural_en(len(changed), 'lot whose risk changes', 'lots whose risk changes')}.")
     else:
         summary = (f"Plafond d'évaluation testé : {_plural(evaluation_max_days, 'jour', 'jours')}. "
                    f"Expirations attendues : {old} ({sim}) contre {new} ({sim}). "
@@ -390,28 +461,35 @@ def what_if_evaluation(evaluation_max_days: int, language: str) -> BriefingOutpu
 # ---- current_alerts -----------------------------------------------------------------------------------------
 def _alert_line(alert: contracts.Alert, stored_id: int | None, language: str) -> str:
     ar = lang_of(language) == "ar"
+    en = lang_of(language) == "en"
     lang = lang_of(language)
     if alert.days_left >= 0:
-        left = f"متبقي {alert.days_left} يوما" if ar else _plural(alert.days_left, "jour restant", "jours restants")
+        left = (f"متبقي {alert.days_left} يوما" if ar else
+                _plural_en(alert.days_left, "day left", "days left") if en
+                else _plural(alert.days_left, "jour restant", "jours restants"))
     else:
         left = (f"متأخرة بـ {-alert.days_left} يوما" if ar
+                else f"overdue by {_plural_en(-alert.days_left, 'day', 'days')}" if en
                 else f"dépassée de {_plural(-alert.days_left, 'jour', 'jours')}")
     kind = labels.RULE_KIND[alert.kind][lang]
     if alert.rule_status == "to_confirm":
         kind += f" ({labels.TO_CONFIRM[lang]})"
     pieces = [labels.lookup(labels.MILESTONE, alert.milestone, language),
-              (f"تاريخ الاستحقاق {alert.due.isoformat()}" if ar else f"échéance le {alert.due.isoformat()}"),
+              (f"تاريخ الاستحقاق {alert.due.isoformat()}" if ar else
+               f"due on {alert.due.isoformat()}" if en else f"échéance le {alert.due.isoformat()}"),
               left,
               (f"المستوى {labels.lookup(labels.ALERT_LEVEL, alert.level, language)}" if ar
+               else f"level {labels.lookup(labels.ALERT_LEVEL, alert.level, language)}" if en
                else f"niveau {labels.lookup(labels.ALERT_LEVEL, alert.level, language)}"),
               kind]
     if stored_id is not None:
-        pieces.append(f"تنبيه {stored_id}" if ar else f"alerte {stored_id}")
+        pieces.append(f"تنبيه {stored_id}" if ar else f"alert {stored_id}" if en else f"alerte {stored_id}")
     return f"{lot_label(alert.n, alert.lot_id, language)} : " + ("، " if ar else ", ").join(pieces)
 
 
 def current_alerts(language: str) -> BriefingOutput:
     ar = lang_of(language) == "ar"
+    en = lang_of(language) == "en"
     alerts = contracts.list_alerts()
     try:
         stored = {s.alert_key: s.id for s in contracts.list_stored_alerts() if s.id is not None}
@@ -420,8 +498,11 @@ def current_alerts(language: str) -> BriefingOutput:
     shown, cut = alerts[:MAX_LINES], max(0, len(alerts) - MAX_LINES)
     lines = [_alert_line(a, stored.get(f"{a.lot_id}:{a.milestone}"), language) for a in shown]
     if cut:
-        lines.append(f"غير مدرجة : {cut} تنبيهات" if ar else f"Non listées : {_plural(cut, 'alerte', 'alertes')}")
+        lines.append(f"غير مدرجة : {cut} تنبيهات" if ar else
+                     f"Not listed : {_plural_en(cut, 'alert', 'alerts')}" if en
+                     else f"Non listées : {_plural(cut, 'alerte', 'alertes')}")
     summary = (f"التنبيهات النشطة : {len(alerts)}." if ar
+               else f"{_plural_en(len(alerts), 'active alert', 'active alerts')}." if en
                else f"{_plural(len(alerts), 'alerte active', 'alertes actives')}.")
     return _out(summary, lines)
 
@@ -429,12 +510,16 @@ def current_alerts(language: str) -> BriefingOutput:
 # ---- open_portfolio -----------------------------------------------------------------------------------------
 def open_portfolio(language: str) -> BriefingOutput:
     ar = lang_of(language) == "ar"
+    en = lang_of(language) == "en"
     open_lots = [t for t in contracts.list_tenders() if t.status in OPEN_STATUSES]
     per_status = [(s, sum(1 for t in open_lots if t.status == s)) for s in OPEN_STATUSES]
     parts = [f"{labels.status_label(s, language)} {k}" if ar else f"{k} {labels.status_label(s, language)}"
              for s, k in per_status if k]
     if ar:
         summary = f"الأقساط المفتوحة : {len(open_lots)}" + (" (" + "، ".join(parts) + ")" if parts else "") + "."
+    elif en:
+        summary = (f"{_plural_en(len(open_lots), 'open lot', 'open lots')}"
+                   + (" (" + " ; ".join(parts) + ")" if parts else "") + ".")
     else:
         summary = (f"{_plural(len(open_lots), 'lot ouvert', 'lots ouverts')}"
                    + (" (" + " ; ".join(parts) + ")" if parts else "") + ".")
@@ -457,26 +542,33 @@ _EXEC_TEXT = {
               "Par exemple « réalisé à 40 %, 65 % du délai », ou un marché d'exemple (S-01 à S-06).",
         "ar": "لتحليل التنفيذ، اذكروا نسبة الإنجاز والجزء المنقضي من الأجل : ما هما ؟ مثلا « منجزة بنسبة 40 % و65 % "
               "من الأجل »، أو صفقة نموذجية (S-01 إلى S-06).",
+        "en": "To analyse the execution, give the progress achieved and the share of the time elapsed: what are they? "
+              "For example \"done at 40 %, 65 % of the time\", or a sample contract (S-01 to S-06).",
     },
     "unknown_ref": {
         "fr": "Ce marché d'exemple n'existe pas : lequel voulez-vous analyser (S-01 à S-06) ?",
         "ar": "هذه الصفقة النموذجية غير موجودة : أيها تريدون تحليلها (S-01 إلى S-06) ؟",
+        "en": "That sample contract does not exist: which one do you want to analyse (S-01 to S-06)?",
     },
     "out_of_range": {
         "fr": "Chaque pourcentage doit être compris entre 0 et 100. Quel est l'avancement réel, et quelle part du "
               "délai est écoulée ?",
         "ar": "يجب أن تكون كل نسبة بين 0 و100. ما هي نسبة الإنجاز الفعلية، وما الجزء المنقضي من الأجل ؟",
+        "en": "Each percentage must be between 0 and 100. What is the actual progress, and what share of the time "
+              "has elapsed?",
     },
     "dates_win": {
         "fr": "Le délai consommé vient des dates du marché d'exemple ; le pourcentage de délai de la question n'est pas utilisé.",
         "ar": "المدة المستهلكة محسوبة من تواريخ الصفقة النموذجية ؛ ولا تُعتمد نسبة الأجل الواردة في السؤال.",
+        "en": "The time consumed comes from the dates of the sample contract; the time percentage in the question "
+              "is not used.",
     },
 }
 _EXEC_STATUS = {
-    "on_track": {"fr": "dans les temps", "ar": "في الآجال"},
-    "watch": {"fr": "à surveiller", "ar": "تحت المراقبة"},
-    "significant_delay": {"fr": "retard significatif", "ar": "تأخير ملحوظ"},
-    "critical": {"fr": "critique", "ar": "حرج"},
+    "on_track": {"fr": "dans les temps", "ar": "في الآجال", "en": "on track"},
+    "watch": {"fr": "à surveiller", "ar": "تحت المراقبة", "en": "to watch"},
+    "significant_delay": {"fr": "retard significatif", "ar": "تأخير ملحوظ", "en": "significant delay"},
+    "critical": {"fr": "critique", "ar": "حرج", "en": "critical"},
 }
 _EXEC_RECO_AR = {
     "follow_up": "مواصلة متابعة الإنجاز عند كل كشف أشغال.",
@@ -489,6 +581,17 @@ _EXEC_RECO_AR = {
     "penalty_letter": "إعداد مراسلة غرامات التأخير (مشروع للمصادقة) عن التأخير المعاين.",
     "close_out": "سُلّمت الخدمة في الآجال: إغلاق متابعة التنفيذ.",
 }
+_EXEC_RECO_EN = {
+    "follow_up": "Keep following the progress at each work statement.",
+    "site_meeting": "Hold a site meeting with the contract owner to understand the gap.",
+    "check_suspensions": "Check the file for stop and restart orders: only approved suspensions extend the time.",
+    "recovery_schedule": "Ask the contract owner for a dated recovery schedule.",
+    "formal_notice": "Prepare a draft formal notice, to be approved by a person before anything is sent.",
+    "check_payments": "Check the statements before the next payment: the amount paid exceeds the actual progress.",
+    "record_delivery": "Record the acceptance and the delivery date.",
+    "penalty_letter": "Prepare the late-penalty letter (a draft to approve) for the recorded delay.",
+    "close_out": "The service was delivered on time: close the execution follow-up.",
+}
 
 
 def _dec(text: str) -> Decimal | None:
@@ -498,11 +601,13 @@ def _dec(text: str) -> Decimal | None:
 def _num(value: Decimal, language: str) -> str:
     """« 25.0 » -> « 25 », « 0.62 » -> « 0,62 » (French) or « 0.62 » (Arabic): the API already rounded."""
     text = format(value.normalize(), "f") if value == value.to_integral() else format(value, "f").rstrip("0")
-    return text if lang_of(language) == "ar" else text.replace(".", ",")
+    return text if lang_of(language) in ("ar", "en") else text.replace(".", ",")
 
 
 def _exec_lines(a, language: str) -> tuple[str, list[str]]:
     ar = lang_of(language) == "ar"
+    if lang_of(language) == "en":
+        return _exec_lines_en(a, language)
     pct = lambda v: f"{_num(v, language)} %"  # noqa: E731
     sim = labels.SIMULATED_WORD[lang_of(language)]
     status = _EXEC_STATUS[a.status][lang_of(language)]
@@ -547,6 +652,37 @@ def _exec_lines(a, language: str) -> tuple[str, list[str]]:
         lines.append("الغرامة : في حدود 5 % من المبلغ، لا يمكن احتساب المبلغ" if ar else e.message)
     for r in a.recommendations[: max(0, MAX_LINES - len(lines))]:
         lines.append(f"توصية : {_EXEC_RECO_AR[r.code]}" if ar else f"Recommandation : {r.text}")
+    return summary, lines
+
+
+def _exec_lines_en(a, language: str) -> tuple[str, list[str]]:
+    pct = lambda v: f"{_num(v, language)} %"  # noqa: E731
+    sim = labels.SIMULATED_WORD["en"]
+    index = "—" if a.progress_index is None else _num(a.progress_index, language)
+    head = f"Execution analysis ({sim}, sample contract {a.contract_ref})" if a.contract_ref else "Execution analysis"
+    summary = (f"{head}: progress {pct(a.physical_progress)}, time consumed {pct(a.time_consumed)}, "
+               f"gap {_num(a.gap_points, language)} points, progress index {index}. "
+               f"Status (internal threshold, to be approved by AFI): {_EXEC_STATUS[a.status]['en']}.")
+    lines: list[str] = []
+    if a.projected_total_pct is not None:
+        lines.append(f"Projected total duration: {pct(a.projected_total_pct)} of the contractual time "
+                     f"(+{pct(a.projected_overrun_pct)})")
+    if a.projected_delay_days is not None:
+        lines.append(f"Projected delay: {_plural_en(a.projected_delay_days, 'day', 'days')}")
+    if a.contractual_end is not None:
+        lines.append(f"Contractual end: {_day(a.contractual_end, language)}")
+    if a.contractual_late:
+        lines.append(f"Contractual time exceeded by {_plural_en(a.days_past_end or 0, 'day', 'days')}")
+    if a.financial_progress is not None:
+        lines.append(f"Amount paid: {pct(a.financial_progress)}")
+    e = a.exposure
+    if e.penalty is not None:
+        amount = f"{e.penalty:,.3f}".replace(",", " ")
+        lines.append(f"Penalty for the projected delay: {amount} TND" + (" (capped at 5 %)" if e.capped else ""))
+    else:
+        lines.append("Penalty: capped at 5 % of the amount, the amount cannot be computed")
+    for r in a.recommendations[: max(0, MAX_LINES - len(lines))]:
+        lines.append(f"Recommendation: {_EXEC_RECO_EN[r.code]}")
     return summary, lines
 
 

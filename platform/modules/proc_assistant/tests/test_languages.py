@@ -43,8 +43,31 @@ def test_arabizi_conversion_keeps_tender_number_and_figures_byte_for_byte():
     assert sorted(language.fact_tokens(result.question)) == sorted(language.fact_tokens(question))
 
 
-def test_english_falls_back_to_french():
-    assert resolve(ENGLISH, None) == Resolved(reply_language="fr", agent_language="fr", question=ENGLISH)
+@pytest.mark.parametrize("question", [
+    ENGLISH, "No, I meant tender 14", "Which lots are at risk of expiring?"])
+def test_english_question_replies_in_english(question):
+    assert resolve(question, None) == Resolved(reply_language="en", agent_language="en", question=question)
+
+
+def test_low_confidence_english_falls_back_to_french(monkeypatch):
+    monkeypatch.setattr(language, "detect", lambda *a, **k: language.Detection(
+        language="en", script="Latn", confidence=0.3, low_confidence=True, decided_by="code",
+        model_status="not_needed", mixed=False))
+    assert resolve("ok", None) == Resolved(reply_language="fr", agent_language="fr", question="ok")
+
+
+def test_override_en_wins():
+    for question in (FRENCH, ARABIC, None):
+        result = resolve(question, "en")
+        assert (result.reply_language, result.agent_language) == ("en", "en")
+
+
+def test_number_unclear_has_english():
+    from modules.proc_assistant import memory
+    assert memory.NUMBER_UNCLEAR["en"].strip()
+    assert memory._agent_language("en") == "en"
+    assert (memory._agent_language(None), memory._agent_language("fr"), memory._agent_language("aeb")) == (
+        "fr", "fr", "ar")
 
 
 @pytest.mark.parametrize("variety", ["arq", "ayl"])
@@ -56,7 +79,7 @@ def test_algerian_and_libyan_map_to_ar(monkeypatch, variety):
     assert (result.reply_language, result.agent_language) == ("ar", "ar")
 
 
-@pytest.mark.parametrize("override,agent", [("fr", "fr"), ("ar", "ar"), ("aeb", "ar")])
+@pytest.mark.parametrize("override,agent", [("fr", "fr"), ("ar", "ar"), ("aeb", "ar"), ("en", "en")])
 def test_override_wins_over_detection(override, agent):
     result = resolve(ARABIC if override == "fr" else FRENCH, override)
     assert (result.reply_language, result.agent_language) == (override, agent)

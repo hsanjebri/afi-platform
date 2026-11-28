@@ -296,14 +296,15 @@ def test_english_count_article():
     assert word_problems("a summary of the list") == []
 
 
-def test_a_and_an_are_never_count_articles():
-    # replies are French, Arabic or Tunisian: `a` is the verb "avoir", `an` the French noun or a stray word
-    for text in ("il a retard", "le marché a pris du retard", "a day", "an hour", "a single file", "an extra step",
-                 "a seule"):
+def test_a_and_an_count_only_before_english_count_words():
+    # `a` is the French verb "avoir": it counts only next to an English count word
+    for text in ("il a retard", "le marché a pris du retard", "a seule"):
         assert "count_article" not in word_problems(text), text
     assert word_problems("il a retard") == []
     assert word_problems("le marché a pris du retard") == []
     assert "count_article" in word_problems("le lot a un retard")
+    for text in ("a day", "an hour", "a single file", "an extra step"):
+        assert "count_article" in word_problems(text), text
 
 
 def test_accented_a_is_not_an_article():

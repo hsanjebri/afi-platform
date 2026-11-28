@@ -354,6 +354,9 @@ class SaveOption(BaseModel):
         return format_risk(self.risk, True)
 
 
+AlternativeKey = Literal["extend_offer_validity", "relaunch_consultation"]
+
+
 class SaveResult(BaseModel):
     lot_id: str
     n: int
@@ -363,6 +366,7 @@ class SaveResult(BaseModel):
     current_simulated: bool
     options: list[SaveOption] = []     # saved: up to 3; cannot_save: the best attempt
     alternatives: list[str] = []       # French recommendations when nothing in the model saves the lot
+    alternative_keys: list[AlternativeKey] = []   # stable keys, same order as `alternatives`
     alternatives_kind: Literal["recommendation"] = "recommendation"
     alternatives_status: Literal["to_confirm"] = "to_confirm"
     evaluated_scenarios: int = 0

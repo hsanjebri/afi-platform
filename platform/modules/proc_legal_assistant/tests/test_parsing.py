@@ -59,7 +59,7 @@ def test_more_than_three_decimals_refused():
 
 def test_dot_three_digits_ambiguous():
     assert amount("travaux de 350.000 DT") == (None, "amount_ambiguous")
-    assert amount("travaux de 1.234.567 DT") == (None, "amount_ambiguous")
+    assert amount("travaux de 1.234.567 DT") == (Decimal("1234567"), None)
 
 
 def test_marked_amount_preferred():
