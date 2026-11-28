@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from kernel.health import ModuleHealth
 from modules.agent.contract import Step
+from modules.proc_conversation.contract import CONVERSATION_ID_PATTERN
 
 SCHEMA = None  # the module holds no table
 
@@ -30,6 +31,7 @@ class BriefingRequest(_AssistantModel):
     topic: BriefingTopic | None = None
     reminder_alert_id: int | None = Field(default=None, ge=1)
     language: ReplyLanguage | None = None
+    conversation_id: str | None = Field(default=None, pattern=CONVERSATION_ID_PATTERN)
 
     @field_validator("question")
     @classmethod
@@ -64,6 +66,7 @@ class BriefingReply(_AssistantModel):
     grounding_problems: list[str] = []
     draft: DraftRef | None = None
     trace: list[Step] = []
+    conversation_id: str | None = None
 
 
 class AssistantError(Exception):
