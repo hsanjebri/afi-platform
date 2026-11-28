@@ -41,7 +41,7 @@ from modules.voice.contract import (
     TurnResult,
 )
 from modules.voice.settings import VoiceSettings, get_voice_settings
-from modules.voice.voices import VoiceChoice, load_voices
+from modules.voice.voices import Product, VoiceChoice, load_voices
 from modules.voice.voices import voice_for as _voice_for
 
 logger = get_logger("voice")
@@ -77,7 +77,7 @@ class VoiceSession:
 def open_session(config: SessionConfig, *, responder: Responder, publisher: Publisher,
                  settings: VoiceSettings | None = None) -> VoiceSession:
     settings = settings or get_voice_settings()
-    return VoiceSession(config, settings, load_voices(settings.voices_file), responder, publisher)
+    return VoiceSession(config, settings, load_voices(settings.voices_file, config.product), responder, publisher)
 
 
 def phase(session: VoiceSession) -> Phase:
@@ -175,9 +175,10 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
-def voice_for(language: LanguageCode | None, settings: VoiceSettings | None = None) -> VoiceChoice | None:
+def voice_for(language: LanguageCode | None, settings: VoiceSettings | None = None, *,
+              product: Product | None = None) -> VoiceChoice | None:
     settings = settings or get_voice_settings()
-    return _voice_for(language, load_voices(settings.voices_file))
+    return _voice_for(language, load_voices(settings.voices_file, product))
 
 
 def notice_text(code: NoticeCode, language: str | None) -> str:
@@ -210,9 +211,9 @@ def transcribe(clip: AudioClip, *, level: DataLevel | None = None, locale: str |
 
 
 def synthesize(text: str, language: LanguageCode | None, *, level: DataLevel | None = None,
-               settings: VoiceSettings | None = None) -> Synthesis | None:
+               settings: VoiceSettings | None = None, product: Product | None = None) -> Synthesis | None:
     settings = settings or get_voice_settings()
-    voice = voice_for(language, settings)
+    voice = voice_for(language, settings, product=product)
     if voice is None:
         return None
     return _speak(settings, text, voice, level)

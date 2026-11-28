@@ -13,3 +13,12 @@ voices:
   en:
     locale: en-US
     voice: en-US-JennyNeural
+products:                 # per-product overrides of the table above; a language absent here keeps the shared voice
+  rassed:
+    aeb:
+      locale: ar-TN
+      voice: ar-TN-HediNeural
+  dalila:
+    aeb:
+      locale: ar-TN
+      voice: ar-TN-ReemNeural

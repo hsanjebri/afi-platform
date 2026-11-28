@@ -158,9 +158,10 @@ def patch_detect(monkeypatch, lang: str | None = "fr") -> list[Any]:
     return levels
 
 
-def config(session_id: str = "s-1", level: str | None = "internal", actor: str = "pseudo-actor-1") -> voice.SessionConfig:
+def config(session_id: str = "s-1", level: str | None = "internal", actor: str = "pseudo-actor-1",
+           product: str | None = None) -> voice.SessionConfig:
     return voice.SessionConfig(session_id=session_id, level=level, recognition_locale="ar-TN", actor=actor,
-                               actor_kind="user")
+                               actor_kind="user", product=product)
 
 
 def consent(version: str = "v1") -> voice.Consent:
@@ -168,12 +169,12 @@ def consent(version: str = "v1") -> voice.Consent:
 
 
 def make_session(*, responder=None, publisher=None, level: str | None = "internal", granted: bool = True,
-                 session_id: str = "s-1", actor: str = "pseudo-actor-1", **overrides):
+                 session_id: str = "s-1", actor: str = "pseudo-actor-1", product: str | None = None, **overrides):
     """A session with a recording publisher; consent is recorded unless granted=False."""
     publisher = publisher or RecordingPublisher()
     responder = responder or FixedResponder()
     settings = VoiceSettings(_env_file=None, **{"responder_timeout_s": 0.2, **overrides})
-    session = service.open_session(config(session_id, level, actor), responder=responder, publisher=publisher,
+    session = service.open_session(config(session_id, level, actor, product), responder=responder, publisher=publisher,
                                    settings=settings)
     if granted:
         voice.record_consent(session, consent())
