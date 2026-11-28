@@ -81,7 +81,8 @@
     "dueOn": "échéance le {date}",
     "computed": "Délais et alertes calculés par la plateforme à partir du suivi AFI 2026.",
     "tender": "AO {n}",
-    "tenderLot": "AO {n}, lot {lot}"
+    "tenderLot": "AO {n}, lot {lot}",
+    "allAlerts": "Voir toutes les alertes"
   },
   "status": {
     "not_launched": "Non lancé",
@@ -207,5 +208,65 @@
     "internal": "Plateforme interne, accès réservé au personnel.",
     "nextDeadline": "Prochaine échéance J120",
     "ringDays": "{days} j"
+  },
+  "rassedNav": {
+    "label": "Écrans Rassed",
+    "dashboard": "Tableau de bord",
+    "alerts": "Alertes"
+  },
+  "alerts": {
+    "summary": "Résumé des alertes",
+    "lede": "{pending, plural, one {# alerte attend} other {# alertes attendent}} une prise en compte, sur {open} ouvertes.",
+    "ledeNone": "Toutes les alertes ouvertes ont été prises en compte ({open}).",
+    "ledeUrgent": "{count, plural, one {# est à remonter ou en retard.} other {# sont à remonter ou en retard.}}",
+    "views": "Vues du registre",
+    "view": {
+      "open": "Ouvertes",
+      "resolved": "Closes"
+    },
+    "levels": "Filtrer par niveau",
+    "allLevels": "Tous niveaux",
+    "rule": "Règle {kind}",
+    "toConfirm": "à confirmer",
+    "legalRef": "Art. {article} ({version}) : délai légal le {date}",
+    "closedOn": "Close le {date}",
+    "acknowledged": "Pris en compte",
+    "closed": "Close",
+    "pending": "En attente du chargé des marchés",
+    "acknowledge": "Prendre en compte",
+    "acknowledgeFor": "Prendre en compte : {what}",
+    "acknowledgeExplain": "Rien n’est envoyé : seul le statut de l’alerte change, à votre nom, et reste dans son historique.",
+    "noteLabel": "Note (facultative)",
+    "notePlaceholder": "Ex. : relance du service technique faite ce matin",
+    "acknowledgeConfirm": "Confirmer la prise en compte",
+    "acknowledging": "Enregistrement…",
+    "cancel": "Annuler",
+    "errors": {
+      "signedOut": "Votre session a expiré. Reconnectez-vous puis recommencez.",
+      "forbidden": "Votre rôle ne permet pas de prendre en compte une alerte.",
+      "notFound": "Cette alerte n’existe plus. Rechargez la page.",
+      "conflict": "Cette alerte a déjà été prise en compte ou vient d’être close. Rechargez la page.",
+      "unavailable": "La plateforme ne répond pas. Rien n’a été enregistré ; réessayez dans un instant."
+    },
+    "showHistory": "Historique",
+    "hideHistory": "Masquer l’historique",
+    "historyOf": "Historique : {what}",
+    "action": {
+      "raised": "Alerte levée",
+      "level_changed": "Niveau modifié",
+      "seen_again": "Alerte rouverte",
+      "acknowledged": "Prise en compte",
+      "resolved": "Alerte close"
+    },
+    "actor": {
+      "system": "par la plateforme",
+      "you": "par vous",
+      "staff": "par un membre du personnel"
+    },
+    "emptyOpenTitle": "Aucune alerte ouverte",
+    "emptyOpenBody": "Les délais suivis sont tous dans les temps pour ce filtre.",
+    "emptyResolvedTitle": "Aucune alerte close",
+    "emptyResolvedBody": "Les alertes closes par la synchronisation quotidienne apparaîtront ici.",
+    "foot": "Les alertes sont levées et closes chaque matin par la plateforme, à partir des règles du catalogue. Une prise en compte n’envoie rien et n’approuve rien."
   }
 }

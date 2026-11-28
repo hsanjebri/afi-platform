@@ -1,4 +1,6 @@
 """identity HTTP adapter: login, logout, current user, invitations. Bodies are JSON and never logged."""
+import hashlib
+import hmac
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -16,8 +18,12 @@ from modules.identity.contract import (
     NotAllowed,
     NotAuthenticated,
     Role,
+    SessionRef,
+    SessionRefKeyMissing,
     User,
 )
+from modules.identity.passwords import hash_token
+from modules.identity.settings import get_session_ref_settings
 
 router = APIRouter(tags=["identity"])
 
@@ -78,6 +84,20 @@ def session_user(request: Request) -> User | None:
             user = None
     request.state.identity_user = user
     return user
+
+
+def session_ref(request: Request) -> SessionRef | None:
+    """HMAC-SHA256 of the session's stored key under SESSION_REF_KEY, with the key fingerprint. Fails closed."""
+    if session_user(request) is None:
+        return None
+    key = get_session_ref_settings().key_bytes
+    if key is None:
+        raise SessionRefKeyMissing("SESSION_REF_KEY is missing or shorter than 32 characters")
+    token_hash = hash_token(request.cookies[SESSION_COOKIE])
+    return SessionRef(
+        ref=hmac.new(key, token_hash.encode(), hashlib.sha256).hexdigest(),
+        key_fp=hashlib.sha256(key).hexdigest()[:8],
+    )
 
 
 def require_user(request: Request) -> User:

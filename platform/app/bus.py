@@ -14,6 +14,7 @@ import socket
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from typing import Literal
 
 from kernel.config import Settings, get_settings
 from kernel.events import bus
@@ -47,12 +48,15 @@ def attach_transport(settings: Settings | None = None) -> bool:
     return True
 
 
-def start_consumer(group: str, settings: Settings | None = None) -> RedisStreamConsumer | None:
+def start_consumer(
+    group: str, settings: Settings | None = None, *, start_id: Literal["$", "0"] = "$"
+) -> RedisStreamConsumer | None:
     s = settings or get_settings()
     if s.events_transport != "redis":
         return None
     consumer = RedisStreamConsumer(
-        s.redis_url, s.events_stream, group, consumer_name(group), bus, maxlen=s.events_maxlen
+        s.redis_url, s.events_stream, group, consumer_name(group), bus, maxlen=s.events_maxlen,
+        start_id=start_id,
     )
     consumer.start()
     return consumer

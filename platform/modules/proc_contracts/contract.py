@@ -5,6 +5,8 @@ from typing import Any, Literal
 from pydantic import BaseModel
 
 from kernel.health import ModuleHealth
+from modules.audit.contract import ActorKind
+from modules.identity.contract import SessionRef
 
 SCHEMA = "proc_contracts"
 
@@ -188,11 +190,12 @@ class RecordedEvent(BaseModel):
     flags: list[str] = []
 
 
-def record_event(event: LifecycleEvent) -> RecordedEvent:
+def record_event(event: LifecycleEvent, *, session: SessionRef | None = None,
+                 actor_kind: ActorKind = "user") -> RecordedEvent:
     """Record one step date for a lot, recompute its status and J-milestones, keep an
     append-only trace. Raises EventRejected or ReadOnlyStore."""
     from modules.proc_contracts import service
-    return service.record_event(event)
+    return service.record_event(event, session=session, actor_kind=actor_kind)
 
 
 def list_events(lot_id: str | None = None) -> list[RecordedEvent]:
@@ -376,11 +379,12 @@ def get_alert_history(alert_id: int) -> list[AlertHistoryEntry]:
     return service.get_alert_history(alert_id)
 
 
-def acknowledge_alert(alert_id: int, by: str, note: str | None = None) -> StoredAlert:
+def acknowledge_alert(alert_id: int, by: str, note: str | None = None, *, session: SessionRef | None = None,
+                      actor_kind: ActorKind = "user") -> StoredAlert:
     """A person acknowledges an alert: only the status and the history change; nothing is sent,
     notified or approved. Raises AlertNotFound or AlertRejected."""
     from modules.proc_contracts import service
-    return service.acknowledge_alert(alert_id, by, note)
+    return service.acknowledge_alert(alert_id, by, note, session=session, actor_kind=actor_kind)
 
 
 def health() -> ModuleHealth:

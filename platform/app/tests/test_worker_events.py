@@ -16,6 +16,8 @@ from kernel.config import get_settings
 from kernel.events import Event, EventBus, bus, encode_event
 from kernel.events_redis import RedisStreamConsumer, RedisStreamTransport
 from kernel.testing import redis_available, temporary_stream
+from modules.insights import contract as insights
+from modules.insights.contract import CAPTURED_EVENTS, CapturedEvent
 
 PLATFORM_DIR = Path(__file__).resolve().parents[2]
 
@@ -25,16 +27,32 @@ def _skip_without_redis():
         pytest.skip("Redis not reachable (docker compose up -d redis)")
 
 
+class _NoDbStore:
+    """A list-backed capture store: no test here writes a database."""
+
+    def __init__(self) -> None:
+        self.events: list[CapturedEvent] = []
+
+    def insert_event(self, captured: CapturedEvent) -> bool:
+        if any(e.event_id == captured.event_id for e in self.events):
+            return False
+        self.events.append(captured)
+        return True
+
+
 def _restore_bus():
-    worker.stop_event_consumer()  # idempotent: stops the consumer, unsubscribes the logger, detaches
+    worker.stop_event_consumer()  # idempotent: stops the consumer, unsubscribes the handlers, detaches
     bus.unsubscribe("*", worker.log_received_event)
+    for name in CAPTURED_EVENTS:
+        bus.unsubscribe(name, worker.capture_insight)
     bus.use_transport(None)
 
 
 @pytest.fixture(autouse=True)
-def _bus_restored():
-    yield
-    _restore_bus()
+def store():
+    with insights.capture_store(_NoDbStore()) as installed:
+        yield installed
+        _restore_bus()
 
 
 CHILD_SCRIPT = """
@@ -128,7 +146,7 @@ def test_worker_signals_attach_start_and_stop_the_bus(monkeypatch):
 
 
 @pytest.mark.redis
-def test_worker_consumer_logs_a_real_event(monkeypatch, caplog):
+def test_worker_consumer_logs_a_real_event(monkeypatch, caplog, store):
     _skip_without_redis()
     marker = "SYNTH-MARKER-4c1e"
     with temporary_stream() as stream:
@@ -156,6 +174,8 @@ def test_worker_consumer_logs_a_real_event(monkeypatch, caplog):
                 sender.send(encode_event(event))
                 assert seen.wait(15), "the worker consumer did not deliver the event"
             assert [e.id for e in received] == [event.id]
+            assert [c.event_id for c in store.events] == [event.id]
+            assert marker not in store.events[0].model_dump_json()
             text = caplog.text
             assert event.name in text and event.id in text and "proc_contracts" in text
             assert marker not in text

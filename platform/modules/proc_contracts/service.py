@@ -12,6 +12,8 @@ from modules.proc_contracts.contract import (
     TenderStatus,
 )
 from modules.audit import contract as audit
+from modules.audit.contract import ActorKind
+from modules.identity.contract import SessionRef
 from modules.proc_contracts import audit_trail
 from modules.proc_contracts.locations import locate, normalise_field
 from modules.proc_rules import contract as rules
@@ -212,8 +214,14 @@ def snapshot_as_of(lots: list[TenderLot], as_of: date) -> list[TenderLot]:
     return out
 
 
+def _session_keys(session: SessionRef | None, actor_kind: ActorKind) -> dict:
+    return {"session_ref": session.ref if session else None,
+            "session_key_fp": session.key_fp if session else None, "actor_kind": actor_kind}
+
+
 def record_event(event: LifecycleEvent, as_of: date | None = None,
-                 repo: Repository | None = None) -> RecordedEvent:
+                 repo: Repository | None = None, *, session: SessionRef | None = None,
+                 actor_kind: ActorKind = "user") -> RecordedEvent:
     as_of = as_of or get_settings().today()
     check_request(event, as_of)
     repo = repo or repository()
@@ -222,7 +230,8 @@ def record_event(event: LifecycleEvent, as_of: date | None = None,
         raise EventRejected(f"lot inconnu : {event.lot_id}")
     new, record = apply_event(lot, event, as_of, datetime.now(UTC))
     saved = repo.apply_event(new, record)       # ReadOnlyStore on the JSON store
-    bus.publish(Event("proc_contracts.step_recorded", saved.model_dump(mode="json"), "proc_contracts"))
+    bus.publish(Event("proc_contracts.step_recorded",
+                      saved.model_dump(mode="json") | _session_keys(session, actor_kind), "proc_contracts"))
     repair_audit_trail(repo, alert_ids=[], event_ids=[saved.id])
     return saved
 
@@ -424,6 +433,10 @@ def _resolution_note(alert: StoredAlert, lot: TenderLot | None) -> str:
     return "Alerte plus active : close."
 
 
+def _alert_payload(a: StoredAlert) -> dict:
+    return {"alert_id": a.id, "lot_id": a.lot_id, "milestone": a.milestone, "level": a.level}
+
+
 def sync_alerts(as_of: date | None = None, repo: Repository | None = None) -> AlertSyncReport:
     as_of = as_of or get_settings().today()
     repo = repo or repository()
@@ -440,6 +453,7 @@ def sync_alerts(as_of: date | None = None, repo: Repository | None = None) -> Al
 
     changes: list[tuple[StoredAlert, list[AlertHistoryEntry]]] = []
     publish: dict[str, str] = {}            # alert_key -> change published on the bus
+    resolved_keys: set[str] = set()         # alert_keys resolved in this run
     counts = {"raised": 0, "level_changed": 0, "seen_again": 0, "resolved": 0, "unchanged": 0}
     for a in active:
         key = alert_key(a)
@@ -474,6 +488,7 @@ def sync_alerts(as_of: date | None = None, repo: Repository | None = None) -> Al
         if key not in active_keys and old.status != "resolved":
             changes.append((old.model_copy(update={"status": "resolved", "resolved_at": stamp}),
                             [entry("resolved", _resolution_note(old, lots.get(old.lot_id)))]))
+            resolved_keys.add(key)
             counts["resolved"] += 1
 
     result = repo.save_alerts_with_history(changes) if changes else []
@@ -483,8 +498,12 @@ def sync_alerts(as_of: date | None = None, repo: Repository | None = None) -> Al
     for s in saved:
         if s.alert_key in publish:
             bus.publish(Event("proc_contracts.alert_raised",
-                              s.model_dump(mode="json") | {"change": publish[s.alert_key]}, "proc_contracts"))
+                              s.model_dump(mode="json") | {"change": publish[s.alert_key]} | _session_keys(None, "system"),
+                              "proc_contracts"))
             published += 1
+        if s.alert_key in resolved_keys:
+            bus.publish(Event("proc_contracts.alert_resolved", _alert_payload(s) | _session_keys(None, "system"),
+                              "proc_contracts"))
     repair_audit_trail(repo, fresh_history_ids=fresh)
     by_level: dict[str, int] = {}
     for a in active:
@@ -508,7 +527,8 @@ def get_alert_history(alert_id: int, repo: Repository | None = None) -> list[Ale
 
 
 def acknowledge_alert(alert_id: int, by: str, note: str | None = None, repo: Repository | None = None,
-                      now: datetime | None = None) -> StoredAlert:
+                      now: datetime | None = None, *, session: SessionRef | None = None,
+                      actor_kind: ActorKind = "user") -> StoredAlert:
     """Human action: status and history only. Nothing is sent, notified or approved (BF18)."""
     who = (by or "").strip()
     if not who:
@@ -524,6 +544,8 @@ def acknowledge_alert(alert_id: int, by: str, note: str | None = None, repo: Rep
     entry = AlertHistoryEntry(at=now or datetime.now(UTC), action="acknowledged", by=who,
                               note=(note or "").strip() or None)
     [(saved, rows)] = repo.save_alerts_with_history([(alert.model_copy(update={"status": "acknowledged"}), [entry])])
+    bus.publish(Event("proc_contracts.alert_acknowledged", _alert_payload(saved) | _session_keys(session, actor_kind),
+                      "proc_contracts"))
     repair_audit_trail(repo, alert_ids=[saved.id], event_ids=[], fresh_history_ids=frozenset(r.id for r in rows))
     return saved
 
