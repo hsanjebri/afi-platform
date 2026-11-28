@@ -263,6 +263,20 @@ def test_catalogue_entry_and_errors():
     assert issubclass(m.DataNotImported, RuntimeError) and issubclass(m.DataChanged, RuntimeError)
 
 
+def test_citation_text_id_and_quote_are_optional():
+    old = m.Citation(text="t", article="Art. 1", version="v")
+    assert (old.text_id, old.quote) == (None, None)
+    full = m.Citation(text="t", article="Art. 1", version="v", text_id="fictif-test", quote="Un extrait.")
+    assert (full.text_id, full.quote) == ("fictif-test", "Un extrait.")
+
+
+def test_citation_problem_reason_is_closed():
+    problem = m.CitationProblem(entry_id="e", reason="text_not_found")
+    assert (problem.entry_id, problem.reason) == ("e", "text_not_found")
+    with pytest.raises(ValidationError):
+        m.CitationProblem(entry_id="e", reason="invented")
+
+
 def test_models_build_a_result():
     version = m.DataVersion(run_id="r", content_digest="d", finished_at=NOW)
     config = m.ConfigRef(file="tools.yaml", digest="x", status="to_confirm")
@@ -282,5 +296,7 @@ def test_contract_reexports_every_model():
     for name in contract.__all__:
         assert hasattr(contract, name), name
     for model in _all_models():
-        if not model.__name__.startswith("_"):
+        if not model.__name__.startswith("_") and model.__name__ != "CitationProblem":
             assert getattr(contract, model.__name__) is model
+    # the citation verifier's diagnostic is internal: it is never part of a tool output
+    assert "CitationProblem" not in contract.__all__

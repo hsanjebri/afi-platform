@@ -11,7 +11,8 @@ from modules.dalila_tools.catalogue import DEFAULT_PATH, evaluate, load_catalogu
 from modules.dalila_tools.models import ConfigError, ProjectProfileInput, SubjectNotFound
 
 FINISHED = datetime(2026, 1, 1, tzinfo=timezone.utc)
-CITATION = {"text": "Invented text of an invented law", "article": "Art. 1", "version": "v-test"}
+CITATION = {"text": "Invented text of an invented law", "article": "Art. 1", "version": "v-test",
+            "text_id": "fictif-test", "quote": "Une phrase inventée (texte fictif)."}
 
 
 def _cond(field, op, value) -> dict:

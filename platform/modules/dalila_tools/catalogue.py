@@ -6,6 +6,8 @@ evaluates each condition as met, not_met or unknown (a missing value is never gu
 produced here, only the text the file quotes from its source.
 """
 import hashlib
+import re
+import unicodedata
 from collections.abc import Iterator
 from contextlib import contextmanager
 from decimal import Decimal, InvalidOperation
@@ -18,16 +20,22 @@ from pydantic import ValidationError, field_validator, model_validator
 from modules.dalila_data.contract import Zone
 from modules.dalila_tools import provenance, service
 from modules.dalila_tools.models import (
-    CatalogueEntry, CatalogueRef, CatalogueResult, Condition, ConditionCheck, ConditionOutcome, ConfigError,
-    ConfigRef, EntryEvaluation, ProjectProfileInput, SubjectNotFound, _Model,
+    CatalogueEntry, CatalogueRef, CatalogueResult, Citation, CitationProblem, CitationProblemReason, Condition,
+    ConditionCheck, ConditionOutcome, ConfigError, ConfigRef, EntryEvaluation, ProjectProfileInput, SubjectNotFound,
+    _Model,
 )
+from modules.proc_legal.contract import LegalSource, TEXT_ID_PATTERN, load_source_file, normalize_article_key
 
 DEFAULT_PATH = Path(__file__).parent / "config" / "catalogue.yaml"
+DEFAULT_TEXTS_DIR = Path(__file__).parent / "config" / "texts"
 FILE_NAME = "config/catalogue.yaml"
 EMPTY_REASON = "no_written_source"
 _STATUSES = ("to_confirm", "confirmed")
 _ORDERING_OPS = ("gte", "gt", "lte", "lt")
 _LIST_OPS = ("in", "not_in")
+# proc_legal has no `contractual` label and no rank that allows `internal`: no repo format exists for either.
+_LABELS_WITHOUT_REPO_FORMAT = ("internal", "contractual")
+_TEXT_ID_RE = re.compile(TEXT_ID_PATTERN)
 Kind = Literal["incentive", "qualification"]
 
 # field -> value type
@@ -122,6 +130,12 @@ class Catalogue(_Model):
                 cite = entry.citation
                 if cite is None or not (cite.text.strip() and cite.article.strip() and cite.version.strip()):
                     raise ValueError(f"entries.{entry.id}: an active entry needs a citation with text, article, version")
+                if cite.text_id is None or not cite.text_id.strip() or _TEXT_ID_RE.fullmatch(cite.text_id) is None:
+                    raise ValueError(f"entries.{entry.id}: an active entry needs a citation text_id")
+                if cite.quote is None or not cite.quote.strip():
+                    raise ValueError(f"entries.{entry.id}: an active entry needs a citation quote")
+                if normalize_article_key(cite.article) is None:
+                    raise ValueError(f"entries.{entry.id}: citation article is not a canonical article key")
             if entry.status != "inactive" and not entry.conditions:
                 raise ValueError(f"entries.{entry.id}: an entry needs at least one condition")
             try:
@@ -163,15 +177,77 @@ def load_catalogue(path: Path | str = DEFAULT_PATH) -> tuple[Catalogue, ConfigRe
     return catalogue, ref
 
 
+# ---- citations resolved against the texts committed beside the catalogue ---------------------------------------
+
+def load_texts(texts_dir: Path | str = DEFAULT_TEXTS_DIR) -> list[LegalSource]:
+    """Every source file of `texts_dir` in file-name order (one file per text, version and language); none when the
+    directory is empty or absent."""
+    return [load_source_file(path)[0] for path in sorted(Path(texts_dir).glob("*.yaml"))]
+
+
+def _fold(text: str) -> str:
+    """NFC and whitespace collapsed, nothing else: loosening apostrophes or diacritics would let an invented quote in."""
+    return " ".join(unicodedata.normalize("NFC", text).split())
+
+
+def _problem(entry: CatalogueEntry, cite: Citation, texts: list[LegalSource],
+             allow_fictitious: bool) -> CitationProblemReason | None:
+    if entry.label in _LABELS_WITHOUT_REPO_FORMAT:
+        return "no_repo_format_for_label"
+    matching = [source for source in texts if source.text_id == (cite.text_id or "")]
+    if not matching:
+        return "text_not_found"
+    versions = [source for source in matching if source.version == cite.version]
+    if not versions:
+        return "version_not_found"
+    if not allow_fictitious and any(source.fictitious for source in versions):
+        return "fictitious_source"
+    if any(source.label != entry.label for source in versions):
+        return "label_mismatch"
+    key = normalize_article_key(cite.article)
+    articles = [article for source in versions for article in source.articles if article.key == key]
+    if not articles:
+        return "article_not_found"
+    quote = _fold(cite.quote or "")
+    if not quote or not any(quote in _fold(article.text) for article in articles):
+        return "quote_not_in_article"
+    return None
+
+
+def verify_citations(catalogue: Catalogue, texts_dir: Path | str = DEFAULT_TEXTS_DIR, *,
+                     allow_fictitious: bool = False) -> list[CitationProblem]:
+    """Resolve every non-inactive entry that carries a citation against the source files, in check order.
+
+    A to_confirm entry is checked too, for its reviewers, but only an active entry is refused at runtime.
+    """
+    texts = load_texts(texts_dir)
+    problems = []
+    for entry in catalogue.entries:
+        if entry.status == "inactive" or entry.citation is None:
+            continue
+        reason = _problem(entry, entry.citation, texts, allow_fictitious)
+        if reason is not None:
+            problems.append(CitationProblem(entry_id=entry.id, reason=reason))
+    return problems
+
+
 # ---- the catalogue seam (loaded once, substitutable in tests) --------------------------------------------------
 
 _loaded: tuple[Catalogue, ConfigRef] | None = None
 
 
 def current() -> tuple[Catalogue, ConfigRef]:
+    """The shipped catalogue, its citations resolved against `config/texts/`; any unresolved active citation is a
+    ConfigError (fail closed). Only entry ids and reasons are echoed, never a quote or an article text."""
     global _loaded
     if _loaded is None:
-        _loaded = load_catalogue()
+        loaded, ref = load_catalogue(DEFAULT_PATH)
+        active = {entry.id for entry in loaded.entries if entry.status == "active"}
+        problems = [p for p in verify_citations(loaded, DEFAULT_TEXTS_DIR) if p.entry_id in active]
+        if problems:
+            reasons = "; ".join(f"{p.entry_id}:{p.reason}" for p in problems)
+            raise ConfigError(f"{FILE_NAME}: citation does not resolve: {reasons}")
+        _loaded = (loaded, ref)
     return _loaded
 
 

@@ -121,6 +121,20 @@ class Citation(_Model):
     text: str
     article: str
     version: str
+    text_id: str | None = None
+    quote: str | None = None
+
+
+CitationProblemReason = Literal[
+    "text_not_found", "version_not_found", "article_not_found", "quote_not_in_article", "label_mismatch",
+    "fictitious_source", "no_repo_format_for_label",
+]
+
+
+class CitationProblem(_Model):
+    """Why an entry's citation does not resolve against the source files; a diagnostic, never a tool output."""
+    entry_id: str
+    reason: CitationProblemReason
 
 
 class CatalogueRef(_Model):
