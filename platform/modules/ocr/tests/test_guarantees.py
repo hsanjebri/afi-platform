@@ -85,12 +85,38 @@ def test_read_scan_never_calls_inference_at_any_level(tmp_path, monkeypatch, lev
     assert calls == []
 
 
+_CLIENTS = r"openai|anthropic|ollama|langchain|httpx|requests|urllib|socket|http\.client"
+_VISION_USES = {"read_image", "list_tasks", "list_models", "ReadImageRequest", "MAX_IMAGE_BYTES",
+                "PolicyBlocked", "UnknownTask", "OperationMismatch", "NoModelAvailable"}
+
+
 def test_ocr_source_has_no_model_or_network_client():
-    pattern = re.compile(r"inference|openai|anthropic|ollama|langchain|httpx|requests|urllib|socket|http\.client",
-                         re.IGNORECASE)
+    full = re.compile(r"inference|" + _CLIENTS, re.IGNORECASE)
+    clients = re.compile(_CLIENTS, re.IGNORECASE)  # vision.py names the model service, nothing else
     hits = [(p.name, n) for p in _sources() for n, line in enumerate(p.read_text().splitlines(), 1)
-            if pattern.search(line)]
+            if (clients if p.name == "vision.py" else full).search(line)]
     assert hits == []
+
+
+def test_only_vision_module_uses_inference():
+    import ast
+
+    importers, used = [], set()
+    for path in _sources():
+        tree = ast.parse(path.read_text())
+        for node in ast.walk(tree):
+            names = []
+            if isinstance(node, ast.Import):
+                names = [a.name for a in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                names = [node.module or ""] + [f"{node.module}.{a.name}" for a in node.names]
+            if any(n.startswith("modules.inference") for n in names):
+                importers.append(path.name)
+            if path.name == "vision.py" and isinstance(node, ast.Attribute) \
+                    and isinstance(node.value, ast.Name) and node.value.id == "inference":
+                used.add(node.attr)
+    assert set(importers) == {"vision.py"}
+    assert used and used <= _VISION_USES, sorted(used - _VISION_USES)
 
 
 # ---- R2 ----------------------------------------------------------------------------------------------------------
