@@ -209,6 +209,7 @@ class ScheduleResult(BaseModel):
     expired_weight_kdt: int
     total_weighted_waiting: int
     already_expired: list[str]         # lots past J120 before any session
+    missing_dates: list[str] = []      # lots left out: no J120 or no step date
     session_load: list[SessionLoad]
     label: str = SIMULATED
     run: RunInfo
@@ -229,6 +230,7 @@ class LotDelta(BaseModel):
     saved: bool                        # old >= threshold and new < threshold
     old_simulated: bool = True
     new_simulated: bool = True
+    flags: list[str] = []              # why the risk could not be computed (missing_j120, missing_step_dates)
 
     @computed_field
     @property
@@ -255,7 +257,7 @@ class WhatIfResult(BaseModel):
 
 
 # ---- backtest: what Rassed would have said on a past day vs what happened ----
-Outcome = Literal["on_time", "expired", "unsuccessful", "open"]
+Outcome = Literal["on_time", "expired", "unsuccessful", "open", "unknown"]  # unknown: no J120 to judge by
 
 
 class BacktestRow(BaseModel):
@@ -298,7 +300,7 @@ class BacktestResult(BaseModel):
 # ---- "what would save this tender": smallest set of actions under the threshold ----
 Lever = Literal["sign_within", "report_by", "commission_session", "board_session"]
 LEVER_EFFORT: dict[str, int] = {"sign_within": 1, "report_by": 2, "commission_session": 3, "board_session": 4}
-SaveStatus = Literal["already_safe", "saved", "cannot_save", "expired", "not_open"]
+SaveStatus = Literal["already_safe", "saved", "cannot_save", "expired", "not_open", "missing_dates"]
 
 
 class SaveAction(BaseModel):
@@ -334,6 +336,7 @@ class SaveResult(BaseModel):
     evaluated_scenarios: int = 0
     label: str = SIMULATED
     assumptions: list[str] = []
+    flags: list[str] = []              # why the lot was not assessed (missing_j120, missing_step_dates)
 
     @computed_field
     @property
