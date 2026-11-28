@@ -127,6 +127,9 @@ def _record_step(args: argparse.Namespace) -> int:
     return 0
 
 
+DEMO_DATA_OUT = Path("data/rassed/demo")
+
+
 def main(argv: list[str] | None = None) -> int:
     sys.stdout.reconfigure(encoding="utf-8")  # Arabic/French labels on Windows consoles
     sys.stderr.reconfigure(encoding="utf-8")
@@ -138,7 +141,7 @@ def main(argv: list[str] | None = None) -> int:
     p.set_defaults(func=_import_afi)
 
     p = sub.add_parser("demo-data", help="build the pseudonymised demo set (names replaced, amounts rounded)")
-    p.add_argument("--out", type=Path, default=Path("data/rassed/demo"),
+    p.add_argument("--out", type=Path, default=DEMO_DATA_OUT,
                    help="output folder (default data/rassed/demo, ignored by git)")
     p.set_defaults(func=_demo_data)
 
