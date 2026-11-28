@@ -13,6 +13,7 @@ from app.access import enforce_access
 from app.bus import connected
 from kernel.health import ModuleHealth
 from modules.audit.adapters.http import router as audit_router
+from modules.dalila_activities.adapters.http import router as activities_router
 from modules.dalila_sources.adapters.http import router as dalila_sources_router
 from modules.identity import contract as identity
 from modules.identity.adapters.http import redacted_validation_error
@@ -39,6 +40,8 @@ MODULES = [
     "dalila_data",
     # Dalila (sources reader)
     "dalila_sources",
+    # Dalila (activity rules)
+    "dalila_activities",
     # Dalila (ontology)
     "dalila_ontology",
 ]
@@ -60,7 +63,8 @@ app.add_exception_handler(RequestValidationError, redacted_validation_error)
 # the guard is attached again on each router: it runs once per request whatever FastAPI does with app-level dependencies
 for _router in (identity_router, contracts_router, or_router, rules_router, audit_router, drafts_router,
                 execution_router, legal_router, assistant_router, insights_router, watch_router,
-                dalila_sources_router, legal_assistant_router):
+                dalila_sources_router, legal_assistant_router,
+                activities_router):
     app.include_router(_router, dependencies=[Depends(enforce_access)])
 
 

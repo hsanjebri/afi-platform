@@ -174,7 +174,8 @@ def test_no_http_route_confirms_a_rule():
     from app.api import app
     paths = app.openapi()["paths"]
     assert {p: sorted(m) for p, m in paths.items() if p.startswith("/rules")} == {"/rules/penalty": ["get"]}
-    assert [p for p in paths if "confirm" in p] == []
+    # a zone activity table, not a legal rule, is confirmed there by a dalila_admin
+    assert {p for p in paths if "confirm" in p} <= {"/dalila/activities/zone/confirm"}
 
 
 def test_confirm_rule_refused_while_the_mapping_is_pending(capsys, mapping):
