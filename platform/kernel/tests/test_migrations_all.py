@@ -36,6 +36,7 @@ EXPECTED_RELATIONS: dict[str, set[str]] = {
     "identity": {"alembic_version", "users", "invitations", "sessions"},
     "inference": {"alembic_version", "calls"},
     "retrieval": {"alembic_version", "chunks"},
+    "proc_legal": {"alembic_version", "texts", "versions", "version_languages", "articles"},
     "proc_contracts": {"alembic_version", "tender_lots", "plan_items", "lifecycle_events", "alerts",
                        "alert_history", "tender_locations", "plan_links"},
     "proc_drafts": {"alembic_version", "drafts", "draft_events"},
