@@ -1,0 +1,6 @@
+PREFIX skos: <http://www.w3.org/2004/02/skos/core#>
+SELECT ?concept (COUNT(DISTINCT ?word) AS ?words) WHERE {
+  VALUES ?word { "9at3a" "terrain" "plot" "أرض" }
+  ?concept skos:prefLabel|skos:altLabel ?label .
+  FILTER(STR(?label) = ?word)
+} GROUP BY ?concept
