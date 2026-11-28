@@ -279,7 +279,7 @@ LITERAL_ROLE_ROUTES = [
 
 def test_literal_matrix_equals_policy():
     assert set(ROLES) == _ALL_BUSINESS | {"super_admin"}
-    assert len(LITERAL_MATRIX) == 76  # main (#30 conversation) + dalila map (#198) routes
+    assert len(LITERAL_MATRIX) == len(POLICY) == 99  # main (#30 conversation) + dalila map (#198) routes
     assert set(LITERAL_MATRIX) == set(POLICY)
     for key, expected in LITERAL_MATRIX.items():
         assert POLICY[key] == expected, key
