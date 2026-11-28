@@ -258,6 +258,7 @@ déclarer ses fonctions dans `contract.py`, l'ajouter à `MODULES` et au contrat
 | `proc_legal` | ✅ construit, testé : corpus par article et version, consultation exacte, recherche citée ; **aucun texte réel livré** (fixtures fictives), à charger avec `rassed import-legal`, voir `platform/modules/proc_legal/README.md` |
 | `proc_assistant` (agent de briefing du DG) | 🚧 en cours : contrat et route `POST /assistant/briefing` en place, réponses rédigées sous contrôle du code ; locales uniquement (données confidentielles) |
 | `dalila_data` | ✅ construit et testé ; l'import du dump a besoin de Docker, voir « Données Dalila » ci-dessous |
+| `dalila_sources` (lecteur de sources de Dalila) | ✅ construit, testé hors réseau : sources configurées seulement, barrière anti-injection, retrait des données personnelles avant indexation ; **un passage réel contre les vrais sites reste à faire par une personne** |
 | `guards`, `insights` | ébauches : contrat typé, `health()` = `stub` |
 | `web/`, `mobile/`, `widget/` | espaces réservés |
 
@@ -296,6 +297,14 @@ retard sont des jours calendaires après la date contractuelle, moins les jours 
 constatée (`confirmed: true`) ; tant qu'elle ne l'a pas fait, le retard court jusqu'à la date du calcul. Le courrier
 de pénalités est préparé dans le sas de confiance et attend une validation : Rassed n'applique, n'envoie et ne
 retient rien.
+
+**Lecteur de sources de Dalila (`dalila_sources`).** Le module lit seulement les pages et PDF listés dans un fichier de
+configuration (`DALILA_SOURCES_FILE`, modèle `platform/modules/dalila_sources/sources.example.yaml`), chaque jour à 05:00
+(heure de Tunis) ou avec `python -m modules.dalila_sources run`. Une page est une donnée, jamais une instruction : une
+barrière de code (pas un modèle) la relit en français, en anglais et en arabe, et une page signalée n'atteint pas la
+recherche tant qu'un `dalila_admin` ne l'a pas confirmée (décision au journal d'audit). Les données personnelles sont
+retirées avant l'indexation, dans les limites de `guards`. Détails, limites et lecture d'un rapport :
+`platform/modules/dalila_sources/README.md`.
 
 ## Variables d'environnement
 

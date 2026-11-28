@@ -111,3 +111,34 @@ def test_synthetic_calendar_assumption_decides_the_backtest():
                     ORSettings(board_sessions=[Session(date=date(2027, 1, 15), capacity=20)]))
     assert late.confusion.warned_expired == 5 and late.confusion.missed_expired == 0
     assert late.brier_score == 0.0
+
+
+# ---- lots without J120 ---------------------------------------------------------------------------------------
+def test_outcome_unknown_without_j120():
+    open_no_j120 = lot(1, "opened", tuneps_insertion=-200, opening=-150).model_copy(update={"j120": None})
+    outcome, basis = bt.outcome_of(open_no_j120, AS_OF)
+    assert outcome == "unknown" and "J120 manquant" in basis and "ouverture" not in basis
+    unsuccessful = lot(2, "unsuccessful", tuneps_insertion=-200, opening=-150).model_copy(update={"j120": None})
+    assert bt.outcome_of(unsuccessful, AS_OF)[0] == "unsuccessful"
+
+
+def test_backtest_with_a_lot_without_j120():
+    """A lot still open after snapshot reconstruction, with an opening date and no J120."""
+    undated = lot(3, "opened", tuneps_insertion=-200, opening=-150).model_copy(update={"j120": None})
+    lots = [approved(1, j120=100, signed=-5), approved(2, j120=-29), undated]
+    res = bt.backtest([1, 2, 3], AS_OF_PAST, AS_OF, EMPIRICAL, lots=lots)
+    row = next(r for r in res.rows if r.lot_id == "3")
+    assert row.predicted_risk is None and row.outcome == "unknown" and "missing_j120" in row.flags
+    c = res.confusion
+    scored = [r for r in res.rows if r.outcome in ("on_time", "expired")]
+    assert len(scored) == 2 and c.warned_expired + c.warned_on_time + c.missed_expired + c.quiet_on_time == 2
+
+
+def test_backtest_with_the_issue_shapes_does_not_raise():
+    """Published without opening (no J120) and an open lot with no step date at all: both are not launched
+    in the snapshot, so they never reach the outcome guard."""
+    published = lot(4, "published", tuneps_insertion=-200)
+    no_dates = lot(5, "opened")
+    lots = [approved(1, j120=100, signed=-5), published, no_dates]
+    res = bt.backtest([1, 4, 5], AS_OF_PAST, AS_OF, EMPIRICAL, lots=lots)
+    assert {r.lot_id for r in res.rows} | set(res.not_open) == {"1", "4", "5"}
