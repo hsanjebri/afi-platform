@@ -5,9 +5,22 @@ A call whose eligible chain holds a destination that is not local goes through a
 transform (optional pseudonymisation), build, scan of what is sent, an egress record written before
 the send, and restoration of that attempt's reply. A local destination is never scanned or recorded.
 
+Decision order for a call whose chain holds a non-local model; the first step that decides fixes the
+reason: (1) level gate, `PolicyBlocked`; (2) outbound scan of what would be sent, a finding on every
+external destination is `PolicyBlocked`; a store failure, on this call or an earlier one, cannot
+prevent or replace this step; (3) egress record, when it cannot be written nothing is sent and the
+call is unavailable; (4) provider, not configured, refused or failed is unavailable; (5) deadline,
+a timeout only when the budget runs out before inference has decided.
+
+Two lanes, one `GuardRunner` each, with separate pools and breakers: store-free calls (redact, scan)
+and store-backed calls (pseudonymise, restore, digest, record). A store failure therefore never
+prevents the scan of a later call; both lanes fail closed. For a task that pseudonymises, the text to
+scan does not exist until the pseudonym store answers: a store failure there is unavailable, even if
+the text would also have had a finding.
+
 Rules kept here: the scan runs on the exact strings handed to the adapter, each alone and joined; a
 failure code (anything but a finding) is a failure, never a level; guards is reached only through
-`modules.guards.contract`, only through `GuardRunner` (fixed daemon workers, no queue, a breaker that
+`modules.guards.contract`, only through a `GuardRunner` per lane (fixed daemon workers, no queue, a breaker that
 fails closed, every wait bounded by the time left to the call); nothing here logs or raises with a
 prompt, an option, a reply, an original value or a key. Errors carry only a kind.
 """
@@ -344,6 +357,7 @@ class CallProtection:
         self._sources = request_sources(request)
         self._guards: GuardsPort = rt.guards
         self._runner: GuardRunner = rt.guard_runner
+        self._scan_runner: GuardRunner = rt.scan_runner
         self._preflight: Preflight | None = None
         self._transformed: _Transformed | None = None
         self._prepared: dict[str, Prepared] = {}
@@ -374,8 +388,9 @@ class CallProtection:
         return effective_clearance(entry.clearance, entry.provider, self._rt.base_urls.get(entry.provider),
                                    self._rt.settings.local_host_names)
 
-    def _run(self, fn: Callable[[], T], attempt_deadline: float | None = None) -> T:
-        return self._runner.run(fn, call_deadline=self._call_deadline, attempt_deadline=attempt_deadline)
+    def _run(self, fn: Callable[[], T], attempt_deadline: float | None = None,
+             runner: GuardRunner | None = None) -> T:
+        return (runner or self._runner).run(fn, call_deadline=self._call_deadline, attempt_deadline=attempt_deadline)
 
     # -- step 0
 
@@ -415,7 +430,7 @@ class CallProtection:
                         self._scan_request(text, model_id, SCREEN_CLEARANCE, gate_level)))
             return tuple(r.text for r in redactions), removed, _summarise(results)
 
-        redacted, removed, outcome = self._run(work)
+        redacted, removed, outcome = self._run(work, runner=self._scan_runner)
         if outcome.failure:
             return Preflight(failed_kind="guard_refused")
         return Preflight(screen_level=outcome.level, redacted=redacted, removed=removed)
@@ -506,7 +521,7 @@ class CallProtection:
                     break
             return _summarise(results)
 
-        outcome = self._run(work, budget.deadline)
+        outcome = self._run(work, budget.deadline, runner=self._scan_runner)
         if outcome.failure:
             self.in_chain_failed = True
             log.warning("guards scan failure code model=%s", model_id)
