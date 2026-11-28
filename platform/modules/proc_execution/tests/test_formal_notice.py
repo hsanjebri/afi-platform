@@ -134,7 +134,7 @@ def test_contract_without_progress_is_a_question_not_a_letter(monkeypatch):
         make(c.ref)
 
 
-def test_an_eligible_looking_but_on_track_contract_is_refused(monkeypatch):
+def test_on_track_sample_contract_is_refused_without_a_draft(monkeypatch):
     # S-05 with 100 days gone of 184 and 90 % done: on track, so no letter
     c = next(c for c in execution_service.list_contracts() if c.ref == "S-05")
     monkeypatch.setattr(execution_service, "list_contracts",

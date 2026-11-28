@@ -58,11 +58,40 @@ def test_penalty_letter_waits_in_the_trust_gate(monkeypatch):
     assert officer.post("/execution/contracts/S-99/penalty-letter").status_code == 404
 
 
+def test_formal_notice_waits_in_the_trust_gate(monkeypatch):
+    officer, user = signed_in_client(app, monkeypatch, ["procurement_officer"])
+    r = officer.post("/execution/contracts/S-05/formal-notice")
+    assert r.status_code == 201
+    d = r.json()
+    assert (d["kind"], d["status"], d["label"], d["created_by"]) == ("formal_notice", "pending", "projet à valider",
+                                                                     user.id)
+    assert d["fields"]["projected_delay_days"] == 116 and Decimal(d["fields"]["exposure"]["penalty"]) == Decimal("4750")
+    text = documents.docx_text(officer.get(f"/drafts/{d['id']}/document").content)
+    assert text.count(documents.BANNER_PENDING) == 2
+    assert "simulé" in text and "plafonnée" in text and "sera retenu" not in text
+    assert officer.post("/execution/contracts/S-05/formal-notice").json()["id"] == d["id"]   # same facts, same draft
+    assert [x["kind"] for x in officer.get("/drafts").json()].count("formal_notice") == 1
+    refused = officer.post("/execution/contracts/S-02/formal-notice")
+    assert refused.status_code == 409 and "courrier de pénalités" in refused.json()["detail"]
+    assert officer.post("/execution/contracts/S-99/formal-notice").status_code == 404
+    assert officer.get("/execution/contracts/S-05/formal-notice").status_code == 405   # a GET never creates one
+
+
+def test_formal_notice_missing_data_is_a_question(monkeypatch):
+    officer, _ = signed_in_client(app, monkeypatch, ["procurement_officer"])
+    c = next(c for c in execution_service.list_contracts() if c.ref == "S-05")
+    monkeypatch.setattr(execution_service, "list_contracts",
+                        lambda *a, **k: [c.model_copy(update={"physical_progress": None})])
+    r = officer.post("/execution/contracts/S-05/formal-notice")
+    assert r.status_code == 422 and "avancement" in r.json()["detail"]
+
+
 def test_roles(monkeypatch):
     finance, _ = signed_in_client(app, monkeypatch, ["finance"])
     assert finance.post("/execution/contracts/S-04/deliveries",
                         json={"delivered": "2026-11-12", "confirmed": True}).status_code == 403
     assert finance.post("/execution/contracts/S-03/penalty-letter").status_code == 403
+    assert finance.post("/execution/contracts/S-05/formal-notice").status_code == 403
     legal, _ = signed_in_client(app, monkeypatch, ["legal_admin"])
     assert legal.get("/execution/exposure").status_code == 200
 
