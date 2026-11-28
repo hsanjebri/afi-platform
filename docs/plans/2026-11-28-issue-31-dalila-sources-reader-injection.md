@@ -1,7 +1,8 @@
 # Dalila: sources reader with injection gate
 
 - **Issue:** #31 (kata `rpy9`)
-- **Status:** Draft, revised after audit rounds 1 and 2 (round 2 findings ruled by the decision-maker; not re-audited)
+- **Status:** In progress. Revised after audit rounds 1 and 2 (round 2 findings ruled by the decision-maker; not
+  re-audited), then amended after the store build (see "Amendment from the store build")
 - **Kind / product:** features · dalila
 - **Modules touched:** new `platform/modules/dalila_sources`; one appended line or block in `platform/app/api.py`,
   `platform/app/access.py`, `platform/app/worker.py`, `platform/app/tests/test_access.py`, `platform/conftest.py`,
@@ -293,8 +294,12 @@ Test paths are under `platform/modules/dalila_sources/tests/` unless they start 
   `REDACTION_SCHEME = "guards.redact_personal_data/2"`; while the source is active and its document `ready` and fetched
   from the current URL, any difference from the recorded fingerprint re-indexes; a URL change in the configuration
   clears the current document and marks the source `withdrawal_pending` in the same transaction, so nothing is indexed
-  under the new link until the new URL has been fetched and gated. Tests: `test_reader.py::test_url_change_reindexes`,
-  `::test_url_change_with_failed_fetch_withdraws_and_indexes_nothing`, `::test_title_change_reindexes`,
+  under the new link until the new URL has been fetched and gated; a document's identity is `(source_id, fetched_url,
+  body_sha256)`, so the same bytes served from the new link are a new document, gated and reviewed on their own, and
+  nothing from the old link is reused for the new one. Tests: `test_reader.py::test_url_change_reindexes`,
+  `::test_url_change_with_failed_fetch_withdraws_and_indexes_nothing`,
+  `::test_url_change_new_link_same_bytes_is_new_document`,
+  `test_store.py::test_document_identity_includes_fetched_url[memory|sql]`, `::test_title_change_reindexes`,
   `::test_level_change_reindexes`, `::test_removed_source_is_withdrawn`,
   `::test_restored_source_with_identical_text_is_indexed_again`, `::test_unchanged_page_is_not_reindexed`,
   `test_store.py::test_url_change_clears_current_and_marks_pending[memory|sql]`.
@@ -745,6 +750,8 @@ session: no unit installs anything. A unit whose code imports another unit's fil
 - **Module:** `platform/modules/dalila_sources`
 - **Depends on:** U1 (contract), U6 (`settings.py`), U7 (`Fetched`, `FetchFailed` used by `tests/fakes.py`), U8
   (`store.py`, `adapters/sql.py`)
+- **Amended:** read "Amendment from the store build", items A3 and A4; they override this section where they differ.
+  U10 never calls `find_document` (U16 changes its signature in the same wave).
 - **Files (3, new):** `indexing.py`, `tests/test_indexing.py`, `tests/fakes.py`.
 - **Change:**
   - `default_store() -> SourcesStore` (memory singleton, or `SqlSourcesStore()` with the module engine, from
@@ -802,7 +809,9 @@ session: no unit installs anything. A unit whose code imports another unit's fil
 ### U11: Reader pipeline and CLI
 
 - **Module:** `platform/modules/dalila_sources`
-- **Depends on:** U1, U2, U3, U4, U5, U6, U7, U8, U10
+- **Depends on:** U1, U2, U3, U4, U5, U6, U7, U8, U10, U16
+- **Amended:** read "Amendment from the store build", items A1, A3 and A5; they override this section where they
+  differ.
 - **Files (3):** `service.py` (replaces U1's skeleton), `__main__.py` (new), `tests/test_reader.py` (new).
 - **Change:**
   - `run_sources(trigger="manual", *, store=None, fetcher=None, indexer=None, redactor=None, inspect=gate.inspect,
@@ -845,6 +854,7 @@ session: no unit installs anything. A unit whose code imports another unit's fil
 
 - **Module:** `platform/modules/dalila_sources`
 - **Depends on:** U1, U8, U10
+- **Amended:** read "Amendment from the store build", items A2 and A3; they override this section where they differ.
 - **Files (2):** `review.py` (replaces U1's skeleton), `tests/test_review.py` (new).
 - **Change:** `decide_document(document_id, decision, decided_by, *, store=None, indexer=None, redactor=None,
   now=utcnow, _after_commit=None) -> DecisionResult`.
@@ -944,17 +954,91 @@ session: no unit installs anything. A unit whose code imports another unit's fil
 - **Tests:** none of its own.
 - **Command:** `pytest app/tests/test_architecture.py -rs && lint-imports`
 
+### Amendment from the store build
+
+Written after waves 1 and 2 (U1 to U9) were built, gated and committed. It changes only what follows from the store
+that actually exists (`store.py`, `adapters/sql.py`, `migrations/dalila_sources_0002_tables.py`).
+
+- **A1, document identity includes the link (decision-maker's ruling, gap 1).** As built, documents are unique on
+  `(source_id, body_sha256)` (`migrations/dalila_sources_0002_tables.py:68`) and `find_document(source_id,
+  body_sha256)` looks them up that way (`store.py:278`, `adapters/sql.py:273`). After a URL change, a new link serving
+  the same bytes would find the old document, whose `fetched_url` is the old link; `insert_document` would raise
+  `DocumentExists`; reconcile indexes only when `fetched_url == source.url`, so the source could never be indexed again.
+  Ruling: a document's identity is `(source_id, fetched_url, body_sha256)`. The same bytes fetched from the new link are
+  a new document that goes through the gate and the review state machine on its own; nothing from the old link is ever
+  reused for the new one. Built by U16.
+- **A2, order of decision conflicts (accepted).** `check_decision_allowed` (`store.py:160-171`) checks
+  `already_decided`, then `not_flagged`, then `superseded`, then `inactive`. This order is accepted: after a first
+  decision the document is no longer `flagged`, and a second decision on the same round must report `already_decided`,
+  not `not_flagged`. U12's tests assert this order.
+- **A3, what the store provides beyond the plan, and what U10 to U12 use.**
+  - `get_index_state(source_id) -> IndexState(retrieval_state, indexed_fingerprint, indexed_document_id,
+    blocked_fingerprint)` (`store.py:44-50`). `SourceStatus` does not expose the two fingerprints, so U10's
+    `reconcile_source` reads them here, never from `SourceStatus`.
+  - `sources_needing_reconcile()` and `pending_withdrawals()` return `list[SourceStatus]`, not ids.
+  - `mark_index_attempt` and `mark_indexed` keep `withdrawal_pending` when it is set (`store.py:336-349`), and
+    `mark_indexed` also clears `blocked_fingerprint`; U10 therefore needs no `mark_blocked(None)` after an index, and its
+    step 3 (pending withdrawal first, stop on failure) stays the only way out of `withdrawal_pending` besides
+    `mark_absent`.
+  - `set_version_state` and `reflag` already set `withdrawal_pending` when the document is current and not `ready`
+    (`store.py:302-321`); U11 calls them and does not mark the withdrawal itself.
+  - `decide`'s `before_commit` returns the audit entry id (`store.py:95-96`), as U12 specifies.
+- **A4, unfinished runs.** `start_run` stores a run as `failed` with `finished_at` null (`store.py:216-223`), because
+  `RunStatus` has no running value; `finish_run` sets the final status. A run that stopped half way therefore reads as
+  `failed` with no `finished_at`. U11 starts every run this way and always finishes it in a `finally` block; U15 states
+  it in the README; consumers of `list_runs` read "failed, no `finished_at`" as "did not finish".
+- **A5, run items for sources not fetched in this run.** `record_outcome` requires an `Outcome` and resets or
+  increments the failure counter from it (`store.py:373-382`). A source that phase B reconciles without phase A having
+  fetched it in this run (a pending withdrawal retried on a `config_invalid` run, or a retired source still
+  `withdrawal_pending` on a later run) gets a run item with `outcome = None`, `reason = None` and its retrieval action,
+  and U11 does **not** call `record_outcome` for it, so its last fetch outcome and failure counter are left as they were.
+  The source's retrieval state (in `SourceStatus`) shows the result. On the run that retires a source, its item keeps
+  outcome `retired` and `record_outcome(..., "retired", ...)` is called as specified.
+
+### U16: Document identity includes the fetched URL
+
+- **Module:** `platform/modules/dalila_sources`
+- **Depends on:** U8 (the files it edits)
+- **Files (4, existing):** `store.py`, `adapters/sql.py`, `migrations/dalila_sources_0002_tables.py`,
+  `tests/test_store.py`. The migration is not on `main`, so editing `dalila_sources_0002` in place is correct.
+- **Change:**
+  - Identity `(source_id, fetched_url, body_sha256)`. PostgreSQL limits a btree index entry to about 2,700 bytes and a
+    configured URL may be 2,000 characters of multibyte text, so the unique key is enforced on a new column
+    `fetched_url_sha256 char(64) not null` (SHA-256 of the UTF-8 `fetched_url`, computed by the store on insert, in
+    both stores): `UniqueConstraint("source_id", "fetched_url_sha256", "body_sha256",
+    name="uq_documents_source_url_body")` replaces `uq_documents_source_body`, in the migration and in the table
+    definition of `adapters/sql.py` (kept identical; `test_tables_match_the_models` checks it).
+  - `find_document(source_id: str, fetched_url: str, body_sha256: str) -> DocumentDetail | None` in the protocol and both
+    stores; it matches all three (by `fetched_url_sha256` and `fetched_url` itself).
+  - `insert_document` (signature unchanged; it already takes `fetched_url`) raises `DocumentExists` only for the same
+    triple; `DocumentExists`'s docstring says so.
+  - Nothing else changes: `set_current`, `upsert_sources` and the retrieval bookkeeping already behave as A1 needs.
+- **Tests:** `tests/test_store.py`, parametrised over memory and sql like the rest of the file:
+  `test_document_identity_includes_fetched_url` (insert for link A; `find_document` with link B and the same hash is
+  `None`; inserting the same bytes for link B succeeds and gives a different id; inserting link A again raises
+  `DocumentExists`), `test_long_multibyte_url_is_storable` (a 2,000-character URL with multibyte characters inserts and
+  is found), and the existing `test_document_unique_per_source_and_hash` updated to the triple. Existing tests that call
+  `find_document` are updated to the new signature.
+- **Command:** `pytest modules/dalila_sources/tests/test_store.py kernel/tests/test_migrations_all.py -rs && lint-imports`
+  (PostgreSQL provided by the dispatching session).
+- **Reader test owed by U11:** `test_reader.py::test_url_change_new_link_same_bytes_is_new_document`: a clean page is
+  indexed under link A; the configuration changes the source to link B, which serves identical bytes; after the run a
+  new document bound to link B exists, the gate was called for it, it is indexed with `source` and `citation["url"]`
+  equal to link B once `ready`, and the old document is not current and was withdrawn first.
+
 ## Dispatch waves
 
 | Wave | Units | Why these can run together |
 | --- | --- | --- |
 | 1 | U1, U2, U3, U4, U5 | No unit imports another's file; disjoint new files; U5 alone touches `platform/pyproject.toml` |
 | 2 | U6, U7, U8, U9 | U6, U8, U9 import only U1; U7 imports U1 and U2; disjoint files; U8 alone touches `test_migrations_all.py` |
-| 3 | U10 | Imports U1, U6, U7 (in its fakes), U8 |
-| 4 | U11, U12 | U11 imports U1 to U8 and U10; U12 imports U1, U8, U10; disjoint files (`service.py` vs `review.py`) |
+| 3 | U10, U16 | U10 imports U1, U6, U7 (in its fakes), U8; U16 edits only U8's files, which U10 does not touch, and U10 never calls `find_document`, the only signature U16 changes |
+| 4 | U11, U12 | U11 imports U1 to U8, U10 and U16's `find_document`; U12 imports U1, U8, U10; disjoint files (`service.py` vs `review.py`) |
 | 5 | U13, U14, U15 | U13 imports U5, U7, U8, U10, U11, U12; U14 imports U9 and runs handlers of U11 and U12; U15 describes U11 and U12; disjoint files |
 
 The waves did not change in round 2; only file contents and U13's dependency on U8 (already in an earlier wave) did.
+The store amendment adds U16 to wave 3; `store.py`, `adapters/sql.py`, `migrations/dalila_sources_0002_tables.py` and
+`tests/test_store.py` are owned by U8 and then U16 (ordered).
 
 Shared files and their single owner: `platform/pyproject.toml` (U5), `platform/kernel/tests/test_migrations_all.py`
 (U8), `platform/app/api.py`, `platform/app/access.py`, `platform/app/worker.py`, `platform/app/tests/test_access.py`,
@@ -1174,3 +1258,17 @@ re-audited**. Everything else in the plan was kept.
   in round 1.
 - **Could not be checked by Codex:** runtime behaviour of code not yet written; migrations, SQL races and the full
   test run (read-only); real-site fetching.
+
+### Amendment from the store build (not audited by Codex)
+
+Found while building waves 1 and 2. The audit cap of two rounds is spent, so this amendment is **not audited by
+Codex**; it is checked by its own tests (U16's store tests, U11's
+`test_url_change_new_link_same_bytes_is_new_document`) and by the spec audit at the end of `/implement-plan`.
+
+- **Gap 1, document identity** (blocking for G13 and R7): ruled by the decision-maker as A1; built by U16 in wave 3.
+  The unique key is enforced through `fetched_url_sha256` because of PostgreSQL's index entry size limit; the identity
+  is still the full triple.
+- **Gap 2, order of decision conflicts:** accepted as built (A2), with the reason.
+- **Store additions recorded:** `get_index_state`, list-returning reconcile queries, `withdrawal_pending` kept by the
+  index bookkeeping, unfinished runs as `failed` with no `finished_at` (A4), and run items with no outcome for sources
+  not fetched in the run (A5). U10, U11 and U12 carry a pointer to these items.
