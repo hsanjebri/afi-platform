@@ -171,52 +171,6 @@ services:
       migrate:
         condition: service_completed_successfully
 
-  dalila-mariadb:
-    image: mariadb:10.11
-    profiles: ["dalila-import"]
-    environment:
-      MARIADB_ROOT_PASSWORD: ${DALILA_MARIADB_PASSWORD:-dalila_local}
-      MARIADB_DATABASE: afi_dump
-    tmpfs:
-      - /var/lib/mysql   # throwaway: every start is empty
-    volumes:
-      - ${DALILA_DUMP_FILE:-./data/dalila/afi.sql}:/docker-entrypoint-initdb.d/afi.sql:ro
-      - ./docker/dalila/zz_ready.sql:/docker-entrypoint-initdb.d/zz_ready.sql:ro
-    healthcheck:
-      test: ["CMD-SHELL", "mariadb -h 127.0.0.1 -uroot -p\"$$MARIADB_ROOT_PASSWORD\" -N -e \"SHOW DATABASES LIKE 'dalila_ready'\" | grep -q dalila_ready"]
-      interval: 5s
-      retries: 60
-      start_period: 30s
-
-  dalila-pgloader:
-    image: dimitri/pgloader:v3.6.7
-    profiles: ["dalila-import"]
-    depends_on:
-      dalila-mariadb:
-        condition: service_healthy
-      postgres:
-        condition: service_healthy
-      migrate:
-        condition: service_completed_successfully
-    environment:
-      DALILA_SOURCE_URL: mysql://root:${DALILA_MARIADB_PASSWORD:-dalila_local}@dalila-mariadb:3306/afi_dump
-      DALILA_TARGET_URL: postgresql://${POSTGRES_USER:-afi}:${POSTGRES_PASSWORD:-afi_local}@postgres:5432/${POSTGRES_DB:-afi}
-    volumes:
-      - ./docker/dalila/staging.load:/dalila/staging.load:ro
-    command: pgloader /dalila/staging.load
-    restart: "no"
-
-  dalila-import:
-    <<: *platform
-    profiles: ["dalila-import"]
-    volumes:
-      - ${DALILA_DUMP_FILE:-./data/dalila/afi.sql}:/srv/data/dalila/afi.sql:ro
-    depends_on:
-      dalila-pgloader:
-        condition: service_completed_successfully
-    command: python -m modules.dalila_data rebuild --source-file /srv/data/dalila/afi.sql
-    restart: "no"
-
 volumes:
   pgdata: {}
   fusekidata: {}
