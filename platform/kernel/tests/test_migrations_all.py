@@ -33,6 +33,10 @@ PLATFORM_DIR = Path(__file__).resolve().parents[2]
 EXPECTED_RELATIONS: dict[str, set[str]] = {
     **{o.name: {"alembic_version"} for o in owners()},
     "audit": {"alembic_version", "events"},
+    "dalila_data": {"alembic_version", "zones", "zone_outlines", "lots", "lot_holders", "lot_footprints",
+                    "zone_services", "zone_amenities", "zone_documents", "zone_indicators", "chatbot_logs",
+                    "chatbot_needs", "chatbot_reports", "chatbot_knowledge", "chatbot_sources", "import_runs",
+                    "import_issues"},
     "identity": {"alembic_version", "users", "invitations", "sessions"},
     "inference": {"alembic_version", "calls"},
     "retrieval": {"alembic_version", "chunks"},
