@@ -136,8 +136,9 @@ export function synthesisError(status: number): SynthesisError {
 }
 
 export interface Block {
-  type: "paragraph" | "item";
+  type: "paragraph" | "item" | "table";
   text: string;
+  rows?: string[][]; // for table blocks: tab-separated cells parsed into 2D array
 }
 
 export type ReplyView =
@@ -146,16 +147,51 @@ export type ReplyView =
   | { kind: "note"; text: string };
 
 const BULLET = "• ";
+const TABLE_MARKER = "§TABLE§";
 
-/** Lines starting with a bullet become items, other non-empty lines paragraphs, in the order returned. */
+/** Lines starting with a bullet become items, lines starting with §TABLE§ start a table block.
+ * Other non-empty lines are paragraphs, in the order returned. */
 function toBlocks(text: string): Block[] {
   const blocks: Block[] = [];
-  for (const raw of text.split("\n")) {
+  const lines = text.split("\n");
+  let i = 0;
+
+  while (i < lines.length) {
+    const raw = lines[i];
     const line = raw.trim();
-    if (line === "") continue;
-    if (line.startsWith(BULLET)) blocks.push({ type: "item", text: line.slice(BULLET.length).trim() });
-    else blocks.push({ type: "paragraph", text: line });
+
+    if (line === "") {
+      i++;
+      continue;
+    }
+
+    // Check for table marker
+    if (line === TABLE_MARKER && i + 1 < lines.length) {
+      // Collect table rows until we hit an empty line or end
+      const rows: string[][] = [];
+      i++;
+      while (i < lines.length) {
+        const rowLine = lines[i].trim();
+        if (rowLine === "") break;
+        rows.push(rowLine.split("\t"));
+        i++;
+      }
+      if (rows.length > 0) {
+        blocks.push({ type: "table", text: "", rows });
+      }
+      continue;
+    }
+
+    // Handle bullets
+    if (line.startsWith(BULLET)) {
+      blocks.push({ type: "item", text: line.slice(BULLET.length).trim() });
+    } else {
+      blocks.push({ type: "paragraph", text: line });
+    }
+
+    i++;
   }
+
   return blocks;
 }
 

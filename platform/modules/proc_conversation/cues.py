@@ -92,6 +92,31 @@ _LANGUAGES = (
 )
 _LANGUAGE_PATTERNS = tuple((lang, _any(entries)) for lang, entries in _LANGUAGES)
 
+# --- format-request lexicon (#156): short | detailed | table --------------------------------------------------
+# A single question may carry more than one keyword; the last match (by position) wins.
+_FORMATS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("short", (
+        "résume", "resumé", "en bref", "en résumé", "en un mot", "en une phrase",
+        "brièvement", "brievement", "synthèse courte", "synthese courte", "résumé court", "resume court",
+        "version courte", "short", "briefly", "in brief", "in a nutshell", "summarize", "summarise",
+        "باختصار", "b'ikhtisar", "bikhtisar", "bakhtisar", "الخلاصة فقط",
+        "fi kalima", "fi kelmeten",
+    )),
+    ("detailed", (
+        "en détail", "en detail", "détaillé", "detaille", "explique", "explique-moi", "expliques-moi",
+        "plus de détails", "plus de detail", "avec détails", "avec detail", "version détaillée", "version detaillee",
+        "detailed", "in detail", "explain", "more details",
+        "بالتفصيل", "بتفصيل", "بالتفاصيل", "فصّل", "اشرح", "b'tefsil", "btefsil", "bel tefsil", "fessel",
+    )),
+    ("table", (
+        "tableau", "sous forme de tableau", "en tableau", "sous forme d'un tableau",
+        "table", "as a table", "in a table", "in table form", "tabular",
+        "جدول", "في شكل جدول", "بشكل جدول", "على شكل جدول", "صيغة جدول",
+        "fi jadwal", "b jadwal", "fi shakl jadwal",
+    )),
+)
+_FORMAT_PATTERNS = tuple((fmt, _any(entries)) for fmt, entries in _FORMATS)
+
 _NUMBER_WORD = r"(?:n\s?°|no\.?|numero|number|رقم|عدد)"
 _ARTICLE_KEYWORD = (
     rf"(?:{_NOT_ALNUM_BEFORE}(?:l'article|article|art\.?|el\s+fasl|l\s+fasl|fasl)"
@@ -262,6 +287,12 @@ def read_cues(question: str) -> Cues:
         for found in pattern.finditer(text):
             if found.start() > best:
                 best, language = found.start(), lang
+    fmt: str | None = None
+    fmt_best = -1
+    for fmt_name, pattern in _FORMAT_PATTERNS:
+        for found in pattern.finditer(text):
+            if found.start() > fmt_best:
+                fmt_best, fmt = found.start(), fmt_name
     return Cues(
         tender_anaphora=bool(TENDER_ANAPHORA.search(text)),
         article_anaphora=bool(ARTICLE_ANAPHORA.search(text)),
@@ -277,6 +308,7 @@ def read_cues(question: str) -> Cues:
         has_bare=any(run.kind == "bare" for run in runs),
         reference_amount=any(run.reference_amount for run in runs),
         language=language,
+        format=fmt,
     )
 
 

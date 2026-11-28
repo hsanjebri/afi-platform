@@ -79,4 +79,56 @@ describe("BriefingReply", () => {
     expect(html).toContain("Précisez le marché");
     expect(html).not.toContain('role="alert"');
   });
+
+  it("renders a table with header and rows", () => {
+    const tableReply: Reply = {
+      text: "Résumé\n§TABLE§\nLot\tRisque\tÉtape\nAO 1\t60%\tSigned\nAO 2\t55%\tOpen",
+      outcome: "code_answer",
+      language: "fr",
+      route: "at_risk",
+      model_written: false,
+    };
+    const html = render("fr", tableReply);
+    expect(html).toContain("<table");
+    expect(html).toContain("<thead>");
+    expect(html).toContain("<tbody>");
+    expect(html).toContain("Lot");
+    expect(html).toContain("Risque");
+    expect(html).toContain("Étape");
+    expect(html).toContain("AO 1");
+    expect(html).toContain("60%");
+    expect(html).toContain("Signed");
+    expect(html.match(/<tr>/g)).toHaveLength(3); // 1 header + 2 body rows
+    expect(html).toContain("Réponse établie par le code");
+  });
+
+  it("renders table with data-testid for testing", () => {
+    const tableReply: Reply = {
+      text: "§TABLE§\nCol\tVal\nA\t1",
+      outcome: "code_answer",
+      language: "fr",
+      route: "at_risk",
+      model_written: false,
+    };
+    const html = render("fr", tableReply);
+    expect(html).toContain('data-testid="briefing-table"');
+  });
+
+  it("renders mixed content with table and bullets", () => {
+    const mixedReply: Reply = {
+      text: "Summary\n§TABLE§\nCol1\tCol2\nVal1\tVal2\n\n• Item 1\n• Item 2",
+      outcome: "code_answer",
+      language: "fr",
+      route: "at_risk",
+      model_written: false,
+    };
+    const html = render("fr", mixedReply);
+    expect(html).toContain("<table");
+    expect(html).toContain("<ul>");
+    expect(html).toContain("Item 1");
+    expect(html).toContain("Item 2");
+    // Verify the structure has paragraph, table, and list items
+    expect(html).toContain("Summary");
+    expect(html.match(/<tr>/g)).toHaveLength(2); // 1 header + 1 data row
+  });
 });

@@ -45,29 +45,29 @@ def _reminder(request: BriefingRequest, actor_id: str, actor_roles: frozenset[st
                        label=DRAFT_LABEL[lang_of(language)]))
 
 
-def _no_model_reply(reply_language: str, agent_language: str) -> BriefingReply:
+def _no_model_reply(reply_language: str, agent_language: str, fmt: str | None = None) -> BriefingReply:
     """The route call could not reach a local model: the at-risk answer is built by code, inside a boundary."""
     try:
         output = tools.lots_at_risk(language=agent_language)
-        text = code_answer.render(output, agent_language, "no_model")
+        text = code_answer.render(output, agent_language, "no_model", fmt=fmt)
         outcome = "code_answer"
     except Exception as exc:
         log.warning("direct at-risk call failed: %s", type(exc).__name__)
         text = briefing.TEXTS["tool_failed"][agent_language]
         outcome = "tool_failed"
     return BriefingReply(text=text, outcome=outcome, language=reply_language, route="at_risk",
-                         model_written=False)
+                         model_written=False, format=fmt)
 
 
 def _code_reply(reply: agent.AgentReply, reply_language: str, agent_language: str, header_key: str,
-                problems: list[str]) -> BriefingReply:
+                problems: list[str], fmt: str | None = None) -> BriefingReply:
     output = code_answer.output_from_facts(reply.facts)
     if output.summary:
-        text = code_answer.render(output, agent_language, header_key)
+        text = code_answer.render(output, agent_language, header_key, fmt=fmt)
     else:
         text = reply.text  # no tool fact to rebuild from: the skeleton's own code text
     return BriefingReply(text=text, outcome="code_answer", language=reply_language, route=reply.route,
-                         model_written=False, grounding_problems=problems, trace=reply.trace)
+                         model_written=False, format=fmt, grounding_problems=problems, trace=reply.trace)
 
 
 def _question(request: BriefingRequest, resolved: languages.Resolved) -> str:
@@ -79,6 +79,7 @@ def _question(request: BriefingRequest, resolved: languages.Resolved) -> str:
 def _ask(request: BriefingRequest, on_reply=None) -> BriefingReply:
     resolved = languages.resolve(request.question, request.language)
     reply_language, agent_language = resolved.reply_language, resolved.agent_language
+    fmt = request.format  # format preference carried from memory.converse via request.format
     try:
         spec = briefing.build_spec(reply_language, request.topic)
         reply = agent.run(spec, agent.AgentRequest(
@@ -89,23 +90,23 @@ def _ask(request: BriefingRequest, on_reply=None) -> BriefingReply:
         if reply.outcome == "answered":
             problems = grounding.grounding_problems(reply.text, reply.facts)
             if problems:
-                result = _code_reply(reply, reply_language, agent_language, "rejected", problems)
+                result = _code_reply(reply, reply_language, agent_language, "rejected", problems, fmt=fmt)
             else:
                 result = BriefingReply(text=reply.text, outcome="answered", language=reply_language,
-                                       route=reply.route, model_written=True, trace=reply.trace)
+                                       route=reply.route, model_written=True, format=fmt, trace=reply.trace)
         elif reply.outcome == "fallback":
-            result = _code_reply(reply, reply_language, agent_language, "fallback", [])
+            result = _code_reply(reply, reply_language, agent_language, "fallback", [], fmt=fmt)
         elif reply.outcome == "unavailable" and reply.route is None:
-            result = _no_model_reply(reply_language, agent_language)
+            result = _no_model_reply(reply_language, agent_language, fmt=fmt)
             result.trace = reply.trace
         else:
             result = BriefingReply(text=reply.text, outcome=reply.outcome, language=reply_language,
-                                   route=reply.route, model_written=False, trace=reply.trace)
+                                   route=reply.route, model_written=False, format=fmt, trace=reply.trace)
     except Exception as exc:
         log.warning("briefing failed: %s", type(exc).__name__)
         return BriefingReply(text=briefing.TEXTS["unavailable"][agent_language], outcome="unavailable",
                              language=reply_language, route=None, model_written=False)
-    log.info("briefing outcome=%s route=%s problems=%s", result.outcome, result.route,
+    log.info("briefing outcome=%s route=%s format=%s problems=%s", result.outcome, result.route, fmt,
              ",".join(result.grounding_problems))
     return result
 

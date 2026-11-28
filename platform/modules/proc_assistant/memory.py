@@ -95,9 +95,12 @@ def converse(request: BriefingRequest, actor_id: str, ask: Callable[..., Briefin
     state, cid = turn.state, turn.conversation_id
     question = request.question or ""
     cues = conversation.read_cues(question)
-    named = Named(tenders=cues.tenders, lot=cues.lot, days=cues.days, language=request.language or cues.language)
+    named = Named(tenders=cues.tenders, lot=cues.lot, days=cues.days, language=request.language or cues.language,
+                  format=request.format or cues.format)
     res = conversation.resolve(state, cues, named)
     language = res.references.language if res.references is not None else request.language
+    # effective format: explicit request field wins, then cues, then inherited from state (#156)
+    fmt = request.format or cues.format or (res.references.format if res.references is not None else None)
 
     def save(new_state: ConversationState) -> None:
         if res.valid:
@@ -118,6 +121,9 @@ def converse(request: BriefingRequest, actor_id: str, ask: Callable[..., Briefin
         kind, value = None, None  # the question already holds this number: it binds only with its own cue
     digits = None if value is None else str(value)
     effective, appended = _with_suffix(request, topic, language, digits)
+    # propagate the resolved format to _ask via the request field (#156)
+    if fmt != effective.format:
+        effective = effective.model_copy(update={"format": fmt})
     if not appended:
         kind = None
 
@@ -155,6 +161,7 @@ def converse(request: BriefingRequest, actor_id: str, ask: Callable[..., Briefin
     # provable references
     new = state.model_dump()
     new["language"] = language
+    new["format"] = fmt  # persist the effective format so "maintenant en version courte" re-renders (#156)
     if reply.outcome in ("answered", "code_answer") and agent_reply is not None:
         if reply.route in _TOPICS:
             new["topic"] = reply.route
@@ -173,4 +180,4 @@ def converse(request: BriefingRequest, actor_id: str, ask: Callable[..., Briefin
     if new.get("tender") is None:
         new["lot"] = None
     save(ConversationState(**{key: val for key, val in new.items() if val is not None}))
-    return reply.model_copy(update={"conversation_id": cid})
+    return reply.model_copy(update={"conversation_id": cid, "format": reply.format or fmt})

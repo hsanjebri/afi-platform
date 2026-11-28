@@ -91,6 +91,43 @@ describe("reply view", () => {
     });
   });
 
+  it("table block with §TABLE§ marker", () => {
+    const text = "Résumé\n§TABLE§\nLot\tRisque\nAO 1\t60%\nAO 2\t55%";
+    const view = replyView(reply({ text }));
+    expect(view.kind).toBe("answer");
+    if (view.kind === "answer") {
+      expect(view.blocks).toEqual([
+        { type: "paragraph", text: "Résumé" },
+        { type: "table", text: "", rows: [["Lot", "Risque"], ["AO 1", "60%"], ["AO 2", "55%"]] },
+      ]);
+    }
+  });
+
+  it("table block stops at empty line", () => {
+    const text = "§TABLE§\nLot\tRisque\nAO 1\t60%\n\nNote after";
+    const view = replyView(reply({ text }));
+    expect(view.kind).toBe("answer");
+    if (view.kind === "answer") {
+      expect(view.blocks).toEqual([
+        { type: "table", text: "", rows: [["Lot", "Risque"], ["AO 1", "60%"]] },
+        { type: "paragraph", text: "Note after" },
+      ]);
+    }
+  });
+
+  it("mixed content with table and bullets", () => {
+    const text = "Header\n§TABLE§\nCol1\tCol2\nVal1\tVal2\n\n• Item 1\n• Item 2";
+    const view = replyView(reply({ text }));
+    expect(view.kind).toBe("answer");
+    if (view.kind === "answer") {
+      expect(view.blocks).toHaveLength(4); // paragraph, table, item1, item2
+      expect(view.blocks[0].type).toBe("paragraph");
+      expect(view.blocks[1].type).toBe("table");
+      expect(view.blocks[2].type).toBe("item");
+      expect(view.blocks[3].type).toBe("item");
+    }
+  });
+
   it("caption follows model_written", () => {
     expect(replyView(reply({ outcome: "answered", model_written: true }))).toMatchObject({ caption: "model" });
   });

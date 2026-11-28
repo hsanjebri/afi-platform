@@ -28,13 +28,17 @@ export function BriefingReply({ view, t, locale }: BriefingReplyProps) {
       </section>
     );
   }
-  const groups: ({ type: "paragraph"; text: string } | { type: "list"; items: string[] })[] = [];
+  const groups: ({ type: "paragraph"; text: string } | { type: "list"; items: string[] } | { type: "table"; rows: string[][] })[] = [];
   for (const block of view.blocks) {
     const last = groups[groups.length - 1];
     if (block.type === "item") {
       if (last && last.type === "list") last.items.push(block.text);
       else groups.push({ type: "list", items: [block.text] });
-    } else groups.push({ type: "paragraph", text: block.text });
+    } else if (block.type === "table") {
+      groups.push({ type: "table", rows: block.rows || [] });
+    } else {
+      groups.push({ type: "paragraph", text: block.text });
+    }
   }
   return (
     <section lang={locale} data-testid="briefing-answer">
@@ -43,7 +47,7 @@ export function BriefingReply({ view, t, locale }: BriefingReplyProps) {
           <p key={i} dir="auto">
             {g.text}
           </p>
-        ) : (
+        ) : g.type === "list" ? (
           <ul key={i}>
             {g.items.map((item, j) => (
               <li key={j} dir="auto">
@@ -51,6 +55,25 @@ export function BriefingReply({ view, t, locale }: BriefingReplyProps) {
               </li>
             ))}
           </ul>
+        ) : (
+          <table key={i} className="briefing-table" data-testid="briefing-table">
+            <thead>
+              <tr>
+                {g.rows[0]?.map((cell, j) => (
+                  <th key={j}>{cell}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {g.rows.slice(1).map((row, i) => (
+                <tr key={i}>
+                  {row.map((cell, j) => (
+                    <td key={j}>{cell}</td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
         ),
       )}
       <p data-testid="briefing-caption">{t(`caption.${view.caption}`)}</p>

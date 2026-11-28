@@ -27,6 +27,12 @@ def resolve(state: ConversationState, cues: Cues, named: Named) -> Resolution:
         language = state.language
         inherited.add("language")
 
+    # R6b: format is sticky when no new format is named (#156)
+    fmt = named.format or cues.format
+    if fmt is None and state.format is not None:
+        fmt = state.format
+        inherited.add("format")
+
     can_inherit = assisted and not unclear
     missing_tender = cues.tender_anaphora and not named_tenders and state.tender is None
 
@@ -78,7 +84,7 @@ def resolve(state: ConversationState, cues: Cues, named: Named) -> Resolution:
 
     merged = {
         "tender": tender, "lot": lot, "article": article, "evaluation_max_days": days, "nature": nature,
-        "category": category, "language": language,
+        "category": category, "language": language, "format": fmt,
     }
     flags = {"inherited": frozenset(inherited), "reuse_route": reuse_route, "missing_tender": missing_tender,
              "unclear_number": unclear}

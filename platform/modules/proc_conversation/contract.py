@@ -19,6 +19,7 @@ LegalSectionRef = Literal["tender", "article", "procedure", "search"]
 NatureRef = Literal["works", "supplies", "services", "studies"]
 CategoryRef = Literal["works", "it_telecom_studies_and_supplies", "other_supplies_and_services", "other_studies"]
 LanguageRef = Literal["fr", "ar", "aeb", "en"]
+FormatRef = Literal["short", "detailed", "table"]
 
 CONVERSATION_ID_PATTERN = r"^[A-Za-z0-9_-]{22}$"
 OWNER_ID_PATTERN = r"^[A-Za-z0-9_-]{1,64}$"
@@ -37,6 +38,7 @@ class ConversationState(BaseModel):
     nature: NatureRef | None = None
     category: CategoryRef | None = None
     language: LanguageRef | None = None
+    format: FormatRef | None = None  # last explicitly-requested format (#156)
 
     @model_validator(mode="after")
     def _dependent_references(self) -> "ConversationState":
@@ -57,6 +59,7 @@ class Named(BaseModel):
     category: CategoryRef | None = None
     days: tuple[int, ...] = ()
     language: LanguageRef | None = None
+    format: FormatRef | None = None  # explicit format sent by the screen (#156)
 
 
 class Cues(BaseModel):
@@ -75,6 +78,7 @@ class Cues(BaseModel):
     has_bare: bool = False
     reference_amount: bool = False  # an amount run sits right after a tender or lot keyword; its value is not carried
     language: LanguageRef | None = None
+    format: FormatRef | None = None  # detected format preference: short | detailed | table (#156)
 
 
 class Resolution(BaseModel):

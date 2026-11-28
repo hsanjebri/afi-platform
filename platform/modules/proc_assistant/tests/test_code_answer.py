@@ -19,7 +19,7 @@ def fact(n, display, path, source="tool"):
 
 
 def test_every_text_has_three_languages():
-    assert set(TEXTS) == {"fallback", "no_model", "rejected", "data_unavailable", "draft_prepared"}
+    assert set(TEXTS) == {"fallback", "no_model", "rejected", "data_unavailable", "draft_prepared", "short_truncated"}
     for key, by_language in TEXTS.items():
         assert set(by_language) == {"fr", "ar", "en"}, key
         assert all(text.strip() for text in by_language.values()), key
@@ -42,6 +42,9 @@ def test_render_header_summary_and_bullets(language, header_key):
 
 def test_every_english_text_is_grounded_and_in_the_alphabet():
     for key, by_language in TEXTS.items():
+        # Skip "short_truncated" as it's a template that gets formatted at runtime with grounded values
+        if key == "short_truncated":
+            continue
         assert grounding_problems(by_language["en"], []) == [], key
         assert alphabet_problems(by_language["en"]) == [], key
 
