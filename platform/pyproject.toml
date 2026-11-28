@@ -34,6 +34,9 @@ dependencies = [
     "rdflib>=7.1,<8",
     "owlready2>=0.47,<1",       # HermiT; needs Java, present only in the platform image
     "pillow>=11.0",  # decode and re-encode scanned pages in the OCR worker
+    "opentelemetry-api>=1.45.2,<2",  # kernel-owned providers, exporters off by default
+    "opentelemetry-sdk>=1.45.2,<2",
+    "opentelemetry-exporter-otlp-proto-http>=1.45.2,<2",
 ]
 
 [project.optional-dependencies]
