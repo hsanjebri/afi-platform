@@ -56,10 +56,11 @@ def _distance(criterion: Criterion, lot: LotFacts, kind: KindProximity | None, w
         return _part(criterion, weight, "not_requested")
     nearest = kind.nearest_km if kind is not None else None
     if kind is None or nearest is None:
-        # nothing known: cite the amenity rows examined, or the zone whose rows were looked up when there are none
-        sources = list(kind.sources) if kind is not None and kind.sources else [
-            RowRef(table="zones", column="code", value=str(lot.zone_code))]
-        return _part(criterion, weight, "unknown", sources=sources)
+        # nothing known: cite the amenity rows examined; a kind with no row carries its zero aggregate; no mapping cites nothing
+        part = _part(criterion, weight, "unknown", sources=list(kind.sources) if kind is not None else [])
+        if kind is not None and kind.absence_source is not None:
+            part = part.model_copy(update={"absence_source": kind.absence_source})
+        return part
     used = kind.facilities[0].distance.sources  # the nearest known facility comes first
     ratio = max(Fraction(0), 1 - Fraction(nearest) / Fraction(max_km))
     return _part(criterion, weight, "scored", _floor4(ratio), raw_value=nearest, method="as_recorded",
@@ -104,7 +105,7 @@ def rank_lots(query: RankingInput) -> RankingResult:
         by_zone: dict[int, list] = {}
         for row in rows:
             by_zone.setdefault(row.zone_code, []).append(row)
-        kinds = {code: {k: kind_proximity(by_zone.get(code, []), k, config) for k in DISTANCE_KINDS} for code in zone_codes}
+        kinds = {code: {k: kind_proximity(by_zone.get(code, []), k, config, zone_code=code) for k in DISTANCE_KINDS} for code in zone_codes}
         return pairs, total, excluded, kinds
 
     (pairs, total, excluded, kinds), version = provenance.read_consistently(read)

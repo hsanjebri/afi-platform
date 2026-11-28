@@ -113,7 +113,7 @@ def _build_zone(zone: Zone, config: ToolsConfig) -> dict:
         regional_development=zone.regional_development, location_status=zone.location_status,
         has_outline=outline_ok,
         services=service_lines(services, config), amenities=_amenity_lines(amenity_rows, config),
-        proximity=[proximity.kind_proximity(amenity_rows, kind, config) for kind in DISTANCE_KINDS],
+        proximity=[proximity.kind_proximity(amenity_rows, kind, config, zone_code=code) for kind in DISTANCE_KINDS],
         documents=[
             DocumentLine(doc_type=doc.doc_type, original_name=doc.original_name,
                          sources=[provenance.row_ref("zone_documents", "id", doc.id)])

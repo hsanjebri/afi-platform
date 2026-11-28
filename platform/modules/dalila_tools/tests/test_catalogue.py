@@ -89,6 +89,14 @@ def test_entry_without_citation_cannot_be_active(tmp_path, citation):
         _load(tmp_path, [_entry(citation=citation)])
 
 
+@pytest.mark.parametrize("benefit", [{"benefit_fr": "Un avantage"}, {"benefit_ar": "ميزة"}])
+def test_qualification_entry_with_a_benefit_is_refused(tmp_path, benefit):
+    with pytest.raises(ConfigError, match="benefits are for incentives"):
+        _load(tmp_path, [_entry(kind="qualification", **benefit)])
+    _load(tmp_path, [_entry(kind="incentive", **benefit)])
+    _load(tmp_path, [_entry(kind="qualification")])
+
+
 def test_to_confirm_entry_is_marked(tmp_path):
     cat, _ = _load(tmp_path, [_entry("a", status="to_confirm", citation=None, label="recommendation"),
                               _entry("b", status="active", label="contractual")])

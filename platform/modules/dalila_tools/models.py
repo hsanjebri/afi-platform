@@ -218,6 +218,7 @@ class KindProximity(_Model):
     nearest_km: Decimal | None = None
     unknown_reason: str | None = None
     sources: list[RowRef] = Field(default_factory=list)
+    absence_source: CountSource | None = None  # a stated zero aggregate when a mapped kind has no amenity row
 
 
 class ProximityResult(_Model):
@@ -241,6 +242,7 @@ class ScorePart(_Model):
     weight: Weight
     contribution: Decimal = Field(ge=0)
     sources: list[RowRef] = Field(default_factory=list)
+    absence_source: CountSource | None = None  # the zero aggregate of a kind with no amenity row
 
 
 class RankedLot(_Model):
@@ -395,7 +397,12 @@ class CatalogueResult(_Model):
 
 # ---- inputs (at most 8 fields; int, Decimal or str only, so the agent can bind them) ----------------------------
 
-class LotSearchInput(_Model):
+class _Input(_Model):
+    """A tool input: numbers are strict (a boolean or a string is refused where an int or a Decimal is expected);
+    the annotations stay plain int, Decimal and str so the agent can bind them."""
+    model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
+
+class LotSearchInput(_Input):
     zone_code: int | None = None
     governorate_id: int | None = None
     state_code: int | None = None
@@ -413,7 +420,7 @@ class LotSearchInput(_Model):
         return value
 
 
-class LotGroupInput(_Model):
+class LotGroupInput(_Input):
     zone_code: int | None = None
     governorate_id: int | None = None
     state_code: int | None = None
@@ -437,7 +444,7 @@ def _kind_known(value: str | None) -> str | None:
     return value
 
 
-class ZoneProximityInput(_Model):
+class ZoneProximityInput(_Input):
     zone_code: int
     kind: str | None = None
 
@@ -447,7 +454,7 @@ class ZoneProximityInput(_Model):
         return _kind_known(value)
 
 
-class LotProximityInput(_Model):
+class LotProximityInput(_Input):
     lot_id: int
     kind: str | None = None
 
@@ -457,7 +464,7 @@ class LotProximityInput(_Model):
         return _kind_known(value)
 
 
-class RankingInput(_Model):
+class RankingInput(_Input):
     zone_code: int | None = None
     governorate_id: int | None = None
     state_code: int | None = None
@@ -482,15 +489,15 @@ class RankingInput(_Model):
         return value
 
 
-class ZoneSheetInput(_Model):
+class ZoneSheetInput(_Input):
     zone_code: int
 
 
-class LotSheetInput(_Model):
+class LotSheetInput(_Input):
     lot_id: int
 
 
-class ProjectProfileInput(_Model):
+class ProjectProfileInput(_Input):
     sector: str | None = None
     investment_amount: Decimal | None = None
     direct_jobs: int | None = None

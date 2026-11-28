@@ -73,7 +73,7 @@ def _facts(cfg, area=100, lot_id=1, zone_code=1):
 
 
 def _kinds(cfg, rows):
-    return {k: proximity.kind_proximity(rows, k, cfg) for k in ("port", "airport", "station")}
+    return {k: proximity.kind_proximity(rows, k, cfg, zone_code=1) for k in ("port", "airport", "station")}
 
 
 def _part(parts, name):
@@ -94,6 +94,7 @@ def test_area_fit_boundaries(cfg, lot_area, expected):
     _, _, parts = ranking.score(_facts(cfg, area=lot_area), {}, 100, cfg)
     part = _part(parts, "area_fit")
     assert (part.status, part.sub_score) == ("scored", expected)
+    assert part.raw_value == D(lot_area)
     assert part.contribution == expected * cfg.ranking.criteria.area_fit.weight
 
 
@@ -108,6 +109,8 @@ def test_area_fit_unknown_without_a_usable_lot_area(cfg, lot_area):
     total, maximum, parts = ranking.score(_facts(cfg, area=lot_area), {}, 100, cfg)
     part = _part(parts, "area_fit")
     assert (part.status, part.sub_score, part.contribution) == ("unknown", 0, 0)
+    assert part.raw_value is None
+    assert [(s.table, s.column, s.value) for s in part.sources] == [("lots", "lot_id", "1")]
     assert part.weight == cfg.ranking.criteria.area_fit.weight
     assert maximum == D("1.0")  # an unknown criterion stays in max_score
 
@@ -312,12 +315,27 @@ def test_each_part_cites_its_rows(cfg):
     first = by_lot[1]
     assert refs(_part(first.parts, "area_fit")) == [("lots", "lot_id", "1")]
     assert refs(_part(first.parts, "port")) == [("zone_amenities", "id", "11")]  # the row whose distance was used
-    assert refs(_part(first.parts, "airport")) == [("zones", "code", "1")]  # no row for it: the zone looked up
+    airport = _part(first.parts, "airport")  # no row for it: the stated zero aggregate, not the zone row
+    assert refs(airport) == [] and airport.absence_source.aggregate.count == 0
+    assert airport.absence_source.aggregate.filter == f"zone_amenities with zone_code = 1 and amenity_id = {AIRPORT}"
+    assert _part(first.parts, "port").absence_source is None
     second = by_lot[2]
     assert refs(_part(second.parts, "airport")) == [("zone_amenities", "id", "12")]  # unknown unit: the row examined
     for ranked in by_lot.values():
         for part in ranked.parts:
-            assert part.sources, part.criterion  # every requested criterion cites something
+            assert part.sources or part.absence_source, part.criterion  # every requested criterion cites something
+
+
+def test_unknown_distance_without_mapping_cites_nothing(cfg):
+    no_port = ToolsConfig.model_validate({
+        **cfg.model_dump(mode="json"),
+        "amenities": {**cfg.model_dump(mode="json")["amenities"],
+                      "kinds": {k: v for k, v in cfg.amenities.kinds.items() if v != "port"}}})
+    fake = FakeReads([_lot(1, 1)], [_zone(1)])
+    with service.use_reads(fake), service.use_config(no_port, service.config()[1]):
+        result = ranking.rank_lots(RankingInput(requested_area=100))
+    port = _part(result.ranked[0].parts, "port")
+    assert port.status == "unknown" and port.sources == [] and port.absence_source is None
 
 
 def test_candidates_cite_their_rows(cfg):
@@ -334,6 +352,9 @@ def test_candidates_cite_their_rows(cfg):
     assert many.candidates_source.rows == []
     assert many.candidates_source.aggregate.count == MAX_LISTED_ROWS + 1
     assert many.candidates_source.aggregate.table == "lots"
+    assert many.candidates_source.aggregate.filter == "lots matching no filter"
+    filtered = _run(FakeReads([_lot(i, 1, str(i)) for i in range(MAX_LISTED_ROWS + 1)], zones), zone_code=1, min_area=5)
+    assert filtered.candidates_source.aggregate.filter == "lots matching zone_code = 1 and min_area = 5"
 
 
 def test_config_ref_marks_to_confirm(cfg):
