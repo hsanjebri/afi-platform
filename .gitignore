@@ -13,6 +13,7 @@ dist/
 data/rassed/raw/
 data/rassed/clean/
 data/rassed/DATA_NOTES.md
+data/rassed/demo/
 
 # IDE
 .idea/
