@@ -77,7 +77,7 @@ Puis ouvrir http://localhost:8000 (redirige vers la documentation interactive `/
 | --- | --- |
 | API | `uvicorn app.api:app --app-dir platform` |
 | Worker | `cd platform && celery -A app.worker worker -B` (-B : alertes chaque jour à 07:00, heure de Tunis) ; il journalise chaque événement reçu (nom, identifiant, source) |
-| Voix (ébauche) | `uvicorn app.voice:app --app-dir platform --port 8001` |
+| Voix | santé : `uvicorn app.voice:app --app-dir platform --port 8001` ; agent LiveKit : `cd platform && python -m app.voice_agent start` (extra `pip install -e ".[voice]"` ; variables `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `AZURE_SPEECH_REGION`, `AZURE_SPEECH_KEY`, `VOICE_DATA_LEVEL`). La parole en direct reste à confirmer (formes des fournisseurs marquées `to_confirm`) |
 | CLI Rassed | `rassed import-afi`, `rassed alerts [--stored]`, `rassed ack`, `rassed record-step`, `rassed or-demo 10 11 12`, `rassed or-backtest` |
 
 ## Pile Docker complète
@@ -252,7 +252,7 @@ déclarer ses fonctions dans `contract.py`, l'ajouter à `MODULES` et au contrat
 | `retrieval` | ✅ construit : indexation par morceaux, recherche hybride (vecteurs + texte intégral) avec sources, testé |
 | `proc_drafts` (sas de confiance, #50) | ✅ opérationnel, testé : projets « projet à valider », validation humaine, courriers Word remplis par le code, voir ci-dessous |
 | `proc_execution` (pénalités, #57 #58) | ✅ opérationnel, testé, sur **données d'exemple étiquetées « simulé »** : l'AFI n'a pas fourni de données d'exécution |
-| `inference`, `voice`, `guards`, `insights`, `proc_legal` | ébauches : contrat typé, `health()` = `stub` |
+| `guards`, `insights`, `proc_legal` | ébauches : contrat typé, `health()` = `stub` |
 | `web/`, `mobile/`, `widget/` | espaces réservés |
 
 **Journal d'audit.** La table `audit.events` (migration `audit_0002`) est en ajout seul : des déclencheurs

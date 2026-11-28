@@ -7,8 +7,8 @@ un modèle externe, une donnée sans étiquette compte comme confidentielle, et 
 jamais une échéance, une pénalité, un seuil ou un score de risque.
 
 Ce qui est construit : `generate`, `stream`, `decide`, `embed`, `list_tasks`, `list_models`, `health`.
-**La parole n'est pas construite** : `transcribe` et `speak` lèvent `NotImplementedError` (liste dans
-`health().details["not_built"]`).
+La parole passe par les tâches `voice.transcribe` et `voice.speak`, sur Azure (`to_confirm`) ; l'audio est
+régi par son niveau déclaré et n'est jamais mis en cache.
 
 ## Les cinq étapes d'un appel
 
@@ -215,7 +215,6 @@ tourne en CI. `test_guarantees_sql.py` et `test_guards_wiring_sql.py` (vraie bas
   journalisation des bibliothèques tierces dans le processus. Son propre code n'émet aucun message,
   option, réponse ni clé, et les appels confidentiels ou personnels ne touchent jamais le cache ; mais
   la journalisation `DEBUG` du client Redis **doit rester désactivée en production**.
-- **La parole n'est pas construite** (`transcribe`, `speak`).
 - Pas de prise en charge d'un proxy ; HTTP/1.1 seulement, une connexion par requête.
 - Les budgets de temps sont des estimations, réglables par les variables `INFERENCE_LIVE_*` et
   `INFERENCE_BACKGROUND_*`.

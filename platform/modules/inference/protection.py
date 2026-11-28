@@ -11,6 +11,7 @@ failure code (anything but a finding) is a failure, never a level; guards is rea
 fails closed, every wait bounded by the time left to the call); nothing here logs or raises with a
 prompt, an option, a reply, an original value or a key. Errors carry only a kind.
 """
+import hashlib
 import json
 import logging
 import queue
@@ -40,7 +41,7 @@ from modules.guards.contract import (
 )
 from modules.inference.adapters.base import Budget, ProviderError
 from modules.inference.cache import cacheable
-from modules.inference.contract import TaskSpec
+from modules.inference.contract import SpeakRequest, TaskSpec, TranscribeRequest
 from modules.inference.locality import effective_clearance
 from modules.inference.registry import ModelEntry
 
@@ -246,7 +247,12 @@ def declared_level(gate_level: DataLevel, pseudonymising: bool) -> DataLevel:
 
 
 def request_sources(request: Any) -> tuple[str, ...]:
-    """The caller-derived strings in order: message contents, then decide options, or the embed texts."""
+    """The caller-derived strings in order: message contents, then decide options, or the embed texts.
+    Audio has none (it is never scanned); a speak request has its text."""
+    if isinstance(request, TranscribeRequest):
+        return ()
+    if isinstance(request, SpeakRequest):
+        return (request.text,)
     texts = getattr(request, "texts", None)
     if texts is not None:
         return tuple(texts)
@@ -534,6 +540,21 @@ class CallProtection:
                 at=datetime.now(timezone.utc), task=spec.task, provider=entry.provider, model=entry.id,
                 level=level, mapping_id=prepared.mapping_id, findings=findings, blocked=False,
                 replaced=prepared.replaced, payload_digest=digest))
+
+        self._run(work, budget.deadline)
+
+    def record_audio_send(self, entry: ModelEntry, request: TranscribeRequest, budget: Budget) -> None:
+        """Write the egress record for one audio send, before it: a digest and sizes only, never the audio.
+        Returns only when the record was written; any failure raises and nothing may be sent."""
+        canonical = json.dumps({"kind": "audio", "mime_type": request.mime_type, "bytes": len(request.audio),
+                                "sha256": hashlib.sha256(request.audio).hexdigest()}, sort_keys=True)
+        spec, level = self._spec, self._gate_level
+
+        def work() -> None:
+            digest = self._guards.digest(canonical)
+            self._guards.record(EgressRecord(
+                at=datetime.now(timezone.utc), task=spec.task, provider=entry.provider, model=entry.id,
+                level=level, mapping_id=None, findings=[], blocked=False, replaced=0, payload_digest=digest))
 
         self._run(work, budget.deadline)
 
