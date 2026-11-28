@@ -13,8 +13,10 @@ def _load(tmp_path, models, tasks, allow_fake=True, **kw):
 
 def test_shipped_registry_loads_and_every_model_is_to_confirm():
     reg = load_registry(REGISTRY_FILE, allow_fake=False)
-    assert [m.id for m in reg.list_models()] == ["lunaroute.chat", "lunaroute.embed", "ollama.bge-m3", "ollama.chat"]
-    assert {"proc.legal_qa", "proc.summarise", "dalila.route", "proc.embed", "retrieval.embed"} <= {
+    assert [m.id for m in reg.list_models()] == [
+        "azure.stt", "azure.tts", "lunaroute.chat", "lunaroute.embed", "ollama.bge-m3", "ollama.chat"]
+    assert {"proc.legal_qa", "proc.summarise", "dalila.route", "proc.embed", "retrieval.embed",
+            "voice.transcribe", "voice.speak"} <= {
         t.task for t in reg.list_tasks()}
     assert all(reg.chain(t.task) for t in reg.list_tasks())
     for t in reg.list_tasks():
@@ -180,3 +182,15 @@ def test_shipped_registry_passes_egress_shapes():
     reg = load_registry(REGISTRY_FILE, allow_fake=False)
     assert reg.list_models() and reg.list_tasks()
     assert all(not t.pseudonymise for t in reg.list_tasks())
+
+
+def test_shipped_speech_models_are_external_internal_and_to_confirm():
+    reg = load_registry(REGISTRY_FILE, allow_fake=False)
+    for task, op, model in (("voice.transcribe", "transcribe", "azure.stt"), ("voice.speak", "speak", "azure.tts")):
+        spec = reg.task(task)
+        assert (spec.operation, spec.priority, spec.model, spec.fallbacks) == (op, "live", model, [])
+        entry = reg.chain(task)[0]
+        assert entry.provider == "azure" and entry.clearance == "internal"
+        assert entry.spec.operations == [op] and entry.spec.enabled and entry.to_confirm is True
+    assert [m.name for m in reg.chain("voice.transcribe")] == ["short-audio-v1"]
+    assert [m.name for m in reg.chain("voice.speak")] == ["neural-tts-v1"]

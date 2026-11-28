@@ -7,11 +7,17 @@ from kernel.events import Event, bus
 from kernel.health import ModuleHealth
 from modules.proc_contracts.contract import (
     EVENT_ORDER, SCHEMA, SEVERITY, STEPS, Alert, AlertHistoryEntry, AlertLevel, AlertNotFound, AlertRejected, AlertStatus,
-    AlertSyncReport, AuditRepairReport, EventRejected, LegalReference, LifecycleEvent, PlanItem, RecordedEvent, ReplaceReport,
-    StepConflict, StoredAlert, TenderLot, TenderStatus,
+    AlertSyncReport, AuditRepairReport, EventRejected, LegalReference, LifecycleEvent, LocationChange, LocationRejected,
+    LocationStatus, PlanItem, PlanLinkChange, PlanLinkDecision, PlanLinkRejected, PlanMatch, PlanMatchReport,
+    RecordedEvent, StepGap, UnmatchedPlanLine, ReplaceReport, StepConflict, StoredAlert, TenderLocation, TenderLot,
+    TenderStatus,
 )
 from modules.audit import contract as audit
+from modules.audit.contract import ActorKind
+from modules.identity.contract import SessionRef
 from modules.proc_contracts import audit_trail
+from modules.proc_contracts import plan_matching as pm
+from modules.proc_contracts.locations import locate, normalise_field
 from modules.proc_rules import contract as rules
 
 
@@ -28,6 +34,11 @@ class Repository(Protocol):
         self, changes: list[tuple[StoredAlert, list[AlertHistoryEntry]]],
     ) -> list[tuple[StoredAlert, list[AlertHistoryEntry]]]: ...
     def alert_history(self, alert_id: int) -> list[AlertHistoryEntry]: ...
+    def append_alert_history(self, alert_id: int, entries: list[AlertHistoryEntry]) -> list[AlertHistoryEntry]: ...
+    def list_locations(self) -> list[TenderLocation]: ...
+    def add_location(self, location: TenderLocation) -> TenderLocation: ...
+    def list_plan_links(self) -> list[PlanLinkDecision]: ...
+    def add_plan_link(self, decision: PlanLinkDecision) -> PlanLinkDecision: ...
 
 
 def repository() -> Repository:
@@ -208,8 +219,14 @@ def snapshot_as_of(lots: list[TenderLot], as_of: date) -> list[TenderLot]:
     return out
 
 
+def _session_keys(session: SessionRef | None, actor_kind: ActorKind) -> dict:
+    return {"session_ref": session.ref if session else None,
+            "session_key_fp": session.key_fp if session else None, "actor_kind": actor_kind}
+
+
 def record_event(event: LifecycleEvent, as_of: date | None = None,
-                 repo: Repository | None = None) -> RecordedEvent:
+                 repo: Repository | None = None, *, session: SessionRef | None = None,
+                 actor_kind: ActorKind = "user") -> RecordedEvent:
     as_of = as_of or get_settings().today()
     check_request(event, as_of)
     repo = repo or repository()
@@ -218,13 +235,206 @@ def record_event(event: LifecycleEvent, as_of: date | None = None,
         raise EventRejected(f"lot inconnu : {event.lot_id}")
     new, record = apply_event(lot, event, as_of, datetime.now(UTC))
     saved = repo.apply_event(new, record)       # ReadOnlyStore on the JSON store
-    bus.publish(Event("proc_contracts.step_recorded", saved.model_dump(mode="json"), "proc_contracts"))
+    bus.publish(Event("proc_contracts.step_recorded",
+                      saved.model_dump(mode="json") | _session_keys(session, actor_kind), "proc_contracts"))
     repair_audit_trail(repo, alert_ids=[], event_ids=[saved.id])
     return saved
 
 
 def list_events(lot_id: str | None = None, repo: Repository | None = None) -> list[RecordedEvent]:
     return (repo or repository()).list_events(lot_id)
+
+
+# ---- tender location (#51) ---------------------------------------------------------
+LOCATION_NOTE_MAX = 500
+
+
+def latest_locations(rows: list[TenderLocation]) -> dict[int, TenderLocation]:
+    """The current location of each validated tender: its latest row (highest id)."""
+    out: dict[int, TenderLocation] = {}
+    for row in sorted(rows, key=lambda r: r.id or 0):
+        out[row.n] = row
+    return out
+
+
+def with_location(lot: TenderLot, validated: TenderLocation | None) -> TenderLot:
+    """Pure. A person's validation wins as a whole (an empty field stays empty); otherwise the proposal
+    read from the object; the directorate is never proposed."""
+    if validated is not None:
+        return lot.model_copy(update={"zone": validated.zone, "governorate": validated.governorate,
+                                      "directorate": validated.directorate, "location_status": "validated"})
+    hint = locate(lot.object)
+    status = "proposed" if hint.zone or hint.governorate else "none"
+    return lot.model_copy(update={"zone": hint.zone, "governorate": hint.governorate, "directorate": None,
+                                  "location_status": status})
+
+
+def list_tenders(status: str | None = None, zone: str | None = None, governorate: str | None = None,
+                 directorate: str | None = None, location_status: LocationStatus | None = None,
+                 repo: Repository | None = None) -> list[TenderLot]:
+    repo = repo or repository()
+    validated = latest_locations(repo.list_locations())
+    lots = [with_location(t, validated.get(t.n)) for t in repo.list_lots()]
+    wanted = {"status": status, "zone": zone, "governorate": governorate, "directorate": directorate,
+              "location_status": location_status}
+    return [t for t in lots if all(v is None or getattr(t, k) == v for k, v in wanted.items())]
+
+
+def set_tender_location(change: LocationChange, repo: Repository | None = None,
+                        now: datetime | None = None) -> TenderLocation:
+    """Human action (BF18): appends one validation row, then writes its audit entry."""
+    if not change.confirmed:
+        raise LocationRejected("confirmed doit être vrai : une personne valide la localisation (BF18)")
+    who = (change.by or "").strip()
+    if not who:
+        raise LocationRejected("by est obligatoire : qui valide cette localisation ?")
+    if change.note is not None and len(change.note) > LOCATION_NOTE_MAX:
+        raise LocationRejected(f"note trop longue : au plus {LOCATION_NOTE_MAX} caractères")
+    try:
+        zone, governorate, directorate = (normalise_field(v) for v in
+                                          (change.zone, change.governorate, change.directorate))
+    except ValueError as e:
+        raise LocationRejected(f"valeur trop longue : {e}") from None
+    note = (change.note or "").strip() or None
+    repo = repo or repository()
+    lots = [t for t in repo.list_lots() if t.n == change.n]
+    if not lots:
+        raise LocationRejected(f"appel d'offres inconnu : {change.n}")
+    hint = locate(lots[0].object)
+    current = latest_locations(repo.list_locations()).get(change.n)
+    if current is None and not (zone or governorate or directorate):
+        raise LocationRejected("rien à valider : indiquer au moins la zone, le gouvernorat ou la direction")
+    row = TenderLocation(n=change.n, zone=zone, governorate=governorate, directorate=directorate,
+                         proposed_zone=hint.zone, proposed_governorate=hint.governorate,
+                         validated_by=who, validated_at=now or datetime.now(UTC), note=note)
+    saved = repo.add_location(row)                 # ReadOnlyStore on the JSON store
+    repair_audit_trail(repo, alert_ids=[], event_ids=[], location_ids=[saved.id], plan_link_ids=[])
+    return saved
+
+
+def location_history(n: int, repo: Repository | None = None) -> list[TenderLocation]:
+    return sorted((r for r in (repo or repository()).list_locations() if r.n == n), key=lambda r: r.id or 0)
+
+
+# ---- annual plan vs tracking table (#52) -------------------------------------------
+PLAN_STEPS = ("prepare_specifications", "publish", "open_offers", "purchasing_commission",
+              "send_to_markets_commission", "markets_commission_answer", "publish_results", "notify", "start_works")
+
+
+def latest_plan_links(rows: list[PlanLinkDecision]) -> dict[int, PlanLinkDecision]:
+    out: dict[int, PlanLinkDecision] = {}
+    for row in sorted(rows, key=lambda r: r.id or 0):
+        out[row.n] = row
+    return out
+
+
+def _tracked(lots: list[TenderLot]) -> list[pm.Tracked]:
+    """One entry per tender: the first lot's object and zone, the lots' amounts summed."""
+    by_n: dict[int, list[TenderLot]] = {}
+    for lot in lots:
+        by_n.setdefault(lot.n, []).append(lot)
+    out = []
+    for n, group in sorted(by_n.items()):
+        first = group[0]
+        amounts = [x.amount_tnd for x in group if x.amount_tnd]
+        out.append(pm.Tracked(n=n, object=first.object or "", kind=first.kind or pm.purchase_kind(first.object),
+                              zone=first.zone, amount_tnd=sum(amounts) if amounts else None))
+    return out
+
+
+def _lines(plan: list[PlanItem]) -> list[pm.Line]:
+    return [pm.Line(n=p.n, object=p.object, kind=pm.purchase_kind(p.object), zone=locate(p.object).zone,
+                    estimate_kdt=p.estimated_cost_kdt) for p in plan if p.kind == "tender"]
+
+
+def step_gaps(item: PlanItem, lots: list[TenderLot]) -> list[StepGap]:
+    """Every plan step with its planned month; the actual month where the tracking table dates the step
+    (earliest date among the tender's lots)."""
+    out = []
+    for step in PLAN_STEPS:
+        tracked = pm.PLAN_STEP_TO_TRACKED.get(step)
+        dates = [getattr(x, tracked) for x in lots if tracked and getattr(x, tracked) is not None]
+        actual = pm.month_of(min(dates)) if dates else None
+        planned = (item.planned or {}).get(step)
+        out.append(StepGap(step=step, tracked_step=tracked, planned=planned, actual=actual,
+                           months_late=pm.months_between(planned, actual)))
+    return out
+
+
+def match_plan(repo: Repository | None = None) -> PlanMatchReport:
+    repo = repo or repository()
+    lots = list_tenders(repo=repo)                       # with zones validated by people (#51)
+    plan = repo.list_plan()
+    lines = _lines(plan)
+    items = {p.n: p for p in plan if p.kind == "tender"}
+    tracked = _tracked(lots)
+    decisions = latest_plan_links(repo.list_plan_links())
+    objects = {t.n: t.object for t in tracked}
+    taken: dict[int, list[str]] = {}
+    for n, d in decisions.items():
+        if d.plan_n is not None and n in objects:
+            taken.setdefault(d.plan_n, []).append(objects[n])
+    proposals = pm.propose([t for t in tracked if t.n not in decisions], lines, taken)
+
+    lots_of: dict[int, list[TenderLot]] = {}
+    for lot in lots:
+        lots_of.setdefault(lot.n, []).append(lot)
+    out: list[PlanMatch] = []
+    for t in tracked:
+        d = decisions.get(t.n)
+        common = {"n": t.n, "kind": t.kind, "zone": t.zone}
+        if d is not None:
+            if d.plan_n is None:
+                out.append(PlanMatch(**common, plan_n=None, status="unmatched", decided_by_person=True,
+                                     reason="no_plan_line_confirmed"))
+            else:
+                steps = step_gaps(items[d.plan_n], lots_of[t.n]) if d.plan_n in items else []
+                out.append(PlanMatch(**common, plan_n=d.plan_n, status="confirmed", decided_by_person=True,
+                                     steps=steps))
+            continue
+        pr = proposals[t.n]
+        if pr.plan is None:
+            out.append(PlanMatch(**common, plan_n=None, status="unmatched", decided_by_person=False, reason=pr.reason))
+        else:
+            out.append(PlanMatch(**common, plan_n=pr.plan, status="proposed", decided_by_person=False,
+                                 score=pr.score, steps=step_gaps(items[pr.plan], lots_of[t.n])))
+    used = {m.plan_n for m in out if m.plan_n is not None}
+    unmatched_lines = [UnmatchedPlanLine(plan_n=ln.n, object=ln.object, kind=ln.kind, zone=ln.zone)
+                       for ln in lines if ln.n not in used]
+    return PlanMatchReport(
+        tenders=out, unmatched_plan_lines=unmatched_lines,
+        consultations_excluded=sum(1 for p in plan if p.kind == "consultation"),
+        to_decide=sum(1 for m in out if not m.decided_by_person))
+
+
+def decide_plan_link(change: PlanLinkChange, repo: Repository | None = None,
+                     now: datetime | None = None) -> PlanLinkDecision:
+    """Human action (BF18): appends one decision, then writes its audit entry."""
+    if not change.confirmed:
+        raise PlanLinkRejected("confirmed doit être vrai : une personne décide du lien avec le plan (BF18)")
+    who = (change.by or "").strip()
+    if not who:
+        raise PlanLinkRejected("by est obligatoire : qui décide de ce lien ?")
+    if change.note is not None and len(change.note) > LOCATION_NOTE_MAX:
+        raise PlanLinkRejected(f"note trop longue : au plus {LOCATION_NOTE_MAX} caractères")
+    repo = repo or repository()
+    if not any(t.n == change.n for t in repo.list_lots()):
+        raise PlanLinkRejected(f"appel d'offres inconnu : {change.n}")
+    tender_lines = {p.n for p in repo.list_plan() if p.kind == "tender"}
+    if change.plan_n is not None and change.plan_n not in tender_lines:
+        raise PlanLinkRejected(f"ligne du plan inconnue (appels d'offres) : {change.plan_n}")
+    current = next((m for m in match_plan(repo).tenders if m.n == change.n), None)
+    row = PlanLinkDecision(n=change.n, plan_n=change.plan_n,
+                           proposed_plan_n=current.plan_n if current and current.status == "proposed" else None,
+                           decided_by=who, decided_at=now or datetime.now(UTC),
+                           note=(change.note or "").strip() or None)
+    saved = repo.add_plan_link(row)                 # ReadOnlyStore on the JSON store
+    repair_audit_trail(repo, alert_ids=[], event_ids=[], location_ids=[], plan_link_ids=[saved.id])
+    return saved
+
+
+def plan_link_history(n: int, repo: Repository | None = None) -> list[PlanLinkDecision]:
+    return sorted((r for r in (repo or repository()).list_plan_links() if r.n == n), key=lambda r: r.id or 0)
 
 
 # ---- alerts -----------------------------------------------------------------------
@@ -349,6 +559,10 @@ def _resolution_note(alert: StoredAlert, lot: TenderLot | None) -> str:
     return "Alerte plus active : close."
 
 
+def _alert_payload(a: StoredAlert) -> dict:
+    return {"alert_id": a.id, "lot_id": a.lot_id, "milestone": a.milestone, "level": a.level}
+
+
 def sync_alerts(as_of: date | None = None, repo: Repository | None = None) -> AlertSyncReport:
     as_of = as_of or get_settings().today()
     repo = repo or repository()
@@ -365,6 +579,7 @@ def sync_alerts(as_of: date | None = None, repo: Repository | None = None) -> Al
 
     changes: list[tuple[StoredAlert, list[AlertHistoryEntry]]] = []
     publish: dict[str, str] = {}            # alert_key -> change published on the bus
+    resolved_keys: set[str] = set()         # alert_keys resolved in this run
     counts = {"raised": 0, "level_changed": 0, "seen_again": 0, "resolved": 0, "unchanged": 0}
     for a in active:
         key = alert_key(a)
@@ -399,6 +614,7 @@ def sync_alerts(as_of: date | None = None, repo: Repository | None = None) -> Al
         if key not in active_keys and old.status != "resolved":
             changes.append((old.model_copy(update={"status": "resolved", "resolved_at": stamp}),
                             [entry("resolved", _resolution_note(old, lots.get(old.lot_id)))]))
+            resolved_keys.add(key)
             counts["resolved"] += 1
 
     result = repo.save_alerts_with_history(changes) if changes else []
@@ -408,8 +624,12 @@ def sync_alerts(as_of: date | None = None, repo: Repository | None = None) -> Al
     for s in saved:
         if s.alert_key in publish:
             bus.publish(Event("proc_contracts.alert_raised",
-                              s.model_dump(mode="json") | {"change": publish[s.alert_key]}, "proc_contracts"))
+                              s.model_dump(mode="json") | {"change": publish[s.alert_key]} | _session_keys(None, "system"),
+                              "proc_contracts"))
             published += 1
+        if s.alert_key in resolved_keys:
+            bus.publish(Event("proc_contracts.alert_resolved", _alert_payload(s) | _session_keys(None, "system"),
+                              "proc_contracts"))
     repair_audit_trail(repo, fresh_history_ids=fresh)
     by_level: dict[str, int] = {}
     for a in active:
@@ -417,9 +637,44 @@ def sync_alerts(as_of: date | None = None, repo: Repository | None = None) -> Al
     return AlertSyncReport(as_of=as_of, active=len(active), published=published, by_level=by_level, **counts)
 
 
+STATUS_WORDS = ("active", "to_confirm", "inactive")
+
+
+def _alert_label(alert: StoredAlert) -> str:
+    """The lot label the stored message opens with (the row keeps no separate label)."""
+    head, sep, _ = alert.message.partition(" : ")
+    return head if sep else f"AO {alert.n}"
+
+
+def _current_view(alert: StoredAlert) -> StoredAlert:
+    """The alert as the rules read now: a legal reference or an `active` legal status stored earlier is shown
+    only while the rule still reads active and citable. Fails closed; nothing is written."""
+    update: dict = {}
+    ref = alert.legal_reference
+    if ref is not None:
+        try:
+            state = rules.citation_state(ref.rule_id)
+            keep = (state.status == "active" and state.reading == "period"
+                    and state.article == ref.article and state.version == ref.version)
+        except Exception:  # noqa: BLE001 - store, corpus or catalogue error: no reference
+            keep = False
+        if not keep:
+            update["legal_reference"] = None
+            update["message"] = _message(_alert_label(alert), alert.milestone, alert.level, alert.days_left, alert.due)
+    if alert.kind == "legal":
+        try:
+            status = rules.effective_status(alert.rule_id)
+        except Exception:  # noqa: BLE001
+            status = "to_confirm"
+        if status != alert.rule_status:
+            update["rule_status"] = status
+        update["flags"] = sorted({status if f in STATUS_WORDS else f for f in alert.flags})
+    return alert.model_copy(update=update) if update else alert
+
+
 def list_stored_alerts(status: AlertStatus | None = None, level: AlertLevel | None = None,
                        n: int | None = None, repo: Repository | None = None) -> list[StoredAlert]:
-    found = [a for a in (repo or repository()).list_stored_alerts()
+    found = [_current_view(a) for a in (repo or repository()).list_stored_alerts()
              if (status is None or a.status == status) and (level is None or a.level == level)
              and (n is None or a.n == n)]
     return sorted(found, key=lambda a: (STATUS_ORDER[a.status], SEVERITY[a.level], a.days_left, a.n, a.lot_id))
@@ -433,7 +688,8 @@ def get_alert_history(alert_id: int, repo: Repository | None = None) -> list[Ale
 
 
 def acknowledge_alert(alert_id: int, by: str, note: str | None = None, repo: Repository | None = None,
-                      now: datetime | None = None) -> StoredAlert:
+                      now: datetime | None = None, *, session: SessionRef | None = None,
+                      actor_kind: ActorKind = "user") -> StoredAlert:
     """Human action: status and history only. Nothing is sent, notified or approved (BF18)."""
     who = (by or "").strip()
     if not who:
@@ -449,18 +705,22 @@ def acknowledge_alert(alert_id: int, by: str, note: str | None = None, repo: Rep
     entry = AlertHistoryEntry(at=now or datetime.now(UTC), action="acknowledged", by=who,
                               note=(note or "").strip() or None)
     [(saved, rows)] = repo.save_alerts_with_history([(alert.model_copy(update={"status": "acknowledged"}), [entry])])
+    bus.publish(Event("proc_contracts.alert_acknowledged", _alert_payload(saved) | _session_keys(session, actor_kind),
+                      "proc_contracts"))
     repair_audit_trail(repo, alert_ids=[saved.id], event_ids=[], fresh_history_ids=frozenset(r.id for r in rows))
-    return saved
+    return _current_view(saved)
 
 
 # ---- audit trail ----------------------------------------------------------------------
 def repair_audit_trail(repo: Repository | None = None, *, alert_ids: list[int] | None = None,
-                       event_ids: list[int] | None = None,
+                       event_ids: list[int] | None = None, location_ids: list[int] | None = None,
+                       plan_link_ids: list[int] | None = None,
                        fresh_history_ids: frozenset[int] | set[int] = frozenset()) -> AuditRepairReport:
     """Write the audit entries missing for committed history rows and recorded steps (None = all).
 
     A history row is `repaired: false` only when its id is in `fresh_history_ids`, i.e. written by the call that
-    inserted it; every other row is read from the alert as it is now."""
+    inserted it; every other row is read from the alert as it is now. Entries are built from the alert's current
+    view (what the API returns), so a reference or status the rules no longer hold is never written."""
     repo = repo or repository()
     candidates: list[tuple[str, object]] = []        # (dedupe key, builder)
     for alert in repo.list_stored_alerts():
@@ -469,11 +729,19 @@ def repair_audit_trail(repo: Repository | None = None, *, alert_ids: list[int] |
         for row in sorted(repo.alert_history(alert.id), key=lambda r: r.id):
             candidates.append((audit_trail.alert_history_key(row.id),
                                lambda alert=alert, row=row: audit_trail.alert_history_event(
-                                   alert, row, repaired=row.id not in fresh_history_ids)))
+                                   _current_view(alert), row, repaired=row.id not in fresh_history_ids)))
     for rec in sorted(repo.list_events(), key=lambda r: r.id or 0):
         if rec.id is None or (event_ids is not None and rec.id not in event_ids):
             continue
         candidates.append((audit_trail.step_key(rec.id), lambda rec=rec: audit_trail.step_event(rec)))
+    for loc in sorted(repo.list_locations(), key=lambda r: r.id or 0):
+        if loc.id is None or (location_ids is not None and loc.id not in location_ids):
+            continue
+        candidates.append((audit_trail.location_key(loc.id), lambda loc=loc: audit_trail.location_event(loc)))
+    for link in sorted(repo.list_plan_links(), key=lambda r: r.id or 0):
+        if link.id is None or (plan_link_ids is not None and link.id not in plan_link_ids):
+            continue
+        candidates.append((audit_trail.plan_link_key(link.id), lambda link=link: audit_trail.plan_link_event(link)))
     existing = audit.existing_keys([k for k, _ in candidates]) if candidates else set()
     written = 0
     for key, build in candidates:

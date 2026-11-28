@@ -1,0 +1,24 @@
+# Texte fictif : phrases inventées pour les tests, aucun texte réel.
+text_id: fictif-decret-achats
+title: "Décret fictif de test (texte fictif)"
+rank: decree
+label: legal
+version: v1
+effective_date: 2018-08-01
+published: 2018-07-15
+language: fr
+source_url: null
+fictitious: true
+articles:
+  - key: "1"
+    heading: "Article premier"
+    text: "Ceci est une phrase inventée (texte fictif) : le zorbilon désigne un objet imaginaire."
+  - key: "2"
+    heading: "Article 2"
+    text: "Ceci est une phrase inventée (texte fictif) : le flumbrax n'existe pas."
+  - key: "50"
+    heading: "Article 50"
+    text: "Ceci est une phrase inventée (texte fictif) : le quindolep est un délai imaginaire de trois jours."
+  - key: "50 bis"
+    heading: "Article 50 bis"
+    text: "Ceci est une phrase inventée (texte fictif) : le vexantiol complète l'article cinquante imaginaire."

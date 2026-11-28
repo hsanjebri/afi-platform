@@ -28,6 +28,8 @@ class DeadlineRule(BaseModel):
     days: int | None = None
     day_type: str | None = None
     rule: str | None = None
+    article: str | None = None       # legal rule only, and only when it reads active: the article read
+    version: str | None = None       # legal rule only, and only when it reads active: the version read
 
 
 DayType = Literal["calendar", "working"]

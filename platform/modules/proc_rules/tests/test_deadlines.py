@@ -115,7 +115,9 @@ def test_every_catalogue_deadline_can_be_computed():
     trigger = date(2026, 11, 2)
     for rule_id, raw in get_catalogue().deadlines.items():
         r = deadline_for(rule_id, trigger)
-        if raw.get("days") is None:
+        if "reading" in raw and raw["reading"] != "period":
+            assert r.value is None and "legal_reading_pending" in r.flags, rule_id
+        elif raw.get("days") is None:
             assert r.value is None and "no_uniform_period" in r.flags, rule_id
         else:
             assert isinstance(r.value, date), rule_id

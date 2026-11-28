@@ -2,8 +2,16 @@ import { getLocale, getTranslations } from "next-intl/server";
 import { Link } from "@/i18n/navigation";
 import { ApiUnavailable, apiGet } from "@/lib/api";
 import { lotNumber } from "@/lib/dashboard";
-import { riskPercent, riskTone } from "@/lib/risk";
-import { alternativeKey, hasAlternatives, orderResults, parseTender, type SaveAction, type SaveResult } from "@/lib/save";
+import {
+  alternativeKey,
+  hasAlternatives,
+  orderResults,
+  parseTender,
+  riskPercent,
+  riskTone,
+  type SaveAction,
+  type SaveResult,
+} from "@/lib/save";
 
 /**
  * What would save this tender: for each lot, the smallest changes that bring the offer-expiry risk under the
@@ -51,7 +59,7 @@ export default async function SaveTender({ params }: PageProps<"/[locale]/rassed
         ? t(`save.lever.${a.lever}`, { date: day(a.on) })
         : a.description;
   const chip = (risk: number | null, simulated: boolean) => (
-    <span className={`risk-chip risk-${riskTone(risk)}`} aria-label={t("risk.aria", { pct: riskPercent(risk, simulated) })}>
+    <span className={`risk-chip risk-${riskTone(risk)}`} aria-label={t("save.riskAria", { pct: riskPercent(risk, simulated) })}>
       <bdi dir="ltr">{riskPercent(risk, simulated)}</bdi>
     </span>
   );
@@ -74,7 +82,7 @@ export default async function SaveTender({ params }: PageProps<"/[locale]/rassed
             <h3 id={`lot-${r.lot_id}`}>{lotName(r)}</h3>
             <span className="save-now">
               {t("save.riskNow")} {chip(r.current_risk, r.current_simulated)}
-              <span className="risk-basis">{r.current_simulated ? t("risk.simulated") : t("risk.observed")}</span>
+              <span className="risk-basis">{r.current_simulated ? t("save.basisSimulated") : t("save.basisObserved")}</span>
             </span>
           </div>
           <p className="save-verdict">{t(`save.status.${r.status}`, { threshold })}</p>

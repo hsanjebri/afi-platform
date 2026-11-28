@@ -72,3 +72,36 @@ export function parseTender(raw: string | undefined): number | null {
   if (!raw || !/^\d{1,6}$/.test(raw)) return null;
   return Number(raw);
 }
+
+/** proc_or's default "at risk" threshold: from here a lot is worth opening this screen, and its chip is red. */
+export const SAVE_THRESHOLD = 0.5;
+
+export type RiskTone = "high" | "watch" | "low" | "none";
+
+/** The chip colour: red from SAVE_THRESHOLD, orange from 20 %. */
+export function riskTone(risk: number | null | undefined): RiskTone {
+  if (risk === null || risk === undefined || Number.isNaN(risk)) return "none";
+  if (risk >= SAVE_THRESHOLD) return "high";
+  if (risk >= 0.2) return "watch";
+  return "low";
+}
+
+/**
+ * The percentage written like proc_or's format_risk: 10 000 draws cannot prove 0 % or 100 %, so simulated
+ * extremes read "> 99 %" / "< 1 %"; facts (offers already expired) read as they are.
+ */
+export function riskPercent(risk: number | null | undefined, simulated: boolean): string {
+  if (risk === null || risk === undefined || Number.isNaN(risk)) return "—";
+  if (simulated && risk > 0.99) return "> 99 %";
+  if (simulated && risk < 0.01) return "< 1 %";
+  return `${Math.floor(risk * 100 + 0.5)} %`; // half-up, as proc_or
+}
+
+/**
+ * A watchlist row gets the "what would save it" link when the risk the watchlist shows is at or above the
+ * threshold, or its offers have expired (the screen then lists the alternatives). Restricted or failed risks: none.
+ */
+export function offersSaveLink(row: { risk_status: string; risk: number | null }): boolean {
+  if (row.risk_status === "expired") return true;
+  return row.risk_status === "computed" && row.risk !== null && row.risk >= SAVE_THRESHOLD;
+}

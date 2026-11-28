@@ -3,13 +3,15 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import ar from "@/messages/ar.json";
 import fr from "@/messages/fr.json";
-import { atRisk } from "@/lib/risk";
 import {
   KNOWN_ALTERNATIVES,
   LEVERS,
   SAVE_STATUSES,
   alternativeKey,
   hasAlternatives,
+  offersSaveLink,
+  riskPercent,
+  riskTone,
   orderResults,
   parseTender,
   type SaveResult,
@@ -110,9 +112,30 @@ describe("route and messages", () => {
     expect(ar.save.simulated).toMatch(/^محاكاة/);
   });
 
-  it("links from a dashboard row only when the lot is at risk", () => {
-    const lot = { lot_id: "118", n: 118, status: "at_commission", j120: null, days_left: 26, simulated: true, label: "simulé", current_step: "board_date" };
-    expect(atRisk({ ...lot, risk: 0.77 })).toBe(true);
-    expect(atRisk({ ...lot, risk: 0.3 })).toBe(false);
+  it("links from a watchlist row only when the risk it shows is at risk, or the offers expired", () => {
+    expect(offersSaveLink({ risk_status: "computed", risk: 0.77 })).toBe(true);
+    expect(offersSaveLink({ risk_status: "computed", risk: 0.5 })).toBe(true);
+    expect(offersSaveLink({ risk_status: "computed", risk: 0.49 })).toBe(false);
+    expect(offersSaveLink({ risk_status: "expired", risk: 1 })).toBe(true);
+    expect(offersSaveLink({ risk_status: "restricted", risk: null })).toBe(false);
+    expect(offersSaveLink({ risk_status: "simulation_failed", risk: null })).toBe(false);
+  });
+
+  it("colours and writes the risk as proc_or does", () => {
+    expect(riskTone(0.5)).toBe("high");
+    expect(riskTone(0.2)).toBe("watch");
+    expect(riskTone(0.19)).toBe("low");
+    expect(riskTone(null)).toBe("none");
+    expect(riskPercent(0.995, true)).toBe("> 99 %");
+    expect(riskPercent(0.004, true)).toBe("< 1 %");
+    expect(riskPercent(1, false)).toBe("100 %");
+    expect(riskPercent(0.125, true)).toBe("13 %");
+  });
+
+  it("has the link and chip labels in both languages", () => {
+    for (const key of ["link", "riskAria", "basisSimulated", "basisObserved"] as const) {
+      expect(fr.save[key]).toBeTruthy();
+      expect(ar.save[key]).toBeTruthy();
+    }
   });
 });

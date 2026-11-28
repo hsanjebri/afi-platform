@@ -1396,52 +1396,6 @@ html[dir="rtl"] .watch-gauge span {
   color: var(--boundary);
 }
 
-/* offer-expiry risk under a dashboard row (#74): colour thresholds live in lib/risk.ts */
-.watch-risk {
-  grid-column: 2 / -1;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--space-2) var(--space-3);
-  margin-block-start: calc(var(--space-2) * -1);
-  font-size: var(--step--1);
-  color: var(--text-muted);
-}
-
-.risk-chip {
-  display: inline-block;
-  min-width: 4.5rem;
-  padding: 1px var(--space-2);
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  text-align: center;
-  color: #fff;
-}
-
-.risk-high {
-  background: #b83a12; /* --afi-red darkened: white text at 5.8:1 */
-}
-
-.risk-watch {
-  background: #a04e12; /* --afi-orange darkened: 5.8:1 */
-}
-
-.risk-low {
-  background: #007a2f; /* --afi-green darkened: 5.5:1 */
-}
-
-.risk-none {
-  min-width: 0;
-  font-weight: 600;
-  color: var(--text-muted);
-  background: none;
-  border: 1px dashed var(--plot-line);
-}
-
-.risk-basis {
-  font-style: italic;
-}
-
 .pipeline {
   display: grid;
   gap: var(--space-3);
@@ -3432,11 +3386,498 @@ html[dir="rtl"] .stamp {
   }
 }
 
+/* ---------- Session planner (#75) ----------
+   One time axis, two lanes per lot: the current practice in plot grey, the optimiser's proposal in AFI blue.
+   J120 is the red boundary across both lanes, as on the plot plans; a board mark past it turns red. */
+.planner {
+  display: grid;
+  gap: var(--space-8);
+}
+
+.ledger-cell-good .counter {
+  color: var(--afi-green);
+}
+
+.plan-lede {
+  margin: 0 0 var(--space-4);
+  max-width: 62ch;
+}
+
+.plan-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-6);
+  margin: 0 0 var(--space-6);
+  padding: 0;
+  list-style: none;
+  font-size: var(--step--1);
+  color: var(--text-muted);
+}
+
+.plan-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.plan-legend .mark {
+  position: static;
+  transform: none;
+}
+
+html[dir="rtl"] .plan-legend .mark {
+  transform: none;
+}
+
+.legend-j120 {
+  display: inline-block;
+  width: 2px;
+  height: 1rem;
+  background: var(--boundary);
+}
+
+.legend-swatch {
+  display: inline-block;
+  width: 1.5rem;
+  height: 0.6rem;
+}
+
+.legend-swatch.lane-current {
+  background: var(--afi-grey-2);
+}
+
+.legend-swatch.lane-optimised {
+  background: var(--afi-blue);
+}
+
+.plan-grid {
+  overflow-x: auto;
+}
+
+.plan-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.plan-row {
+  display: grid;
+  grid-template-columns: 9.5rem 4.5rem minmax(28rem, 1fr);
+  align-items: center;
+  gap: var(--space-3);
+  padding-block: var(--space-3);
+  border-block-start: 1px solid var(--paper);
+}
+
+.plan-axis-row {
+  border-block-start: 0;
+  padding-block: 0 var(--space-2);
+}
+
+.plan-lot {
+  display: grid;
+  gap: 2px;
+  font-weight: 600;
+  color: var(--fir);
+}
+
+.plan-j120-date {
+  font-size: var(--step--1);
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+.plan-tag {
+  justify-self: start;
+  padding: 0 var(--space-2);
+  font-size: var(--step--1);
+  font-weight: 700;
+  color: var(--white);
+}
+
+.tag-saved {
+  background: #007a2f; /* --afi-green darkened for white text, 5.5:1 */
+}
+
+.tag-lost {
+  background: #b83a12; /* --afi-red darkened, 5.8:1 */
+}
+
+.plan-lane-names {
+  display: grid;
+  gap: var(--space-2);
+  font-size: var(--step--1);
+  color: var(--text-muted);
+  text-align: end;
+}
+
+.plan-lane-names span {
+  line-height: 1.25rem;
+}
+
+.plan-axis,
+.plan-track {
+  position: relative;
+  margin-inline: var(--space-2) var(--space-8);
+}
+
+.plan-axis {
+  height: 1.25rem;
+  border-block-end: 1px solid var(--plot-line);
+}
+
+.axis-tick {
+  position: absolute;
+  inset-inline-start: calc(var(--x) * 100%);
+  bottom: 2px;
+  padding-inline-start: 4px;
+  border-inline-start: 1px solid var(--plot-line);
+  font-size: var(--step--1);
+  line-height: 1;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.axis-today {
+  border-inline-start-color: var(--fir);
+  color: var(--fir);
+  font-weight: 600;
+}
+
+.plan-track {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.plan-lane {
+  position: relative;
+  height: 1.25rem;
+}
+
+/* the wait from "ready" to the board session, drawn as the lane's band */
+.lane-wait {
+  position: absolute;
+  inset-block: 0.4rem;
+  inset-inline-start: calc(var(--from) * 100%);
+  width: calc((var(--to) - var(--from)) * 100%);
+  min-width: 2px;
+}
+
+.lane-current .lane-wait {
+  background: var(--afi-grey-2);
+}
+
+.lane-optimised .lane-wait {
+  background: color-mix(in srgb, var(--afi-blue) 35%, white);
+}
+
+.mark {
+  position: absolute;
+  top: 50%;
+  inset-inline-start: calc(var(--x) * 100%);
+  display: inline-block;
+  width: 0.75rem;
+  height: 0.75rem;
+  transform: translate(-50%, -50%);
+  background: var(--white);
+}
+
+html[dir="rtl"] .mark {
+  transform: translate(50%, -50%);
+}
+
+.mark-commission {
+  width: 0.65rem;
+  height: 0.65rem;
+  border: 2px solid var(--fir);
+  rotate: 45deg;
+}
+
+.mark-board {
+  border-radius: 50%;
+  background: var(--fir);
+  border: 2px solid var(--fir);
+}
+
+.lane-current .mark-commission {
+  border-color: var(--text-muted);
+}
+
+.lane-current .mark-board {
+  background: var(--text-muted);
+  border-color: var(--text-muted);
+}
+
+.lane-optimised .mark-commission {
+  border-color: var(--afi-blue);
+}
+
+.lane-optimised .mark-board {
+  background: var(--afi-blue);
+  border-color: var(--afi-blue);
+}
+
+.lane-late .mark-board {
+  background: var(--boundary);
+  border-color: var(--boundary);
+}
+
+.lane-late .lane-wait {
+  background: color-mix(in srgb, var(--boundary) 25%, white);
+}
+
+.lane-none {
+  position: absolute;
+  inset-inline-start: 0;
+  top: 50%;
+  translate: 0 -50%;
+  font-size: var(--step--1);
+  color: var(--boundary);
+}
+
+.plan-j120 {
+  position: absolute;
+  inset-block: -0.35rem;
+  inset-inline-start: calc(var(--x) * 100%);
+  width: 2px;
+  background: var(--boundary);
+}
+
+.plan-today {
+  position: absolute;
+  inset-block: -0.35rem;
+  inset-inline-start: 0;
+  width: 1px;
+  background: var(--fir);
+  opacity: 0.4;
+}
+
+.outcome-saved {
+  background: linear-gradient(to right, color-mix(in srgb, var(--afi-green) 7%, transparent), transparent 40%);
+}
+
+html[dir="rtl"] .outcome-saved {
+  background: linear-gradient(to left, color-mix(in srgb, var(--afi-green) 7%, transparent), transparent 40%);
+}
+
+.plan-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.plan-simulated {
+  margin: var(--space-4) 0 0;
+  font-size: var(--step--1);
+  font-style: italic;
+  color: var(--text-muted);
+}
+
+html[dir="rtl"] .plan-simulated {
+  font-style: normal;
+}
+
+/* what-if */
+.whatif-intro {
+  margin: 0 0 var(--space-4);
+}
+
+.whatif-controls {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
+  align-items: end;
+  gap: var(--space-6);
+}
+
+.whatif-control {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.whatif-name {
+  font-weight: 600;
+}
+
+.whatif-control input[type="range"] {
+  width: 100%;
+  accent-color: var(--afi-blue);
+}
+
+.whatif-value {
+  font-size: var(--step--1);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.whatif-hint,
+.whatif-error {
+  margin: var(--space-3) 0 0;
+}
+
+.whatif-error {
+  color: var(--boundary);
+  font-weight: 500;
+}
+
+.whatif-result {
+  margin-block-start: var(--space-6);
+  padding-block-start: var(--space-4);
+  border-block-start: 1px solid var(--plot-line);
+}
+
+.whatif-scenario {
+  margin: 0 0 var(--space-4);
+  font-weight: 500;
+}
+
+.whatif-figures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+  margin: 0 0 var(--space-4);
+}
+
+.whatif-figures div {
+  display: grid;
+  gap: 2px;
+}
+
+.whatif-figures dt {
+  order: 2;
+  font-size: var(--step--1);
+  color: var(--text-muted);
+}
+
+.whatif-figures dd {
+  margin: 0;
+  font-size: var(--step-2);
+  font-weight: 700;
+  color: var(--fir);
+  font-variant-numeric: tabular-nums;
+}
+
+.whatif-figures dd.whatif-good,
+.whatif-table td.whatif-good {
+  color: #007a2f;
+}
+
+.whatif-bad {
+  color: var(--boundary);
+}
+
+.whatif-table {
+  border-collapse: collapse;
+  min-width: 22rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.whatif-table caption {
+  text-align: start;
+  font-weight: 600;
+  padding-block-end: var(--space-2);
+}
+
+.whatif-table th,
+.whatif-table td {
+  padding-block: var(--space-1);
+  padding-inline: 0 var(--space-4);
+  text-align: start;
+  border-block-end: 1px solid var(--paper);
+}
+
+.whatif-table thead th {
+  font-size: var(--step--1);
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.plan-assumptions {
+  font-size: var(--step--1);
+  color: var(--text-muted);
+}
+
+.plan-assumptions summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--fir);
+}
+
+.plan-assumptions ul {
+  max-width: 80ch;
+  padding-inline-start: var(--space-6);
+}
+
+@media (max-width: 60rem) {
+  .whatif-controls {
+    grid-template-columns: 1fr;
+  }
+
+  .plan-row {
+    grid-template-columns: 7rem 3.5rem minmax(22rem, 1fr);
+  }
+}
+
+.whatif-kind {
+  display: flex;
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-size: var(--step--1);
+}
+
+.whatif-kind label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.whatif-kind input {
+  accent-color: var(--afi-blue);
+}
+
+/* ---------- What would save this tender (#86) ---------- */
+.risk-chip {
+  display: inline-block;
+  min-width: 4.5rem;
+  padding: 1px var(--space-2);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  color: #fff;
+}
+
+.risk-high {
+  background: #b83a12; /* --afi-red darkened: white text at 5.8:1 */
+}
+
+.risk-watch {
+  background: #a04e12; /* --afi-orange darkened: 5.8:1 */
+}
+
+.risk-low {
+  background: #007a2f; /* --afi-green darkened: 5.5:1 */
+}
+
+.risk-none {
+  min-width: 0;
+  font-weight: 600;
+  color: var(--text-muted);
+  background: none;
+  border: 1px dashed var(--plot-line);
+}
+
+.risk-basis {
+  font-style: italic;
+}
+
 html[dir="rtl"] .risk-basis {
   font-style: normal; /* no slanted Arabic */
 }
 
-/* ---------- What would save this tender (#86) ---------- */
 .risk-save {
   font-weight: 600;
   color: var(--ochre);

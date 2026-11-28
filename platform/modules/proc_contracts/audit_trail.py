@@ -7,7 +7,9 @@ import logging
 from datetime import UTC, datetime
 
 from modules.audit import contract as audit
-from modules.proc_contracts.contract import AlertHistoryEntry, RecordedEvent, StoredAlert
+from modules.proc_contracts.contract import (
+    AlertHistoryEntry, PlanLinkDecision, RecordedEvent, StoredAlert, TenderLocation,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -18,6 +20,13 @@ except importlib.metadata.PackageNotFoundError:
 
 MODULE = "proc_contracts"
 
+# History "notified" is an internal Telegram message to AFI staff (#47), not a BF18 notification of a decision:
+# audit treats the verb "notified" as BF18 (human validation required), so these rows are audited under
+# their own names.
+AUDIT_ACTION = {"notified": "proc_contracts.alert_message_sent",
+                "notify_failed": "proc_contracts.alert_message_failed"}
+CALCULATION = {"notified": "proc_contracts.notify_alerts", "notify_failed": "proc_contracts.notify_alerts"}
+
 
 def alert_history_key(history_id: int) -> str:
     return f"proc_contracts.alert_history:{history_id}"
@@ -27,11 +36,22 @@ def step_key(event_id: int) -> str:
     return f"proc_contracts.step_recorded:{event_id}"
 
 
+def location_key(location_id: int) -> str:
+    return f"proc_contracts.location_validated:{location_id}"
+
+
+def plan_link_key(decision_id: int) -> str:
+    return f"proc_contracts.plan_link_decided:{decision_id}"
+
+
 def _utc(moment: datetime) -> datetime:
     return moment.replace(tzinfo=UTC) if moment.tzinfo is None else moment.astimezone(UTC)
 
 
 def alert_history_event(alert: StoredAlert, row: AlertHistoryEntry, repaired: bool) -> audit.AuditEvent:
+    """`alert` must be the current view of the alert (what the API returns), never the raw stored row: an entry
+    written or repaired now never cites a legal reference or an `active` status the rules no longer hold. An entry
+    already written keeps what was true when it was written; a repair after a voiding writes the demoted view."""
     at = _utc(row.at)
     sources = [audit.SourceRef(kind="record", ref=f"alert:{alert.id}"),
                audit.SourceRef(kind="record", ref=f"lot:{alert.lot_id}"),
@@ -42,7 +62,7 @@ def alert_history_event(alert: StoredAlert, row: AlertHistoryEntry, repaired: bo
     calculation = None
     if row.action != "acknowledged":
         calculation = audit.Calculation(
-            name="proc_contracts.sync_alerts", version=CODE_VERSION,
+            name=CALCULATION.get(row.action, "proc_contracts.sync_alerts"), version=CODE_VERSION,
             inputs={"as_of": at.date().isoformat(), "alert_key": alert.alert_key},
             output={"action": row.action})
     details: dict = {"history_id": row.id, "alert_key": alert.alert_key, "milestone": alert.milestone,
@@ -55,7 +75,8 @@ def alert_history_event(alert: StoredAlert, row: AlertHistoryEntry, repaired: bo
     return audit.AuditEvent(
         dedupe_key=alert_history_key(row.id), at=at,
         actor=row.by if row.by is not None else "system", actor_kind="user" if row.by is not None else "system",
-        module=MODULE, action=f"proc_contracts.alert_{row.action}", target=f"alert:{alert.id}",
+        module=MODULE, action=AUDIT_ACTION.get(row.action, f"proc_contracts.alert_{row.action}"),
+        target=f"alert:{alert.id}",
         sources=sources, calculation=calculation, details=details)
 
 
@@ -74,6 +95,36 @@ def step_event(rec: RecordedEvent) -> audit.AuditEvent:
         validation=audit.Validation(by=rec.recorded_by, at=at, decision="confirmed"),
         details={"event_id": rec.id, "step": rec.step, "on": on, "previous": previous,
                  "correction": rec.correction, "flags": list(rec.flags), "has_note": bool(rec.note)})
+
+
+def location_event(loc: TenderLocation) -> audit.AuditEvent:
+    """A person validated where a tender is (#51). The proposal read by code sits beside the decision."""
+    at = _utc(loc.validated_at)
+    return audit.AuditEvent(
+        dedupe_key=location_key(loc.id), at=at, actor=loc.validated_by, actor_kind="user", module=MODULE,
+        action="proc_contracts.location_validated", target=f"tender:{loc.n}",
+        sources=[audit.SourceRef(kind="record", ref=f"tender:{loc.n}")],
+        calculation=audit.Calculation(
+            name="proc_contracts.locate", version=CODE_VERSION, inputs={"tender": loc.n},
+            output={"zone": loc.proposed_zone, "governorate": loc.proposed_governorate}),
+        validation=audit.Validation(by=loc.validated_by, at=at, decision="confirmed"),
+        details={"location_id": loc.id, "zone": loc.zone, "governorate": loc.governorate,
+                 "directorate": loc.directorate, "has_note": bool(loc.note)})
+
+
+def plan_link_event(d: PlanLinkDecision) -> audit.AuditEvent:
+    """A person decided which plan line a tender carries out (#52); the proposal sits beside the decision."""
+    at = _utc(d.decided_at)
+    sources = [audit.SourceRef(kind="record", ref=f"tender:{d.n}")]
+    if d.plan_n is not None:
+        sources.append(audit.SourceRef(kind="record", ref=f"plan:tender-{d.plan_n}"))
+    return audit.AuditEvent(
+        dedupe_key=plan_link_key(d.id), at=at, actor=d.decided_by, actor_kind="user", module=MODULE,
+        action="proc_contracts.plan_link_decided", target=f"tender:{d.n}", sources=sources,
+        calculation=audit.Calculation(name="proc_contracts.match_plan", version=CODE_VERSION,
+                                      inputs={"tender": d.n}, output={"proposed_plan_n": d.proposed_plan_n}),
+        validation=audit.Validation(by=d.decided_by, at=at, decision="confirmed"),
+        details={"decision_id": d.id, "plan_n": d.plan_n, "has_note": bool(d.note)})
 
 
 def write(event: audit.AuditEvent) -> audit.AuditEvent:

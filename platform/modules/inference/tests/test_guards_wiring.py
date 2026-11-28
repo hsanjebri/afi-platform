@@ -132,24 +132,31 @@ class World:
         self.runtimes.append(rt)
         return rt
 
-    def set_runner(self, rt, *, workers=4, timeout_s=2.0, breaker_s=30.0) -> None:
-        rt.guard_runner.close()
-        rt.guard_runner = GuardRunner(workers, timeout_s, breaker_s, rt.clock)
+    def set_runner(self, rt, *, workers=4, timeout_s=2.0, breaker_s=30.0, lane: str = "both") -> None:
+        """Replace the runner of a lane ("store", "scan" or "both"), closing the one it replaces."""
+        assert lane in ("store", "scan", "both")
+        if lane in ("store", "both"):
+            rt.guard_runner.close()
+            rt.guard_runner = GuardRunner(workers, timeout_s, breaker_s, rt.clock)
+        if lane in ("scan", "both"):
+            rt.scan_runner.close()
+            rt.scan_runner = GuardRunner(workers, timeout_s, breaker_s, rt.clock)
 
-    def block_worker(self, rt) -> None:
-        """Occupy the only worker of the runner with a job that waits, so that the next call finds none free."""
+    def block_worker(self, rt, lane: str = "scan") -> None:
+        """Occupy the only worker of a lane's runner with a job that waits, so that the next call finds none free."""
+        runner = rt.scan_runner if lane == "scan" else rt.guard_runner
         gate = threading.Event()
         self.releases.append(gate)
 
         def hold():
             try:
-                rt.guard_runner.run(gate.wait, call_deadline=rt.clock() + 100)
+                runner.run(gate.wait, call_deadline=rt.clock() + 100)
             except ProviderError:
                 pass
 
         threading.Thread(target=hold, daemon=True).start()
         deadline = time.monotonic() + 3.0
-        while rt.guard_runner.stats()["idle"] != 0:
+        while runner.stats()["idle"] != 0:
             assert time.monotonic() < deadline, "the blocking job never reached the worker"
             time.sleep(0.005)
 
@@ -205,8 +212,13 @@ def haystack(server) -> list[str]:
     """Every form of everything one server received: raw body, parsed and re-serialised body, headers, path."""
     out: list[str] = []
     for r in list(server.requests):
+        # the client's own Host (this server's address, its port chosen by the system) and an honest
+        # Content-Length are not content; any other value of those two headers is searched like the rest
+        headers = {name: value for name, value in r.headers.items()
+                   if not (name == "host" and value == f"{server.host}:{server.port}")
+                   and not (name == "content-length" and value == str(len(r.body)))}
         out += [r.body.decode("utf-8", "replace"), json.dumps(r.json, ensure_ascii=False),
-                json.dumps(r.headers, ensure_ascii=False), r.path]
+                json.dumps(headers, ensure_ascii=False), r.path]
     return out
 
 
@@ -855,17 +867,76 @@ def test_breaker_opens_and_local_still_serves(world):
     with use_runtime(rt):
         first = generate(gen("proc.gen"))
     assert first.usage.model == "ollama.chat" and rt.guard_runner.breaker_open()
+    assert rt.scan_runner.breaker_open() is False
     before = dict(guards.calls)
     started = time.monotonic()
     with use_runtime(rt):
         second = generate(gen("proc.gen"))
     assert second.usage.model == "ollama.chat" and time.monotonic() - started < BOUND
-    assert dict(guards.calls) == before  # the open breaker called guards no more
+    # the open store breaker called the store-backed guards no more; the scan lane ran again
+    assert all(guards.calls.get(name, 0) == before.get(name, 0) for name in ("digest", "record", "pseudonymise", "restore"))
+    assert guards.calls["redact"] > before["redact"] and guards.calls["scan"] > before["scan"]
     assert luna.request_count() == 0 and olla.request_count() == 2
-    # a call whose chain is local only is not affected at all
+    # a call whose chain is local only is not affected at all: no guards call on either lane
+    after = dict(guards.calls)
     with use_runtime(rt):
         assert generate(gen("proc.only_ollama")).usage.model == "ollama.chat"
-    assert dict(guards.calls) == before
+    assert dict(guards.calls) == after
+
+
+# -- the two guards lanes: a store failure never hides a later scan ------------------------------------------
+
+
+def test_store_failure_does_not_hide_a_later_scan_finding(world):
+    luna = world.server()
+    guards = MemoryGuards()
+    guards.fail_record = True
+    rt = world.runtime({"lunaroute": luna}, guards=guards)
+    with use_runtime(rt):
+        with pytest.raises(NoModelAvailable):
+            generate(gen("proc.only_luna", text="client sans donnee", level="internal"))
+        assert luna.request_count() == 0 and rt.guard_runner.breaker_open()
+        with pytest.raises(PolicyBlocked):
+            generate(gen("proc.only_luna", text=f"offre de {AMOUNT}", level="internal"))
+    assert guards.calls["record"] == 1  # only the first call's
+    assert luna.request_count() == 0
+
+
+def test_scan_finding_is_blocked_before_the_egress_store(world):
+    """Step 2 (scan) comes before step 3 (egress record): a finding never touches the store. May already pass."""
+    luna = world.server()
+    guards = MemoryGuards()
+    guards.fail_record = True
+    rt = world.runtime({"lunaroute": luna}, guards=guards)
+    with use_runtime(rt), pytest.raises(PolicyBlocked):
+        generate(gen("proc.only_luna", text=f"offre de {AMOUNT}", level="internal"))
+    assert guards.calls.get("record", 0) == 0 and luna.request_count() == 0
+
+
+def test_store_breaker_leaves_the_scan_lane_closed(world):
+    luna = world.server()
+    guards = MemoryGuards()
+    guards.fail_record = True
+    rt = world.runtime({"lunaroute": luna}, guards=guards)
+    with use_runtime(rt), pytest.raises(NoModelAvailable):
+        generate(gen("proc.only_luna", text="client sans donnee", level="internal"))
+    assert rt.guard_runner.breaker_open() is True
+    assert rt.scan_runner.breaker_open() is False
+
+
+def test_scan_hang_opens_only_the_scan_breaker_and_sends_nothing(world):
+    luna = world.server()
+    guards = MemoryGuards()
+    guards.hang_scan_s = 5
+    rt = world.runtime({"lunaroute": luna}, guards=guards)
+    world.set_runner(rt, lane="scan", timeout_s=0.3)
+    started = time.monotonic()
+    with use_runtime(rt), pytest.raises(NoModelAvailable):
+        generate(gen("proc.only_luna"))
+    assert time.monotonic() - started < BOUND
+    assert luna.request_count() == 0
+    assert rt.scan_runner.breaker_open() is True
+    assert rt.guard_runner.breaker_open() is False
 
 
 # -- G1b, K1: the cache ----------------------------------------------------------------------------------
@@ -923,18 +994,18 @@ CAUSES = ["timeout", "busy", "breaker", "redaction_refused", "scan_failure_code"
 
 def induce(world, rt, guards, cause: str) -> None:
     if cause == "timeout":
-        world.set_runner(rt, timeout_s=0.3)
+        world.set_runner(rt, lane="scan", timeout_s=0.3)
         guards.hang_redact_s = 5
     elif cause == "busy":
-        world.set_runner(rt, workers=1, timeout_s=30.0)
-        world.block_worker(rt)
+        world.set_runner(rt, lane="scan", workers=1, timeout_s=30.0)
+        world.block_worker(rt, lane="scan")
     elif cause == "breaker":
         def failing():
             raise GuardsUnavailable("down")
 
         with pytest.raises(ProviderError):
-            rt.guard_runner.run(failing, call_deadline=rt.clock() + 10)
-        assert rt.guard_runner.breaker_open()
+            rt.scan_runner.run(failing, call_deadline=rt.clock() + 10)
+        assert rt.scan_runner.breaker_open()
     elif cause == "redaction_refused":
         guards.refuse_redact = True
     else:
@@ -1163,3 +1234,63 @@ def _forced_failure():
     guards = MemoryGuards()
     guards.scan_failure_codes = [["input_too_complex"]]
     return guards
+
+
+# -- the leak check does not read the server's own port as a marker ---------------------------------------
+
+PORT_FAMILIES = {"nines": (49999, 39999, 59999), "zeros": (50000, 40000)}
+
+
+def server_on_port_of(world, family: str) -> FakeHTTPServer:
+    for port in PORT_FAMILIES[family]:
+        try:
+            return world.server(port=port)
+        except OSError:
+            continue
+    pytest.fail(f"none of the ports {PORT_FAMILIES[family]} could be bound")
+
+
+EMPTY_INPUT = b'{"input": []}'
+
+
+def raw_request(server, headers: dict[str, str], body: bytes = EMPTY_INPUT) -> None:
+    """One raw HTTP request, headers exactly as given (nothing added, nothing normalised)."""
+    head = "POST /v1/embeddings HTTP/1.1\r\n" + "".join(f"{k}: {v}\r\n" for k, v in headers.items())
+    with socket.create_connection((server.host, server.port), timeout=5) as sock:
+        sock.sendall(head.encode("latin-1") + b"\r\n" + body)
+        sock.settimeout(5)
+        sock.recv(65_536)
+
+
+@pytest.mark.parametrize("family", PORT_FAMILIES)
+def test_clean_request_on_a_port_made_of_marker_digits_is_not_a_leak(world, family):
+    server = server_on_port_of(world, family)
+    rt = world.runtime({"lunaroute": server}, guards=MemoryGuards(amounts=tuple(AMOUNT_FORMS.values())))
+    request = build_request("generate-user", "proc.only_luna", CIN, None)
+    with use_runtime(rt):
+        call("generate-user", request)
+    assert server.request_count() == 1
+    assert str(server.port) in server.requests[0].headers["host"]
+    assert leaks([server]) == []
+
+
+def test_a_marker_in_a_host_that_is_not_the_servers_own_address_is_a_leak(world):
+    server = server_on_port_of(world, "nines")
+    raw_request(server, {"Host": f"{server.host}:{server.port}9999", "Content-Length": str(len(EMPTY_INPUT))})
+    assert "9999" in leaks([server])
+
+
+def test_a_marker_in_a_content_length_that_does_not_match_the_body_is_a_leak(world):
+    server = server_on_port_of(world, "zeros")
+    honest = str(len(EMPTY_INPUT))
+    raw_request(server, {"Host": f"{server.host}:{server.port}", "Content-Length": honest})
+    assert leaks([server]) == []  # the honest length is not read as a marker
+    raw_request(server, {"Host": f"{server.host}:{server.port}", "Content-Length": "00000" + honest})
+    assert "0000" in leaks([server])
+
+
+def test_a_marker_in_a_body_is_a_leak_on_the_port_of_nines(world):
+    server = server_on_port_of(world, "nines")
+    body = json.dumps({"input": [f"montant {AMOUNT}"]}).encode()
+    raw_request(server, {"Host": f"{server.host}:{server.port}", "Content-Length": str(len(body))}, body=body)
+    assert "9999" in leaks([server])

@@ -1,7 +1,9 @@
 """In-memory store (tests, what-if scratch copies). Same interface as the SQL store."""
 from collections.abc import Iterable
 
-from modules.proc_contracts.contract import AlertHistoryEntry, PlanItem, RecordedEvent, StoredAlert, TenderLot
+from modules.proc_contracts.contract import (
+    AlertHistoryEntry, PlanItem, PlanLinkDecision, RecordedEvent, StoredAlert, TenderLocation, TenderLot,
+)
 
 
 class InMemoryRepository:
@@ -11,6 +13,8 @@ class InMemoryRepository:
         self.events: list[RecordedEvent] = []
         self.alerts: dict[int, StoredAlert] = {}
         self.history: list[AlertHistoryEntry] = []
+        self.locations: list[TenderLocation] = []
+        self.plan_links: list[PlanLinkDecision] = []
 
     def list_lots(self) -> list[TenderLot]:
         return list(self.lots.values())
@@ -60,8 +64,35 @@ class InMemoryRepository:
     def alert_history(self, alert_id: int) -> list[AlertHistoryEntry]:
         return [e for e in self.history if e.alert_id == alert_id]
 
+    def append_alert_history(self, alert_id: int, entries: list[AlertHistoryEntry]) -> list[AlertHistoryEntry]:
+        """History rows only: the alert itself is left as it is (notifications, #47)."""
+        if alert_id not in self.alerts:
+            raise LookupError(f"stored alert {alert_id} vanished")
+        rows = [e.model_copy(update={"id": len(self.history) + 1 + i, "alert_id": alert_id})
+                for i, e in enumerate(entries)]
+        self.history.extend(rows)
+        return rows
+
     def replace_all(self, lots: list[TenderLot], plan: list[PlanItem]) -> dict[str, int]:
         """Same contract as the SQL store: lots and plan replaced, events and alerts kept."""
         self.lots = {t.id: t for t in lots}
         self.plan = list(plan)
         return {"tender_lots": len(lots), "plan_items": len(plan)}
+
+    # ---- tender locations (#51): append-only ----
+    def list_locations(self) -> list[TenderLocation]:
+        return list(self.locations)
+
+    def add_location(self, location: TenderLocation) -> TenderLocation:
+        saved = location.model_copy(update={"id": len(self.locations) + 1})
+        self.locations.append(saved)
+        return saved
+
+    # ---- plan links (#52): append-only ----
+    def list_plan_links(self) -> list[PlanLinkDecision]:
+        return list(self.plan_links)
+
+    def add_plan_link(self, decision: PlanLinkDecision) -> PlanLinkDecision:
+        saved = decision.model_copy(update={"id": len(self.plan_links) + 1})
+        self.plan_links.append(saved)
+        return saved
