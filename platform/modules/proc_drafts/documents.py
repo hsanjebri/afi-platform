@@ -295,8 +295,11 @@ def _step_due(step: dict) -> str:
         reason = REASON_FR.get(step.get("reason_if_none") or "", step.get("reason_if_none") or "")
         text = f"{TO_CONFIRM} ({reason})" if reason else TO_CONFIRM
     flags = step.get("flags") or []
-    if any(f.startswith("holidays_unknown_for_year") for f in flags) and step.get("due"):
-        text += f" ({REASON_FR['holidays_unknown_for_year']})"
+    if step.get("due"):
+        if any(f.startswith("holidays_unknown_for_year") for f in flags):
+            text += f" ({REASON_FR['holidays_unknown_for_year']})"
+        elif "to_confirm" in flags:
+            text += f" ({TO_CONFIRM})"  # a date from a rule or calendar nobody has confirmed yet
     return f"{text} — {SIMULATED}" if "simulated" in flags else text
 
 

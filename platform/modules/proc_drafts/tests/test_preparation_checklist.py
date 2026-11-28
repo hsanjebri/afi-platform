@@ -121,7 +121,8 @@ def test_reader_roles_include_the_three(role):
 
 def test_document_has_label_and_no_invented_dates(s):
     text = text_of(make(s))
-    assert "17/12/2026" in text and "22/12/2026" in text and "22/04/2027" in text      # the dates code computed
+    assert "17/12/2026 (à confirmer)" in text                    # a date from a rule not confirmed yet says so
+    assert "22/12/2026" in text and "22/04/2027" in text         # the other dates code computed
     assert "simulé" in text                                                              # the simulated J120
     lines = text.splitlines()
     for row in ("Publication", "Évaluation", "Approbation"):
