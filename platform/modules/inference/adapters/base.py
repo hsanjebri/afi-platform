@@ -6,6 +6,7 @@ through an exception message.
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass
+from decimal import Decimal
 from types import TracebackType
 from typing import Any, Literal, Protocol
 
@@ -22,12 +23,15 @@ RETRYABLE: frozenset[str] = frozenset({"connect", "timeout", "rate_limited", "se
 
 
 class ProviderError(Exception):
-    """A provider call failed. Only a kind and a status: no free-text message."""
+    """A provider call failed. Only a kind and a status: no free-text message.
 
-    def __init__(self, kind: ErrorKind, status: int | None = None):
+    `retry_after_s` is the delay a 429 asked for; it never appears in the text or the args."""
+
+    def __init__(self, kind: ErrorKind, status: int | None = None, *, retry_after_s: float | None = None):
         super().__init__(kind, status)
         self.kind = kind
         self.status = status
+        self.retry_after_s = retry_after_s
 
     @property
     def retryable(self) -> bool:
@@ -99,6 +103,9 @@ class HttpResponse(Protocol):
     status: int
     content_type: str | None
 
+    def header(self, name: str) -> str | None:
+        """A header the caller asked for in `read_headers`; None otherwise. Never logged."""
+
     def iter_bytes(self) -> Iterator[bytes]: ...
 
     def read(self, max_bytes: int) -> bytes: ...
@@ -116,7 +123,7 @@ class HttpResponse(Protocol):
 
 class HttpClient(Protocol):
     def post(self, url: str, headers: dict[str, str], body: bytes, budget: Budget, *,
-             require_local: bool) -> HttpResponse: ...
+             require_local: bool, read_headers: frozenset[str] = frozenset()) -> HttpResponse: ...
 
 
 class Adapter(Protocol):
@@ -156,9 +163,14 @@ class SpeakCall(BaseModel):
 class SpeakReply(BaseModel):
     audio: bytes = Field(repr=False)
     mime_type: str
+    cost_tnd: Decimal | None = Field(None, ge=0)      # parsed from the provider's cost header
+    balance_tnd: Decimal | None = Field(None, ge=0)   # parsed from the provider's balance header
 
 
 class SpeechAdapter(Protocol):
+    def check_speak(self, language: str, voice: str | None) -> None:
+        """Refuse a locale or a voice this provider cannot speak, with `client`, before any I/O."""
+
     def transcribe(self, call: TranscribeCall, budget: Budget) -> TranscribeReply: ...
 
     def speak(self, call: SpeakCall, budget: Budget) -> SpeakReply: ...

@@ -294,3 +294,24 @@ def test_payload_fields_are_not_in_model_repr():
     call = stt_call()
     assert "RIFF" not in repr(call)
     assert TEXT_MARKER not in repr(tts_call(text=TEXT_MARKER))
+
+
+# -- the pre-send check (#197) -------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("voice,language", [
+    (None, "ar-TN"), ("", "ar-TN"), ("Hedi", "ar-TN"), ("ar-TN-HediNeural", "ar-tn"),
+    ("ar-TN-HediNeural", "fr"),
+])
+def test_check_speak_rejects_bad_voice_without_io(voice, language):
+    http = Http(Response(200, b"RIFF"))
+    with pytest.raises(ProviderError) as exc:
+        adapter(http).check_speak(language, voice)
+    assert exc.value.kind == "client"
+    assert http.calls == []
+
+
+def test_check_speak_accepts_neural_voice():
+    http = Http()
+    adapter(http).check_speak("ar-TN", "ar-TN-HediNeural")  # no raise, no I/O
+    assert http.calls == []
