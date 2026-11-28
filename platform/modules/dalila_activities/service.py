@@ -3,11 +3,11 @@
 Tests monkeypatch the providers. Every public function imports its implementation lazily, so importing this module
 needs none of the later units.
 """
+from functools import lru_cache
 from pathlib import Path
 from threading import Lock
 from typing import TYPE_CHECKING, Any
 
-from kernel.db import get_engine
 from kernel.health import ModuleHealth
 from modules.dalila_activities.contract import (
     SCHEMA, Actor, ActivityAnswer, ActivityRow, Confirmation, ExtractionReport, NeighbourAnswer, NewRow,
@@ -23,8 +23,14 @@ _memory_lock = Lock()
 _vocabulary: Vocabulary | None = None
 
 
+@lru_cache(maxsize=1)
+def _engine() -> Any:
+    from modules.dalila_activities.adapters.sql import make_engine
+    return make_engine()
+
+
 def store() -> Any:
-    """The row store: one module-global memory store, or the SQL store on the shared engine."""
+    """The row store: one module-global memory store, or the SQL store on the module's own engine."""
     global _memory_store
     if get_settings().store == "memory":
         with _memory_lock:
@@ -33,7 +39,7 @@ def store() -> Any:
                 _memory_store = MemoryStore()
             return _memory_store
     from modules.dalila_activities.adapters.sql import SqlStore
-    return SqlStore(get_engine())
+    return SqlStore(_engine())
 
 
 def vocabulary() -> Vocabulary:
@@ -65,6 +71,7 @@ def _reset_for_tests() -> None:
         _memory_store = None
     _vocabulary = None
     get_settings.cache_clear()
+    _engine.cache_clear()
 
 
 def get_zone_table(zone_code: int) -> ZoneTable:
