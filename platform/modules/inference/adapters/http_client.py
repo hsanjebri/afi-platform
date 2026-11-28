@@ -30,6 +30,13 @@ _TOKEN = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$")
 _FORBIDDEN_VALUE_CHARS = ("\r", "\n", "\0")
 _OWN_HEADERS = frozenset({"host", "content-length", "connection", "transfer-encoding"})
 _RECV_SIZE = 65_536
+MAX_KEPT_HEADER_CHARS = 64
+
+
+def _kept_header(value: bytes) -> bool:
+    """A response header value worth keeping: short, ASCII, no CR, LF or NUL."""
+    return (len(value) <= MAX_KEPT_HEADER_CHARS and value.isascii()
+            and not any(c in value for c in (b"\r", b"\n", b"\0")))
 
 
 def _create_socket(family: int) -> socket.socket:
@@ -175,20 +182,28 @@ class _Connection:
 
 class _Response:
     def __init__(self, conn: _Connection, machine: h11.Connection, head: h11.Response, headbuf: bytearray,
-                 max_head_bytes: int, max_body_bytes: int):
+                 max_head_bytes: int, max_body_bytes: int, read_headers: frozenset[str] = frozenset()):
         self._conn = conn
         self._h11 = machine
         self._headbuf = headbuf
         self._max_head = max_head_bytes
         self._max_body = max_body_bytes
+        self._read_headers = frozenset(name.lower() for name in read_headers)
+        self._headers: dict[str, str] = {}
         self._eof = False
         self._finished = False
         self.status: int = head.status_code
         self.content_type: str | None = None
         for name, value in head.headers:
-            if name == b"content-type":
+            key = name.decode("latin-1").lower()
+            if key == "content-type" and self.content_type is None:
                 self.content_type = value.decode("latin-1")
-                break
+            if key in self._read_headers and key not in self._headers and _kept_header(value):
+                self._headers[key] = value.decode("ascii")
+
+    def header(self, name: str) -> str | None:
+        """A header named in `read_headers` on the request; None when absent, unwanted or unusable."""
+        return self._headers.get(name.lower())
 
     def _next_event(self):
         while True:
@@ -278,7 +293,7 @@ class GuardedHttpClient:
         self._max_body = max_body_bytes
 
     def post(self, url: str, headers: dict[str, str], body: bytes, budget: Budget, *,
-             require_local: bool) -> _Response:
+             require_local: bool, read_headers: frozenset[str] = frozenset()) -> _Response:
         scheme, host, port, target = self._parse(url)
         header_list = self._headers(host, port, scheme, headers, body)
         if budget.expired():
@@ -298,7 +313,7 @@ class GuardedHttpClient:
                 raise _error("client") from None
             conn.send_all(data)
             head, headbuf = self._read_head(conn, machine)
-            return _Response(conn, machine, head, headbuf, self._max_head, self._max_body)
+            return _Response(conn, machine, head, headbuf, self._max_head, self._max_body, read_headers)
         except BaseException as exc:
             conn.close()
             if isinstance(exc, ProviderError):

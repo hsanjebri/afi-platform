@@ -68,3 +68,41 @@ def test_unprefixed_env_aliases(env):
     assert s.azure_speech_key.get_secret_value() == FAKE_KEY
     env.setenv("INFERENCE_AZURE_SPEECH_REGION", "francecentral")
     assert load().azure_speech_region == "francecentral"
+
+
+# -- Tapra (#197) --------------------------------------------------------------------------------
+
+TAPRA_NAMES = ("INFERENCE_TAPRA_API_KEY", "TAPRA_API_KEY", "tapra_api_key")
+
+
+@pytest.fixture
+def tapra_env(env):
+    for name in TAPRA_NAMES:
+        env.delenv(name, raising=False)
+    return env
+
+
+def test_tapra_key_defaults_to_none(tapra_env):
+    assert load().tapra_api_key is None
+
+
+@pytest.mark.parametrize("blank", ["", "   "])
+@pytest.mark.parametrize("prefix", ["INFERENCE_", ""])
+def test_blank_tapra_key_is_none(tapra_env, blank, prefix):
+    tapra_env.setenv(f"{prefix}TAPRA_API_KEY", blank)
+    assert load().tapra_api_key is None
+
+
+def test_tapra_key_alias_read(tapra_env):
+    tapra_env.setenv("TAPRA_API_KEY", FAKE_KEY)
+    assert load().tapra_api_key.get_secret_value() == FAKE_KEY
+    tapra_env.setenv("INFERENCE_TAPRA_API_KEY", FAKE_KEY + "-2")
+    assert load().tapra_api_key.get_secret_value() == FAKE_KEY + "-2"
+
+
+def test_tapra_key_is_secret(tapra_env):
+    tapra_env.setenv("TAPRA_API_KEY", FAKE_KEY)
+    s = load()
+    top = Settings(_env_file=None)
+    for text in (repr(s), str(s), repr(top), repr(s.model_dump()), s.model_dump_json(), top.model_dump_json()):
+        assert FAKE_KEY not in text

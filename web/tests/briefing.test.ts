@@ -4,11 +4,14 @@ import { describe, expect, it } from "vitest";
 import {
   BRIEFING_ROLES,
   QUESTION_MAX,
+  RISK_ROLES,
+  RISK_TOPICS,
   SUGGESTIONS,
   SYNTHESIS_ROLES,
   briefingError,
   canBrief,
   canPrepareSynthesis,
+  canReadRisk,
   cleanQuestion,
   documentHref,
   isBriefingReply,
@@ -16,6 +19,7 @@ import {
   isSuggestionTopic,
   replyView,
   offersSynthesis,
+  suggestionsFor,
   synthesisError,
   type BriefingReply,
 } from "@/lib/briefing";
@@ -129,6 +133,46 @@ describe("roles", () => {
   it("only editors prepare the synthesis", () => {
     expect(canPrepareSynthesis(["committee_secretariat"])).toBe(true);
     expect(canPrepareSynthesis(["finance"])).toBe(false);
+  });
+});
+
+describe("risk gate (#162)", () => {
+  const contract = readFileSync(`${root}platform/modules/proc_assistant/contract.py`, "utf8");
+  const pySet = (name: string): string[] => {
+    const m = new RegExp(`${name}: frozenset\\[str\\] = frozenset\\(\\{([^}]*)\\}\\)`).exec(contract);
+    expect(m, `${name} missing from proc_assistant/contract.py`).not.toBeNull();
+    return [...m![1].matchAll(/"([a-z_]+)"/g)].map((x) => x[1]);
+  };
+
+  it("RISK_ROLES mirrors RISK_READERS of the backend; the risk suggestions are in RISK_TOPICS", () => {
+    expect([...RISK_ROLES].sort()).toEqual(["committee_secretariat", "director_general", "procurement_officer"]);
+    expect([...RISK_ROLES].sort()).toEqual(pySet("RISK_READERS").sort());
+    for (const topic of RISK_TOPICS) expect(pySet("RISK_TOPICS")).toContain(topic);
+    expect(SUGGESTIONS.filter((s) => !RISK_TOPICS.includes(s.topic)).map((s) => s.topic)).toEqual(["alerts", "portfolio"]);
+  });
+
+  it.each([
+    ["procurement_officer", true],
+    ["committee_secretariat", true],
+    ["director_general", true],
+    ["evaluation_member", false],
+    ["technical", false],
+    ["finance", false],
+  ] as const)("canReadRisk(%s) is %s", (role, expected) => {
+    expect(canReadRisk([role])).toBe(expected);
+  });
+
+  it("canReadRisk boundaries: no role, a mixed account, a role that does not read", () => {
+    expect(canReadRisk([])).toBe(false);
+    expect(canReadRisk(["finance", "director_general"])).toBe(true);
+    expect(canReadRisk(["legal_admin"])).toBe(false);
+  });
+
+  it("suggestionsFor hides at_risk and save_all from non-readers only", () => {
+    expect(suggestionsFor(["finance"]).map((s) => s.topic)).toEqual(["alerts", "portfolio"]);
+    expect(suggestionsFor([]).map((s) => s.topic)).toEqual(["alerts", "portfolio"]);
+    expect(suggestionsFor(["director_general"])).toEqual(SUGGESTIONS);
+    expect(suggestionsFor(["director_general"])).toHaveLength(4);
   });
 });
 

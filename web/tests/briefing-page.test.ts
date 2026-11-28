@@ -12,6 +12,12 @@ vi.mock("next-intl/server", () => ({
   getTranslations: async () => (key: string) => key,
 }));
 
+// the form is a client component that needs the intl context: the page test only reads the props it receives
+vi.mock("@/app/[locale]/(rassed)/rassed/briefing/briefing-form", () => ({
+  BriefingForm: (props: { canReadRisk: boolean; canPrepare: boolean }) =>
+    createElement("div", { "data-risk": String(props.canReadRisk), "data-prepare": String(props.canPrepare) }),
+}));
+
 import Page from "@/app/[locale]/(rassed)/rassed/briefing/page";
 
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), "utf8");
@@ -45,11 +51,37 @@ describe("briefing page role gate", () => {
   });
 });
 
+describe("briefing page lede by role (#162)", () => {
+  it("a role outside RISK_READERS reads the lede without risk", async () => {
+    session.user = { id: 2, roles: ["finance"] };
+    const html = await render();
+    expect(html).toContain("ledeNoRisk");
+    expect(html).not.toMatch(/>lede</);
+    expect(html).toContain('data-risk="false"');
+  });
+
+  it("a RISK_READERS role reads the full lede", async () => {
+    session.user = { id: 3, roles: ["director_general"] };
+    const html = await render();
+    expect(html).toMatch(/>lede</);
+    expect(html).not.toContain("ledeNoRisk");
+    expect(html).toContain('data-risk="true"');
+  });
+
+  it("a mixed account reads the full lede", async () => {
+    session.user = { id: 4, roles: ["finance", "director_general"] };
+    const html = await render();
+    expect(html).not.toContain("ledeNoRisk");
+    expect(html).toContain('data-risk="true"');
+  });
+});
+
 describe("briefing sources", () => {
   it("the page gates on canBrief and renders notAllowed", () => {
     expect(page).toContain("canBrief(user.roles)");
     expect(page).toContain('t("notAllowed")');
     expect(page).toContain("canPrepare={canPrepareSynthesis(user.roles)}");
+    expect(page).toContain("canReadRisk={readsRisk}");
     expect(page).toContain('t("humansDecide")');
   });
 

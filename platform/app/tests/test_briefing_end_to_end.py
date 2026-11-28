@@ -216,7 +216,7 @@ def agent_messages(rt) -> list[str]:
 def test_token_numbering_summary_first_then_lines(harness, world):
     rt = scripted(harness, f"reply:{ROUTE_LETTER['at_risk']}", good_draft())
     with use_runtime(rt):
-        reply = run_agent(briefing.build_spec("fr"), AgentRequest(
+        reply = run_agent(briefing.build_spec("fr", can_read_risk=True), AgentRequest(
             question=QUESTION, language="fr", level="confidential", context={"language": "fr"}))
     summary, lines = lines_of()
     assert reply.outcome == "answered"
@@ -451,14 +451,69 @@ def test_reminder_through_the_api_is_pending(monkeypatch, stored_alert):
 
 
 def test_reading_role_gets_briefing_but_not_reminder(harness, world, monkeypatch, stored_alert):
-    rt = scripted(harness, f"reply:{ROUTE_LETTER['at_risk']}", good_draft())
+    rt = scripted(harness, "reply:Voici la situation.\n⟦F1⟧\nÀ suivre.")
     client, _ = signed_in_client(app, monkeypatch, ["finance"])
     with use_runtime(rt):
-        answer = client.post("/assistant/briefing", json={"question": QUESTION})
+        answer = client.post("/assistant/briefing", json={"topic": "portfolio"})
     assert answer.status_code == 200 and answer.json()["outcome"] == "answered"
     refused = client.post("/assistant/briefing", json={"reminder_alert_id": stored_alert})
     assert refused.status_code == 403
     assert drafts.list_drafts() == []
+
+
+# ---- the risk gate (#162) ---------------------------------------------------------------------------------------
+def non_reader_letter(route):
+    """The router letter of a route in the spec a role outside RISK_READERS gets: letters shift with the gate."""
+    names = [r.name for r in briefing.build_spec("fr", can_read_risk=False).routes]
+    return chr(ord("A") + names.index(route))
+
+
+def test_non_reader_at_risk_question_is_reserved(harness, at_risk_world, monkeypatch):
+    rt = scripted(harness, f"reply:{non_reader_letter('risk_reserved')}")
+    client, _ = signed_in_client(app, monkeypatch, ["finance"])
+    with use_runtime(rt):
+        r = client.post("/assistant/briefing", json={"question": QUESTION})
+    body = r.json()
+    assert r.status_code == 200
+    assert (body["outcome"], body["route"], body["model_written"]) == ("out_of_scope", "risk_reserved", False)
+    assert body["text"] == briefing.RISK_RESERVED["fr"]
+    assert not re.search(r"risque \d+ ?%", body["text"]) and "62" not in body["text"]
+    assert not [step for step in body["trace"] if step["node"] == "call_tools"]
+    rt.meter.flush(2.0)
+    assert {row.task for row in rt.test_sink.rows} == {TASKS[0]}  # the route decision only: no draft, no tool view
+
+
+@pytest.mark.parametrize("topic", ["at_risk", "tender", "save_tender", "save_all", "what_if", "schedule"])
+def test_non_reader_topic_needs_no_model(harness, at_risk_world, monkeypatch, topic):
+    rt = scripted(harness)  # no scripted turn: any model call fails the test below
+    client, _ = signed_in_client(app, monkeypatch, ["finance"])
+    with use_runtime(rt):
+        r = client.post("/assistant/briefing", json={"topic": topic})
+    body = r.json()
+    assert r.status_code == 200
+    assert (body["outcome"], body["route"], body["text"]) == ("out_of_scope", "risk_reserved",
+                                                              briefing.RISK_RESERVED["fr"])
+    assert rt.test_adapter.sent == []
+    rt.meter.flush(2.0)
+    assert rt.test_sink.rows == []
+
+
+def test_reader_at_risk_question_still_answered(harness, at_risk_world, monkeypatch):
+    rt = scripted(harness, f"reply:{ROUTE_LETTER['at_risk']}", good_draft())
+    client, _ = signed_in_client(app, monkeypatch, ["director_general"])
+    with use_runtime(rt):
+        r = client.post("/assistant/briefing", json={"question": QUESTION})
+    body = r.json()
+    assert r.status_code == 200 and (body["outcome"], body["route"]) == ("answered", "at_risk")
+    assert "risque 62 % (simulé)" in body["text"] and "risque 81 % (simulé)" in body["text"]
+
+
+def test_role_combination_reaches_risk_when_one_role_reads(harness, at_risk_world, monkeypatch):
+    rt = scripted(harness, f"reply:{ROUTE_LETTER['at_risk']}", good_draft())
+    client, _ = signed_in_client(app, monkeypatch, ["finance", "director_general"])
+    with use_runtime(rt):
+        body = client.post("/assistant/briefing", json={"question": QUESTION}).json()
+    assert (body["outcome"], body["route"]) == ("answered", "at_risk")
 
 
 @pytest.mark.parametrize("question", ["   ", "\n\t ", "\u200b\u200b", "\u00a0\u2003", "\ufeff \u200f"])

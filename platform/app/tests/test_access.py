@@ -52,8 +52,12 @@ DALILA_ACTIVITIES_ROUTES = [
     ("POST", "/dalila/activities/rows/edit"), ("POST", "/dalila/activities/rows/reject"),
     ("POST", "/dalila/activities/zone/confirm"),
 ]
+DALILA_MAP_ROUTES = [
+    ("GET", "/dalila/zones"), ("GET", "/dalila/zones/{zone_code}"), ("GET", "/dalila/zones/{zone_code}/lots"),
+    ("GET", "/dalila/lots/{lot_id}"),
+]
 SAMPLE_PARAMS = {"n": "1", "lot_id": "1.1", "alert_id": "abc", "event_id": "abc", "draft_id": "999", "ref": "S-404",
-                 "text_id": "fictif-x", "article": "1", "item_id": "999", "document_id": "999"}
+                 "text_id": "fictif-x", "article": "1", "item_id": "999", "document_id": "999", "zone_code": "999"}
 GUARDED = sorted(key for key, rule in POLICY.items() if rule != PUBLIC)
 NON_PUBLIC_NON_ADMIN = [key for key in GUARDED if key[1] not in ("/auth/me", "/auth/logout")]
 
@@ -68,7 +72,7 @@ def test_policy_covers_every_route_exactly():
     assert set(found) == set(POLICY) and len(found) == len(set(found))
     assert set(BUSINESS_ROUTES + IDENTITY_ROUTES + AUDIT_ROUTES + DRAFT_ROUTES + EXECUTION_ROUTES + LEGAL_ROUTES
                + ASSISTANT_ROUTES + WATCH_ROUTES + DALILA_SOURCES_ROUTES
-               + DALILA_ACTIVITIES_ROUTES) <= set(found)
+               + DALILA_ACTIVITIES_ROUTES + DALILA_MAP_ROUTES) <= set(found)
     assert {k for k in POLICY if k[1].startswith("/health/")} == {("GET", f"/health/{m}") for m in MODULES}
     assert _leaves(app.routes) <= {"/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc"}
 
@@ -203,6 +207,10 @@ LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("POST", "/dalila/activities/rows/edit"): frozenset({"dalila_admin"}),
     ("POST", "/dalila/activities/rows/reject"): frozenset({"dalila_admin"}),
     ("POST", "/dalila/activities/zone/confirm"): frozenset({"dalila_admin"}),
+    ("GET", "/dalila/zones"): frozenset({"dalila_admin", "afi_agent"}),
+    ("GET", "/dalila/zones/{zone_code}"): frozenset({"dalila_admin", "afi_agent"}),
+    ("GET", "/dalila/zones/{zone_code}/lots"): frozenset({"dalila_admin", "afi_agent"}),
+    ("GET", "/dalila/lots/{lot_id}"): frozenset({"dalila_admin", "afi_agent"}),
     ("POST", "/auth/login"): "public",
     ("POST", "/auth/invitations/accept"): "public",
     ("GET", "/auth/me"): "any_session",
@@ -272,11 +280,7 @@ LITERAL_ROLE_ROUTES = [
 
 def test_literal_matrix_equals_policy():
     assert set(ROLES) == _ALL_BUSINESS | {"super_admin"}
-    # 23 public: "/", "/health", "/ready", 22 modules; then the briefing: 1; then tender location (#51): 2,
-    # plan matching (#52): 3; regulatory watch: 2 routes; dalila sources: 5; legal assistant: 1; dalila activities:
-    # 7 routes and its public health route; dalila ontology, dalila semantic and ocr: their public health route;
-    # the Dalila guided conversation: its public health route, its turn, its resume and its forget
-    assert len(LITERAL_MATRIX) == 22 + 1 + 2 + 2 + 1 + 6 + 2 + 6 + 1 + 2 + 10 + 5 + 2 + 3 + 3 + 1 + 2 + 5 + 1 + 7 + 1 + 1 + 1 + 2 + 1 + 1 + 1 + 3 + 1  # tracking export: 1; legal corpus: 3 read routes; Rassed dashboard: 1 read route; conversation reset: 1; execution analysis (#159): 2; dalila semantic and ocr health: 1 each
+    assert len(LITERAL_MATRIX) == len(POLICY) == 100  # main (#30 conversation, #198 dalila map) + tracking export (#64)
     assert set(LITERAL_MATRIX) == set(POLICY)
     for key, expected in LITERAL_MATRIX.items():
         assert POLICY[key] == expected, key

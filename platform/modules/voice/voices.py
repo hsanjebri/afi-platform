@@ -1,6 +1,7 @@
 """voice table: the speech voice for each detected language, with per-product overrides.
 
-A language with no voice has no entry. A product override replaces the shared voice for that language only.
+A language with no voice has no entry. A product override replaces the shared voice for that language only,
+including its provider-specific voices: an override that names one provider repeats the whole dictionary.
 """
 from pathlib import Path
 from typing import Literal, get_args
@@ -8,6 +9,7 @@ from typing import Literal, get_args
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
+from modules.inference.contract import Provider, ProviderVoice
 from modules.language.contract import LanguageCode
 
 DEFAULT_VOICES_FILE = Path(__file__).with_name("voices.yaml")
@@ -22,6 +24,8 @@ class VoiceChoice(BaseModel):
 
     locale: str = Field(pattern=LOCALE_PATTERN)
     voice: str = Field(pattern=VOICE_PATTERN)
+    # A fallback provider's own voice name, e.g. {tapra: youssef}; the primary model receives `voice`.
+    provider_voices: dict[Provider, ProviderVoice] = Field(default_factory=dict)
 
 
 def load_voices(path: Path | None = None, product: Product | None = None) -> dict[str, VoiceChoice]:

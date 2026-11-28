@@ -2,6 +2,7 @@
 store. Assertions are about what the tender port was asked for and what the store holds, not about the memory module's
 own return values. Every tender, article, name and amount here is invented."""
 from dataclasses import replace
+from decimal import Decimal
 from datetime import datetime
 
 import pytest
@@ -15,6 +16,7 @@ from modules.proc_conversation.contract import ConversationState
 from modules.proc_conversation.store import MemoryConversationStore
 from modules.proc_legal_assistant import service
 from modules.proc_legal_assistant.ports import default_ports
+from modules.proc_legal_assistant.texts import fmt_amount
 
 URL = "/assistant/ask"
 RESET = "/assistant/conversations/reset"
@@ -117,6 +119,16 @@ def test_three_turn_dialogue_ar(repo, asked):
     assert all(r["outcome"] == "answered" and r["language"] == "ar" for r in (first, second, third))
     assert asked == [12, 12, 15]
     assert _state(cid, user) == ConversationState(tender=15, article="50", sections=("tender", "article"))
+
+
+def test_arabizi_procedure_question_through_api(repo, asked):
+    """An arabizi question reaches the procedure route with the exact amount and is answered in Arabic."""
+    client, _ = _signed_in(repo)
+    reply = _ask(client, "chnowa el procedure mta3 safka ta3 achghal b 350 alf dinar?", language="fr")
+    assert reply["outcome"] == "answered" and "procedure" in reply["sections"] and reply["language"] == "ar"
+    amount = next(s for s in reply["sentences"] if s["kind"] == "amount")
+    assert fmt_amount(Decimal("350000"), "ar") in amount["text"]
+    assert asked == []  # 350 and 350000 are amounts: no tender was looked up
 
 
 def test_nature_dialogue_fr(repo, asked):

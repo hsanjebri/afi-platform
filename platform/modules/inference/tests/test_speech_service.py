@@ -2,17 +2,24 @@
 `azure` provider. Audio bytes and texts are generated here; fake values only, no network."""
 import hashlib
 import hmac
+import io
 import json
 import logging
 import time
+import wave
 from contextlib import contextmanager
+from decimal import Decimal
 
 import pytest
+from pydantic import SecretStr
 
 from kernel.config import InferenceSettings, Settings
 from modules.inference import service
-from modules.inference.adapters.base import Budget
+from modules.inference.adapters.azure_speech import AzureSpeechAdapter
+from modules.inference.adapters.base import Budget, SpeakReply
 from modules.inference.adapters.fake import FakeAdapter
+from modules.inference.adapters.http_client import GuardedHttpClient
+from modules.inference.adapters.tapra_speech import TapraSpeechAdapter
 from modules.inference.cache import MemoryCache
 from modules.inference.contract import (
     NoModelAvailable,
@@ -26,6 +33,7 @@ from modules.inference.contract import (
 from modules.inference.meter import AsyncMeter, MemorySink
 from modules.inference.protection import Built, request_sources
 from modules.inference.runtime import build_runtime, shutdown, use_runtime
+from modules.inference.tests.fake_http_server import FakeHTTPServer, Respond
 from modules.inference.tests.guards_double import TEST_KEY, MemoryGuards, SpyGuards
 from modules.inference.tests.helpers import write_registry
 
@@ -54,15 +62,16 @@ def _tasks():
 class Speech:
     """A runtime for one test: the registry, the fake speech adapter, the guards, the meter sink."""
 
-    def __init__(self, tmp_path, script, guards, cache, adapter, **settings_kw):
-        path = write_registry(tmp_path, _models(), _tasks())
+    def __init__(self, tmp_path, script, guards, cache, adapter, *, models=None, tasks=None, adapters=None,
+                 **settings_kw):
+        path = write_registry(tmp_path, models or _models(), tasks or _tasks())
         settings = Settings(_env_file=None, inference=InferenceSettings(
             _env_file=None, registry_file=path, allow_fake=True, meter="memory", cache_enabled=False, **settings_kw))
         self.adapter = adapter or FakeAdapter(script)
         self.guards = guards
         self.sink = MemorySink()
-        self.rt = build_runtime(settings, adapters={"azure": self.adapter}, guards=guards, cache=cache,
-                                meter=AsyncMeter(self.sink, flush_interval_s=0.05))
+        self.rt = build_runtime(settings, adapters=adapters if adapters is not None else {"azure": self.adapter},
+                                guards=guards, cache=cache, meter=AsyncMeter(self.sink, flush_interval_s=0.05))
 
     def rows(self):
         self.rt.meter.flush(2.0)
@@ -70,8 +79,10 @@ class Speech:
 
 
 @contextmanager
-def speech_runtime(tmp_path, *, script=None, guards=None, cache=None, adapter=None, **settings_kw):
-    world = Speech(tmp_path, script, guards or MemoryGuards(), cache, adapter, **settings_kw)
+def speech_runtime(tmp_path, *, script=None, guards=None, cache=None, adapter=None, models=None, tasks=None,
+                   adapters=None, **settings_kw):
+    world = Speech(tmp_path, script, guards or MemoryGuards(), cache, adapter, models=models, tasks=tasks,
+                   adapters=adapters, **settings_kw)
     try:
         with use_runtime(world.rt):
             yield world
@@ -499,3 +510,246 @@ def test_unlabelled_audio_reaches_neither_engine(tmp_path):
     finally:
         shutdown(rt, timeout_s=0.5)
     assert http.calls == [] and azure.received == [] and guards.records == []
+# -- the Tapra derja fallback (#197) -------------------------------------------------------------
+
+TAPRA_KEY = "tapra_sk_live_fake_0123456789"
+DERJA = "Aslema, el marché elli fi khatar hedha houwa."
+
+
+def _fallback_models(name: str = "tapra-name"):
+    return [*_models(), {"id": "tapra.tts", "provider": "tapra", "name": name, "clearance": "internal",
+                         "operations": ["speak"], "enabled": True}]
+
+
+def _fallback_tasks():
+    return [{"task": "voice.transcribe", "operation": "transcribe", "priority": "live", "model": "azure.stt"},
+            {"task": "voice.speak", "operation": "speak", "priority": "live", "model": "azure.tts",
+             "fallbacks": ["tapra.tts"]}]
+
+
+def derja_tts(**kw):
+    """A derja reply: the Azure voice for the primary model, the Tapra voice for the fallback."""
+    kw.setdefault("language", "ar-TN")
+    kw.setdefault("voice", "ar-TN-HediNeural")
+    kw.setdefault("provider_voices", {"tapra": "youssef"})
+    kw.setdefault("level", "internal")
+    kw.setdefault("text", DERJA)
+    return SpeakRequest(task="voice.speak", **kw)
+
+
+def azure_down() -> FakeAdapter:
+    return FakeAdapter({"tts-name": ["fail:not_configured"]})
+
+
+def silent_wav() -> bytes:
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(16000)
+        out.writeframes(b"\x00\x00" * 1600)
+    return buffer.getvalue()
+
+
+def multipart_fields(request) -> dict[str, str]:
+    boundary = request.headers["content-type"].split("boundary=", 1)[1]
+    fields: dict[str, str] = {}
+    for part in request.body.split(b"--" + boundary.encode("ascii")):
+        part = part.strip(b"\r\n")
+        if not part or part == b"--":
+            continue
+        head, _, value = part.partition(b"\r\n\r\n")
+        name = head.split(b'name="', 1)[1].split(b'"', 1)[0].decode("ascii")
+        fields[name] = value.decode("utf-8")
+    return fields
+
+
+class CostlyTapra(FakeAdapter):
+    """The fake Tapra adapter, reporting the two dinar headers as the real one does."""
+
+    def speak(self, call, budget):
+        base = super().speak(call, budget)
+        return base.model_copy(update={"cost_tnd": Decimal("0.034"), "balance_tnd": Decimal("1.966")})
+
+
+def test_azure_unconfigured_is_served_by_tapra_with_fallback_used(tmp_path):
+    tapra = RecordingAdapter()
+    with speech_runtime(tmp_path, models=_fallback_models(), tasks=_fallback_tasks(),
+                        adapters={"azure": azure_down(), "tapra": tapra}) as world:
+        result = speak(derja_tts())
+        rows = world.rows()
+    assert result.usage.provider == "tapra" and result.usage.model == "tapra.tts"
+    assert result.usage.fallback_used is True
+    assert [c[0] for c in tapra.calls] == ["speak"]
+    assert [(r.model, r.outcome, r.error_kind) for r in rows] == [
+        ("azure.tts", "failed", "not_configured"), ("tapra.tts", "ok", None)]
+
+
+def test_tapra_attempt_writes_egress_record(tmp_path):
+    guards = SpyGuards()
+    with speech_runtime(tmp_path, models=_fallback_models(), tasks=_fallback_tasks(), guards=guards,
+                        adapters={"azure": azure_down(), "tapra": RecordingAdapter()}):
+        speak(derja_tts())
+    tapra_records = [r for r in guards.records if r.model == "tapra.tts"]
+    assert len(tapra_records) == 1
+    (record,) = tapra_records
+    assert (record.provider, record.task, record.level) == ("tapra", "voice.speak", "internal")
+    assert DERJA not in record.model_dump_json()
+
+
+def test_tapra_receives_provider_voice_not_azure_name(tmp_path):
+    tapra = RecordingAdapter()
+    with speech_runtime(tmp_path, models=_fallback_models(), tasks=_fallback_tasks(),
+                        adapters={"azure": azure_down(), "tapra": tapra}):
+        speak(derja_tts(provider_voices={"tapra": "zeineb"}))
+    call = tapra.received[0]
+    assert (call.text, call.language, call.voice) == (DERJA, "ar-TN", "zeineb")
+
+
+def test_azure_still_receives_azure_voice(tmp_path):
+    azure = RecordingAdapter()
+    with speech_runtime(tmp_path, models=_fallback_models(), tasks=_fallback_tasks(),
+                        adapters={"azure": azure, "tapra": RecordingAdapter()}):
+        speak(tts())
+    assert [(c.text, c.language, c.voice) for c in azure.received] == [(SPOKEN, "fr-FR", "fr-FR-FakeNeural")]
+
+
+class NoHttp:
+    """An HTTP client that would fail the test if the adapter reached it."""
+
+    def __init__(self):
+        self.calls = []
+
+    def post(self, *args, **kwargs):
+        self.calls.append((args, kwargs))
+        raise AssertionError("the Tapra adapter sent a request")
+
+
+def test_check_speak_refusal_writes_no_egress_and_no_send(tmp_path):
+    guards = SpyGuards()
+    http = NoHttp()
+    tapra = TapraSpeechAdapter(SecretStr(TAPRA_KEY), http)
+    with speech_runtime(tmp_path, models=_fallback_models(), tasks=_fallback_tasks(), guards=guards,
+                        adapters={"azure": azure_down(), "tapra": tapra}) as world:
+        with pytest.raises(NoModelAvailable) as err:
+            speak(tts(provider_voices={"tapra": "youssef"}))
+        rows = world.rows()
+    assert http.calls == [] and tapra  # no Tapra send
+    assert [r.model for r in guards.records] == ["azure.tts"]  # the failed Azure attempt only
+    failed = [r for r in rows if r.outcome == "failed"]
+    assert [(r.model, r.error_kind) for r in failed] == [("azure.tts", "not_configured"), ("tapra.tts", "client")]
+    assert "client" in str(err.value)
+
+
+def test_confidential_level_is_policy_blocked_no_tapra_send(tmp_path):
+    guards = SpyGuards()
+    tapra = RecordingAdapter()
+    with speech_runtime(tmp_path, models=_fallback_models(), tasks=_fallback_tasks(), guards=guards,
+                        adapters={"azure": azure_down(), "tapra": tapra}):
+        with pytest.raises(PolicyBlocked) as err:
+            speak(derja_tts(level="confidential"))
+    assert err.value.level == "confidential"
+    assert tapra.calls == [] and guards.records == []
+
+
+def test_unlabelled_level_follows_effective_level(tmp_path):
+    tapra = RecordingAdapter()
+    with speech_runtime(tmp_path, models=_fallback_models(), tasks=_fallback_tasks(),
+                        adapters={"azure": azure_down(), "tapra": tapra}):
+        with pytest.raises(PolicyBlocked) as err:
+            speak(derja_tts(level=None))
+    assert err.value.level == "confidential" and tapra.calls == []
+
+
+def test_amount_in_reply_scan_refused_on_both_models_no_send(tmp_path):
+    guards = SpyGuards()
+    tapra = RecordingAdapter()
+    with speech_runtime(tmp_path, models=_fallback_models(), tasks=_fallback_tasks(), guards=guards,
+                        adapters={"azure": azure_down(), "tapra": tapra}):
+        with pytest.raises(PolicyBlocked) as err:
+            speak(derja_tts(text=DINAR_TEXT))
+    assert err.value.level == "confidential"
+    assert DINAR_TEXT in guards.scanned and tapra.calls == [] and guards.records == []
+
+
+def test_speak_cost_metric_logged_as_numbers_without_text(tmp_path, caplog):
+    caplog.set_level(logging.DEBUG, logger="modules.inference.metrics")
+    with speech_runtime(tmp_path, models=_fallback_models(), tasks=_fallback_tasks(),
+                        adapters={"azure": azure_down(), "tapra": CostlyTapra()}):
+        speak(derja_tts())
+    metrics = [r.getMessage() for r in caplog.records if r.name == "modules.inference.metrics"]
+    assert len(metrics) == 1
+    (line,) = metrics
+    assert line.startswith("speak_cost task=voice.speak model=tapra.tts")
+    assert "cost_tnd=0.034" in line and "balance_tnd=1.966" in line
+    assert DERJA not in line and "youssef" not in line
+
+
+def test_speak_cost_metric_reaches_stderr_with_no_logging_configured(tmp_path, capsys):
+    """api and worker configure no logging: the root stays at WARNING with no handler, so the metric
+    channel itself must emit the line; no test-installed handler may be what makes it visible."""
+    root = logging.getLogger()
+    previous_level = root.level
+    root.setLevel(logging.WARNING)  # the interpreter default, which nothing overrides in api or worker
+    try:
+        with speech_runtime(tmp_path, models=_fallback_models(), tasks=_fallback_tasks(),
+                            adapters={"azure": azure_down(), "tapra": CostlyTapra()}):
+            speak(derja_tts())
+    finally:
+        root.setLevel(previous_level)
+    err = capsys.readouterr().err
+    assert "speak_cost task=voice.speak model=tapra.tts" in err
+    assert "cost_tnd=0.034" in err and "balance_tnd=1.966" in err
+
+
+def test_charged_unusable_wav_still_logs_the_cost_metric(tmp_path, caplog):
+    """Tapra bills a 2xx even when the WAV is malformed: the cost line must survive the failure."""
+    caplog.set_level(logging.DEBUG, logger="modules.inference.metrics")
+    headers = [("X-Tapra-Cost-Tnd", "0.034"), ("X-Tapra-Balance-Tnd", "1.966")]
+    with FakeHTTPServer(Respond(200, headers, b"RIFF not a wav")) as server:
+        http = GuardedHttpClient(is_local=lambda host, addresses: True)
+        tapra = TapraSpeechAdapter(SecretStr(TAPRA_KEY), http, base_url=server.url)
+        with speech_runtime(tmp_path, models=_fallback_models("tapra-speak-v1"), tasks=_fallback_tasks(),
+                            adapters={"azure": azure_down(), "tapra": tapra}) as world:
+            with pytest.raises(NoModelAvailable):
+                speak(derja_tts())
+            rows = world.rows()
+    lines = [r.getMessage() for r in caplog.records if r.name == "modules.inference.metrics"]
+    assert any("speak_cost task=voice.speak model=tapra.tts" in line and "cost_tnd=0.034" in line
+               and "balance_tnd=1.966" in line for line in lines)
+    assert [r.error_kind for r in rows if r.outcome == "failed"] == ["not_configured", "invalid_response"]
+
+
+def test_tapra_quota_with_azure_down_is_no_model_available(tmp_path):
+    tapra = FakeAdapter({"tapra-name": ["fail:quota"]})
+    with speech_runtime(tmp_path, models=_fallback_models(), tasks=_fallback_tasks(),
+                        adapters={"azure": azure_down(), "tapra": tapra}) as world:
+        with pytest.raises(NoModelAvailable) as err:
+            speak(derja_tts())
+        rows = world.rows()
+    assert "quota" in str(err.value)
+    assert [r.error_kind for r in rows if r.outcome == "failed"] == ["not_configured", "quota"]
+
+
+def test_done_when_derja_reply_spoken_by_tapra_with_azure_off(tmp_path, caplog):
+    caplog.set_level(logging.DEBUG, logger="modules.inference.metrics")
+    audio = silent_wav()
+    headers = [("X-Tapra-Cost-Tnd", "0.034"), ("X-Tapra-Balance-Tnd", "1.966")]
+    guards = MemoryGuards()
+    with FakeHTTPServer(Respond(200, headers, audio)) as server:
+        http = GuardedHttpClient(is_local=lambda host, addresses: True)
+        azure = AzureSpeechAdapter(None, http, None)  # no region, no key: Azure is off
+        tapra = TapraSpeechAdapter(SecretStr(TAPRA_KEY), http, base_url=server.url)
+        with speech_runtime(tmp_path, models=_fallback_models("tapra-speak-v1"), tasks=_fallback_tasks(),
+                            guards=guards, adapters={"azure": azure, "tapra": tapra}):
+            result = speak(derja_tts())
+    assert result.audio == audio and result.mime_type == "audio/wav"
+    assert (result.usage.provider, result.usage.model, result.usage.fallback_used) == ("tapra", "tapra.tts", True)
+    fields = multipart_fields(server.requests[0])
+    assert (fields["voice"], fields["language"], fields["model"], fields["input"]) == (
+        "youssef", "aeb", "tapra-speak-v1", DERJA)
+    tapra_records = [r for r in guards.records if r.model == "tapra.tts"]
+    assert len(tapra_records) == 1 and tapra_records[0].provider == "tapra"
+    lines = [r.getMessage() for r in caplog.records if r.name == "modules.inference.metrics"]
+    assert any("speak_cost" in line and "cost_tnd=0.034" in line and "balance_tnd=1.966" in line
+               for line in lines)

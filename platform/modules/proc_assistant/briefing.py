@@ -10,7 +10,7 @@ from pydantic import BaseModel
 
 from modules.agent.contract import AgentSpec, Route, ToolSpec
 from modules.proc_assistant import tools
-from modules.proc_assistant.contract import BriefingTopic, ReplyLanguage
+from modules.proc_assistant.contract import RISK_TOPICS, BriefingTopic, ReplyLanguage
 from modules.proc_assistant.tools import BriefingOutput, ContextOnly, ExecutionInput, TenderInput, WhatIfInput
 
 # The execution route reads its figures from the context, filled by code from the question (#159)
@@ -171,6 +171,23 @@ OUT_OF_SCOPE = {
            "it presents the status of the tenders, their risks, the alerts and the possible actions."),
 }
 
+# Fixed reply of a role outside RISK_READERS asking for risk or a decision-model output (#162): no figure, no tool.
+RISK_RESERVED = {
+    "fr": ("Les indicateurs de risque et les simulations d'aide à la décision sont réservés aux profils de "
+           "planification (direction générale, achats, secrétariat de commission). Je peux répondre sur les "
+           "alertes, le portefeuille ou l'exécution des marchés."),
+    "ar": ("مؤشرات المخاطر وسيناريوهات المساعدة على القرار مخصصة لأصحاب صفة التخطيط "
+           "(الإدارة العامة والمشتريات وكتابة اللجان). يمكنني الجواب عن التنبيهات أو المحفظة أو تنفيذ الصفقات."),
+    "en": ("Risk indicators and decision-support simulations are reserved to the planning profiles "
+           "(director general, procurement, commission secretariat). I can answer about the alerts, "
+           "the portfolio or the execution of tenders."),
+}
+RISK_RESERVED_ROUTE = "risk_reserved"
+_RISK_RESERVED_DESCRIPTION = (
+    "Questions sur le risque des marchés ou des lots, les lots à risque, la situation d'un marché précis, "
+    "ce qu'il faut faire pour sauver un marché, la simulation d'une durée d'évaluation ou le calendrier des "
+    "commissions d'évaluation.")
+
 TEXTS: dict[str, dict[str, str]] = {
     "fallback_header": {
         "fr": "Je n'ai pas pu rédiger une réponse fiable. Voici les éléments établis par le code :",
@@ -258,16 +275,29 @@ def _system_prompt(reply_language: str) -> str:
     raise ValueError("unknown reply language")
 
 
-def build_spec(reply_language: ReplyLanguage, topic: BriefingTopic | None = None) -> AgentSpec:
+def build_spec(reply_language: ReplyLanguage, topic: BriefingTopic | None = None, *,
+               can_read_risk: bool = False) -> AgentSpec:
     """The briefing agent. `reply_language` is `fr`, `ar`, `en` or `aeb` (Tunisian prompt, graph language `ar`).
-    With a `topic`, the spec holds only that route, so code routes without a model."""
+    With a `topic`, the spec holds only that route, so code routes without a model.
+
+    `can_read_risk` is False by default (fail closed): the six risk and decision-model routes and tools are then
+    left out, and a question or topic about them reaches the fixed `risk_reserved` reply instead (#162)."""
     if reply_language not in get_args(ReplyLanguage):
         raise ValueError("unknown reply language")
     if topic is not None and topic not in _ROUTE_ORDER:
         raise ValueError("unknown topic")
     specs = _tool_specs()
-    topics = [topic] if topic is not None else list(_ROUTE_ORDER)
-    routes = [Route(name=t, description=_ROUTE_DESCRIPTIONS[t], tools=[specs[t].name]) for t in topics]
+    reserved = Route(name=RISK_RESERVED_ROUTE, description=_RISK_RESERVED_DESCRIPTION, reply=RISK_RESERVED)
+    if can_read_risk:
+        topics = [topic] if topic is not None else list(_ROUTE_ORDER)
+        routes = [Route(name=t, description=_ROUTE_DESCRIPTIONS[t], tools=[specs[t].name]) for t in topics]
+    elif topic in RISK_TOPICS:
+        topics, routes = [], [reserved]
+    else:
+        topics = [topic] if topic is not None else [t for t in _ROUTE_ORDER if t not in RISK_TOPICS]
+        routes = [Route(name=t, description=_ROUTE_DESCRIPTIONS[t], tools=[specs[t].name]) for t in topics]
+        if topic is None:
+            routes.append(reserved)
     if topic is None:
         routes.append(Route(
             name="reminder_help",

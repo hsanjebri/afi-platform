@@ -16,6 +16,7 @@ from modules.audit.adapters.http import router as audit_router
 from modules.dalila_activities.adapters.http import router as activities_router
 from modules.dalila_conversation.adapters.http import router as dalila_conversation_router
 from modules.dalila_sources.adapters.http import router as dalila_sources_router
+from modules.dalila_tools.adapters.http import router as dalila_map_router
 from modules.identity import contract as identity
 from modules.identity.adapters.http import redacted_validation_error
 from modules.identity.adapters.http import router as identity_router
@@ -71,7 +72,8 @@ app.add_exception_handler(RequestValidationError, redacted_validation_error)
 for _router in (identity_router, contracts_router, or_router, rules_router, audit_router, drafts_router,
                 execution_router, legal_router, assistant_router, insights_router, watch_router,
                 dalila_sources_router, legal_assistant_router,
-                activities_router, conversation_router, dalila_conversation_router, importers_router):
+                activities_router, conversation_router, dalila_conversation_router,
+                dalila_map_router, importers_router):
     app.include_router(_router, dependencies=[Depends(enforce_access)])
 
 

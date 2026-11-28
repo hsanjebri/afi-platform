@@ -21,8 +21,11 @@ error message or meter row carries a prompt, an option, a reply or a key.
 """
 import itertools
 import json
+import logging
+import sys
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
+from decimal import Decimal
 from typing import Any
 from uuid import uuid4
 
@@ -66,6 +69,29 @@ from modules.inference.resilience import Attempt, policy_for, run_chain
 from modules.inference.runtime import Runtime, describe, runtime
 
 MAX_TOP_LOGPROBS = 20  # OpenAI-compatible APIs cap top_logprobs here
+
+
+class _MetricHandler(logging.StreamHandler):
+    """Writes to the stderr in force at emit time: a handler installed at import must not pin the stream."""
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.stream = sys.stderr
+        super().emit(record)
+
+
+def _metric_channel() -> logging.Logger:
+    """The cost channel, not diagnostics: it owns a handler and pins INFO, because the root logger has
+    none and its default WARNING would drop the line before any handler sees it (api, worker)."""
+    logger = logging.getLogger("modules.inference.metrics")
+    logger.setLevel(logging.INFO)
+    if not logger.handlers:
+        handler = _MetricHandler()
+        handler.setFormatter(logging.Formatter("%(message)s"))
+        logger.addHandler(handler)
+    return logger
+
+
+metrics_log = _metric_channel()
 
 
 @dataclass
@@ -353,14 +379,30 @@ def _transcribe_attempt(rt: Runtime, request: TranscribeRequest, spec: TaskSpec,
     return attempt
 
 
+def _speak_metric(spec: TaskSpec, model: ModelEntry, cost: Decimal | None, balance: Decimal | None) -> None:
+    """One line per billed attempt: numbers, the task and the model id; never the text or the voice."""
+    if cost is not None or balance is not None:
+        metrics_log.info("speak_cost task=%s model=%s cost_tnd=%s balance_tnd=%s",
+                         spec.task, model.id, cost, balance)
+
+
 def _speak_attempt(rt: Runtime, request: SpeakRequest, spec: TaskSpec, gated: GateResult,
                    protection: CallProtection, build) -> Callable[[ModelEntry, Budget], _Done]:
     def attempt(model: ModelEntry, budget: Budget) -> _Done:
+        voice = request.provider_voices.get(model.provider, request.voice)
+        adapter = _adapter(rt, model)
+        adapter.check_speak(request.language, voice)  # before the egress record and any send
         out = _outbound(rt, protection, gated, request, model, budget, build)
         call = SpeakCall.model_construct(model_name=model.name, text=out.outbound[0], language=request.language,
-                                         voice=request.voice, priority=spec.priority,
+                                         voice=voice, priority=spec.priority,
                                          require_local=out.require_local)
-        reply = _adapter(rt, model).speak(call, budget)
+        try:
+            reply = adapter.speak(call, budget)
+        except ProviderError as exc:
+            # A provider can bill a 2xx the service cannot use (a malformed WAV): that cost still counts.
+            _speak_metric(spec, model, exc.cost_tnd, exc.balance_tnd)
+            raise
+        _speak_metric(spec, model, reply.cost_tnd, reply.balance_tnd)
         return _Done({"audio": reply.audio, "mime_type": reply.mime_type}, 0, 0)
 
     return attempt

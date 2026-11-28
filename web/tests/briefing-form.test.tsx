@@ -18,11 +18,11 @@ const catalogues = { fr, ar } as const;
 
 function render(
   locale: AppLocale,
-  props: { canPrepare?: boolean; initialAsk?: AskState; initialSynthesis?: SynthesisState } = {},
+  props: { canPrepare?: boolean; canReadRisk?: boolean; initialAsk?: AskState; initialSynthesis?: SynthesisState } = {},
 ): string {
   return renderToStaticMarkup(
     <NextIntlClientProvider locale={intlLocale(locale)} messages={catalogues[locale] as never}>
-      <BriefingForm locale={locale} canPrepare={props.canPrepare ?? true} {...props} />
+      <BriefingForm locale={locale} canPrepare={props.canPrepare ?? true} canReadRisk={props.canReadRisk ?? true} {...props} />
     </NextIntlClientProvider>,
   );
 }
@@ -72,5 +72,27 @@ describe("BriefingForm", () => {
   it("a synthesis error is an alert", () => {
     const html = render("fr", { initialAsk: answer, initialSynthesis: { draft: null, error: "noData" } });
     expect(html).toContain(`role="alert">${fr.briefing.synthesis.noData}</p>`);
+  });
+});
+
+describe("BriefingForm risk gate (#162)", () => {
+  it.each(["fr", "ar"] as const)("a reader of risk gets the four suggestions and no note in %s", (locale) => {
+    const html = render(locale, { canReadRisk: true });
+    expect([...html.matchAll(/class="brief-card"/g)]).toHaveLength(4);
+    expect(html).toContain(catalogues[locale].briefing.suggestions.critical);
+    expect(html).toContain(catalogues[locale].briefing.suggestions.save);
+    expect(html).not.toContain(catalogues[locale].briefing.riskReserved);
+  });
+
+  it.each(["fr", "ar"] as const)("another role gets only alerts and portfolio, and the note, in %s", (locale) => {
+    const html = render(locale, { canReadRisk: false });
+    expect([...html.matchAll(/class="brief-card"/g)]).toHaveLength(2);
+    expect(html).toContain('value="alerts"');
+    expect(html).toContain('value="portfolio"');
+    expect(html).not.toContain('value="at_risk"');
+    expect(html).not.toContain('value="save_all"');
+    expect(html).not.toContain(catalogues[locale].briefing.suggestions.critical);
+    expect(html).not.toContain(catalogues[locale].briefing.suggestions.save);
+    expect(html).toContain(catalogues[locale].briefing.riskReserved);
   });
 });

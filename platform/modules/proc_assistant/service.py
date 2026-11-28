@@ -4,6 +4,7 @@ A question or a topic runs the briefing agent; its reply is delivered only if th
 every fact of the turn, else the answer built by code from the tool facts replaces it whole. `brief` never
 raises for a model, guard, tool or validation failure; it raises only the three reminder exceptions.
 """
+import functools
 import logging
 
 from kernel.health import ModuleHealth
@@ -15,7 +16,7 @@ from modules.proc_assistant.contract import (
 )
 from modules.proc_assistant.labels import DRAFT_LABEL, lang_of
 from modules.proc_drafts import contract as drafts
-from modules.proc_assistant import memory
+from modules.proc_assistant import contract, memory
 
 log = logging.getLogger("proc_assistant")
 
@@ -45,8 +46,12 @@ def _reminder(request: BriefingRequest, actor_id: str, actor_roles: frozenset[st
                        label=DRAFT_LABEL[lang_of(language)]))
 
 
-def _no_model_reply(reply_language: str, agent_language: str) -> BriefingReply:
-    """The route call could not reach a local model: the at-risk answer is built by code, inside a boundary."""
+def _no_model_reply(reply_language: str, agent_language: str, *, can_read_risk: bool) -> BriefingReply:
+    """The route call could not reach a local model: the at-risk answer is built by code, inside a boundary.
+    A role outside RISK_READERS gets no risk line: the tool is not called at all (#162)."""
+    if not can_read_risk:
+        return BriefingReply(text=briefing.TEXTS["unavailable"][agent_language], outcome="unavailable",
+                             language=reply_language, route=None, model_written=False)
     try:
         output = tools.lots_at_risk(language=agent_language)
         text = code_answer.render(output, agent_language, "no_model")
@@ -76,11 +81,11 @@ def _question(request: BriefingRequest, resolved: languages.Resolved) -> str:
     return briefing.TOPIC_QUESTIONS[request.topic][resolved.agent_language]
 
 
-def _ask(request: BriefingRequest, on_reply=None) -> BriefingReply:
+def _ask(request: BriefingRequest, on_reply=None, *, can_read_risk: bool) -> BriefingReply:
     resolved = languages.resolve(request.question, request.language)
     reply_language, agent_language = resolved.reply_language, resolved.agent_language
     try:
-        spec = briefing.build_spec(reply_language, request.topic)
+        spec = briefing.build_spec(reply_language, request.topic, can_read_risk=can_read_risk)
         reply = agent.run(spec, agent.AgentRequest(
             question=_question(request, resolved), language=agent_language, level="confidential",
             context={"language": agent_language, **execution_figures.read(resolved.question).context()}))
@@ -96,7 +101,7 @@ def _ask(request: BriefingRequest, on_reply=None) -> BriefingReply:
         elif reply.outcome == "fallback":
             result = _code_reply(reply, reply_language, agent_language, "fallback", [])
         elif reply.outcome == "unavailable" and reply.route is None:
-            result = _no_model_reply(reply_language, agent_language)
+            result = _no_model_reply(reply_language, agent_language, can_read_risk=can_read_risk)
             result.trace = reply.trace
         else:
             result = BriefingReply(text=reply.text, outcome=reply.outcome, language=reply_language,
@@ -113,7 +118,8 @@ def _ask(request: BriefingRequest, on_reply=None) -> BriefingReply:
 def brief(request: BriefingRequest, *, actor_id: str, actor_roles: frozenset[str]) -> BriefingReply:
     if request.reminder_alert_id is not None:
         return _reminder(request, actor_id, frozenset(actor_roles))
-    return memory.converse(request, actor_id, _ask)
+    allowed = contract.can_read_risk(actor_roles)
+    return memory.converse(request, actor_id, functools.partial(_ask, can_read_risk=allowed))
 
 
 def health() -> ModuleHealth:

@@ -21,6 +21,7 @@ from modules.inference.adapters.cohere_speech import CohereTranscribeAdapter
 from modules.inference.adapters.fake import FakeAdapter
 from modules.inference.adapters.http_client import GuardedHttpClient
 from modules.inference.adapters.openai_compat import OpenAICompatAdapter
+from modules.inference.adapters.tapra_speech import TapraSpeechAdapter
 from modules.inference.cache import BoundedCache, NullCache, RedisCache
 from modules.inference.locality import addresses_are_local, effective_clearance
 from modules.inference.meter import AsyncMeter, MemorySink, NullMeter, SqlSink
@@ -62,7 +63,7 @@ def build_runtime(
     inf = settings.inference
     registry = load_registry(inf.registry_path, allow_fake=inf.allow_fake)
     base_urls: dict[str, str | None] = {"lunaroute": inf.lunaroute_base_url, "ollama": inf.ollama_base_url,
-                                           "azure": None, "cohere": None}
+                                           "azure": None, "cohere": None, "tapra": None}
 
     if adapters is None:
         local_hosts = inf.local_host_names
@@ -78,6 +79,7 @@ def build_runtime(
                              RedisCounter(settings.redis_url, socket_timeout_s=inf.cache_timeout_s),
                              breaker_s=inf.cache_breaker_s)
         adapters["cohere"] = CohereTranscribeAdapter(http, inf.cohere_api_key, quota)
+        adapters["tapra"] = TapraSpeechAdapter(inf.tapra_api_key, http)
         if inf.allow_fake:
             adapters["fake"] = FakeAdapter()
 
@@ -193,6 +195,7 @@ def describe(rt: Runtime) -> dict:
             "azure": bool(s.azure_speech_region and s.azure_speech_key
                           and s.azure_speech_key.get_secret_value().strip()),
             "cohere": bool(s.cohere_api_key and s.cohere_api_key.get_secret_value().strip()),
+            "tapra": bool(s.tapra_api_key and s.tapra_api_key.get_secret_value().strip()),
             "fake": "fake" in rt.adapters,
         },
         "local_destinations": local,

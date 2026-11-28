@@ -137,5 +137,8 @@ class FakeAdapter:
         self._behaviour(call.model_name)
         return SpeakReply(audio=_silent_wav(), mime_type="audio/wav")
 
+    def check_speak(self, language: str, voice: str | None) -> None:
+        return None
+
     def close(self) -> None:
         return None
