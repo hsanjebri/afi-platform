@@ -125,3 +125,33 @@ def test_a_follow_up_with_a_bare_number_is_still_asked_back():
     reply = turn(Agent("execution_status"), "Et pour 40 ?")
     assert reply.text == UNCLEAR
 
+
+
+# ---- English ------------------------------------------------------------------------------------------------------
+def test_jury_question_in_english_has_the_same_figures_and_no_french():
+    out = tools.execution_status("en", "40", "65", "", "")
+    assert out.summary == ("Execution analysis: progress 40 %, time consumed 65 %, gap 25 points, progress index "
+                           "0.62. Status (internal threshold, to be approved by AFI): significant delay.")
+    assert lines(out)[0] == "Projected total duration: 162.5 % of the contractual time (+62.5 %)"
+    assert "capped at 5 % of the amount, the amount cannot be computed" in lines(out)[1]
+    assert sum(x.startswith("Recommendation: ") for x in lines(out)) == 3
+    text = " ".join([out.summary, *lines(out)])
+    assert not any(w in text for w in ("Analyse", "marché", "délai", "Recommandation", "إنجاز"))
+
+
+def test_a_sample_contract_is_simulated_in_english():
+    out = tools.execution_status("en", "", "90", "", "S-05")
+    assert out.summary.startswith("Execution analysis (simulated, sample contract S-05): progress 40 %")
+    assert lines(out)[0].startswith("The time consumed comes from the dates of the sample contract")
+    assert any(x.startswith("Penalty for the projected delay: 4 750.000 TND (capped at 5 %)")
+               for x in lines(out))
+
+
+@pytest.mark.parametrize(("args", "expected"), [
+    (("", "", "", ""), "give the progress achieved"),
+    (("140", "65", "", ""), "between 0 and 100"),
+    (("", "", "", "S-09"), "does not exist"),
+])
+def test_a_question_back_in_english(args, expected):
+    out = tools.execution_status("en", *args)
+    assert expected in out.summary and out.items == [] and "?" in out.summary

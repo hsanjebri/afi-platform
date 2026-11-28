@@ -66,6 +66,7 @@ TOPIC_QUESTIONS: dict[str, dict[str, str]] = {
     "execution_status": {
         "fr": "Quelle est la situation d'exécution de ce marché ?",
         "ar": "ما هي وضعية تنفيذ هذه الصفقة ؟",
+        "en": "What is the execution status of this tender?",
     },
 }
 

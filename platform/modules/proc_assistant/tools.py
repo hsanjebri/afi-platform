@@ -542,26 +542,33 @@ _EXEC_TEXT = {
               "Par exemple « réalisé à 40 %, 65 % du délai », ou un marché d'exemple (S-01 à S-06).",
         "ar": "لتحليل التنفيذ، اذكروا نسبة الإنجاز والجزء المنقضي من الأجل : ما هما ؟ مثلا « منجزة بنسبة 40 % و65 % "
               "من الأجل »، أو صفقة نموذجية (S-01 إلى S-06).",
+        "en": "To analyse the execution, give the progress achieved and the share of the time elapsed: what are they? "
+              "For example \"done at 40 %, 65 % of the time\", or a sample contract (S-01 to S-06).",
     },
     "unknown_ref": {
         "fr": "Ce marché d'exemple n'existe pas : lequel voulez-vous analyser (S-01 à S-06) ?",
         "ar": "هذه الصفقة النموذجية غير موجودة : أيها تريدون تحليلها (S-01 إلى S-06) ؟",
+        "en": "That sample contract does not exist: which one do you want to analyse (S-01 to S-06)?",
     },
     "out_of_range": {
         "fr": "Chaque pourcentage doit être compris entre 0 et 100. Quel est l'avancement réel, et quelle part du "
               "délai est écoulée ?",
         "ar": "يجب أن تكون كل نسبة بين 0 و100. ما هي نسبة الإنجاز الفعلية، وما الجزء المنقضي من الأجل ؟",
+        "en": "Each percentage must be between 0 and 100. What is the actual progress, and what share of the time "
+              "has elapsed?",
     },
     "dates_win": {
         "fr": "Le délai consommé vient des dates du marché d'exemple ; le pourcentage de délai de la question n'est pas utilisé.",
         "ar": "المدة المستهلكة محسوبة من تواريخ الصفقة النموذجية ؛ ولا تُعتمد نسبة الأجل الواردة في السؤال.",
+        "en": "The time consumed comes from the dates of the sample contract; the time percentage in the question "
+              "is not used.",
     },
 }
 _EXEC_STATUS = {
-    "on_track": {"fr": "dans les temps", "ar": "في الآجال"},
-    "watch": {"fr": "à surveiller", "ar": "تحت المراقبة"},
-    "significant_delay": {"fr": "retard significatif", "ar": "تأخير ملحوظ"},
-    "critical": {"fr": "critique", "ar": "حرج"},
+    "on_track": {"fr": "dans les temps", "ar": "في الآجال", "en": "on track"},
+    "watch": {"fr": "à surveiller", "ar": "تحت المراقبة", "en": "to watch"},
+    "significant_delay": {"fr": "retard significatif", "ar": "تأخير ملحوظ", "en": "significant delay"},
+    "critical": {"fr": "critique", "ar": "حرج", "en": "critical"},
 }
 _EXEC_RECO_AR = {
     "follow_up": "مواصلة متابعة الإنجاز عند كل كشف أشغال.",
@@ -574,6 +581,17 @@ _EXEC_RECO_AR = {
     "penalty_letter": "إعداد مراسلة غرامات التأخير (مشروع للمصادقة) عن التأخير المعاين.",
     "close_out": "سُلّمت الخدمة في الآجال: إغلاق متابعة التنفيذ.",
 }
+_EXEC_RECO_EN = {
+    "follow_up": "Keep following the progress at each work statement.",
+    "site_meeting": "Hold a site meeting with the contract owner to understand the gap.",
+    "check_suspensions": "Check the file for stop and restart orders: only approved suspensions extend the time.",
+    "recovery_schedule": "Ask the contract owner for a dated recovery schedule.",
+    "formal_notice": "Prepare a draft formal notice, to be approved by a person before anything is sent.",
+    "check_payments": "Check the statements before the next payment: the amount paid exceeds the actual progress.",
+    "record_delivery": "Record the acceptance and the delivery date.",
+    "penalty_letter": "Prepare the late-penalty letter (a draft to approve) for the recorded delay.",
+    "close_out": "The service was delivered on time: close the execution follow-up.",
+}
 
 
 def _dec(text: str) -> Decimal | None:
@@ -583,11 +601,13 @@ def _dec(text: str) -> Decimal | None:
 def _num(value: Decimal, language: str) -> str:
     """« 25.0 » -> « 25 », « 0.62 » -> « 0,62 » (French) or « 0.62 » (Arabic): the API already rounded."""
     text = format(value.normalize(), "f") if value == value.to_integral() else format(value, "f").rstrip("0")
-    return text if lang_of(language) == "ar" else text.replace(".", ",")
+    return text if lang_of(language) in ("ar", "en") else text.replace(".", ",")
 
 
 def _exec_lines(a, language: str) -> tuple[str, list[str]]:
     ar = lang_of(language) == "ar"
+    if lang_of(language) == "en":
+        return _exec_lines_en(a, language)
     pct = lambda v: f"{_num(v, language)} %"  # noqa: E731
     sim = labels.SIMULATED_WORD[lang_of(language)]
     status = _EXEC_STATUS[a.status][lang_of(language)]
@@ -632,6 +652,37 @@ def _exec_lines(a, language: str) -> tuple[str, list[str]]:
         lines.append("الغرامة : في حدود 5 % من المبلغ، لا يمكن احتساب المبلغ" if ar else e.message)
     for r in a.recommendations[: max(0, MAX_LINES - len(lines))]:
         lines.append(f"توصية : {_EXEC_RECO_AR[r.code]}" if ar else f"Recommandation : {r.text}")
+    return summary, lines
+
+
+def _exec_lines_en(a, language: str) -> tuple[str, list[str]]:
+    pct = lambda v: f"{_num(v, language)} %"  # noqa: E731
+    sim = labels.SIMULATED_WORD["en"]
+    index = "—" if a.progress_index is None else _num(a.progress_index, language)
+    head = f"Execution analysis ({sim}, sample contract {a.contract_ref})" if a.contract_ref else "Execution analysis"
+    summary = (f"{head}: progress {pct(a.physical_progress)}, time consumed {pct(a.time_consumed)}, "
+               f"gap {_num(a.gap_points, language)} points, progress index {index}. "
+               f"Status (internal threshold, to be approved by AFI): {_EXEC_STATUS[a.status]['en']}.")
+    lines: list[str] = []
+    if a.projected_total_pct is not None:
+        lines.append(f"Projected total duration: {pct(a.projected_total_pct)} of the contractual time "
+                     f"(+{pct(a.projected_overrun_pct)})")
+    if a.projected_delay_days is not None:
+        lines.append(f"Projected delay: {_plural_en(a.projected_delay_days, 'day', 'days')}")
+    if a.contractual_end is not None:
+        lines.append(f"Contractual end: {_day(a.contractual_end, language)}")
+    if a.contractual_late:
+        lines.append(f"Contractual time exceeded by {_plural_en(a.days_past_end or 0, 'day', 'days')}")
+    if a.financial_progress is not None:
+        lines.append(f"Amount paid: {pct(a.financial_progress)}")
+    e = a.exposure
+    if e.penalty is not None:
+        amount = f"{e.penalty:,.3f}".replace(",", " ")
+        lines.append(f"Penalty for the projected delay: {amount} TND" + (" (capped at 5 %)" if e.capped else ""))
+    else:
+        lines.append("Penalty: capped at 5 % of the amount, the amount cannot be computed")
+    for r in a.recommendations[: max(0, MAX_LINES - len(lines))]:
+        lines.append(f"Recommendation: {_EXEC_RECO_EN[r.code]}")
     return summary, lines
 
 
