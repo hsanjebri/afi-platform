@@ -337,6 +337,59 @@ class LotSheet(_Model):
     config: ConfigRef
 
 
+# ---- map (#198) ------------------------------------------------------------------------------------------------
+
+class MapShape(_Model):
+    """One outline or footprint as AFI recorded it; the geometry is served only when the status is `ok`."""
+    status: GeometryStatus
+    geometry: dict | None = None  # GeoJSON
+    sources: list[RowRef] = Field(default_factory=list)  # zone_outlines/zone_code or lot_footprints/lot_number
+
+
+class ZoneMarker(_Model):
+    code: int
+    name_fr: str | None = None
+    name_ar: str | None = None
+    centre: GeoPoint | None = None  # Zone.location, only when centre_status == "ok"
+    centre_status: GeometryStatus
+    has_outline: bool
+    sources: list[RowRef] = Field(default_factory=list)  # zones/code
+
+
+class ZoneMarkers(_Model):
+    zones: list[ZoneMarker]  # visible zones only, ordered by code
+    data_version: DataVersion
+
+
+class ZoneMap(_Model):
+    outline: MapShape | None = None  # None = no outline row
+    sheet: ZoneSheet
+    data_version: DataVersion
+
+
+class LotOnMap(_Model):
+    lot_id: int
+    lot_number: str | None = None
+    state_code: int | None = None  # raw AFI code, uninterpreted
+    code_meanings: CodeMeanings = "undocumented"
+    footprint_status: GeometryStatus
+    footprints: list[MapShape] = Field(default_factory=list)  # 0..n, matched on lot_id
+    sources: list[RowRef] = Field(default_factory=list)  # lots/lot_id
+
+
+class ZoneLots(_Model):
+    zone_code: int
+    lots: list[LotOnMap]
+    unmatched_footprints: list[MapShape] = Field(default_factory=list)  # footprints with no lot_id
+    data_version: DataVersion
+
+
+class LotDetail(_Model):
+    sheet: LotSheet
+    proximity: ProximityResult  # the lot's zone's recorded distances (scope="zone")
+    data_version: DataVersion
+
+
 # ---- catalogue -------------------------------------------------------------------------------------------------
 
 ConditionField = Literal[

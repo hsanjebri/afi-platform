@@ -67,6 +67,26 @@ dans l'issue #132 (« Dalila : catalogue des incitations et qualifications à pa
 active sans citation (texte, article, version) est refusée au chargement ; une entrée sans source n'est jamais
 présentée comme une règle.
 
+## Lecture carte (#198)
+
+Quatre lectures servent la carte du site Dalila, par HTTP (`adapters/http.py`, préfixe `/dalila`) et par le
+contrat (`zone_markers`, `zone_map`, `zone_lots`, `lot_detail`). Ce ne sont pas des outils de l'agent : elles
+n'entrent pas dans `TOOLS`.
+
+- `zone_markers` : les zones **visibles** seulement, triées par code, avec le centre enregistré par l'AFI
+  (`centre_status == "ok"` seulement ; sinon `centre = None`, aucun centroïde n'est calculé).
+- `zone_map` : le contour de la zone (`MapShape`, géométrie servie seulement si le statut est `ok`) et sa fiche
+  complète (`ZoneSheet`).
+- `zone_lots` : les lots de la zone, chacun avec ses empreintes (`footprints`, 0 à n, appariées sur
+  `lot_id` seulement) et le statut de géométrie du lot ; les empreintes sans lot (`lot_id = None`) vont dans
+  `unmatched_footprints`. Aucun appartement approximatif (`'5'` ne rejoint pas `'05'`).
+- `lot_detail` : la fiche du lot et la proximité **de sa zone** (`scope = "zone"`) : les distances depuis le lot
+  lui-même sont dans `sheet.services`. Le front doit l'étiqueter « distances de la zone ».
+
+Seules les tables de `EXPOSED_TABLES` sont citées ; les titulaires et les conversations ne sont jamais lues.
+`state_code` reste un entier brut (`code_meanings: "undocumented"`). Une zone masquée ou inconnue est refusée
+(`zone_hidden`, `not_found`), et sans import les quatre routes répondent `data_not_imported`.
+
 ## Ce qu'une personne doit encore faire
 
 - Vérifier à la main quelques réponses contre les données de l'AFI (un lot, une zone, une distance, un classement).
