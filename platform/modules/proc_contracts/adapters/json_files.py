@@ -50,6 +50,10 @@ class JsonRepository:
     def alert_history(self, alert_id: int) -> list[AlertHistoryEntry]:
         return []
 
+    def append_alert_history(self, alert_id: int, entries: list[AlertHistoryEntry]) -> list[AlertHistoryEntry]:
+        raise ReadOnlyStore("RASSED_TENDER_SOURCE=json est en lecture seule : "
+                            "les alertes ne sont enregistrées qu'avec la base (RASSED_TENDER_SOURCE=db)")
+
     # ---- tender locations: proposals only, nothing validated without a database ----
     def list_locations(self) -> list[TenderLocation]:
         return []
