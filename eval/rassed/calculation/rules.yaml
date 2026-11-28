@@ -142,18 +142,18 @@ items:
     inputs: {category: works, estimated_ttc: "200000"}
     note: "travaux : 200000 est sur le seuil minimal, inclusivité à confirmer"
     expected:
-      value: simplified_range
+      value: on_bound_to_confirm
       status: to_confirm
       flags_include: [at_boundary_inclusivity_to_confirm]
-      details: {zone_if_exclusive: below_min}
+      details: {zone_if_exclusive: below_min, zone_if_inclusive: simplified_range}
 
   - id: calc.art50.03
     function: article_50_check
     inputs: {category: works, estimated_ttc: "500000"}
     note: "travaux : 500000 est sur le seuil maximal, inclusivité à confirmer"
     expected:
-      value: simplified_range
-      details: {zone_if_exclusive: above_max}
+      value: on_bound_to_confirm
+      details: {zone_if_exclusive: above_max, zone_if_inclusive: simplified_range}
 
   - id: calc.art50.04
     function: article_50_check
@@ -166,7 +166,7 @@ items:
     inputs: {category: other_studies, estimated_ttc: "50000"}
     note: "autres études : 50000 est sur le seuil minimal, inclusivité à confirmer"
     expected:
-      value: simplified_range
+      value: on_bound_to_confirm
       flags_include: [at_boundary_inclusivity_to_confirm]
 
   - id: calc.art50.06

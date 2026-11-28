@@ -257,7 +257,7 @@ CALC_FUNCTIONS: dict[str, CalcSignature] = {
     "article_50_check": CalcSignature(
         {"category": "str", "estimated_ttc": "decimal"},
         {},
-        ("below_min", "simplified_range", "above_max"),
+        ("below_min", "simplified_range", "above_max", "on_bound_to_confirm"),
     ),
     "add_days": CalcSignature(
         {"start": "date", "days": "int"}, {"day_type": ("calendar", "working")}, "date"
