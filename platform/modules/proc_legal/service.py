@@ -6,6 +6,7 @@ import threading
 from datetime import date
 
 from kernel.config import get_settings
+from kernel.data_levels import DataLevel
 from kernel.health import ModuleHealth
 from modules.proc_legal import sources
 from modules.proc_legal.articles import normalize_article_key
@@ -213,7 +214,7 @@ def get_article(text_id: str, article: str, version: str | None = None, at: date
 
 # ---- search -------------------------------------------------------------------------
 def search(query: str, k: int = 5, language: str | None = None, text_id: str | None = None,
-           all_versions: bool = False, *, store: CorpusStore | None = None,
+           all_versions: bool = False, level: DataLevel | None = None, *, store: CorpusStore | None = None,
            index: SearchIndex | None = None) -> list[LegalHit]:
     st = _use_store(store)
     # 1. coverage, from the store's own state
@@ -237,6 +238,7 @@ def search(query: str, k: int = 5, language: str | None = None, text_id: str | N
     if any(ver.languages[lang].indexed_at is None for (_, _, lang), (_, ver) in covered.items()):
         raise SearchUnavailable("index_incomplete")
     ix = _use_index(index)
+    extra = {"level": level} if level is not None else {}
 
     def check(hits) -> list[LegalHit]:
         kept: list[LegalHit] = []
@@ -262,10 +264,10 @@ def search(query: str, k: int = 5, language: str | None = None, text_id: str | N
 
     # 3-5. filtered query, check, one larger refetch when short
     asked = min(MAX_K, 4 * k)
-    hits = ix.search(query, asked, language, text_id, not all_versions)
+    hits = ix.search(query, asked, language, text_id, not all_versions, **extra)
     kept = check(hits)
     if len(kept) < k and len(hits) >= asked and asked < MAX_K:
-        kept = check(ix.search(query, MAX_K, language, text_id, not all_versions))
+        kept = check(ix.search(query, MAX_K, language, text_id, not all_versions, **extra))
     return kept[:k]
 
 
