@@ -50,6 +50,11 @@ class ConflictFlag(BaseModel):
     source_b: str
 
 
+class AnswerConflict(ConflictFlag):
+    """A conflict as shown: the raw flag stays for traceability, the caption is code-written in the answer language."""
+    caption: str
+
+
 class SelectedNote(BaseModel):
     id: str
     label: Label
@@ -70,7 +75,7 @@ class AssistantAnswer(BaseModel):
     sections: list[Section] = Field(default_factory=list)
     sentences: list[Sentence] = Field(default_factory=list)
     citations: list[Citation] = Field(default_factory=list)
-    conflicts: list[ConflictFlag] = Field(default_factory=list)
+    conflicts: list[AnswerConflict] = Field(default_factory=list)
     notes: list[SelectedNote] = Field(default_factory=list)
     notes_status: Literal["selected", "none", "unavailable", "not_requested"] = "not_requested"
     remarks: list[str] = Field(default_factory=list)

@@ -6,7 +6,7 @@ from kernel.health import ModuleHealth, stub_health
 from modules.agent.contract import run
 from modules.proc_assistant import facts as facts_module
 from modules.proc_assistant import notes as notes_module
-from modules.proc_assistant.models import AskRequest, AssistantAnswer, Section, SelectedNote
+from modules.proc_assistant.models import AnswerConflict, AskRequest, AssistantAnswer, Section, SelectedNote
 from modules.proc_assistant.nature import resolve
 from modules.proc_assistant.parsing import TargetRef, parse
 from modules.proc_assistant.ports import Ports, default_ports
@@ -93,5 +93,5 @@ def ask(request: AskRequest, *, can_read_risk: bool, as_of: date | None = None, 
     remarks.append(text("remark_humans_decide", lang))
     return AssistantAnswer(
         outcome="answered", language=lang, sections=sections, sentences=facts.sentences, citations=facts.citations,
-        conflicts=facts.conflicts, notes=selected, notes_status=status, remarks=remarks,
+        conflicts=[AnswerConflict(**c.model_dump(), caption=facts_module.caption(c, lang)) for c in facts.conflicts], notes=selected, notes_status=status, remarks=remarks,
         fictitious_corpus=facts.fictitious_corpus)
