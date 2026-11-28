@@ -62,6 +62,9 @@ class PenaltyLine(BaseModel):
     uncapped: Decimal
     cap: Decimal                          # 5 % of the amount
     capped: bool
+    paid: Decimal = Decimal("0")          # paid to the holder up to as_of (sample payments)
+    remaining_to_pay: Decimal = Decimal("0")  # amount − paid: what the penalty can still be withheld from
+    beyond_remaining: Decimal = Decimal("0")  # part of the penalty above the remaining payments
     formula: str                          # French, with the figures
     rule_id: str
     source: str
@@ -74,6 +77,9 @@ class Exposure(BaseModel):
     as_of: date
     total: Decimal
     by_state: dict[str, Decimal]
+    paid: Decimal = Decimal("0")
+    remaining_to_pay: Decimal = Decimal("0")
+    beyond_remaining: Decimal = Decimal("0")  # penalties that the remaining payments cannot cover
     late_contracts: int
     capped_contracts: int
     contracts: int

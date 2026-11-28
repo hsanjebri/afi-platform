@@ -71,6 +71,42 @@ def test_exposure_totals(s):
     assert e.by_state == {"late_ongoing": Decimal("69020"), "late_delivered": Decimal("33000"),
                           "on_time": Decimal("0"), "in_progress": Decimal("0")}
     assert e.label == "simulé"
+    # paid by hand: 1 080 000 + 350 000 + 174 000 + 1 500 000 + 0 (S-05 pays in December) + 228 000
+    assert (e.paid, e.remaining_to_pay, e.beyond_remaining) == (Decimal("3332000"), Decimal("1753000"),
+                                                                 Decimal("3000"))
+
+
+# expected by hand: (paid, remaining to pay, penalty beyond the remaining payments)
+PAYMENTS = {
+    "S-01": (Decimal("1080000"), Decimal("120000"), Decimal("0")),
+    "S-02": (Decimal("350000"), Decimal("0"), Decimal("0")),
+    "S-03": (Decimal("174000"), Decimal("6000"), Decimal("3000")),     # penalty 9 000 > 6 000 left to pay
+    "S-04": (Decimal("1500000"), Decimal("1000000"), Decimal("0")),
+    "S-05": (Decimal("0"), Decimal("95000"), Decimal("0")),
+    "S-06": (Decimal("228000"), Decimal("532000"), Decimal("0")),
+}
+
+
+def test_penalties_against_remaining_payments(s):
+    lines = {x.contract.ref: x for x in service.penalty_lines(AS_OF, store=s)}
+    for ref, expected in PAYMENTS.items():
+        x = lines[ref]
+        assert (x.paid, x.remaining_to_pay, x.beyond_remaining) == expected, ref
+        assert ("penalty_exceeds_remaining_payments" in x.flags) == (expected[2] > 0), ref
+
+
+@pytest.mark.parametrize(("paid", "beyond"), [
+    (Decimal("94999"), Decimal("0")),      # 5 001 left: the 5 000 penalty fits
+    (Decimal("95000"), Decimal("0")),      # exactly 5 000 left: fits, no flag
+    (Decimal("95001"), Decimal("1")),      # 4 999 left: 1 TND beyond
+    (Decimal("100000"), Decimal("5000")),  # fully paid: all of it beyond
+])
+def test_remaining_payment_boundaries(paid, beyond):
+    from modules.proc_execution.contract import Payment
+    c = contract(delivered=date(2026, 12, 21), payments=[Payment(paid_on=date(2026, 6, 1), amount_excl_vat=paid)])
+    x = service.line_for(c, date(2026, 12, 31))
+    assert (x.penalty, x.beyond_remaining) == (Decimal("5000"), beyond)
+    assert ("penalty_exceeds_remaining_payments" in x.flags) == (beyond > 0)
 
 
 def test_an_ongoing_delay_grows_until_delivery_is_recorded(s):
@@ -92,6 +128,8 @@ def test_days_late_boundaries(delivered, suspension, days):
 
 def test_cap_boundary_at_five_percent():
     # 100 000 × 1/1000 = 100 a day; the cap is 5 000, reached on day 50
+    below = service.line_for(contract(delivered=date(2026, 12, 20)), date(2026, 12, 31))
+    assert (below.days_late, below.penalty, below.cap, below.capped) == (49, Decimal("4900"), Decimal("5000"), False)
     at_cap = service.line_for(contract(delivered=date(2026, 12, 21)), date(2026, 12, 31))
     assert (at_cap.days_late, at_cap.penalty, at_cap.capped) == (50, Decimal("5000"), False)
     over = service.line_for(contract(delivered=date(2026, 12, 22)), date(2026, 12, 31))
@@ -145,6 +183,8 @@ def test_penalty_letter_goes_to_the_trust_gate(s, monkeypatch):
     assert (f["days_late"], f["penalty"], f["cap"], f["capped"], f["sample"]) == (66, "9000.000", "9000.000",
                                                                                    True, True)
     assert "(simulé)" in captured["title"]
+    assert (f["paid"], f["remaining_to_pay"], f["beyond_remaining"]) == ("174000", "6000", "3000.000")
+    assert "3 000,000 TND restent à recouvrer" in f["extra_paragraph"]
     assert captured["calculation"].output == {"penalty": "9000.000", "capped": True}
 
 
@@ -154,6 +194,7 @@ def test_penalty_letter_for_an_ongoing_delay_says_so_and_none_without_delay(s, m
     monkeypatch.setattr(drafts, "create_draft", lambda *a, **k: seen.append(a[3]) or "d")
     service.penalty_letter("S-04", created_by="u1", as_of=AS_OF, store=s)
     assert "jusqu'au 27/11/2026" in seen[0]["extra_paragraph"] and seen[0]["delivered"] == "2026-11-27"
+    assert "recouvrer" not in seen[0]["extra_paragraph"]  # 1 000 000 left to pay covers 67 500
     with pytest.raises(DeliveryRejected, match="Aucun retard"):
         service.penalty_letter("S-02", created_by="u1", as_of=AS_OF, store=s)
     with pytest.raises(ContractNotFound):
