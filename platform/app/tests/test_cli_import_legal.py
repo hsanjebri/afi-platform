@@ -46,7 +46,7 @@ def test_import_prints_one_report_per_file(capsys):
 def test_fictitious_source_needs_flag(capsys):
     assert main(["import-legal", V1_FR]) == 2
     out = capsys.readouterr()
-    assert "Refusé : texte fictif, ajouter --fictitious" in out.err
+    assert f"{V1_FR} : Refusé : texte fictif, ajouter --fictitious" in out.err
     assert out.out == ""
     assert service.list_texts() == []
     assert main(["import-legal", "--fictitious", V1_FR]) == 0
@@ -56,7 +56,7 @@ def test_refused_file_exit_code_2_others_imported(tmp_path, capsys):
     missing = str(tmp_path / "absent.yaml")
     assert main(["import-legal", "--fictitious", missing, V1_FR]) == 2
     out = capsys.readouterr()
-    assert "Refusé : unreadable" in out.err
+    assert f"{missing} : Refusé : unreadable" in out.err
     assert reports(out.out)[0]["status"] == "imported"
     assert service.get_article("fictif-decret-achats", "1") is not None
 
@@ -69,7 +69,7 @@ def test_version_conflict_is_a_refusal(tmp_path, capsys):
                        encoding="utf-8")
     assert main(["import-legal", "--fictitious", str(changed)]) == 2
     out = capsys.readouterr()
-    assert "Refusé : content_differs" in out.err
+    assert f"{changed} : Refusé : content_differs" in out.err
     assert out.out == ""
 
 
@@ -87,8 +87,9 @@ def test_one_bad_file_does_not_stop_the_others(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(legal, "import_source", failing)
     assert main(["import-legal", "--fictitious", str(bad), GUIDE, V1_FR]) == 2
     out = capsys.readouterr()
-    assert "Refusé : unsupported_character" in out.err
-    assert "Échec : RuntimeError" in out.err
+    assert f"{bad} : Refusé : unsupported_character" in out.err
+    assert f"{GUIDE} : Échec : RuntimeError" in out.err
+    assert V1_FR not in out.err  # the file that worked is not named in the errors
     assert "secret text" not in out.err + out.out
     got = reports(out.out)
     assert [r["text_id"] for r in got] == ["fictif-decret-achats"]

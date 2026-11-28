@@ -1,5 +1,6 @@
 """proc_legal service on invented, fictitious text: memory store, MemoryIndex or recording fake indexes."""
 import ast
+from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
 
@@ -59,6 +60,18 @@ class ScriptedIndex:
     def search(self, query, k, language, text_id, current_only):
         self.asked.append(k)
         return self.responses.pop(0)
+
+
+class SpyIndex(ScriptedIndex):
+    """ScriptedIndex that also keeps every full call (k, language, text_id, current_only)."""
+
+    def __init__(self, *responses):
+        super().__init__(*responses)
+        self.calls: list[tuple] = []
+
+    def search(self, query, k, language, text_id, current_only):
+        self.calls.append((k, language, text_id, current_only))
+        return super().search(query, k, language, text_id, current_only)
 
 
 @pytest.fixture
@@ -308,6 +321,97 @@ def test_search_current_version_not_crowded_out(store):
     assert [h.version for h in found] == ["v5"]
 
 
+def two_identical_versions(store):
+    """v1 and v2 hold the same text, so only the coverage set can tell their hits apart."""
+    ix = MemoryIndex()
+    service.import_source(versions_source("v1", date(2020, 1, 1)), store=store, index=ix)
+    service.import_source(versions_source("v2", date(2021, 1, 1)), store=store, index=ix)
+    return store.version_articles("fictif-multi", "v1", "fr")[0]
+
+
+def test_current_not_crowded_out_service_asks_index_for_current_only(store):
+    two_identical_versions(store)
+    scripted = SpyIndex([], [])
+    service.search("blorptan", 1, store=store, index=scripted)
+    service.search("blorptan", 1, all_versions=True, store=store, index=scripted)
+    assert [call[3] for call in scripted.calls] == [True, False]
+
+
+def test_current_not_crowded_out_coverage_set_alone_drops_older_version_hit(store):
+    art = two_identical_versions(store)
+    # an index that ignores current_only and ranks the older version first
+    scripted = SpyIndex([hit(art, "v1", text_id="fictif-multi"), hit(art, "v2", text_id="fictif-multi")])
+    found = service.search("blorptan", 5, store=store, index=scripted)
+    assert [h.version for h in found] == ["v2"]
+    both = service.search("blorptan", 5, all_versions=True, store=store, index=SpyIndex(
+        [hit(art, "v1", text_id="fictif-multi"), hit(art, "v2", text_id="fictif-multi")]))
+    assert [h.version for h in both] == ["v1", "v2"]
+
+
+def test_current_not_crowded_out_refetch_at_max_k_alone_finds_the_current_hit(store):
+    art = two_identical_versions(store)
+    older = [hit(art, "v1", text_id="fictif-multi")] * 4  # fills the first page of k=1: 4 * 1 hits
+    scripted = SpyIndex(older, [hit(art, "v2", text_id="fictif-multi")])
+    found = service.search("blorptan", 1, store=store, index=scripted)
+    assert [h.version for h in found] == ["v2"]
+    assert [call[0] for call in scripted.calls] == [4, service.MAX_K]
+
+
+class LockSpyStore(MemoryCorpusStore):
+    def __init__(self, log):
+        super().__init__()
+        self.log = log
+
+    @contextmanager
+    def index_lock(self, text_id):
+        with super().index_lock(text_id):
+            self.log.append("lock")
+            try:
+                yield
+            finally:
+                self.log.append("unlock")
+
+    def state(self, text_id):
+        self.log.append("state")
+        return super().state(text_id)
+
+    def mark_indexed(self, *args):
+        self.log.append("mark")
+        return super().mark_indexed(*args)
+
+
+class LogIndex(MemoryIndex):
+    def __init__(self, log, fail=False):
+        super().__init__()
+        self.log, self.fail = log, fail
+
+    def index(self, entries):
+        self.log.append("index")
+        if self.fail:
+            raise SearchUnavailable("ConnectError")
+        return super().index(entries)
+
+
+def test_sync_index_reads_state_and_indexes_inside_the_lock():
+    log: list[str] = []
+    st = LockSpyStore(log)
+    service.import_source(versions_source("v1", date(2020, 1, 1)), store=st, index=MemoryIndex())
+    log.clear()
+    service.sync_index("fictif-multi", "fr", store=st, index=LogIndex(log))
+    assert log == ["lock", "state", "index", "mark", "unlock"]
+
+
+def test_sync_index_releases_the_lock_when_the_index_fails():
+    log: list[str] = []
+    st = LockSpyStore(log)
+    service.import_source(versions_source("v1", date(2020, 1, 1)), store=st, index=MemoryIndex())
+    log.clear()
+    with pytest.raises(SearchUnavailable):
+        service.sync_index("fictif-multi", "fr", store=st, index=LogIndex(log, fail=True))
+    assert log == ["lock", "state", "index", "unlock"]
+    service.sync_index("fictif-multi", "fr", store=st, index=MemoryIndex())  # the lock is free again
+
+
 def test_blank_only_version_marked_indexed_without_index_call(store, ix):
     src = versions_source("v1", date(2020, 1, 1), articles=[
         SourceArticle(key="1", heading="Article 1 (abrogé)", text="")])
@@ -446,21 +550,75 @@ def test_default_path_uses_memory_store_and_index():
 
 
 # ---- no generation ----
+BANNED_NAMES = {"generate", "stream", "decide"}
+IMPORT_CALLS = {"import_module", "__import__"}
+
+
+def _names_inference(dotted: str) -> bool:
+    return "inference" in dotted.split(".")
+
+
+def generation_findings(source: str) -> list[str]:
+    """Everything in `source` that imports the inference module or defines or calls generate, stream or decide."""
+    found: list[str] = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            found += [f"import {a.name}" for a in node.names if _names_inference(a.name)]
+        elif isinstance(node, ast.ImportFrom):
+            if _names_inference(node.module or ""):
+                found.append(f"from {node.module} import ...")
+            found += [f"from {node.module or '.'} import {a.name}" for a in node.names
+                      if a.name == "inference" or a.name in BANNED_NAMES]
+        elif isinstance(node, ast.Call):
+            callee = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
+            args = [*node.args, *(k.value for k in node.keywords)]
+            if callee in IMPORT_CALLS:
+                found += [f"{callee}({a.value!r})" for a in args
+                          if isinstance(a, ast.Constant) and isinstance(a.value, str) and "inference" in a.value]
+            if callee in BANNED_NAMES:
+                found.append(f"call {callee}")
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            if node.name in BANNED_NAMES:
+                found.append(f"def {node.name}")
+        elif isinstance(node, ast.Attribute) and node.attr in BANNED_NAMES:
+            found.append(f"attribute {node.attr}")
+        elif isinstance(node, ast.Name) and node.id in BANNED_NAMES:
+            found.append(f"name {node.id}")
+    return found
+
+
 def test_proc_legal_never_calls_generation():
     root = Path(modules.proc_legal.__file__).parent
     files = [p for p in root.rglob("*.py") if "tests" not in p.relative_to(root).parts]
-    assert files
-    banned = {"generate", "stream", "decide"}
+    assert {p.name for p in files} >= {"service.py", "search_index.py", "store.py", "sql.py", "memory.py"}
     for path in files:
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if isinstance(node, ast.Attribute):
-                assert node.attr not in banned, path
-            elif isinstance(node, ast.Name):
-                assert node.id not in banned, path
-            elif isinstance(node, ast.ImportFrom):
-                assert not banned & {a.name for a in node.names}, path
-                assert "inference" not in (node.module or ""), path
-            elif isinstance(node, ast.Import):
-                assert not any("inference" in a.name for a in node.names), path
-            elif isinstance(node, ast.alias):
-                assert node.name not in banned, path
+        assert generation_findings(path.read_text(encoding="utf-8")) == [], path
+
+
+@pytest.mark.parametrize("bad", [
+    "def generate():\n    pass\n",
+    "async def stream():\n    pass\n",
+    "class decide:\n    pass\n",
+    "from modules import inference\n",
+    "from modules.inference import contract\n",
+    "from modules.inference.contract import generate as g\n",
+    "from . import inference\n",
+    "import modules.inference\n",
+    "import modules.inference.contract as llm\n",
+    "import importlib\nimportlib.import_module('modules.inference.contract')\n",
+    "from importlib import import_module\nimport_module('modules.inference')\n",
+    "__import__('modules.inference')\n",
+    "x.generate('q')\n",
+    "stream(1)\n",
+    "model.decide()\n",
+])
+def test_generation_checker_catches_every_form(bad):
+    assert generation_findings(bad), bad
+
+
+@pytest.mark.parametrize("good", [
+    "from modules.retrieval import contract as retrieval\nimport importlib\nimportlib.import_module('modules.retrieval')\n",
+    "from modules.proc_legal import service\ninferred = 1\nstreams = []\n",
+])
+def test_generation_checker_accepts_clean_code(good):
+    assert generation_findings(good) == []
