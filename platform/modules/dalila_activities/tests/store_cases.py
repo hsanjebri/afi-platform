@@ -302,6 +302,19 @@ def test_snapshot_is_frozen_after_a_row_edit(make_store):
     assert snapshot[0].status == "forbidden" and snapshot[0].version == 1
 
 
+def test_a_confirmed_row_edited_back_to_pending_leaves_the_snapshot_untouched(make_store):
+    store = make_store()
+    extract(store)
+    attempt = begin(store)
+    activate(store, attempt)
+    assert store.get_row(1).state == "confirmed"
+    saved = edit(store, 1, state="pending", status="allowed")
+    assert (saved.state, saved.version, saved.status) == ("pending", 2, "allowed")
+    assert store.active_confirmation(ZONE).id == attempt.id
+    frozen = store.snapshot(attempt.id)
+    assert [(r.id, r.state, r.status) for r in frozen if r.id == 1] == [(1, "confirmed", "forbidden")]
+
+
 def test_one_active_confirmation_per_zone(make_store):
     store = make_store()
     extract(store)
@@ -351,6 +364,7 @@ ALL_CASES = [
     test_activate_not_pending_states_change_nothing,
     test_fail_marks_only_a_pending_attempt,
     test_snapshot_is_frozen_after_a_row_edit,
+    test_a_confirmed_row_edited_back_to_pending_leaves_the_snapshot_untouched,
     test_one_active_confirmation_per_zone,
     test_activation_marks_snapshot_rows_confirmed_without_new_versions,
 ]

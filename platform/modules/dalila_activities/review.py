@@ -11,6 +11,7 @@ from collections import defaultdict
 from datetime import UTC, datetime
 
 from modules.audit import contract as audit
+from modules.dalila_activities import checks
 from modules.dalila_activities.contract import (
     ACTION_CONFIRMATION_ABANDONED, ACTION_ROW_ADDED, ACTION_ROW_EDITED, ACTION_ROW_REJECTED, ACTION_ZONE_CONFIRMED,
     ActivityRow, Actor, Confirmation, DocumentRead, NewRow, PageSource, ReviewRefused, RowChanges, RowNotFound,
@@ -93,11 +94,9 @@ def _page_counts(store: ActivityStore, documents: list[DocumentRead]) -> dict[in
     return counts
 
 
-def _confirmation_current(store: ActivityStore, vocab: Vocabulary, confirmation: Confirmation | None,
-                          current_ids: set[int]) -> bool:
-    if confirmation is None or confirmation.vocabulary_fingerprint != vocab.fingerprint:
-        return False
-    return all(row.document_id in current_ids for row in store.snapshot(confirmation.id))
+def _confirmation_current(store: ActivityStore, vocab: Vocabulary, confirmation: Confirmation | None) -> bool:
+    """One definition of staleness, shared with the checks: the table never says current when they would not answer."""
+    return confirmation is not None and checks.staleness(store, vocab, confirmation) is None
 
 
 def get_zone_table(store: ActivityStore, directory: ZoneDirectory, vocab: Vocabulary, zone_code: int) -> ZoneTable:
@@ -108,11 +107,13 @@ def get_zone_table(store: ActivityStore, directory: ZoneDirectory, vocab: Vocabu
     current = [d for d in documents if d.current]
     counts = _page_counts(store, current)
     confirmation = store.active_confirmation(zone_code)
+    pending_fingerprint = table_fingerprint(rows, documents, vocab.fingerprint)
     return ZoneTable(
         zone_code=zone_code, documents=documents, page_counts=counts, rows=rows,
-        pending_fingerprint=table_fingerprint(rows, documents, vocab.fingerprint),
+        pending_fingerprint=pending_fingerprint,
         confirmation=confirmation,
-        confirmation_current=_confirmation_current(store, vocab, confirmation, {d.id for d in current}),
+        confirmation_current=_confirmation_current(store, vocab, confirmation),
+        edited_since_confirmation=confirmation is not None and pending_fingerprint != confirmation.fingerprint,
         unread_pages=sum(per.get("unread", 0) for per in counts.values()),
         unread_documents=_unread_documents(store, directory, vocab, zone_code),
         vocabulary_status=vocab.status, vocabulary_fingerprint=vocab.fingerprint,
