@@ -8,7 +8,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from kernel.config import REPO_ROOT
 from kernel.data_levels import DataLevel
-from modules.voice.voices import DEFAULT_VOICES_FILE, LOCALE_PATTERN
+from modules.voice.voices import DEFAULT_VOICES_FILE, LOCALE_PATTERN, Product
 
 
 class VoiceSettings(BaseSettings):
@@ -36,6 +36,7 @@ class VoiceSettings(BaseSettings):
 
     consent_notice_version: str = "v1"
     voices_file: Path = DEFAULT_VOICES_FILE
+    product: Product | None = None  # which product this voice worker serves: picks its voice per language
 
     livekit_url: str | None = Field(None, validation_alias=AliasChoices("VOICE_LIVEKIT_URL", "LIVEKIT_URL", "livekit_url"))
     livekit_api_key: SecretStr | None = Field(

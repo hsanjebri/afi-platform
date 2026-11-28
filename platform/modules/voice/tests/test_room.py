@@ -528,6 +528,17 @@ def test_run_room_leaves_no_task_when_the_port_never_confirms_close(monkeypatch)
 
 # ---- G5 and the rest of the room rules ----
 
+@pytest.mark.parametrize("product", ["rassed", "dalila", None])
+def test_session_product_comes_from_settings_never_the_client(_speech, product):
+    async def scenario():
+        async with started(product=product) as rig:
+            rig.room.deliver_data(ALICE, TOPIC_CONSENT, {**CONSENT, "product": "dalila" if product != "dalila" else "rassed"})
+            assert rig.sink.session is None  # strict: an extra field is ignored
+            await rig.consent(payload=CONSENT)
+            assert rig.sink.session.config.product == product
+    run(scenario)
+
+
 @pytest.mark.parametrize("level", ["internal", None])
 def test_client_data_cannot_raise_level(_speech, level):
     async def scenario():

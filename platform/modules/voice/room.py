@@ -286,7 +286,8 @@ class RoomSession:
         settings = self._settings
         config = voice.SessionConfig(
             session_id=uuid.uuid4().hex, level=settings.data_level, recognition_locale=settings.recognition_locale,
-            actor="livekit:" + hashlib.sha256(participant.encode("utf-8")).hexdigest()[:16], actor_kind="user")
+            actor="livekit:" + hashlib.sha256(participant.encode("utf-8")).hexdigest()[:16], actor_kind="user",
+            product=settings.product)
         self.session = voice.open_session(config, responder=self._responder, publisher=self._publisher,
                                           settings=settings)
 
