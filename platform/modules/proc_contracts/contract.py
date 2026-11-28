@@ -234,7 +234,8 @@ def list_alerts(as_of: date | None = None, levels: list[AlertLevel] | None = Non
 
 # ---- stored alerts: status and history (#47, #66) ---------------------------
 AlertStatus = Literal["new", "acknowledged", "resolved"]
-AlertAction = Literal["raised", "level_changed", "seen_again", "acknowledged", "resolved"]
+AlertAction = Literal["raised", "level_changed", "seen_again", "acknowledged", "resolved",
+                      "notified", "notify_failed"]   # history column: free text, 16 characters at most
 
 
 class AlertNotFound(LookupError):
@@ -308,6 +309,37 @@ def sync_alerts(as_of: date | None = None) -> AlertSyncReport:
     and level changes. Nothing is sent to people (BF18). Raises ReadOnlyStore on the JSON store."""
     from modules.proc_contracts import service
     return service.sync_alerts(as_of)
+
+
+# ---- notifications to AFI staff (#47): internal information, decides nothing (BF18) -------
+class NotificationReport(BaseModel):
+    as_of: date
+    configured: bool                 # False: no token or no chat id, nothing was tried
+    sent: int = 0                    # messages sent (one per alert and role)
+    failed: int = 0                  # still failing after two retries; written to the history
+    already_sent: int = 0            # this change was already sent to that role (rerun)
+    no_chat: int = 0                 # the role has no chat id in TELEGRAM_CHAT_IDS
+
+
+class NotifyTestResult(BaseModel):
+    role: str
+    sent: bool
+    reason: str | None = None        # not_configured | no_chat_for_role | HTTP 401 | ConnectError ...
+
+
+def notify_alerts(as_of: date | None = None) -> NotificationReport:
+    """Send one short French message per audience role for each alert the day's sync raised or moved
+    to a new level; nothing for an alert only seen again, nothing twice for the same change. Each send
+    is written to the alert history ("notified" or "notify_failed"). Not configured: nothing is sent."""
+    from modules.proc_contracts import notify, service
+    from kernel.config import get_settings
+    return notify.notify_alerts(as_of or get_settings().today(), service.repository())
+
+
+def notify_test(role: str) -> NotifyTestResult:
+    """Send one message marked TEST to the chat configured for `role`. Writes no history."""
+    from modules.proc_contracts import notify
+    return notify.notify_test(role)
 
 
 def list_stored_alerts(status: AlertStatus | None = None, level: AlertLevel | None = None,

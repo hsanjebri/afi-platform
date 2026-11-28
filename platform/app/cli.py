@@ -84,6 +84,20 @@ def _ack(args: argparse.Namespace) -> int:
     return 0
 
 
+NOTIFY_REASON_FR = {"not_configured": "Telegram non configuré (TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_IDS dans .env)",
+                    "no_chat_for_role": "aucun chat Telegram pour ce rôle dans TELEGRAM_CHAT_IDS"}
+
+
+def _notify_test(args: argparse.Namespace) -> int:
+    from modules.proc_contracts.contract import notify_test
+    r = notify_test(args.role)
+    if r.sent:
+        print(f"Message TEST envoyé au rôle {r.role}.")
+        return 0
+    print(f"Refusé : {NOTIFY_REASON_FR.get(r.reason, f'échec après 3 essais ({r.reason})')}", file=sys.stderr)
+    return 2 if r.reason in NOTIFY_REASON_FR else 1
+
+
 def _alerts(args: argparse.Namespace) -> int:
     if args.stored:
         return _stored_alerts(args)
@@ -152,6 +166,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--by", required=True, help="who acknowledges")
     p.add_argument("--note", default=None)
     p.set_defaults(func=_ack)
+
+    p = sub.add_parser("notify-test", help="send one Telegram message marked TEST to a role's chat")
+    p.add_argument("--role", required=True, help="identity role, e.g. director_general")
+    p.set_defaults(func=_notify_test)
 
     p = sub.add_parser("audit", help="list the audit trail, newest first (read only)")
     p.add_argument("--target", default=None, help='only this target, e.g. "tender:12"')
