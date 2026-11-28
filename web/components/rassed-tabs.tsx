@@ -6,6 +6,7 @@ import { Link, usePathname } from "@/i18n/navigation";
 const TABS = [
   { href: "/rassed", key: "dashboard" },
   { href: "/rassed/alerts", key: "alerts" },
+  { href: "/rassed/seances", key: "sessions" },
   { href: "/rassed/legal", key: "legal" },
 ] as const;
 

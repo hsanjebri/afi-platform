@@ -213,7 +213,8 @@
     "label": "Écrans Rassed",
     "dashboard": "Tableau de bord",
     "alerts": "Alertes",
-    "legal": "Assistant juridique"
+    "legal": "Assistant juridique",
+    "sessions": "Séances"
   },
   "alerts": {
     "summary": "Résumé des alertes",
@@ -508,6 +509,79 @@
       "forbidden": "Vous n’avez pas le droit de poser cette question.",
       "unavailable": "L’assistant est indisponible, réessayez plus tard.",
       "tooLong": "La question dépasse 2000 caractères : raccourcissez-la."
+    }
+  },
+  "seances": {
+    "summary": "Plan des séances en chiffres",
+    "toPlan": "lots à présenter en commission ou au CA",
+    "alreadyExpired": "{count, plural, =0 {aucun lot déjà hors délai} one {# lot déjà hors délai, non planifié} other {# lots déjà hors délai, non planifiés}}",
+    "expiredNow": "hors délai avec la pratique actuelle",
+    "expiredOptimised": "hors délai avec le plan optimisé",
+    "saved": "lots sauvés par le plan optimisé",
+    "lost": "{count, plural, one {# lot perdu pour en sauver un plus important} other {# lots perdus pour en sauver de plus importants}}",
+    "timelineTitle": "Pratique actuelle et plan optimisé",
+    "ledeSaved": "Le plan optimisé sauve {saved, plural, one {# lot} other {# lots}} en déplaçant {moved, plural, one {# passage} other {# passages}} en séance.",
+    "ledeMoved": "Le plan optimisé déplace {moved, plural, one {# passage} other {# passages}} en séance sans changer le nombre de lots hors délai.",
+    "ledeSame": "Avec les séances et les capacités actuelles, les deux plans coïncident : aucune séance n’est saturée. Essayez un scénario ci-dessous.",
+    "legend": {
+      "label": "Légende",
+      "commission": "séance de commission",
+      "board": "séance du CA",
+      "j120": "J120, fin de validité des offres"
+    },
+    "lane": {
+      "current": "actuel",
+      "optimised": "optimisé"
+    },
+    "outcome": {
+      "saved": "sauvé",
+      "lost": "perdu"
+    },
+    "j120On": "J120 le {date}",
+    "today": "aujourd’hui",
+    "noSession": "aucune séance avant l’horizon",
+    "sr": {
+      "commission": "commission le {date}",
+      "board": "CA le {date}",
+      "noBoard": "aucune séance du CA",
+      "late": "signature après J120",
+      "onTime": "signature avant J120",
+      "moved": "le plan optimisé change de séance"
+    },
+    "empty": "Aucun lot n’attend la commission ou le CA.",
+    "simulated": "Simulé : propositions calculées par la plateforme (OR-Tools), à valider par les personnes. Aucune séance n’est réservée.",
+    "assumptions": "Hypothèses du calcul",
+    "assumptionsNote": "Calendriers et capacités par défaut, à confirmer avec l’AFI.",
+    "forbiddenTitle": "Planification réservée",
+    "forbiddenBody": "Le plan des séances est ouvert à la direction générale, au service des marchés et au secrétariat des commissions.",
+    "whatIf": {
+      "title": "Et si…",
+      "intro": "Testez un changement d’organisation : la plateforme recalcule le risque et le plan des séances.",
+      "extraLabel": "Séances en plus chaque semaine",
+      "kindLegend": "Type de séance",
+      "kind": {
+        "commission": "commission",
+        "board": "conseil d’administration"
+      },
+      "extraValue": "{count, plural, =0 {aucune} one {# de plus} other {# de plus}}",
+      "fasterLabel": "Évaluation des offres plus rapide",
+      "fasterValue": "{pct, plural, =0 {comme aujourd’hui} other {# % plus rapide}}",
+      "run": "Simuler",
+      "running": "Simulation en cours…",
+      "neutral": "Déplacez un curseur pour décrire le scénario.",
+      "scenario": "Scénario : {kind}, {extra} par semaine ; évaluation {faster}.",
+      "savedLots": "lots sauvés",
+      "expiredPlan": "hors délai dans le plan",
+      "expected": "expirations attendues",
+      "savedList": "Lots sauvés : {lots}.",
+      "movedCaption": "Lots dont le risque change",
+      "lot": "Lot",
+      "riskNow": "Risque aujourd’hui",
+      "riskThen": "Avec le scénario",
+      "noChange": "Ce scénario ne change le risque d’aucun lot.",
+      "simulated": "Simulé : rien n’est réservé ni envoyé.",
+      "forbidden": "Simulation réservée à la direction générale, au service des marchés et au secrétariat des commissions.",
+      "failed": "La simulation n’a pas abouti : l’API de la plateforme ne répond pas. Réessayez dans un instant."
     }
   }
 }

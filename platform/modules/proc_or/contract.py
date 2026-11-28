@@ -202,6 +202,23 @@ class SessionLoad(BaseModel):
     used: int
 
 
+CURRENT_PRACTICE_RULE = ("Premier arrivé, premier servi : chaque lot prend la première séance de commission "
+                         "puis de CA qui a de la place, dans l'ordre où il est prêt (hypothèse de pratique actuelle).")
+
+
+class CurrentPractice(BaseModel):
+    """The same lots, calendars and capacities planned the way they are today: first come, first served (#75)."""
+    rule: str = CURRENT_PRACTICE_RULE
+    assignments: list[Assignment]
+    expired_count: int
+    expired_weight_kdt: int
+    total_weighted_waiting: int
+    session_load: list[SessionLoad]
+    saved_by_optimisation: list[str]   # expired with the current practice, on time in the optimised plan
+    lost_by_optimisation: list[str]    # the reverse (a heavier lot saved instead); usually empty
+    label: str = SIMULATED
+
+
 class ScheduleResult(BaseModel):
     solver_status: str
     assignments: list[Assignment]
@@ -213,6 +230,7 @@ class ScheduleResult(BaseModel):
     session_load: list[SessionLoad]
     label: str = SIMULATED
     run: RunInfo
+    current_practice: CurrentPractice | None = None   # the comparison plan (#75)
 
 
 class WhatIfRequest(BaseModel):
