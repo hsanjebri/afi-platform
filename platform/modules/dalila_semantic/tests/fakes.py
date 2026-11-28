@@ -212,9 +212,12 @@ def hit(iri: str, *, collection: str = "dalila_concepts", document_id: str | Non
 
 
 def decision(choice: str, probabilities: dict[str, float], task: str = "dalila.concept_decide") -> Decision:
+    """A valid Decision: probabilities are scaled to sum to 1 (the contract checks it), usage carries a trace id."""
+    total = sum(probabilities.values())
+    scaled = {k: v / total for k, v in probabilities.items()} if total > 0 else probabilities
     return Decision(
-        task=task, choice=choice, probabilities=probabilities,
-        usage=CallUsage(provider="ollama", model="fake", latency_ms=0),
+        task=task, choice=choice, probabilities=scaled,
+        usage=CallUsage(provider="ollama", model="fake", latency_ms=0, trace_id="fake-trace"),
     )
 
 

@@ -45,6 +45,8 @@ MODULES = [
     "dalila_activities",
     # Dalila (ontology)
     "dalila_ontology",
+    # Dalila (semantic)
+    "dalila_semantic",
 ]
 
 log = logging.getLogger(__name__)
