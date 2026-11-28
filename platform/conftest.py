@@ -48,6 +48,8 @@ os.environ["TELEGRAM_CHAT_IDS"] = ""
 os.environ["DALILA_ONTOLOGY_STORE"] = "memory"
 # nor conversation memory
 os.environ["CONVERSATION_STORE"] = "memory"
+# nor Dalila's dialogue memory
+os.environ["DALILA_CONVERSATION_STORE"] = "memory"
 
 _REAL_SETTINGS = pytest.StashKey[object]()
 _SYNTHETIC_DIR = pytest.StashKey[Path]()
