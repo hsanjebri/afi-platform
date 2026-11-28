@@ -247,11 +247,19 @@ def test_empty_search_cites_aggregate():
 
 @pytest.mark.parametrize("language", ["fr", "ar", "en"])
 def test_hidden_zone_and_unknown_zone_same_answer(language):
-    hidden, _ = _answerer(hidden=[4])
-    # an empty search for a hidden zone and for an unknown zone: same shape, same filter words once the code is equal
-    a = hidden.answer(_req("lots", language, zone=4))
-    b = _answerer()[0].answer(_req("lots", language, zone=4))
-    assert a == b
+    # zone 4 exists in the data with visible=False and owns a lot; zone 999 is absent
+    reads = FakeReads(ZONES, LOTS + [_lot_facts(40, 4, "H1", 900)])
+    answerer = DeterministicAnswerer(reads)
+    assert any(z.code == 4 and not z.visible for z in reads.zones) and not any(z.code == 999 for z in reads.zones)
+    a = answerer.answer(_req("lots", language, zone=4))
+    b = answerer.answer(_req("lots", language, zone=999))
+    assert a.text == b.text and a.follow_ups == b.follow_ups
+    # the empty search cites only a zero count, never a row; the filter words echo the code the caller sent
+    for answer, code in ((a, 4), (b, 999)):
+        assert len(answer.sources) == 1 and isinstance(answer.sources[0], AggregateSource)
+        assert answer.sources[0].count == 0
+        assert answer.sources[0].filter == f"lots matching zone_code = {code}"
+        assert not any(isinstance(s, RowSource) for s in answer.sources)
     assert a.text == phrases.TEMPLATES[language]["neutral"]
     # SubjectNotFound, whatever its reason, gives the same text and no sources
     for reason in SubjectNotFound.REASONS:
@@ -264,10 +272,14 @@ def test_hidden_zone_and_unknown_zone_same_answer(language):
             assert answer.follow_ups == a.follow_ups
 
 
-def test_hidden_zone_in_sheet_matches_unknown_zone_in_sheet():
-    answerer, _ = _answerer()
-    hidden = answerer.answer(_req("zone", zone=4))
-    unknown = answerer.answer(_req("zone", zone=999))
+@pytest.mark.parametrize("language", ["fr", "ar", "en"])
+def test_hidden_zone_in_sheet_matches_unknown_zone_in_sheet(language):
+    answerer, reads = _answerer()
+    assert any(z.code == 4 and not z.visible for z in reads.zones) and not any(z.code == 999 for z in reads.zones)
+    hidden = answerer.answer(_req("zone", language, zone=4))
+    unknown = answerer.answer(_req("zone", language, zone=999))
+    assert hidden.text == unknown.text and hidden.follow_ups == unknown.follow_ups
+    assert hidden.sources == [] and unknown.sources == []
     assert hidden == unknown
 
 

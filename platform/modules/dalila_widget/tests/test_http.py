@@ -153,6 +153,29 @@ def test_port_failure_503_without_detail(env):
     assert "secret" not in r.text and "Quelles" not in r.text and issued.key not in r.text
 
 
+class BrokenLimiter:
+    def hit(self, bucket, limit):
+        raise RuntimeError("redis://user:pw@host " + bucket)
+
+
+@pytest.mark.parametrize("path, body", [
+    ("/dalila/widget/ask", {"error": "limiter_unavailable"}),
+    ("/carte/chatbot", {"success": False, "answer": "", "error": "limiter_unavailable"}),
+])
+def test_limiter_failure_503_fails_closed(env, monkeypatch, path, body):
+    client, port = env
+    issued = issue()
+    monkeypatch.setattr(service, "limiter", lambda: BrokenLimiter())
+    r = post(client, issued.key, path=path, json={"question": "Quelles zones ?"})
+    assert r.status_code == 503 and r.json() == body
+    # the origin was checked against the key before the limiter ran, so the browser may read the refusal
+    assert r.headers["access-control-allow-origin"] == ORIGIN
+    assert r.headers["vary"] == "Origin"
+    assert issued.key not in r.text and issued.record.key_id not in r.text
+    assert "redis" not in r.text and "Quelles" not in r.text
+    assert port.requests == []
+
+
 def test_store_failure_503(env, monkeypatch):
     client, _ = env
 
