@@ -93,7 +93,10 @@ def daily_alerts() -> dict:
 
     Then, once the sync is committed, one Telegram message per audience role for each new alert or level
     change (proc_contracts.notify_alerts, #47): internal information to AFI staff that decides nothing (BF18).
-    A notification failure is logged and never undoes or blocks the sync."""
+    A notification failure is logged and never undoes or blocks the sync.
+
+    Last, the morning briefing is enqueued with the sync's as_of (#88): it reads the same day's changes and
+    never runs before the sync. Its own failure leaves the sync result unchanged."""
     from modules.proc_contracts.contract import notify_alerts, sync_alerts
     report = sync_alerts()
     summary = report.model_dump(mode="json")
@@ -102,7 +105,24 @@ def daily_alerts() -> dict:
     except Exception as e:  # class name only: messages can carry URLs or connection strings
         log.warning("alert notifications failed: %s", type(e).__name__)
         summary["notifications"] = None
+    try:
+        morning_briefing.delay(report.as_of.isoformat())
+        summary["morning_briefing"] = "enqueued"
+    except Exception as e:  # the sync result never changes: the briefing is a second, independent step
+        log.warning("morning briefing not enqueued: %s", type(e).__name__)
+        summary["morning_briefing"] = None
     return summary
+
+
+@celery.task(name="proc_assistant.morning_briefing")
+def morning_briefing(as_of: str) -> dict:
+    """The 60-second morning briefing for the Director General (#88): facts from the day's alerts and risks,
+    spoken at internal level, sent to the `director_general` role. Internal information that decides nothing
+    (BF18). Returns counts and statuses only: never the text, never the audio. No autoretry: a redelivery would
+    send it twice."""
+    from datetime import date
+    from modules.proc_assistant.contract import run_morning_briefing
+    return run_morning_briefing(date.fromisoformat(as_of)).model_dump(mode="json")
 
 
 @celery.task(name="insights.nightly_summaries")
