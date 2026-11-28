@@ -792,3 +792,10 @@ reached the planner as a summary of findings with one binding ruling; their verd
 - **Raised and rejected:** none.
 - **Could not be checked:** the architecture document's three traces (not in the repository, Drive not reachable);
   the traces remain the stated assumption.
+
+### Decision-maker rulings after audit round 2 (final; these win over older text)
+
+- **R2-1 (red team, blocker): redact the exact payload, after assembly.** Redaction applies to the final string handed to retrieval or inference, after every join, template fill or concatenation: the assembled document text of each concept at sync (labels and titles joined), the assembled decide prompt and each option text as sent, and the query. Per-piece redaction may stay as a first pass but never replaces the final one. If redaction fails or changes nothing it was expected to change, nothing is sent. Named tests: synthetic labels `25`, `555` and `777` on one concept (each harmless alone, a phone number once joined) never reach the fake embedder in clear; the same for a decide prompt assembled from such labels. U1b's helper exposes one function, `prepare_payload(text) -> str`, used on every final payload; U3, U5 and U6 call it last.
+- **R2-2 (both, major): input that cleans to empty behaves like blank input.** `PrepFailed("blank")` from text preparation is converted to the same outcome as a raw blank query (`InputRefused("blank")`, the existing public behaviour), never to an uncaught exception. Tests: `"\x00"`, a lone surrogate, and whitespace plus NUL, for `map_concepts` and `search_knowledge`.
+- **R2-3 (audit, minor): the redaction-failure promise, stated at its real scope.** A failure redacting the *query* means zero model calls and reason `redaction_failed`. A failure redacting the *decision prompt or an option*, which happens after the embedding call, means no decide call: the exact matches and the shortlist come back as suggestions with reason `decision_unavailable`. Both paths are tested.
+- **R2-4 (audit, minor): U3 keeps six files.** Accepted; the rationale in the unit stands (mapping, decision and catalogue are one cohesive pass with one test each).
