@@ -206,16 +206,22 @@ def _schedule(ctx: Context, lot_ids: list[str] | None = None) -> ScheduleResult:
             and (lot_ids is None or t.id in lot_ids)]
     already = [t.id for t in pool if day_of(t.j120, as_of) is not None and day_of(t.j120, as_of) < 0]
     weights = lot_weights(ctx.lots, ctx.plan)
-    cands, lots_by_id = [], {}
+    cands, lots_by_id, missing = [], {}, []
     half = np.full((N_STEPS, 1), 0.5)
     for t in pool:
         if t.id in already:
+            continue
+        if day_of(t.j120, as_of) is None:
+            missing.append(t.id)
             continue
         needs_c = t.commission_submission is None
         if needs_c:
             report = day_of(t.evaluation_report, as_of)
             if report is None:
                 sim = simulate_lot(t, as_of, s, ctx.samples, ctx.cal, half)
+                if sim is None:
+                    missing.append(t.id)
+                    continue
                 report = int(sim.days["evaluation_report"][0])
             release = max(report + s.commission_prep_days, 0)
         else:
@@ -251,7 +257,7 @@ def _schedule(ctx: Context, lot_ids: list[str] | None = None) -> ScheduleResult:
         solver_status=sol.status, assignments=out, expired_count=len(exp),
         expired_weight_kdt=sum(a.weight_kdt for a in exp),
         total_weighted_waiting=sum(a.weight_kdt * (a.waiting_days or 0) for a in out),
-        already_expired=already, session_load=load, run=ctx.run_info())
+        already_expired=already, missing_dates=missing, session_load=load, run=ctx.run_info())
 
 
 def schedule(req: ScheduleRequest, ctx: Context | None = None) -> ScheduleResult:
@@ -296,7 +302,8 @@ def what_if(req: WhatIfRequest, lots: list[TenderLot] | None = None, plan: list[
         delta = None if a.risk is None or b.risk is None else round(b.risk - a.risk, 4)
         saved = a.risk is not None and b.risk is not None and a.risk >= th and b.risk < th
         deltas.append(LotDelta(lot_id=a.lot_id, n=a.n, old_risk=a.risk, new_risk=b.risk, delta=delta,
-                               saved=saved, old_simulated=a.simulated, new_simulated=b.simulated))
+                               saved=saved, old_simulated=a.simulated, new_simulated=b.simulated,
+                               flags=a.flags if a.risk is None else []))
     s_old, s_new = _schedule(old), _schedule(new)
     exp_new = {a.lot_id: a.expired for a in s_new.assignments}
     return WhatIfResult(
@@ -317,7 +324,8 @@ def save_tender(n: int, threshold: float, s: ORSettings, ctx: Context | None = N
 
 
 def save_all(threshold: float, s: ORSettings, ctx: Context | None = None) -> list[SaveResult]:
-    """Every open lot at or above the threshold (expired lots included: nothing left to save)."""
+    """Every open lot at or above the threshold (expired lots included: nothing left to save), plus every
+    open lot whose risk could not be computed (status `missing_dates`)."""
     from modules.proc_or.save import save_lot
     ctx = ctx or build_context(s)
     out = []
@@ -325,6 +333,6 @@ def save_all(threshold: float, s: ORSettings, ctx: Context | None = None) -> lis
         if t.status not in OPEN_STATUSES:
             continue
         r = lot_risk(t, ctx.as_of, ctx.settings, ctx.samples, ctx.cal)
-        if r.risk is not None and r.risk >= threshold:
+        if r.risk is None or r.risk >= threshold:
             out.append(save_lot(t, ctx.as_of, ctx.settings, ctx.samples, ctx.cal, threshold, assumptions(ctx)))
     return out

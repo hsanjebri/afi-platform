@@ -32,6 +32,8 @@ os.environ["EXECUTION_STORE"] = "memory"
 os.environ["LEGAL_STORE"] = "memory"
 # nor rule confirmations
 os.environ["RULES_STORE"] = "memory"
+# nor web sources of the reader
+os.environ["DALILA_SOURCES_STORE"] = "memory"
 
 _REAL_SETTINGS = pytest.StashKey[object]()
 _SYNTHETIC_DIR = pytest.StashKey[Path]()
