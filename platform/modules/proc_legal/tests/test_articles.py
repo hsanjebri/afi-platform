@@ -6,9 +6,9 @@ from modules.proc_legal.contract import SourceRefused
 VALID = [
     ("Article premier", "1"), ("1er", "1"), ("الفصل الأول", "1"), ("٥٠", "50"), ("۵۰", "50"),
     ("50bis", "50 bis"), ("50 BIS", "50 bis"), ("الفصل 50 مكرر", "50 bis"), ("050", "50"), ("3.2", "3.2"),
-    ("Art. 7", "7"), ("9999", "9999"), ("12 ثالثا", "12 ter"), ("5 quinquies", "5 quinquies"),
+    ("Art. 7", "7"), ("9999", "9999"), ("12 ثالثا", "12 ter"), ("5 quinquies", "5 quinquies"), ("50 sexdecies", "50 sexdecies"),
 ]
-INVALID = ["0", "10000", "", "abc", "50 sexdecies", "5 bis ter", "1.2.3.4.5", "-3"]
+INVALID = ["0", "10000", "", "abc", "50 novodecies", "5 bis ter", "1.2.3.4.5", "-3"]
 
 
 @pytest.mark.parametrize("raw,expected", VALID)
