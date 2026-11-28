@@ -246,6 +246,94 @@ def location_history(n: int) -> list[TenderLocation]:
     return service.location_history(n)
 
 
+# ---- annual plan vs tracking table (#52) --------------------------------------
+MatchReason = Literal[
+    "no_plan_line_of_this_kind",     # e.g. supplies: the plan lists works, studies and supervision only
+    "no_plan_line_in_this_zone",
+    "titles_too_different",
+    "plan_line_taken",               # the only fitting lines carry other tenders
+    "no_plan_line_confirmed",        # a person said this tender has no plan line
+]
+
+
+class StepGap(BaseModel):
+    """Planned month vs actual month of one step (YYYY-MM); months_late > 0 when late."""
+    step: str                        # plan step (prepare_specifications, publish, ...)
+    tracked_step: str | None         # the tracking-table date it is compared with, None when AFI tracks none
+    planned: str | None
+    actual: str | None
+    months_late: int | None
+
+
+class PlanMatch(BaseModel):
+    """One tracked tender (all its lots) and the plan line it carries out."""
+    n: int
+    plan_n: int | None
+    status: Literal["confirmed", "proposed", "unmatched"]
+    decided_by_person: bool          # True when a person confirmed the link or said there is none
+    score: float | None = None       # title similarity of a proposal (0 to 1)
+    reason: MatchReason | None = None
+    kind: str
+    zone: str | None = None
+    steps: list[StepGap] = []
+
+
+class UnmatchedPlanLine(BaseModel):
+    plan_n: int
+    object: str
+    kind: str
+    zone: str | None = None
+
+
+class PlanMatchReport(BaseModel):
+    tenders: list[PlanMatch]                     # one per tracked tender, by tender number
+    unmatched_plan_lines: list[UnmatchedPlanLine]   # plan tender lines no tracked tender carries out
+    consultations_excluded: int                  # plan consultations: not in the tracking table
+    to_decide: int                               # proposals and unmatched tenders no person has decided
+
+
+class PlanLinkRejected(ValueError):
+    """The decision breaks a rule (not confirmed, unknown tender or plan line...). Nothing was written."""
+
+
+class PlanLinkChange(BaseModel):
+    """A person decides which plan line tender n carries out, or that it has none (plan_n None)."""
+    n: int
+    plan_n: int | None
+    by: str
+    confirmed: bool = False          # must be True (BF18)
+    note: str | None = None
+
+
+class PlanLinkDecision(BaseModel):
+    """Append-only: the latest decision of a tender wins; earlier ones are its history."""
+    id: int | None = None
+    n: int
+    plan_n: int | None
+    proposed_plan_n: int | None = None   # what code proposed when the person decided
+    decided_by: str
+    decided_at: datetime
+    note: str | None = None
+
+
+def match_plan() -> PlanMatchReport:
+    """Link each tracked tender to its plan line: decisions by people first, then proposals computed
+    from type, zone, title and amount. Read-only."""
+    from modules.proc_contracts import service
+    return service.match_plan()
+
+
+def decide_plan_link(change: PlanLinkChange) -> PlanLinkDecision:
+    """Record a person's decision for tender n. Raises PlanLinkRejected or ReadOnlyStore."""
+    from modules.proc_contracts import service
+    return service.decide_plan_link(change)
+
+
+def plan_link_history(n: int) -> list[PlanLinkDecision]:
+    from modules.proc_contracts import service
+    return service.plan_link_history(n)
+
+
 # ---- alerts (J-milestones of offer validity, legal deadlines) ---------------
 AlertLevel = Literal["reminder", "due", "overdue", "escalation"]   # catalogue alert_levels
 SEVERITY: dict[str, int] = {"escalation": 0, "overdue": 1, "due": 2, "reminder": 3}
