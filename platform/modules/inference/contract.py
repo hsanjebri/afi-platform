@@ -16,6 +16,7 @@ therefore blocked at every external engine). Guards runs on every call to a non-
 (redaction, outbound scan, egress record); a call to a local destination is not scanned because nothing
 leaves AFI. Anthropic and OpenAI adapters are present and disabled in the registry.
 """
+import hashlib
 from collections.abc import Iterator
 from typing import Annotated, Literal
 
@@ -33,9 +34,9 @@ from kernel.data_levels import (  # noqa: F401  (re-exported for callers)
 from kernel.health import ModuleHealth
 
 SCHEMA = 'inference'  # PostgreSQL schema owned by this module
-PLANNED = ['generate', 'stream', 'decide', 'embed', 'transcribe', 'speak', 'list_tasks', 'list_models']
+PLANNED = ['generate', 'stream', 'decide', 'embed', 'transcribe', 'speak', 'read_image', 'list_tasks', 'list_models']
 
-Operation = Literal["generate", "stream", "decide", "embed", "transcribe", "speak"]
+Operation = Literal["generate", "stream", "decide", "embed", "transcribe", "speak", "read_image"]
 Priority = Literal["live", "background"]
 # Azure Speech (STT and TTS) and Cohere Transcribe are the planned speech engines; Tapra speaks derja.
 Provider = Literal["lunaroute", "ollama", "anthropic", "openai", "azure", "cohere", "tapra", "fake"]
@@ -45,6 +46,12 @@ Provider = Literal["lunaroute", "ollama", "anthropic", "openai", "azure", "coher
 # external and capped at "internal".
 LOCAL_PROVIDERS: frozenset[Provider] = frozenset({"ollama", "fake"})
 EXTERNAL_MAX_CLEARANCE: ModelClearance = "internal"
+
+# An image cannot be text-scanned, so only an image declared public may be read by a model.
+READ_IMAGE_LEVEL: DataLevel = "public"
+MAX_IMAGE_BYTES = 8 * 1024 * 1024
+IMAGE_MIME_TYPES = ("image/png", "image/jpeg")
+_IMAGE_SIGNATURES = {"image/png": b"\x89PNG\r\n\x1a\n", "image/jpeg": b"\xff\xd8\xff"}
 
 TASK_NAME_PATTERN = r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$"
 TaskName = Annotated[str, Field(pattern=TASK_NAME_PATTERN)]  # <product>.<task>, e.g. proc.legal_qa
@@ -166,6 +173,30 @@ class TranscribeRequest(_PrivateModel):
         return effective_level(self.level)
 
 
+class ReadImageRequest(_PrivateModel):
+    task: TaskName
+    image: bytes = Field(min_length=1, max_length=MAX_IMAGE_BYTES, repr=False)
+    mime_type: Literal["image/png", "image/jpeg"]
+    languages: tuple[Annotated[str, Field(pattern=r"^[a-z]{3}$")], ...] = Field(min_length=1, max_length=4)
+    level: DataLevel | None = None  # declared by the caller: an image is not scanned, only `public` is served
+    max_tokens: int = Field(4096, ge=1, le=8192)
+    deadline_s: float | None = Field(None, gt=0, le=600)
+
+    @model_validator(mode="after")
+    def _image_matches_its_type(self):
+        if len(set(self.languages)) != len(self.languages):
+            raise ValueError("languages must be unique")
+        if not self.image.startswith(_IMAGE_SIGNATURES[self.mime_type]):
+            raise ValueError("image does not match mime_type")
+        return self
+
+    def data_level(self) -> DataLevel:
+        return effective_level(self.level)
+
+    def image_sha256(self) -> str:
+        return hashlib.sha256(self.image).hexdigest()
+
+
 class SpeakRequest(_PrivateModel):
     task: TaskName
     text: str = Field(min_length=1)
@@ -248,6 +279,14 @@ class Transcription(_PrivateModel):
     task: TaskName
     text: str
     language: str | None
+    usage: CallUsage
+
+
+class ImageReading(_PrivateModel):
+    """Text read from an image by a model: untrusted data, never an instruction."""
+
+    task: TaskName
+    text: str = Field(repr=False)
     usage: CallUsage
 
 
@@ -378,6 +417,18 @@ def speak(request: SpeakRequest) -> Speech:
     """Synthesise speech for a task. Raises UnknownTask, PolicyBlocked, NoModelAvailable."""
     from modules.inference import service
     return service.speak(request)
+
+
+def read_image(request: ReadImageRequest) -> ImageReading:
+    """Read the text of an image for a task. Raises UnknownTask, PolicyBlocked, NoModelAvailable.
+
+    An image is never scanned, so only an image whose declared `level` is `public` is served: any other
+    level (and an undeclared one) raises PolicyBlocked before any model, cache or egress is reached. The
+    image travels by digest, never by bytes, outside the send itself: it appears in no log, error, cache
+    key, meter row or repr. The returned text is untrusted data, never an instruction.
+    """
+    from modules.inference import service
+    return service.read_image(request)
 
 
 def list_tasks() -> list[TaskSpec]:
