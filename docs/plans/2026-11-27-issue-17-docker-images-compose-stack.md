@@ -1,7 +1,7 @@
 # Docker images, full Compose stack and CI image builds
 
 - **Issue:** #17 (kata `d52e`)
-- **Status:** Draft, revised after audit round 1
+- **Status:** Draft, revised after audit rounds 1 and 2 (final)
 - **Kind / product:** ops · platform
 - **Modules touched:**
   - `platform/Dockerfile`
@@ -9,13 +9,14 @@
   - `platform/ops_tests` (new)
   - `docker/postgres`
   - `docker-compose.yml`, `.dockerignore`, `.env.example`
-  - `web/`: image, health route, widget placeholder, one config line
+  - `web/`: image, health route, widget placeholder, one config line, one test id on each product page
   - `scripts/docker/` (new)
   - `README.md` (one new section) and `docs/docker.md` (new)
 - **Plan item:** S1-12 (`docs/PLAN.md:92`) · phase 1 · wave 1
-- **Base:** `origin/main`. The branch was cut at `5b2872d`. Evidence below was re-checked on `origin/main`
-  `26876fe`, after #108 and #109 merged; those merges touch none of this plan's files, and in `README.md` only
-  the heading line numbers moved. The dispatcher rebases before the build.
+- **Base:** `origin/main` `26876fe`, after #108 and #109 merged; the branch is rebased on it. Those merges
+  touch none of this plan's files, and in `README.md` only the heading line numbers moved. No other branch or
+  worktree (#12, #14) touches `web/app/[locale]/(rassed|dalila)`, `web/next.config.ts`, `app/api.py` or
+  `app/access.py`; this was checked on round 2.
 - **Date:** 2026-11-27
 
 ## Context
@@ -86,8 +87,11 @@ Evidence is from `origin/main` (`26876fe`).
   HTTP 200 **even when a module is `down`**, and never checks the database or the migrations.
 - `platform/app/access.py:28-32`: `POLICY` maps each route to a rule. `/health` and `/health/<module>` are
   `PUBLIC`. Every route needs an entry.
-- `platform/kernel/db.py:21`: `db_available()` is `SELECT 1` and passes on an unmigrated database. `:12`:
-  `connect_timeout` 3.
+- `platform/kernel/db.py:21`: `db_available()` is `SELECT 1` and passes on an unmigrated database.
+- `platform/kernel/db.py:12`: the shared engine sets `connect_timeout` 3, and **nothing else**. There is no
+  statement or lock timeout, so a lock on a table blocks a query on it indefinitely.
+- Celery keeps its default Redis socket timeout of 120 s (round-2 audit). Nothing in `platform/app/worker.py`
+  changes it.
 - `platform/kernel/migrations/__init__.py`:
   - `:97-107`: `current(database_url=None, owners_=None, *, engine=None) -> dict[str, str | None]`,
     read-only; `None` when an owner's version table is absent.
@@ -147,6 +151,12 @@ Evidence is from `origin/main` (`26876fe`).
   - `:28`: renders `dashboard.unavailableTitle` when the API fails.
 - `web/app/[locale]/(dalila)/dalila/page.tsx:4-5`: renders `pages.dalila`.
 - The texts are in `web/messages/fr.json`.
+- `web/app/[locale]/layout.tsx:31`: `NextIntlClientProvider` **serialises the whole catalogue into every
+  response**, inside script blocks. A text search over the raw HTML therefore finds every translation, even
+  on an empty page.
+- Reading a workbook with a defective defined name makes openpyxl emit a warning that quotes the workbook's
+  value (reproduced by the red team on a decoy built in memory). The warning goes to stderr, outside any
+  exception handler.
 - `web/app/[locale]/layout.tsx:4`: `next/font/google` fetches fonts at build time.
 - There is no web Dockerfile and no web health route. `widget/` and `mobile/` are README placeholders.
 
@@ -323,31 +333,69 @@ unless they start with `web/` or `scripts/`.
 
 ### 3. Health checks that do not lie (R8, A3)
 
-- **API readiness: `GET /ready`.** It is public, has an entry in `POLICY`, and is backed by
-  `platform/app/readiness.py`.
-  - It answers 200 `{"ready": true, "failed": []}` only when all four checks pass. Otherwise it answers 503
-    `{"ready": false, "failed": [...]}`, with names in this order: `database`, `migrations`, `redis`,
-    `modules`.
-  - The body never holds a URL, host, exception text or module detail.
-  - The four checks:
-    1. **database:** `SELECT 1` on `kernel.db.get_engine()` succeeds (3 s connect timeout).
-    2. **migrations:** for every owner, `kernel.migrations.current(engine=...)` equals
-       `kernel.migrations.heads()`. Read-only; `heads()` is cached per process. A missing version table, a
-       different revision, or several heads fail. When `database` fails, `migrations` is reported failed too,
-       without a query.
-    3. **redis:** `PING` with 2 s socket timeouts.
+- **API readiness: `GET /ready`.** Backed by `platform/app/readiness.py`.
+  - **Access:** `("GET", "/ready"): PUBLIC` in `POLICY`, no session needed.
+  - **Contract (A4).** The response is exactly one of:
+    - HTTP 200 with `{"ready": true, "failed": []}`;
+    - HTTP 503 with `{"ready": false, "failed": [<names>]}`, where the names come from the fixed vocabulary
+      `database`, `migrations`, `redis`, `modules`, `timeout`, in that order.
+
+    There are no other keys. The body never holds a version string, host, URL, error text, module name or
+    module detail. Test: `test_ready_body_is_exactly_the_contract`.
+  - **The four checks:**
+    1. **database:** `SELECT 1`.
+    2. **migrations:** for every owner, `kernel.migrations.current(engine=<readiness engine>)` equals
+       `kernel.migrations.heads()`. This is read-only, and `heads()` is cached per process. A missing version
+       table, a different revision, or several heads fail. When `database` fails, `migrations` is reported
+       failed too, without a query.
+    3. **redis:** `PING` with 1 s socket and connect timeouts.
     4. **modules:** every module's `health().status` is in `{"ok", "stub", "degraded"}`. `down` and any
        unknown value fail closed. `degraded` is accepted because on an empty database `proc_importers` reports
        it, and an unconfigured provider is a supported state (R8).
+  - **Bounded database work (A3).**
+    - Checks 1 and 2 use a readiness engine of their own: `NullPool`, so every check opens a short-lived
+      connection and closes it.
+    - That engine sets `connect_args={"connect_timeout": 2, "options": "-c statement_timeout=2000 -c
+      lock_timeout=1000"}`: 2 s to connect, 2 s per statement, 1 s per lock wait.
+    - These session options are set on readiness's own connection, never taken from a URL.
+    - A lock on a version table therefore makes `migrations` fail after about 1 s instead of hanging.
+  - **One bounded evaluation (A3).**
+    - One evaluation runs all four checks. It runs on a dedicated single-thread executor, the bounded worker.
+    - Module health functions run inside that evaluation, so they share its bound; module code is unchanged.
+    - **Single flight:** concurrent requests share the evaluation in flight. A new evaluation starts only when
+      none is running and the last result is older than **2 s** (`READY_CACHE_S`). A result is reused for
+      2 s.
+    - **Overall bound:** a request awaits the shared result for at most **5 s** (`READY_TIMEOUT_S`), using
+      `asyncio.wait_for` on the shielded future in an `async` route, so no request thread is held. On timeout
+      it answers 503 `{"ready": false, "failed": ["timeout"]}`.
+    - An evaluation stuck in a module stays the single one in flight. Later requests join it and time out,
+      so a flood never multiplies database work or holds request threads.
   - `/health` keeps its meaning: liveness plus details, always 200.
-  - Tests: `app/tests/test_readiness.py` (U1).
+  - **Tests** (`app/tests/test_readiness.py`, U1):
+    - `test_locked_version_table_is_not_ready_within_bound`
+    - `test_twenty_concurrent_requests_cause_one_evaluation`
+    - `test_result_reused_within_cache_period_and_refreshed_after`
+    - `test_blocking_module_health_is_not_ready_within_bound`
+    - `test_ready_body_is_exactly_the_contract`
 - **The api container** runs `python -m app.healthcheck api`: `GET http://127.0.0.1:8000/ready` must answer
-  200 within 8 s. The Compose `timeout` is 10 s.
-- **Worker:** a task round trip. `python -m app.healthcheck worker` sends `platform.ping` on the worker's own
-  default queue (`celery.conf.task_default_queue`) with `expires=5`, then awaits `"pong"` with
-  `get(timeout=5)`, then calls `forget()`. The database must also be reachable.
+  200 within 8 s. Compose's `timeout` is 10 s, above readiness's 5 s bound.
+- **Worker: a bounded task round trip (A3).** `python -m app.healthcheck worker` builds a Celery app of its
+  own on `REDIS_URL`, never the worker's.
+  - **Its own connection has explicit timeouts:** `redis_socket_timeout=2`, `redis_socket_connect_timeout=2`,
+    `broker_connection_timeout=2`, `broker_connection_retry=False`, `broker_connection_retry_on_startup=False`,
+    `broker_transport_options={"socket_timeout": 2, "socket_connect_timeout": 2, "max_retries": 0}`, and
+    `result_backend_transport_options={"socket_timeout": 2, "socket_connect_timeout": 2}`.
+  - **The round trip:**
+    1. send `platform.ping` on the worker's default queue (`celery`) with `retry=False` and `expires=5`;
+    2. await `"pong"` with `get(timeout=5)`;
+    3. `forget()`.
+  - **Overall bound:** the sending, the waiting and the cleanup run in a daemon thread awaited for at most
+    **8 s** in total. A late answer counts as failure.
+  - The database must also be reachable, checked on a short-lived connection with the same 2 s timeouts.
   - A Celery control ping is **not** used: it answers even after task consumption is cancelled.
-  - Test: `app/tests/test_healthcheck.py::test_round_trip_fails_after_consumer_cancelled_while_control_ping_answers`.
+  - Tests:
+    - `test_round_trip_fails_after_consumer_cancelled_while_control_ping_answers`
+    - `test_stalled_broker_fails_within_bound`: a TCP server that accepts and never answers.
 - **Voice:** `GET http://127.0.0.1:8001/health` returns 200, and Redis answers.
 - **Web:** `/api/health` answers 200 only when `GET ${API_URL}/ready` answers 200 within 2 s, and 503
   otherwise. Tests: `web/tests/health.test.ts`.
@@ -425,6 +473,21 @@ The command is `platform/app/load_data.py`. Exit codes:
 4. **Load.** `import_afi(from_raw=(form == "raw"))` runs after `RASSED_DATA_DIR` is pointed at the chosen
    folder, as `platform/conftest.py:37-39` does. The previous value and the settings cache are restored in
    `finally`. The import replaces the tables in one transaction (`test_second_run_is_idempotent`).
+   - **Library output never reaches the terminal (A6).** While files are read and imported (synthetic
+     generation, raw regeneration and `import_afi`), the command:
+     - discards every warning (`warnings.catch_warnings()` plus `simplefilter("ignore")`);
+     - disables logging (`logging.disable(logging.CRITICAL)`, then restored);
+     - redirects **file descriptors** 1 and 2 to `/dev/null` with `os.dup2`, restored in `finally`. This
+       covers anything a library or C code writes, not only `sys.stderr`.
+
+     The command prints only after restoring them, and only its own fixed messages and counts.
+   - Tests:
+     - `test_workbook_warning_marker_never_reaches_output`: a decoy raw pair built in memory whose defective
+       print area carries a marker string, run as a subprocess; the marker appears in neither stdout nor
+       stderr.
+     - `test_library_writes_to_fd2_and_warnings_are_discarded`: `import_afi` patched to call
+       `os.write(2, ...)`, `warnings.warn(...)` and `logging.error(...)` with a marker; `capfd` shows none of
+       them.
 5. **Report.**
    - Human output, in French:
      - the origin: `données AFI` or `jeu synthétique (simulé), aucune donnée AFI`;
@@ -487,8 +550,29 @@ The file is specified in U5. Its rules:
 
 - **`scripts/docker/build-images.sh`** is the one line for CI: `check-contexts.sh`, then `compose build`, then
   image inspection. Exit codes: 0 ok, 1 failure, 4 Docker unavailable.
-- **`scripts/docker/smoke.sh`** proves the clean-machine path and that both products render (A6), in two
-  phases.
+- **`scripts/docker/smoke.sh`** proves the clean-machine path and that both products render, in two phases.
+  - **Its own project, always (round 2, ruling 1).**
+    - At start it sets `readonly SMOKE_PROJECT="afi-smoke-<8 random hex>"` and prints it first.
+    - It `unset`s `COMPOSE_PROJECT_NAME` and never reads it.
+    - Every Compose call goes through one function `sc`, which passes `-p "$SMOKE_PROJECT"` explicitly.
+    - It refuses to start (exit 1) when any container or volume already carries the label
+      `com.docker.compose.project=$SMOKE_PROJECT`.
+    - It then creates a marker volume `$SMOKE_PROJECT-smoke-marker` labelled `afi.smoke.token=<random token>`.
+    - Teardown is one function. Before running `sc down -v --remove-orphans`, it checks that the marker
+      volume exists and carries this run's token. Otherwise it refuses to remove anything and prints why.
+    - The marker volume is removed last. `--keep` skips teardown and prints the exact command.
+    - A developer's stack, under its own project name, is therefore never loaded into or removed.
+    - Tests:
+      - `test_smoke_never_uses_caller_project_name`
+      - `test_every_compose_call_and_down_use_generated_project`
+      - `test_smoke_project_is_random_and_prefixed`
+  - **An empty data folder, always (round 2, ruling 2).**
+    - It creates an empty scratch folder (`scratch_dir smoke-data`, beside the checkout) and sets `AFI_DATA_DIR`
+      to that folder's path relative to the repository root for its own Compose calls, overriding any value
+      in the environment.
+    - It never reads `data/rassed`.
+    - It asserts that the loader reported `origin=synthetic` and `provenance=generated`.
+    - Test: `test_smoke_data_dir_is_empty_scratch_and_overrides_env`.
   - **Phase A: a clean configuration.** It uses `--env-file .env.example` and `AFI_ENV_FILE=.env.example`, so
     there is no super admin and no provider. Checks:
     - `up --wait` reaches healthy;
@@ -500,15 +584,28 @@ The file is specified in U5. Its rules:
   - **Phase B: both products render.**
     - A temporary env file copies `.env.example` and adds `IDENTITY_SUPERADMIN_EMAIL` and a random
       32-hex-character password. `api` is recreated with it and seeds the super admin.
-    - A script on stdin, run in the network (credentials never on a command line):
+    - A Python script on stdin, `scripts/docker/smoke_pages.py` run in the `api` container (credentials never
+      on a command line):
       1. logs in as the super admin;
       2. invites `smoke-user@example.com` with roles `procurement_officer` and `dalila_admin`;
       3. accepts the invitation with another random password and logs in as that user;
-      4. requests `/fr/rassed` with the session cookie. It requires 200 plus the French texts of
-         `dashboard.inProgress` and `dashboard.ofTotal` with total 21. These render only after the page read
-         `/tenders`; the failure branch shows `dashboard.unavailableTitle` instead;
-      5. requests `/fr/dalila` and requires 200 plus the text of `pages.dalila`;
+      4. requests `http://web:3000/fr/rassed` with the session cookie. It requires 200, and in the
+         **rendered body** an element `data-testid="rassed-dashboard"` whose text holds `dashboard.inProgress`
+         and `dashboard.ofTotal` with total 21. That element exists only in the success branch, after the
+         page read `/tenders`;
+      5. requests `/fr/dalila` and requires 200 plus, in the rendered body, an element
+         `data-testid="dalila-page"` whose text is `pages.dalila`;
       6. as a negative control, requests `/fr/rassed` without a cookie, which must redirect.
+    - **The rendered body excludes serialised data (round 2, ruling 5).** The page check parses the HTML with
+      `html.parser.HTMLParser` and **ignores everything inside `<script>`, `<style>` and `<template>`**,
+      where the serialised translation catalogue lives.
+      - An element and its text count only if they are in the remaining markup.
+      - The two test attributes are added to the two pages (U3).
+      - Test: `test_page_marker_ignores_serialized_messages`, which covers:
+        - the text only inside a script: false;
+        - the test id only inside a script string: false;
+        - the element present without the text: false;
+        - the element with the text in the body: true.
     - The texts are read from `web/messages/fr.json` at run time.
     - The accounts disappear with `down -v`, and the env file is deleted in the trap.
     - The logs are searched for both passwords.
@@ -543,20 +640,36 @@ identifiers and comments are in English.
   `platform/app/tests/test_readiness.py` (new)
 - **Change:**
   - `readiness.py`:
-    - `ACCEPTED_STATUSES = frozenset({"ok", "stub", "degraded"})`.
-    - `check_database() -> bool`.
-    - `check_migrations() -> bool`: `kernel.migrations.current(engine=get_engine()) == _heads()`, where
-      `_heads` is an `lru_cache` wrapper of `kernel.migrations.heads()`. Any exception means false.
-    - `check_redis(timeout=2.0) -> bool`.
+    - Constants: `ACCEPTED_STATUSES = frozenset({"ok", "stub", "degraded"})`, `READY_TIMEOUT_S = 5.0`,
+      `READY_CACHE_S = 2.0`, and `FAILURE_NAMES = ("database", "migrations", "redis", "modules", "timeout")`.
+    - `_engine()`: `lru_cache`. Returns `create_engine(get_settings().database_url, poolclass=NullPool,
+      connect_args={"connect_timeout": 2, "options": "-c statement_timeout=2000 -c lock_timeout=1000"})`.
+    - `check_database() -> bool`: `SELECT 1` on `_engine()`.
+    - `check_migrations() -> bool`: `kernel.migrations.current(engine=_engine()) == _heads()`, where `_heads`
+      is an `lru_cache` wrapper of `kernel.migrations.heads()`.
+    - `check_redis() -> bool`: 1 s timeouts.
+    - Any exception in a check means false.
     - `modules_acceptable(statuses: dict[str, str]) -> bool`.
-    - `readiness(statuses: dict[str, str]) -> dict`: returns `{"ready": bool, "failed": [...]}` in the order
-      of Approach §3. When the database fails, `migrations` is added without a query.
+    - `evaluate(statuses_fn: Callable[[], dict[str, str]]) -> dict`: runs the four checks in order and returns
+      `{"ready": bool, "failed": [...]}`. When the database fails, `migrations` is added without a query.
+    - `class Readiness`:
+      - `__init__(self, statuses_fn, *, clock=time.monotonic, timeout=READY_TIMEOUT_S, cache=READY_CACHE_S)`:
+        holds one `ThreadPoolExecutor(max_workers=1)`, a `threading.Lock`, the in-flight `Future` and the
+        last `(time, result)`.
+      - `async def result(self) -> dict`, the single flight. Under the lock:
+        - a last result younger than `cache` is returned;
+        - otherwise it joins the in-flight future, or submits `evaluate` when none is running.
+      - It then awaits `asyncio.wait_for(asyncio.shield(asyncio.wrap_future(fut)), timeout)`. On timeout it
+        returns `{"ready": False, "failed": ["timeout"]}`.
+      - Only completed evaluations are cached.
   - `api.py`: add, after the `/health` route (`:65-70`):
 
     ```python
+    _readiness = readiness.Readiness(lambda: {n: module_health(n).status for n in MODULES})
+
     @app.get("/ready", tags=["health"])
-    def ready() -> JSONResponse:
-        result = readiness.readiness({n: module_health(n).status for n in MODULES})
+    async def ready() -> JSONResponse:
+        result = await _readiness.result()
         return JSONResponse(result, status_code=200 if result["ready"] else 503)
     ```
 
@@ -575,8 +688,29 @@ identifiers and comments are in English.
   - `test_unreachable_redis_is_not_ready`.
   - `test_ready_route_is_public_and_returns_503_without_detail`: a monkeypatched failing check, no session, no
     URL and no exception text in the body.
+  - `test_locked_version_table_is_not_ready_within_bound`:
+    - Integration. A second connection holds `LOCK TABLE kernel.alembic_version IN ACCESS EXCLUSIVE MODE` in
+      an open transaction.
+    - `evaluate` returns `ready: False` with `migrations` in `failed`, in under 4 s. The lock is released in
+      `finally`.
+  - `test_twenty_concurrent_requests_cause_one_evaluation`:
+    - `statuses_fn` counts its calls and sleeps 0.5 s; the database and Redis checks are monkeypatched true.
+    - 20 concurrent `await r.result()` calls (`asyncio.gather`) give one call and 20 identical results.
+  - `test_result_reused_within_cache_period_and_refreshed_after`: with an injected clock, a second call at
+    1.9 s reuses the result and a call at 2.1 s evaluates again.
+  - `test_blocking_module_health_is_not_ready_within_bound`:
+    - `statuses_fn` blocks on an `Event`.
+    - `result()` returns `{"ready": False, "failed": ["timeout"]}` within 5.5 s.
+    - A second call during the block starts no second evaluation.
+    - The `Event` is set in `finally`.
+  - `test_ready_body_is_exactly_the_contract`:
+    - With checks monkeypatched to raise errors whose messages hold `secret-host`, `postgresql://` and a
+      revision string, the `/ready` body equals exactly
+      `{"ready": false, "failed": ["database", "migrations", "redis", "modules"]}`.
+    - On success it equals exactly `{"ready": true, "failed": []}`.
+    - The keys are exactly `ready` and `failed`.
   - The existing `app/tests/test_access.py`, which checks that every route has a policy, stays green.
-- **Done when:** `cd platform && lint-imports && pytest app/tests/test_readiness.py app/tests/test_access.py
+- **Done when:** `cd platform && lint-imports --no-cache && pytest -p no:cacheprovider app/tests/test_readiness.py app/tests/test_access.py
   app/tests/test_api.py -rs` is green.
 
 ### U2: The data command
@@ -601,6 +735,10 @@ identifiers and comments are in English.
     - `main(argv=None) -> int`.
   - Errors: a `SchemaNotMigrated` exception, matched by class name, gives exit 1 with "lancez d'abord les
     migrations". Any other exception prints its class name only.
+  - `silenced()`: a context manager wrapping every library call that reads files or imports. It applies
+    `warnings.catch_warnings()` with `simplefilter("ignore")`, `logging.disable(logging.CRITICAL)`, and
+    `os.dup2` of fds 1 and 2 to `/dev/null`. It flushes `sys.stdout` and `sys.stderr` first, and restores
+    everything in `finally` (Approach §4).
   - Imports: `kernel.*`, `sqlalchemy`, `modules.proc_importers.contract`, nothing else.
 - **Tests** (`app/tests/test_load_data.py`):
   - **Unit.** Folders are built with `write_synthetic_dataset` into `tmp_path`, then files are deleted, so
@@ -624,44 +762,76 @@ identifiers and comments are in English.
     - `test_mounted_folder_never_written`: the file list and mtimes are unchanged, for clean and for raw.
     - `test_output_holds_counts_and_labels_only`: no `Objet fictif`, no lot reference, no part of the URL.
     - `test_settings_restored_after_run`
+    - `test_workbook_warning_marker_never_reaches_output`:
+      - Take the synthetic raw pair and, in memory with openpyxl, give one workbook a defective print-area
+        defined name whose value holds `ZZ-LEAK-MARKER`.
+      - Save it into a mounted `raw/` folder with no `clean/`.
+      - Run `python -m app.load_data --data-dir <folder>` as a subprocess against a marked temporary database.
+        `ZZ-LEAK-MARKER` appears in neither stdout nor stderr, whatever the exit code.
+    - `test_library_writes_to_fd2_and_warnings_are_discarded` (unit): patch `import_afi` to call
+      `os.write(2, b"ZZ-LEAK")`, `warnings.warn("ZZ-LEAK")` and `logging.getLogger("openpyxl").error("ZZ-LEAK")`,
+      then return a report. `capfd` shows no `ZZ-LEAK`, and the command's own count lines are present.
   - No test may skip.
-- **Done when:** `cd platform && lint-imports && pytest app/tests/test_load_data.py -rs` is green.
+- **Done when:** `cd platform && lint-imports --no-cache && pytest -p no:cacheprovider app/tests/test_load_data.py -rs` is green.
 
 ### U10: Health check command
 
 - **Module:** `platform/app`
-- **Depends on:** none. It calls `/ready` over HTTP, and its tests use a stub server.
+- **Depends on:** none. It calls `/ready` over HTTP, its tests use stub servers, and it does not import
+  `app.worker` or `app.readiness`.
 - **Files:** `platform/app/healthcheck.py` (new), `platform/app/tests/test_healthcheck.py` (new)
 - **Change:** `python -m app.healthcheck {api|voice|worker} [--url URL]`.
   - `check_http(url, timeout) -> bool`: true on 200 only.
-  - `check_redis(timeout=2.0)` and `check_database()`.
-  - `round_trip(celery_app, queue: str, timeout: float = 5.0) -> bool`:
-    `celery_app.send_task("platform.ping", queue=queue, expires=timeout)`, then `.get(timeout=timeout) ==
-    "pong"`, with `forget()` in `finally`. Any exception means false.
+  - `check_redis()`: 1 s socket and connect timeouts.
+  - `check_database()`: a `NullPool` engine with `connect_timeout` 2 and
+    `options="-c statement_timeout=2000 -c lock_timeout=1000"`, running `SELECT 1`.
+  - `probe_app(broker_url: str) -> Celery`: a new `Celery("afi_healthcheck", broker=broker_url,
+    backend=broker_url)` carrying the explicit timeouts of Approach §3. It never touches `app.worker`.
+  - `round_trip(broker_url: str, queue: str = "celery", wait: float = 5.0, total: float = 8.0) -> bool`:
+    - In a daemon thread: `probe_app(...).send_task("platform.ping", queue=queue, retry=False, expires=wait)`,
+      then `.get(timeout=wait) == "pong"`, with `forget()` in `finally`.
+    - The caller joins the thread for at most `total` seconds. Not finished, or any exception, means false.
   - `main(argv=None) -> int`, per mode:
     - `api`: `check_http(url or "http://127.0.0.1:8000/ready", 8.0)`.
     - `voice`: `check_http(url or "http://127.0.0.1:8001/health", 3.0)` and `check_redis()`.
-    - `worker`: `round_trip(app.worker.celery, app.worker.celery.conf.task_default_queue)` and
-      `check_database()`, with `app.worker` imported lazily in this branch.
+    - `worker`: `round_trip(get_settings().redis_url)` and `check_database()`. The default Celery queue is
+      `celery`, which `platform/app/worker.py` does not change.
   - It prints `ok` or `unhealthy: <http|redis|database|worker>`, never a URL, host or exception text.
 - **Tests** (`app/tests/test_healthcheck.py`):
   - `test_http_200_is_healthy`, `test_http_503_is_unhealthy`, `test_closed_port_is_unhealthy`.
   - `test_slow_answer_is_unhealthy_within_bound`: a stub that waits 5 s, a 1 s timeout; false in under 3 s.
-  - `test_round_trip_passes_with_live_worker`: a minimal Celery app on CI's Redis with a unique queue and a
-    task named `platform.ping` returning `"pong"`, served by
-    `celery.contrib.testing.worker.start_worker(app, perform_ping_check=False)`. Mark `redis`.
-  - `test_round_trip_fails_after_consumer_cancelled_while_control_ping_answers`: the same setup, then
-    `app.control.cancel_consumer(queue, destination=[worker hostname], reply=True)`. Afterwards
-    `app.control.ping(destination=[...])` is non-empty and `round_trip(...)` is false, within 8 s. Mark `redis`.
-  - `test_round_trip_without_worker_is_false_within_bound`. Mark `redis`.
+  - `test_round_trip_passes_with_live_worker`:
+    - A minimal Celery app on CI's Redis with a unique queue and a task named `platform.ping` returning
+      `"pong"`.
+    - It is served by `celery.contrib.testing.worker.start_worker(app, perform_ping_check=False)`.
+    - `round_trip(redis_url, queue=<unique>)` is true. Mark `redis`.
+  - `test_round_trip_fails_after_consumer_cancelled_while_control_ping_answers`:
+    - The same setup, then `app.control.cancel_consumer(queue, destination=[worker hostname], reply=True)`.
+    - `app.control.ping(destination=[...])` is still non-empty, and `round_trip(...)` is false within 9 s.
+      Mark `redis`.
+  - `test_round_trip_without_worker_is_false_within_bound`: false within 9 s. Mark `redis`.
+  - `test_stalled_broker_fails_within_bound`: a thread-run TCP server on `127.0.0.1:0` that accepts
+    connections and never writes. `round_trip("redis://127.0.0.1:<port>/0")` returns false in under 9 s, the
+    `total` bound plus scheduling margin.
+  - `test_stalled_database_check_fails_within_bound`: the same kind of server, used as the database host;
+    `check_database()` returns false in under 4 s.
   - `test_output_never_contains_url_or_password`.
-- **Done when:** `cd platform && lint-imports && pytest app/tests/test_healthcheck.py -rs` is green.
+- **Done when:** `cd platform && lint-imports --no-cache && pytest -p no:cacheprovider app/tests/test_healthcheck.py -rs` is green.
 
-### U3a: Web image
+### U3: Web image, health route, page markers, widget placeholder
 
 - **Module:** `web/`
 - **Depends on:** none
-- **Files:** `web/Dockerfile` (new), `web/.dockerignore` (new), `web/next.config.ts`
+- **Files:**
+  - `web/Dockerfile` (new), `web/.dockerignore` (new), `web/next.config.ts`;
+  - `web/app/api/health/route.ts` (new), `web/public/widget.js` (new), `web/tests/health.test.ts` (new);
+  - `web/app/[locale]/(rassed)/rassed/page.tsx`, `web/app/[locale]/(dalila)/dalila/page.tsx`: one attribute each.
+- **Why one unit of eight files (round 2, ruling 7):**
+  - The web gates (`npm run typecheck`, which runs `next typegen`, and `npm run build`) write shared generated
+    files (`.next/types`, `next-env.d.ts`, the TypeScript build state). Two web units in one wave would race
+    on them.
+  - Every change here is small: one config line, two attributes, a Dockerfile, an ignore file, a 20-line
+    route, a comment file and one test file.
 - **Change:**
   - `next.config.ts`: add `output: "standalone"`. Change nothing else.
   - `.dockerignore`: the allowlist of Approach §2, then the secret block.
@@ -681,16 +851,6 @@ identifiers and comments are in English.
       - `HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=5 CMD ["node","-e","fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.status===200?0:1)).catch(()=>process.exit(1))"]`;
       - `CMD ["node","server.js"]`.
     - No `ARG`, no `ADD`, no `COPY . .`.
-- **Tests:** U6a (the web context cases); U6b (`test_web_copies_only_allowed_sources`,
-  `test_next_config_is_standalone`, `test_final_user_is_not_root`). The dispatcher builds the image.
-- **Done when:** `cd web && npm run typecheck && npm run build` is green.
-
-### U3b: Web health route and widget placeholder
-
-- **Module:** `web/`
-- **Depends on:** none
-- **Files:** `web/app/api/health/route.ts` (new), `web/public/widget.js` (new), `web/tests/health.test.ts` (new)
-- **Change:**
   - `route.ts`:
     - `export const dynamic = "force-dynamic"`.
     - `GET` fetches `${process.env.API_URL ?? "http://localhost:8000"}/ready` with `cache: "no-store"` and
@@ -700,6 +860,10 @@ identifiers and comments are in English.
       a 503 from the API, a 500, a rejection, a timeout.
     - The body never holds the URL.
   - `widget.js`: one French block comment saying the widget is not built yet. Under 1 KB, no statement, no URL.
+  - `(rassed)/rassed/page.tsx`: add `data-testid="rassed-dashboard"` to the `<section className="ledger">`
+    of the success branch (`:40`). Nothing else changes, and the unavailable branch gets no test id.
+  - `(dalila)/dalila/page.tsx`: add `data-testid="dalila-page"` to the `<p className="placeholder">` (`:5`).
+    Nothing else changes.
 - **Tests** (`web/tests/health.test.ts`, vitest, `fetch` mocked):
   - `200 when /ready answers 200`
   - `503 when /ready answers 503`
@@ -709,7 +873,11 @@ identifiers and comments are in English.
   - `calls /ready, not /health`
   - `body never contains API_URL`
   - `widget placeholder is small and has no code or URL`
-- **Done when:** `cd web && npm run typecheck && npm test` is green.
+  - `product pages carry their test ids`: a static read of the two page files finds
+    `data-testid="rassed-dashboard"` and `data-testid="dalila-page"`. The smoke proves they render.
+  - Elsewhere: U6a (the web context cases) and U6b (`test_web_copies_only_allowed_sources`,
+    `test_next_config_is_standalone`, `test_final_user_is_not_root`). The dispatcher builds the image.
+- **Done when:** `cd web && npm run typecheck && npm test && npm run build` is green.
 
 ### U4: Platform and PostgreSQL images
 
@@ -884,7 +1052,7 @@ identifiers and comments are in English.
 ### U6a: Docker-free context checks
 
 - **Module:** `platform/ops_tests` (new test package; not an import-linter root; never copied into an image)
-- **Depends on:** U3a, U4, U5, U7 (the ignore files and the probe list)
+- **Depends on:** U3, U4, U5, U7 (the ignore files and the probe list)
 - **Files:** `platform/ops_tests/__init__.py` (new, empty), `platform/ops_tests/dockerignore.py` (new),
   `platform/ops_tests/test_dockerignore_matcher.py` (new), `platform/ops_tests/test_contexts.py` (new)
 - **Change:** `dockerignore.py` provides:
@@ -913,68 +1081,106 @@ identifiers and comments are in English.
       expected set per context; the secret block follows the last `!`.
     - `test_probe_list_covers_reviewed_cases`: every path named in Approach §2 is in the list.
     - `test_no_dockerfile_specific_ignore_files`.
-- **Done when:** `cd platform && pytest ops_tests -rs` is green.
+- **Done when:** `cd platform && pytest -p no:cacheprovider ops_tests -rs` is green.
 
 ### U8: Smoke script
 
 - **Module:** `scripts/docker`
-- **Depends on:** U1, U2, U10, U3a, U3b, U4, U5, U7
-- **Files:** `scripts/docker/smoke.sh` (new, git mode `100755`)
-- **Change:** `smoke.sh [--no-build] [--keep] [--print-tag]`. It sources `lib.sh`.
-  - **Setup.**
+- **Depends on:** U1, U2, U10, U3, U4, U5, U7
+- **Files:** `scripts/docker/smoke.sh` (new, git mode `100755`), `scripts/docker/smoke_pages.py` (new, mode
+  `100644`; it is piped on stdin, never executed directly)
+- **Change:** `smoke.sh [--no-build] [--keep] [--print-tag] [--print-env]`. It sources `lib.sh`.
+  - **Setup**, in this order, before any Docker call:
+    - `unset COMPOSE_PROJECT_NAME`. The script never reads that variable.
+    - `readonly SMOKE_PROJECT="afi-smoke-$(od -An -tx1 -N4 /dev/urandom | tr -d ' \n')"`; print
+      `smoke project: $SMOKE_PROJECT` as the first output line.
+    - `readonly SMOKE_TOKEN=<16 random hex>`.
+    - One function wraps every Compose call:
+      `sc() { "$D" compose -p "$SMOKE_PROJECT" --env-file .env.example "$@"; }`. No other line in the
+      script calls `compose`.
     - The tag comes from `resolve_tag`.
-    - The project is `$COMPOSE_PROJECT_NAME`, else `afi-smoke-$(checkout_slug)`.
-    - `AFI_ENV_FILE=.env.example`, plus `--env-file .env.example` on every `compose` call.
+    - `AFI_ENV_FILE=.env.example`.
+    - `AFI_DATA_DIR` is set to the relative path (from the repository root) of a new empty folder made by
+      `scratch_dir smoke-data`. It is assigned unconditionally, overriding the environment.
     - Every `*_HOST_PORT=0`.
-    - Everything is passed with `pass_env`.
-    - The trap runs `compose down -v --remove-orphans` (unless `--keep`) and deletes the temporary env file.
-      Images are never removed.
+    - All of these are exported with `pass_env`.
+    - `--print-env` prints `SMOKE_PROJECT`, `AFI_IMAGE_TAG`, `AFI_ENV_FILE` and `AFI_DATA_DIR`, removes the
+      scratch folder and exits 0, before any Docker call.
+  - **Guard and marker:**
+    - **Refuse a taken project.** If `"$D" ps -a -q --filter label=com.docker.compose.project=$SMOKE_PROJECT`
+      or `"$D" volume ls -q --filter label=com.docker.compose.project=$SMOKE_PROJECT` prints anything, print
+      `PROJECT EXISTS` and exit 1.
+    - **Create the marker:** `"$D" volume create --label afi.smoke.token=$SMOKE_TOKEN
+      "$SMOKE_PROJECT-smoke-marker"`.
+  - **Teardown**, a single function `teardown`, run by the `EXIT` trap:
+    1. Unless `--keep`, read `"$D" volume inspect -f '{{index .Labels "afi.smoke.token"}}'
+       "$SMOKE_PROJECT-smoke-marker"`.
+    2. Only if it equals `$SMOKE_TOKEN`: run `sc down -v --remove-orphans`, then remove the marker volume.
+       Otherwise print `TEARDOWN REFUSED: marker missing or foreign` and remove nothing.
+    3. Delete the scratch folders.
+    4. With `--keep`, print the exact `down` command instead.
+
+    Images are never removed.
   - **Steps.** Each prints `PASS <step>` or `FAIL <step>: <reason>`.
     1. Build or check the images.
        - `--print-tag` prints the tag and exits 0.
        - `--no-build` checks that the three images exist; otherwise `IMAGE ABSENT`, exit 1.
        - Without either, run `build-images.sh` with the same environment.
-    2. Start the stack: `compose up -d --wait --wait-timeout 420` exits 0.
+    2. Start the stack: `sc up -d --wait --wait-timeout 420` exits 0.
        - Every long-running service is `healthy`, and `migrate` exited 0.
-       - On a Compose that rejects a one-shot service under `--wait`, poll `compose ps` within the same bound.
+       - On a Compose that rejects a one-shot service under `--wait`, poll `sc ps` within the same bound.
     3. Check health from inside the network:
-       - `compose exec -T api python -m app.healthcheck api`, and likewise for `voice` and `worker`;
-       - `GET /ready` from `api` returns 200;
-       - from `web`, `/api/health` returns 200, and `/widget.js` returns 200 with a `javascript` content type.
-    4. `compose port api 8000` and `compose port web 3000` report `127.0.0.1:` addresses.
-    5. Run `compose run --rm load --json` twice. Each run reports `origin=synthetic`, `form=clean`,
+       - `sc exec -T api python -m app.healthcheck api`, and likewise for `voice` and `worker`;
+       - `GET /ready` from `api` returns 200 with exactly `{"ready": true, "failed": []}`;
+       - from `api`, `http://web:3000/api/health` returns 200, and `http://web:3000/widget.js` returns 200 with
+         a `javascript` content type.
+    4. `sc port api 8000` and `sc port web 3000` report `127.0.0.1:` addresses.
+    5. Run `sc run --rm load --json` twice. Each run reports `origin=synthetic`, `form=clean`,
        `provenance=generated` and `tender_lots=21`.
     6. Check the refusals:
        - Create the second database, naming the role:
-         `compose exec -T postgres sh -c 'createdb -U "$POSTGRES_USER" afi_not_stack'`.
-       - `compose run --rm -e DATABASE_URL=<stack URL with database afi_not_stack> load` exits 2.
+         `sc exec -T postgres sh -c 'createdb -U "$POSTGRES_USER" afi_not_stack'`.
+       - `sc run --rm -e DATABASE_URL=<stack URL with database afi_not_stack> load` exits 2.
          `afi_not_stack` then has no `proc_contracts` schema, checked with `psql -U "$POSTGRES_USER"`.
-       - `compose run --rm -e DATABASE_URL=<stack URL>?options=-c%20afi.stack%3Dcompose load` exits 4.
+       - `sc run --rm -e DATABASE_URL=<stack URL>?options=-c%20afi.stack%3Dcompose load` exits 4.
        - The URLs are built in variables and never echoed. The password is read from `.env.example`.
     7. Phase B (Approach §7):
        - Write the env file under `scratch_dir smoke-env`. Passwords come from
          `od -An -tx1 -N16 /dev/urandom | tr -d ' \n'`.
-       - Recreate `api` with it: `AFI_ENV_FILE=<relative path> compose up -d --wait api`.
+       - Recreate `api` with it: `AFI_ENV_FILE=<relative path> sc up -d --wait api`.
        - Read the expected texts from `web/messages/fr.json` with `python3 -c`: `dashboard.inProgress`,
-         `dashboard.ofTotal` with `{total}` set to 21, and `pages.dalila`. Embed them in the stdin script.
-       - Pipe the sign-in and page script to `compose exec -T web node -` on stdin.
-       - The script prints only `PASS` and `FAIL` lines, never a token, password or cookie.
-    8. Check the logs. `compose logs --no-color` contains none of the following:
+         `dashboard.ofTotal` with `{total}` set to 21, and `pages.dalila`.
+       - Pipe to `sc exec -T api python -` on stdin a two-line prelude, followed by
+         `scripts/docker/smoke_pages.py`. The prelude is `import json` and
+         `SMOKE_CONFIG = json.loads(r'''<json>''')`, where the JSON holds the credentials and the expected
+         texts. The script fails if a value contains `'''`.
+       - `smoke_pages.py`:
+         - It runs the sign-in sequence of Approach §7 against `http://127.0.0.1:8000`, and the page requests
+           against `http://web:3000`, with `urllib` and a 10 s timeout per request.
+         - It defines `rendered_has_marker(html: str, testid: str, texts: list[str]) -> bool` with
+           `html.parser.HTMLParser`. Everything inside `script`, `style` and `template` is ignored. The
+           result is true only when an element carrying that `data-testid` is in the remaining markup and its
+           text content holds every expected text.
+         - It prints only `PASS` and `FAIL` lines, never a token, password or cookie.
+         - It reads `SMOKE_CONFIG` and runs only under `if __name__ == "__main__":`, so the tests can import
+           `rendered_has_marker` by path.
+    8. Check the logs. `sc logs --no-color` contains none of the following:
        - `admin=`;
        - `Randomly generated admin password`;
        - the `POSTGRES_PASSWORD` in effect;
        - either phase-B password.
-    9. Tear down, through the trap.
+    9. Tear down, through the trap and its marker check.
   - **Exit codes:** 0 when every step passes, 1 otherwise, 4 when Docker is unavailable.
-- **Tests:** U6b (syntax, mode, tag agreement, documented commands). The dispatcher runs the script on this
-  machine.
+- **Tests:** U6b covers syntax, mode, tag agreement, documented commands, the project and data-folder rules,
+  and `rendered_has_marker`. The dispatcher runs the script on this machine.
 - **Done when:** `bash -n` passes and the dispatcher's run passes.
 
 ### U9: Documentation
 
 - **Module:** `README.md`, `docs/docker.md`
 - **Depends on:** U5, U7. U8's commands and options are fixed by this plan (`smoke.sh [--no-build] [--keep]
-  [--print-tag]`), so U9 does not wait for U8.
+  [--print-tag] [--print-env]`, its own random `afi-smoke-` project, an empty data folder), so U9 does not
+  wait for U8. The doc says plainly that the smoke never touches the developer's stack.
 - **Files:** `README.md`, `docs/docker.md` (new)
 - **Change:**
   - `README.md`: one new section, `## Pile Docker complète`, inserted directly before `## Bus d'événements`
@@ -1003,9 +1209,9 @@ identifiers and comments are in English.
 ### U6b: Docker-free Compose, file and command checks
 
 - **Module:** `platform/ops_tests`
-- **Depends on:** U6a (the package), U1, U2, U10, U3a, U4, U5, U7, U8, U9
+- **Depends on:** U6a (the package), U1, U2, U10, U3, U4, U5, U7, U8, U9
 - **Files:** `platform/ops_tests/test_compose.py` (new), `platform/ops_tests/test_build_files.py` (new),
-  `platform/ops_tests/test_commands.py` (new)
+  `platform/ops_tests/test_commands.py` (new), `platform/ops_tests/test_smoke.py` (new)
 - **Change:**
   - Each checker is a function that returns a list of violations.
   - Each checker is tested on a bad fixture, which must report a violation, and on the real file, which must
@@ -1054,17 +1260,43 @@ identifiers and comments are in English.
       `build_parser()` accepts them, and `load`'s entrypoint is `python -m app.load_data`.
     - `test_smoke_createdb_names_the_role`
     - `test_documented_scripts_exist_and_accept_their_options`: `--print-tag` works for both scripts.
+  - `test_smoke.py` (round 2). It runs the script only with `--print-env` and `--print-tag`, which exit before
+    any Docker call, and otherwise reads its text.
+    - `test_smoke_never_uses_caller_project_name`: with `COMPOSE_PROJECT_NAME=afi-dev-stack` exported,
+      `--print-env` prints a `SMOKE_PROJECT` other than `afi-dev-stack`. In the script's text,
+      `COMPOSE_PROJECT_NAME` appears only on the `unset` line.
+    - `test_smoke_project_is_random_and_prefixed`: two runs print different names, both matching
+      `^afi-smoke-[0-9a-f]{8}$`.
+    - `test_every_compose_call_and_down_use_generated_project`:
+      - Every non-comment line that holds `compose` is either the `sc` function, which holds
+        `-p "$SMOKE_PROJECT"`, or a printed hint that holds `$SMOKE_PROJECT`.
+      - Every executed `down` is `sc down`, inside `teardown`.
+      - `SMOKE_PROJECT` is assigned exactly once, as `readonly`.
+    - `test_teardown_checks_marker_before_down`: in `teardown`, the marker token comparison comes before
+      `sc down`, and the refusal branch removes nothing.
+    - `test_smoke_data_dir_is_empty_scratch_and_overrides_env`: with `AFI_DATA_DIR=./data/rassed` exported,
+      `--print-env` prints an `AFI_DATA_DIR` whose last component starts with `.smoke-data-` and which lies
+      outside the repository. The folder is removed on exit.
+    - `test_smoke_never_references_checkout_data`: the script's text holds no `data/rassed`.
+    - `test_page_marker_ignores_serialized_messages`: `rendered_has_marker` is loaded from
+      `scripts/docker/smoke_pages.py` by path, without running its main block. It checks four cases:
+      - the expected text only inside `<script>`: false;
+      - `data-testid="dalila-page"` only inside a script string: false;
+      - the element without the text: false;
+      - the element with the text in the body, plus the whole catalogue in a script: true.
+    - `test_smoke_pages_prints_no_secret`: in `smoke_pages.py`, no `print` call takes the password, token or
+      cookie variables. This is checked with `ast`.
   - No test skips or needs Docker. R1 (no change under `.github/workflows/`) is a Verification gate, because
     CI's shallow checkout cannot diff against `origin/main`.
-- **Done when:** `cd platform && pytest ops_tests -rs` and the full `pytest -rs` are green.
+- **Done when:** `cd platform && pytest -p no:cacheprovider ops_tests -rs` and the full `pytest -rs` are green.
 
 ## Dispatch waves
 
 | Wave | Units | Why these can run together |
 | --- | --- | --- |
-| 1 | U1, U2, U10, U3a, U3b, U4, U5, U7 | No dependency between them, and disjoint files: `app/{readiness,api,access}` and test; `app/load_data` and test; `app/healthcheck` and test; `web/{Dockerfile,.dockerignore,next.config.ts}`; `web/{app/api/health/route.ts,public/widget.js,tests/health.test.ts}`; `platform/Dockerfile` and `docker/postgres/*`; root `docker-compose.yml`, `.dockerignore` and `.env.example`; `scripts/docker/{lib,checkout-env,check-contexts,build-images}.sh` and the probe list. |
-| 2 | U6a, U8, U9 | Each depends only on wave 1, with disjoint files: `ops_tests/{__init__,dockerignore,test_dockerignore_matcher,test_contexts}.py`; `scripts/docker/smoke.sh`; `README.md` and `docs/docker.md`. U9 uses the smoke interface fixed here, not U8's file. |
-| 3 | U6b | It reads `smoke.sh` (U8) and the docs (U9), and lives in U6a's package. |
+| 1 | U1, U2, U10, U3, U4, U5, U7 | No dependency between them, and disjoint files: `app/{readiness,api,access}` and test; `app/load_data` and test; `app/healthcheck` and test; the eight `web/` files; `platform/Dockerfile` and `docker/postgres/*`; root `docker-compose.yml`, `.dockerignore` and `.env.example`; `scripts/docker/{lib,checkout-env,check-contexts,build-images}.sh` and the probe list. U3 is the only unit that runs the npm commands, which write generated web files. The Python units' gates run `lint-imports --no-cache` and `pytest -p no:cacheprovider`, so they write no shared cache. |
+| 2 | U6a, U8, U9 | Each depends only on wave 1, with disjoint files: `ops_tests/{__init__,dockerignore,test_dockerignore_matcher,test_contexts}.py`; `scripts/docker/{smoke.sh,smoke_pages.py}`; `README.md` and `docs/docker.md`. U9 uses the smoke interface fixed here, not U8's file. None of them runs an npm command. |
+| 3 | U6b | It reads `smoke.sh` and `smoke_pages.py` (U8) and the docs (U9), and lives in U6a's package. |
 
 ## Test strategy
 
@@ -1078,7 +1310,7 @@ identifiers and comments are in English.
   - a cancelled consumer while the control ping still answers;
   - a basename starting with a dot.
 - **CI without Docker** (`pytest -rs`, `AFI_TESTS_FORBID_SKIPS=1`): U1, U2, U10 and U6 run, with their
-  integration and Redis tests against CI's fresh services through `kernel.testing`. The web job runs U3b's
+  integration and Redis tests against CI's fresh services through `kernel.testing`. The web job runs U3's
   tests and the standalone build. Nothing skips.
 - **Docker, on this machine** (the dispatcher):
   - `scripts/docker/build-images.sh`: the skeleton context probe and the image inspection;
@@ -1121,6 +1353,21 @@ identifiers and comments are in English.
   - Scratch folders sit on the checkout's drive.
   - Env-file paths are relative.
 - **Fuseki:** the password is never printed. When set, it holds letters and digits only.
+- **Smoke beside a running developer stack:**
+  - The smoke uses its own random project and ignores `COMPOSE_PROJECT_NAME`.
+  - It refuses a project name already in use.
+  - Its teardown removes only what carries its own marker token.
+  - It mounts an empty data folder, even when `AFI_DATA_DIR` is exported or AFI files are present.
+- **A hung dependency:**
+  - A lock on a version table: `migrations` fails after the 1 s lock timeout.
+  - A module health that never returns: `timeout` after 5 s. No second evaluation starts while it hangs.
+  - A broker that accepts and never answers: the worker check fails within 8 s.
+  - A flood of `/ready` requests: one evaluation at a time, a result reused for 2 s, and no request thread
+    held while waiting.
+- **A workbook whose metadata carries values:** warnings and library output are discarded at the
+  file-descriptor level, so nothing from the file reaches the terminal.
+- **An empty product page:** it fails the smoke. The test ids must be in the rendered markup, and serialised
+  messages in scripts do not count.
 
 ## Project rules
 
@@ -1159,6 +1406,13 @@ identifiers and comments are in English.
   `docker compose run --rm load`.
 - **The rule catalogue in Compose** now comes from the image, so a rule edit needs `docker compose up --build`.
 - **`web/next.config.ts`:** with `output: "standalone"`, `next start` warns. Development uses `npm run dev`.
+- **The two product pages** each gain one `data-testid` attribute, with no visual change:
+  - `web/app/[locale]/(rassed)/rassed/page.tsx:40`;
+  - `web/app/[locale]/(dalila)/dalila/page.tsx:5`.
+
+  No other branch or worktree touches them (checked on round 2), and no test in `web/tests/` snapshots them.
+- **Readiness load on the database:** at most one evaluation every 2 s, each opening at most two short-lived
+  connections (database and migrations) plus the module checks on the shared engine.
 - **Not touched:** `platform/modules/*`, `platform/kernel/config.py`, the inference registry and
   `modules/insights` (#14). `README.md` gets one new section.
 - **Schema:** no table and no migration. The marker is a database-level catalogue setting, written by the
@@ -1287,3 +1541,69 @@ There is no `BLOCKING` question.
 - **Could not be checked by Codex:** image contents, digest metadata, Fuseki start-up and Compose behaviour
   (its sandbox had no Docker). These were verified here, on Docker Desktop 29.2.1 with Compose v5.0.2 (see
   Current state, machine facts). The dispatcher's build and smoke runs cover the rest.
+- **Note:** round 2 merged U3a and U3b into U3. References to them above are historical.
+
+### Round 2 (Codex `gpt-6.1-sol`, effort `max`: audit and red team; final round)
+
+- **Audit verdict:** DO NOT IMPLEMENT.
+- **Red team verdict:** DO NOT IMPLEMENT.
+- Both verdicts rest on one blocker. The decision-maker ruled on every finding, and there is no third round.
+- **Raised and fixed:**
+  1. **The smoke could destroy a developer's stack** (blocker, both).
+     - Problem: it took `COMPOSE_PROJECT_NAME` from the caller, loaded into that database and ran `down -v`
+       on it, even on failure.
+     - Fix:
+       - The smoke always runs in a project of its own, `afi-smoke-<8 random hex>`, set `readonly` and
+         printed first. It `unset`s `COMPOSE_PROJECT_NAME`.
+       - It refuses a project that already has containers or volumes.
+       - Every Compose call goes through `sc`, which passes `-p "$SMOKE_PROJECT"`.
+       - The only teardown removes the project only after checking a marker volume that holds this run's
+         random token.
+     - Tests: `test_smoke_never_uses_caller_project_name`, `test_smoke_project_is_random_and_prefixed`,
+       `test_every_compose_call_and_down_use_generated_project`, `test_teardown_checks_marker_before_down`.
+     - Where: Approach §7, U8, U6b `test_smoke.py`.
+  2. **The synthetic phase was not isolated** (major, both).
+     - Fix: an empty scratch data folder, set unconditionally as `AFI_DATA_DIR` for the smoke's own Compose
+       calls. The script holds no `data/rassed` reference, and the loader must report
+       `origin=synthetic, provenance=generated`.
+     - Tests: `test_smoke_data_dir_is_empty_scratch_and_overrides_env`,
+       `test_smoke_never_references_checkout_data`.
+  3. **Readiness and the worker check could hang** (major, both).
+     - Readiness's database work: its own `NullPool` engine with `connect_timeout` 2 s, `statement_timeout`
+       2 s and `lock_timeout` 1 s.
+     - One evaluation on a single-thread executor runs all checks, module health included, with no module
+       code changed.
+     - Single flight with a 2 s result cache, and a 5 s overall bound awaited asynchronously. On timeout the
+       answer is `not ready` with `timeout`.
+     - The worker check uses its own Celery app with 2 s socket, connect and operation timeouts, no retries,
+       and an 8 s overall bound on sending, waiting and cleanup.
+     - Tests:
+       - `test_locked_version_table_is_not_ready_within_bound`
+       - `test_twenty_concurrent_requests_cause_one_evaluation`
+       - `test_result_reused_within_cache_period_and_refreshed_after`
+       - `test_blocking_module_health_is_not_ready_within_bound`
+       - `test_stalled_broker_fails_within_bound`
+       - `test_stalled_database_check_fails_within_bound`
+  4. **The `/ready` contract** (major, audit).
+     - Fix: exactly `{"ready": bool, "failed": [...]}`, from the fixed vocabulary `database`, `migrations`,
+       `redis`, `modules`, `timeout`. HTTP 200 or 503. Public in `POLICY`. No version, host, URL, error text
+       or module detail.
+     - Test: `test_ready_body_is_exactly_the_contract`.
+  5. **The Dalila assertion could pass with an empty page** (major, both).
+     - Fix: both product pages get a stable `data-testid` (U3). The smoke parses the HTML with
+       `html.parser`, ignoring `script`, `style` and `template`, and requires the test-id element and its
+       text in the rendered markup.
+     - Test: `test_page_marker_ignores_serialized_messages`, plus `product pages carry their test ids` in
+       vitest.
+  6. **Raw-file warnings escaped redaction** (major, red team).
+     - Fix: around every library read and import, the loader discards warnings, disables logging, and
+       redirects fds 1 and 2 to `/dev/null`. It prints only its own fixed messages afterwards.
+     - Tests: `test_workbook_warning_marker_never_reaches_output` (a decoy workbook built in memory with a
+       marked, defective print area, run as a subprocess) and `test_library_writes_to_fd2_and_warnings_are_discarded`.
+  7. **Two web units in one wave wrote shared generated files** (major, audit).
+     - Fix: U3a and U3b are merged into U3, the only unit that runs npm. The eight files are justified in U3.
+     - Python gates run `lint-imports --no-cache` and `pytest -p no:cacheprovider`, so wave 1 shares no
+       generated file.
+- **Raised and rejected:** none.
+- **Could not be checked by Codex:** live Docker, database, worker and image behaviour (no Docker access).
+  The named tests above, which run in CI, and the dispatcher's smoke on this machine cover them.
