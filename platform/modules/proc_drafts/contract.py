@@ -115,6 +115,10 @@ class DraftRejected(DraftError):
     """The change is not allowed: wrong status, a computed field, a missing field or a concurrent change."""
 
 
+class DraftStoreResetRefused(DraftError):
+    """The tests-only reset runs on the memory store only; the database store is never emptied."""
+
+
 def create_draft(kind: DraftKind, target: str, title: str, fields: dict[str, Any], *,
                  created_by: str = "system", calculation: DraftCalculation | None = None,
                  now: datetime | None = None) -> Draft:
@@ -183,3 +187,9 @@ def opening_minutes_from_tender(tender_n: int, *, created_by: str = "system",
 def health() -> ModuleHealth:
     from modules.proc_drafts import service
     return service.health()
+
+
+def reset_memory_store_for_tests() -> None:
+    """Tests only: empty the memory drafts store. Refused when the configured store is the database."""
+    from modules.proc_drafts import service
+    service.reset_memory_store_for_tests()

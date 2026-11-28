@@ -11,7 +11,8 @@ from kernel.health import ModuleHealth
 from modules.audit import contract as audit
 from modules.proc_drafts.contract import (
     DRAFT_KINDS, EDITABLE_FIELDS, MAX_LIMIT, MAX_TEXT_LENGTH, REQUIRED_FIELDS, SCHEMA, Actor, Draft,
-    DraftCalculation, DraftEvent, DraftKind, DraftNotFound, DraftRejected, DraftStatus, DraftWithHistory,
+    DraftCalculation, DraftEvent, DraftKind, DraftNotFound, DraftRejected, DraftStatus, DraftStoreResetRefused,
+    DraftWithHistory,
 )
 
 logger = logging.getLogger(__name__)
@@ -54,6 +55,13 @@ def _reset_memory_store() -> None:
     global _memory
     with _memory_lock:
         _memory = None
+
+
+def reset_memory_store_for_tests() -> None:
+    if _store_name() != "memory":
+        raise DraftStoreResetRefused(
+            "Réinitialisation refusée : le magasin de brouillons configuré n'est pas la mémoire.")
+    _reset_memory_store()
 
 
 def _now(now: datetime | None) -> datetime:
