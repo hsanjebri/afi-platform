@@ -66,6 +66,8 @@ Le seul mot de passe par défaut du fichier Compose lui-même est `afi_local` (b
 passe PostgreSQL est la valeur d'exemple de ce fichier, `change_me` : un mot de passe de remplissage, à changer
 dans `.env` pour tout usage hors d'un poste local.
 
+Régler `AFI_BIND_ADDRESS` sur une adresse autre que de bouclage expose au réseau Redis (qui n'a pas de mot de passe) et PostgreSQL (avec le mot de passe local de remplissage).
+
 ### Une étiquette et un nom de projet par copie du dépôt
 
 Avec l'étiquette par défaut `dev`, deux copies du dépôt qui construisent en même temps écrasaient
@@ -240,6 +242,7 @@ scripts/docker/smoke.sh --no-build
   journaux sont cherchés pour les deux mots de passe. Les comptes disparaissent avec le projet, et le fichier
   d'environnement temporaire est effacé à la sortie. Dernière ligne : `SMOKE OK` ou `SMOKE KO: <étape>`.
   Codes : 0 conforme, 1 échec, 4 Docker indisponible.
+  Sans `--no-build`, le script construit avec l'étiquette par défaut (`dev` si `AFI_IMAGE_TAG` n'est pas défini) et remplace donc les images locales `afi-*:dev`.
 
 ## Docker Desktop depuis WSL
 

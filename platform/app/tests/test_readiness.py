@@ -260,3 +260,75 @@ def test_ready_body_is_exactly_the_contract(monkeypatch):
     assert response.status_code == 200
     assert response.json() == {"ready": True, "failed": []}
     assert set(response.json()) == {"ready", "failed"}
+
+
+@pytest.fixture
+def silent_redis():
+    """Accepts connections and never answers."""
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(8)
+    held: list[socket.socket] = []
+    stop = threading.Event()
+
+    def accept():
+        listener.settimeout(0.2)
+        while not stop.is_set():
+            try:
+                held.append(listener.accept()[0])
+            except OSError:
+                pass
+
+    threading.Thread(target=accept, daemon=True).start()
+    yield listener.getsockname()[1]
+    stop.set()
+    for conn in held:
+        conn.close()
+    listener.close()
+
+
+def test_silent_redis_is_not_ready_within_bound(monkeypatch, silent_redis):
+    monkeypatch.setenv("REDIS_URL", f"redis://127.0.0.1:{silent_redis}/0")
+    get_settings.cache_clear()
+    outcome: list[bool] = []
+    worker = threading.Thread(target=lambda: outcome.append(readiness.check_redis()), daemon=True)
+    try:
+        started = time.monotonic()
+        worker.start()
+        worker.join(5)  # a missing socket timeout would never come back
+        elapsed = time.monotonic() - started
+    finally:
+        get_settings.cache_clear()
+    assert not worker.is_alive(), "the Redis check did not return"
+    assert outcome == [False]
+    assert elapsed < 3
+
+
+@pytest.mark.integration
+def test_slow_statement_is_cut_by_the_statement_timeout_alone(migrated_url):
+    with configured_database(migrated_url):
+        started = time.monotonic()
+        with pytest.raises(Exception) as caught:
+            with readiness._engine().connect() as conn:  # no lock anywhere: only the statement timeout can trip
+                conn.execute(text("SELECT pg_sleep(10)"))
+        elapsed = time.monotonic() - started
+    assert "statement timeout" in str(caught.value) and "lock timeout" not in str(caught.value)
+    assert 1.5 < elapsed < 4
+
+
+@pytest.mark.integration
+def test_lock_wait_is_cut_by_the_lock_timeout_alone(migrated_url):
+    locker = guarded_engine(migrated_url).connect()
+    try:
+        locker.execute(text("LOCK TABLE kernel.alembic_version IN ACCESS EXCLUSIVE MODE"))
+        with configured_database(migrated_url):
+            started = time.monotonic()
+            with pytest.raises(Exception) as caught:
+                with readiness._engine().connect() as conn:  # a lock wait is not a slow statement
+                    conn.execute(text("SELECT version_num FROM kernel.alembic_version"))
+            elapsed = time.monotonic() - started
+    finally:
+        locker.rollback()
+        locker.close()
+    assert "lock timeout" in str(caught.value) and "statement timeout" not in str(caught.value)
+    assert 0.8 < elapsed < 1.8  # before the 2 s statement timeout could act
