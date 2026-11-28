@@ -150,10 +150,16 @@ def test_cin_with_invisible_filler_is_redacted(filler):
     assert r.text == "CIN [CIN] fin" and r.removed == {"cin": 1}
 
 
-@pytest.mark.parametrize("gap", ["    ", "\t\t\t", "\n", "\r\n\r\n", " " * 200])
+@pytest.mark.parametrize("gap", ["   ", "\t\t\t", "\n", "\r\n", "   \n", "\n\n", "\r\n\r\n"])
 def test_cin_with_whitespace_run_is_redacted(gap):
     r = scanner.redact(f"CIN 0000{gap}0000 fin")
     assert r.text == "CIN [CIN] fin" and r.removed == {"cin": 1}
+
+
+@pytest.mark.parametrize("gap", ["    ", "\t\t\t\t", "\n\n\n", " " * 17, " " * 200])
+def test_whitespace_run_longer_than_the_bound_ends_a_number(gap):
+    text = f"CIN 0000{gap}0000 fin"
+    assert scanner.redact(text).text == text
 
 
 @pytest.mark.parametrize("honorific", ["Mademoiselle", "Mlle", "Pr", "Madame", "Mrs", "Me"])
@@ -169,3 +175,48 @@ def test_nfkc_expanding_input_is_refused_or_fast(char):
             scanner.redact(char * 200_000, known_names=["Fakename Alpha"])
         except GuardsRefused:
             pass
+
+
+def test_list_phone_is_redacted():
+    r = scanner.redact("Tel 25, 555, 777.")
+    assert r.text == "Tel [PHONE]." and r.removed == {"phone": 1}
+    assert scanner.redact("Contact | +216 | 25 | 555 | 777 |").text == "Contact | [PHONE] |"
+    assert scanner.redact("Ligne 12, 25, 555, 777").text == "Ligne 12, [PHONE]"
+
+
+def test_number_list_is_not_redacted():
+    text = "Quantités : 2024, 2025, 2026 ; lots 10, 200, 300."
+    r = scanner.redact(text)
+    assert r.text == text and r.removed == {}
+
+
+def test_list_phone_redaction_is_idempotent():
+    r = scanner.redact("25 | 555 | 777 et 99, 000, 000")
+    assert r.removed == {"phone": 2}
+    again = scanner.redact(r.text)
+    assert again.text == r.text and again.removed == {}
+
+
+def test_dense_list_input_is_redacted_within_bound():
+    with bounded("dense_list_redact"):
+        r = scanner.redact("25 | 555 | 777 x " * 11_000)
+    assert r.text.count("[PHONE]") == 11_000
+    assert not any(c.isdigit() for c in r.text)
+
+
+def test_gap_probe_across_a_paragraph_is_not_one_finding():
+    left = "Tel 25" + " " * 1100
+    text = left + "\n\n555 777"
+    assert scanner.redact(text).text == text
+    assert scanner.redact(left).text == left
+
+
+def test_list_phone_split_by_a_blank_line_is_redacted_in_a_cut_window():
+    # the indexer cuts at a blank line and redacts the 1,024 characters around the cut as one text
+    before = ("lorem ipsum " * 100)[:500] + "25,"
+    after = "555, 777 " + ("dolor sit " * 100)
+    window = (before + "\n\n" + after)[:1024 + 1]
+    assert len(window) >= 1024
+    r = scanner.redact(window)
+    assert "[PHONE]" in r.text and r.removed == {"phone": 1}
+    assert not any(c.isdigit() for c in r.text)

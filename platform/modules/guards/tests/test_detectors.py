@@ -1,4 +1,6 @@
 import random
+import re
+import unicodedata
 
 import pytest
 
@@ -13,6 +15,7 @@ from modules.guards.detectors import (
     detect,
     resolve,
 )
+from modules.guards import scanner
 from modules.guards.tests.timing import bounded
 
 
@@ -22,6 +25,11 @@ from modules.guards.tests.timing import bounded
 
 def found(text, **kw):
     return [(d.kind, text[d.start : d.end]) for d in detect(text, **kw)]
+
+
+def merged(text, **kw):
+    """Findings after overlapping spans are merged, as redaction sees them."""
+    return [(d.kind, text[d.start : d.end]) for d in resolve(detect(text, **kw), FINDING_ORDER)]
 
 
 def kinds(text, **kw):
@@ -369,6 +377,17 @@ def test_worst_case_inputs_are_bounded():
         "dense_amounts": ("5 DT " * (size // 5), None),
         "dense_grouped_amounts": ("1,000 DT " * (size // 9), None),
         "dense_grouped_before": ("DT 1,000 " * (size // 9), None),
+        "list_comma_space": ("1, " * (size // 3), None),
+        "list_comma": ("1," * (size // 2), None),
+        "list_pipe": ("1 | " * (size // 4), None),
+        "list_semicolon": ("1;" * (size // 2), None),
+        "list_arabic_comma": ("1،" * (size // 2), None),
+        "list_plus": ("+1, " * (size // 4), None),
+        "list_zeros": ("0, " * (size // 3), None),
+        "list_years": ("2024, " * (size // 6), None),
+        "list_phones": ("25, 555, 777, " * (size // 14), None),
+        "list_phones_pipe": ("25 | 555 | 777 x " * (size // 17), None),
+        "list_wide_gaps": (("1" + " " * 999 + "," + " " * 999) * (size // 2000), None),
     }
     for name, (text, known) in cases.items():
         assert len(text) <= size
@@ -434,9 +453,36 @@ def test_filler_between_digit_groups_is_still_an_identifier(filler):
     assert found(f"0 0{filler}0 0 0 0 0 0") != []
 
 
-@pytest.mark.parametrize("gap", ["    ", "\t\t\t\t\t", "\n", "\r\n\r\n", " " * 300, " \u00a0 \n "])
+@pytest.mark.parametrize("gap", ["   ", "\t\t\t", "\n", "\r\n", "   \n", " \u00a0 \n", "\n\n", "\r\n\r\n", "  \n\n  "])
 def test_whitespace_run_between_digit_groups_is_still_an_identifier(gap):
     assert found(f"x 0000{gap}0000 y") == [("cin", f"0000{gap}0000")]
+
+
+@pytest.mark.parametrize("gap", ["    ", "\t\t\t\t\t", "\n\n\n", " " * 17, " " * 300, " \u00a0 \u202f\n", "\n    "])
+def test_whitespace_run_longer_than_the_bound_ends_a_number(gap):
+    assert found(f"x 0000{gap}0000 y") == []
+
+
+def test_three_versus_four_spaces_between_groups():
+    assert found("Tel 25   555   777") == [("phone", "25   555   777")]
+    assert found("Tel 25    555   777") == []
+    assert found("Tel 25   555    777") == []
+
+
+def test_per_run_gap_is_bounded_in_original_characters():
+    filler = "\u200b"
+    assert found("0000-" + filler * 15 + "0000") == [("cin", "0000-" + filler * 15 + "0000")]  # 16 characters
+    assert found("0000-" + filler * 16 + "0000") == []  # 17 characters
+
+
+def test_long_space_gap_is_not_one_finding():
+    text = "Tel 25" + " " * 1100 + "555 777"
+    assert found(text) == []
+    assert all(d.end - d.start <= 128 for d in detect(text))
+    left = "Tel 25" + " " * 1100
+    right = "555 777"
+    for piece in (left, right, left + "\n\n" + right):
+        assert "phone" not in kinds(piece)
 
 
 def test_date_ranges_survive_whitespace_runs():
@@ -513,3 +559,246 @@ def test_normalised_length_over_the_cap_is_too_complex():
     with pytest.raises(TooComplex):
         detect("\ufdfa" * 20_000)
     assert detect("\ufdfa" * 5_000) == []
+
+
+# phones written across a list of numbers
+
+# Each case: digit groups written with only ASCII digits, and the windows (start, end group index) that are
+# phones. A window is a phone exactly when its groups joined by single spaces are a phone for the existing
+# classifier; "+" in front of a group is a written plus sign.
+EQUIVALENCE_CASES = [
+    ("local", ["25", "555", "777"], [(0, 3)]),
+    ("leading_group", ["12", "25", "555", "777"], [(1, 4)]),
+    ("trailing_group", ["25", "555", "777", "1"], [(0, 3)]),
+    ("two_phones", ["25", "555", "777", "26", "555", "777"], [(0, 3), (3, 6)]),
+    ("plus_216", ["+216", "25", "555", "777"], [(0, 4)]),
+    ("zero_zero_216", ["0", "0", "216", "25", "555", "777"], [(0, 6)]),
+    ("double_zero", ["00216", "25", "555", "777"], [(0, 4)]),
+    ("tunisian_216", ["216", "25", "555", "777"], [(0, 4)]),
+    ("plus_216_years", ["+216", "2024", "2025"], [(0, 3)]),
+    ("plus_216_digits", ["+216", "9", "9", "0", "0", "0", "0", "0", "0"], [(0, 9)]),
+    ("plus_216_nine_groups", ["+216", "2", "5", "5", "5", "5", "7", "7", "7"], [(0, 9)]),
+    ("double_zero_then_zero_two", ["00", "02", "555", "777"], [(0, 4)]),
+    ("long_leading_zeros", ["00033", "6", "12", "34", "56", "78"], [(0, 6)]),
+    ("ten_groups", ["+33", "6", "1", "2", "3", "4", "5", "6", "7", "8"], [(0, 10)]),
+    ("eleven_groups", ["+3", "3", "6", "1", "2", "3", "4", "5", "6", "7", "8"], [(0, 11)]),
+    ("zero_row", ["0"] * 12, [(0, 12)]),
+    ("year_prefix", ["2024", "2025", "25", "555", "777"], [(2, 5)]),
+    ("nine_digits", ["+1234", "56789"], []),
+    ("ten_digits", ["+1234", "567890"], [(0, 2)]),
+    ("fifteen_digits", ["+12345", "67890", "12345"], [(0, 3)]),
+    ("sixteen_digits", ["+1234", "56789", "1234567"], []),
+    ("years", ["2024", "2025", "2026"], []),
+    ("years_four", ["1999", "2000", "2001", "2002"], []),
+    ("quantities", ["10", "200", "300"], []),
+    ("mixed_quantities", ["12", "300", "4500"], []),
+    ("steps", ["5", "10", "15", "20", "25", "30"], []),
+    ("two_groups", ["25", "555"], []),
+    ("articles", ["12", "13", "14", "15"], []),
+]
+LIST_SEPARATORS = [", ", ",", " , ", " | ", "|", "; ", ";", ",   ", ",\n", ",\t"]
+ARABIC_DIGITS = str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩")
+
+
+def _written(groups, separator, arabic=False):
+    text = separator.join(groups)
+    return text.translate(ARABIC_DIGITS) if arabic else text
+
+
+def _ascii_content(span):
+    """Digits (as ASCII) and plus signs of a finding."""
+    return "".join(
+        str(unicodedata.decimal(c)) if c.isdecimal() else c for c in span if c.isdecimal() or c == "+"
+    )
+
+
+def _phones(text):
+    return [_ascii_content(span) for kind, span in merged(text) if kind == "phone"]
+
+
+def _expected(groups, windows):
+    return ["".join(groups[a:b]) for a, b in windows]
+
+
+@pytest.mark.parametrize("separator", LIST_SEPARATORS)
+@pytest.mark.parametrize("name,groups,windows", EQUIVALENCE_CASES, ids=[c[0] for c in EQUIVALENCE_CASES])
+def test_list_form_finds_the_phones_of_the_spaced_form(name, groups, windows, separator):
+    assert _phones(_written(groups, separator)) == _expected(groups, windows)
+
+
+@pytest.mark.parametrize("name,groups,windows", EQUIVALENCE_CASES, ids=[c[0] for c in EQUIVALENCE_CASES])
+def test_each_list_window_is_a_phone_exactly_when_its_spaced_form_is(name, groups, windows):
+    for a, b in windows:
+        spaced = _written(groups[a:b], " ")
+        assert merged(spaced) == [("phone", spaced)], (name, spaced)
+    if not windows:
+        assert _phones(_written(groups, " ")) == []
+    if windows == [(0, len(groups))]:
+        # the whole case is one phone in the spaced form too: same finding in both forms
+        assert _phones(_written(groups, " ")) == _phones(_written(groups, ", ")) == _expected(groups, windows)
+
+
+@pytest.mark.parametrize("name,groups,windows", EQUIVALENCE_CASES, ids=[c[0] for c in EQUIVALENCE_CASES])
+def test_arabic_indic_digits_and_comma_give_the_same_phones(name, groups, windows):
+    assert _phones(_written(groups, "، ", arabic=True)) == _expected(groups, windows)
+    assert _phones(_written(groups, "،", arabic=True)) == _expected(groups, windows)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "25, 555, 777",
+        "25,555,777",
+        "25 , 555 , 777",
+        "25 | 555 | 777",
+        "25|555|777",
+        "25; 555; 777",
+        "25،555،777",
+        "25， 555， 777",  # fullwidth comma
+        "25,\n555,\n777",
+        "25,\t555,\t777",
+        "25,   555,   777",
+        "25, 555 777",
+        "٢٥، ٥٥٥، ٧٧٧",
+        "+216, 25, 555, 777",
+        "+216 | 25 | 555 | 777",
+        "00216, 25, 555, 777",
+        "216, 25, 555, 777",
+        "+33 | 6 | 12 | 34 | 56 | 78",
+        "0, 0, 216, 25, 555, 777",
+        "+33 | 6 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8",
+    ],
+)
+def test_list_phone_is_redacted_whatever_the_separator(text):
+    assert merged(text) == [("phone", text)]
+    assert all(d.end - d.start <= 128 for d in detect(text))
+
+
+@pytest.mark.parametrize("text", ["25 / 555 / 777", "25/555/777", "25.555.777", "25 - 555 - 777", "25\t555\t777", "25\n555\n777"])
+def test_spaced_slash_dot_hyphen_groups_are_phones(text):
+    assert found(text) == [("phone", text)]
+
+
+def test_phone_window_inside_a_longer_list_is_found():
+    assert merged("12, 25, 555, 777") == [("phone", "25, 555, 777")]
+    assert merged("25, 555, 777, 1") == [("phone", "25, 555, 777")]
+    assert merged("25, 555, 777, 26, 555, 777") == [("phone", "25, 555, 777"), ("phone", "26, 555, 777")]
+    assert merged("١٢، ٢٥، ٥٥٥، ٧٧٧") == [("phone", "٢٥، ٥٥٥، ٧٧٧")]
+    assert merged("٢٥، ٥٥٥، ٧٧٧، ١") == [("phone", "٢٥، ٥٥٥، ٧٧٧")]
+    assert merged("٢٥، ٥٥٥، ٧٧٧، ٢٦، ٥٥٥، ٧٧٧") == [("phone", "٢٥، ٥٥٥، ٧٧٧"), ("phone", "٢٦، ٥٥٥، ٧٧٧")]
+
+
+def test_prefixed_list_length_boundaries():
+    assert kinds("+1234, 56789") == []
+    assert kinds("00, 33, 61234") == []
+    assert merged("+1234, 567890") == [("phone", "+1234, 567890")]
+    assert merged("00, 33, 612345") == [("phone", "00, 33, 612345")]
+    assert merged("+12345, 67890, 12345") == [("phone", "+12345, 67890, 12345")]
+    assert merged("00, 333, 61234, 56789") == [("phone", "00, 333, 61234, 56789")]
+    assert "phone" not in kinds("+1234, 56789, 1234567")
+    assert "phone" not in kinds("00, 33, 61234, 5678901")
+
+
+def test_many_group_prefixed_list_is_a_phone():
+    for text in ("+216, 2, 5, 5, 5, 5, 7, 7, 7", "+33 | 6 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8"):
+        assert merged(text) == [("phone", text)]
+        assert [d.start for d in detect(text) if d.kind == "phone"][0] == 0
+
+
+def test_number_lists_are_not_phones():
+    for text in [
+        "2024, 2025, 2026",
+        "1999 | 2000 | 2001 | 2002",
+        "10, 200, 300",
+        "12, 300, 4500",
+        "5, 10, 15, 20, 25, 30",
+        "27/11/2026, 28/11/2026",
+        "25, 555",
+        "articles 12, 13, 14, 15",
+    ]:
+        assert kinds(text) == [], text
+        assert "phone" not in kinds(text.replace(", ", " ").replace(" | ", " ")), text  # nor in the spaced form
+
+
+def test_exemptions_apply_per_window():
+    assert scanner.redact("0, 0, 0, 0, 0, 0, 25, 555, 777").text == "[PHONE]"  # read as `00` and a number, as when spaced
+    assert merged("2024, 2025, 25, 555, 777") == [("phone", "25, 555, 777")]
+    assert found("25, 555, 777 DT") == [("amount", "777 DT")]
+    assert merged("12, 25, 555, 777, 3 DT") == [("phone", "25, 555, 777"), ("amount", "3 DT")]
+    assert merged("27/11/2026, 25, 555, 777") == [("phone", "25, 555, 777")]
+
+
+def test_two_three_three_list_is_the_accepted_ambiguity():
+    """Documented trade-off: a window of 2, 3 and 3 digits is a phone, the same shape as `25 120 300`."""
+    assert merged("lots 25, 120, 300") == [("phone", "25, 120, 300")]
+    assert merged("25 120 300") == [("phone", "25 120 300")]
+    assert merged("25,555,777") == [("phone", "25,555,777")]
+
+
+def test_list_pass_keeps_per_run_detections():
+    assert kinds("25 555 777, 26 555 777") == ["phone", "phone"]
+    assert "cin" in kinds("+216, 12345678")
+    assert merged("+216, 12345678") == [("cin", "+216, 12345678")]
+
+
+def test_placeholders_are_inert_in_lists():
+    assert kinds("[PHONE], [PHONE] | [CIN]") == []
+
+
+def test_list_gap_is_bounded():
+    assert merged("25,   555, 777") == [("phone", "25,   555, 777")]
+    assert merged("25,\n555, 777") == [("phone", "25,\n555, 777")]
+    for text in (
+        "25,    555, 777",
+        "25,\n\n\n555, 777",
+        "25,\r\n\r\n\r\n555, 777",
+        "25,\t\t\t\t555, 777",
+        "25,\n    555, 777",
+        "25," + "\u200b" * 20 + "555, 777",
+        "25," + " " * 17 + "555, 777",
+    ):
+        assert "phone" not in kinds(text), repr(text)
+
+
+def test_list_gap_allows_one_blank_line_like_the_spaced_form():
+    # the same gap joins digit groups written with spaces, so the list form must join them too
+    for text in ("25,\n\n555, 777", "25 ;\r\n\r\n 555 | 777", "25\n\n555 777", "25,  \n\n  555,\n\n777"):
+        assert merged(text) == [("phone", text)], repr(text)
+        assert all(d.end - d.start <= 128 for d in detect(text))
+
+
+def test_list_gap_boundary_is_16_versus_17_original_characters():
+    filler = "\u200b"
+    ok = "25," + filler * 15 + "555, 777"  # the gap is 16 characters
+    assert merged(ok) == [("phone", ok)]
+    assert "phone" not in kinds("25," + filler * 16 + "555, 777")  # 17 characters
+
+
+def _plus_row(gap_chars):
+    # `+` and ten single digits: ten digits with a plus is one phone, spanning 11 + 9 gaps characters
+    gap = "," + "\u200b" * (gap_chars - 1)
+    return "+" + gap.join("1234567890")
+
+
+def test_list_phone_span_boundary_is_128_versus_129_characters():
+    text = _plus_row(13)
+    assert len(text) - 9 * 12 == 11 + 9 * 1  # sanity: invisible characters are the only padding
+    assert merged(text) == [("phone", text)] and len(text) == 128
+    wider = text.replace(",", ",\u200b", 1)
+    assert len(wider) == 129
+    assert "phone" not in kinds(wider)
+
+
+def test_list_phone_span_is_bounded():
+    assert "phone" not in kinds("25, 555" + " " * 200 + "777")
+    for text in ("25, 555, 777", "+33 | 6 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8", _plus_row(13)):
+        assert all(d.end - d.start <= 128 for d in detect(text) if d.kind == "phone")
+
+
+def test_long_gap_list_is_not_one_phone():
+    left = "25," + " " * 1100
+    right = "555, 777"
+    whole = left + "\n\n" + right
+    for text in (whole, left, right):
+        assert "phone" not in kinds(text)
+    assert scanner.redact(whole).text == whole
