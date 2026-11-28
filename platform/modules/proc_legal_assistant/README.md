@@ -47,6 +47,25 @@ remarque « l'extrait est dans l'autre langue ». `Citation.language` est toujou
 `ar`), jamais celle de la réponse, y compris quand l'article est absent ou que le corpus n'est pas chargé ; la
 recherche interroge le corpus français pour l'anglais.
 
+## Arabizi et mots de montant
+
+Une question en arabizi (tunisien en lettres latines, chiffres pour certaines lettres) atteint la même route avec les
+mêmes faits que ses versions en français, arabe, tunisien en écriture arabe et anglais. Le code la lit directement,
+sans conversion ni modèle : `fasl` (article), `safka` / `safqa` / `sa9a` / `sfa9a` (marché), `9ist` / `qist` (lot),
+`achghal`, `tazwid`, `i9tina`, `khadamet`, `dirasa` (nature) et `i3lamia` / `mouch i3lamia` (informatique ou non).
+Les listes recopient `proc_conversation/cues.py` ; `test_parse_agrees_with_cues` signale toute dérive.
+
+- Un chiffre collé à une lettre latine est une lettre, pas un nombre (`mta3`, `9adeh`, `3la`, `1er`). Seule une unité
+  collée garde le nombre : `350k`, `350dt`, `dt350`.
+- Les mots « mille », « million », `alf`, `k`, `thousand`, `ألف`, `مليون`… multiplient le nombre exactement
+  (`Decimal`) : `350 alf dinar` vaut 350 000. Jamais ×1.
+- `md`, `mdt`, `mil`, `milliard`, `مليار`, `bn` (milliers ou millions selon l'auteur) et un entier groupé avec un
+  multiplicateur (`350 000 mille`) donnent `amount_ambiguous` : l'assistant demande, il ne devine pas.
+- Langue de réponse : choix explicite, puis anglais détecté avec confiance, puis tunisien détecté avec confiance (toute
+  écriture) répondu en arabe avec les modèles arabes du code ; sinon la langue de l'écran. Il n'y a pas de modèle de
+  texte `aeb` : décision à confirmer par le product owner. Une question arabizi courte, à faible confiance, garde la
+  langue de l'écran.
+
 ## Local uniquement
 
 Tout appel au modèle se fait au niveau `confidential` ; la recherche juridique encode aussi la question à ce niveau.
