@@ -445,6 +445,11 @@ def lot_risks_and_steps(lot_ids: list[str], settings: ORSettings | None = None,
     return service.lot_risks_and_steps(lot_ids, settings or ORSettings(), lots, as_of)
 
 
+def lot_sort_key(lot_id: str) -> tuple[int, int]:
+    """Numeric lot id: ("2.9") sorts before ("2.10")."""
+    return critical_rule.lot_sort_key(lot_id)
+
+
 def is_critical(risk: LotRisk, threshold: float = CRITICAL_THRESHOLD) -> bool:
     """A known risk at or above the threshold, or offers already expired (whatever the risk)."""
     return critical_rule.is_critical(risk, threshold)
