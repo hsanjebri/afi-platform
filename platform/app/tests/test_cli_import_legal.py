@@ -79,10 +79,10 @@ def test_one_bad_file_does_not_stop_the_others(tmp_path, monkeypatch, capsys):
                    encoding="utf-8")
     real = legal.import_source
 
-    def failing(source, preamble_chars=0):
+    def failing(source, preamble_chars=0, **_kwargs):
         if source.text_id == "fictif-guide-achats":
             raise RuntimeError("secret text")
-        return real(source, preamble_chars)
+        return real(source, preamble_chars, **_kwargs)
 
     monkeypatch.setattr(legal, "import_source", failing)
     assert main(["import-legal", "--fictitious", str(bad), GUIDE, V1_FR]) == 2

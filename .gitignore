@@ -1,4 +1,9 @@
 .env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
 .venv/
 __pycache__/
 *.pyc
@@ -19,8 +24,15 @@ data/rassed/demo/
 .idea/
 .vscode/
 
-# Dalila data: AFI's database dump is tracked (private repository); anything else is shared outside git
+# Dalila data: AFI's database dump (afi.sql) and every other data file are confidential, shared outside git
 data/dalila/*
 !data/dalila/README.md
-!data/dalila/afi.sql
+
+# Any other data folder, and AFI documents dropped at the root (logo, guides, PDFs)
+data/*
+!data/rassed/
+!data/dalila/
+/*.pdf
+/*.xlsx
+/*.docx
 .kata.local.toml

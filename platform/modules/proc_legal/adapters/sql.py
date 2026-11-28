@@ -10,10 +10,11 @@ from sqlalchemy import (
     Boolean, CheckConstraint, Column, Date, DateTime, Engine, ForeignKey, ForeignKeyConstraint, Integer, MetaData,
     PrimaryKeyConstraint, Table, Text, UniqueConstraint, func, insert, select, text, update,
 )
-from sqlalchemy.exc import DBAPIError
+import psycopg
+from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 
 from kernel.db import get_engine
-from modules.proc_legal.contract import SCHEMA
+from modules.proc_legal.contract import SCHEMA, CorpusUnavailable
 from modules.proc_legal.store import Resolve
 from modules.proc_legal.types import LanguageState, NewRows, StoredArticle, TextState, VersionState
 
@@ -73,9 +74,6 @@ articles = Table(
         name="fk_articles_language"),
 )
 
-NOT_MIGRATED = "schema proc_legal is not migrated: run python -m kernel.migrations upgrade"
-
-
 def _stored(row) -> StoredArticle:
     return StoredArticle(row.text_id, row.version, row.language, row.key, row.position, row.heading, row.body)
 
@@ -126,16 +124,14 @@ def _insert(conn, rows: NewRows) -> None:
 
 
 def _guard(fn: Callable[[], T]) -> T:
-    """Run `fn`; a missing table becomes a plain message, outside the `except` block (no cause, no context)."""
-    missing = False
+    """Run `fn`; a store failure becomes CorpusUnavailable(class name), raised outside the `except` block."""
+    name = ""
     try:
         return fn()
-    except DBAPIError as exc:
-        if type(exc.orig).__name__ != "UndefinedTable":
-            raise
-        missing = True
-    assert missing
-    raise RuntimeError(NOT_MIGRATED)
+    except (SQLAlchemyError, psycopg.Error, OSError) as exc:
+        missing = isinstance(exc, DBAPIError) and type(exc.orig).__name__ == "UndefinedTable"
+        name = "StoreNotMigrated" if missing else type(exc).__name__
+    raise CorpusUnavailable(name)
 
 
 class SqlCorpusStore:
@@ -144,7 +140,14 @@ class SqlCorpusStore:
 
     @property
     def engine(self) -> Engine:
-        return self._engine if self._engine is not None else get_engine()
+        if self._engine is not None:
+            return self._engine
+        name = ""
+        try:
+            return get_engine()
+        except Exception as exc:  # any construction error: its text can quote the connection string
+            name = type(exc).__name__
+        raise CorpusUnavailable(name)
 
     def write(self, text_id: str, resolve: Resolve) -> Literal["imported", "unchanged"]:
         def run() -> Literal["imported", "unchanged"]:
@@ -202,7 +205,7 @@ class SqlCorpusStore:
     @contextmanager
     def index_lock(self, text_id: str):
         key = "proc_legal:index:" + text_id
-        conn = _guard(self.engine.connect)
+        conn = _guard(lambda: self.engine.connect())
         try:
             _guard(lambda: conn.execute(text("SELECT pg_advisory_lock(hashtextextended(:key, 0))"), {"key": key}))
             try:

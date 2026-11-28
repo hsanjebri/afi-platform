@@ -5,6 +5,9 @@
 # Every contract and every payment carries `label: simulé`; the loader refuses a row without it. Payments are amounts
 # excluding VAT paid to the holder (advance, interim and final statements); a payment dated after the as-of day is
 # not counted yet. This file lives in the module, never in data/rassed/ (AFI's real data).
+# For the execution analysis (#159): `start` is the service order date (the contractual duration runs from it to
+# `due`), `physical_progress` is the progress the technical service reported (%), and a `suspensions` period carries
+# the dated stop order and who validated it, as proc_rules counts it (#46). All invented, labelled simulé.
 label: "Données d'exécution d'exemple (simulé)"
 source: "CCAP d'exemple : pénalité = montant HT × taux journalier × jours de retard, plafond 5 % (note AFI)"
 contracts:
@@ -15,6 +18,8 @@ contracts:
     amount_excl_vat: 1200000
     daily_rate: "1/1000"
     due: 2026-06-30
+    start: 2026-01-15
+    physical_progress: 100
     delivered: 2026-07-20
     suspension_days: 0
     payments:
@@ -28,6 +33,8 @@ contracts:
     amount_excl_vat: 350000
     daily_rate: "1/600"
     due: 2026-09-15
+    start: 2026-04-01
+    physical_progress: 100
     delivered: 2026-09-10
     suspension_days: 0
     payments:
@@ -40,6 +47,8 @@ contracts:
     amount_excl_vat: 180000
     daily_rate: "1/400"
     due: 2026-08-31
+    start: 2026-05-01
+    physical_progress: 100
     delivered: 2026-11-05
     suspension_days: 0
     payments:
@@ -52,6 +61,8 @@ contracts:
     amount_excl_vat: 2500000
     daily_rate: "1/1000"
     due: 2026-10-31
+    start: 2026-02-01
+    physical_progress: 85
     delivered: null
     suspension_days: 0
     payments:
@@ -64,6 +75,8 @@ contracts:
     amount_excl_vat: 95000
     daily_rate: "1/600"
     due: 2027-01-31
+    start: 2026-07-29
+    physical_progress: 40
     delivered: null
     suspension_days: 0
     payments:
@@ -75,7 +88,11 @@ contracts:
     amount_excl_vat: 760000
     daily_rate: "1/1000"
     due: 2026-11-20
+    start: 2026-05-15
+    physical_progress: 92
     delivered: null
     suspension_days: 5
+    suspensions:
+      - {start: 2026-08-01, end: 2026-08-05, document: "Ordre d'arrêt n° EX-1 (exemple)", validated_by: "Service technique (exemple)", label: simulé}
     payments:
       - {paid_on: 2026-09-30, amount_excl_vat: 228000, label: simulé}

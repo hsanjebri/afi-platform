@@ -6,6 +6,7 @@ validated it and when, and still says that a person signs and sends it: Rassed s
 from __future__ import annotations
 
 import io
+import zipfile
 from datetime import date, datetime
 
 from docx import Document
@@ -279,6 +280,20 @@ def build_docx(draft: Draft) -> bytes:
     _banner(doc, draft)
     out = io.BytesIO()
     doc.save(out)
+    return _fixed_zip_times(out.getvalue())
+
+
+def _fixed_zip_times(data: bytes) -> bytes:
+    """The same .docx with every zip entry dated 1980-01-01: python-docx stamps entries with the current time,
+    so two builds of one draft would differ across a second boundary. Entry order and content are kept."""
+    src = zipfile.ZipFile(io.BytesIO(data))
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as dst:
+        for info in src.infolist():
+            fixed = zipfile.ZipInfo(info.filename, date_time=(1980, 1, 1, 0, 0, 0))
+            fixed.compress_type = zipfile.ZIP_DEFLATED
+            fixed.external_attr = info.external_attr
+            dst.writestr(fixed, src.read(info.filename))
     return out.getvalue()
 
 

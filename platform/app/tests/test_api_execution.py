@@ -71,3 +71,31 @@ def test_access_table_matches_the_module_roles():
     from app.access import DELIVERY_RECORDERS
     from modules.proc_execution.contract import RECORDER_ROLES
     assert DELIVERY_RECORDERS == RECORDER_ROLES
+
+
+# --- execution analysis (#159) ----------------------------------------------------------------------------------
+def test_analysis_of_the_jury_question(monkeypatch):
+    finance, _ = signed_in_client(app, monkeypatch, ["finance"])
+    r = finance.post("/execution/analysis", json={"physical_progress": 40, "time_consumed": 65})
+    assert r.status_code == 200
+    a = r.json()
+    assert (a["gap_points"], a["progress_index"], a["projected_total_pct"]) == ("25.0", "0.62", "162.5")
+    assert (a["status"], a["threshold_kind"]) == ("significant_delay", "interne")
+    assert all(x["label"] == "recommandation" for x in a["recommendations"])
+
+
+def test_analysis_refuses_out_of_range_with_a_question(monkeypatch):
+    finance, _ = signed_in_client(app, monkeypatch, ["finance"])
+    r = finance.post("/execution/analysis", json={"physical_progress": 140, "time_consumed": 65})
+    assert r.status_code == 422 and "?" in r.json()["detail"]
+    r = finance.post("/execution/analysis", json={"physical_progress": 40, "time_consumed": 65,
+                                                  "duration_days": 100, "amount_excl_vat": 1000, "daily_rate": "x"})
+    assert r.status_code == 422 and "taux" in r.json()["detail"]
+    assert finance.post("/execution/analysis", json={"physical_progress": 40, "model_text": "x"}).status_code == 422
+
+
+def test_analysis_of_a_sample_contract_is_simulated(monkeypatch):
+    finance, _ = signed_in_client(app, monkeypatch, ["finance"])
+    a = finance.get("/execution/contracts/S-06/analysis", params={"as_of": "2026-11-27"}).json()
+    assert (a["contract_ref"], a["label"], a["suspended_days"], a["time_source"]) == ("S-06", "simulé", 5, "dates")
+    assert finance.get("/execution/contracts/S-99/analysis").status_code == 404
