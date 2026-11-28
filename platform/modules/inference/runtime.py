@@ -39,6 +39,7 @@ class Runtime:
     base_urls: dict[str, str | None]
     guards: GuardsPort
     guard_runner: GuardRunner
+    scan_runner: GuardRunner
     clock: Callable[[], float] = time.monotonic
     sleep: Callable[[float], None] = time.sleep
     _closed: bool = field(default=False, repr=False)
@@ -92,9 +93,10 @@ def build_runtime(
             meter = NullMeter()
 
     guard_runner = GuardRunner(inf.guards_workers, inf.guards_timeout_s, inf.guards_breaker_s, clock)
+    scan_runner = GuardRunner(inf.guards_workers, inf.guards_timeout_s, inf.guards_breaker_s, clock)
     return Runtime(registry=registry, adapters=adapters, cache=cache, meter=meter, settings=inf,
                    base_urls=base_urls, guards=guards if guards is not None else ContractGuards(),
-                   guard_runner=guard_runner, clock=clock, sleep=sleep)
+                   guard_runner=guard_runner, scan_runner=scan_runner, clock=clock, sleep=sleep)
 
 
 _lock = threading.Lock()
@@ -142,10 +144,11 @@ def shutdown(rt: Runtime, timeout_s: float = 2.0) -> None:
             adapter.close()
         except Exception:  # noqa: BLE001
             pass
-    try:
-        rt.guard_runner.close()
-    except Exception:  # noqa: BLE001
-        pass
+    for runner in (rt.guard_runner, rt.scan_runner):
+        try:
+            runner.close()
+        except Exception:  # noqa: BLE001
+            pass
     sink = getattr(rt.meter, "_sink", None)
     engine = getattr(sink, "engine", None)
     if engine is not None:
@@ -190,5 +193,6 @@ def describe(rt: Runtime) -> dict:
         "meter": type(rt.meter).__name__,
         "meter_stats": rt.meter.stats(),
         "guards": rt.guard_runner.stats(),
+        "guards_scan": rt.scan_runner.stats(),
         "not_built": list(NOT_BUILT),
     }

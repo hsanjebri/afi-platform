@@ -132,24 +132,31 @@ class World:
         self.runtimes.append(rt)
         return rt
 
-    def set_runner(self, rt, *, workers=4, timeout_s=2.0, breaker_s=30.0) -> None:
-        rt.guard_runner.close()
-        rt.guard_runner = GuardRunner(workers, timeout_s, breaker_s, rt.clock)
+    def set_runner(self, rt, *, workers=4, timeout_s=2.0, breaker_s=30.0, lane: str = "both") -> None:
+        """Replace the runner of a lane ("store", "scan" or "both"), closing the one it replaces."""
+        assert lane in ("store", "scan", "both")
+        if lane in ("store", "both"):
+            rt.guard_runner.close()
+            rt.guard_runner = GuardRunner(workers, timeout_s, breaker_s, rt.clock)
+        if lane in ("scan", "both"):
+            rt.scan_runner.close()
+            rt.scan_runner = GuardRunner(workers, timeout_s, breaker_s, rt.clock)
 
-    def block_worker(self, rt) -> None:
-        """Occupy the only worker of the runner with a job that waits, so that the next call finds none free."""
+    def block_worker(self, rt, lane: str = "scan") -> None:
+        """Occupy the only worker of a lane's runner with a job that waits, so that the next call finds none free."""
+        runner = rt.scan_runner if lane == "scan" else rt.guard_runner
         gate = threading.Event()
         self.releases.append(gate)
 
         def hold():
             try:
-                rt.guard_runner.run(gate.wait, call_deadline=rt.clock() + 100)
+                runner.run(gate.wait, call_deadline=rt.clock() + 100)
             except ProviderError:
                 pass
 
         threading.Thread(target=hold, daemon=True).start()
         deadline = time.monotonic() + 3.0
-        while rt.guard_runner.stats()["idle"] != 0:
+        while runner.stats()["idle"] != 0:
             assert time.monotonic() < deadline, "the blocking job never reached the worker"
             time.sleep(0.005)
 
@@ -860,17 +867,76 @@ def test_breaker_opens_and_local_still_serves(world):
     with use_runtime(rt):
         first = generate(gen("proc.gen"))
     assert first.usage.model == "ollama.chat" and rt.guard_runner.breaker_open()
+    assert rt.scan_runner.breaker_open() is False
     before = dict(guards.calls)
     started = time.monotonic()
     with use_runtime(rt):
         second = generate(gen("proc.gen"))
     assert second.usage.model == "ollama.chat" and time.monotonic() - started < BOUND
-    assert dict(guards.calls) == before  # the open breaker called guards no more
+    # the open store breaker called the store-backed guards no more; the scan lane ran again
+    assert all(guards.calls.get(name, 0) == before.get(name, 0) for name in ("digest", "record", "pseudonymise", "restore"))
+    assert guards.calls["redact"] > before["redact"] and guards.calls["scan"] > before["scan"]
     assert luna.request_count() == 0 and olla.request_count() == 2
-    # a call whose chain is local only is not affected at all
+    # a call whose chain is local only is not affected at all: no guards call on either lane
+    after = dict(guards.calls)
     with use_runtime(rt):
         assert generate(gen("proc.only_ollama")).usage.model == "ollama.chat"
-    assert dict(guards.calls) == before
+    assert dict(guards.calls) == after
+
+
+# -- the two guards lanes: a store failure never hides a later scan ------------------------------------------
+
+
+def test_store_failure_does_not_hide_a_later_scan_finding(world):
+    luna = world.server()
+    guards = MemoryGuards()
+    guards.fail_record = True
+    rt = world.runtime({"lunaroute": luna}, guards=guards)
+    with use_runtime(rt):
+        with pytest.raises(NoModelAvailable):
+            generate(gen("proc.only_luna", text="client sans donnee", level="internal"))
+        assert luna.request_count() == 0 and rt.guard_runner.breaker_open()
+        with pytest.raises(PolicyBlocked):
+            generate(gen("proc.only_luna", text=f"offre de {AMOUNT}", level="internal"))
+    assert guards.calls["record"] == 1  # only the first call's
+    assert luna.request_count() == 0
+
+
+def test_scan_finding_is_blocked_before_the_egress_store(world):
+    """Step 2 (scan) comes before step 3 (egress record): a finding never touches the store. May already pass."""
+    luna = world.server()
+    guards = MemoryGuards()
+    guards.fail_record = True
+    rt = world.runtime({"lunaroute": luna}, guards=guards)
+    with use_runtime(rt), pytest.raises(PolicyBlocked):
+        generate(gen("proc.only_luna", text=f"offre de {AMOUNT}", level="internal"))
+    assert guards.calls.get("record", 0) == 0 and luna.request_count() == 0
+
+
+def test_store_breaker_leaves_the_scan_lane_closed(world):
+    luna = world.server()
+    guards = MemoryGuards()
+    guards.fail_record = True
+    rt = world.runtime({"lunaroute": luna}, guards=guards)
+    with use_runtime(rt), pytest.raises(NoModelAvailable):
+        generate(gen("proc.only_luna", text="client sans donnee", level="internal"))
+    assert rt.guard_runner.breaker_open() is True
+    assert rt.scan_runner.breaker_open() is False
+
+
+def test_scan_hang_opens_only_the_scan_breaker_and_sends_nothing(world):
+    luna = world.server()
+    guards = MemoryGuards()
+    guards.hang_scan_s = 5
+    rt = world.runtime({"lunaroute": luna}, guards=guards)
+    world.set_runner(rt, lane="scan", timeout_s=0.3)
+    started = time.monotonic()
+    with use_runtime(rt), pytest.raises(NoModelAvailable):
+        generate(gen("proc.only_luna"))
+    assert time.monotonic() - started < BOUND
+    assert luna.request_count() == 0
+    assert rt.scan_runner.breaker_open() is True
+    assert rt.guard_runner.breaker_open() is False
 
 
 # -- G1b, K1: the cache ----------------------------------------------------------------------------------
@@ -928,18 +994,18 @@ CAUSES = ["timeout", "busy", "breaker", "redaction_refused", "scan_failure_code"
 
 def induce(world, rt, guards, cause: str) -> None:
     if cause == "timeout":
-        world.set_runner(rt, timeout_s=0.3)
+        world.set_runner(rt, lane="scan", timeout_s=0.3)
         guards.hang_redact_s = 5
     elif cause == "busy":
-        world.set_runner(rt, workers=1, timeout_s=30.0)
-        world.block_worker(rt)
+        world.set_runner(rt, lane="scan", workers=1, timeout_s=30.0)
+        world.block_worker(rt, lane="scan")
     elif cause == "breaker":
         def failing():
             raise GuardsUnavailable("down")
 
         with pytest.raises(ProviderError):
-            rt.guard_runner.run(failing, call_deadline=rt.clock() + 10)
-        assert rt.guard_runner.breaker_open()
+            rt.scan_runner.run(failing, call_deadline=rt.clock() + 10)
+        assert rt.scan_runner.breaker_open()
     elif cause == "redaction_refused":
         guards.refuse_redact = True
     else:
