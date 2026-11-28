@@ -356,8 +356,8 @@ les images qui viennent d'être construites et inspectées.
   n'appelle que `API_URL`.
 - Les dépendances Python et un paquet système ne sont pas verrouillés : deux constructions à des dates
   différentes peuvent différer.
-- `web/public/widget.js` est un substitut (un commentaire, servi à `/widget.js`) ; le vrai paquet du widget
-  est un travail à part.
+- `web/public/widget.js` est le vrai script du widget Dalila (servi à `/widget.js`) ; l'intégration est
+  décrite dans `widget/README.md`.
 - `load` ne charge que le suivi des appels d'offres et le plan annuel de Rassed ; les données de Dalila
   passent par `sh docker/dalila/rebuild.sh` (voir « Données Dalila »).
 - L'application mobile est livrée hors d'une image.
