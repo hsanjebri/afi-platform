@@ -7,7 +7,7 @@
   `platform/app/api.py`, `platform/app/access.py`, `platform/app/tests/test_access.py`, `platform/conftest.py`,
   `platform/kernel/tests/test_migrations_all.py`, `README.md`, `.env.example`
 - **Plan item:** D1-03 (`docs/PLAN.md:116`)
-- **Base:** `origin/main` at `c077202`
+- **Base:** `origin/main` at `bcac5f5` (rebased from `c077202` after #140 and #141 merged)
 - **Branch / worktree:** `issue-27-zone-allowed-forbidden-activities` at
   `/home/godsliker/AFI-wt/issue-27-zone-allowed-forbidden-activities`
 - **Date:** 2026-11-28
@@ -33,22 +33,28 @@ or clause; tests use invented zones, file names and sentences.
 
 ## Current state
 
-All references are to the worktree (fresh `origin/main`).
+All references are to the worktree, rebased on `origin/main` at `bcac5f5` (after #140 and #141 merged).
 
 - `platform/modules/dalila_data/contract.py`: the only door to AFI's zones and lots. Relevant functions, all opening
-  their own engine through `kernel.db.get_engine()` per call (`adapters/imported.py:49-62`, no session parameter):
-  `get_zone(code) -> Zone|None`, `zone_documents(zone_code) -> list[ZoneDocument]` (ordered by `doc_type, id`,
-  `adapters/imported.py:164-168`), `get_lot(lot_id) -> Lot|None`, `lot_footprints(zone_code)`.
+  their own engine through `kernel.db.get_engine()` per call (`adapters/imported.py:74-79`, no session parameter):
+  `get_zone(code) -> Zone|None` (`contract.py:247`), `get_lot(lot_id) -> Lot|None` (`:257`),
+  `zone_documents(zone_code) -> list[ZoneDocument]` (`:282`, ordered by `doc_type, id`,
+  `adapters/imported.py:333-335`). #141 added `search_lots`, `list_zone_amenities` and distance functions to this
+  contract; nothing used here changed.
 - `ZoneDocument(id: int, zone_code: int, doc_type: str, file_name: str, original_name: str|None, created_at,
-  updated_at)`: metadata only. No path, URL, bytes or text (`dalila_data_0002_tables.py:131-137`; the dump's
-  `zone_documents` table holds `id, zone_id, type varchar(50), fichier varchar(255), nom_original, timestamps`, table
-  definition read, no row read).
-- `Zone` has no sector, activity or vocation field; `zone_type` is an opaque small int. `Lot` has no activity field;
-  `nature_code`, `state_code`, `step_code` are opaque ints whose meaning "is not in the dump" (contract docstring).
+  updated_at)` (`contract.py:146`): metadata only. No path, URL, bytes or text (`dalila_data_0002_tables.py:131-137`;
+  the dump's `zone_documents` table holds `id, zone_id, type varchar(50), fichier varchar(255), nom_original,
+  timestamps`).
+- Aggregates from the imported dump, given by the dispatcher (no value read by this plan): `doc_type` is exactly
+  `cahier_charges` or `plan_lotissement`; every stored file name contains a forward slash and none a backslash; the
+  extensions are `pdf` for almost all, `jpg` for a few, `doc` for one; 75 zones have at least one document.
+- `Zone` has no sector, activity or vocation field; `zone_type` is an opaque small int. `Lot` (`contract.py:81`) has
+  no activity field; `nature_code`, `state_code`, `step_code` are opaque ints with no documented meaning. The
+  dispatcher reports 15 distinct nature codes, one on every lot, meaning undocumented: they are not interpreted.
   `promoter`, `project`, `file_ref`, `contract_ref` live only in the personal table `lot_holders`, which is not in
   `EXPOSED_TABLES`, and `dalila_data/tests/test_contract.py` asserts no exposed model carries them.
-- `dalila_data.contract.load_synthetic(engine)` writes invented rows (three zone documents, no file behind them, no
-  activity data, `synthetic.py:105-109`).
+- `dalila_data.contract.load_synthetic(engine)` (`contract.py:324`) writes invented rows (zone documents with no file
+  behind them, no activity data, `synthetic.py:106`).
 - `platform/modules/proc_drafts`: the trust-gate pattern. `DRAFT_LABEL = "projet à valider"` (`contract.py:24`),
   states `pending|validated|discarded` (`:29`), explicit `Actor(id, name)` (`:60`), a decided draft cannot change
   (`service.py:141`), optimistic version lock in `store.save_change` (`service.py:174`), then an audit event with
@@ -64,42 +70,57 @@ All references are to the worktree (fresh `origin/main`).
   only confidential-cleared model.
 - `platform/modules/proc_rules/adapters/yaml_catalogue.py:15-19`: `normalize_status` maps anything not `active` or
   `inactive*` to `to_confirm`; `fingerprint(entry)` (`:58`) hashes the values a confirmation covers.
-- No PDF library on main (`platform/pyproject.toml:28-32` dependency list). The open PR #140 adds `"pypdf>=4.3",`
-  after the `langchain-core` line and a bounded extractor (`modules/dalila_sources/extract_pdf.py:40-92`,
-  `pdf_child.py`): `subprocess.run([sys.executable, "-m", ...pdf_child, ...], input=body, timeout=...)`, child sets
-  `resource.setrlimit(RLIMIT_AS)` before importing pypdf, refuses over `max_pages` and over `max_text_chars`,
-  reasons `too_large|extract_failed|extract_timeout|no_text`, never puts PDF text in an exception. It is not on
-  main and not behind a contract.
+- pypdf is a main dependency (`platform/pyproject.toml:32`, `"pypdf>=4.3",`) and is installed in the test
+  environment. The merged `modules/dalila_sources` has a bounded extractor: `extract_pdf.py:51`
+  `subprocess.run([sys.executable, "-m", ...pdf_child, ...], input=body, timeout=...)`; `pdf_child.py:58` sets
+  `resource.setrlimit(RLIMIT_AS)` and `:22` imports pypdf after it; it refuses over `max_pages` and over
+  `max_text_chars`, reasons `too_large|extract_failed|extract_timeout|no_text`, and never puts PDF text in an
+  exception. It is **not** behind `dalila_sources`' contract (`run_sources`, `list_sources`, `list_runs`,
+  `list_documents`, `get_document`, `check_reviewer`, `decide_document`, `health`) and does not return text per
+  page, so this module cannot reuse it.
 - Registration (`platform/`): migrations are discovered for any `modules/<m>/` holding `contract.py` and
   `migrations/` (`kernel/migrations/__init__.py:39-46`); `app/tests/test_architecture.py:15-19` requires
   `__init__.py`, `contract.py`, `service.py`, `tests/__init__.py`; `app/tests/test_schema_isolation.py:25-31,150-175`
   requires one root revision `<m>_0001` and `SCHEMA` literals equal to the module name;
-  `kernel/tests/test_migrations_all.py:36` (`"dalila_data": {...}`) lists every table per schema; independence
-  contract module list `pyproject.toml:72-77`; package data `pyproject.toml:47-49`.
-- `platform/app/api.py:15-26` router imports, `:29-36` `MODULES` (adds `GET /health/<name>`), `:54-55` router tuple.
-  `platform/app/access.py:17-25` role sets, `:28-31` `_HEALTH_MODULES`, `:34-85` `POLICY` (default deny).
-  `platform/app/tests/test_access.py:175-177` `_HEALTH`, `:178-228` `LITERAL_MATRIX`, `:43` `SAMPLE_PARAMS` (one
-  sample per path parameter), and the hand count `assert len(LITERAL_MATRIX) == 20 + ...` near line 238.
-  Roles `dalila_admin` and `afi_agent` exist (`modules/identity/contract.py:25-28`) and no POLICY entry uses them.
-- `platform/conftest.py:26-34` forces `<X>_STORE=memory` for the suite; `kernel/pytest_skip_gate.py` fails a CI run
-  (`AFI_TESTS_FORBID_SKIPS=1`) on any skip not marked `afi_data` or `dalila_dump`. Postgres tests use
-  `kernel.testing.temporary_database()` + `guarded_engine` + `kernel.migrations.upgrade(engine=...)` under
-  `pytest.mark.integration` and `skipif(not db_available())` (pattern: `modules/proc_drafts/tests/test_store_sql.py`);
-  CI starts Postgres, so they run there.
+  `kernel/tests/test_migrations_all.py:36-39` (`"dalila_data": {...}`, next entry `"identity"` at `:40`; `:52` is
+  `dalila_sources`) lists every table per schema. `platform/pyproject.toml`: package data `:48-51` (last line `:51`
+  `"modules.dalila_tools" = ["config/*.yaml"]`); independence contract module list `:73-81` (last entries
+  `"modules.dalila_sources",` `:79`, `"modules.dalila_tools",` `:80`, closing `]` `:81`).
+- `platform/app/api.py`: router imports start `:15` (`audit_router`) and `:16` (`dalila_sources_router`); `MODULES`
+  `:29-40` (adds `GET /health/<name>`; `"dalila_data",` `:37`, `# Dalila (sources reader)` `:38`,
+  `"dalila_sources",` `:39`); router tuple `:57-58`, ending in `dalila_sources_router):`.
+- `platform/app/access.py`: role sets `:17-27` (`PLANNING` `:20`, `SOURCE_REVIEWERS = frozenset({"dalila_admin"})`
+  `:27`); `_HEALTH_MODULES` `:30-35` (`"dalila_sources",` `:34`); `POLICY` `:37` (default deny; health comprehension
+  `:41`; Dalila sources entries `:89-93`).
+- `platform/app/tests/test_access.py`: `SAMPLE_PARAMS` `:47` (one sample per path parameter); `:63` the health
+  entries of POLICY must equal `MODULES`; `_HEALTH` `:180-182` (ends `"dalila_data", "dalila_sources")`);
+  `LITERAL_MATRIX` `:183` (health comprehension `:187`, Dalila sources entries `:234-238`); hand count `:249`
+  `assert len(LITERAL_MATRIX) == 21 + 1 + ... + 1 + 5`. Roles `dalila_admin` and `afi_agent` exist
+  (`modules/identity/contract.py:25-28`); only `dalila_admin` is used, by `SOURCE_REVIEWERS`.
+- `platform/conftest.py:26-36` forces `<X>_STORE=memory` for the suite (`AUDIT_STORE` `:26`,
+  `DALILA_SOURCES_STORE` `:36`); `kernel/pytest_skip_gate.py` fails a CI run (`AFI_TESTS_FORBID_SKIPS=1`) on any
+  skip not marked `afi_data` or `dalila_dump`. Postgres tests use `kernel.testing.temporary_database()` +
+  `guarded_engine` + `kernel.migrations.upgrade(engine=...)` under `pytest.mark.integration` and
+  `skipif(not db_available())` (pattern: `modules/proc_drafts/tests/test_store_sql.py`); CI starts Postgres, so they
+  run there.
+- `README.md`: module table row `dalila_data` `:260`, `dalila_sources` `:261`; paragraph "Données Dalila" `:265-269`;
+  paragraph "Lecteur de sources de Dalila" `:301-307`. `.env.example` is 127 lines; the `dalila_sources` block is
+  last.
 - Dalila command lines are `python -m modules.<m>` (`modules/dalila_data/__main__.py`), not `app/cli.py`.
 - Signed-in test clients: `modules.identity.testing.signed_in_client(app, monkeypatch, roles)` (`testing.py:37`).
 
 **What does not exist** (the plan must not assume it):
 
-- No zone specification file anywhere, no documents folder setting, no path or bytes for a `ZoneDocument`. The real
-  `doc_type` values are unknown to this plan (question D1).
+- No zone specification file in the repository or on this machine, no documents folder setting, no path or bytes
+  for a `ZoneDocument`.
 - No activity, sector or vocation vocabulary in the repo or in the dump (no table named for activity or sector; the
   only sector-like column is personal chatbot data). The ontology (#28) is a plan row only.
 - **No non-personal source of a lot's activity.** The only activity of an occupied lot is `lot_holders.project`
-  (personal, not exposed, forbidden by 27-6); `nature_code` is unexplained. No adjacency or neighbour table or
-  function; lot polygons exist but say nothing about activities.
-- No OCR engine, no inference operation that takes a page image, no PDF library on main.
-- No Dalila routes, role sets or CLI under `app/`.
+  (personal, not exposed, forbidden by 27-6); nature codes are undocumented and not interpreted. No adjacency or
+  neighbour table or function; lot polygons exist but say nothing about activities.
+- No OCR engine and no inference operation that takes a page image.
+- No reusable page-by-page PDF extractor behind any contract.
+- No `/dalila/activities` route, no activity role set, no Dalila command under `app/cli.py`.
 - No stubs in the modules read: every `dalila_data`, `audit`, `proc_drafts` and `inference` contract function used
   here is implemented.
 
@@ -118,32 +139,37 @@ decided rows that cannot change, optimistic versions, actor from the session, au
 
 1. **Locate.** `extract_zone(zone_code)` lists the zone's documents through `dalila_data.zone_documents`, keeps
    those whose `doc_type` (case- and accent-insensitive, trimmed) is in `specification_doc_types` of the
-   configuration file (or the one `document_id` given), and resolves each `file_name` inside the folder named by
-   `DALILA_ACTIVITIES_DOCUMENTS_DIR`, where a person puts the PDFs. A name that is absolute, holds `..`, a
-   backslash or NUL, or resolves (symlinks followed) outside that folder is refused (`unsafe_file_name`).
-2. **Read, bounded.** The module ships its own extractor, a copy of #140's design kept independent (that one is
-   unmerged and not behind a contract): file size is checked with `stat` before reading (`too_large`); bytes must
-   start with `%PDF-` (`not_pdf`); text is extracted by pypdf in a child process started with
-   `subprocess.run([sys.executable, "-m", "modules.dalila_activities.pdf_child", ...], timeout=...)` that sets
+   configuration file, which ships as `[cahier_charges]` (or the one `document_id` given), and finds each file in
+   the folder named by `DALILA_ACTIVITIES_DOCUMENTS_DIR`, where a person puts the files. The stored name is a
+   relative path with forward slashes; only its **final component** is looked up in that folder (rule R10).
+2. **Dispatch by format.** The final component's extension, case-insensitive, decides: `.pdf` is read as a PDF;
+   `.jpg` or `.jpeg` is an image of one page and goes straight to the OCR port; any other extension (a `.doc`
+   occurs in the data) is refused as `unsupported_format` and recorded, nothing read. The file size is checked with
+   `stat` before reading, whatever the format (`too_large`); bytes must match the extension (`%PDF-` for a PDF,
+   `FF D8 FF` for a JPEG), else `content_mismatch`.
+3. **Read a PDF, bounded.** The module ships its own extractor, following the design of `dalila_sources`' (which is
+   not behind that module's contract and does not return text per page): pypdf runs in a child process started
+   with `subprocess.run([sys.executable, "-m", "modules.dalila_activities.pdf_child", ...], timeout=...)` that sets
    `RLIMIT_AS` before importing pypdf, refuses more than `max_pdf_pages` pages or more than `max_text_chars`
    characters, refuses encrypted files, and returns **one string per page**. No PDF parsing ever happens in the
    API or worker process.
-3. **Text layer or OCR.** A page with fewer than `min_page_chars` (20) non-space characters has no usable text layer
-   and goes to the `OcrEngine` port. The only shipped engine is `NoOcrEngine`, which returns nothing: the page is
-   stored as `unread` with empty text and counted. A future engine must call `inference` by task name (27-2); the
-   inference module has no operation for page images today, so wiring one is a follow-up (Risks).
-4. **Propose rows by code patterns.** Each page's text is cut into clauses; a clause that names at least one
+4. **Text layer or OCR.** A PDF page with fewer than `min_page_chars` (20) non-space characters has no usable text
+   layer and goes to the `OcrEngine` port, as does the single page of a JPEG. The only shipped engine is
+   `NoOcrEngine`, which returns nothing: the page is stored as `unread` with empty text and counted. A future engine
+   must call `inference` by task name (27-2); the inference module has no operation for page images today, so
+   wiring one is a follow-up (Risks, F2).
+5. **Propose rows by code patterns.** Each page's text is cut into clauses; a clause that names at least one
    vocabulary activity is classified by status cues from the configuration (forbidden, allowed, conditional,
    adjacency). Each resulting row quotes the clause as an exact slice of the page text. Clauses that name an
    activity but cannot be classified are counted as skipped, never guessed. The extraction, the pages and the rows
    are saved in one transaction.
-5. **Review (the trust gate).** Rows carry the label « à valider ». A reviewer (`dalila_admin`) edits, rejects, or
+6. **Review (the trust gate).** Rows carry the label « à valider ». A reviewer (`dalila_admin`) edits, rejects, or
    adds a row (an added row must also cite a read page of the zone's document and quote it). Rejected rows are
    final. Every change bumps the row version.
-6. **Confirm a zone.** The reviewer confirms the zone with the fingerprint of the table they saw. Confirmation
+7. **Confirm a zone.** The reviewer confirms the zone with the fingerprint of the table they saw. Confirmation
    copies the kept rows into a frozen snapshot, records an audit event, then becomes active. Checks read only the
    active snapshot.
-7. **Checks.** `check_activity(zone, activity)` and `check_neighbours(zone, lot, activity)` are pure code over the
+8. **Checks.** `check_activity(zone, activity)` and `check_neighbours(zone, lot, activity)` are pure code over the
    active snapshot and the vocabulary, and every rule they state carries its citation, labelled `contractual`
    (a zone specification is a contractual document for the investor who signs it).
 
@@ -178,6 +204,13 @@ decided rows that cannot change, optimistic versions, actor from the session, au
 - R8. **Re-reading the same file is idempotent:** same `zone_document_id` and SHA-256 gives `already_read`, no new
   page or row. (U9 `test_same_file_twice_adds_nothing`)
 - R9. **The module never reads lot holders and makes no model or network call.** (U11 boundary tests)
+- R10. **A stored file name never reaches outside the documents folder.** The name is split on `/`; it is refused
+  as `unsafe_file_name` when it is absolute (starts with `/`), contains a backslash or NUL, has any `..` component,
+  or has an empty, `.` or `..` final component; otherwise only the final component is joined to the folder, and the
+  result, resolved with symlinks followed, must lie inside the resolved folder. Two documents of the zone whose
+  final components are equal are both refused as `ambiguous_file_name` (one file cannot stand for two documents).
+  (U9 `test_stored_name_with_folders_resolves_its_final_component`, `test_unsafe_names_are_refused`,
+  `test_symlink_out_of_the_folder_is_refused`, `test_same_final_component_twice_is_ambiguous`)
 
 **Confirmation refusals** (`ReviewRefused(reason)`, HTTP 409), checked in this order: `no_document_read` (the zone
 has no read document version); `table_changed`; `superseded_rows:<n>` (a kept row cites a document version that has
@@ -217,8 +250,10 @@ edge). A pair is symmetric: the partner of activity A in rule (X, Y) is Y when A
    `not_evaluable` gives `undetermined` / `rules_not_evaluable`; else `compatible`.
 
 The only shipped `NeighbourSource` is `UnavailableNeighbours` (returns `None`): no non-personal source of a
-neighbour's activity exists (BLOCKING B1). The comparison logic is built and tested with a fake source, as the
-documents are (27-1), so a ruled source plugs in without touching the check.
+neighbour's activity exists. Ruling B1 (option a): the neighbour check lists the zone's adjacency rules that apply,
+with their clauses, and answers `undetermined` for the comparison; the comparison logic is built and tested with a
+fake source behind the port; a follow-up issue (F1) adds a real non-personal source once AFI documents one. Lot
+nature codes are not that source and are never interpreted.
 
 **Clause patterns (U3).** Normalisation keeps an offset map back to the original text. Clauses are cut at blank
 lines, at a line starting with a bullet (`-`, `•`, `*`, `–`) or an enumerator (`1)`, `a)`, `1.`, `I.`), at `;`, and
@@ -229,24 +264,26 @@ autorisées" is forbidden). Then: a conditional cue together with an allowed or 
 the condition being the original text from the first conditional cue to the end of the clause; allowed and
 forbidden both left gives skipped `ambiguous`; only one gives that status; a conditional cue alone gives
 `conditional`; no cue gives skipped `no_status_cue`. Activities are found by vocabulary terms (whole words, longest
-match first, overlaps dropped), unique ids in order of appearance. With an adjacency cue: `forbidden` or
+match first, overlaps dropped), unique ids in order of appearance. Cues are French only in this issue (ruling
+Q5); Arabic cues are a stated limit. With an adjacency cue: `forbidden` or
 `conditional` gives adjacency rows (first activity, each other activity) or (first activity, none) when only one;
 `allowed` gives skipped `allowed_adjacency`. Without one: one activity row per activity. Duplicates within a page
 are dropped.
 
-**Vocabulary (27-7).** No AFI document available to this plan uses a classification, and the dump has none, so
-none can be justified from AFI's material (question Q2). The configuration file
+**Vocabulary (27-7, seed accepted by ruling Q2).** No AFI document available to this plan uses a classification,
+and the dump has none. The configuration file
 `modules/dalila_activities/config/activities.yaml` (`status: to_confirm`) seeds the industrial sector families
 used in Tunisian industrial promotion statistics, as French and Arabic labels with matching terms: agro-food;
 building materials, ceramics and glass; mechanical and metal industries; electrical, electronic and household
 appliance industries; chemical industries; textile and clothing; leather and footwear; miscellaneous industries;
-plus logistics and storage. The format is code-system neutral (ids, labels, terms), so AFI's own list or NAT codes
-can replace the seed without code change; checks only answer from confirmed tables, which name vocabulary ids.
+plus logistics and storage. The format is code-system neutral (ids, labels, terms), so AFI's own list (or NAT codes)
+replaces the seed without a code change (the module README says so); checks only answer from confirmed tables,
+which name vocabulary ids.
 
-**Rejected alternatives.** Depending on #140's extractor (unmerged, no contract). A model proposing rows through
+**Rejected alternatives.** Reusing `dalila_sources`' extractor (not behind its contract; text not per page). A model proposing rows through
 `inference.decide` (ruling 27-4 makes it optional; code patterns plus a person keep facts in code; follow-up).
-Computing lot adjacency from footprints here (pointless without neighbours' activities; belongs to the source that
-B1 rules on).
+Computing lot adjacency from footprints here (pointless without neighbours' activities; belongs to the source of
+follow-up F1).
 
 ## Work units
 
@@ -274,7 +311,8 @@ French and Arabic; module README in French. No issue number in code or comments.
     `ActivityAnswerKind = allowed|forbidden|conditional|unknown|not_confirmed`;
     `NeighbourAnswerKind = compatible|conflict|undetermined|no_rule|not_confirmed`;
     `FindingOutcome = conflict|clear|not_evaluable|neighbour_unknown`; `DocumentOutcomeKind = read|already_read|
-    file_missing|unsafe_file_name|not_pdf|too_large|encrypted|extract_failed|extract_timeout`; reason codes as
+    file_missing|unsafe_file_name|ambiguous_file_name|unsupported_format|content_mismatch|too_large|encrypted|
+    extract_failed|extract_timeout`; `MediaType = Literal["application/pdf", "image/jpeg"]`; reason codes as
     `str` documented in the docstring (listed in the Approach).
   - Frozen Pydantic models (`extra="forbid"`): `Actor(id: str, name: str)`; `VocabularyEntry(id: str matching
     ^[a-z][a-z0-9_]{1,40}$, label_fr, label_ar, terms: list[str] min 1)`; `Cues(forbidden, allowed, conditional,
@@ -309,8 +347,8 @@ French and Arabic; module README in French. No issue number in code or comments.
     `ReviewRefused(ActivitiesError)` with attribute `reason: str`; `ExtractionRefused(ActivitiesError)` with
     `reason`.
   - Protocols: `ZoneDirectory` (`zone_exists(zone_code) -> bool`, `zone_documents(zone_code) ->
-    list[ZoneDocumentRef]`, `lot_zone(lot_id) -> int|None`); `OcrEngine` (`read_page(pdf: bytes, page_number: int)
-    -> str|None`); `NeighbourSource` (`neighbours(zone_code: int, lot_id: int) -> list[Neighbour]|None`).
+    list[ZoneDocumentRef]`, `lot_zone(lot_id) -> int|None`); `OcrEngine` (`read_page(content: bytes, media_type:
+    MediaType, page_number: int) -> str|None`, page numbers from 1; a JPEG has one page); `NeighbourSource` (`neighbours(zone_code: int, lot_id: int) -> list[Neighbour]|None`).
   - Public functions: `get_zone_table(zone_code) -> ZoneTable`; `add_row(new: NewRow, actor: Actor) ->
     ActivityRow`; `edit_row(row_id, expected_version, changes: RowChanges, actor) -> ActivityRow`;
     `reject_row(row_id, expected_version, actor) -> ActivityRow`; `confirm_zone(zone_code, expected_fingerprint,
@@ -337,10 +375,9 @@ French and Arabic; module README in French. No issue number in code or comments.
     the vocabulary loads and `store().ping()` is true, `down` with the exception type only (as
     `dalila_data/service.py:28-37`), `db_schema=SCHEMA`.
   - `tests/conftest.py`: autouse fixture calling `service._reset_for_tests()` before and after each test.
-  - `platform/pyproject.toml`, three one-line insertions: `"pypdf>=4.3",` after line 32 (`"langchain-core..."`),
-    identical to PR #140's line so the two merge cleanly; `"modules.dalila_activities" = ["config/*.yaml"]` after
-    line 49 (`"modules.voice" = ["voices.yaml"]`); `"modules.dalila_activities",` as a new line after line 77
-    (the line ending `"modules.dalila_data",`).
+  - `platform/pyproject.toml`, two one-line insertions: `"modules.dalila_activities" = ["config/*.yaml"]` after
+    line 51 (`"modules.dalila_tools" = ["config/*.yaml"]`); `"modules.dalila_activities",` as a new line after
+    line 80 (`"modules.dalila_tools",`). pypdf is already a dependency (line 32): do **not** add it again.
 - **Tests:** `tests/test_contract.py`: `test_conditional_requires_a_condition`, `test_condition_only_when_conditional`,
   `test_activity_row_has_no_partner`, `test_adjacency_cannot_be_allowed`, `test_quote_length_bounds` (9 and 1001
   refused, 10 and 1000 accepted), `test_importing_the_contract_does_not_import_the_service`,
@@ -390,7 +427,8 @@ French and Arabic; module README in French. No issue number in code or comments.
 - **Change:**
   - `config/activities.yaml`: header comment in French stating the file is `to_confirm`, why (no AFI
     classification available), and that ids are stable keys used by confirmed tables. Keys: `version: 1`,
-    `status: to_confirm`, `specification_doc_types: []` (to fill once the real `doc_type` values are known, D1),
+    `status: to_confirm`, `specification_doc_types: [cahier_charges]` (the import's two document types are
+    `cahier_charges` and `plan_lotissement`; only the first is a specification),
     `cues` (normalised prefixes) with at least: forbidden `interdi`, `prohib`, `ne sont pas autoris`,
     `n'est pas autoris`, `non autoris`, `ne sont pas admis`, `n'est pas admis`, `non admis`,
     `ne peut etre implant`, `ne peuvent etre implant`, `exclu`; allowed `autoris`, `admis`, `permis`,
@@ -414,7 +452,8 @@ French and Arabic; module README in French. No issue number in code or comments.
     int]]` (original offsets); `classify(normalised_clause, cues) -> str` returning a status or
     `ambiguous|no_status_cue`; `propose(vocab, page_text, page_number) -> PageProposal` (rules of the Approach,
     "Clause patterns"). `quote = page_text[start:end].strip()`; `condition` is an original-text slice.
-- **Tests:** `test_vocabulary.py`: `test_shipped_file_loads_and_is_to_confirm`, `test_shared_term_refuses_the_file`,
+- **Tests:** `test_vocabulary.py`: `test_shipped_file_loads_and_is_to_confirm`,
+  `test_shipped_specification_types_are_cahier_charges_only`, `test_shared_term_refuses_the_file`,
   `test_duplicate_id_refuses_the_file`, `test_unknown_status_is_to_confirm`, `test_fingerprint_changes_with_a_term`,
   `test_accents_and_case_are_ignored`, `test_longest_term_wins`, `test_resolve_exact_id_term_ambiguous_unknown`,
   `test_offset_map_points_back_to_the_original`. `test_clauses.py` (invented sentences only):
@@ -468,7 +507,7 @@ French and Arabic; module README in French. No issue number in code or comments.
 - **Change:** `DalilaZoneDirectory` implements `ZoneDirectory` with `modules.dalila_data.contract` only:
   `zone_exists` via `get_zone(code) is not None`; `zone_documents` maps each `ZoneDocument` to `ZoneDocumentRef`
   (never reads `original_name`); `lot_zone` via `get_lot(lot_id).zone_code`. It reads no other `Lot` field.
-  `NoOcrEngine.read_page` returns `None`. `UnavailableNeighbours.neighbours` returns `None`.
+  `NoOcrEngine.read_page(content, media_type, page_number)` returns `None`. `UnavailableNeighbours.neighbours` returns `None`.
 - **Tests:** `test_directory_maps_zone_documents`, `test_directory_unknown_zone`, `test_lot_zone_and_unknown_lot`
   (monkeypatch the `dalila_data` contract functions; no database), `test_no_ocr_engine_reads_nothing`,
   `test_unavailable_neighbours_returns_none`.
@@ -493,8 +532,8 @@ French and Arabic; module README in French. No issue number in code or comments.
   one `engine.begin()`, the optimistic lock as `UPDATE ... WHERE id = :id AND version = :expected`.
   `test_migrations_all.py`: one entry
   `"dalila_activities": {"alembic_version", "documents", "pages", "activity_rows", "confirmations", "confirmed_rows"},`
-  inserted directly after the `"dalila_data": {...}` entry (line 36 onward), away from #140's insertion after
-  `"insights"`.
+  inserted on a new line directly after the `"dalila_data": {...}` entry (lines 36-39), before `"identity"`
+  (line 40).
 - **Tests:** `tests/test_store_sql.py` (`pytestmark = [pytest.mark.integration, pytest.mark.skipif(not
   db_available(), ...)]`, a module-scoped temporary database migrated with `kernel.migrations.upgrade`): runs every
   case of `store_cases.py`, plus `test_tables_match_the_migration` (drift guard as in `proc_drafts`) and
@@ -574,20 +613,30 @@ French and Arabic; module README in French. No issue number in code or comments.
   document_id=None) -> ExtractionReport` as the Approach's steps 1 to 4: `ZoneNotFound` for an unknown zone;
   `ExtractionRefused("documents_dir_unset")` when neither argument nor setting names a folder, or
   `("no_specification_types")` when the configured list is empty and no `document_id` is given;
-  `DocumentNotFound` for a `document_id` not in the zone; per document, in order: `unsafe_file_name`,
-  `file_missing`, `too_large` (stat, before reading), `not_pdf`, SHA-256, `already_read` (R8), `extract_pdf` with
-  the settings' bounds (reasons map to outcomes), pages under `min_page_chars` non-space characters to
-  `ocr.read_page` (text gives `ocr`, `None` gives `unread` with empty text), `propose` on every page with text,
-  `store.save_extraction`. One document failing never stops the next. `__main__.py`: argparse, `extract --zone N
+  `DocumentNotFound` for a `document_id` not in the zone; per document, in order: `unsafe_file_name` and
+  `ambiguous_file_name` (R10: split the stored name on `/`, refuse absolute, backslash, NUL, any `..`, an empty or
+  `.`/`..` final component, and two documents of the zone sharing a final component; join only the final component
+  to the folder; the resolved path must lie inside the resolved folder), `file_missing`, `unsupported_format` (final
+  extension, case-insensitive, not `.pdf`, `.jpg` or `.jpeg`; nothing read), `too_large` (stat, before reading,
+  whatever the format), `content_mismatch` (`%PDF-` or `FF D8 FF` prefix missing), SHA-256, `already_read` (R8).
+  A PDF: `extract_pdf` with the settings' bounds (reasons map to outcomes), pages under `min_page_chars` non-space
+  characters to `ocr.read_page(content, "application/pdf", n)`. A JPEG: one page, `ocr.read_page(content,
+  "image/jpeg", 1)`, `page_count` 1, no child process. OCR text gives source `ocr`, `None` gives `unread` with
+  empty text. `propose` on every page with text, then `store.save_extraction`. One document failing never stops
+  the next. `__main__.py`: argparse, `extract --zone N
   [--document-id ID] [--documents-dir DIR]` prints one JSON line per document outcome (no page text) and exits 0
   when every outcome is `read` or `already_read`, 1 otherwise, 2 for a usage error, an unknown zone or a refused
   extraction; `status --zone N` prints the zone table summary (counts per state, fingerprint, confirmation id and
   whether current), never quotes. Uses the `service` providers.
 - **Tests:** `test_ingest.py` (fake directory, memory store, PDFs from `pdf_factory` written to `tmp_path`):
   `test_text_pdf_proposes_rows_citing_page_numbers`, `test_same_file_twice_adds_nothing` (R8),
-  `test_changed_file_is_a_new_version`, `test_file_name_escaping_the_folder_is_refused` (`../x.pdf`, absolute
-  path, symlink to outside), `test_missing_file_is_reported_and_the_next_is_read`,
-  `test_size_at_limit_read_one_byte_over_refused_without_reading`, `test_non_pdf_is_refused`,
+  `test_changed_file_is_a_new_version`, `test_stored_name_with_folders_resolves_its_final_component`
+  (`some/sub/dir/x.pdf` reads `<folder>/x.pdf`), `test_unsafe_names_are_refused` (`../x.pdf`, `a/../x.pdf`,
+  `/abs/x.pdf`, `a\x.pdf`, `a/`, `a/..`, a NUL), `test_symlink_out_of_the_folder_is_refused`,
+  `test_same_final_component_twice_is_ambiguous`, `test_missing_file_is_reported_and_the_next_is_read`,
+  `test_size_at_limit_read_one_byte_over_refused_without_reading`, `test_pdf_extension_with_other_bytes_is_a_mismatch`,
+  `test_doc_is_refused_as_unsupported_format_without_reading`, `test_extension_case_is_ignored`,
+  `test_jpg_goes_to_ocr_and_is_unread_without_engine`, `test_jpg_with_fake_engine_is_ocr_and_proposes`,
   `test_page_with_19_chars_goes_to_ocr_20_does_not`, `test_scanned_page_without_engine_is_unread`,
   `test_scanned_page_with_fake_engine_is_ocr_and_proposes`, `test_documents_dir_unset_is_refused`,
   `test_empty_type_list_requires_a_document_id`, `test_type_match_ignores_case_and_accents`.
@@ -612,18 +661,23 @@ French and Arabic; module README in French. No issue number in code or comments.
     `DocumentNotFound`, `ZoneNotFound` 404; `ReviewRefused` 409 with `{"reason": ...}`; `ValueError` 422;
     `AuditWriteFailed` 503.
   - `platform/app/api.py`: import line `from modules.dalila_activities.adapters.http import router as
-    activities_router` (sorted position, after line 15); `"dalila_activities",` after line 36 in `MODULES`;
-    `activities_router` appended to the router tuple (lines 54-55).
-  - `platform/app/access.py`: one block after line 20 (`PLANNING`): `ACTIVITY_REVIEWERS: frozenset[Role] =
+    activities_router` on a new line after line 15 (`audit_router`), before line 16 (`dalila_sources_router`), the
+    sorted position; `# Dalila (activity rules)` and `"dalila_activities",` on new lines after line 39
+    (`"dalila_sources",`) in `MODULES`; `activities_router` appended to the router tuple (line 58, after
+    `dalila_sources_router`).
+  - `platform/app/access.py`: one block after line 20 (`PLANNING`), with a comment line: `ACTIVITY_REVIEWERS:
+    frozenset[Role] =
     frozenset({"dalila_admin"})` and `ACTIVITY_READERS: frozenset[Role] = frozenset({"dalila_admin",
-    "afi_agent"})`; `"dalila_activities",` added to `_HEALTH_MODULES` (lines 28-31) on its own line; one POLICY
-    block of 7 entries directly after line 38 (the health comprehension): GET zone, check, neighbour-check to
+    "afi_agent"})` (kept separate from `SOURCE_REVIEWERS` at line 27, which has another purpose);
+    `"dalila_activities",` on its own line after line 34 (`"dalila_sources",`) in `_HEALTH_MODULES`; one POLICY
+    block of 7 entries directly after line 41 (the health comprehension): GET zone, check, neighbour-check to
     `ACTIVITY_READERS`; the four POSTs to `ACTIVITY_REVIEWERS`.
-  - `platform/app/tests/test_access.py`: `"dalila_activities"` added to `_HEALTH` (lines 175-177); one block of 7
-    `LITERAL_MATRIX` entries with literal role sets directly after line 182; in the count assert change the
-    leading `20` to `21` and append `+ 7`.
+  - `platform/app/tests/test_access.py`: `"dalila_activities"` added to `_HEALTH` (line 182, after
+    `"dalila_sources"`); one block of 7 `LITERAL_MATRIX` entries with literal role sets directly after line 187
+    (the health comprehension); in the count assert (line 249) change the leading `21` to `22`, append `+ 7`, and
+    add `; dalila activities: 7` to the comment on line 248. `SAMPLE_PARAMS` (line 47) is untouched.
   - `platform/conftest.py`: one comment line and `os.environ["DALILA_ACTIVITIES_STORE"] = "memory"` inserted
-    directly after line 26 (`AUDIT_STORE`), away from #140's insertion after `RULES_STORE`.
+    directly after line 26 (`AUDIT_STORE`).
 - **Tests:** `test_dalila_activities_wiring.py` (`signed_in_client`, memory stores, `service._reset_for_tests()`,
   `service.zone_directory` monkeypatched to a fake, rows seeded through `service.store().save_extraction` with an
   invented page): `test_reviewer_sees_rows_labelled_a_valider_and_a_fingerprint`,
@@ -642,12 +696,16 @@ French and Arabic; module README in French. No issue number in code or comments.
 - **Change:**
   - Module `README.md`: what the module does; the documents folder and that the PDFs are not in the repository;
     `python -m modules.dalila_activities extract|status`; the review and confirmation flow and roles; the two
-    checks and their answers; limits: no OCR engine, French cues only, clauses split across pages, neighbour
-    activity unavailable (B1), vocabulary `to_confirm`.
-  - Root `README.md`: one row in "État des modules" directly after the `dalila_data` row (line 260) and one
-    paragraph "**Règles d'activité de Dalila (`dalila_activities`).**" directly after the "Données Dalila"
-    paragraph (lines 264-268), pointing to the module README.
-  - `.env.example`: one block appended at the end of the file, every line commented: `# DALILA_ACTIVITIES_STORE=db`,
+    checks and their answers; the file-name rule (only the final component of the stored name is looked up) and
+    the formats (PDF read, JPEG sent to OCR, others refused); limits: no OCR engine (JPEGs and scanned pages stay
+    unread), French cues only (Arabic cues are not written), clauses split across pages, the neighbour comparison
+    answers `undetermined` until a non-personal neighbour activity source exists (lot nature codes are not
+    interpreted); the vocabulary is a `to_confirm` seed and **AFI's own list replaces it without a code change**
+    (edit `config/activities.yaml` or point `DALILA_ACTIVITIES_CONFIG_FILE` to another file).
+  - Root `README.md`: one row in "État des modules" directly after the `dalila_sources` row (line 261) and one
+    paragraph "**Règles d'activité de Dalila (`dalila_activities`).**" directly after the "Lecteur de sources de
+    Dalila" paragraph (lines 301-307), pointing to the module README.
+  - `.env.example`: one block appended at the end of the file (after line 127), every line commented: `# DALILA_ACTIVITIES_STORE=db`,
     `# DALILA_ACTIVITIES_DOCUMENTS_DIR=`, `# DALILA_ACTIVITIES_CONFIG_FILE=`, and the five bounds with their
     defaults, under a French heading line. `app/tests/test_env_template.py` must stay green; do not edit it.
   - `tests/test_boundaries.py` (scans the module's `.py` files except `tests/`):
@@ -685,11 +743,15 @@ unread pages) has a test.
 
 - A zone with no specification document listed, or listed with a missing file: `file_missing`, the zone cannot be
   confirmed (`no_document_read`).
-- A PDF whose every page is scanned: all `unread`, zero rows; confirmation needs `accept_incomplete`.
+- A PDF whose every page is scanned, or a JPEG specification: all `unread`, zero rows; confirmation needs
+  `accept_incomplete`.
+- A `.doc` specification: `unsupported_format`, counted in `unread_documents`; confirmation needs
+  `accept_incomplete` or the file converted to PDF by a person.
+- Two documents whose stored names differ only in their folders: both `ambiguous_file_name` (R10).
 - A clause split across two pages: each half is a separate clause; a half without a cue is skipped. A reviewer adds
   the row citing one page (documented limit).
 - Arabic-only specification: no French cue matches, so no rows are proposed; the reviewer adds rows by hand (terms
-  may be Arabic; cues are French only, documented).
+  may be Arabic; cues are French only by ruling, a stated limit).
 - The same activity forbidden in one clause and allowed in another: confirmation refused (`conflicting_rows`).
 - A row citing a document version that was replaced: confirmation refused; the old confirmation goes stale (R5).
 - Two reviewers confirming at once: the version lock and the one-active index; the second gets `table_changed` or
@@ -723,13 +785,9 @@ unread pages) has a test.
   (`AuditEvent`, `SourceRef`, `Validation`, `record`, `existing_keys`, `AuditWriteFailed`). Neither changes. No
   other module consumes `dalila_activities` yet; #26 (domain tools), #30 (conversation) and the agent will call
   `check_activity` and `check_neighbours` through the contract later.
-- **Open PRs in this lane:** #31/#140 and #26/#141 append to the same hand-lists: `pyproject.toml` independence
-  list and package data, `app/api.py` import, `MODULES` and router tuple, `app/access.py` `_HEALTH_MODULES`,
-  `test_access.py` `_HEALTH` and the count line, `README.md`, `.env.example`. Those conflicts are positional and
-  resolved by keeping every line (and summing the count: first term +1 per module, one `+ N` per route group).
-  The pypdf line is identical to #140's. Elsewhere this plan inserts at different spots than #140 (`access.py`
-  after line 20 and 38, `test_access.py` after line 182, `conftest.py` after line 26, `test_migrations_all.py`
-  after the `dalila_data` entry). #141 changes `dalila_data`'s contract additively; nothing here depends on it.
+- **Merged neighbours:** #140 (`dalila_sources`) and #141 (`dalila_tools`) are on the base. This plan appends after
+  their lines in every hand-list (line numbers in U1, U6, U10, U11 are against `bcac5f5`) and depends on neither:
+  `dalila_sources` owns a `documents` table in its own schema, no clash; `SOURCE_REVIEWERS` is left alone.
 - **Schema:** new schema `dalila_activities`, five tables, migrations `dalila_activities_0001`/`0002`;
   `EXPECTED_RELATIONS` updated.
 - **Roles:** `dalila_admin` reviews and confirms; `dalila_admin` and `afi_agent` read the table and run the checks;
@@ -743,40 +801,53 @@ unread pages) has a test.
 
 ## Risks and open questions
 
-- **BLOCKING B1 (ruling 27-6): no non-personal source of a neighbour lot's activity exists, and whether the
-  specifications state adjacency rules at all cannot be known without the PDFs.** The only activity of an
-  occupied lot is the holder's project (personal, not exposed); `Lot.nature_code` has no documented meaning. This
-  plan builds the neighbour check up to that boundary: it lists the confirmed adjacency rules that apply to the
-  requested activity with their clauses and answers `undetermined` / `neighbour_activity_unavailable`; the
-  comparison is tested with a fake source behind the `NeighbourSource` port. Decide one: (a) accept this, and open
-  a follow-up issue "neighbour activity source" for the comparison on real data; (b) AFI documents a non-personal
-  lot field (for example, if `nature_code` is an activity class) and a follow-up adds that adapter; (c) another
-  source you name. The plan as written implements (a) and needs no change for (b) or (c) beyond one adapter.
-- Non-blocking Q2 (ruling 27-7): no AFI classification is available to this plan, so the vocabulary seed is the
-  industrial sector families of the Approach, marked `to_confirm`. Confirm it, or name AFI's list (or NAT codes)
-  and the file is replaced without code change. Proceeding on the seed.
-- Non-blocking Q3: wiring a real OCR engine needs an inference operation that takes a page image (none exists:
-  `inference/contract.py:38`). Follow-up issue, together with the processing of the real 25 PDFs and the hand check
-  of the demo zones (the remaining "Done when", ruling 27-1).
-- Non-blocking Q4: a decision model proposing rows through `inference.decide` (27-4 makes it optional) is left to a
-  follow-up; proceeding with code patterns only.
-- Non-blocking Q5: cues are French only. If some specifications are in Arabic, Arabic cues need a native reader to
-  write them; until then those rows are added by hand.
-- Data questions for the dispatcher (aggregates only, never values or file names): D1, the distinct
-  `zone_documents.type` values and the count of each, to fill `specification_doc_types`; D2, whether `fichier`
-  values contain a path separator and which extensions occur (counts); D3, how many zones have at least one
-  document; D4, how many distinct `lots.LOT_NATURE` values exist and whether AFI documents their meaning (feeds B1
-  option b).
-- Environment: the test environment must have `pypdf>=4.3` installed (U2, U9 tests import it); implementers install
-  nothing.
+No question is open; nothing below blocks implementation.
+
+**Rulings and answers recorded (dispatcher, 28 Nov):**
+
+- B1 (ruling 27-6), decided option (a): no non-personal source of a neighbour lot's activity exists. The neighbour
+  check lists the adjacency rules of the zone's specification that apply, with their clauses, and answers
+  `undetermined` / `neighbour_activity_unavailable` for the comparison; the comparison logic is built and tested
+  with a fake source behind the `NeighbourSource` port. Lot nature codes are not that source (15 distinct values,
+  one on every lot, meaning undocumented) and are never interpreted. Whether the real specifications state any
+  adjacency rule is unknown until they are processed.
+- Q2 (ruling 27-7): the seed vocabulary (eight Tunisian industrial sector families plus logistics, `to_confirm`) is
+  accepted; the module README says AFI's own list replaces it without a code change (U11).
+- Q5: French cues only in this issue; Arabic cues are a stated limit (module README, Edge cases).
+- D1: document types are exactly `cahier_charges` and `plan_lotissement`; `specification_doc_types` ships as
+  `[cahier_charges]` (U3).
+- D2: every stored file name holds a forward slash and none a backslash: only the final component is looked up,
+  under rule R10 (U9). Extensions: mostly PDF (read), a few JPEG (sent to the OCR port, so `unread` with the shipped
+  engine), one DOC (refused as `unsupported_format` and recorded).
+- D3: 75 zones have at least one document. The issue speaks of 25 specifications while the import lists more
+  `cahier_charges` entries than that (some zones may hold several, or other files); this changes nothing in the
+  build and is for the person who processes the real files to reconcile.
+- pypdf is a main dependency and installed in the test environment; U1 does not add it.
+
+**Follow-up issues to open (named here, not built):**
+
+- F1. Dalila: a non-personal neighbour activity source for the neighbour check, once AFI documents one (B1).
+- F2. Dalila: an OCR engine for scanned pages and JPEG specifications, called through `inference` by task name,
+  which first needs an inference operation that takes a page image (none exists: `inference/contract.py:38`) (Q3).
+- F3. Dalila: activity rows proposed by a decision model through `inference.decide` for clauses the patterns skip
+  (27-4 makes it optional) (Q4).
+- F4. Dalila: process the real zone specifications and check the demo zones by hand (the remaining "Done when",
+  ruling 27-1; this pull request says "Part of #27").
+
+**Risks:**
+
+- The cue lists are written without seeing a real specification; recall on real documents is unknown. Mitigated
+  by the person reviewing every zone and by cues living in the `to_confirm` configuration file, editable without
+  code change.
 - Open blocker issues: none (#25 and #5 are closed).
 
 ## Verification
 
 1. From `platform/`: `lint-imports` and `pytest -rs` (CI with `AFI_TESTS_FORBID_SKIPS=1` and Postgres).
 2. Real path with an invented PDF: put a PDF with a few invented clauses in a folder, set
-   `DALILA_ACTIVITIES_DOCUMENTS_DIR` and the doc type, run `python -m modules.dalila_activities extract --zone N`
-   on a zone of the synthetic Dalila data; sign in as `dalila_admin`, `GET /dalila/activities/zone?zone_code=N`,
+   `DALILA_ACTIVITIES_DOCUMENTS_DIR`, name the file after the final component of a synthetic zone document's stored
+   name, and run `python -m modules.dalila_activities extract --zone N --document-id ID` on a zone of the synthetic
+   Dalila data (its document types are not `cahier_charges`, hence `--document-id`); sign in as `dalila_admin`, `GET /dalila/activities/zone?zone_code=N`,
    confirm with the fingerprint, then `GET /dalila/activities/check?zone_code=N&activity=...` returns the status
    with the quoted clause; `GET /audit/events` (as `director_general`) shows the confirmation.
 3. Regression signals: a check answering anything but `not_confirmed` for an unconfirmed zone; a row whose quote
@@ -785,10 +856,10 @@ unread pages) has a test.
 
 ## Out of scope
 
-- Processing the real 25 specifications and the hand check of the demo zones (needs the files; ruling 27-1).
-- An OCR engine and the inference operation it needs (Q3); Rassed OCR (#55).
-- The neighbour activity source (B1), lot adjacency geometry.
-- Model-proposed rows (Q4); the ontology (#28); the conversation (#30); a review screen.
+- Processing the real specifications and the hand check of the demo zones (F4; needs the files; ruling 27-1).
+- An OCR engine and the inference operation it needs (F2); Rassed OCR (#55).
+- The neighbour activity source (F1), lot adjacency geometry.
+- Model-proposed rows (F3); the ontology (#28); the conversation (#30); a review screen.
 
 ## Design review
 
