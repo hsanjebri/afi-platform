@@ -42,15 +42,9 @@ def test_health_is_ok_and_lists_not_built():
     finally:
         shutdown(rt)
     assert h.module == "inference" and h.status == "ok" and h.db_schema == 'inference'
-    assert h.details["not_built"] == ["transcribe", "speak"]
+    assert h.details["not_built"] == []
     for fn in contract.PLANNED:
         assert callable(getattr(contract, fn))
-
-
-@pytest.mark.parametrize("fn", ["transcribe", "speak"])
-def test_transcribe_and_speak_are_not_built(fn):
-    with pytest.raises(NotImplementedError):
-        getattr(contract, fn)(*ARGS[fn]())
 
 
 @pytest.mark.parametrize("name", ["dalila.route", "proc.legal_qa"])

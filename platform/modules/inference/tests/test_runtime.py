@@ -5,6 +5,7 @@ from pydantic import SecretStr
 
 from kernel.config import InferenceSettings, Settings
 from modules.inference import runtime as rtmod
+from modules.inference.adapters.azure_speech import AzureSpeechAdapter
 from modules.inference.adapters.fake import FakeAdapter
 from modules.inference.cache import NullCache
 from modules.inference.meter import AsyncMeter, NullMeter
@@ -49,13 +50,27 @@ def test_default_runtime_with_redis_and_sql_builds_without_io(monkeypatch):
     audit.assert_no_network()
 
 
+def test_azure_configured_needs_region_and_key():
+    def azure(**kw):
+        return describe(build_runtime(settings(**kw)))["providers_configured"]["azure"]
+
+    assert azure() is False
+    assert azure(azure_speech_region="westeurope") is False
+    assert azure(azure_speech_key=FAKE_KEY) is False
+    assert azure(azure_speech_region="westeurope", azure_speech_key=FAKE_KEY) is True
+    rt = build_runtime(settings(azure_speech_region="westeurope", azure_speech_key=FAKE_KEY))
+    assert isinstance(rt.adapters["azure"], AzureSpeechAdapter)
+    assert FAKE_KEY not in json.dumps(describe(rt))
+
+
 def test_adapters_follow_settings():
     plain = build_runtime(settings())
-    assert set(plain.adapters) == {"lunaroute", "ollama"}  # no fake without allow_fake
+    assert set(plain.adapters) == {"lunaroute", "ollama", "azure"}  # no fake without allow_fake
     with_fake = build_runtime(settings(allow_fake=True))
     assert isinstance(with_fake.adapters["fake"], FakeAdapter)
     keyed = build_runtime(settings(lunaroute_base_url=FAKE_URL, lunaroute_api_key=FAKE_KEY))
-    assert describe(plain)["providers_configured"] == {"lunaroute": False, "ollama": False, "fake": False}
+    assert describe(plain)["providers_configured"] == {"lunaroute": False, "ollama": False, "azure": False,
+                                                              "fake": False}
     assert describe(with_fake)["providers_configured"]["fake"] is True
     assert describe(keyed)["providers_configured"]["lunaroute"] is True
     no_key = build_runtime(settings(lunaroute_base_url=FAKE_URL))  # URL without key: loads, not configured
@@ -110,9 +125,9 @@ def test_describe_never_contains_url_or_key():
     for secret in (FAKE_KEY, "invalid-test-host", "127.0.0.1", "models.internal.test", "8443"):
         assert secret not in text
     info = describe(rt)
-    assert info["not_built"] == ["transcribe", "speak"]
+    assert info["not_built"] == []
     # describe() exposes only a count of tasks, so the ids come from the registry the runtime was built with
-    assert info["tasks"] >= 5 and info["models"] == 4
+    assert info["tasks"] >= 5 and info["models"] == 6
     task_ids = {t.task for t in rt.registry.list_tasks()}
     assert {"proc.legal_qa", "proc.summarise", "dalila.route", "proc.embed", "retrieval.embed"} <= task_ids
     assert info["local_destinations"] == {"ollama": True}
