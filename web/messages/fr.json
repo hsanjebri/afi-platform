@@ -1102,7 +1102,8 @@
       "opening_minutes": "Procès-verbal d’ouverture",
       "dg_synthesis": "Synthèse DG",
       "preparation_checklist": "Checklist de préparation d’un marché",
-      "weekly_brief": "Note du lundi"
+      "weekly_brief": "Note du lundi",
+            "formal_notice": "Mise en demeure"
     },
     "action": {
       "created": "Préparé par la plateforme",
