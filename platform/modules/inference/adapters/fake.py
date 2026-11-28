@@ -11,15 +11,18 @@ distribution over those labels, or log-probabilities when `top_logprobs` is requ
 numbers describe a scripted choice among options and are not a business fact.
 """
 import hashlib
+import io
 import json
 import math
 import re
 import string
+import wave
 from collections.abc import Iterator
 from typing import get_args
 
 from modules.inference.adapters.base import (
-    Budget, ChatCall, ChatReply, EmbedCall, EmbedReply, ErrorKind, ProviderError, StreamEvent,
+    Budget, ChatCall, ChatReply, EmbedCall, EmbedReply, ErrorKind, ProviderError, SpeakCall, SpeakReply,
+    StreamEvent, TranscribeCall, TranscribeReply,
 )
 
 _OPTION_LINE = re.compile(r"^\[([A-Z])\] ", re.MULTILINE)
@@ -32,6 +35,17 @@ def _digest(*parts: str) -> bytes:
         h.update(part.encode("utf-8"))
         h.update(b"\x00")
     return h.digest()
+
+
+def _silent_wav() -> bytes:
+    """100 ms of silence, 16 kHz, 16-bit, mono, built in memory."""
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(16000)
+        out.writeframes(b"\x00\x00" * 1600)
+    return buffer.getvalue()
 
 
 def _call_key(call: ChatCall) -> bytes:
@@ -112,6 +126,16 @@ class FakeAdapter:
             seed = _digest(call.model_name, text)
             vectors.append([(seed[i % len(seed)] / 127.5) - 1.0 for i in range(call.dimensions)])
         return EmbedReply(vectors=vectors, input_tokens=len(call.texts))
+
+    def transcribe(self, call: TranscribeCall, budget: Budget) -> TranscribeReply:
+        self.calls.append(("transcribe", call.model_name, budget, call.require_local))
+        kind, text = self._behaviour(call.model_name)
+        return TranscribeReply(text=text if kind == "reply" else "fake transcript", language=call.language)
+
+    def speak(self, call: SpeakCall, budget: Budget) -> SpeakReply:
+        self.calls.append(("speak", call.model_name, budget, call.require_local))
+        self._behaviour(call.model_name)
+        return SpeakReply(audio=_silent_wav(), mime_type="audio/wav")
 
     def close(self) -> None:
         return None
