@@ -6,7 +6,12 @@ import importlib.util
 import os
 import re
 import subprocess
+import threading
+from email.message import Message
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+
+from ops_tests import test_docker_scripts as docker_stub
 
 REPO = Path(__file__).resolve().parents[2]
 SMOKE = REPO / "scripts" / "docker" / "smoke.sh"
@@ -219,3 +224,146 @@ def test_smoke_pages_prints_no_secret():
     assert secret_prints(source) == []
     assert secret_prints(source + '\nprint(config["admin_password"])\n')
     assert secret_prints(source + "\nprint(f'{user_cookie}')\n")
+
+
+# --- teardown, guard, marker and environment file -------------------------------------------------------------
+
+CREATING = re.compile(r'^\s*(sc (up|run)\b|"\$D" volume create\b|"\$ROOT/scripts/docker/build-images\.sh")')
+
+
+def trap_problems(text: str) -> list[str]:
+    lines = code_lines(text)
+    traps = [i for i, line in enumerate(lines) if line.strip() == "trap teardown EXIT"]
+    first = next((i for i, line in enumerate(lines) if CREATING.match(line)), None)
+    if len(traps) != 1:
+        return [f"expected one EXIT trap on teardown, found {len(traps)}"]
+    if first is None or traps[0] > first:
+        return ["the trap is installed after the first call that creates something"]
+    return []
+
+
+def test_teardown_trap_on_exit_is_installed_before_anything_is_created():
+    text = SMOKE.read_text()
+    assert trap_problems(text) == []
+    # bad fixtures: no trap, a trap on another signal only, a trap installed after the start
+    assert trap_problems(text.replace("trap teardown EXIT", "true"))
+    assert trap_problems(text.replace("trap teardown EXIT", "trap teardown INT"))
+    late = text.replace("trap teardown EXIT\n", "").replace('sc up -d --wait --wait-timeout 420 >"$LOG_FILE"',
+                                                              'trap teardown EXIT\nsc up -d --wait --wait-timeout 420 >"$LOG_FILE"', 1)
+    assert late != text and trap_problems(late)
+    early_create = text.replace("trap teardown EXIT", "").replace(
+        'step "images"', 'sc up -d\ntrap teardown EXIT\nstep "images"', 1)
+    assert trap_problems(early_create)
+
+
+def test_project_guard_exits_non_zero_and_comes_before_the_marker():
+    text = SMOKE.read_text()
+    lines = code_lines(text)
+    shown = next(i for i, line in enumerate(lines) if line.strip() == 'echo "PROJECT EXISTS"')
+    assert lines[shown + 1].strip() == "exit 1"
+    create = next(i for i, line in enumerate(lines) if line.lstrip().startswith('"$D" volume create'))
+    assert shown < create
+
+
+def test_smoke_stops_on_an_existing_project_without_creating_or_removing_anything(tmp_path):
+    env, log = docker_stub.make_stub(tmp_path / "client", ps_output="0123456789ab")
+    before = scratch_entries()
+    done = docker_stub.run(SMOKE, env, "--no-build")
+    assert done.returncode == 1
+    assert "PROJECT EXISTS" in done.stdout and done.stdout.strip().endswith("SMOKE KO: project guard")
+    seen = [" ".join(c["args"][:2]) for c in docker_stub.calls(log)]
+    assert "volume create" not in seen and not any(s.startswith("compose") for s in seen)
+    assert scratch_entries() == before
+
+
+def test_marker_carries_the_run_token_and_the_example_env_file_is_forced(tmp_path):
+    seen = []
+    for run_no in (1, 2):
+        env, log = docker_stub.make_stub(tmp_path / f"client{run_no}", fail=["volume create"])
+        env["AFI_ENV_FILE"] = "/elsewhere/caller.env"  # the caller's value must not reach phase A
+        done = docker_stub.run(SMOKE, env, "--no-build")
+        assert done.returncode == 1 and "SMOKE KO: project guard" in done.stdout
+        project = re.search(r"smoke project: (afi-smoke-[0-9a-f]{8})", done.stdout).group(1)
+        marker = next(c for c in docker_stub.calls(log) if c["args"][:2] == ["volume", "create"])
+        labels = [a for a in marker["args"] if a.startswith("afi.smoke.token=")]
+        assert len(labels) == 1 and re.fullmatch(r"afi\.smoke\.token=[0-9a-f]{32}", labels[0])
+        assert marker["args"][-1] == f"{project}-smoke-marker"
+        assert marker["env"]["AFI_ENV_FILE"] == ".env.example"
+        seen.append((project, labels[0]))
+    assert seen[0][0] != seen[1][0] and seen[0][1] != seen[1][1]  # a fresh token and project every run
+
+
+def test_environment_file_is_forced_to_the_example_whatever_the_caller_sets():
+    assert run_print_env(AFI_ENV_FILE="/elsewhere/caller.env")["AFI_ENV_FILE"] == ".env.example"
+    text = SMOKE.read_text()
+    assert [line for line in code_lines(text) if line.startswith("AFI_ENV_FILE=")][0] == 'AFI_ENV_FILE=".env.example"'
+    assert "AFI_ENV_FILE:-" not in text and "${AFI_ENV_FILE" not in text
+
+
+def test_every_compose_call_passes_an_env_file():
+    text = SMOKE.read_text()
+    calls = [line for line in code_lines(text) if COMPOSE_WORD.search(line) and not is_hint(line)]
+    assert len(calls) == 1 and calls[0].lstrip().startswith("sc()")  # the one place a compose call is made
+    assert "--env-file .env.example" in calls[0]
+    hints = [line for line in code_lines(text) if COMPOSE_WORD.search(line) and is_hint(line)]
+    assert all("--env-file .env.example" in line for line in hints)
+    # bad fixture: the env file dropped from the wrapper
+    broken = text.replace(' --env-file .env.example "$@"', ' "$@"', 1)
+    assert broken != text and "--env-file" not in [line for line in code_lines(broken) if line.startswith("sc()")][0]
+
+
+# --- the page checker does not follow redirects ----------------------------------------------------------------
+
+class _Redirecting(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/start":
+            self.send_response(302)
+            self.send_header("Location", "/final")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+        else:
+            self.send_response(200)
+            self.send_header("Content-Length", "5")
+            self.end_headers()
+            self.wfile.write(b"final")
+
+    def log_message(self, *args):
+        pass
+
+
+def test_page_request_does_not_follow_a_redirect_unless_asked():
+    module = load_pages_module()
+    server = HTTPServer(("127.0.0.1", 0), _Redirecting)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        url = f"http://127.0.0.1:{server.server_port}/start"
+        status, headers, _ = module._request(url, follow=False)
+        assert status == 302 and headers.get("Location") == "/final"
+        assert module._request(url, follow=True)[0] == 200
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_every_page_fetch_of_the_run_passes_follow_false():
+    module = load_pages_module()
+    cookie_headers = Message()
+    cookie_headers["Set-Cookie"] = "afi_session=tok; Path=/"
+    web_calls = []
+
+    def fake_request(url, *, body=None, cookie=None, follow=True):
+        if url.startswith(module.WEB):
+            web_calls.append((url, follow))
+            return 200, Message(), ""
+        if url.endswith("/admin/invitations"):
+            return 201, cookie_headers, '{"token": "t"}'
+        if url.endswith("/auth/invitations/accept"):
+            return 201, cookie_headers, ""
+        return 200, cookie_headers, ""
+
+    module._request = fake_request
+    config = {"admin_email": "a@example.com", "admin_password": "x", "user_email": "u@example.com",
+              "user_password": "y", "texts": {"rassed": ["T"], "dalila": ["D"]}}
+    module.run(config)
+    assert len(web_calls) == 3
+    assert all(follow is False for _, follow in web_calls)

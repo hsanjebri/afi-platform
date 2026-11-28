@@ -342,3 +342,105 @@ def test_workbook_warning_marker_never_reaches_output(marked_url, tmp_path):
                           cwd=PLATFORM_DIR, env=env, capture_output=True, text=True, timeout=120)
     assert "ZZ-LEAK-MARKER" not in done.stdout + done.stderr
     assert done.returncode == LOADED, done.stderr
+
+
+# ---------------------------------------------------------------- marker scope
+
+@pytest.mark.integration
+def test_marker_on_another_database_does_not_count(migrated_url, tmp_path, capfd):
+    folder = _folder(tmp_path, origin="afi", form="clean")
+    with temporary_database() as second_url:
+        upgrade(second_url)
+        _mark(migrated_url)  # the first database is the stack's; the second one is not
+        with configured_database(second_url):
+            assert load_data.main(["--data-dir", str(folder)]) == NOT_STACK_DATABASE
+            assert _counts(second_url) == (0, 0)
+        with configured_database(migrated_url):
+            assert load_data.main(["--data-dir", str(folder)]) == LOADED  # the marked one still loads
+    out, err = capfd.readouterr()
+    assert "marqueur absent" in err
+
+
+@pytest.mark.integration
+def test_role_level_setting_in_the_database_is_not_a_marker(migrated_url, tmp_path):
+    folder = _folder(tmp_path, origin="afi", form="clean")
+    engine = guarded_engine(migrated_url).execution_options(isolation_level="AUTOCOMMIT")
+    try:
+        with engine.connect() as conn:
+            name = conn.execute(text("SELECT current_database()")).scalar_one()
+            role = conn.execute(text("SELECT current_user")).scalar_one()
+            target = f'"{role}" IN DATABASE "{name}"'
+            conn.execute(text(f"ALTER ROLE {target} SET afi.stack = 'compose'"))
+            try:
+                # the entry exists in the catalogue, for this database, but it belongs to a role
+                assert conn.execute(text(
+                    "SELECT count(*) FROM pg_db_role_setting s JOIN pg_database d ON d.oid = s.setdatabase "
+                    "WHERE d.datname = current_database() AND s.setrole <> 0")).scalar_one() == 1
+                with configured_database(migrated_url):
+                    assert load_data.main(["--data-dir", str(folder)]) == NOT_STACK_DATABASE
+                    assert _counts(migrated_url) == (0, 0)
+            finally:
+                conn.execute(text(f"ALTER ROLE {target} RESET afi.stack"))
+    finally:
+        engine.dispose()
+
+
+# ---------------------------------------------------------------- error output
+
+def test_connection_error_prints_the_class_name_only(monkeypatch, capfd):
+    monkeypatch.delenv("PGOPTIONS", raising=False)
+    monkeypatch.delenv("PGSERVICE", raising=False)
+    monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://afi:zz-leak-pw@zz-leak-host.invalid:5432/zz-leak-db")
+    get_settings.cache_clear()
+    try:
+        assert load_data.main([]) == FAILED
+    finally:
+        get_settings.cache_clear()
+    os.write(2, b"later-error\n")
+    print("later-output")
+    out, err = capfd.readouterr()
+    everything = (out + err).lower()
+    assert "zz-leak" not in everything
+    assert "Échec : OperationalError" in err
+    assert "later-error" in err and "later-output" in out  # the streams are not left silenced
+
+
+@pytest.mark.integration
+def test_validation_error_prints_the_class_name_only(marked_url, tmp_path, capfd):
+    folder = _folder(tmp_path, origin="afi", form="clean")
+    tenders = folder / CLEAN_FILES[0]
+    rows = json.loads(tenders.read_text(encoding="utf-8"))
+    rows[0]["opening"] = "ZZ-LEAK-VALUE"  # a record that is well formed except for one value
+    tenders.write_text(json.dumps(rows), encoding="utf-8")
+    with configured_database(marked_url):
+        assert load_data.main(["--data-dir", str(folder)]) == FAILED
+        assert _counts(marked_url) == (0, 0)
+    os.write(2, b"later-error\n")
+    print("later-output")
+    out, err = capfd.readouterr()
+    assert "zz-leak" not in (out + err).lower()
+    assert "Échec : " in err and "ValidationError" in err
+    assert "later-error" in err and "later-output" in out
+
+
+@pytest.mark.integration
+def test_generated_set_reports_clean_form_and_follows_the_configured_date(marked_url, tmp_path, monkeypatch, capfd):
+    monkeypatch.setenv("AS_OF", "2031-03-04")  # the generator's own default date is different
+    get_settings.cache_clear()
+    given: list[date | None] = []
+
+    def spy(folder, as_of=None):
+        given.append(as_of)
+        return write_synthetic_dataset(folder, as_of)
+
+    monkeypatch.setattr(load_data, "write_synthetic_dataset", spy)
+    try:
+        with configured_database(marked_url):
+            assert load_data.main(["--data-dir", str(tmp_path / "nothing"), "--json"]) == LOADED
+    finally:
+        monkeypatch.delenv("AS_OF")
+        get_settings.cache_clear()
+    result = json.loads(capfd.readouterr().out)
+    assert (result["origin"], result["form"], result["provenance"]) == ("synthetic", "clean", "generated")
+    assert given == [date(2031, 3, 4)]  # the generator is given the configured date, not its default
+    assert result["as_of"] == "2031-03-04"

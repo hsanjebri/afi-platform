@@ -2,6 +2,7 @@ import socket
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from urllib.parse import urlsplit, urlunsplit
 from uuid import uuid4
 
 import pytest
@@ -177,3 +178,90 @@ def test_output_never_contains_url_or_password(stub, stalled_server, monkeypatch
 
 def test_api_requires_ready_not_just_any_answer(stub):
     assert healthcheck.main(["api", "--url", stub(503)]) == 1
+
+
+class _PathHandler(BaseHTTPRequestHandler):
+    """/ready answers `ready_status`, /health answers 200; a 3xx from /ready points at /health."""
+    ready_status = 503
+
+    def do_GET(self):
+        try:
+            if self.path == "/health":
+                self.send_response(200)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"{}")
+            elif self.path == "/ready" and 300 <= self.ready_status < 400:
+                self.send_response(self.ready_status)
+                self.send_header("Location", "/health")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+            elif self.path == "/ready":
+                self.send_response(self.ready_status)
+                if self.ready_status == 204:
+                    self.end_headers()
+                else:
+                    self.send_header("Content-Length", "2")
+                    self.end_headers()
+                    self.wfile.write(b"{}")
+            else:
+                self.send_response(404)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+        except OSError:
+            pass
+
+    def log_message(self, *args):
+        pass
+
+
+@pytest.fixture
+def path_stub(monkeypatch):
+    """The command's own default URL, with only the host and port replaced by a stub's."""
+    servers = []
+
+    def start(ready_status):
+        handler = type("H", (_PathHandler,), {"ready_status": ready_status})
+        server = HTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        servers.append(server)
+        parts = urlsplit(healthcheck.API_URL)
+        assert parts.path == "/ready"
+        monkeypatch.setattr(healthcheck, "API_URL", urlunsplit(parts._replace(netloc=f"127.0.0.1:{server.server_port}")))
+
+    yield start
+    for server in servers:
+        server.shutdown()
+        server.server_close()
+
+
+def test_api_command_uses_ready_not_health(path_stub, capsys):
+    path_stub(503)  # /health answers 200 on the same server
+    assert healthcheck.main(["api"]) == 1
+    assert capsys.readouterr().out == "unhealthy: http\n"
+
+
+def test_api_command_is_healthy_when_ready_answers_200(path_stub, capsys):
+    path_stub(200)
+    assert healthcheck.main(["api"]) == 0
+    assert capsys.readouterr().out == "ok\n"
+
+
+@pytest.mark.parametrize("status", [204, 301, 302, 307])
+def test_api_command_accepts_only_a_plain_200(path_stub, status):
+    path_stub(status)  # a redirect leads to /health, which answers 200
+    assert healthcheck.main(["api"]) == 1
+
+
+def test_worker_command_fails_on_the_database_even_when_the_round_trip_succeeds(monkeypatch, capsys):
+    monkeypatch.setattr(healthcheck, "round_trip", lambda *args, **kwargs: True)
+    monkeypatch.setattr(healthcheck, "check_database", lambda *args, **kwargs: False)
+    assert healthcheck.main(["worker"]) == 1
+    assert capsys.readouterr().out == "unhealthy: database\n"
+
+
+def test_worker_command_is_healthy_when_both_checks_pass(monkeypatch, capsys):
+    monkeypatch.setattr(healthcheck, "round_trip", lambda *args, **kwargs: True)
+    monkeypatch.setattr(healthcheck, "check_database", lambda *args, **kwargs: True)
+    assert healthcheck.main(["worker"]) == 0
+    assert capsys.readouterr().out == "ok\n"

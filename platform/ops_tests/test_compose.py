@@ -390,3 +390,47 @@ def test_fuseki_and_postgres_and_ci_checkers_reject_violations():
     assert check_fuseki(mutated(lambda d: d["services"]["fuseki"]["environment"].update(FUSEKI_ADMIN_PASSWORD="admin")))
     assert check_postgres_health(mutated(lambda d: d["services"]["postgres"]["healthcheck"].update(test=["CMD-SHELL", "pg_isready"])))
     assert check_ci_defaults(mutated(lambda d: d["services"]["api"].update(ports=["${AFI_BIND_ADDRESS:-127.0.0.1}:${API_HOST_PORT:-9000}:8000"])))
+
+
+# --- health check commands ----------------------------------------------------------------------------------
+
+def check_health_commands(compose: dict) -> list[str]:
+    problems = []
+
+    def test_of(name: str) -> list:
+        return services(compose)[name]["healthcheck"].get("test") or []
+
+    for name in ("api", "worker", "voice"):
+        if test_of(name) != ["CMD", "python", "-m", "app.healthcheck", name]:
+            problems.append(f"{name}: health check is not the application command")
+    web = test_of("web")
+    if not (web[:2] == ["CMD", "node"] and any("http://127.0.0.1:3000/api/health" in part for part in web)
+            and any("status===200" in part for part in web)):
+        problems.append("web: health check does not fetch /api/health and require a 200")
+    if test_of("redis") != ["CMD", "redis-cli", "ping"]:
+        problems.append("redis: health check is not redis-cli ping")
+    postgres = test_of("postgres")
+    if not (postgres[:1] == ["CMD-SHELL"] and "pg_isready" in " ".join(postgres)):
+        problems.append("postgres: health check is not pg_isready")
+    fuseki = test_of("fuseki")
+    if not (fuseki[:1] == ["CMD-SHELL"] and "wget" in " ".join(fuseki)
+            and "http://127.0.0.1:3030/$$/ping" in " ".join(fuseki) and "|| exit 1" in " ".join(fuseki)):
+        problems.append("fuseki: health check is not wget on /$/ping")
+    return problems
+
+
+def test_health_checks_call_the_commands_the_plan_states(compose):
+    assert check_health_commands(compose) == []
+    for name in ("api", "worker", "voice"):
+        assert services(compose)[name]["healthcheck"]["test"] == ["CMD", "python", "-m", "app.healthcheck", name]
+
+
+def test_health_command_checker_rejects_trivial_and_wrong_checks():
+    for name in ("api", "worker", "voice"):
+        assert check_health_commands(mutated(lambda d, n=name: d["services"][n]["healthcheck"].update(test=["CMD", "true"])))
+    assert check_health_commands(mutated(lambda d: d["services"]["api"]["healthcheck"].update(
+        test=["CMD", "python", "-m", "app.healthcheck", "voice"])))
+    assert check_health_commands(mutated(lambda d: d["services"]["web"]["healthcheck"].update(test=["CMD", "true"])))
+    assert check_health_commands(mutated(lambda d: d["services"]["redis"]["healthcheck"].update(test=["CMD", "true"])))
+    assert check_health_commands(mutated(lambda d: d["services"]["postgres"]["healthcheck"].update(test=["CMD", "true"])))
+    assert check_health_commands(mutated(lambda d: d["services"]["fuseki"]["healthcheck"].update(test=["CMD", "true"])))

@@ -392,3 +392,37 @@ def test_build_and_smoke_resolve_the_same_tag():
         env = clean_env(AFI_IMAGE_TAG=bad)
         assert run_script("build-images.sh", "--print-tag", env=env).returncode == 1
         assert run_script("smoke.sh", "--print-tag", env=env).returncode == 1
+
+
+# --- tests: initdb statement is database-level and executed -------------------------------------------------
+
+def initdb_statement_problems(text: str) -> list[str]:
+    """The marker must be an ALTER DATABASE for the current database, built by a SELECT and run by \\gexec."""
+    problems = []
+    if re.search(r"ALTER\s+ROLE", text, re.IGNORECASE):
+        problems.append("the init script alters a role")
+    statements = [line for line in text.splitlines()
+                  if re.search(r"ALTER\s+DATABASE\s+%I\s+SET\s+afi\.stack\b", line)]
+    if len(statements) != 1:
+        return problems + [f"expected one ALTER DATABASE ... SET afi.stack statement, found {len(statements)}"]
+    line = statements[0].strip()
+    if not line.upper().startswith("SELECT FORMAT("):
+        problems.append("the statement is not built by SELECT format(...)")
+    if "current_database()" not in line:
+        problems.append("the statement does not target the current database")
+    if not line.endswith("\\gexec"):
+        problems.append("the statement is not executed by \\gexec")
+    return problems
+
+
+def test_initdb_alters_the_database_and_executes_the_statement():
+    text = INITDB.read_text()
+    assert initdb_statement_problems(text) == []
+    assert "ON_ERROR_STOP=1" in text  # a failing statement must fail the init
+    # bad fixtures: a role setting, a statement that is built and never run, a statement run without being built
+    assert initdb_statement_problems(text.replace("ALTER DATABASE", "ALTER ROLE"))
+    assert initdb_statement_problems(text.replace(" \\gexec", ""))
+    assert initdb_statement_problems(text.replace("current_database()", "'afi'"))
+    assert initdb_statement_problems(text.replace("SELECT format(", "SELECT concat("))
+    assert initdb_statement_problems(text + "\nALTER ROLE afi SET afi.stack = 'compose';\n")
+    assert initdb_statement_problems(text.replace("SET afi.stack", "SET afi.other"))
