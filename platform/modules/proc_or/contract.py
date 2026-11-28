@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field, computed_field, model_validator
 
 from kernel.health import ModuleHealth
 from kernel.results import SIMULATED
+from modules.proc_contracts.contract import TenderLot
 from modules.proc_or.display import format_risk, result_label
 
 SCHEMA = "proc_or"  # reserved: results are computed on demand
@@ -132,6 +133,28 @@ class RunInfo(BaseModel):
     observed_samples: dict[str, int]   # step -> number of observed durations
     thin_steps: list[str] = []         # steps with fewer than 5 observed durations
     settings: ORSettings               # resolved (calendars explicit)
+
+
+class StepDurationSamples(BaseModel):
+    step: str
+    days: list[int]                    # observed durations, ascending
+
+
+class ObservedStepDurations(BaseModel):
+    steps: list[StepDurationSamples]   # one per transition, in step order, empty lists kept
+    anomalies: list[DataAnomaly]       # negative durations, excluded from the samples
+    thin_threshold: int                # fewer samples than this: the step is thin
+
+
+class LotRiskFailure(BaseModel):
+    lot_id: str
+    error: str                         # exception class name only ("not_found" for an unknown id)
+
+
+class LotRiskBatch(BaseModel):
+    risks: list[LotRisk]
+    failed: list[LotRiskFailure]
+    run_info: RunInfo
 
 
 class TenderRisk(BaseModel):
@@ -354,6 +377,19 @@ def tender_risk(n: int, settings: ORSettings | None = None) -> TenderRisk | None
 def open_lot_risks(settings: ORSettings | None = None) -> tuple[list[LotRisk], RunInfo]:
     from modules.proc_or import service
     return service.open_lot_risks(settings or ORSettings())
+
+
+def observed_step_durations(lots: list[TenderLot], as_of: date | None = None) -> ObservedStepDurations:
+    from modules.proc_or import service
+    return service.observed_step_durations(lots, as_of)
+
+
+def lot_risks_for(lot_ids: list[str], settings: ORSettings | None = None, lots: list[TenderLot] | None = None,
+                  as_of: date | None = None) -> LotRiskBatch:
+    """Risk of the requested lots, in the given order; a lot that fails is reported, not raised.
+    `lots` is the whole portfolio (duration samples come from it); None reads the repository."""
+    from modules.proc_or import service
+    return service.lot_risks_for(lot_ids, settings or ORSettings(), lots, as_of)
 
 
 def schedule(request: ScheduleRequest) -> ScheduleResult:

@@ -1,0 +1,136 @@
+.timeline {
+  margin: 0;
+}
+
+.timeline figcaption {
+  font-weight: 700;
+  margin-block-end: 0.5rem;
+}
+
+.tl-rows {
+  max-height: 22rem;
+  overflow: auto;
+  border: 1px solid var(--plot-line);
+  background: var(--white);
+}
+
+.tl-svg {
+  display: block;
+  width: 100%;
+  min-width: 36rem;
+  height: auto;
+  font-size: 11px;
+}
+
+.tl-svg .tick,
+.tl-svg .tl-label {
+  fill: var(--text-muted);
+}
+
+.tl-svg .datum {
+  fill: var(--boundary);
+  font-weight: 700;
+}
+
+.tl-grid {
+  stroke: var(--plot-line);
+  stroke-width: 1;
+}
+
+.tl-bar {
+  fill: var(--afi-navy, var(--fir));
+}
+
+.tl-band {
+  fill: var(--plot);
+  fill-opacity: 0.6;
+  stroke: var(--text-muted);
+  stroke-width: 1;
+}
+
+.tl-band-after,
+.tl-overrun {
+  stroke: var(--boundary);
+  stroke-width: 1;
+}
+
+.tl-hatch-ground {
+  fill: var(--white);
+}
+
+.tl-hatch-line {
+  stroke: var(--boundary);
+  stroke-width: 2;
+}
+
+.tl-p50 {
+  stroke: var(--text);
+  stroke-width: 2;
+}
+
+.tl-today {
+  stroke: var(--text);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 3;
+}
+
+.tl-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  list-style: none;
+  margin: 0.5rem 0 0;
+  padding: 0;
+  font-size: var(--step--1);
+}
+
+.tl-key {
+  display: inline-block;
+  inline-size: 1.25rem;
+  block-size: 0.6rem;
+  margin-inline-end: 0.35rem;
+  vertical-align: middle;
+}
+
+.tl-key-bar {
+  background: var(--fir);
+}
+
+.tl-key-band {
+  background: var(--plot);
+  border: 1px solid var(--text-muted);
+}
+
+.tl-key-after,
+.tl-key-overrun {
+  border: 1px solid var(--boundary);
+  background: repeating-linear-gradient(45deg, var(--boundary) 0 2px, var(--white) 2px 5px);
+}
+
+.tl-key-today {
+  border-inline-start: 2px dashed var(--text);
+  block-size: 0.9rem;
+  inline-size: 0;
+}
+
+.tl-simulated {
+  font-weight: 700;
+}
+
+.tl-restricted,
+.tl-snapshot {
+  margin: 0.5rem 0 0;
+  font-size: var(--step--1);
+  color: var(--text-muted);
+}
+
+.tl-undated h4 {
+  margin: 0.75rem 0 0.25rem;
+  font-size: var(--step--1);
+}
+
+.tl-undated ul {
+  margin: 0;
+  padding-inline-start: 1.25rem;
+  font-size: var(--step--1);
+}

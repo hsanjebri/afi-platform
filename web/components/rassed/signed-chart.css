@@ -1,0 +1,76 @@
+.signed-chart {
+  margin: 0;
+}
+
+.signed-chart .chart-title {
+  margin: 0 0 0.25rem;
+  font-size: 1rem;
+}
+
+.signed-chart .chart-heading {
+  margin: 0 0 0.75rem;
+}
+
+.signed-chart svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-width: 640px;
+}
+
+.signed-chart .axis {
+  stroke: currentColor;
+  stroke-opacity: 0.4;
+  stroke-width: 1;
+}
+
+.signed-chart .tick {
+  fill: currentColor;
+  font-size: 11px;
+}
+
+.signed-chart .line {
+  fill: none;
+  stroke-width: 2.5;
+  stroke-linejoin: round;
+}
+
+.signed-chart .line-planned {
+  stroke: #6b7280;
+  stroke-dasharray: 6 4;
+}
+
+.signed-chart .line-approved {
+  stroke: #17598b;
+}
+
+.signed-chart .line-signed {
+  stroke: #1a7f4b;
+  stroke-width: 3.5;
+}
+
+.signed-chart .datum,
+.signed-chart .series-name {
+  fill: currentColor;
+  font-size: 11px;
+}
+
+.signed-chart .datum {
+  font-weight: 700;
+}
+
+.signed-chart .chart-notes {
+  margin: 0.5rem 0;
+  padding-inline-start: 1.25rem;
+  font-size: 0.875rem;
+}
+
+.signed-chart .finding {
+  font-weight: 600;
+}
+
+.signed-chart .unit-note {
+  margin: 0.5rem 0;
+  font-size: 0.8125rem;
+  opacity: 0.8;
+}
