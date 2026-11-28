@@ -3,6 +3,7 @@ import argparse
 import os
 import sys
 from datetime import date
+from pathlib import Path
 
 
 def _use_json(args: argparse.Namespace) -> None:
@@ -16,6 +17,21 @@ def _import_afi(args: argparse.Namespace) -> int:
     from modules.proc_importers.contract import import_afi
     report = import_afi(from_raw=args.from_raw)
     print(report.model_dump_json(indent=2))
+    return 0
+
+
+def _demo_data(args: argparse.Namespace) -> int:
+    from kernel.config import get_settings, resolve
+    from modules.proc_importers.contract import write_demo_dataset
+    from modules.proc_importers.demo import DemoLeak
+    try:
+        r = write_demo_dataset(get_settings().clean_dir, resolve(args.out))
+    except (ValueError, DemoLeak) as e:
+        print(f"demo-data : {e}", file=sys.stderr)
+        return 2
+    print(f"Jeu de démo écrit dans {r.out_dir} : {r.tender_lots} lots, {r.plan_items} lignes du plan, "
+          f"{r.awardees_replaced} titulaire(s) remplacé(s), {r.amounts_rounded} montant(s) arrondi(s). "
+          "Ne pas versionner ce dossier.")
     return 0
 
 
@@ -120,6 +136,11 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("import-afi", help="load data/rassed/clean into PostgreSQL (schema proc_contracts)")
     p.add_argument("--from-raw", action="store_true", help="regenerate clean JSON from data/rassed/raw first")
     p.set_defaults(func=_import_afi)
+
+    p = sub.add_parser("demo-data", help="build the pseudonymised demo set (names replaced, amounts rounded)")
+    p.add_argument("--out", type=Path, default=Path("data/rassed/demo"),
+                   help="output folder (default data/rassed/demo, ignored by git)")
+    p.set_defaults(func=_demo_data)
 
     p = sub.add_parser("or-demo", help="print critical path, risk, schedule and what-if for tenders")
     p.add_argument("tenders", nargs="*", type=int, default=[10, 11, 12])
