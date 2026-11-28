@@ -47,6 +47,12 @@ export const SUGGESTIONS: readonly { key: SuggestionKey; topic: SuggestionTopic 
   { key: "portfolio", topic: "portfolio" },
 ];
 
+/** Who gets risk and decision-model answers: RISK_READERS in platform/modules/proc_assistant/contract.py (#162). */
+export const RISK_ROLES: readonly Role[] = ["procurement_officer", "committee_secretariat", "director_general"];
+
+/** The suggested questions whose answer holds risk or a decision-model output: RISK_TOPICS in the same file. */
+export const RISK_TOPICS: readonly SuggestionTopic[] = ["at_risk", "save_all"];
+
 /** Who may ask: the roles of READ_TENDERS in platform/app/access.py. */
 export const BRIEFING_ROLES: readonly Role[] = [
   "procurement_officer",
@@ -62,6 +68,20 @@ export const SYNTHESIS_ROLES: readonly Role[] = ["procurement_officer", "committ
 
 export function canBrief(roles: readonly Role[]): boolean {
   return roles.some((r) => BRIEFING_ROLES.includes(r));
+}
+
+/** At least one role reads risk; no role reads none. The API enforces the same rule before any tool runs. */
+export function canReadRisk(roles: readonly Role[]): boolean {
+  return roles.some((r) => RISK_ROLES.includes(r));
+}
+
+/** The suggestions to offer: the risk ones only when the reader may see risk. */
+export function suggestionsIf(readsRisk: boolean): readonly { key: SuggestionKey; topic: SuggestionTopic }[] {
+  return readsRisk ? SUGGESTIONS : SUGGESTIONS.filter((s) => !RISK_TOPICS.includes(s.topic));
+}
+
+export function suggestionsFor(roles: readonly Role[]): readonly { key: SuggestionKey; topic: SuggestionTopic }[] {
+  return suggestionsIf(canReadRisk(roles));
 }
 
 export function canPrepareSynthesis(roles: readonly Role[]): boolean {

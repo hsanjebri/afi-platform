@@ -1008,6 +1008,8 @@
   "briefing": {
     "title": "Briefing DG",
     "lede": "Posez une question sur les marchés à risque, les alertes ou le portefeuille. Les chiffres viennent du code ; rien n’est envoyé depuis Rassed.",
+    "ledeNoRisk": "Posez une question sur les alertes, le portefeuille ou l’exécution d’un marché. Les chiffres viennent du code ; rien n’est envoyé depuis Rassed.",
+    "riskReserved": "Les risques simulés et les pistes de sauvetage sont réservés aux profils de planification.",
     "notAllowed": "Le briefing est réservé aux profils qui consultent les marchés.",
     "questionLabel": "Votre question",
     "submit": "Poser la question",

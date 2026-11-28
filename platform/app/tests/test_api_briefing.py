@@ -3,13 +3,17 @@ no inference runs here."""
 import pytest
 from fastapi.testclient import TestClient
 
+from app.access import POLICY
 from app.api import app
 from modules.identity.contract import SESSION_COOKIE
 from modules.identity.testing import signed_in_client, use_memory_identity
+from modules.insights import contract as insights
+from modules.proc_assistant import contract as assistant
 from modules.proc_assistant import service
 from modules.proc_assistant.contract import (
     BriefingReply, ReminderAlertNotFound, ReminderNotAllowed, ReminderRejected,
 )
+from modules.proc_legal_assistant import contract as legal_assistant
 
 URL = "/assistant/briefing"
 QUESTION = {"question": "quels marchés sont à risque ?"}
@@ -54,6 +58,21 @@ def test_multi_role_account_passes_every_role(monkeypatch, calls):
     assert calls[0]["actor_roles"] == frozenset(user.roles) == frozenset(
         {"evaluation_member", "procurement_officer", "finance"})
     assert calls[0]["request"].reminder_alert_id == 3
+
+
+def test_briefing_risk_readers_equal_policy():
+    """The briefing's own copy of RISK_READERS is the roles allowed on the risk route, the dashboard and the legal
+    assistant: a role change in one place fails here until the others follow (#162)."""
+    assert assistant.RISK_READERS == POLICY[("GET", "/tenders/{n}/risk")]
+    assert assistant.RISK_READERS == insights.RISK_READERS == legal_assistant.RISK_READERS
+    assert assistant.RISK_READERS == frozenset({"procurement_officer", "committee_secretariat", "director_general"})
+
+
+@pytest.mark.parametrize("roles", [["finance"], ["director_general"], ["finance", "director_general"]])
+def test_briefing_roles_reach_the_contract(monkeypatch, calls, roles):
+    client, _ = signed_in_client(app, monkeypatch, roles)
+    assert client.post(URL, json=QUESTION).status_code == 200
+    assert calls[0]["actor_roles"] == frozenset(roles)
 
 
 @pytest.mark.parametrize("role", ["super_admin", "dalila_admin", "afi_agent", "legal_admin"])
