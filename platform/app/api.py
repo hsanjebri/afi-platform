@@ -26,6 +26,7 @@ from modules.proc_execution.adapters.http import router as execution_router
 from modules.proc_legal.adapters.http import router as legal_router
 from modules.proc_or.adapters.http import router as or_router
 from modules.proc_rules.adapters.http import router as rules_router
+from modules.proc_watch.adapters.http import router as watch_router
 
 # every module of the monolith; each exposes contract.health()
 MODULES = [
@@ -33,7 +34,7 @@ MODULES = [
     "inference", "language", "voice", "retrieval", "guards", "identity", "audit", "insights",
     # Rassed (procurement)
     "proc_importers", "proc_rules", "proc_legal", "proc_contracts", "proc_or", "proc_drafts",
-    "proc_execution", "proc_assistant",
+    "proc_execution", "proc_assistant", "proc_watch",
     # Dalila (land data)
     "dalila_data",
     # Dalila (sources reader)
@@ -56,8 +57,8 @@ app = FastAPI(title="AFI platform API", version="0.1.0", lifespan=lifespan,
 app.add_exception_handler(RequestValidationError, redacted_validation_error)
 # the guard is attached again on each router: it runs once per request whatever FastAPI does with app-level dependencies
 for _router in (identity_router, contracts_router, or_router, rules_router, audit_router, drafts_router,
-                execution_router, legal_router, assistant_router, insights_router, dalila_sources_router,
-                legal_assistant_router):
+                execution_router, legal_router, assistant_router, insights_router, watch_router,
+                dalila_sources_router, legal_assistant_router):
     app.include_router(_router, dependencies=[Depends(enforce_access)])
 
 

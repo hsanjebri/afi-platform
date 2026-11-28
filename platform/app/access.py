@@ -23,6 +23,9 @@ DRAFT_EDITORS: frozenset[Role] = frozenset({"procurement_officer", "committee_se
 DRAFT_VALIDATORS: frozenset[Role] = frozenset({"procurement_officer", "director_general"})
 # who records an actual delivery date (#58), kept equal to proc_execution by a test
 DELIVERY_RECORDERS: frozenset[Role] = frozenset({"procurement_officer", "technical"})
+# the regulatory watch: who reads the items, and who decides on them (kept equal to proc_watch by a test)
+WATCH_READERS: frozenset[Role] = frozenset({"legal_admin", "director_general", "procurement_officer"})
+WATCH_VALIDATORS: frozenset[Role] = frozenset({"legal_admin"})
 # who reads the web sources queue and decides on a flagged page
 SOURCE_REVIEWERS: frozenset[Role] = frozenset({"dalila_admin"})
 
@@ -30,7 +33,7 @@ SOURCE_REVIEWERS: frozenset[Role] = frozenset({"dalila_admin"})
 _HEALTH_MODULES = (
     "inference", "language", "voice", "retrieval", "guards", "identity", "audit", "insights",
     "proc_importers", "proc_rules", "proc_legal", "proc_contracts", "proc_or", "proc_drafts",
-    "proc_execution", "proc_assistant", "dalila_data",
+    "proc_execution", "proc_assistant", "dalila_data", "proc_watch",
     "dalila_sources",
 )
 
@@ -86,6 +89,8 @@ POLICY: dict[tuple[str, str], Rule] = {
     ("GET", "/dashboard/rassed"): READ_TENDERS,
     # the briefing: reading roles; a reminder draft is decided inside the contract from the roles
     ("POST", "/assistant/briefing"): READ_TENDERS,
+    ("GET", "/watch/items"): WATCH_READERS,
+    ("POST", "/watch/items/{item_id}/decision"): WATCH_VALIDATORS,
     ("GET", "/dalila/sources"): SOURCE_REVIEWERS,
     ("GET", "/dalila/sources/runs"): SOURCE_REVIEWERS,
     ("GET", "/dalila/sources/documents"): SOURCE_REVIEWERS,
