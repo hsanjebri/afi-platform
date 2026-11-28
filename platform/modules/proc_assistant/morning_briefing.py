@@ -12,7 +12,7 @@ from modules.proc_assistant.contract import (
     BriefingAlert, BriefingAudio, BriefingLot, BriefingSave, MorningBriefing, MorningBriefingFacts,
     MorningBriefingReport,
 )
-from modules.proc_assistant.labels import MILESTONE, lot_label
+from modules.proc_assistant import labels
 
 log = logging.getLogger(__name__)
 
@@ -81,7 +81,7 @@ class _Displays:
 
 
 def _milestone_fr(milestone: str) -> str:
-    return MILESTONE.get(milestone, {}).get("fr", milestone)
+    return labels.MILESTONE.get(milestone, {}).get("fr", milestone)
 
 
 def _alert_sentence(facts: MorningBriefingFacts, named: int, shown: _Displays) -> str:
@@ -197,14 +197,14 @@ def _risk_map(lot_ids: list[str], lots: list, as_of: date, settings) -> dict:
 
 
 def _briefing_lot(risk) -> BriefingLot:
-    return BriefingLot(lot_id=risk.lot_id, lot_label=lot_label(risk.n, risk.lot_id, "fr"), risk=risk.risk,
+    return BriefingLot(lot_id=risk.lot_id, lot_label=labels.lot_label(risk.n, risk.lot_id, "fr"), risk=risk.risk,
                        risk_display=risk.risk_display, expired="expired" in risk.flags, j120=risk.j120,
                        days_left=risk.days_left, simulated=risk.simulated)
 
 
 def _alert_of(change) -> BriefingAlert:
     alert = change.alert
-    return BriefingAlert(lot_label=lot_label(alert.n, alert.lot_id, "fr"),
+    return BriefingAlert(lot_label=labels.lot_label(alert.n, alert.lot_id, "fr"),
                          milestone=_milestone_fr(alert.milestone), level=alert.level, action=change.action,
                          due=alert.due, days_left=alert.days_left, kind=alert.kind)
 
