@@ -52,3 +52,20 @@ def test_batch_matches_open_lot_risks_for_same_lot():
     got = batch.risks[0]
     assert (got.signature_p10, got.signature_p50, got.signature_p90, got.risk) == (
         ref.signature_p10, ref.signature_p50, ref.signature_p90, ref.risk)
+
+
+def test_failure_log_holds_lot_id_and_class_only(monkeypatch, caplog):
+    def boom(t, *a, **kw):
+        raise ValueError("SECRET-DETAIL-123")
+
+    monkeypatch.setattr(service, "lot_risk", boom)
+    with caplog.at_level("DEBUG"):
+        batch = contract.lot_risks_for(["1"], S, lots=_portfolio())
+    assert [(f.lot_id, f.error) for f in batch.failed] == [("1", "ValueError")]
+    records = [r for r in caplog.records if "1" in r.getMessage() and "ValueError" in r.getMessage()]
+    assert len(records) == 1
+    for record in caplog.records:
+        assert "SECRET-DETAIL-123" not in record.getMessage()
+        assert "SECRET-DETAIL-123" not in repr(record.args)
+        assert record.exc_info is None and record.exc_text is None
+    assert "SECRET-DETAIL-123" not in caplog.text
