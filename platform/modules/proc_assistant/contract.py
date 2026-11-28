@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from kernel.health import ModuleHealth
 from modules.agent.contract import Fact, Step
-from modules.proc_contracts.contract import AlertLevel
+from modules.proc_contracts.contract import AlertLevel, BriefingDelivery
 from modules.proc_conversation.contract import CONVERSATION_ID_PATTERN
 from modules.proc_or.contract import SaveStatus
 
@@ -143,6 +143,40 @@ def compose_morning_briefing(facts: MorningBriefingFacts) -> MorningBriefing:
     """Pure: the French sentences from the facts, within the 900-character budget, with the grounding facts."""
     from modules.proc_assistant import morning_briefing
     return morning_briefing.compose_morning_briefing(facts)
+
+
+class BriefingAudio(_AssistantModel):
+    """One spoken briefing, held in memory. Never store it, log it or put it in a task result."""
+    audio: bytes = Field(repr=False)
+    mime_type: str
+    duration_ms: int
+    duration_ok: bool              # 45_000..75_000 ms
+
+
+class MorningBriefingReport(_AssistantModel):
+    """What the job did. Never the text and never the audio: the Celery result backend is Redis."""
+    as_of: date
+    chars: int
+    est_seconds: int
+    truncated: bool
+    audio: Literal["spoken", "refused", "no_voice", "failed"]
+    duration_ms: int | None = None
+    duration_ok: bool | None = None
+    delivery: BriefingDelivery | None = None
+
+
+def speak_morning_briefing(briefing: MorningBriefing) -> tuple[BriefingAudio | None, str]:
+    """Speak the briefing at `internal` (the only level the TTS models are cleared for): the audio and a status
+    in spoken | refused | no_voice | failed. Never raises."""
+    from modules.proc_assistant import morning_briefing
+    return morning_briefing.speak_morning_briefing(briefing)
+
+
+def run_morning_briefing(as_of: date | None = None, *, sender=None, notifier=None) -> MorningBriefingReport:
+    """Gather, compose, speak and deliver to the `director_general` role; text alone when speech is unavailable.
+    Internal information that decides nothing (BF18)."""
+    from modules.proc_assistant import morning_briefing
+    return morning_briefing.run_morning_briefing(as_of, sender=sender, notifier=notifier)
 
 
 class ReminderNotAllowed(AssistantError):

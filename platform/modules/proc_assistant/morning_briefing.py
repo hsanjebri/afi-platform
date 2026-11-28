@@ -9,7 +9,8 @@ import logging
 from datetime import date, timedelta
 
 from modules.proc_assistant.contract import (
-    BriefingAlert, BriefingLot, BriefingSave, MorningBriefing, MorningBriefingFacts,
+    BriefingAlert, BriefingAudio, BriefingLot, BriefingSave, MorningBriefing, MorningBriefingFacts,
+    MorningBriefingReport,
 )
 from modules.proc_assistant.labels import MILESTONE, lot_label
 
@@ -18,6 +19,8 @@ log = logging.getLogger(__name__)
 MAX_CHARS = 900                    # about 60 seconds at CHARS_PER_SECOND
 CHARS_PER_SECOND = 15
 MAX_NAMED = 3                      # alerts and critical lots named in the text; the rest is counted
+MIN_AUDIO_MS = 45_000              # accepted spoken length
+MAX_AUDIO_MS = 75_000
 URGENT_LEVELS = frozenset({"escalation", "overdue"})
 BF18 = "Information interne, elle ne décide de rien : les décisions restent à valider."
 RISKS_UNAVAILABLE = "Risques non calculés ce matin."
@@ -259,3 +262,54 @@ def gather_briefing_facts(as_of: date | None = None, *, settings=None) -> Mornin
     elif found.status == "cannot_save":
         actions = list(found.alternatives)
     return facts.model_copy(update={"worst_save": BriefingSave(status=found.status, actions=actions)})
+
+
+# ---- speech and delivery ------------------------------------------------------------------------------
+def speak_morning_briefing(briefing: MorningBriefing) -> tuple[BriefingAudio | None, str]:
+    """Speak at `internal` (the only clearance the TTS models have, D1). Returns the audio and
+    spoken | refused | no_voice | failed; never raises, never logs the text."""
+    from modules.inference.contract import PolicyBlocked
+    from modules.voice import contract as voice
+    try:
+        synthesis = voice.synthesize(briefing.text, "fr", level="internal", product="rassed")
+    except PolicyBlocked:
+        log.warning("morning briefing speech refused by the inference policy")
+        return None, "refused"
+    except Exception as e:  # class name only: messages can carry a URL or a key
+        log.warning("morning briefing speech failed: %s", type(e).__name__)
+        return None, "failed"
+    if synthesis is None:
+        log.info("no voice configured for fr: morning briefing sent as text")
+        return None, "no_voice"
+    try:
+        duration = voice.wav_duration_ms(synthesis.audio)
+    except Exception as e:
+        log.warning("morning briefing audio not readable: %s", type(e).__name__)
+        return None, "failed"
+    duration_ok = MIN_AUDIO_MS <= duration <= MAX_AUDIO_MS
+    if not duration_ok:
+        log.warning("morning briefing audio outside 45-75 s: %d ms (still delivered)", duration)
+    return BriefingAudio(audio=synthesis.audio, mime_type=synthesis.mime_type, duration_ms=duration,
+                         duration_ok=duration_ok), "spoken"
+
+
+def run_morning_briefing(as_of: date | None = None, *, sender=None, notifier=None) -> MorningBriefingReport:
+    """Gather, compose, speak and deliver to `director_general`; text alone when speech is unavailable.
+    The report carries no text and no audio."""
+    briefing = compose_morning_briefing(gather_briefing_facts(as_of))
+    audio, status = speak_morning_briefing(briefing)
+    from modules.proc_contracts.contract import send_briefing
+    delivery = None
+    try:
+        delivery = send_briefing(briefing.text, audio=None if audio is None else audio.audio,
+                                 mime_type="audio/wav" if audio is None else audio.mime_type,
+                                 sender=sender, notifier=notifier)
+    except Exception as e:  # the report still says what happened; class name only
+        log.warning("morning briefing delivery failed: %s", type(e).__name__)
+    return MorningBriefingReport(
+        as_of=briefing.as_of, chars=len(briefing.text), est_seconds=briefing.est_seconds,
+        truncated=briefing.truncated, audio=status,
+        duration_ms=None if audio is None else audio.duration_ms,
+        duration_ok=None if audio is None else audio.duration_ok,
+        delivery=delivery,
+    )
