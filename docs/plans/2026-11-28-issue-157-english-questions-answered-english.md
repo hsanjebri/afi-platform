@@ -1,7 +1,7 @@
 # Rassed: English questions answered in English
 
 - **Issue:** #157
-- **Status:** Draft (round 1 audit fixes applied)
+- **Status:** Draft (round 1 and round 2 audit fixes applied; round 2 was the last audit round)
 - **Kind / product:** features · rassed
 - **Base:** **stacked** on the unmerged branch `issue-155-conversation-memory-assistants` (#155, conversation
   memory), at `da77b92` (rebased on current `main`). The pull request targets that branch until #155 lands, then is
@@ -85,6 +85,12 @@ Paths are relative to `platform/` unless they start with `web/` or `eval/`. Evid
 - `memory.py:40-41`: a second `_agent_language()`. `converse()` passes `Named(language=request.language or
   cues.language)` and saves only the explicit language in the state.
 - `service.py:88`: `grounding.grounding_problems(reply.text, reply.facts)`, with no language argument.
+- `service.py:40-43`: the reminder reply copies `label=draft.label` into `DraftRef`. That value is
+  `proc_drafts.contract.DRAFT_LABEL = "projet à valider"` (`modules/proc_drafts/contract.py:24`), so it is French in
+  every reply language. `tests/test_reminder.py:65` and `app/tests/test_briefing_end_to_end.py:426` assert it on
+  French (default-language) requests.
+- `briefing.py:57-60`: `_LINE_LABELS = {"summary": {fr, ar}, "items.line": {fr, ar}}`, which feeds
+  `ToolSpec.labels`. No test checks its completeness.
 
 **proc_or save alternatives.**
 
@@ -149,6 +155,13 @@ Paths are relative to `platform/` unless they start with `web/` or `eval/`. Evid
 - `parsing.py:46-47`: `_MARK_AFTER`/`_MARK_BEFORE` are dt, tnd, dinars, ttc and the Arabic forms.
 - `nature.py` `_NATURES`, `_IT` and `_NON_IT` hold French and Arabic words only.
 - Tests that pin `fr`/`ar` only: `tests/test_models.py:29-33`, `app/tests/test_api_assistant.py:86`.
+- `memory.py:72-78` `_amount_target(question, parsed)` is R11. It loops over `parsed.targets` only and returns True
+  when a target's number `conversation.is_amount(question, value)` reports as an amount. `memory.py:117` then
+  returns the base turn: stateless, no inheritance, no save. `tests/test_memory.py:137-145`
+  (`test_amount_tender_is_answered_statelessly`, over "Non, le marché 5000 DT.", "marché 5000 dinars",
+  "الصفقة 5000 دينار" and "el safka 5000 dt") pins this.
+- The screen language decides French versus Arabic today: `tests/test_service.py:186-191` asks a French question with
+  `language="ar"` and expects Arabic, and `tests/test_memory.py:82` does the same for the `target_missing` prompt.
 
 **Conversation (`modules/proc_conversation`).**
 
@@ -193,6 +206,9 @@ Paths are relative to `platform/` unless they start with `web/` or `eval/`. Evid
 | `proc_legal_assistant/tests/test_parsing.py:62` ("1.234.567 DT" ambiguous) | U9, per ruling 5 |
 | `app/evaluation/tests/test_eval_models.py:347` | U5 |
 | `app/evaluation/tests/test_eval_committed_sets.py` (counts) | U5 |
+| `proc_legal_assistant/tests/test_memory.py` (new currency-filtered cases; `:82` and `:137-145` unchanged) | U10a |
+| `proc_legal_assistant/tests/test_service.py:186-191` | must pass unchanged (round 2 ruling 3) |
+| `proc_assistant/tests/test_reminder.py:65`, `app/tests/test_briefing_end_to_end.py:426` | must pass unchanged (French default label) |
 
 `proc_conversation/tests/test_contract.py:110` only uses `language="aeb"` and needs no change.
 `app/tests/test_api_audit.py:65` is the audit module's own `lang` parameter and is out of scope.
@@ -227,14 +243,21 @@ Paths are relative to `platform/` unless they start with `web/` or `eval/`. Evid
   3. otherwise French.
 
   fr, ar and aeb keep today's behaviour exactly. Agent and tool language: `fr→fr`, `en→en`, `ar/aeb→ar`.
-- **Legal assistant.** A new `languages.py` detects the question language with the same mapping and the same English
-  gate. The reply language is the first of:
-  1. the explicit or remembered choice (`turn.language`);
-  2. the confidently detected language;
+- **Legal assistant** (round 2 ruling 3). A new `languages.py` answers one question: is the question confidently
+  English? The reply language is the first of:
+  1. the explicit or remembered choice (`turn.language`, with `aeb` mapped to `ar`);
+  2. `en`, when the question is confidently English;
   3. `AskRequest.language`, the screen's language, default `fr`.
 
-  Tunisian (`aeb`) replies use the Arabic catalogue. `AskRequest.language` is a fallback, not an override, because the
-  web always sends it.
+  **French and Arabic keep today's rule:** a confidently French or Arabic question does not override the screen
+  language. `tests/test_service.py:186-191` and `tests/test_memory.py:82` stay unchanged.
+
+**Legal memory guard (round 2 ruling 1).** R11 must not depend on parsed targets alone, because the parser's currency
+guard removes those targets. The cue lexicon gains `Cues.reference_amount`: true when a run classified as an amount
+directly follows a tender or lot keyword (the `_TENDER_BEFORE`/`_LOT_BEFORE` patterns). `_amount_target(question,
+parsed, cues)` is true when the old target loop is true **or** `cues.reference_amount` is true. Such a turn is
+stateless exactly as today: no inheritance, no save, sections unchanged. `open_turn` reads the cues before the R11
+check; reading cues is pure, so nothing else changes.
 
 **Amounts in the legal parser, every language.**
 
@@ -272,13 +295,30 @@ Paths are relative to `platform/` unless they start with `web/` or `eval/`. Evid
 
 - English number and quantity words are added to the lists.
 - `one` becomes a number word, so it is always a quantity.
-- **`a`/`an` get an English counting-article rule that mirrors the French `un` rule exactly.** An article counts when
-  one of the next two words is a counted noun or unit, or when the left or right neighbour is a count-adjacent word.
-  The English rule matches only **English-only** count words and English-only adjacent words. "a day", "an hour", "a
-  single tender", "a tender" and "an alert" count. French "il a retard" and "Il y a plusieurs lots" do not, because
-  `retard` and `plusieurs` are French words.
-- Grounding stays language-agnostic, so `service.py` is untouched. A quantity a tool returned is a token, not a word,
-  so this rule never rejects it.
+- **English count words are derived, never kept as a separate list** (round 2 ruling 2). In `lexicon.py`, the
+  English entries of `COUNTED_NOUNS` and `UNIT_WORDS` move into two named sets, `COUNTED_NOUNS_EN` and
+  `UNIT_WORDS_EN`. A word that is also French, such as minute, lot, point, session or dinar, is kept in the French
+  part too. The combined sets are the unions, so their contents do not change. Then
+  `EN_COUNT_WORDS = COUNTED_NOUNS_EN | UNIT_WORDS_EN`.
+- **The English article rule.** It has the French `un` rule's structure, an article next to a count word or a
+  count-adjacent word, with an English window. `a`, `an` and `another` count when:
+  - the next word is in `EN_COUNT_WORDS` ("a minute away", "a semester", "an hour", "a tender", "another week");
+  - or the next word is in `EN_MODIFIERS` (whole, full, entire, further, working, business, calendar) and the word
+    after it is in `EN_COUNT_WORDS` ("a whole week", "a working day");
+  - or the left or right neighbour is in `EN_COUNT_ADJACENT` ("a single tender", "an extra day").
+
+  "a couple of", "a few", "several" and "a dozen" before a unit are already quantities through VAGUE_BIGRAMS and
+  VAGUE_QUANTIFIERS, and the tests assert it.
+- **Why the window differs from the French one.** French puts a determiner after the verb "a" ("il a du retard", "Il
+  y a plusieurs lots"). A two-word window over the English set, which contains `lots`, would therefore flag correct
+  French: probed, `test_service.py::test_real_graph_number_in_the_draft_gives_the_code_answer` breaks. With the
+  next-word window, plus the modifier step, French replies are judged exactly as today.
+- Grounding stays language-agnostic, so `service.py:88` is untouched. A quantity a tool returned is a token, not a
+  word, so this rule never rejects it.
+
+**The reply's draft label** (round 2 ruling 5). `BriefingReply.draft.label` is taken from `labels.DRAFT_LABEL` in the
+reply language: fr "projet à valider", which equals `proc_drafts.DRAFT_LABEL`; ar an Arabic label; en "draft to
+validate". The stored draft keeps its French label. The edit is at `service.py:43`, away from line 11.
 
 **Glossary** (every English text uses it):
 
@@ -310,9 +350,11 @@ decimals, millimes only when not zero.
 ### Guarantees, each with the test that fails if it is broken
 
 1. **French stays the default when detection is uncertain.** A low-confidence English question gets `fr` on the
-   briefing and the screen language on the legal assistant. Tests:
-   `test_languages.py::test_low_confidence_english_falls_back_to_french` and
-   `test_service_english.py::test_uncertain_question_uses_screen_language`.
+   briefing and the screen language on the legal assistant. On the legal assistant, only a confident `en` overrides
+   the screen language; a French or Arabic question keeps today's rule. Tests:
+   `test_languages.py::test_low_confidence_english_falls_back_to_french`,
+   `test_service_english.py::test_uncertain_question_uses_screen_language`, and
+   `test_service.py:186-191` and `test_memory.py:82`, both unchanged.
 2. **An explicit choice beats detection.** Tests: `test_languages.py::test_override_en_wins` and
    `test_service_english.py::test_in_english_cue_wins`.
 3. **Currency is never a reference.** In cues and in the legal parser, in every language, a number next to an amount
@@ -320,17 +362,29 @@ decimals, millimes only when not zero.
    `test_cues_english.py::test_currency_number_is_amount_never_reference`,
    `test_parsing_english.py::test_currency_number_is_never_a_target` (en, fr, ar), and end to end in
    `test_service_english.py::test_currency_number_never_answers_about_a_tender`.
-4. **No model-written figure or quantity in any language.** English number words, `one`, and `a`/`an` before
-   English count words are rejected, and ordinary English sentences pass. Tests:
-   `test_grounding_english.py::test_generated_quantity_phrases_are_rejected`,
-   `::test_ordinary_sentences_pass` and `::test_english_and_french_article_verdicts_match`.
-5. **Every code-written text key has fr, ar and en.** One completeness test per catalogue: briefing (`test_spec.py`),
+3b. **A currency-filtered reference still makes the conversation turn stateless** (R11). There is no inheritance, no
+   save, and the sections are unchanged, even though the parser no longer returns the target. Tests:
+   `test_memory.py::test_amount_tender_is_answered_statelessly` (`:137-145`, unchanged) plus the new
+   `test_memory.py::test_currency_filtered_reference_is_stateless_en_fr`, and
+   `test_cues_english.py::test_reference_amount_cue`.
+4. **No model-written figure or quantity in any language.** These are rejected: English number words; `one`; and
+   `a`, `an` or `another` before an English count word, directly or through a modifier. These are quantities too:
+   "a couple of", "a few", "several" or "a dozen" before a unit. Ordinary English sentences pass, and every English
+   unit word is covered. Tests in `test_grounding_english.py`: `test_generated_quantity_phrases_are_rejected`,
+   `test_ordinary_sentences_pass`, `test_english_and_french_article_verdicts_match` and
+   `test_every_english_unit_word_is_covered`.
+5. **Every code-written text key has fr, ar and en.** One completeness test per catalogue: briefing, `_LINE_LABELS`
+   included (`test_spec.py`),
    `code_answer` (`test_code_answer.py`), NUMBER_UNCLEAR (`test_languages.py`), labels including ALTERNATIVE
    (`test_labels_english.py`), legal TEXTS (`test_models.py::test_texts_complete`), NOTES
    (`test_legal_texts_english.py`) and agent (`test_prompts_english.py`).
-6. **No French fixed string in an English reply.** This covers recommendations, legal remarks, sentences, notes,
-   prompts and captions. The only exception is the quoted excerpt and title of an article (source text). Test:
-   `app/tests/test_english_end_to_end.py::test_no_french_fixed_string_in_english_replies`.
+6. **No French fixed string in an English reply, in any user-facing field.**
+   - Briefing: `text` and `draft.label`.
+   - Legal: sentences, notes, remarks, prompt and captions.
+
+   The only exception is the quoted excerpt and title of an article (source text). Tests:
+   `app/tests/test_english_end_to_end.py::test_no_french_fixed_string_in_english_replies` and
+   `test_reminder_english.py::test_english_reply_draft_label`.
 7. **fr/ar behaviour is unchanged** apart from what the rulings change. Those changes are: Arabic recommendations
    become Arabic, repeated same-character groups are thousands, and currency numbers are no longer targets. Tests:
    `test_prompts_english.py::test_french_and_arabic_draft_message_unchanged`, plus the full suite.
@@ -411,6 +465,10 @@ only the language set or the French-default expectation changes, as each unit sa
   `modules/proc_conversation/tests/test_cues_english.py` (new).
 - **Change:**
   - `contract.py:21`: `LanguageRef = Literal["fr","ar","aeb","en"]`.
+  - `contract.py` `Cues`: add `reference_amount: bool = False`. It carries no value, only the fact that an amount run
+    sits where a reference would be. The docstring rule "no amount value leaves `read_cues`" still holds.
+  - `cues.py` `_runs`/`_classify`: a run classified as `amount` whose preceding text matches `_TENDER_BEFORE` or
+    `_LOT_BEFORE` sets `reference_amount`. `read_cues` returns it.
   - `cues.py`, additions only:
     - TENDER_ANAPHORA: "the same tender", "same tender", "this tender", "that tender", "this call for tenders",
       "this lot", "that lot".
@@ -442,6 +500,10 @@ only the language set or the French-default expectation changes, as each unit sa
     - "and tender 14?" and "what about lot 3" give `continuation is True` (the second with `lot == 3`);
     - "answer in English" gives `language == "en"`;
     - "in English … en français" gives `language == "fr"`.
+  - `test_reference_amount_cue`:
+    - "tender 5000 dinars", "Non, le marché 5000 DT.", "marché 5000 dinars", "الصفقة 5000 دينار", "el safka 5000 dt"
+      and "lot 300 TND" give `reference_amount is True`;
+    - "Non, 5000 DT.", "tender 12 for 5000 TND" and "tender 12" give `reference_amount is False`.
   - The existing `test_cues.py` and `test_resolution.py` stay green.
 - **Done when:** `cd platform && pytest modules/proc_conversation -q -m "not redis"` is green.
 
@@ -463,31 +525,43 @@ only the language set or the French-default expectation changes, as each unit sa
     - `UNIT_WORDS`: working business calendar fortnight fortnights semester semesters.
     - `MEASURED_WORDS`: observed actual actually real verified proven simulated.
     - `CONFIRMED_WORDS`: confirmed.
-  - `lexicon.py`, new sets:
-    - `COUNT_ARTICLES_EN = _words("a an")`;
-    - `EN_COUNT_WORDS`, the English-only counted nouns and units: day days hour hours week weeks month months year
-      years tender tenders alert alerts step steps delay delays file files contract contracts committee committees
-      deadline deadlines reminder reminders offer offers item items bid bids fortnight fortnights quarter quarters
-      dozen dozens;
-    - `EN_COUNT_ADJACENT`: single only extra another additional couple pair dozen handful.
+  - `lexicon.py`, derived English sets (round 2 ruling 2):
+    - Split the English entries of `COUNTED_NOUNS` out into `COUNTED_NOUNS_EN`, which includes the round 1 additions
+      and the words that are also French: lot lots point points session sessions dinar dinars minute minutes.
+    - Split the English entries of `UNIT_WORDS` out into `UNIT_WORDS_EN`: day days week weeks month months year years
+      percent times, minute minutes hour hours, semester semesters fortnight fortnights quarter quarters, working
+      business calendar, dinar dinars tnd dt.
+    - Rebuild `COUNTED_NOUNS` and `UNIT_WORDS` as unions that include those sets, so their contents are unchanged
+      except for the additions above.
+    - `EN_COUNT_WORDS = COUNTED_NOUNS_EN | UNIT_WORDS_EN`, derived and never edited by hand.
+    - `COUNT_ARTICLES_EN = _words("a an another")`.
+    - `EN_MODIFIERS = _words("whole full entire further working business calendar")`.
+    - `EN_COUNT_ADJACENT = _words("single only extra additional couple pair dozen handful")`.
 
-    A comment states why these are separate: `a` is also the French verb "avoir".
-  - `numerals.py`: `_info` gets `article_en`, `en_count` and `en_adjacent` flags from the new sets. In
-    `word_problems`, next to the French article block, add the same block for `article_en`: an English article
-    counts when one of the next two words has `en_count`, or the left or right neighbour has `en_adjacent`. This is
-    the French block's structure with the English sets. Nothing else changes.
+    A comment states why the English article sets exist: `a` is also the French verb "avoir".
+  - `numerals.py`: `_info` gets `article_en`, `en_count`, `en_modifier` and `en_adjacent` flags. In `word_problems`,
+    next to the French article block, add one block. An `article_en` word counts (`count_article`) when:
+    - the next word has `en_count`;
+    - or the next word has `en_modifier` and the word after has `en_count`;
+    - or the left or right neighbour has `en_adjacent`.
+
+    Nothing else changes.
   - `test_numerals.py:299-306`: rename to `test_a_and_an_count_only_before_english_count_words`.
     - Keep the French assertions verbatim: "il a retard", "le marché a pris du retard" and "a seule" give no
       `count_article`; "le lot a un retard" counts.
     - Move "a day", "an hour", "a single file" and "an extra step" to the must-count side.
 - **Tests (`test_grounding_english.py`)**, through `word_problems` and `grounding.grounding_problems`:
   - `english_quantity_phrases()` generates phrases from templates:
-    - `{a|an} <each EN_COUNT_WORDS singular>`;
-    - `one <unit>`, `a single <noun>`, `a couple of <unit>`, `a few <unit>`, `a dozen <noun>`, `a pair of <noun>`,
-      `half a day`, `an extra day`, `another week`, `a fortnight`;
-    - the fixed phrases "Expiry is a day away.", "It expires in an hour." and "The result is one.".
+    - `{a|an} <w>`, `another <w>`, `a whole <w>`, `a single <w>`, `a couple of <w>`, `a few <w>`, `several <w>`,
+      `a dozen <w>` and `one <w>`, for every `w` in `EN_COUNT_WORDS`;
+    - the fixed phrases "Expiry is a day away.", "It expires in an hour.", "The deadline is a minute away.", "The
+      extension lasts a semester.", "another week", "half a day" and "The result is one.".
 
     `test_generated_quantity_phrases_are_rejected`: each gives at least one problem.
+  - `test_every_english_unit_word_is_covered`: the words minute, minutes, hour, hours, day, days, week, weeks, month,
+    months, semester, semesters, quarter, year, years, fortnight, tender, tenders, lot, lots, session, alert, step,
+    delay, contract, committee, deadline, reminder, offer, bid, dinar and dinars are all in `EN_COUNT_WORDS`.
+    `EN_COUNT_WORDS` is a subset of `COUNTED_NOUNS | UNIT_WORDS`, which proves it is derived.
   - `test_ordinary_sentences_pass`: each of these gives `[]`:
     - "The tenders below need attention."
     - "This is a summary of the list."
@@ -559,6 +633,8 @@ only the language set or the French-default expectation changes, as each unit sa
       `relaunch_consultation`. The `fr` values are copied verbatim from `proc_or/save.py:28-32`. Add the ar and en
       values.
     - New `ALTERNATIVE_UNKEYED = {"en": "<a further option outside the model exists, to be confirmed>"}`.
+    - New `DRAFT_LABEL = {"fr": "projet à valider", "ar": "<Arabic label>", "en": "draft to validate"}`. The `fr`
+      value equals `proc_drafts.contract.DRAFT_LABEL`; U7a uses this table.
     - `covered_literals()` keeps passing.
   - `tools.py`:
     - Add an `en` branch beside each `ar` branch, with the English twin of the French string, and `_plural_en`
@@ -572,7 +648,7 @@ only the language set or the French-default expectation changes, as each unit sa
       - `en` renders `ALTERNATIVE_UNKEYED["en"]`.
 - **Tests:**
   - `test_labels_english.py`:
-    - every table, ALTERNATIVE included, has a non-empty `en` for every key;
+    - every table, ALTERNATIVE and DRAFT_LABEL included, has a non-empty `en` for every key;
     - `lang_of` for en and aeb;
     - `localise_risk` for `en` with both suffixes.
   - `test_tools_english.py`:
@@ -613,6 +689,8 @@ only the language set or the French-default expectation changes, as each unit sa
     - `:116`: `build_spec("de")` raises, `build_spec("en")` succeeds.
     - Add `test_english_texts_are_grounded`: every `en` text of TEXTS, OUT_OF_SCOPE, REMINDER_HELP and DRAFT_FAILED
       gives no `grounding_problems(text, [])` and no `alphabet_problems`.
+    - Add `test_line_labels_cover_every_key_in_three_languages` (round 2 ruling 6): every `_LINE_LABELS` key has
+      non-empty `fr`, `ar` and `en`, and the English values pass `alphabet_problems`.
   - `test_code_answer.py`:
     - the key/language set includes `en`;
     - an English "draft to be validated" assertion sits next to `:25`;
@@ -622,15 +700,27 @@ only the language set or the French-default expectation changes, as each unit sa
 ### U7a: briefing language resolution
 
 - **Module:** `platform/modules/proc_assistant`, `platform/app/tests`
-- **Depends on:** U2 (LanguageRef `en`), U7b (ReplyLanguage `en`, English texts)
+- **Depends on:** U2 (LanguageRef `en`), U6 (`labels.DRAFT_LABEL`), U7b (ReplyLanguage `en`, English texts)
 - **Files:** `modules/proc_assistant/languages.py`, `modules/proc_assistant/memory.py`,
-  `modules/proc_assistant/tests/test_languages.py`, `platform/app/tests/test_api_briefing.py`.
+  `modules/proc_assistant/service.py` (lines 14 and 43 only), `modules/proc_assistant/tests/test_languages.py`,
+  `modules/proc_assistant/tests/test_reminder_english.py` (new), `platform/app/tests/test_api_briefing.py`.
 - **Change:**
   - `languages.py`:
     - Map `en→en` only when `not detection.low_confidence`; otherwise `fr`.
     - `Resolved.agent_language: Literal["fr","ar","en"]`.
     - `_agent_language`: fr→fr, en→en, ar/aeb→ar.
   - `memory.py:40-41`: the same agent-language rule (None→fr). Add `NUMBER_UNCLEAR["en"]`.
+  - `service.py:43` (round 2 ruling 5): `DraftRef(..., label=DRAFT_LABEL[lang_of(language)])` instead of
+    `draft.label`. Change `service.py:14` from `from modules.proc_assistant.labels import lang_of` to
+    `from modules.proc_assistant.labels import DRAFT_LABEL, lang_of`. Change nothing else in `service.py`; lines 10-11
+    belong to #147. The `service.py` files list therefore means lines 14 and 43 only.
+  - `test_reminder_english.py`, with the `remind()` helper pattern of `tests/test_reminder.py`:
+    - `test_english_reply_draft_label`: `language="en"` gives `reply.draft.label == "draft to validate"`, and the
+      English `draft_prepared` text;
+    - the stored draft's label is still `"projet à valider"`;
+    - `language="ar"` gives the Arabic label;
+    - the default stays `"projet à valider"`, as `test_reminder.py:65` and `test_briefing_end_to_end.py:426` expect
+      unchanged.
   - `test_languages.py`:
     - Replace `test_english_falls_back_to_french` with `test_english_question_replies_in_english` (the three
       Done-when questions give reply `en`, agent `en`).
@@ -641,6 +731,7 @@ only the language set or the French-default expectation changes, as each unit sa
     fixtures as the neighbouring valid-request tests.
 - **Done when:** `cd platform && pytest modules/proc_assistant app/tests/test_api_briefing.py
   app/tests/test_briefing_end_to_end.py app/tests/test_briefing_conversation.py -q` is green.
+  `test_reminder.py` and `test_briefing_end_to_end.py` must pass unchanged.
 
 ### U8: legal catalogue and models in English
 
@@ -760,28 +851,43 @@ only the language set or the French-default expectation changes, as each unit sa
 ### U10a: legal language resolution and wiring
 
 - **Module:** `platform/modules/proc_legal_assistant`
-- **Depends on:** U1, U2, U8, U9, U10b
+- **Depends on:** U1, U2 (`Cues.reference_amount`, LanguageRef `en`), U8, U9, U10b
 - **Files:** `modules/proc_legal_assistant/languages.py` (new), `modules/proc_legal_assistant/service.py`,
-  `modules/proc_legal_assistant/memory.py`, `modules/proc_legal_assistant/tests/test_service_english.py` (new).
+  `modules/proc_legal_assistant/memory.py`, `modules/proc_legal_assistant/tests/test_service_english.py` (new),
+  `modules/proc_legal_assistant/tests/test_memory.py`.
 - **Change:**
-  - `languages.py`:
-    - `question_language(question)` calls `modules.language.contract.detect(question, level="confidential",
-      use_model=False)` and maps fr, ar/arq/ayl to ar, aeb, and en only when not low confidence. Anything else, or an
-      exception (logged by type name only), gives None.
-    - `reply_language(chosen, detected, screen)` returns the first non-None value, with `aeb` mapped to `ar`.
+  - `languages.py` (round 2 ruling 3):
+    - `question_is_english(question) -> bool` calls `modules.language.contract.detect(question,
+      level="confidential", use_model=False)`. It is True only for `language == "en"` with `low_confidence` false. An
+      exception gives False and is logged by type name only.
+    - `reply_language(chosen, english, screen)`: `chosen`, with `aeb` mapped to `ar`, if it is not None; else `en`
+      if `english`; else `screen`.
+    - A confidently French or Arabic question never overrides the screen language.
   - `memory.py`:
     - `_named()` sets `language=cues.language`.
-    - `LegalTurn.language` is `res.references.language` when references exist. On the stateless path it is
-      `conversation.read_cues(question).language`.
+    - **R11** (round 2 ruling 1): in `open_turn`, call `conversation.read_cues(question)` **before** the R11 check.
+      `_amount_target(question, parsed, cues)` returns True when the existing target loop does **or**
+      `cues.reference_amount` is true. The R11 branch returns the base turn exactly as today: no inheritance, no
+      save, sections unchanged. The cues already read are then reused by the rest of `open_turn`, which is not read a
+      second time.
+    - `LegalTurn.language` is `res.references.language` when references exist; on the R11 path and the stateless
+      (`owner_id=None`) path it is `cues.language`.
     - The saved state keeps the explicit language only.
   - `service.py`:
-    1. `detected = question_language(request.question)`;
-    2. `parse(..., english_amounts=(detected == "en"))`;
+    1. `english = question_is_english(request.question)`;
+    2. `parse(..., english_amounts=english)`;
     3. `open_turn`;
-    4. `lang = reply_language(turn.language, detected, request.language)`.
+    4. `lang = reply_language(turn.language, english, request.language)`.
 
     Every answer, including every `_needs(...)` call (it now takes `lang`) and the early `ask_reason` return, carries
     `lang`.
+  - `test_memory.py`: `:82` and `:137-145` stay **unchanged**. Add `test_currency_filtered_reference_is_stateless_en_fr`,
+    parametrized over "No, tender 5000 dinars.", "tender 5000 TND", "Non, le marché 5000 DT." and "lot 300 dinars",
+    in the same shape as `:137-145`:
+    - the answer equals the stateless (`owner=None`) answer;
+    - the state is unchanged, with `tender == 12`;
+    - the sections are unchanged;
+    - "5000" is not in the raw state.
 - **Tests (`test_service_english.py`)**, in the `default_ports()`/`Runner`/`ForbiddenRunner` pattern of
   `test_service.py`, with fake ports returning a versioned article:
   - `test_english_procedure_question`: "What procedure applies to a 350,000 TND works contract?" gives `en`, section
@@ -794,11 +900,14 @@ only the language set or the French-default expectation changes, as each unit sa
   - `test_currency_number_never_answers_about_a_tender`: "What does tender 5000 dinars say?", "marché 5000 dinars"
     and "الصفقة 5000 دينار". No answer has a `tender` section, and no answer or prompt mentions a reference 5000.
     With an owner, the conversation state is unchanged.
-  - `test_uncertain_question_uses_screen_language`, `test_in_english_cue_wins`,
-    `test_french_question_keeps_decimal_comma` (as the French suite expects today) and
-    `test_aeb_question_gets_arabic_catalogue`.
+  - `test_uncertain_question_uses_screen_language`, `test_in_english_cue_wins` and
+    `test_french_question_keeps_decimal_comma` (as the French suite expects today).
+  - `test_french_and_arabic_questions_keep_screen_language`: a French question with screen `ar` gives `ar`, and an
+    Arabic question with screen `fr` gives `fr`, as today.
+  - `test_english_question_overrides_screen`: an English question with screen `ar` gives `en`.
 - **Done when:** `cd platform && pytest modules/proc_legal_assistant app/tests/test_legal_conversation.py
-  app/tests/test_assistant_end_to_end.py -q` is green.
+  app/tests/test_assistant_end_to_end.py -q` is green. `tests/test_service.py:186-191` and `tests/test_memory.py:82`
+  and `:137-145` pass unchanged.
 
 ### U11: cross-language end to end and the French-leak scan
 
@@ -819,10 +928,13 @@ only the language set or the French-default expectation changes, as each unit sa
 
     The docstring says the model chooses the route, and this proves the code around it.
   - `test_legal_same_facts`:
-    - "What does article 50 say?" in fr, ar, Tunisian Arabic script and en;
-    - the 350,000 works question in fr ("350 000 DT"), ar and en.
+    - "What does article 50 say?" in fr (screen `fr`), ar and Tunisian Arabic script (screen `ar`), and en (screen
+      `fr`);
+    - the 350,000 works question in fr ("350 000 DT"), ar and en, with the same screen languages.
 
-    Assert equal sections, citation (text id, article, version, language) tuples, and label and flag sequences.
+    Assert equal sections, citation (rule id, text id, article, version, version basis) tuples, and label and flag
+    sequences. **`Citation.language` is excluded** from the comparison (round 2 ruling 4): it names the source text,
+    which legitimately differs. Separately assert each answer's language: fr, ar, ar, en.
   - `test_done_when_questions_in_english`: the three questions are answered in English, and the legal ones carry
     article and version.
   - `test_french_alternatives_match_proc_or`: `labels.ALTERNATIVE[k]["fr"]` equals `proc_or.save.ALTERNATIVES[i]` for
@@ -831,8 +943,15 @@ only the language set or the French-default expectation changes, as each unit sa
     - The English replies scanned are: briefing at_risk, tender status, a `cannot_save` save answer with
       recommendations, needs_input, out_of_scope, reminder_help and the no-model answer; legal procedure, article,
       missing-article and needs_input answers.
-    - Scanned fields: briefing `reply.text`; legal `sentences[].text`, `notes[].text`, `remarks[]`, `prompt` and the
-      conflict captions. Citation excerpts and titles are not scanned.
+    - The reminder answer with `language="en"` is added to that list.
+    - Scanned fields (round 2 ruling 5): **every user-facing string field** of the reply.
+      - Briefing: `text` and `draft.label`.
+      - Legal: `sentences[].text`, `notes[].text`, `remarks[]`, `prompt` and the conflict captions.
+
+      The test walks the reply model's dumped fields and lists the excluded ones explicitly, so a new text field is
+      scanned by default. The exclusions are machine fields (ids, route, outcome, status, kind, the legal `label`
+      and `flags` ids, language) and the citation `excerpt` and `title` (source text). The briefing `draft.label` is
+      text and is scanned.
     - The French fixed strings are every `fr` value of the briefing catalogues, `code_answer.TEXTS`, NUMBER_UNCLEAR,
       the `labels.py` tables including ALTERNATIVE, agent DEFAULT_TEXTS, legal NOTES, and legal TEXTS split at
       placeholders. Only fragments of 6 or more characters that differ from the same key's English value are kept.
@@ -847,10 +966,11 @@ only the language set or the French-default expectation changes, as each unit sa
 | 1 | U0, U1, U2, U3, U4, U5, U8, U9 | No dependency. Different modules, or disjoint files: U3 holds `lexicon.py`, `numerals.py`, `test_numerals.py` and a new test in `proc_assistant`. U8 holds `texts.py`, `notes.py`, `models.py`, `test_models.py`, a new test and `app/tests/test_api_assistant.py`. U9 holds `parsing.py`, `nature.py`, `test_parsing.py` and a new test |
 | 2 | U6, U10b | U6 needs U0; U10b needs U8. `proc_assistant` labels and tools versus `proc_legal_assistant` facts and README |
 | 3 | U7b, U10a | U7b needs U1, U3 and U6; U10a needs U1, U2, U8, U9 and U10b. No shared file |
-| 4 | U7a | Needs U2 and U7b (ReplyLanguage `en`) |
+| 4 | U7a | Needs U2, U6 (`DRAFT_LABEL`) and U7b (ReplyLanguage `en`) |
 | 5 | U11 | Needs every unit |
 
-No unit touches more than six files. U8 has six, of which one is new; U7b has six.
+No unit touches more than six files. U8 has six, of which one is new; U7b has six; U7a has six, of which one is new
+and `service.py` is limited to lines 14 and 43; U10a has five.
 
 ## Test strategy
 
@@ -880,7 +1000,12 @@ No unit touches more than six files. U8 has six, of which one is new; U7b has si
   "350.000" is ambiguous everywhere.
 - An English question about an article missing in French quotes the Arabic text, with the remark.
 - On the missing-article or unloaded-corpus path in English, the citation language is `fr` (the source order).
-- `aeb` replies on the legal assistant use the Arabic catalogue.
+- On the legal assistant, a French question on the Arabic screen replies in Arabic, and an Arabic question on the
+  French screen replies in French, as today. Only a confident English question overrides the screen. An explicit or
+  remembered `aeb` uses the Arabic catalogue.
+- A correction whose number is a currency amount next to a reference keyword ("No, tender 5000 dinars.") is a
+  stateless turn (R11 through `Cues.reference_amount`), even though the parser returns no target.
+- An English reminder reply carries the English draft label; the stored draft keeps « projet à valider ».
 - `de`, `tr` and unknown languages fall to French (briefing) or to the screen language (legal).
 - `_system_prompt` with an unknown value raises.
 - A keyless proc_or alternative in English gives a fixed English sentence.
@@ -927,7 +1052,8 @@ No unit touches more than six files. U8 has six, of which one is new; U7b has si
     `service.py:11`. U3 edits `lexicon.py` (word lists and three new sets), `numerals.py` (one block in
     `word_problems`, flags in `_info`) and `tests/test_numerals.py` (one test), and adds
     `tests/test_grounding_english.py`. Whichever lands second re-applies these in `modules/grounding` and moves the
-    new test and its imports. This plan does not touch `service.py` or `test_service.py`.
+    new test and its imports. U7a touches `service.py` at lines 14 and 43 only, never lines 10-11, which #147
+    edits. No unit touches `test_service.py`.
   - **#146** edits `proc_or/*`, `proc_assistant/tools.py` and `tests/test_tools.py`. U0's proc_or change is one field
     in `SaveResult` and two keyword arguments in `save.py`, which is additive. U6 adds branches to `tools.py`, a
     textual conflict to resolve by keeping #146's logic and adding the `en` branches. Neither unit edits
@@ -1026,3 +1152,67 @@ No unit touches more than six files. U8 has six, of which one is new; U7b has si
 - **Could not be checked:** neither run could execute pytest (missing venv in the sandbox). The planner probed
   grounding on a scratch copy with the base venv: a global `a` broke two tests, and `one` broke none. The real-model
   English routing is not verifiable by code.
+
+### Round 2 (Codex `gpt-6.1-sol`, effort `max`), the last round, then the decision-maker's rulings
+
+- **Audit verdict:** DO NOT IMPLEMENT.
+- **Red team verdict:** DO NOT IMPLEMENT.
+- **Raised and fixed, each by a binding ruling:**
+  - **Parser currency filter bypassed R11** (audit blocker, red team major). `_amount_target` read only
+    `parsed.targets`, so "Non, le marché 5000 DT." could inherit the stored tender. Ruling 1:
+    - U2 adds `Cues.reference_amount`, an amount run right after a tender or lot keyword;
+    - U10a makes R11 true on that cue as well, reading the cues before the check;
+    - the turn stays stateless exactly as today;
+    - `test_memory.py:137-145` is unchanged, and new English and French cases are added there (file assigned to U10a).
+  - **English quantities still passed** (red team blocker): "a minute away" and "a semester" were missed by a
+    hand-kept list, and "another week" by the article-only block. Ruling 2:
+    - U3 derives `EN_COUNT_WORDS` from the English parts of `COUNTED_NOUNS` and `UNIT_WORDS`;
+    - `another` is an English article word;
+    - a modifier step covers "a whole week";
+    - `test_every_english_unit_word_is_covered` asserts the coverage and the derivation;
+    - the generator includes "a minute away", "a semester", "another week", "a couple of", "a few" and "several".
+
+    The English window is the next word, plus the modifier step, rather than the French two-word window. A two-word
+    window over a set containing `lots` breaks French "Il y a plusieurs lots" (probed in round 1). This is recorded in
+    the Approach.
+  - **Legal language precedence changed French/Arabic behaviour** (audit and red team major). Ruling 3: only a
+    confident `en` overrides the screen language, and fr/ar keep today's rule. `test_service.py:186-191` and
+    `test_memory.py:82` stay unchanged. The briefing keeps its rule.
+  - **U11 compared `Citation.language`** (audit major). Ruling 4: it is excluded from the cross-language comparison
+    and each answer language is asserted separately.
+  - **The English reminder reply kept the French draft label** (audit major). Ruling 5:
+    - U6 adds `labels.DRAFT_LABEL`;
+    - U7a sets `DraftRef.label` from it by language at `service.py:43`, with the import at `:14`, away from line 11;
+    - the stored draft keeps its French label;
+    - U11 scans every user-facing reply field, `draft.label` included, with machine fields excluded by an explicit
+      list.
+  - **No completeness test for `_LINE_LABELS`** (audit minor). Ruling 6: U7b adds
+    `test_line_labels_cover_every_key_in_three_languages`.
+- **Raised and rejected:** none.
+- **Units, files and waves changed:**
+  - U2: same files; `Cues.reference_amount` added.
+  - U3: same files; derived sets and the new rule.
+  - U6: same files; `DRAFT_LABEL` added.
+  - U7a: + `service.py` (lines 14 and 43) and + `tests/test_reminder_english.py` (new); now also depends on U6.
+  - U7b: same files; one more test.
+  - U10a: + `tests/test_memory.py`; `languages.py` now exposes `question_is_english`.
+  - U11: same file; comparison and scan rules changed.
+
+  The waves are unchanged: 1 = U0, U1, U2, U3, U4, U5, U8, U9; 2 = U6, U10b; 3 = U7b, U10a; 4 = U7a; 5 = U11. No unit
+  exceeds six files.
+- **Risk accepted without a third audit.** These fixes were not re-audited by Codex; round 2 was the last round. They
+  are verified by:
+  1. the named tests, each of which fails if its fix is missing:
+     - `test_memory.py::test_currency_filtered_reference_is_stateless_en_fr`, with `:137-145` unchanged;
+     - `test_cues_english.py::test_reference_amount_cue`;
+     - `test_grounding_english.py::test_generated_quantity_phrases_are_rejected` and
+       `::test_every_english_unit_word_is_covered`;
+     - `test_service.py:186-191` and `test_memory.py:82`, unchanged;
+     - `test_service_english.py::test_french_and_arabic_questions_keep_screen_language`;
+     - `test_reminder_english.py::test_english_reply_draft_label`;
+     - `test_spec.py::test_line_labels_cover_every_key_in_three_languages`;
+     - `test_english_end_to_end.py::test_no_french_fixed_string_in_english_replies` and `::test_legal_same_facts`;
+  2. the spec audit (`spec-auditor`) that `/implement-plan` runs after the gates;
+  3. the image tests (`/dockerize-local`) on the built Docker image.
+- **Could not be checked:** pytest was not run by either Codex run (no venv in its sandbox). Real-model English
+  routing remains manual QA.
