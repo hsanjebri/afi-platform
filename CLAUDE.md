@@ -33,6 +33,10 @@ the Director General what to do first. It runs on the shared platform defined by
 - `proc_or`: critical path, offer-expiry risk (Monte Carlo), commission scheduler (CP-SAT),
   what-if simulator, "what would save this tender"
 - `insights`: dashboard views (expiry watchlist, portfolio status, bottleneck by step, plan vs reality)
+- `proc_drafts`: the trust gate (#50): drafts marked « projet à valider », filled by code, validated or
+  discarded by a person; Word letters built by code; nothing is sent from Rassed
+- `proc_execution`: execution and late penalties on labelled sample contracts (« simulé »): recorded delivery
+  dates, capped penalties, exposure, penalty letter through `proc_drafts`
 - Each module exposes `contract.py` (typed functions + Pydantic models); no cross-module imports otherwise
   (enforced by import-linter: `lint-imports` in `platform/`, also run by pytest and CI).
 
