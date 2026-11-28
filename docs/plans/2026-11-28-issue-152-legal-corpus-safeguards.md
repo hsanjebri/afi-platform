@@ -1,7 +1,7 @@
 # Legal corpus safeguards: audited imports, future versions refused, 503 on store failure, unstorable text refused
 
 - **Issue:** #152
-- **Status:** Draft, revised after audit round 1
+- **Status:** Audited (two rounds), revised after round 2
 - **Kind / product:** features · rassed
 - **Modules touched:** `platform/modules/proc_legal`, `platform/app/cli.py` (the `import-legal` command only)
 - **Plan item:** follow-up to R1-07 (`docs/PLAN.md:154`) · phase 1 · wave 2
@@ -182,7 +182,13 @@ the driver error.
   `CorpusUnavailable("StoreNotMigrated")`, so the routes answer 503 and the CLI prints `Échec : CorpusUnavailable`.
   `RuntimeError(NOT_MIGRATED)` and the `NOT_MIGRATED` constant are removed. `health` reports `StoreNotMigrated`,
   which keeps the diagnostic.
-- `index_lock` calls `_guard(lambda: self.engine.connect())`, so engine construction is guarded too.
+- Engine construction is guarded on its own. The `engine` property of `SqlCorpusStore` maps **any** exception
+  raised while the engine is built (`get_engine()`, which reads the settings and calls `create_engine`) to
+  `CorpusUnavailable(type(exc).__name__)`, raised outside the `except` block. A malformed port such as
+  `postgresql+psycopg://u:p@h:not-a-port/db` makes `create_engine` raise a plain `ValueError`. That class is not in
+  `_guard`'s tuple and, unmapped, would answer 500 on listing and search and 422 on lookup through its `ValueError`
+  branch (`http.py:27`). Every method reaches the engine through this property, inside `run()`, and `_guard` lets
+  `CorpusUnavailable` through untouched. `index_lock` calls `_guard(lambda: self.engine.connect())`.
 - Exceptions raised by the resolver, such as `VersionConflict`, are not in these classes and pass through
   unchanged.
 
@@ -292,6 +298,9 @@ by `conftest.py`). Nothing needs Postgres, and no test may skip: CI sets `AFI_TE
       flag;
     - delete `NOT_MIGRATED` (`sql.py:76`) and the `RuntimeError` it fed (`:138`). `grep -rn NOT_MIGRATED` must
       return nothing after the change; only `test_store.py:13` imports it today;
+    - the `engine` property: when `self._engine` is None, call `get_engine()` inside `try/except Exception`. Record
+      `type(exc).__name__` in a local and raise `CorpusUnavailable(name)` after the block, with no cause and no
+      context. An injected engine is returned as is;
     - `index_lock` uses `_guard(lambda: self.engine.connect())`;
     - import `CorpusUnavailable` from `modules.proc_legal.contract`.
   - `tests/test_store.py`, both tests carrying `@integration` and running on CI's Postgres:
@@ -352,6 +361,17 @@ by `conftest.py`). Nothing needs Postgres, and no test may skip: CI sets `AFI_TE
   - `test_engine_construction_error_is_wrapped`: patch `modules.proc_legal.adapters.sql.get_engine` to raise
     `sqlalchemy.exc.ArgumentError("Could not parse SQLAlchemy URL from string '<fake DSN>'")`. Every method above,
     `index_lock` included, raises `CorpusUnavailable("ArgumentError")` with no DSN.
+  - `test_malformed_database_port_is_corpus_unavailable`: patch `modules.proc_legal.adapters.sql.get_engine` with
+    `lambda: sqlalchemy.create_engine("postgresql+psycopg://u:p@h:not-a-port/db")`. The real `create_engine`
+    raises its real `ValueError`; no connection is attempted. Then patch `service.store` with
+    `lambda: SqlCorpusStore()`:
+    - `list_texts()` raises `CorpusUnavailable` with `error_class == "ValueError"`;
+    - `search("q")` raises `SearchUnavailable`, which is a `CorpusUnavailable`;
+    - `get_article("t", "1")` raises `CorpusUnavailable`, not `ValueError`, so the route's 422 branch can never
+      catch it.
+
+    `"u:p@h"` and `"not-a-port"` are absent from each message, and `__cause__` and `__context__` are None. This
+    fails before the change: today a `ValueError` escapes.
   - `test_missing_schema_is_corpus_unavailable`: the fake engine raises
     `sqlalchemy.exc.ProgrammingError("SELECT ...", {}, psycopg.errors.UndefinedTable('relation "proc_legal.texts"
     does not exist'))`. Every method above raises `CorpusUnavailable("StoreNotMigrated")`, with no cause, no context
@@ -441,6 +461,10 @@ by `conftest.py`). Nothing needs Postgres, and no test may skip: CI sets `AFI_TE
     the fake DSN and a SQL statement. Assert status 503, `r.json() == {"detail": <the fixed text for that route>}`,
     and `"fake-secret"`, `"db.example"`, `"postgresql"`, `"SELECT"`, `"OperationalError"` and `"ArgumentError"`
     absent from `r.text`.
+  - `test_routes_503_on_malformed_database_port`, parametrised over the three routes. `get_engine` in the SQL
+    adapter is patched to build `postgresql+psycopg://u:p@h:not-a-port/db` with the real `create_engine`, and
+    `service.store` returns `SqlCorpusStore()`. Each route answers 503 with its fixed body; lookup answers 503, not
+    422. `"not-a-port"`, `"u:p@h"` and `"ValueError"` are absent from `r.text`.
   - `test_routes_503_when_schema_missing`, parametrised over the three routes. The fake engine raises
     `ProgrammingError` wrapping `psycopg.errors.UndefinedTable('relation "proc_legal.texts" does not exist')`. Each
     route answers 503 with exactly the route's fixed body, with no `proc_legal.texts`, `UndefinedTable` or
@@ -480,6 +504,9 @@ by `conftest.py`). Nothing needs Postgres, and no test may skip: CI sets `AFI_TE
   - `test_cli_store_failure_prints_type_only`: the store is the fake SQL store raising `OperationalError` with the
     fake DSN. Exit code 2, `Échec : CorpusUnavailable` on stderr, and `"fake-secret"`, `"db.example"`,
     `"postgresql"` and `"SELECT"` absent from stdout and stderr.
+  - `test_cli_malformed_database_port_prints_type_only`: the same `get_engine` patch as U1's malformed-port test,
+    with `service.store` returning `SqlCorpusStore()`. Exit code 2, `Échec : CorpusUnavailable` on stderr, and
+    `"not-a-port"`, `"u:p@h"` and `"ValueError"` absent from stdout and stderr.
   - `test_cli_missing_schema_prints_type_only`: the fake SQL store raises `ProgrammingError` wrapping
     `psycopg.errors.UndefinedTable`. Exit code 2, `Échec : CorpusUnavailable`, with no `proc_legal.texts` or
     `UndefinedTable` in the output.
@@ -553,7 +580,9 @@ and `pyproject.toml` stay unchanged. No route, dependency or import-linter contr
   dedupe keeps the first entry.
 - A store failure during `write`: the transaction rolls back, nothing is stored, no audit entry is written, and the
   CLI prints `Échec : CorpusUnavailable`.
-- A malformed `DATABASE_URL`: `ArgumentError` is wrapped, so its quoted URL never reaches a message.
+- A malformed `DATABASE_URL`: any exception raised while the engine is built is wrapped. That covers
+  `ArgumentError` for an unparseable URL and a plain `ValueError` for a non-numeric port. The URL never reaches a
+  message, lookup answers 503 and never 422, and the CLI prints `Échec : CorpusUnavailable`.
 - A non-migrated schema: `CorpusUnavailable("StoreNotMigrated")`. Routes answer 503 with the fixed body, the CLI
   prints `Échec : CorpusUnavailable`, and health reports `StoreNotMigrated`.
 - A failing insert (an integrity error): `CorpusUnavailable("IntegrityError")`, with the transaction rolled back.
@@ -593,9 +622,16 @@ and `pyproject.toml` stay unchanged. No route, dependency or import-linter contr
   asserts against. The monkeypatched fake in `app/tests/test_cli_import_legal.py:76-85` is updated by U4.
 - Future-date check against existing callers: every fixture and in-code source in those tests uses dates up to 2020
   (checked by grep for dates after 2026-11 across these paths). None is refused.
-- `get_article` and `list_texts` consumers: `modules/proc_rules/citations.py:13,163` catches `Exception` and fails
-  closed, and `modules/proc_legal_assistant/service.py:87` and `notes.py:127` catch `Exception`. For them a store
-  failure is now a `CorpusUnavailable` instead of a raw driver error, with the same control flow.
+- `get_article` and `list_texts` consumers:
+  - `modules/proc_rules/citations.py:13,163` catches `Exception` and fails closed. A store failure is now a
+    `CorpusUnavailable` instead of a raw driver error, with the same control flow.
+  - The legal assistant's own corpus calls are **not** covered by a handler.
+    `modules/proc_legal_assistant/facts.py:147,152` (`list_texts`) and `:175,177,280` (`get_article`) run outside
+    any `try`. The handlers at `service.py:87` and `notes.py:127` only wrap note selection and the note rounds. A
+    store failure there propagates out of the assistant, as the raw driver error did before. The difference is that
+    it now arrives as `CorpusUnavailable`, which carries a class name only. Turning it into an "unavailable" answer is
+    an out-of-scope follow-up (see Out of scope). This change makes that path neither better nor worse in control
+    flow.
 - `search` consumers: `modules/proc_legal_assistant/facts.py:303` catches `SearchUnavailable`. A store failure
   during search is now converted to `SearchUnavailable`, so the assistant answers "search unavailable" instead of
   failing.
@@ -645,6 +681,9 @@ and `pyproject.toml` stay unchanged. No route, dependency or import-linter contr
 - Hiding or deleting versions already stored with a future date.
 - A JSON-specific source loader.
 - A full re-index command, and the Arabic full-text limitation (unchanged from #48's plan).
+- The legal assistant answering "corpus unavailable" when `get_article` or `list_texts` raises `CorpusUnavailable`
+  in `proc_legal_assistant/facts.py` (`:147-177`, `:280`). Today the exception propagates. Follow-up issue to be
+  filed in `proc_legal_assistant`.
 - A shared kernel clock or a shared "unavailable" error across modules. Each module defines its own today, and
   unifying them is a separate refactor.
 
@@ -694,3 +733,30 @@ round are posted on #152 under "Ruling after audit round 1". They are applied as
 **Could not be checked:** Codex could not run the planned tests, which do not exist yet, or the PostgreSQL and Docker
 scenarios, under its read-only sandbox. Baseline `lint-imports` passed, and the 65 existing contract tests passed.
 The `!!binary` bypass was reproduced in memory by both runs.
+
+Round 2, the final round, used the same model and effort.
+
+- **Audit verdict:** SOUND WITH FIXES.
+- **Red team verdict:** SOUND WITH FIXES. No blocker.
+
+**Raised and fixed:**
+
+1. **A malformed database port bypassed the 503** (red team major). `create_engine` raises a plain `ValueError` for
+   a non-numeric port. That class was outside `_guard`'s tuple, so listing and search would answer 500, and lookup
+   422 through its `ValueError` branch. Per the ruling, the `engine` property now maps any exception raised while the
+   engine is built to `CorpusUnavailable`. New named tests use the real `create_engine` on
+   `postgresql+psycopg://u:p@h:not-a-port/db`:
+   - `test_malformed_database_port_is_corpus_unavailable` (U1: listing, search and lookup, with lookup never a
+     `ValueError`);
+   - `test_routes_503_on_malformed_database_port` (U3: 503, never 422);
+   - `test_cli_malformed_database_port_prints_type_only` (U4).
+2. **The assistant's interaction note was inaccurate** (audit minor). The legal assistant's corpus lookup
+   (`facts.py:147-177`, `:280`) runs outside the note-selection handlers, so it will see `CorpusUnavailable`. The
+   interaction surface now says so, and the follow-up is recorded under Out of scope.
+
+**Raised and accepted as is:** U1 holds six files against a guideline of five (audit minor). The ruling accepts the
+sixth file: the two new test files are self-contained, and `test_store.py` is a two-test update.
+
+**Could not be checked:** the proposed tests do not exist yet, and Codex did not run PostgreSQL or Docker under its
+read-only sandbox. Both runs passed 65 contract tests and all three import-linter contracts. In-memory probes
+confirmed the tag detection, the Tunis midnight boundaries and the malformed-port `ValueError`.
