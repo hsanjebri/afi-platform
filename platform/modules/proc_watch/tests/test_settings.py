@@ -45,9 +45,9 @@ def test_listing_url_must_be_https_without_userinfo(url):
 
 
 def test_listing_url_accepted_and_host_derived_from_it_alone():
-    s = build(listing_url="  https://Portal.Example.TN:8443/fr/avis  ")
-    assert s.listing_url == "https://Portal.Example.TN:8443/fr/avis"
-    assert s.allowed_host == "portal.example.tn"
+    s = build(listing_url="  https://Portail.Invalid:8443/fr/avis  ")
+    assert s.listing_url == "https://Portail.Invalid:8443/fr/avis"
+    assert s.allowed_host == "portail.invalid"
     assert build(listing_url="https://other.example/").allowed_host == "other.example"
 
 
