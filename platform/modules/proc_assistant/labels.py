@@ -74,6 +74,7 @@ SAVE_STATUS: dict[str, dict[str, str]] = {
     "cannot_save": {"fr": "ne peut pas être sauvé par ces leviers", "ar": "لا يمكن إنقاذه بهذه الإجراءات"},
     "expired": {"fr": "offres expirées", "ar": "انتهت صلاحية العروض"},
     "not_open": {"fr": "non ouvert", "ar": "غير مفتوح"},
+    "missing_dates": {"fr": "dates manquantes", "ar": "تواريخ ناقصة"},
 }
 
 # sentence templates: `{date}` (ISO) or `{days}` is filled by code from the SaveAction, never from its description
