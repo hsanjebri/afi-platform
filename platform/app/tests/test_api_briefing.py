@@ -41,6 +41,13 @@ def test_reading_roles_get_the_briefing(monkeypatch, calls, role):
     assert calls[0]["request"].reminder_alert_id is None
 
 
+def test_english_language_is_accepted(monkeypatch, calls):
+    client, _ = signed_in_client(app, monkeypatch, ["director_general"])
+    r = client.post(URL, json={"question": "which tenders are at risk?", "language": "en"})
+    assert r.status_code == 200
+    assert calls[0]["request"].language == "en"
+
+
 def test_multi_role_account_passes_every_role(monkeypatch, calls):
     client, user = signed_in_client(app, monkeypatch, ["evaluation_member", "procurement_officer", "finance"])
     assert client.post(URL, json={"reminder_alert_id": 3}).status_code == 200
@@ -88,7 +95,7 @@ def test_reminder_refusals_are_mapped_without_data(monkeypatch, exc, status):
     {"question": "x" * 4001},
     {"reminder_alert_id": 0},
     {"topic": "unknown"},
-    {"question": "ok", "language": "en"},
+    {"question": "ok", "language": "de"},
     {"question": "ok", "extra": 1},
 ])
 def test_invalid_requests_are_422(monkeypatch, calls, body):
