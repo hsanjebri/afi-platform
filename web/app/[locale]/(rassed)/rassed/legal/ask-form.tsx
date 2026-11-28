@@ -115,7 +115,7 @@ export function AskForm({ locale }: { locale: string }) {
               <ul>
                 {answer.conflicts.map((c, i) => (
                   <li key={i}>
-                    {c.subject}: {t("conflictBetween", { a: c.source_a, b: c.source_b })}
+                    {c.caption}
                   </li>
                 ))}
               </ul>

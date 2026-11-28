@@ -51,12 +51,13 @@ export interface Citation {
   excerpt: string | null;
 }
 
-/** As `ConflictFlag`. */
+/** As `AnswerConflict`: the raw flag (kept for traceability) and its code-written caption. */
 export interface ConflictFlag {
   kind: "citation_missing" | "offer_validity" | "nature";
   subject: string;
   source_a: string;
   source_b: string;
+  caption: string;
 }
 
 /** As `SelectedNote`. */
@@ -147,4 +148,25 @@ export function isAnswer(value: unknown): value is AssistantAnswer {
       Array.isArray(o.flags)
     );
   });
+}
+
+export interface AnswerView {
+  sentences: { text: string; labelKey: string; flagKeys: string[] }[];
+  citations: { article: string; version: string | null }[];
+  /** Captions only: the raw subject and sources are never shown. */
+  conflicts: string[];
+  /** Notes are a section of their own, apart from the facts. */
+  notes: { id: string; text: string; labelKey: string }[];
+  showNotesUnavailable: boolean;
+}
+
+/** What the screen shows for an answered question: the keys and texts, decided here so they can be tested. */
+export function answerView(a: AssistantAnswer): AnswerView {
+  return {
+    sentences: a.sentences.map((s) => ({ text: s.text, labelKey: labelKey(s.label), flagKeys: s.flags.map(flagKey) })),
+    citations: a.citations.map((c) => ({ article: c.article, version: c.version })),
+    conflicts: a.conflicts.map((c) => c.caption),
+    notes: a.notes.map((n) => ({ id: n.id, text: n.text, labelKey: labelKey(n.label) })),
+    showNotesUnavailable: a.notes.length === 0 && a.notes_status === "unavailable",
+  };
 }

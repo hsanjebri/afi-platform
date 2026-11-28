@@ -3,6 +3,7 @@ from datetime import date, datetime
 
 import pytest
 
+from kernel.results import RuleResult
 from modules.agent.contract import AgentReply
 from modules.proc_assistant import service
 from modules.proc_assistant.models import AskRequest
@@ -180,3 +181,17 @@ def test_defaults_are_looked_up_at_call_time(monkeypatch):
 
 def test_today_is_a_date():
     assert isinstance(service._today(), date)
+
+
+def test_conflict_carries_a_caption_in_the_request_language_naming_both_sources():
+    different = RuleResult(rule_id="offer_validity_legal_120", value=date(2026, 7, 15), formula="f", source="s",
+                           kind="legal", status="active", details={"citable": True, "article": "56", "version": "v1"})
+    ports, _ = make_ports(legal_offer_validity=lambda o: different)
+    fr = go("Où en est le marché 12 ?", ports=ports, language="fr")
+    ar = go("Où en est le marché 12 ?", ports=ports, language="ar")
+    [conflict] = fr.conflicts
+    assert conflict.kind == "offer_validity" and conflict.source_a and conflict.source_b  # raw fields kept
+    assert "validité légale" in conflict.caption and "J120" in conflict.caption
+    [conflict_ar] = ar.conflicts
+    assert any("؀" <= c <= "ۿ" for c in conflict_ar.caption) and "120" in conflict_ar.caption
+    assert not any("؀" <= c <= "ۿ" for c in conflict.caption)
