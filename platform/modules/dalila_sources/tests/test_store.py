@@ -280,9 +280,9 @@ def test_document_unique_per_source_and_hash(store):
         add_doc(store, "alpha", H1)
     add_doc(store, "alpha", H2)
     add_doc(store, "beta", H1)
-    found = store.find_document("alpha", H1)
+    found = store.find_document("alpha", "https://example.org/a", H1)
     assert found.id == first and found.char_count == len("Texte invente.")
-    assert store.find_document("alpha", H3) is None
+    assert store.find_document("alpha", "https://example.org/a", H3) is None
     with pytest.raises(KeyError):
         add_doc(store, "nope", H1)
     with pytest.raises(DocumentNotFound):
@@ -644,7 +644,7 @@ def test_engine_debug_logs_carry_no_row(store_kind, migrated_url, caplog):
         doc = add_doc(store, text=marker_text, source_text=marker_text, fetched_url=marker_url, final_url=marker_url)
         store.set_current("alpha", doc)
         assert store.get_document(doc).text == marker_text
-        store.find_document("alpha", H1)
+        store.find_document("alpha", marker_url, H1)
         store.list_documents(None, 5)
         store.list_sources()
         store.record_outcome("alpha", "fetched", None, "none", 200, at())
@@ -659,6 +659,39 @@ def test_engine_debug_logs_carry_no_row(store_kind, migrated_url, caplog):
             assert marker not in caplog.text
     finally:
         engine.dispose()
+
+
+def test_same_bytes_from_another_link_is_another_document(store):
+    store.upsert_sources([spec("alpha")], at())
+    first = add_doc(store, "alpha", H1, fetched_url="https://example.org/a")
+    second = add_doc(store, "alpha", H1, fetched_url="https://example.org/b")
+    assert first != second
+    assert store.find_document("alpha", "https://example.org/a", H1).id == first
+    assert store.find_document("alpha", "https://example.org/b", H1).id == second
+    with pytest.raises(DocumentExists):
+        add_doc(store, "alpha", H1, fetched_url="https://example.org/b")
+
+
+def test_long_multibyte_url_is_stored_and_found(store):
+    store.upsert_sources([spec("alpha")], at())
+    url = "https://example.org/" + "\u00e9\u0645" * 1000
+    assert len(url) > 2000
+    doc = add_doc(store, "alpha", H1, fetched_url=url, final_url=url)
+    assert store.find_document("alpha", url, H1).id == doc
+    assert store.find_document("alpha", url + "x", H1) is None
+
+
+def test_find_document_matches_the_url_itself_not_only_its_hash(store, monkeypatch):
+    store.upsert_sources([spec("alpha")], at())
+    first = add_doc(store, "alpha", H1, fetched_url="https://example.org/a")
+    from modules.dalila_sources import store as store_module
+    from modules.dalila_sources.adapters import sql as sql_module
+    real = store_module.url_sha256
+    forged = lambda url: real("https://example.org/a")  # noqa: E731  every link now hashes like the first
+    monkeypatch.setattr(store_module, "url_sha256", forged)
+    monkeypatch.setattr(sql_module, "url_sha256", forged)
+    assert store.find_document("alpha", "https://example.org/a", H1).id == first
+    assert store.find_document("alpha", "https://example.org/other", H1) is None
 
 
 @sql_only

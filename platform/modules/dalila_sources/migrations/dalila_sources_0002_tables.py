@@ -52,6 +52,7 @@ def upgrade() -> None:
         sa.Column("id", UUID(as_uuid=False), primary_key=True),
         sa.Column("source_id", sa.Text, sa.ForeignKey(f"{SCHEMA}.sources.id"), nullable=False),
         sa.Column("fetched_url", sa.Text, nullable=False),
+        sa.Column("fetched_url_sha256", sa.CHAR(64), nullable=False),
         sa.Column("body_sha256", sa.CHAR(64), nullable=False),
         sa.Column("content_sha256", sa.CHAR(64), nullable=False),
         sa.Column("text", sa.Text, nullable=False),
@@ -65,7 +66,7 @@ def upgrade() -> None:
         sa.Column("review_round", sa.Integer, nullable=False, server_default="1"),
         sa.Column("open_findings", JSONB, nullable=False),
         sa.CheckConstraint("state IN ('ready', 'flagged', 'rejected')", name="ck_documents_state"),
-        sa.UniqueConstraint("source_id", "body_sha256", name="uq_documents_source_body"),
+        sa.UniqueConstraint("source_id", "fetched_url_sha256", "body_sha256", name="uq_documents_source_url_body"),
         schema=SCHEMA,
     )
     op.create_index("ix_dalila_sources_documents_state", "documents", ["state", "fetched_at"], schema=SCHEMA)

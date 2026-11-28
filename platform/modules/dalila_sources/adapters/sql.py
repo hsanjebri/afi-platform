@@ -38,6 +38,7 @@ from modules.dalila_sources.store import (
     document_summary,
     finding_codes,
     new_id,
+    url_sha256,
     source_status,
 )
 
@@ -83,6 +84,7 @@ documents = sa.Table(
     sa.Column("id", UUID(as_uuid=False), primary_key=True),
     sa.Column("source_id", sa.Text, sa.ForeignKey(f"{SCHEMA}.sources.id"), nullable=False),
     sa.Column("fetched_url", sa.Text, nullable=False),
+    sa.Column("fetched_url_sha256", sa.CHAR(64), nullable=False),
     sa.Column("body_sha256", sa.CHAR(64), nullable=False),
     sa.Column("content_sha256", sa.CHAR(64), nullable=False),
     sa.Column("text", sa.Text, nullable=False),
@@ -95,6 +97,7 @@ documents = sa.Table(
     sa.Column("state", sa.Text, nullable=False),
     sa.Column("review_round", sa.Integer, nullable=False, server_default="1"),
     sa.Column("open_findings", JSONB, nullable=False),
+    sa.UniqueConstraint("source_id", "fetched_url_sha256", "body_sha256", name="uq_documents_source_url_body"),
 )
 decisions = sa.Table(
     "decisions", metadata,
@@ -270,10 +273,11 @@ class SqlSourcesStore:
         return changed
 
     # ---- documents --------------------------------------------------------------------------------------------
-    def find_document(self, source_id: str, body_sha256: str) -> DocumentDetail | None:
+    def find_document(self, source_id: str, fetched_url: str, body_sha256: str) -> DocumentDetail | None:
         with self._engine.connect() as conn:
             row = conn.execute(sa.select(documents.c.id).where(
-                documents.c.source_id == source_id, documents.c.body_sha256 == body_sha256)).first()
+                documents.c.source_id == source_id, documents.c.fetched_url_sha256 == url_sha256(fetched_url),
+                documents.c.fetched_url == fetched_url, documents.c.body_sha256 == body_sha256)).first()
             return None if row is None else self._detail(conn, str(row[0]))
 
     def insert_document(self, *, source_id, fetched_url, body_sha256, content_sha256, text, source_text,
@@ -283,14 +287,14 @@ class SqlSourcesStore:
         try:
             with self._engine.begin() as conn:
                 conn.execute(documents.insert().values(
-                    id=doc_id, source_id=source_id, fetched_url=fetched_url, body_sha256=body_sha256,
-                    content_sha256=content_sha256, text=text, source_text=source_text, char_count=len(text),
+                    id=doc_id, source_id=source_id, fetched_url=fetched_url, fetched_url_sha256=url_sha256(fetched_url),
+                    body_sha256=body_sha256, content_sha256=content_sha256, text=text, source_text=source_text, char_count=len(text),
                     fetched_at=fetched_at, final_url=final_url, gate_version=gate_version,
                     findings=[f.model_dump() for f in findings], state=state, review_round=1,
                     open_findings=list(open_findings)))
         except IntegrityError as exc:
             constraint = getattr(getattr(exc.orig, "diag", None), "constraint_name", None)
-            if constraint == "uq_documents_source_body":
+            if constraint == "uq_documents_source_url_body":
                 raise DocumentExists("document exists") from None
             if constraint and "source_id_fkey" in constraint:
                 raise KeyError(source_id) from None
