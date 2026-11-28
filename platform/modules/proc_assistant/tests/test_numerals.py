@@ -313,13 +313,13 @@ def test_accented_a_is_not_an_article():
     assert word_problems("à un jour") != [] and "count_article" in word_problems("à un jour")  # `un` still counts
 
 
-KNOWN_OVER_REJECTIONS = ["وحدة", "الاثنين", "الأحد", "ثانية", "ستون", "بسته", "الأولية"]
+KNOWN_OVER_REJECTIONS = ["وحدة", "الاثنين", "الأحد", "ثانية", "ستون", "بسته", "الأولية", "نص", "النص", "مرة"]
 
 
 @pytest.mark.parametrize("word", KNOWN_OVER_REJECTIONS)
 def test_known_over_rejection_is_still_rejected(word):
-    """Ordinary Arabic words the stems catch today (unit, Monday, Sunday, second, column, parcel, preliminary).
-    Accepted over-rejection: if this starts failing, the behaviour changed on purpose or by accident."""
+    """Ordinary Arabic words the stems catch today (unit, Monday, Sunday, second, column, parcel, preliminary,
+    text, text, once). Accepted over-rejection: if this starts failing, the behaviour changed on purpose or by accident."""
     assert "number_word" in word_problems(word)
 
 
@@ -387,3 +387,182 @@ def test_language_argument_of_is_number_word():
     assert is_number_word("wahed", "arabizi") and not is_number_word("wahed", "fr")
     with pytest.raises(ValueError):
         is_number_word("trois", "de")
+
+
+# ------------------------------------------------------------ rulings of the spec audit
+# The lists below are written by hand and do not read lexicon.py: deleting a lexicon entry must fail a test.
+
+CYR_E = "\u0435"  # Cyrillic small ie
+CYR_S = "\u0455"  # Cyrillic small dze
+CYR_I = "\u0456"  # Cyrillic small byelorussian-ukrainian i
+LOOKALIKES = [f"d{CYR_E}ux", f"troi{CYR_S}", f"s{CYR_E}ul", f"v{CYR_I}ngt", f"m{CYR_I}lle"]
+
+
+@pytest.mark.parametrize("word", LOOKALIKES)
+def test_mixed_script_word_is_a_quantity_problem(word):
+    assert "number_word" in word_problems(f"voici {word}")
+    assert "number_word" in word_problems(word.upper())
+
+
+def test_lookalike_letters_are_folded_before_the_lookup():
+    assert is_number_word(f"d{CYR_E}ux") and is_number_word(f"troi{CYR_S}")
+    assert is_number_word(f"{CYR_S}{CYR_I}\u0445")  # all Cyrillic, reads "six"
+    assert is_number_word("\u03c4\u03b5\u03b7")  # all Greek, reads "ten"
+    assert is_number_word("tr\u03bfis") and is_number_word("\u0501eux")
+    assert "number_word" in word_problems(f"{CYR_S}{CYR_I}\u0445")
+    assert normalise_latin(f"d{CYR_E}ux") == "deux"
+    assert "count_article" in word_problems(f"un s{CYR_E}ul march\u00e9")
+    assert "number_word" in word_problems("\ufe9b\ufedd\ufe8d\ufe9b\ufe94")  # presentation forms of ثلاثة
+
+
+@pytest.mark.parametrize("text", ["tr-ois", "de'ux", "t.r.o.i.s", "tr\u00adois", "t\u200broi\u200bs", "tr\u2011ois", "d\u2019e\u2019ux"])
+def test_word_split_by_joiners_is_checked_joined(text):
+    assert "number_word" in word_problems(text)
+
+
+def test_joined_check_covers_other_quantity_lists():
+    assert "vague_quantity" in word_problems("beau-coup")
+    assert "measured_claim" in word_problems("simu-lé")
+    assert "number_word" in word_problems("ثلا\u200cثة")
+
+
+@pytest.mark.parametrize("text", ["l'un", "aujourd'hui", "c'est-à-dire", "d'eux", "peut-être", "après-midi", "est-ce que",
+                                  "n'importe", "S.A.R.L", "M. Dupont", "etc.", "j'ai", "qu'il", "s'il"])
+def test_legitimate_joined_words_stay_clean(text):
+    assert word_problems(text) == []
+
+
+def test_quatre_vingts_is_a_number_word_by_its_parts():
+    assert "number_word" in word_problems("quatre-vingts")
+    assert "count_article" in word_problems("l'un des lots")
+
+
+NEW_ARABIC_NUMBERS = [
+    "مرة", "مرتين", "مرتان", "ربعها", "جوج", "ثنين", "ثنان", "ستاش", "تناش", "تمنية", "تمانين", "بضع", "نص",
+    "فاصلة", "ثنائي", "بمرتين", "والنصف", "ثلثها", "ثنائية",
+]
+
+
+@pytest.mark.parametrize("word", NEW_ARABIC_NUMBERS)
+def test_arabic_and_tunisian_forms_added_by_the_audit(word):
+    assert "number_word" in word_problems(f"{AR_CARRIER} {word}")
+
+
+def test_arabic_single_is_count_adjacent():
+    assert "count_article" in word_problems("الملف الوحيد")
+    assert "count_article" in word_problems("صفقة وحيدة")
+    assert "count_article" in word_problems("وحيد ملف")
+    assert word_problems(AR_CARRIER) == []
+
+
+ARABIZI_NEW = [
+    "jouj", "jouz", "juj", "thalatha", "thelatha", "arbea", "echra", "hdhech", "hdech", "hdach", "tnach", "tnash",
+    "thnach", "sittach", "tsaatach", "sabeen", "miyya", "mit", "miet", "elf", "alef", "alfein", "milyoun", "nus",
+    "talt", "thulth", "rubaa", "roubaa", "khoms", "ahad", "ehda", "wahid", "ahed",
+]
+
+
+@pytest.mark.parametrize("word", ARABIZI_NEW)
+def test_arabizi_spellings_added_by_the_audit(word):
+    assert "number_word" in word_problems(f"{FR_CARRIER} {word}")
+    assert is_number_word(word, "arabizi")
+
+
+def test_nos_stays_excluded():
+    assert word_problems("nos marchés suivis") == []
+    assert word_problems("tes dossiers") == []
+
+
+# literal expectations per rule: count-adjacent words next to a counting article
+COUNT_ADJACENT_EXPECTED = [
+    "seul", "seule", "seuls", "seules", "unique", "uniques", "supplementaire", "supplémentaire", "autre", "autres",
+    "premier", "première", "dernier", "dernière", "demi", "quart", "moitié", "tiers", "double", "triple", "dizaine",
+    "douzaine", "vingtaine", "centaine", "millier", "plusieurs", "quelques", "plupart", "majorité", "minorité",
+    "single", "only", "more", "other", "extra",
+]
+
+
+@pytest.mark.parametrize("word", COUNT_ADJACENT_EXPECTED)
+def test_literal_count_adjacent_words(word):
+    assert "count_article" in word_problems(f"voici un {word}")
+    assert "count_article" in word_problems(f"voici {word} une")
+
+
+VAGUE_EXPECTED = [
+    "plusieurs", "quelques", "quelque", "aucun", "aucune", "nul", "nulle", "tous", "toutes", "chacun", "chacune",
+    "nombreux", "nombreuses", "majorité", "minorité", "plupart", "several", "few", "many", "most", "none", "all",
+    "every", "each", "beaucoup", "peu", "tout", "toute",
+    "عدة", "عديد", "العديد", "بعض", "معظم", "أغلب", "أغلبية", "أقلية", "جميع", "كافة", "الكل", "كثير", "قليل", "برشا",
+    "شوية", "بضع", "barcha", "chwaya",
+]
+
+
+@pytest.mark.parametrize("word", VAGUE_EXPECTED)
+def test_literal_vague_quantifiers(word):
+    carrier = AR_CARRIER if any("؀" <= ch <= "ۿ" for ch in word) else FR_CARRIER
+    assert "vague_quantity" in word_problems(f"{carrier} {word}")
+
+
+def test_literal_vague_bigrams_and_collectives():
+    for text in ("bon nombre de dossiers", "la totalité des lots", "l'ensemble des marchés", "la plupart des lots",
+                 "la majorité des offres", "حتى واحد"):
+        assert "vague_quantity" in word_problems(text), text
+    assert word_problems("nous travaillons ensemble") == []
+
+
+AINE_PREFIXES = ["diz", "douz", "onz", "treiz", "quatorz", "quinz", "seiz", "vingt", "trent", "quarant", "cinquant",
+                 "soixant", "septant", "huitant", "octant", "nonant", "cent", "neuv", "huit"]
+
+
+@pytest.mark.parametrize("prefix", AINE_PREFIXES)
+def test_every_aine_noun_built_from_a_number_is_a_number_word(prefix):
+    for form in (prefix + "aine", prefix + "aines"):
+        assert "number_word" in word_problems(f"voici {form}"), form
+
+
+@pytest.mark.parametrize("word", ["couple", "couples", "paire", "paires", "trio", "trios", "pourcent", "pourcents"])
+def test_collective_counts_are_number_words(word):
+    assert "number_word" in word_problems(f"voici {word}")
+
+
+def test_unite_as_a_count():
+    assert "count_article" in word_problems("voici une unité")
+    assert "vague_quantity" in word_problems("chaque unité")
+    assert is_unit_word("unités") and is_unit_word("unité")
+
+
+MEASURED_EXPECTED = [
+    "mesuré", "mesurée", "mesurés", "constaté", "constatée", "constatés", "constatées", "observé", "observés",
+    "certain", "certaine", "certains", "réel", "réelle", "réels", "measured", "simulé", "simulée", "simulés",
+    "simulées", "avéré", "avérée", "avérés", "avérées",
+    "مؤكد", "مؤكدة", "مقاس", "فعلي", "فعلية", "حقيقي", "حقيقية", "محاكاة", "ثابت", "ثابتة", "قياس",
+]
+
+
+@pytest.mark.parametrize("word", MEASURED_EXPECTED)
+def test_literal_measured_words(word):
+    carrier = AR_CARRIER if any("؀" <= ch <= "ۿ" for ch in word) else FR_CARRIER
+    assert "measured_claim" in word_problems(f"{carrier} {word}")
+
+
+NATURE_OF_RISK_SENTENCES = [
+    "Ces risques sont avérés.",
+    "Ces risques sont confirmés et non simulés.",
+    "Ces risques ne sont pas simulés.",
+    "Ces risques sont simulés.",
+    "Ces risques sont constatés.",
+    "هذه المخاطر ثابتة وليست محاكاة.",
+    "هذه المخاطر مؤكدة.",
+    "هذه المخاطر حقيقية.",
+]
+
+
+@pytest.mark.parametrize("sentence", NATURE_OF_RISK_SENTENCES)
+def test_claims_about_the_nature_of_a_risk_are_rejected(sentence):
+    assert "measured_claim" in word_problems(sentence)
+
+
+def test_confirmed_only_counts_next_to_a_risk_word():
+    assert "measured_claim" in word_problems("Le risque est confirmé")
+    assert "measured_claim" in word_problems("Ces risques sont confirmés")
+    assert word_problems("Il faut confirmer ce point") == []
