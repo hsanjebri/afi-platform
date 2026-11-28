@@ -1,0 +1,25 @@
+"""dalila_conversation HTTP adapter: one turn and one forget, for a visitor who is not signed in.
+
+The route only translates HTTP to `contract.py` calls. A bad model gives 422 (Pydantic); an agent, tool or store
+failure never gives 500, the contract answers with a code-written reply (`model_written=false`).
+"""
+from fastapi import APIRouter, Header, Path, Response
+
+from modules.dalila_conversation import contract
+from modules.dalila_conversation.contract import CONVERSATION_ID_PATTERN, DEVICE_ID_PATTERN, ConverseReply, ConverseRequest
+
+router = APIRouter(prefix="/dalila/conversation", tags=["dalila_conversation"])
+
+
+@router.post("", response_model=ConverseReply)
+def converse(request: ConverseRequest) -> ConverseReply:
+    """One turn of the guided request flow (public: the visitor has no session)."""
+    return contract.converse(request)
+
+
+@router.delete("/{conversation_id}", status_code=204)
+def forget(conversation_id: str = Path(pattern=CONVERSATION_ID_PATTERN),
+           x_device_id: str = Header(pattern=DEVICE_ID_PATTERN)) -> Response:
+    """Erase the dialogue state of a device; the header names the device, so another device cannot erase it."""
+    contract.forget(x_device_id, conversation_id)
+    return Response(status_code=204)

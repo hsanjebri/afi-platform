@@ -38,7 +38,7 @@ _HEALTH_MODULES = (
     "proc_importers", "proc_rules", "proc_legal", "proc_contracts", "proc_or", "proc_drafts",
     "proc_execution", "proc_assistant", "dalila_data", "proc_watch",
     "dalila_sources",
-    "dalila_activities", "dalila_ontology", "dalila_semantic",
+    "dalila_activities", "dalila_ontology", "dalila_semantic", "dalila_conversation",
 )
 
 POLICY: dict[tuple[str, str], Rule] = {
@@ -113,6 +113,9 @@ POLICY: dict[tuple[str, str], Rule] = {
     ("POST", "/assistant/ask"): READ_TENDERS,
     # forgetting a conversation: the reading roles that can hold one
     ("POST", "/assistant/conversations/reset"): READ_TENDERS,
+    # Dalila's guided conversation: the visitor is not signed in, so both routes are public
+    ("POST", "/dalila/conversation"): PUBLIC,
+    ("DELETE", "/dalila/conversation/{conversation_id}"): PUBLIC,
 }
 
 
