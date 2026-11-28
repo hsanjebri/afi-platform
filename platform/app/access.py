@@ -31,6 +31,8 @@ SOURCE_REVIEWERS: frozenset[Role] = frozenset({"dalila_admin"})
 # who confirms the activity rules of a zone, and who may read and check them
 ACTIVITY_REVIEWERS: frozenset[Role] = frozenset({"dalila_admin"})
 ACTIVITY_READERS: frozenset[Role] = frozenset({"dalila_admin", "afi_agent"})
+# who reads the Dalila map (#198): internal data (prices in a zone sheet); never PUBLIC
+DALILA_MAP_READERS: frozenset[Role] = frozenset({"dalila_admin", "afi_agent"})
 
 # the modules of app.api.MODULES (kept in step by a test): each has a public GET /health/{module}
 _HEALTH_MODULES = (
@@ -53,6 +55,10 @@ POLICY: dict[tuple[str, str], Rule] = {
     ("POST", "/dalila/activities/rows/edit"): ACTIVITY_REVIEWERS,
     ("POST", "/dalila/activities/rows/reject"): ACTIVITY_REVIEWERS,
     ("POST", "/dalila/activities/zone/confirm"): ACTIVITY_REVIEWERS,
+    ("GET", "/dalila/zones"): DALILA_MAP_READERS,
+    ("GET", "/dalila/zones/{zone_code}"): DALILA_MAP_READERS,
+    ("GET", "/dalila/zones/{zone_code}/lots"): DALILA_MAP_READERS,
+    ("GET", "/dalila/lots/{lot_id}"): DALILA_MAP_READERS,
     ("POST", "/auth/login"): PUBLIC,
     ("POST", "/auth/invitations/accept"): PUBLIC,
     ("GET", "/auth/me"): ANY_SESSION,
