@@ -159,3 +159,14 @@ def test_opening_kinds_round_trip(kind, s, monkeypatch):
     assert stored.fields["opening"] is None
     assert [lot["id"] for lot in stored.fields["lots"]] == ["7.1", "7.2"]
     assert all(lot["opening"] is None for lot in stored.fields["lots"])
+
+
+def test_preparation_kind_accepted_by_check_constraint(s, monkeypatch):
+    """The migrated database holds a preparation checklist: the memory store alone would not catch ck_drafts_kind."""
+    from modules.proc_drafts.tests.test_preparation_checklist import fields
+    monkeypatch.setattr(audit, "record", lambda event: event)
+    created = service.create_draft("preparation_checklist", "preparation:abc123", "Préparation : 50 ordinateurs",
+                                   fields(), created_by="u-officer", now=NOW, store=s)
+    stored = s.get(created.id)
+    assert stored == created and stored.kind == "preparation_checklist" and stored.fields["estimated_ttc"] == "153456.789"
+    assert [d.id for d in s.list(None, "preparation_checklist", None, 10)] == [created.id]
