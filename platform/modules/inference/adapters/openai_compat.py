@@ -361,17 +361,17 @@ class OpenAICompatAdapter:
         try:
             choices = data["choices"]
             if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
-                raise _invalid(status)
+                raise invalid(status)
             text = choices[0]["message"]["content"]
             if not isinstance(text, str):
-                raise _invalid(status)
+                raise invalid(status)
             counts = _usage_counts(data)
         except ProviderError as exc:
             self._log(model_name, status, exc.kind, started)
             raise
         except (KeyError, TypeError):
             self._log(model_name, status, "invalid_response", started)
-            raise _invalid(status) from None
+            raise invalid(status) from None
         return text, counts or (0, 0)
 
     def close(self) -> None:

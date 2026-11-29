@@ -380,12 +380,13 @@ def test_existing_operations_unchanged(tmp_path):
     from modules.inference.contract import GenerateRequest, Message, TranscribeRequest, generate, transcribe
 
     models = [vision_model("v.fake", "fake"), fake_model("g.fake", operations=("generate",)),
-              fake_model("t.fake", operations=("transcribe",))]
+              {"id": "t.azure", "provider": "azure", "name": "t-azure", "clearance": "public",
+               "operations": ["transcribe"]}]
     tasks = [_task("v.fake"),
              {"task": "x.generate", "operation": "generate", "priority": "live", "model": "g.fake"},
-             {"task": "x.transcribe", "operation": "transcribe", "priority": "live", "model": "t.fake"}]
+             {"task": "x.transcribe", "operation": "transcribe", "priority": "live", "model": "t.azure"}]
     adapter = RecordingAdapter()
-    with world(tmp_path, models=models, tasks=tasks, adapters={"fake": adapter}) as w:
+    with world(tmp_path, models=models, tasks=tasks, adapters={"fake": adapter, "azure": adapter}) as w:
         text = generate(GenerateRequest(task="x.generate", messages=[Message(role="user", content="Bonjour")],
                                         level="internal", temperature=0))
         voice = transcribe(TranscribeRequest(task="x.transcribe", audio=b"RIFF-fake-audio", mime_type="audio/wav",

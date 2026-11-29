@@ -194,7 +194,7 @@ def test_all_vision_result_logs_without_error(tmp_path, monkeypatch, caplog):
     with caplog.at_level(logging.INFO, logger="modules.ocr.service"):
         result = service.read_scan(_request(_png(), level="public"), limits=_limits(), resolve=_tools(tmp_path))
     assert result.confidence is None
-    records = [r for r in caplog.records if r.getMessage().startswith("ocr read reference")]
+    records = [r for r in caplog.records if r.getMessage().startswith("ocr read format")]
     assert len(records) == 1
     assert "confidence=n/a" in records[0].getMessage()
     assert "vision_pages=1" in records[0].getMessage()
@@ -204,7 +204,7 @@ def test_all_vision_result_logs_without_error(tmp_path, monkeypatch, caplog):
 def test_tesseract_result_logs_its_confidence(tmp_path, caplog):
     with caplog.at_level(logging.INFO, logger="modules.ocr.service"):
         service.read_scan(_request(_png()), limits=_limits(), resolve=_tools(tmp_path))
-    message = [r.getMessage() for r in caplog.records if r.getMessage().startswith("ocr read reference")][0]
+    message = [r.getMessage() for r in caplog.records if r.getMessage().startswith("ocr read format")][0]
     assert "confidence=90.0" in message and "vision_pages=0" in message
 
 
