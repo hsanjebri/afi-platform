@@ -1,0 +1,130 @@
+.phase-two-chart {
+  margin: 0;
+}
+.phase-two-chart .chart-title {
+  margin: 0 0 0.25rem;
+  font-size: 1rem;
+}
+.phase-two-chart .chart-heading {
+  margin: 0 0 0.5rem;
+}
+.phase-two-chart .chart-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin: 0 0 0.5rem;
+  padding: 0;
+  list-style: none;
+}
+.phase-two-chart .basis-badge,
+.phase-two-chart .basis-note {
+  display: inline-block;
+  padding: 0.1rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+}
+.phase-two-chart .basis-badge {
+  background: #fff4d6;
+  color: #7a5a00;
+  font-weight: 600;
+}
+.phase-two-chart .basis-badge.tracking {
+  background: #e6f1f8;
+  color: #17598b;
+}
+.phase-two-chart .basis-note {
+  background: #f0f1f3;
+  color: #6b6f76;
+}
+.phase-two-chart svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.phase-two-chart .axis {
+  stroke: #dfe3e8;
+}
+.phase-two-chart .grid {
+  stroke: #eef0f3;
+}
+.phase-two-chart .tick {
+  fill: #9a9ea5;
+  font-size: 11px;
+}
+.phase-two-chart .datum {
+  fill: #1f1f1f;
+  font-size: 11px;
+  font-weight: 700;
+}
+.phase-two-chart .series-name {
+  fill: #4a4f57;
+  font-size: 11px;
+}
+.phase-two-chart .bar-used {
+  fill: #17598b;
+}
+.phase-two-chart .bar-used.full {
+  fill: #c0392b;
+}
+.phase-two-chart .line {
+  fill: none;
+  stroke-width: 2.5;
+  stroke-linejoin: round;
+}
+.phase-two-chart .line-capacity {
+  stroke: #1f1f1f;
+  stroke-width: 2;
+  stroke-dasharray: 5 3;
+}
+.phase-two-chart .line-committed {
+  stroke: #17598b;
+}
+.phase-two-chart .line-paid {
+  stroke: #04b4e3;
+}
+.phase-two-chart .bar-ghost {
+  fill: none;
+  stroke: #a3a8b0;
+  stroke-dasharray: 4 3;
+}
+.phase-two-chart .bar-penalty {
+  fill: #17598b;
+}
+.phase-two-chart .bar-penalty.capped {
+  fill: #c0392b;
+}
+.phase-two-chart .cap-mark {
+  stroke: #1f1f1f;
+  stroke-width: 3;
+}
+.phase-two-chart .legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 1.1rem;
+  margin: 0 0 0.25rem;
+  padding: 0;
+  list-style: none;
+  font-size: 0.75rem;
+  color: #6b6f76;
+}
+.phase-two-chart .toggle {
+  display: flex;
+  gap: 0.5rem;
+  margin: 0 0 0.5rem;
+  font-size: 0.8rem;
+}
+.phase-two-chart .toggle [aria-current="true"] {
+  font-weight: 700;
+}
+.phase-two-chart .toggle [aria-disabled="true"] {
+  color: #9a9ea5;
+}
+.phase-two-chart .chart-notes,
+.phase-two-chart .unit-note {
+  margin: 0.5rem 0;
+  font-size: 0.75rem;
+  color: #6b6f76;
+}
+.phase-two-chart .chart-notes {
+  padding-inline-start: 1.25rem;
+}

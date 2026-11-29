@@ -16,7 +16,7 @@ from modules.proc_contracts import contract as contracts
 from modules.proc_drafts import service
 from modules.proc_drafts.adapters import sql
 from modules.proc_drafts.adapters.sql import SqlDraftStore
-from modules.proc_drafts.contract import DRAFT_KINDS, SCHEMA, Actor, DraftCalculation, DraftRejected
+from modules.proc_drafts.contract import DRAFT_KINDS, REQUIRED_FIELDS, SCHEMA, Actor, DraftCalculation, DraftRejected
 from modules.proc_drafts.tests.test_service import reminder_fields
 from modules.proc_rules import contract as rules
 
@@ -139,6 +139,13 @@ def test_kind_check_matches_draft_kinds(engine):
     assert _quoted_kinds(definition) == set(DRAFT_KINDS)
     declared = next(c for c in sql.drafts.constraints if isinstance(c, CheckConstraint) and c.name == "ck_drafts_kind")
     assert _quoted_kinds(str(declared.sqltext)) == set(DRAFT_KINDS)
+
+
+def test_weekly_brief_kind_accepted_by_check(s):
+    fields = {name: None for name in REQUIRED_FIELDS["weekly_brief"]} | {"observations": ""}
+    draft = service.create_draft("weekly_brief", "weekly:2026-11-23:abc", "Note du lundi", fields, now=NOW, store=s)
+    assert draft.kind == "weekly_brief"
+    assert s.get(draft.id).kind == "weekly_brief"
 
 
 @pytest.mark.parametrize("kind", ["opening_checklist", "opening_minutes"])

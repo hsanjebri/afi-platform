@@ -7,7 +7,7 @@ import sqlalchemy as sa
 from kernel import migrations
 from kernel.db import db_available
 from kernel.testing import guarded_engine, temporary_database
-from modules.dalila_semantic.adapters.sql import SqlStateStore
+from modules.dalila_semantic.adapters.sql import KNOWLEDGE_LOCK_KEY, SYNC_LOCK_KEY, SqlStateStore, knowledge_index
 from modules.dalila_semantic.ports import IndexState, StateUnavailable
 
 pytestmark = [pytest.mark.integration,
@@ -73,3 +73,28 @@ def test_broken_engine_raises_state_unavailable_without_sql():
     with pytest.raises(StateUnavailable):
         with store.lock():
             pass
+
+
+def test_knowledge_state_isolated_from_concept_state(engine):
+    concepts, knowledge = SqlStateStore(engine), SqlStateStore(engine, table=knowledge_index,
+                                                               lock_key=KNOWLEDGE_LOCK_KEY)
+    knowledge.write(_state("k1", ("knowledge/1",)))
+    assert concepts.read() is None  # the concept table did not see the write
+    concepts.write(_state("c1", ("c",)))
+    assert knowledge.read() == _state("k1", ("knowledge/1",))
+    assert concepts.read() == _state("c1", ("c",))
+    with engine.connect() as conn:
+        assert conn.execute(sa.text("SELECT count(*) FROM dalila_semantic.knowledge_index")).scalar() == 1
+        assert conn.execute(sa.text("SELECT count(*) FROM dalila_semantic.concept_index")).scalar() == 1
+
+
+def test_knowledge_lock_independent_of_concept_lock(engine):
+    assert KNOWLEDGE_LOCK_KEY != SYNC_LOCK_KEY
+    concepts = SqlStateStore(engine)
+    knowledge, other = (SqlStateStore(engine, table=knowledge_index, lock_key=KNOWLEDGE_LOCK_KEY) for _ in range(2))
+    with concepts.lock() as got_concepts:
+        assert got_concepts is True
+        with knowledge.lock() as got_knowledge:  # a running concept sync does not block a knowledge sync
+            assert got_knowledge is True
+            with other.lock() as second_knowledge:  # but two knowledge syncs exclude each other
+                assert second_knowledge is False

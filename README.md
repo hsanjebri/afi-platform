@@ -201,6 +201,7 @@ Dans Docker, `data/rassed` est monté en lecture seule ; l'image ne contient que
 | POST | `/execution/contracts/{ref}/deliveries` | Date de livraison constatée par une personne, `{delivered, confirmed: true, note}` |
 | GET | `/execution/contracts/{ref}/deliveries` | Historique des dates enregistrées |
 | POST | `/execution/contracts/{ref}/penalty-letter` | Préparer le courrier de pénalités dans le sas de confiance (projet à valider) |
+| POST | `/execution/contracts/{ref}/formal-notice` | Préparer un projet de mise en demeure depuis l'analyse d'exécution (marché d'exemple non livré, en retard significatif ou critique) ; projet à valider, rien n'est envoyé |
 | POST | `/assistant/briefing` | Question du DG ou sujet (`{question, topic, language}`) : réponse dont les chiffres viennent du code ; ou `{reminder_alert_id}` pour préparer une relance (projet à valider, profils habilités) |
 
 ```bash

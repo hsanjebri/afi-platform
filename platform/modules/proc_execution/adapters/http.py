@@ -110,3 +110,15 @@ def post_penalty_letter(ref: str, request: Request) -> Draft:
         return contract.penalty_letter(ref, created_by=user.id)
     except (ContractNotFound, DeliveryRejected) as exc:
         raise _error(exc) from None
+
+
+@router.post("/execution/contracts/{ref}/formal-notice", status_code=201, response_model=Draft)
+def post_formal_notice(ref: str, request: Request) -> Draft:
+    """Prepare the formal notice (« mise en demeure ») from the analysis of a sample contract, on an explicit request.
+    404 unknown contract, 409 not eligible (delivered, or no significant delay), 422 missing start or progress.
+    It waits as « projet à valider »: nothing is sent, signed or deducted."""
+    user = _user(request)
+    try:
+        return contract.formal_notice(ref, created_by=user.id)
+    except (ContractNotFound, DeliveryRejected, AnalysisRejected) as exc:
+        raise _error(exc) from None
