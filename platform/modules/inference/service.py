@@ -64,6 +64,7 @@ from modules.inference.decisions import InvalidDecision, choose, from_logprobs, 
 from modules.inference.gate import GateResult, gate
 from modules.inference.meter import MeterRow, cost_usd
 from modules.inference.registry import ModelEntry
+from modules.inference.recording import Capture
 from modules.inference.protection import Built, CallProtection, Prepared, is_local_destination, request_sources
 from modules.inference.resilience import Attempt, policy_for, run_chain
 from modules.inference.runtime import Runtime, describe, runtime
@@ -101,6 +102,7 @@ class _Done:
     payload: dict[str, Any]
     input_tokens: int
     output_tokens: int
+    raw_reply: str | None = field(default=None, repr=False)  # as the adapter returned it, before `restore`
 
 
 # -- meter ---------------------------------------------------------------------------------------
@@ -150,6 +152,29 @@ def _no_model(rt: Runtime, attempts, spec: TaskSpec, operation: str, level, trac
     kinds = ",".join(a.error_kind or "unknown" for a in attempts) or "none"
     return NoModelAvailable(f"task {spec.task!r}: no model could serve the call "
                             f"(attempts={len(attempts)}, kinds={kinds})")
+
+
+# -- recording -----------------------------------------------------------------------------------
+
+
+def _capture(rt: Runtime, request, operation: str, trace: str, level, reply: str, served: ModelEntry,
+             spec: TaskSpec, usage: CallUsage) -> None:
+    """Hand the raw request and the pre-restoration reply to the recorder. Never raises, never blocks;
+    the recorder redacts in its own thread and drops what it cannot make safe."""
+    try:
+        known = getattr(request, "known", None)
+        rt.recorder.record(Capture(
+            trace_id=trace, task=spec.task, operation=operation, level=level,  # type: ignore[arg-type]
+            messages=tuple((m.role, m.content, m.level) for m in request.messages),
+            options=tuple(getattr(request, "options", None) or ()),
+            bidders=tuple(known.bidders) if known else (), persons=tuple(known.persons) if known else (),
+            references=tuple(known.references) if known else (),
+            max_tokens=getattr(request, "max_tokens", 1024), temperature=getattr(request, "temperature", 0.0),
+            reply=reply, model=served.id, provider=served.provider, input_tokens=usage.input_tokens,
+            output_tokens=usage.output_tokens, cost_usd=usage.cost_usd, latency_ms=usage.latency_ms,
+            fallback_used=usage.fallback_used))
+    except Exception:  # noqa: BLE001 - recording can never fail a call
+        pass
 
 
 # -- cache ---------------------------------------------------------------------------------------
@@ -307,7 +332,7 @@ def _generate_attempt(rt: Runtime, request: GenerateRequest, spec: TaskSpec, gat
         text = reply.text
         if out.prepared is not None:
             text = protection.restore(out.prepared, text, budget)  # only this attempt's own mappings
-        return _Done({"text": text}, reply.input_tokens, reply.output_tokens)
+        return _Done({"text": text}, reply.input_tokens, reply.output_tokens, raw_reply=reply.text)
 
     return attempt
 
@@ -341,7 +366,7 @@ def _decide_attempt(rt: Runtime, request: DecideRequest, spec: TaskSpec, gated: 
         except InvalidDecision:
             raise ProviderError("invalid_response") from None
         return _Done({"choice": choice, "probabilities": probabilities, "method": mode},
-                     reply.input_tokens, reply.output_tokens)
+                     reply.input_tokens, reply.output_tokens, raw_reply=choice)
 
     return attempt
 
@@ -519,6 +544,8 @@ def _serve(request, operation: str):
         cost_usd=cost_usd(done.input_tokens, done.output_tokens, served.price_in_per_mtok, served.price_out_per_mtok),
         latency_ms=_ms(rt.clock() - started_at), fallback_used=served.id != spec.model, trace_id=trace)
     result = _make_result(operation, request.task, done.payload, usage)
+    if done.raw_reply is not None and operation in ("generate", "decide"):  # never on the cache path above
+        _capture(rt, request, operation, trace, level, done.raw_reply, served, spec, usage)
     if key is not None and protection.cache_write_allowed():
         _cache_write(rt, key, served.provider, served.id, done.payload, deadline)
     return result
@@ -553,8 +580,10 @@ class _ChunkStream:
     closes the provider stream and records the call."""
 
     def __init__(self, rt: Runtime, spec: TaskSpec, level, trace: str, started_at: float, deadline: float,
-                 served: ModelEntry, attempt_no: int, source: Iterator, first) -> None:
+                 served: ModelEntry, attempt_no: int, source: Iterator, first, request=None) -> None:
         self._rt, self._spec, self._level, self._trace = rt, spec, level, trace
+        self._request = request
+        self._text: list[str] = []
         self._started_at, self._deadline = started_at, deadline
         self._served, self._attempt_no = served, attempt_no
         self._source = source
@@ -572,6 +601,11 @@ class _ChunkStream:
                 outcome=outcome, error_kind=kind, attempt=self._attempt_no, input_tokens=ins, output_tokens=outs,
                 cost_usd=cost_usd(ins, outs, s.price_in_per_mtok, s.price_out_per_mtok),
                 latency_ms=_ms(self._rt.clock() - self._started_at), fallback_used=s.id != self._spec.model)
+
+    def _capture(self, usage: CallUsage) -> None:
+        if self._request is not None:
+            _capture(self._rt, self._request, "stream", self._trace, self._level, "".join(self._text),
+                     self._served, self._spec, usage)
 
     def _interrupt(self, kind: str) -> StreamInterrupted:
         self._finished = True
@@ -606,8 +640,10 @@ class _ChunkStream:
             self._finished = True
             _close(self._source)
             self._row("ok", None, ins, outs)
+            self._capture(usage)
             return StreamChunk(task=self._spec.task, index=self._index, text="", done=True, usage=usage)
         chunk = StreamChunk(task=self._spec.task, index=self._index, text=event.text)
+        self._text.append(event.text)
         self._index += 1
         return chunk
 
@@ -618,6 +654,9 @@ class _ChunkStream:
         self._finished = True
         _close(self._source)
         self._row("ok", None)
+        s = self._served
+        self._capture(CallUsage(provider=s.provider, model=s.id, latency_ms=_ms(self._rt.clock() - self._started_at),
+                                fallback_used=s.id != self._spec.model, trace_id=self._trace))
 
     def __del__(self) -> None:
         try:
@@ -665,7 +704,7 @@ def stream(request: GenerateRequest) -> Iterator[StreamChunk]:
                      gated.level, trace, None, skip_ok=True)
     source, first = outcome.value
     return _ChunkStream(rt, spec, gated.level, trace, started_at, deadline, outcome.served_by,
-                        outcome.attempts[-1].attempt, source, first)
+                        outcome.attempts[-1].attempt, source, first, request)
 
 
 # -- the rest ------------------------------------------------------------------------------------
@@ -701,20 +740,20 @@ def health() -> ModuleHealth:
 
 def recordings(since=None, limit: int = 1000):
     """Recorded calls, newest first, already redacted."""
-    from modules.inference import recording_store
-    return recording_store.store().list(since, limit)
+    return runtime().recording_store.list(since, limit)
 
 
 def purge_recordings(now=None) -> int:
     """Delete recordings past the retention window; runs whatever the recording setting."""
     from datetime import UTC, datetime
 
-    from modules.inference import recording_store
+    from modules.inference.recording_store import retention_cutoff
+    rt = runtime()
     moment = now or datetime.now(UTC)
-    days = runtime().settings.recording_retention_days
-    return recording_store.store().purge(recording_store.retention_cutoff(moment, days))
+    return rt.recording_store.purge(retention_cutoff(moment, rt.settings.recording_retention_days))
 
 
 def recording_stats():
     """Queue, stored and dropped counts of this process's recorder."""
     return runtime().recorder.stats()
+

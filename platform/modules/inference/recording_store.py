@@ -15,7 +15,6 @@ from sqlalchemy import Engine, create_engine
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from kernel.config import get_settings
 from kernel.data_levels import DATA_LEVELS, DataLevel
 from modules.inference.contract import CallUsage, Message, Operation, Provider, Recording
 
@@ -222,34 +221,10 @@ def retention_cutoff(now: datetime, days: int = KEPT_DAYS) -> datetime:
     return now - timedelta(days=days)
 
 
-_store: RecordingStore | None = None
-_store_lock = threading.Lock()
-
-
-def store() -> RecordingStore:
-    """The recording store of this process: built once from the inference settings."""
-    global _store
-    with _store_lock:
-        if _store is None:
-            settings = get_settings()
-            inf = settings.inference
-            if inf.recording_store == "sql":
-                _store = SqlRecordingStore(statement_timeout_ms=inf.recording_statement_timeout_ms,
-                                           database_url=settings.database_url)
-            else:
-                _store = MemoryRecordingStore()
-        return _store
-
-
-def use_store(replacement: RecordingStore) -> None:
-    """Substitute the store (tests and a deployment without a database)."""
-    global _store
-    with _store_lock:
-        _store = replacement
-
-
-def reset_store() -> None:
-    """Forget the built store so the next `store()` builds a fresh one (tests)."""
-    global _store
-    with _store_lock:
-        _store = None
+def build_store(settings) -> RecordingStore:
+    """The recording store the settings ask for. No I/O: the engine connects on first use."""
+    inf = settings.inference
+    if inf.recording_store == "sql":
+        return SqlRecordingStore(statement_timeout_ms=inf.recording_statement_timeout_ms,
+                                 database_url=settings.database_url)
+    return MemoryRecordingStore()
