@@ -191,6 +191,15 @@ def test_split_status_follows_article_50_and_cites_only_when_active():
     assert cited.evidence.article == "50" and cited.evidence.version == "v7"
 
 
+def test_stricter_status_wins_when_article_50_is_to_confirm():
+    cat = cat_with()                                  # article 50 not confirmed: to_confirm
+    assert citations.citation_state(RID, cat).status == "to_confirm"
+    cat.integrity[SPLIT]["status"] = "active"
+    signal = split_purchase_check([purchase(1, 600), purchase(2, 600)], cat).signals[0]
+    assert signal.status == "to_confirm" and "to_confirm" in signal.flags
+    assert signal.evidence.article is None and signal.evidence.version is None
+
+
 def test_category_from_title_flag_is_carried():
     signal = split_purchase_check([purchase(1, 600, category_from_title=True), purchase(2, 600)], cat_with()).signals[0]
     assert "category_from_title" in signal.flags

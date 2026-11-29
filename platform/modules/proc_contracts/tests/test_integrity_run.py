@@ -148,6 +148,19 @@ def test_low_offer_reasons():
     assert c.signals == 0 and c.evaluated == 0 and result.alerts == []
 
 
+def test_proposed_link_gives_no_confirmed_estimate():
+    obj = f"{WORKS} alpha bravo charlie 1"
+    plan = [line(1, obj, kdt=100, kind="tender")]
+    lots = [tender(7, amount=10000, obj=obj)]
+    assert pm.similarity(obj, obj) >= 0.4
+    from modules.proc_contracts import service
+    [match] = service.match_plan(InMemoryRepository(lots, plan)).tenders
+    assert (match.status, match.decided_by_person, match.plan_n) == ("proposed", False, 1)
+    result, _ = run(lots=lots, plan=plan)                    # no link decision: the proposal is not a person's word
+    assert result.alerts == [] and cov(result, LOW).signals == 0
+    assert cov(result, LOW).not_evaluated == {"no_confirmed_estimate": 1}
+
+
 def test_a_partial_sum_is_never_compared():
     lots = [tender(7, amount=1000, index=1), tender(7, "unsuccessful", amount=None, index=2)]
     result, _ = run(lots=lots, plan=LOW_PLAN, links=[(7, 1)])

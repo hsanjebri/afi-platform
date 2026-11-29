@@ -72,6 +72,40 @@ def test_integrity_row_resolves_when_signal_is_gone():
     assert report.integrity_active == 0 and row.status == "resolved"
 
 
+def test_inactive_integrity_rule_resolves_its_stored_rows_at_the_next_sync(tmp_path, monkeypatch):
+    repo = repo_with_split()
+    sync_alerts(day(0), repo)
+    (row,) = [s for s in repo.list_stored_alerts() if s.family == "integrity"]
+    assert row.status == "new"
+    path = tmp_path / "rules.yaml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    for entry in data["integrity"]:
+        entry["status"] = "inactive_until_afi_note"
+    path.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    get_settings.cache_clear()
+    report = sync_alerts(day(1), repo)
+    (row,) = [s for s in repo.list_stored_alerts() if s.family == "integrity"]
+    assert report.integrity_error is None and report.integrity_active == 0 and row.status == "resolved"
+    assert repo.alert_history(row.id)[-1].note == "Signal d'intégrité plus constaté : clos."
+    view = integrity_view(day(1), repo)
+    assert {c.rule_id: c.not_evaluated for c in view.coverage}[RULES[0]] == {"rule_inactive": 2}
+
+
+def test_split_anchor_change_resolves_the_old_row_and_raises_a_new_one():
+    repo = repo_with_split()
+    sync_alerts(day(0), repo)
+    (old,) = [s for s in repo.list_stored_alerts() if s.family == "integrity"]
+    assert old.lot_id == "consultation-1"
+    repo.plan = [*repo.plan, PlanItem(id="consultation-3", n=3, kind="consultation", object=f"{WORKS} alpha bravo charlie 3",
+                                      estimated_cost_kdt=0.6, planned={"launch": "2026-01"})]
+    report = sync_alerts(day(1), repo)
+    rows = {s.lot_id: s for s in repo.list_stored_alerts() if s.family == "integrity"}
+    assert set(rows) == {"consultation-1", "consultation-3"}
+    assert rows["consultation-1"].status == "resolved" and rows["consultation-3"].status == "new"
+    assert repo.alert_history(rows["consultation-1"].id)[-1].note == "Signal d'intégrité plus constaté : clos."
+    assert report.resolved == 1 and report.raised == 1 and report.integrity_active == 1
+
+
 def test_integrity_failure_leaves_deadlines_and_integrity_rows_untouched(monkeypatch):
     repo = repo_with_split()
     sync_alerts(day(0), repo)

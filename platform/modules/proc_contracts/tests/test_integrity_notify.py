@@ -90,3 +90,27 @@ def test_deadline_text_is_unchanged():
         "Information interne AFI : ce message ne décide rien."])
     assert notify.alert_text(a, BASE) == expected
     assert notify.alert_text(a, BASE, "raised") == expected
+
+
+def test_integrity_text_is_exactly_the_whitelisted_string():
+    repo = InMemoryRepository([])
+    sync_alerts(day(0), repo, extra=[
+        integrity(subject="consultation-1234", message=f"{TITLE} {NAME} 300000"),
+        integrity(subject="11.2", n=11, lot_label="AO 11, lot 2", milestone="integrity_low_offer",
+                  rule_id="integrity_abnormally_low_offer", message=f"{TITLE} {NAME} 300000")])
+    by_lot = {s.lot_id: s for s in list_stored_alerts(repo=repo, family="integrity")}
+    footer = "Information interne AFI : signal à examiner, pas une accusation ; ce message ne décide rien."
+    link = f"{BASE}/fr/rassed/alerts/integrite"
+
+    def expected(title, what, rule):
+        return "\n".join([f"Rassed · {title}", what, rule, link, footer])
+
+    plan_line = notify.alert_text(by_lot["consultation-1234"], BASE, "raised")
+    assert plan_line == expected("Signal d'intégrité à examiner",
+                                 "Plan, ligne 7 : fractionnement possible (seuil bas)", "Règle recommandation, à confirmer")
+    tender = notify.alert_text(by_lot["11.2"], BASE, "raised")
+    assert tender == expected("Signal d'intégrité à examiner", "AO 11, lot 2 : offre anormalement basse",
+                              "Règle recommandation, à confirmer")
+    changed = notify.alert_text(by_lot["11.2"], BASE, "evidence_changed")
+    assert changed == expected("Signal d'intégrité à examiner (mis à jour)", "AO 11, lot 2 : offre anormalement basse",
+                               "Règle recommandation, à confirmer")
