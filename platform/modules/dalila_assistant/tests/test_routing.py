@@ -4,8 +4,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from modules.dalila_assistant import routing
+from modules.dalila_assistant import place_names, routing
 from modules.dalila_assistant.routes.base import AssistantState, RouteCall
+from modules.dalila_assistant.tests.assistant_helpers import FakePlaceNames
 from modules.dalila_semantic import contract as dalila_semantic
 from modules.dalila_tools import contract as tools
 
@@ -85,6 +86,15 @@ def catalogue(monkeypatch):
     fake = FakeTools()
     monkeypatch.setattr(routing, "tools", fake)
     return fake
+
+
+@pytest.fixture(autouse=True)
+def place_data(monkeypatch):
+    fake = FakePlaceNames()
+    monkeypatch.setattr(place_names, "tools", fake)
+    place_names.reset()
+    yield fake
+    place_names.reset()
 
 
 def state(**fields) -> AssistantState:
@@ -311,3 +321,61 @@ def test_equipment_carries_its_features_text(calls):
 
 def test_query_is_the_text_given(calls):
     assert route_of("quels documents faut-il ?").query == "quels documents faut-il ?"
+
+
+# --- zones named by place name when the ontology maps nothing ------------------------------------------------------
+
+@pytest.fixture
+def no_ontology(calls):
+    calls["result"]["value"] = mapping(status="unavailable", matched=[])
+    return calls
+
+
+def test_a_zone_named_by_its_own_name_is_found_without_the_ontology(no_ontology):
+    call = route_of("Quels lots dans la zone Ghannouch ?")
+    assert (call.route, call.zone_code) == ("zone_facts", 71)
+    assert route_of("Quels lots dans la Zone synthétique A ?").zone_code == 1
+    assert route_of("ما هي القطع في منطقة C SYNTH-SENTINEL").zone_code == 3
+
+
+def test_a_zone_named_when_the_ontology_matches_no_zone(calls):
+    calls["result"]["value"] = mapping(matched=[concept(None, "textile")])
+    assert route_of("Quels lots dans la zone Ghannouch ?").zone_code == 71
+
+
+def test_the_ontology_zone_still_wins_when_it_has_one(calls):
+    assert route_of("Quels lots dans la zone Ghannouch ?").zone_code == 12
+
+
+def test_a_governorate_with_one_zone_is_that_zone(no_ontology):
+    assert route_of("Quels lots dans la zone de Gabès ?").zone_code == 71
+
+
+def test_a_governorate_with_several_zones_asks_which(no_ontology):
+    question = routing.classify("Quels lots dans la zone de Kasserine ?", None, state(), None)
+    assert isinstance(question, routing.ZoneQuestion)
+    assert (question.reason, question.outcome) == ("choose_zone", "needs_input")
+    assert [zone.code for zone in question.zones] == [61, 62]
+    assert "Kasserine" in question.code_text["fr"] and "القصرين" in question.code_text["ar"]
+    assert "61" not in question.code_text["fr"]
+
+
+def test_arabic_and_arabizi_governorates_ask_which_zone(no_ontology):
+    arabic = routing.classify("ما هي القطع في منطقة القصرين", None, state(), None)
+    assert isinstance(arabic, routing.ZoneQuestion) and [z.code for z in arabic.zones] == [61, 62]
+    arabizi = routing.classify("chnowa fama fi mante9a 9asrine", "شنوا فاما fi mante9a 9asrine", state(), None)
+    assert isinstance(arabizi, routing.ZoneQuestion) and [z.code for z in arabizi.zones] == [61, 62]
+
+
+def test_a_governorate_without_a_zone_says_so(no_ontology):
+    question = routing.classify("Quels lots dans la zone du Kef ?", None, state(), None)
+    assert isinstance(question, routing.ZoneQuestion) and question.reason == "no_zone" and question.zones == ()
+
+
+def test_an_unknown_name_is_no_named_zone(no_ontology):
+    assert route_of("parle-moi de la zone de Narnia").zone_code is None
+    assert route_of("parle-moi de la zone de Narnia", focus_zone_code=FOCUS_ZONE).zone_code == FOCUS_ZONE
+
+
+def test_a_governorate_is_not_a_zone_for_routes_without_one(no_ontology):
+    assert route_of("n7eb 5000 m2 f Kasserine").route == "find_land"

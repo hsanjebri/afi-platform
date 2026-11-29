@@ -20,14 +20,15 @@ import secrets
 
 from modules.agent import contract as agent
 from modules.agent.contract import AgentRequest
-from modules.dalila_assistant import gate, languages, memory, references, routes, routing, safety, scope, spec
+from modules.dalila_assistant import (
+    gate, languages, memory, place_names, references, routes, routing, safety, scope, spec)
 from modules.dalila_assistant.models import (
     AssistantReply, AssistantRequest, ItemBlock, Outcome, RouteName, Script)
 from modules.dalila_assistant.routes import find_land
 from modules.dalila_assistant.routes.base import (
     AssistantState, RouteCall, RouteContext, RouteDefinition, RouteResult)
 from modules.dalila_conversation import contract as conversation
-from modules.dalila_conversation.contract import RESTART_KEY, ChoiceOption, Lang
+from modules.dalila_conversation.contract import LANGUAGES, RESTART_KEY, ChoiceOption, Lang
 from modules.dalila_tools.contract import TOOL_LEVEL
 
 log = logging.getLogger("dalila_assistant")
@@ -80,6 +81,12 @@ def zone_shortcut() -> ChoiceOption:
     return ChoiceOption(key=RESTART_KEY, labels=dict(ZONE_LABELS), value=None)
 
 
+def zone_choice(zone: place_names.ZoneName) -> ChoiceOption:
+    """A button named after one zone, in every language; the key carries the zone code, the label never does."""
+    return ChoiceOption(key=f"{place_names.ZONE_CHOICE_PREFIX}{zone.code}", value=zone.code,
+                        labels={lang: place_names.zone_label(zone, lang) for lang in LANGUAGES})
+
+
 def _script_of(language: Lang) -> Script:
     return "arabic" if language == "ar" else "latin"
 
@@ -119,6 +126,8 @@ def forget(device_id: str, conversation_id: str) -> None:
 
 def _turn(request: AssistantRequest, state: AssistantState,
           conversation_id: str) -> tuple[AssistantReply, AssistantState]:
+    if request.choice is not None and request.choice.startswith(place_names.ZONE_CHOICE_PREFIX):
+        return _zone_button_turn(request, state, conversation_id)
     if request.choice is not None:
         language = request.language or state.language
         call = routing.classify("", None, state, request.choice)
@@ -157,6 +166,12 @@ def _turn(request: AssistantRequest, state: AssistantState,
                                 [find_land_shortcut()])
             return reply, turn_state.model_copy(update={"last_route": "off_topic"})
         routed = _call_for(chosen, redacted, resolved.arabic_text, state)
+    if isinstance(routed, routing.ZoneQuestion):
+        # a governorate with several zones (or none): the zones as buttons, or the guided search
+        buttons = [zone_choice(zone) for zone in routed.zones] or [find_land_shortcut()]
+        reply = _code_reply(conversation_id, routed.route, routed.outcome, routed.code_text[language], language,
+                            buttons)
+        return reply, turn_state.model_copy(update={"last_route": routed.route})
     if isinstance(routed, routing.LotQuestion):
         # a typed lot number code cannot map to one lot: ask, with the lot number the visitor typed
         shortcut = [zone_shortcut()] if routed.reason in ("need_zone", "ambiguous_lot") else []
@@ -166,11 +181,30 @@ def _turn(request: AssistantRequest, state: AssistantState,
     return _run(request, turn_state, conversation_id, routed, resolved, redacted=redacted)
 
 
+def _zone_button_turn(request: AssistantRequest, state: AssistantState,
+                      conversation_id: str) -> tuple[AssistantReply, AssistantState]:
+    """A zone button: the question « which lots are in <zone> ? » for that zone; an unknown zone asks again."""
+    language = request.language or state.language
+    code = request.choice[len(place_names.ZONE_CHOICE_PREFIX):] if request.choice else ""
+    zone = place_names.zone_by_code(int(code)) if code.isdigit() else None
+    if zone is None:
+        reply = _code_reply(conversation_id, "unclear", "needs_input", REPHRASE[language], language,
+                            [find_land_shortcut()])
+        return reply, state.model_copy(update={"last_route": "unclear"})
+    question = place_names.zone_question(place_names.zone_label(zone, language), language)
+    call = RouteCall(route="zone_facts", zone_code=zone.code, query=question)
+    resolved = languages.Resolved(reply_language=language, script=_script_of(language), grounding_language=language)
+    turn_state = state.model_copy(update={"language": language, "script": resolved.script})
+    return _run(request, turn_state, conversation_id, call, resolved, redacted=None)
+
+
 def _call_for(route: RouteName, text: str, arabic_text: str | None,
-              state: AssistantState) -> RouteCall | routing.LotQuestion:
+              state: AssistantState) -> RouteCall | routing.LotQuestion | routing.ZoneQuestion:
     """The parameters of a route the model picked, read by the same code as the router's (one zone mapping)."""
     numbers = routing.lot_numbers(text) or (routing.lot_numbers(arabic_text) if arabic_text else ())
-    named = routing.named_zone(text) if route in routing.ZONE_ROUTES or numbers else None
+    named = routing.zone_named(text, arabic_text, route) if route in routing.ZONE_ROUTES or numbers else None
+    if isinstance(named, routing.ZoneQuestion):
+        return named
     zone = named if route in routing.ZONE_ROUTES and named is not None else state.focus_zone_code
     lots: tuple[int, ...] = ()
     if numbers:

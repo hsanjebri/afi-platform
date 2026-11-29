@@ -38,6 +38,8 @@
       accept: "Accepter",
       decline: "Refuser",
       errorVoice: "La voix n'est pas disponible pour le moment. Vous pouvez écrire votre question.",
+      voiceUnavailable: "La voix n'est pas disponible pour le moment ; écrivez votre question.",
+      micHint: "Maintenez le bouton pour parler",
     },
     ar: {
       launcher: "اطرح سؤالاً",
@@ -55,6 +57,8 @@
       accept: "أوافق",
       decline: "أرفض",
       errorVoice: "الصوت غير متاح حالياً. يمكنك كتابة سؤالك.",
+      voiceUnavailable: "الصوت غير متاح حالياً؛ اكتب سؤالك.",
+      micHint: "اضغط مطولاً على الزر للتحدث",
     },
     en: {
       launcher: "Ask a question",
@@ -72,13 +76,18 @@
       accept: "Accept",
       decline: "Decline",
       errorVoice: "Voice is not available right now. You can type your question.",
+      voiceUnavailable: "Voice is not available right now; please type your question.",
+      micHint: "Hold the button to speak",
     },
   };
 
   var CSS = [
     ":host{all:initial;display:block;}",
     "*{box-sizing:border-box;}",
-    ".dw-root{font:14px/1.45 system-ui,-apple-system,'Segoe UI',Roboto,Arial,sans-serif;color:#1b2330;}",
+    ".dw-root{all:initial;display:block;font-family:system-ui,-apple-system,'Segoe UI',Roboto,Arial,sans-serif;font-size:14px;font-style:normal;font-weight:400;line-height:1.45;letter-spacing:normal;word-spacing:normal;text-transform:none;text-align:start;white-space:normal;color:#1b2330;direction:ltr;}",
+    ".dw-root[dir='rtl']{direction:rtl;}",
+    ".dw-hint{padding:0 10px;color:#4a5565;font-size:13px;}",
+    ".dw-hint:empty{display:none;}",
     ".dw-launcher{display:block;margin:0;padding:10px 16px;border:0;border-radius:24px;background:#0f5f4a;color:#fff;font:inherit;font-weight:600;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.25);}",
     ".dw-launcher:focus-visible,.dw-send:focus-visible,.dw-close:focus-visible,.dw-followup:focus-visible{outline:2px solid #f5a623;outline-offset:2px;}",
     ".dw-panel{display:flex;flex-direction:column;width:340px;max-width:calc(100vw - 32px);height:460px;max-height:calc(100vh - 96px);margin-bottom:8px;background:#fff;border:1px solid #cfd6df;border-radius:12px;box-shadow:0 6px 24px rgba(0,0,0,.25);overflow:hidden;}",
@@ -296,6 +305,11 @@
         ["width", "auto"],
         ["height", "auto"],
         ["visibility", "visible"],
+        ["letter-spacing", "normal"],
+        ["word-spacing", "normal"],
+        ["text-transform", "none"],
+        ["white-space", "normal"],
+        ["text-align", "start"],
       ];
       for (var i = 0; i < wanted.length; i++) {
         var name = wanted[i][0];
@@ -323,6 +337,8 @@
     messages.setAttribute("aria-live", "polite");
     var error = el("div", "dw-error");
     error.setAttribute("role", "alert");
+    var hint = el("div", "dw-hint");
+    hint.setAttribute("role", "status");
     var form = el("form", "dw-form");
     var input = el("input", "dw-input");
     input.setAttribute("type", "text");
@@ -376,6 +392,7 @@
     panel.appendChild(header);
     panel.appendChild(messages);
     panel.appendChild(error);
+    panel.appendChild(hint);
     if (consent) panel.appendChild(consent);
     panel.appendChild(form);
     wrap.appendChild(panel);
@@ -389,6 +406,7 @@
         if (entry[2]) entry[0].setAttribute(entry[2], label(entry[1]));
         else entry[0].textContent = label(entry[1]);
       }
+      wrap.setAttribute("dir", dir);
       panel.setAttribute("dir", dir);
       panel.setAttribute("lang", context.language);
       launcher.setAttribute("dir", dir);
@@ -402,6 +420,9 @@
 
     function showError(key) {
       error.textContent = key ? label(key) : "";
+    }
+    function showHint(key) {
+      hint.textContent = key ? label(key) : "";
     }
     function setBusy(value) {
       busy = value;
@@ -564,6 +585,7 @@
       held = true;
       mic.setAttribute("data-recording", "true");
       showError(null);
+      showHint(null);
       new Promise(function (resolve) {
         resolve(navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } }));
       })
@@ -581,10 +603,17 @@
           recorder = current;
           if (!held) stopRecording(); // released before the microphone opened
         })
-        .catch(function () {
+        .catch(function (failure) {
           held = false;
           mic.setAttribute("data-recording", "false");
-          showError("errorVoice");
+          var name = failure && failure.name;
+          var missing =
+            typeof navigator === "undefined" ||
+            !navigator.mediaDevices ||
+            name === "NotFoundError" ||
+            name === "NotAllowedError" ||
+            name === "NotReadableError";
+          showError(missing ? "voiceUnavailable" : "errorVoice");
         });
     }
 
@@ -626,6 +655,7 @@
         .then(function (response) {
           clearTimeout(timer);
           if (response.status === 429) throw new Error("rate");
+          if (response.status === 503) throw new Error("unavailable");
           if (!response.ok) throw new Error("voice");
           return response.json();
         })
@@ -638,7 +668,8 @@
         })
         .catch(function (failure) {
           clearTimeout(timer);
-          showError(failure && failure.message === "rate" ? "errorRate" : "errorVoice");
+          var reason = failure && failure.message;
+          showError(reason === "rate" ? "errorRate" : reason === "unavailable" ? "voiceUnavailable" : "errorVoice");
         })
         .then(function () {
           setBusy(false);
@@ -688,6 +719,7 @@
       accept.addEventListener("click", function () {
         voiceConsent = true;
         consent.setAttribute("data-open", "false");
+        showHint("micHint");
       });
       decline.addEventListener("click", function () {
         consent.setAttribute("data-open", "false");

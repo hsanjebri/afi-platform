@@ -88,7 +88,7 @@ export interface AssistantRequestBody {
   channel: "web";
 }
 
-const ROUTES: readonly string[] = [
+export const ROUTES: readonly string[] = [
   "find_land",
   "guided_choice",
   "zone_facts",
@@ -100,9 +100,10 @@ const ROUTES: readonly string[] = [
   "knowledge",
   "incentives",
   "study",
+  "off_topic",
   "unclear",
 ];
-const OUTCOMES: readonly string[] = [
+export const OUTCOMES: readonly string[] = [
   "answered",
   "code_answer",
   "guided",

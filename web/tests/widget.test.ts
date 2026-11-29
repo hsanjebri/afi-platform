@@ -308,6 +308,26 @@ describe("host element", () => {
     ["visibility", "visible"],
   ];
 
+  it("the stylesheet resets the inherited text properties on the widget root", () => {
+    const css = allElements(load().shadow()).filter((n) => n.tagName === "style")[0]!.textContent;
+    const rule = css.slice(css.indexOf(".dw-root{"), css.indexOf("}", css.indexOf(".dw-root{")));
+    for (const piece of ["all:initial", "letter-spacing:normal", "word-spacing:normal", "text-transform:none", "text-align:start", "white-space:normal", "line-height:", "font-family:", "font-size:", "font-style:", "font-weight:", "color:", "direction:"]) {
+      expect(rule).toContain(piece);
+    }
+  });
+
+  it("the host pins letter and word spacing against the page", () => {
+    const widget = load();
+    const host = widget.host();
+    host.style.setProperty("letter-spacing", "6px");
+    host.style.setProperty("word-spacing", "9px");
+    widget.flushObservers();
+    for (const [name, value] of [["letter-spacing", "normal"], ["word-spacing", "normal"]]) {
+      expect(host.style.getPropertyValue(name!)).toBe(value);
+      expect(host.style.getPropertyPriority(name!)).toBe("important");
+    }
+  });
+
   it("host_style_restored_after_page_changes_it", () => {
     const widget = load();
     const host = widget.host();
@@ -480,7 +500,7 @@ describe("citations", () => {
 describe("voice", () => {
   const SPOKEN = { heard: "où sont les lots", answer: { ...ANSWER, conversation_id: CONVERSATION }, audio_b64: "QUJD", audio_mime: "audio/mpeg" };
 
-  function voice(fetch?: FetchImpl, media: { deny?: boolean; sampleRate?: number } = {}): Loaded {
+  function voice(fetch?: FetchImpl, media: { deny?: boolean; denyName?: string; sampleRate?: number } = {}): Loaded {
     return loadWidget({ attributes: ATTRS, fetch, media });
   }
   function press(widget: Loaded): void {
@@ -691,5 +711,31 @@ describe("voice", () => {
     await consented(widget);
     await talk(widget);
     expect(find(widget.shadow(), "dw-error").textContent).toBe("Trop de questions, réessayez dans quelques instants.");
+  });
+
+  it("shows a hint right after consent", async () => {
+    const widget = voice(async () => jsonResponse(SPOKEN));
+    expect(find(widget.shadow(), "dw-hint").textContent).toBe("");
+    await consented(widget);
+    expect(find(widget.shadow(), "dw-hint").textContent).toBe("Maintenez le bouton pour parler");
+    expect(find(widget.shadow(), "dw-error").textContent).toBe("");
+  });
+
+  it.each(["NotFoundError", "NotAllowedError", "NotReadableError"])("%s on the first press shows the unavailable message", async (denyName) => {
+    const widget = voice(async () => jsonResponse(SPOKEN), { deny: true, denyName });
+    await consented(widget);
+    press(widget);
+    await widget.settle();
+    expect(find(widget.shadow(), "dw-error").textContent).toBe("La voix n'est pas disponible pour le moment ; écrivez votre question.");
+    expect(find(widget.shadow(), "dw-hint").textContent).toBe("");
+  });
+
+  it("a 503 from the spoken route shows the unavailable message and typing keeps working", async () => {
+    const widget = voice(async (url) => (url.includes("/spoken") ? jsonResponse({ error: "x" }, 503) : jsonResponse(ANSWER)));
+    await consented(widget);
+    await talk(widget);
+    expect(find(widget.shadow(), "dw-error").textContent).toBe("La voix n'est pas disponible pour le moment ; écrivez votre question.");
+    await ask(widget, "typed");
+    expect(findAll(widget.shadow(), "dw-bot")).toHaveLength(1);
   });
 });

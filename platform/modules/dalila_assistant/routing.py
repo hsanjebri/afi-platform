@@ -18,19 +18,20 @@ Parameters:
 - `features_text` (the redacted text) for `equipment`.
 """
 import re
-import unicodedata
 from functools import cache
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from modules.dalila_assistant import place_names
 from modules.dalila_assistant.models import MAX_FOCUS_LOTS, RouteName
+from modules.dalila_assistant.place_names import WORD as _WORD
+from modules.dalila_assistant.place_names import normalize, variants as _variants  # noqa: F401 - re-exported
 from modules.dalila_assistant.routes.base import AssistantState, RouteCall
 from modules.dalila_assistant.routes.place_fields import lot_number_key
 from modules.dalila_conversation.contract import Lang
 from modules.dalila_semantic import contract as dalila_semantic
 from modules.dalila_tools import contract as tools
-from modules.language import contract as language
 
 FamilyRoute = Literal["study", "incentives", "activity", "equipment", "knowledge", "compare_lots", "next_lot",
                       "lot_facts", "zone_facts", "find_land"]
@@ -151,25 +152,6 @@ _LOT = re.compile(
     r"(" + _NUMBER + r"(?:\s*(?:,|et|and|und|ve|و|w|&|-)\s*" + _NUMBER + r")*)",
     re.UNICODE)
 _NUMBER_TOKEN = re.compile(r"[a-z]?\d+[a-z]?", re.UNICODE)
-_ARABIC_PREFIXES = ("وال", "بال", "فال", "كال", "لل", "ال", "و", "ف", "ب", "ل")
-_WORD = re.compile(r"\w+", re.UNICODE)
-
-
-def normalize(text: str) -> str:
-    """NFKC, Arabic letter folding, no accents, casefold, apostrophes as spaces."""
-    folded = language.normalize_arabic(text)
-    stripped = "".join(c for c in unicodedata.normalize("NFKD", folded) if unicodedata.category(c) != "Mn")
-    return unicodedata.normalize("NFC", stripped).casefold().replace("'", " ").replace("’", " ")
-
-
-def _variants(token: str) -> frozenset[str]:
-    """A token and its forms without one Arabic clitic prefix, or without a Latin plural « s »."""
-    forms = {token}
-    if any("؀" <= c <= "ۿ" for c in token):
-        forms.update(token[len(p):] for p in _ARABIC_PREFIXES if token.startswith(p) and len(token) - len(p) >= 2)
-    elif len(token) > 3 and token.endswith("s"):
-        forms.add(token[:-1])
-    return frozenset(forms)
 
 
 @cache
@@ -351,18 +333,68 @@ def named_zone(text: str) -> int | None:
     return None
 
 
-def zone_code(text: str, state: AssistantState) -> int | None:
-    """The first mapped concept carrying a zone code (one `map_concepts` call), else the focus zone."""
-    named = named_zone(text)
-    return named if named is not None else state.focus_zone_code
+ZoneQuestionReason = Literal["choose_zone", "no_zone"]
+
+ZONE_QUESTION_TEXT: dict[ZoneQuestionReason, dict[Lang, str]] = {
+    "choose_zone": {
+        "fr": "Il y a plusieurs zones à {place}. Laquelle vous intéresse ?",
+        "ar": "توجد عدة مناطق في {place}. أيّها تهمّكم؟",
+        "en": "There are several zones in {place}. Which one are you interested in?",
+        "de": "Es gibt mehrere Gebiete in {place}. Welches interessiert Sie?",
+        "tr": "{place} içinde birkaç bölge var. Hangisi ilginizi çekiyor?",
+    },
+    "no_zone": {
+        "fr": "Je ne trouve aucune zone avec des lots à {place}. Lancez la recherche guidée pour voir les "
+              "autres gouvernorats.",
+        "ar": "لم أجد أي منطقة بها قطع في {place}. ابدأوا البحث الموجّه لرؤية الولايات الأخرى.",
+        "en": "I cannot find any zone with lots in {place}. Start the guided search to see the other governorates.",
+        "de": "Ich finde kein Gebiet mit Grundstücken in {place}. Starten Sie die geführte Suche für die anderen "
+              "Gouvernorate.",
+        "tr": "{place} içinde arsası olan bir bölge bulamadım. Diğer vilayetler için rehberli aramayı başlatın.",
+    },
+}
+
+
+class ZoneQuestion(BaseModel):
+    """A governorate named where a zone is expected, with several zones or none: the turn asks instead of running
+    a route. `zones` are the governorate's zones (the buttons); no database id is in any text."""
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    route: RouteName
+    reason: ZoneQuestionReason
+    outcome: Literal["needs_input"] = "needs_input"
+    code_text: dict[Lang, str]
+    zones: tuple[place_names.ZoneName, ...] = ()
+
+
+def _zone_question(route: RouteName, place: place_names.PlaceMatch) -> ZoneQuestion:
+    reason: ZoneQuestionReason = "choose_zone" if place.zones else "no_zone"
+    texts = {lang: text.format(place=place_names.governorate_label(place, lang) or text)
+             for lang, text in ZONE_QUESTION_TEXT[reason].items()}
+    return ZoneQuestion(route=route, reason=reason, code_text=texts, zones=place.zones)
+
+
+def zone_named(text: str, arabic_text: str | None, route: RouteName) -> int | ZoneQuestion | None:
+    """The zone the visitor named: the ontology's first (one `map_concepts` call), else the zone or governorate
+    name found by code (`place_names`). A governorate gives its zone when it has exactly one, else the question."""
+    mapped = named_zone(text)
+    if mapped is not None:
+        return mapped
+    place = place_names.find(text, arabic_text)
+    if place is None:
+        return None
+    if place.kind == "zone" or len(place.zones) == 1:
+        return place.zones[0].code
+    return _zone_question(route, place)
 
 
 def classify(text: str, arabic_text: str | None, state: AssistantState,
-             choice: str | None) -> RouteCall | LotQuestion | Literal["uncertain"]:
+             choice: str | None) -> RouteCall | LotQuestion | ZoneQuestion | Literal["uncertain"]:
     """The route and parameters for one turn, from code alone; "uncertain" when no family matched.
 
     Typed lot numbers become database ids in `RouteCall.lot_ids`; when they cannot, the `LotQuestion` is the turn's
-    answer (needs_input, or unavailable on a data failure)."""
+    answer (needs_input, or unavailable on a data failure). A governorate named where a zone is expected, with
+    several zones or none, is a `ZoneQuestion`."""
     if choice is not None:
         return RouteCall(route="guided_choice", zone_code=state.focus_zone_code)
     if not text or not text.strip():
@@ -371,7 +403,9 @@ def classify(text: str, arabic_text: str | None, state: AssistantState,
     if route is None:
         return "uncertain"
     numbers = lot_numbers(text) or (lot_numbers(arabic_text) if arabic_text else ())
-    named = named_zone(text) if route in ZONE_ROUTES or numbers else None
+    named = zone_named(text, arabic_text, route) if route in ZONE_ROUTES or numbers else None
+    if isinstance(named, ZoneQuestion):
+        return named
     zone = (named if named is not None else state.focus_zone_code) if route in ZONE_ROUTES else state.focus_zone_code
     lots: tuple[int, ...] = ()
     if numbers:

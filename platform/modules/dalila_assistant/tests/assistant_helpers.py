@@ -1,11 +1,13 @@
 """Fakes for the service tests: a recording model port, the guided flow, the place, activity, knowledge and
 equipment reads, and an in-memory store. Every other module is reached through its contract, patched here."""
+from collections.abc import Iterator
 from decimal import Decimal
+from types import SimpleNamespace
 
 import pytest
 
 from modules.dalila_activities.contract import ActivityAnswer, Citation as ZoneCitation
-from modules.dalila_assistant import memory
+from modules.dalila_assistant import memory, place_names
 from modules.dalila_assistant.routes import activity, places
 from modules.dalila_assistant.store import MemoryAssistantStore
 from modules.dalila_assistant.tests.test_route_activity import vocabulary
@@ -108,13 +110,46 @@ class Tools(PlaceTools):
     """The place reads plus `zone_lots`, with AFI's lot numbers; zone sheets for equipment come from the same set."""
 
     def __init__(self, **kw):
-        super().__init__(zones=(ZONE, ACTIVITY_ZONE), lots=LISTED, numbers=dict(NUMBERS), **kw)
+        super().__init__(zones=(ZONE, ACTIVITY_ZONE, 1, 3, 4, 61, 62, 71), lots=LISTED, numbers=dict(NUMBERS), **kw)
 
     def zone_lots(self, *, zone_code):
         raise dalila_tools.SubjectNotFound("not_found")
 
     def governorate_names(self):
         return {}
+
+
+# governorate code -> (French name, Arabic name, zones as (code, French name, Arabic name)); Kasserine has two zones,
+# Gabès one, Le Kef none, Synthville three
+PLACES = {
+    9: ("Kasserine", "القصرين", [(61, "Zone Fériana", "منطقة فريانة"), (62, "Zone Sbeitla", "منطقة سبيطلة")]),
+    10: ("Gabès", "قابس", [(71, "Zone Ghannouch", "منطقة غنوش")]),
+    11: ("Le Kef", "الكاف", []),
+    # the repo's synthetic zones (dalila_ontology/probes/synthetic_abox.json), exact names
+    12: ("Synthville", "سينتفيل", [(1, "Zone synthétique A SYNTH-SENTINEL", "منطقة A SYNTH-SENTINEL"),
+                                   (3, "Zone synthétique C SYNTH-SENTINEL", "منطقة C SYNTH-SENTINEL"),
+                                   (4, "Zone synthétique D SYNTH-SENTINEL", "منطقة D SYNTH-SENTINEL")]),
+}
+
+
+class FakePlaceNames:
+    """The tools' name reads the place matcher uses: governorates that hold lots, their names and their zones."""
+
+    def __init__(self, places=None):
+        self.places = dict(PLACES if places is None else places)
+        self.reads = 0
+
+    def governorate_names(self):
+        return {gid: SimpleNamespace(name_fr=fr, name_ar=ar) for gid, (fr, ar, _) in self.places.items()}
+
+    def group_lots(self, *, by, governorate_id=None, **filters):
+        self.reads += 1
+        if by == "governorate":
+            return SimpleNamespace(groups=[SimpleNamespace(key=gid, lot_count=5, zone_name_fr=None, zone_name_ar=None)
+                                           for gid in self.places])
+        zones = self.places[governorate_id][2]
+        return SimpleNamespace(groups=[SimpleNamespace(key=code, lot_count=3, zone_name_fr=fr, zone_name_ar=ar)
+                                       for code, fr, ar in zones])
 
 
 def zone_concept(code: int) -> dalila_semantic.MappedConcept:
@@ -188,6 +223,7 @@ class World:
         self.semantic = Semantic()
         self.activity = ActivityTool()
         self.store = MemoryAssistantStore(clock=lambda: 0.0)
+        self.places = FakePlaceNames()
         self.guard_error: Exception | None = None
         for name in ("generate", "decide", "stream"):
             monkeypatch.setattr(inference, name, getattr(self.models, name))
@@ -198,6 +234,8 @@ class World:
             monkeypatch.setattr(dalila_tools, name, getattr(self.tools, name))
         for name in ("map_concepts", "search_knowledge", "zones_for"):
             monkeypatch.setattr(dalila_semantic, name, getattr(self.semantic, name))
+        monkeypatch.setattr(place_names, "tools", self.places)
+        place_names.reset()
         monkeypatch.setattr(activity, "check_activity", self.activity.check_activity)
         monkeypatch.setattr(activity, "load_vocabulary", vocabulary)
         monkeypatch.setattr(memory, "store", lambda: self.store)
@@ -208,7 +246,8 @@ class World:
 
 
 @pytest.fixture
-def world(monkeypatch) -> World:
-    return World(monkeypatch)
+def world(monkeypatch) -> Iterator[World]:
+    yield World(monkeypatch)
+    place_names.reset()
 
 
