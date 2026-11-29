@@ -9,7 +9,6 @@ vi.mock("@/lib/api", () => ({ apiPost: (...args: unknown[]) => apiPost(...args),
 import { invite, type InviteState } from "@/app/[locale]/(admin)/admin/actions";
 import { InviteForm, SignInLog } from "@/app/[locale]/(admin)/admin/invite-form";
 import { BUSINESS_ROLES, SIGN_IN_OUTCOMES, type SignInEvent } from "@/lib/admin";
-import type { AppLocale } from "@/i18n/routing";
 import { intlLocale } from "@/lib/format";
 import ar from "@/messages/ar.json";
 import fr from "@/messages/fr.json";
@@ -24,7 +23,7 @@ function form(email: string, roles: string[]): FormData {
   return f;
 }
 
-function render(locale: AppLocale, node: React.ReactNode): string {
+function render(locale: "fr" | "ar", node: React.ReactNode): string {
   return renderToStaticMarkup(
     <NextIntlClientProvider locale={intlLocale(locale)} messages={catalogues[locale] as never}>
       {node}
