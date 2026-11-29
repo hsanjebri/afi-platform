@@ -155,10 +155,53 @@ export function jsonResponse(body: unknown, status = 200): FakeResponse {
   return { status, ok: status >= 200 && status < 300, json: async () => body };
 }
 
+/** The JSON body a recorded call carried. */
+export function bodyJson(call: FetchCall): Record<string, unknown> {
+  return JSON.parse(call.init.body as string) as Record<string, unknown>;
+}
+
+export class FakeAudioNode {
+  onaudioprocess: ((event: { inputBuffer: { getChannelData(channel: number): Float32Array } }) => void) | null = null;
+  connected = true;
+  connect(): void {}
+  disconnect(): void {
+    this.connected = false;
+  }
+}
+
+export class FakeAudioContext {
+  static all: FakeAudioContext[] = [];
+  sampleRate = 16000;
+  state = "running";
+  destination = {};
+  node = new FakeAudioNode();
+  constructor() {
+    FakeAudioContext.all.push(this);
+  }
+  createMediaStreamSource(): FakeAudioNode {
+    return new FakeAudioNode();
+  }
+  createScriptProcessor(): FakeAudioNode {
+    return this.node;
+  }
+  async close(): Promise<void> {
+    this.state = "closed";
+  }
+}
+
+export type MediaOptions = {
+  /** Make getUserMedia reject, as when the visitor blocks the microphone. */
+  deny?: boolean;
+  /** The AudioContext's input rate. */
+  sampleRate?: number;
+};
+
 export type LoadOptions = {
   attributes?: Record<string, string>;
   fetch?: FetchImpl;
   readyState?: "loading" | "complete";
+  /** Give the page `navigator.mediaDevices`, `AudioContext` and `Audio`; without it none exist. */
+  media?: MediaOptions;
 };
 
 export type Loaded = {
@@ -177,6 +220,14 @@ export type Loaded = {
     version: string;
   };
   calls: FetchCall[];
+  /** Number of getUserMedia calls: a recording was requested. */
+  micRequests: number;
+  /** Streams whose tracks were stopped. */
+  stoppedTracks: number;
+  /** The data: URLs handed to `new Audio(...)` and played. */
+  played: string[];
+  /** Feed one buffer of microphone samples to the open recording. */
+  pushSamples(samples: number[]): void;
   warnings: unknown[][];
   defines: string[];
   timers: Map<number, () => void>;
@@ -240,6 +291,47 @@ export function loadWidget(options: LoadOptions = {}): Loaded {
     },
   };
 
+  let micRequests = 0;
+  let stoppedTracks = 0;
+  const played: string[] = [];
+  FakeAudioContext.all = [];
+  class FakeAudio {
+    constructor(readonly src: string) {}
+    play(): Promise<void> {
+      played.push(this.src);
+      return Promise.resolve();
+    }
+  }
+  const media = options.media;
+  const mediaGlobals: Record<string, unknown> = media
+    ? {
+        navigator: {
+          mediaDevices: {
+            getUserMedia: async () => {
+              micRequests += 1;
+              if (media.deny) throw new Error("denied");
+              return {
+                getTracks: () => [
+                  {
+                    stop: () => {
+                      stoppedTracks += 1;
+                    },
+                  },
+                ],
+              };
+            },
+          },
+        },
+        AudioContext: class extends FakeAudioContext {
+          constructor() {
+            super();
+            if (media?.sampleRate) this.sampleRate = media.sampleRate;
+          }
+        },
+        Audio: FakeAudio,
+      }
+    : { navigator: {} };
+
   const fetchImpl: FetchImpl = options.fetch ?? (async () => jsonResponse({}));
   const sandbox: Record<string, unknown> = {
     document: documentFake,
@@ -247,6 +339,7 @@ export function loadWidget(options: LoadOptions = {}): Loaded {
     HTMLElement: FakeElement,
     MutationObserver: FakeMutationObserver,
     AbortController,
+    ...mediaGlobals,
     console: { warn: (...args: unknown[]) => warnings.push(args) },
     fetch: (url: string, init: Record<string, unknown>) => {
       calls.push({ url, init });
@@ -281,6 +374,18 @@ export function loadWidget(options: LoadOptions = {}): Loaded {
       return sandbox.Dalila as Loaded["dalila"];
     },
     calls,
+    get micRequests() {
+      return micRequests;
+    },
+    get stoppedTracks() {
+      return stoppedTracks;
+    },
+    played,
+    pushSamples: (samples: number[]) => {
+      const current = FakeAudioContext.all[FakeAudioContext.all.length - 1];
+      if (!current?.node.onaudioprocess) throw new Error("no open recording");
+      current.node.onaudioprocess({ inputBuffer: { getChannelData: () => new Float32Array(samples) } });
+    },
     warnings,
     defines,
     timers,

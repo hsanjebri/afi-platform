@@ -1,6 +1,6 @@
 format: afi-eval/1
 set_id: dalila.fact_exact.ayl
-version: 1.0.0
+version: "1.1.0"
 product: dalila
 task: fact_exact
 status: active
@@ -64,3 +64,28 @@ items:
   context_ref: zone_epsilon
   required_facts:
   - TEST-E-11
+- id: ayl.fact.09
+  language: ayl
+  question: 'قداه تبعد منطقة ألفا من الميناء؟'
+  context_ref: zone_alpha
+  required_facts: ["12"]
+- id: ayl.fact.10
+  language: ayl
+  question: 'قارنلي بين القطعة TEST-A-07 و TEST-B-15: أي واحدة أكبر و بقداه متر مربع؟'
+  context_ref: comparaison_lots
+  required_facts: ["TEST-B-15", "3200"]
+- id: ayl.fact.11
+  language: ayl
+  question: 'شن هو كود النشاط المسموح في منطقة تيتا؟'
+  context_ref: zone_theta_activites
+  required_facts: ["ACT-TEST-14"]
+- id: ayl.fact.12
+  language: ayl
+  question: 'قداه قوة المحطة الكهربائية في منطقة تيتا و كم حنفية حريق فيها؟'
+  context_ref: zone_theta_equipements
+  required_facts: ["630", "4"]
+- id: ayl.fact.13
+  language: ayl
+  question: 'شن هي الوثائق اللي لازم تنضاف لملف منطقة تيتا و كم نسخة؟'
+  context_ref: zone_theta_documents
+  required_facts: ["DOC-TEST-1", "DOC-TEST-2", "DOC-TEST-3", "2"]
