@@ -62,4 +62,6 @@ def build_steps(opening: date | None, procedure: str | None) -> list[PlannedStep
         for name in ("j60", "j90", "j120"):
             steps.append(PlannedStep(step=name, due=milestones.value[name], rule_id=milestones.rule_id,  # type: ignore[arg-type]
                                      label=milestones.kind, flags=flags))  # type: ignore[arg-type]
+    if opening is None:
+        return [step.model_copy(update={"reason_if_none": "planned_opening_unknown"}) for step in steps]
     return steps

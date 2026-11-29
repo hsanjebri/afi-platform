@@ -70,8 +70,7 @@ def test_evaluation_inactive():
 def test_no_opening_no_dates():
     steps = build_steps(None, "simplified")
     assert [s.due for s in steps] == [None] * 9
-    assert {s.reason_if_none for s in steps if s.step in ("opening", "commission_invitation", "j60", "j90", "j120",
-                                                           "publication")} == {"planned_opening_unknown"}
+    assert {s.reason_if_none for s in steps} == {"planned_opening_unknown"}
 
 
 def test_a_step_never_carries_a_date_and_a_reason():
