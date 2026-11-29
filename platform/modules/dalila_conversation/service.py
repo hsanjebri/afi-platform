@@ -4,16 +4,19 @@ Order of a turn: memory, language, the choice or the typed surface read by code,
 at the ranking step, the rewrite, the gate on the final text, then the tags and the buttons. No lot value is ever
 written by the model: the cards are copied by code from the one `rank_lots` output the agent saw.
 """
+import hashlib
 import logging
 from typing import Literal
 
 from modules.agent import contract as agent
-from modules.dalila_conversation import choices, flow, gate, insight_events, memory, parse, render, tags
+from modules.dalila_conversation import choices, flow, gate, insight_events, match, memory, parse, render, tags
 from modules.dalila_conversation.contract import (
     RANKED_TOP, ConverseReply, ConverseRequest, DialogueState, Outcome, ResumeRequest,
 )
 from modules.dalila_conversation.spec import build_spec
 from modules.dalila_conversation.texts import DALILA_TEXTS, RANK_QUESTION, TEXTS
+from modules.dalila_learning import contract as learning
+from modules.dalila_learning.contract import CONVERSATION_REF_CHARS, ConceptRef
 from modules.dalila_tools import contract as tools
 from modules.dalila_tools.contract import TOOL_LEVEL, RankingResult
 from modules.language import contract as language
@@ -21,6 +24,7 @@ from modules.language import contract as language
 log = logging.getLogger("dalila_conversation")
 
 Script = Literal["latin", "arabic"]
+Source = Literal["typed", "speech"]
 
 _DETECTED: dict[str, tuple[str, str]] = {
     "fr": ("fr", "latin"), "en": ("en", "latin"), "de": ("de", "latin"), "tr": ("tr", "latin"),
@@ -218,25 +222,79 @@ def _with_language(state: DialogueState, language: str | None) -> DialogueState:
     return state.model_copy(update={"language": language, "script": "arabic" if language == "ar" else "latin"})
 
 
-def _turn(request: ConverseRequest, state: DialogueState,
-          conversation_id: str) -> tuple[DialogueState, ConverseReply]:
+def _cleared(state: DialogueState) -> DialogueState:
+    """The state without a pending term."""
+    if state.pending_term is None and state.pending_step is None:
+        return state
+    return state.model_copy(update={"pending_term": None, "pending_step": None})
+
+
+def _pending_after_miss(state: DialogueState, text: str, source: Source) -> DialogueState:
+    """The state after typed text that matched no button: it holds the captured term, if the capture accepts it.
+
+    Spoken turns never hold a term; a capture failure holds nothing.
+    """
+    if source != "typed" or state.step not in ("governorate", "zone"):
+        return _cleared(state)
+    try:
+        term = learning.capture_term(text)
+    except Exception as exc:
+        log.warning("term capture failed: %s", type(exc).__name__)
+        term = None
+    if term is None:
+        return _cleared(state)
+    return state.model_copy(update={"pending_term": term, "pending_step": state.step})
+
+
+def _record_pair(state: DialogueState, picked, conversation_id: str) -> None:
+    """The pair (pending term, clicked button) goes to the learning module; a failure changes nothing here."""
+    concept = ConceptRef.from_choice_key(picked.key)
+    if state.pending_term is None or state.pending_step != state.step or concept is None:
+        return
+    reference = hashlib.sha256(conversation_id.encode("utf-8")).hexdigest()[:CONVERSATION_REF_CHARS]
+    try:
+        learning.record_evidence(state.pending_term, concept, reference)
+    except Exception as exc:
+        log.warning("evidence not recorded: %s", type(exc).__name__)
+
+
+def _turn(request: ConverseRequest, state: DialogueState, conversation_id: str,
+          source: Source = "typed") -> tuple[DialogueState, ConverseReply]:
     """One turn of the flow.
 
     `request.language` is the screen locale: when it is set, it is written into the state before the turn, so the
     reply text follows the labels on the screen. Typed-text detection still converts Arabizi digits for parsing but
     does not change the language in that case. `None` keeps the stored or detected one.
+
+    At the governorate and zone steps typed text is matched exactly to a button (`match.typed_choice`). Text that
+    matches nothing and passes the learning capture is held as the pending term; a click at the same step then
+    records the pair. A spoken turn never holds a term and never records evidence.
     """
+    if source == "speech":
+        state = _cleared(state)
     state = _with_language(state, request.language)
     if request.text is not None:
         reply_language, script, text = _language_of(request.text)
         if request.language is None and reply_language is not None and script is not None:
             state = state.model_copy(update={"language": reply_language, "script": script})
         if state.step != "area":
+            if state.step not in ("governorate", "zone"):
+                return _cleared(state), _question(state, conversation_id, "restate")
+            found = match.typed_choice(request.text, _safe_choices(state), learning.published_synonyms)
+            if isinstance(found, match.Ambiguous):
+                state = _cleared(state)
+            elif found is not None:
+                try:
+                    return _advance(_cleared(flow.next_state(state, choice=found)), conversation_id)
+                except flow.TransitionRefused:
+                    state = _cleared(state)
+            else:
+                state = _pending_after_miss(state, request.text, source)
             return state, _question(state, conversation_id, "restate")
         area = parse.read_area(text)
         if area is None or area == parse.UNCLEAR:
-            return state, _question(state, conversation_id, "restate", area_unclear=True)
-        return _advance(flow.next_state(state, area=area), conversation_id)
+            return _cleared(state), _question(state, conversation_id, "restate", area_unclear=True)
+        return _advance(_cleared(flow.next_state(state, area=area)), conversation_id)
     offered = _safe_choices(state)
     picked = next((option for option in offered if option.key == request.choice), None)
     if picked is None:
@@ -245,7 +303,9 @@ def _turn(request: ConverseRequest, state: DialogueState,
         moved = flow.next_state(state, choice=picked)
     except flow.TransitionRefused:
         return state, _question(state, conversation_id, "restate")
-    return _advance(moved, conversation_id)
+    if source == "typed":
+        _record_pair(state, picked, conversation_id)
+    return _advance(_cleared(moved), conversation_id)
 
 
 def resume(request: ResumeRequest) -> ConverseReply:
@@ -266,12 +326,12 @@ def resume(request: ResumeRequest) -> ConverseReply:
     return reply
 
 
-def converse(request: ConverseRequest) -> ConverseReply:
+def converse(request: ConverseRequest, *, source: Source = "typed") -> ConverseReply:
     """One turn; a model, tool or store failure gives a code-written reply, never an exception."""
     state, conversation_id = memory.begin(request.device_id, request.conversation_id)
     before = state
     try:
-        state, reply = _turn(request, state, conversation_id)
+        state, reply = _turn(request, state, conversation_id, source)
     except Exception as exc:
         log.warning("turn failed: %s", type(exc).__name__)
         state, reply = DialogueState(language=state.language, script=state.script), _unavailable(state,
