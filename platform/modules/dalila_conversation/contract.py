@@ -62,11 +62,19 @@ class DialogueState(BaseModel):
     zone_code: int | None = Field(default=None, ge=1)
     requested_area: int | None = Field(default=None, ge=1, le=MAX_REQUESTED_AREA)
     shown_lot_ids: tuple[int, ...] = Field(default=(), max_length=RANKED_TOP)
+    shown_lot_numbers: tuple[str | None, ...] = Field(default=(), max_length=RANKED_TOP)   # AFI's numbers, parallel
     chosen_lot_ids: tuple[int, ...] = Field(default=(), max_length=MAX_CHOSEN_LOTS)
     language: Lang = "fr"
     script: Literal["latin", "arabic"] = "latin"
     pending_term: str | None = Field(default=None, max_length=MAX_TERM_CHARS)
     pending_step: Literal["governorate", "zone"] | None = None
+
+    @model_validator(mode="after")
+    def _numbers_parallel_to_ids(self):
+        # 0 for a state saved before this field; else one number (or None) per shown lot id
+        if len(self.shown_lot_numbers) not in (0, len(self.shown_lot_ids)):
+            raise ValueError("shown_lot_numbers is empty or parallel to shown_lot_ids")
+        return self
 
 
 class ChoiceOption(BaseModel):
@@ -92,6 +100,7 @@ class Tag(BaseModel):
 
     kind: TagKind
     ref: int | str
+    label: str | None = Field(default=None, max_length=32)   # text the screen shows; None shows `ref`
 
 
 class RankedLotView(BaseModel):
@@ -100,6 +109,7 @@ class RankedLotView(BaseModel):
 
     rank: int = Field(ge=1)
     lot_id: int = Field(ge=1)
+    lot_number: str | None = None    # AFI's lot number, copied; never computed
     zone_code: int | None
     zone_name_fr: str | None
     zone_name_ar: str | None
@@ -151,6 +161,7 @@ class ConverseReply(BaseModel):
     model_written: bool
     grounding_problems: list[str] = Field(default_factory=list)
     simulated: bool = False
+    requested_area: int | None = Field(default=None, ge=1, le=MAX_REQUESTED_AREA)   # the area the guide ranked on
 
 
 class SpokenRequest(BaseModel):
