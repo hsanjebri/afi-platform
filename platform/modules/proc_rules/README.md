@@ -59,6 +59,31 @@ ré-écrit les entrées manquantes (elle affiche leur nombre).
 - Orientation vers un comité (`committee_routing`) : la réponse est `undetermined`, avec une raison, tant que les
   seuils ne sont pas saisis et confirmés ; le catalogue livré n'en contient aucun.
 
+## Signaux d'intégrité
+
+Trois détecteurs (`integrity.py`) signalent à une personne un point à examiner. Ce sont des recommandations de
+l'équipe Rassed, à confirmer par l'AFI (étiquette `recommendation`, statut `to_confirm`, aucune citation) : un
+signal n'est jamais une accusation et ne déclenche aucune action. Aucun nom de soumissionnaire, d'attributaire ni
+aucun titre n'entre dans un détecteur, et aucun modèle n'est appelé : seuils, sommes et rapports sont du code.
+
+- `integrity_split_purchase` : des achats de même catégorie (article 50) et de même nature, chacun sous un seuil de
+  l'article 50, dont la somme atteint ce seuil (au moins `min_members` achats). Un achat exactement au seuil n'est
+  pas membre. Une somme exactement sur la borne, tant que son caractère inclusif n'est pas confirmé, donne le
+  signal avec `at_boundary_inclusivity_to_confirm`. Si les deux seuils sont franchis, seul le signal du seuil
+  maximum reste. L'article et la version ne sont montrés que lorsque l'article 50 est confirmé. Le signal est
+  porté par le membre le plus ancien (mois prévu, puis numéro) : si ce membre change, le signal passe sur une
+  nouvelle ligne et l'ancienne est close.
+- `integrity_single_offer` : un lot en procédure concurrentielle (`competitive_natures`) qui a reçu exactement
+  `max_offers` offre. Zéro offre ne donne rien (appel infructueux, déjà suivi).
+- `integrity_abnormally_low_offer` : une offre strictement inférieure à l'estimation multipliée par
+  `min_ratio_to_estimate`. Un signal par sujet, sur l'offre la plus basse.
+
+Quand une donnée manque, le détecteur ne se tait pas : il range le sujet dans `not_evaluated` avec la raison
+(`category_unknown`, `no_estimate`, `offer_count_unknown`, `procedure_unknown`, `not_competitive`,
+`no_offer_amount`, `no_confirmed_estimate`). Une règle `inactive` ne calcule rien (`rule_inactive`) ; une entrée
+du catalogue invalide (genre, citation, paramètre manquant ou hors limites) ne calcule rien non plus
+(`rule_invalid`).
+
 ## Commandes
 
 - `rassed rules-status [--rule ID] [--missing-only]` : une ligne par règle (statut du catalogue, statut effectif,
