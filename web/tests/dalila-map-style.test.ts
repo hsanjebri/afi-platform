@@ -44,6 +44,21 @@ describe("parseBasemap", () => {
       expect(parseBasemap(env(URL_OK.replace(p, "1"), "a")), `without ${p}`).toBeNull();
     }
   });
+  it("test_parse_basemap_escapes_attribution_markup", () => {
+    for (const raw of ["<img src=x onerror=alert(1)>", "© <b>OSM</b>"]) {
+      const basemap = parseBasemap(env(URL_OK, raw));
+      expect(basemap).not.toBeNull();
+      const style = buildStyle(basemap);
+      const attribution = (style.sources["dalila-basemap"] as { attribution: string }).attribution;
+      expect(attribution).not.toContain("<");
+      expect(attribution).not.toContain(">");
+    }
+    expect(parseBasemap(env(URL_OK, "© <b>OSM</b>"))?.attribution).toBe("© &lt;b&gt;OSM&lt;/b&gt;");
+    expect(parseBasemap(env(URL_OK, `a & "b" 'c'`))?.attribution).toBe("a &amp; &quot;b&quot; &#39;c&#39;");
+  });
+  it("test_parse_basemap_plain_attribution_unchanged", () => {
+    expect(parseBasemap(env(URL_OK, "© OpenStreetMap contributors"))?.attribution).toBe("© OpenStreetMap contributors");
+  });
   it("test_parse_basemap_requires_attribution", () => {
     expect(parseBasemap(env(URL_OK, undefined))).toBeNull();
     expect(parseBasemap(env(URL_OK, "   "))).toBeNull();

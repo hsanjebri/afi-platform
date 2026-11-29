@@ -55,7 +55,14 @@ export function buildStyle(basemap: BasemapConfig | null): MapStyle {
   return { version: 8, sources, layers };
 }
 
-/** The basemap from the environment: https URL with {z}, {x}, {y}, and an attribution of 1 to 300 characters. */
+const HTML_ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+
+/** MapLibre renders attribution as HTML: keep it plain text. */
+function escapeHtml(text: string): string {
+  return text.replace(/[&<>"']/g, (c) => HTML_ESCAPES[c]);
+}
+
+/** The basemap from the environment: https URL with {z}, {x}, {y}, and an attribution of 1 to 300 characters (returned as HTML-escaped plain text). */
 export function parseBasemap(env: Record<string, string | undefined>): BasemapConfig | null {
   const url = (env.DALILA_MAP_BASEMAP_URL ?? "").trim();
   const attribution = (env.DALILA_MAP_BASEMAP_ATTRIBUTION ?? "").trim();
@@ -68,7 +75,7 @@ export function parseBasemap(env: Record<string, string | undefined>): BasemapCo
     return null;
   }
   if (parsed.protocol !== "https:") return null;
-  return { url, attribution };
+  return { url, attribution: escapeHtml(attribution) };
 }
 
 /** Distinct non-null codes ascending: the first five get c0..c4, the rest share `other`; null is `none`. */
