@@ -7,7 +7,13 @@ import {
   CONVERSATION_STORAGE_KEY,
   deviceId,
   DEVICE_STORAGE_KEY,
+  CONSENT_STORAGE_KEY,
+  keptConsent,
   keptConversation,
+  keptLanguage,
+  LANGUAGE_STORAGE_KEY,
+  rememberConsent,
+  rememberLanguage,
   rememberConversation,
 } from "../lib/storage";
 
@@ -58,5 +64,28 @@ describe("rememberConversation and clear", () => {
     await clear(store);
     expect(store.data.has(CONVERSATION_STORAGE_KEY)).toBe(false);
     expect(store.data.get(DEVICE_STORAGE_KEY)).toBe(DEVICE_ID);
+  });
+});
+
+describe("consent and language", () => {
+  it("keeps the accepted notice version and nothing before", async () => {
+    const store = memoryStore();
+    expect(await keptConsent(store)).toBeNull();
+    await rememberConsent(store, "v1");
+    expect(store.data.get(CONSENT_STORAGE_KEY)).toBe("v1");
+    expect(await keptConsent(store)).toBe("v1");
+  });
+
+  it("clear keeps the consent: forgetting a conversation does not withdraw the microphone notice", async () => {
+    const store = memoryStore({ [CONSENT_STORAGE_KEY]: "v1", [CONVERSATION_STORAGE_KEY]: CONVERSATION_ID });
+    await clear(store);
+    expect(await keptConsent(store)).toBe("v1");
+  });
+
+  it("keeps the language only when it is fr or ar", async () => {
+    const store = memoryStore({ [LANGUAGE_STORAGE_KEY]: "en" });
+    expect(await keptLanguage(store)).toBeNull();
+    await rememberLanguage(store, "ar");
+    expect(await keptLanguage(store)).toBe("ar");
   });
 });

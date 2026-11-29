@@ -7,6 +7,8 @@ import { CONVERSATION_ID_PATTERN, DEVICE_ID_PATTERN, newDeviceId } from "./dalil
 
 export const DEVICE_STORAGE_KEY = "afr.dalila.device";
 export const CONVERSATION_STORAGE_KEY = "afr.dalila.conversation";
+export const LANGUAGE_STORAGE_KEY = "afr.dalila.lang";
+export const CONSENT_STORAGE_KEY = "afr.dalila.voice-consent";
 
 export interface KeyValueStore {
   getItem(key: string): Promise<string | null>;
@@ -38,4 +40,23 @@ export async function rememberConversation(store: KeyValueStore, id: string | nu
 /** Forget the conversation on this phone; the device id stays (it only names the device to the API). */
 export async function clear(store: KeyValueStore): Promise<void> {
   await store.removeItem(CONVERSATION_STORAGE_KEY);
+}
+
+/** The notice version the visitor accepted for the microphone, as kept; `null` when none. */
+export async function keptConsent(store: KeyValueStore): Promise<string | null> {
+  return store.getItem(CONSENT_STORAGE_KEY);
+}
+
+export async function rememberConsent(store: KeyValueStore, version: string): Promise<void> {
+  await store.setItem(CONSENT_STORAGE_KEY, version);
+}
+
+/** The visitor's language choice, kept; anything but fr or ar is ignored. */
+export async function keptLanguage(store: KeyValueStore): Promise<string | null> {
+  const kept = await store.getItem(LANGUAGE_STORAGE_KEY);
+  return kept === "fr" || kept === "ar" ? kept : null;
+}
+
+export async function rememberLanguage(store: KeyValueStore, lang: "fr" | "ar"): Promise<void> {
+  await store.setItem(LANGUAGE_STORAGE_KEY, lang);
 }
