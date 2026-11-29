@@ -142,7 +142,7 @@ def keep_rewrite(monkeypatch, service):
 
 def test_gate_runs_on_rewritten_text(arabic_turn, monkeypatch):
     service, _memory, conversation_id = arabic_turn
-    stub_agent(monkeypatch, text="هذه هي الأقساط الأقرب إلى طلبكم.")
+    stub_agent(monkeypatch, text="هذه هي القطع الأقرب إلى طلبكم.")
     monkeypatch.setattr(service.language, "rewrite_reply",
                         lambda text, language, script, **kw: Rewrite(text=f"{text} 12", rewritten=True,
                                                                      language="ar", script="Arab",
@@ -184,7 +184,7 @@ def test_missing_agent_ranking_refuses_the_prose_and_keeps_code_cards(arabic_tur
     keep_rewrite(monkeypatch, service)
 
     def run(spec, request):
-        return AgentReply(text="هذه هي الأقساط.", outcome="answered", route="rank", facts=[], outputs={})
+        return AgentReply(text="هذه هي القطع.", outcome="answered", route="rank", facts=[], outputs={})
 
     monkeypatch.setattr(service.agent, "run", run)
     code_ranking = tools.rank_lots(**CONTEXT)
@@ -203,7 +203,7 @@ def test_different_agent_ranking_refuses_the_prose_and_keeps_code_cards(arabic_t
                                                          code_ranking.ranked[2]]})
 
     def run(spec, request):
-        return AgentReply(text="هذه هي الأقساط.", outcome="answered", route="rank", facts=[],
+        return AgentReply(text="هذه هي القطع.", outcome="answered", route="rank", facts=[],
                           outputs={"rank_lots": swapped})
 
     monkeypatch.setattr(service.agent, "run", run)

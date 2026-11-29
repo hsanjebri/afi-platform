@@ -73,4 +73,5 @@ def test_health_route_answers(client):
 def test_no_key_management_route():
     found = {(m, p) for m, p in api_routes(app.routes) if p.startswith(("/dalila/widget", "/carte"))}
     assert found == {("POST", "/dalila/widget/ask"), ("OPTIONS", "/dalila/widget/ask"),
+                     ("POST", "/dalila/widget/spoken"), ("OPTIONS", "/dalila/widget/spoken"),
                      ("POST", "/carte/chatbot"), ("OPTIONS", "/carte/chatbot")}

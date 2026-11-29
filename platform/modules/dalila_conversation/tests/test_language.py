@@ -27,8 +27,10 @@ def ask(monkeypatch, state: DialogueState, conversation_id: str, **request):
 def test_arabic_text_gets_ar_reply_and_ar_choice_labels(monkeypatch):
     stub_agent(monkeypatch)
     reply = ask(monkeypatch, DialogueState(language="fr", script="latin"), "a" * 32, text="نحب أرض في صفاقس")
-    assert reply.text == TEXTS["question_governorate"]["ar"]
+    assert reply.step == "zone"
+    assert reply.text == TEXTS["question_zone"]["ar"]
     assert reply.choices and all(re.search(HAS_ARABIC, option.labels["ar"]) for option in reply.choices)
+    assert memory.begin(DEVICE, "a" * 32)[0].governorate_id == 20
     assert memory.begin(DEVICE, "a" * 32)[0].language == "ar"
     assert memory.begin(DEVICE, "a" * 32)[0].script == "arabic"
 
@@ -71,8 +73,10 @@ def test_fr_screen_keeps_french_when_arabic_is_typed(monkeypatch):
     stub_agent(monkeypatch)
     reply = ask(monkeypatch, DialogueState(language="ar", script="arabic"), "02" * 16,
                 text="نحب أرض في صفاقس", language="fr")
-    assert reply.text == TEXTS["question_governorate"]["fr"]
+    assert reply.step == "zone"
+    assert reply.text == TEXTS["question_zone"]["fr"]
     stored = memory.begin(DEVICE, "02" * 16)[0]
+    assert stored.governorate_id == 20
     assert (stored.language, stored.script) == ("fr", "latin")
 
 
@@ -80,7 +84,9 @@ def test_language_none_keeps_detection(monkeypatch):
     stub_agent(monkeypatch)
     reply = ask(monkeypatch, DialogueState(language="fr", script="latin"), "03" * 16,
                 text="نحب أرض في صفاقس", language=None)
-    assert reply.text == TEXTS["question_governorate"]["ar"]
+    assert reply.step == "zone"
+    assert reply.text == TEXTS["question_zone"]["ar"]
+    assert memory.begin(DEVICE, "03" * 16)[0].governorate_id == 20
     assert memory.begin(DEVICE, "03" * 16)[0].language == "ar"
 
 

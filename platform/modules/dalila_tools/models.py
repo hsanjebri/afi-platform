@@ -3,7 +3,6 @@
 All models are frozen and refuse unknown fields. No output field name holds a digit. A count or a fact read from a
 set of rows always carries a `CountSource`: the rows counted (1 to MAX_LISTED_ROWS) or a stated aggregate citation.
 """
-import re
 from collections.abc import Callable
 from datetime import datetime
 from decimal import Decimal
@@ -56,6 +55,15 @@ class ConfigError(ValueError):
 
 class _Model(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
+
+
+class SectorOption(BaseModel):
+    """One sector of the closed vocabulary: its slug and its two labels, all from the catalogue file."""
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    slug: str
+    label_fr: str
+    label_ar: str
 
 
 def _at_most_four_places(value: Decimal) -> Decimal:
@@ -124,38 +132,6 @@ class Citation(_Model):
     version: str
     text_id: str | None = None
     quote: str | None = None
-
-
-SECTOR_SLUG_MAX = 32
-SECTOR_RESERVED = "other"
-_SECTOR_SLUG_RE = re.compile(r"[a-z][a-z0-9_]*")
-
-
-class SectorLabel(_Model):
-    """One investor sector of the closed vocabulary: a slug written by a person, its French and Arabic labels, the
-    kind of the cited rule and the citation of the text it comes from. `other` is reserved for the screen fallback."""
-    slug: str
-    label_fr: str
-    label_ar: str
-    label: RuleKind
-    citation: Citation
-
-    @field_validator("slug")
-    @classmethod
-    def _slug_well_formed(cls, value: str) -> str:
-        if len(value) > SECTOR_SLUG_MAX or _SECTOR_SLUG_RE.fullmatch(value) is None:
-            raise ValueError(f"a sector slug has at most {SECTOR_SLUG_MAX} characters of lowercase ASCII letters, "
-                             "digits and underscores, starting with a letter")
-        if value == SECTOR_RESERVED:
-            raise ValueError(f"the sector slug {SECTOR_RESERVED!r} is reserved for the screen fallback")
-        return value
-
-    @field_validator("label_fr", "label_ar")
-    @classmethod
-    def _label_not_blank(cls, value: str) -> str:
-        if not value.strip():
-            raise ValueError("a sector label (French and Arabic) must not be blank")
-        return value
 
 
 CitationProblemReason = Literal[

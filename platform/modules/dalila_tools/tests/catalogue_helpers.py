@@ -36,15 +36,16 @@ def entry(entry_id="e1", **over) -> dict:
 
 
 def sector(slug="textile", **over) -> dict:
-    """A sector label that resolves against the invented decree of the proc_legal fixtures."""
-    item = {"slug": slug, "label_fr": f"Secteur {slug}", "label_ar": "قطاع وهمي", "label": "legal",
-            "citation": citation()}
+    """The `sector_labels` value of one slug, citing the invented decree of the proc_legal fixtures."""
+    item = {"fr": f"Secteur {slug}", "ar": "قطاع وهمي", "label": "legal", "citation": citation()}
     item.update(over)
     return item
 
 
 def write_catalogue(tmp_path: Path, entries: list[dict], status="to_confirm", **top) -> Path:
     path = tmp_path / "catalogue.yaml"
+    if top.get("sectors") and "sector_labels" not in top:
+        top["sector_labels"] = {slug: {"fr": slug, "ar": slug} for slug in top["sectors"]}
     path.write_text(yaml.safe_dump({"status": status, **top, "entries": entries}, allow_unicode=True),
                     encoding="utf-8")
     return path
@@ -56,7 +57,7 @@ def load(tmp_path: Path, entries: list[dict], status="to_confirm", **top):
 
 def only(tmp_path, kind="incentive", sectors=(), **over):
     """A catalogue of one entry; the vocabulary and the amount unit are filled in only when the entry needs them."""
-    top: dict = {"sector_labels": [sector(slug) for slug in sectors]} if sectors else {}
+    top: dict = {"sectors": list(sectors)} if sectors else {}
     if any(c["field"] == "project.investment_amount" for c in over.get("conditions", [])):
         top["amount_unit"] = "TND"
     cat, _ = load(tmp_path, [entry(kind=kind, **over)], **top)

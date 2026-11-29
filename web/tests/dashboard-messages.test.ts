@@ -6,12 +6,13 @@ import ar from "@/messages/ar.json";
 import fr from "@/messages/fr.json";
 import { intlLocale } from "@/lib/format";
 import { HEADING_KEYS, PLAN_GAP_STEPS } from "@/lib/rassed-dashboard";
-import type { AppLocale } from "@/i18n/routing";
+
+type TestLocale = "fr" | "ar";
 
 type Tree = { [key: string]: string | Tree };
 
 const read = (path: string) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8");
-const catalogues: Record<AppLocale, Tree> = { fr: fr as Tree, ar: ar as Tree };
+const catalogues: Record<TestLocale, Tree> = { fr: fr as Tree, ar: ar as Tree };
 const LOCALES = ["fr", "ar"] as const;
 
 /** The params of each heading key: the table of the response contract. */
@@ -64,7 +65,7 @@ function placeholders(message: string): string[] {
   return [...new Set([...message.matchAll(/\{\s*(\w+)\s*[,}]/g)].map((m) => m[1]))].sort();
 }
 
-function translator(locale: AppLocale) {
+function translator(locale: TestLocale) {
   return createTranslator({
     locale: intlLocale(locale),
     messages: catalogues[locale] as never,

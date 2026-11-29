@@ -16,7 +16,7 @@ AT = datetime(2026, 11, 20, 10, 0, tzinfo=UTC)
 SESSION = {"session_ref": REF, "session_key_fp": FP, "actor_kind": "user"}
 TURN = {"step": "ranked", "outcome": "ranked", "language": "fr"} | SESSION
 SEARCH = {"governorate_id": 10, "zone_code": 1, "area_band": "1000_4999", "outcome": "none_found",
-          "candidates": 0} | SESSION
+          "candidates": 0, "sector": "sector_a"} | SESSION
 PAYLOADS = {
     "dalila_conversation.turn_completed": TURN,
     "dalila_conversation.search_completed": SEARCH,
@@ -50,7 +50,7 @@ def test_text_key_dropped():
 def test_other_identifying_keys_dropped():
     out = project(ev("dalila_conversation.search_completed", SEARCH | {
         "device_id": "device-0123456789ab", "conversation_id": "c" * 32, "conversation": "x"}))
-    assert set(out.attrs) == {"governorate_id", "zone_code", "area_band", "outcome", "candidates"}
+    assert set(out.attrs) == {"governorate_id", "zone_code", "area_band", "outcome", "candidates", "sector"}
     dump = out.model_dump_json()
     assert "device-0123456789ab" not in dump and "c" * 32 not in dump
 
@@ -93,7 +93,7 @@ def test_ids_must_be_integers():
         "governorate_id": "10", "zone_code": True, "candidates": 10**9 + 1}))
     assert not {"governorate_id", "zone_code", "candidates"} & set(out.attrs)
     assert project(ev("dalila_conversation.search_completed", SEARCH | {"zone_code": None})).attrs.keys() \
-        == {"governorate_id", "area_band", "outcome", "candidates"}
+        == {"governorate_id", "area_band", "outcome", "candidates", "sector"}
 
 
 def test_wrong_source_rejected():
@@ -116,8 +116,10 @@ def test_dimensions_subset_of_allowlist():
 
 def test_dimensions_are_the_planned_ones():
     assert projection.DIMENSIONS["dalila_conversation.turn_completed"] == ("step", "outcome", "language", "channel")
-    for name in ("dalila_conversation.search_completed", "dalila_conversation.search_unmet"):
-        assert projection.DIMENSIONS[name] == ("governorate_id", "zone_code", "area_band", "outcome")
+    assert projection.DIMENSIONS["dalila_conversation.search_completed"] == (
+        "governorate_id", "zone_code", "area_band", "outcome", "sector")
+    assert projection.DIMENSIONS["dalila_conversation.search_unmet"] == (
+        "governorate_id", "zone_code", "area_band", "outcome")
     # candidates is a count to read, not a group: a group per count would be a rare, identifying value
     assert all("candidates" not in projection.DIMENSIONS[name] for name in INSIGHT_EVENTS)
 
@@ -153,3 +155,26 @@ def test_channel_set_equals_the_emitter_set():
     from modules.dalila_conversation.contract import Channel
     from modules.insights.contract import ChannelCode
     assert get_args(Channel) == get_args(ChannelCode)
+
+
+@pytest.mark.parametrize("raw", ["sector a", "Sector_A", "", "a" * 65, 3, None, "é"])
+def test_sector_with_space_or_uppercase_dropped(raw):
+    out = project(ev("dalila_conversation.search_completed", SEARCH | {"sector": raw}))
+    assert "sector" not in out.attrs
+
+
+@pytest.mark.parametrize("code", ["sector_a", "other", "not_asked"])
+def test_sector_codes_are_kept(code):
+    assert project(ev("dalila_conversation.search_completed", SEARCH | {"sector": code})).attrs["sector"] == code
+
+
+def test_visible_never_returns_sector_rows():
+    from datetime import date
+
+    from modules.insights.contract import BreakdownRow
+    rows = [BreakdownRow(day=date(2026, 11, 20), event_name="dalila_conversation.search_completed",
+                         dimension="sector", value="sector_a", n_events=500, n_sessions=500),
+            BreakdownRow(day=date(2026, 11, 20), event_name="dalila_conversation.search_completed",
+                         dimension="zone_code", value="1", n_events=5, n_sessions=5)]
+    assert [r.dimension for r in projection.visible(rows)] == ["zone_code"]
+    assert projection.visible(rows[:1], min_sessions=1) == []

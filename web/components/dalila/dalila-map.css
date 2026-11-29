@@ -1,0 +1,245 @@
+.dalila-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0.9rem;
+  align-items: start;
+}
+
+.dalila-workspace-chat,
+.dalila-workspace-map {
+  min-inline-size: 0;
+}
+
+.dalila-map {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.dalila-map-canvas {
+  min-block-size: 420px;
+  inline-size: 100%;
+  border: 1px solid var(--plot-line);
+  border-radius: var(--radius-control);
+  background: #eef2f6;
+  overflow: hidden;
+}
+
+.dalila-map-notice {
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--plot-line);
+  border-radius: var(--radius-control);
+  font-size: 0.85rem;
+}
+
+.dalila-map-legend {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.85rem;
+}
+
+.dalila-legend-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.dalila-legend-swatch {
+  flex: none;
+  inline-size: 1.25rem;
+  block-size: 1rem;
+  border: 2px solid #5f6b7a;
+  border-radius: 3px;
+  background: rgb(95 107 122 / 35%);
+  box-sizing: border-box;
+}
+
+.dalila-legend-swatch[data-style="c0"] {
+  border-color: #17598b;
+  border-style: solid;
+  background: rgb(23 89 139 / 35%);
+}
+
+.dalila-legend-swatch[data-style="c1"] {
+  border-color: #ce651b;
+  border-style: dashed;
+  background: rgb(206 101 27 / 35%);
+}
+
+.dalila-legend-swatch[data-style="c2"] {
+  border-color: #008d36;
+  border-style: dotted;
+  background: rgb(0 141 54 / 35%);
+}
+
+.dalila-legend-swatch[data-style="c3"] {
+  border-color: #2c89aa;
+  border-style: double;
+  border-width: 4px;
+  background: rgb(44 137 170 / 35%);
+}
+
+.dalila-legend-swatch[data-style="c4"] {
+  border-color: #6b4f2a;
+  border-style: groove;
+  border-width: 4px;
+  background: rgb(107 79 42 / 35%);
+}
+
+.dalila-legend-swatch[data-style="other"] {
+  border-color: #5f6b7a;
+  border-style: ridge;
+  border-width: 4px;
+  background: rgb(95 107 122 / 35%);
+}
+
+.dalila-legend-swatch[data-style="none"] {
+  border-color: #9aa5b1;
+  border-style: dotted;
+  background: rgb(154 165 177 / 35%);
+}
+
+.dalila-legend-swatch-zone {
+  inline-size: 1rem;
+  border: 2px solid #0f4268;
+  border-radius: 50%;
+  background: #04b4e3;
+}
+
+.dalila-legend-swatch-ranked {
+  inline-size: 1.25rem;
+  border: 4px solid #0f4268;
+  background: transparent;
+}
+
+.dalila-legend-swatch-approximate {
+  inline-size: 1rem;
+  border: 2px dashed #0f4268;
+  border-radius: 50%;
+  background: transparent;
+}
+
+.dalila-map-ranked {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0;
+  padding-inline-start: 1.25rem;
+  font-size: 0.85rem;
+}
+
+.dalila-map-zones {
+  display: grid;
+  gap: 0.35rem;
+  font-size: 0.85rem;
+}
+
+/* The chip look comes from the shared .wi-chips / .wi-chip classes; only the list reset and the pressed mark are scoped here */
+.dalila-map-zones ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  align-items: flex-start;
+}
+
+.dalila-map-zones li {
+  display: grid;
+  gap: 0.2rem;
+  justify-items: start;
+}
+
+.dalila-map-zones .wi-chip {
+  font-family: inherit;
+  text-align: start;
+}
+
+.dalila-map-zones .wi-chip[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 1px currentcolor;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.dalila-map-zones .wi-chip[aria-pressed="true"]::before {
+  content: "\2713";
+  margin-inline-end: 0.4rem;
+}
+
+.dalila-map-data {
+  font-size: 0.85rem;
+}
+
+.dalila-map-data-scroll {
+  overflow-x: auto;
+}
+
+.dalila-rank-marker {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 28px;
+  block-size: 28px;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  background: #0f4268;
+  color: #fff;
+  font-weight: 700;
+  font-size: 0.8rem;
+  line-height: 1;
+  box-sizing: border-box;
+  cursor: pointer;
+  transition: transform 120ms ease;
+}
+
+.dalila-rank-marker[data-approximate="true"] {
+  border-style: dashed;
+}
+
+.dalila-rank-marker:hover {
+  transform: scale(1.1);
+}
+
+.dalila-map-canvas:focus-visible,
+.dalila-rank-marker:focus-visible,
+.dalila-map-zones .wi-chip:focus-visible,
+.dalila-map-data summary:focus-visible {
+  outline: 2px solid var(--ochre);
+  outline-offset: 2px;
+}
+
+@media (max-width: 959px) {
+  .dalila-workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .dalila-map-canvas {
+    min-block-size: 320px;
+  }
+}
+
+@media (forced-colors: active) {
+  .dalila-legend-swatch,
+  .dalila-legend-swatch-zone,
+  .dalila-legend-swatch-ranked,
+  .dalila-legend-swatch-approximate {
+    border-color: CanvasText;
+    forced-color-adjust: none;
+  }
+
+  .dalila-legend-swatch[data-style] {
+    border-color: CanvasText;
+  }
+
+  .dalila-rank-marker {
+    border-color: CanvasText;
+    background: Canvas;
+    color: CanvasText;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dalila-rank-marker {
+    transition: none;
+  }
+}

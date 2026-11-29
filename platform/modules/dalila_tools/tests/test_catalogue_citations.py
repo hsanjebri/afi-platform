@@ -130,7 +130,7 @@ def test_shipped_texts_are_not_fictitious():
 # ---- the sector vocabulary carries a cited source too ------------------------------------------------------------
 
 def _with_sector(tmp_path: Path, **over):
-    return load(tmp_path, [], sector_labels=[sector("textile", **over)])
+    return load(tmp_path, [], sectors=["textile"], sector_labels={"textile": sector("textile", **over)})
 
 
 def test_sector_citation_resolving_accepted(tmp_path):

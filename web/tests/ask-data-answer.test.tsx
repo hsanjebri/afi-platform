@@ -2,7 +2,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { AskDataAnswer } from "@/app/[locale]/(rassed)/rassed/ask-data-answer";
-import type { AppLocale } from "@/i18n/routing";
 import type { AskAnswer, MetricInfo } from "@/lib/rassed-ask";
 import ar from "@/messages/ar.json";
 import fr from "@/messages/fr.json";
@@ -38,7 +37,7 @@ const base = (over: Partial<AskAnswer> = {}): AskAnswer => ({
 });
 const refused = (status: AskAnswer["status"], over: Partial<AskAnswer> = {}) =>
   base({ status, metric: null, value: null, lots: null, available_metrics: [metric("late_tenders"), metric("open_tenders")], ...over });
-const render = (locale: AppLocale, a: AskAnswer) =>
+const render = (locale: "fr" | "ar", a: AskAnswer) =>
   renderToStaticMarkup(<AskDataAnswer answer={a} locale={locale} t={translatorFor(locale)} />);
 
 describe("AskDataAnswer", () => {

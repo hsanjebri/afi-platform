@@ -464,8 +464,19 @@ def _weekly_brief(doc, f: dict) -> None:
             values = (_dash(lot.get("lot")), risk, _date_fr(lot.get("j120")), _dash(lot.get("step")))
             for cell, value in zip(table.add_row().cells, values):
                 cell.text = value
-    else:
+    elif f.get("critical_total") == 0 and f.get("uncomputed_total") == 0:
         doc.add_paragraph("Aucun lot critique.")
+    elif f.get("critical_total") is None or f.get("uncomputed_total") is None:
+        doc.add_paragraph("—")
+    uncomputed_total = f.get("uncomputed_total")
+    if uncomputed_total is None:
+        doc.add_paragraph("Risque non calculable (données manquantes) : —")
+    elif uncomputed_total:
+        shown = f.get("uncomputed") or []
+        line = "Risque non calculable (données manquantes) : " + (", ".join(shown) if shown else "—")
+        if uncomputed_total > len(shown):
+            line += f" {_more(uncomputed_total - len(shown))}"
+        doc.add_paragraph(line)
     doc.add_paragraph(f"Séances de la semaine (calendrier supposé, {simulated})")
     sessions = f.get("sessions_this_week") or []
     if f.get("committee_load_status") != "computed":
@@ -478,9 +489,10 @@ def _weekly_brief(doc, f: dict) -> None:
                           f"{_date_fr(session.get('date'))} : {_dash(session.get('used'))} dossier(s) pour une "
                           f"capacité de {_dash(session.get('capacity'))}{full}")
     doc.add_paragraph(f"Pénalités et budget (contrats d'exemple, {sample})")
-    total = f.get("penalty_total")
-    doc.add_paragraph(f"Pénalités de retard : {'—' if total is None else _money(total)}, dont "
-                      f"{_dash(f.get('penalty_capped_contracts'))} contrat(s) au plafond de 5 %.")
+    doc.add_paragraph(f"Pénalités de retard (contrats d'exemple, {sample}) : "
+                      f"{_dash(f.get('penalty_late_contracts'))} contrat(s) en retard sur "
+                      f"{_dash(f.get('penalty_contracts'))}, dont {_dash(f.get('penalty_capped_contracts'))} "
+                      f"au plafond ; {_dash(f.get('penalty_not_computable'))} non calculable(s).")
     committed, paid = f.get("committed_total"), f.get("paid_total")
     doc.add_paragraph(f"Engagé : {'—' if committed is None else _money(committed)} ; payé : "
                       f"{'—' if paid is None else _money(paid)} ; contrats sans date de démarrage : "

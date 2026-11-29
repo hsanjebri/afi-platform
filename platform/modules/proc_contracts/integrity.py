@@ -7,7 +7,13 @@ from decimal import Decimal, InvalidOperation
 from typing import TYPE_CHECKING
 
 from modules.proc_contracts import plan_matching as pm
-from modules.proc_contracts.contract import Alert, IntegrityCoverage, IntegrityRun, PlanItem, TenderLot
+from modules.proc_contracts.contract import (
+    Alert,
+    IntegrityCoverage,
+    IntegrityRun,
+    PlanItem,
+    TenderLot,
+)
 from modules.proc_rules import contract as rules
 from modules.proc_rules.contract import IntegrityCheck, IntegritySignal
 
@@ -29,7 +35,6 @@ TITLES = {
     "integrity_low_offer": "offre anormalement basse par rapport à l'estimation",
 }
 AUDIENCE = ["director_general"]
-SIGNED = ("signed", "approved_waiting_signature")
 MONTH = re.compile(r"\d{4}-(0[1-9]|1[0-2])")
 KDT = Decimal(1000)
 
@@ -132,16 +137,24 @@ def _split(plan: list[PlanItem]) -> tuple[IntegrityCheck, IntegrityCoverage]:
 
 
 # --- single offer ------------------------------------------------------------------------------------
-def _single(lots: list[TenderLot]) -> tuple[IntegrityCheck, IntegrityCoverage]:
-    """No offers store on main: the number of offers is never known, so no signal can be raised yet."""
-    counts = [rules.OfferCount(lot_id=lot.id, n=lot.n, nature=lot.nature, offers_received=None)
-              for lot in lots if lot.opening is not None]
+def _single(lots: list[TenderLot], repo: "Repository") -> tuple[IntegrityCheck, IntegrityCoverage]:
+    """Offers counted from the bids store. A lot with no bid row stays unknown, never zero: the store cannot
+    tell "no offer received" from "offers not entered yet"."""
+    counts = []
+    for lot in lots:
+        if lot.opening is None:
+            continue
+        bids = repo.list_bids(lot.id)
+        counts.append(rules.OfferCount(lot_id=lot.id, n=lot.n, nature=lot.nature,
+                                       offers_received=len(bids) if bids else None))
     check = rules.single_offer_check(counts)
     return check, _coverage(check, len(counts))
 
 
 # --- abnormally low offer ----------------------------------------------------------------------------
 def _low(lots: list[TenderLot], plan: list[PlanItem], repo: "Repository") -> tuple[IntegrityCheck, IntegrityCoverage]:
+    """One subject per lot, offers read from the bids store. The plan estimate belongs to the tender, not to a
+    lot: it is used only when the tender has a single lot, else the reason says it cannot be split."""
     from modules.proc_contracts import service
 
     report = service.match_plan(repo)
@@ -160,21 +173,23 @@ def _low(lots: list[TenderLot], plan: list[PlanItem], repo: "Repository") -> tup
         group = sorted(lots_of.get(m.n, []), key=lambda x: (x.lot_index or 0, x.id))
         if not group:
             continue
-        subject = group[0].id
         estimate = _estimate_tnd(tender_lines.get(m.plan_n)) if m.n in confirmed_n and m.plan_n is not None else None
-        offers: list[Decimal] = []
         if estimate is not None and carried[m.plan_n] > 1:   # type: ignore[index]
             estimate = None
-            overrides[subject] = ("no_confirmed_estimate", "estimate_shared")
-        elif estimate is not None:
-            if any(x.status == "unsuccessful" for x in group):
-                overrides[subject] = ("no_offer_amount", "lot_unsuccessful")
+            for lot in group:
+                overrides[lot.id] = ("no_confirmed_estimate", "estimate_shared")
+        elif estimate is not None and len(group) > 1:
+            estimate = None
+            for lot in group:
+                overrides[lot.id] = ("no_confirmed_estimate", "estimate_not_per_lot")
+        for lot in group:
+            offers: list[Decimal] = []
+            if estimate is not None and lot.status == "unsuccessful":
+                overrides[lot.id] = ("no_offer_amount", "lot_unsuccessful")
             else:
-                parts = [_money(x.amount_tnd) if x.status in SIGNED else None for x in group]
-                if all(v is not None for v in parts):
-                    offers = [sum(parts, Decimal(0))]   # type: ignore[arg-type]
-        amounts.append(rules.OfferAmounts(subject_id=subject, n=m.n, ref_kind="lot", estimate=estimate,
-                                          offers=offers, offer_source="contract_amount"))
+                offers = [b.amount_tnd for b in repo.list_bids(lot.id) if b.amount_tnd is not None]
+            amounts.append(rules.OfferAmounts(subject_id=lot.id, n=lot.n, ref_kind="lot", estimate=estimate,
+                                              offers=offers, offer_source="bids"))
     check = rules.abnormally_low_offer_check(amounts)
     _swap(check, overrides)
     return check, _coverage(check, len(amounts))
@@ -202,11 +217,11 @@ def integrity_run(as_of: date, repo: "Repository") -> IntegrityRun:
     labels = {lot.id: _lot_label(lot) for lot in lots}
 
     split, split_cov = _split(plan)
-    single, single_cov = _single(lots)
+    single, single_cov = _single(lots, repo)
     low, low_cov = _low(lots, plan, repo)
 
     alerts = [_alert(s, as_of, labels, ["estimate_basis_to_confirm"]) for s in split.signals]
-    alerts += [_alert(s, as_of, labels, []) for s in single.signals]
+    alerts += [_alert(s, as_of, labels, ["offer_count_to_confirm"]) for s in single.signals]
     alerts += [_alert(s, as_of, labels, ["amount_basis_to_confirm"]) for s in low.signals]
     alerts.sort(key=lambda a: (a.milestone, a.n, a.lot_id))
     return IntegrityRun(alerts=alerts, coverage=[split_cov, single_cov, low_cov])

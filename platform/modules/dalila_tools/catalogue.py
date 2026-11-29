@@ -21,7 +21,7 @@ from modules.dalila_data.contract import Zone
 from modules.dalila_tools import provenance, service
 from modules.dalila_tools.models import (
     CatalogueEntry, CatalogueRef, CatalogueResult, Citation, CitationProblem, CitationProblemReason, Condition,
-    ConditionCheck, ConditionOutcome, ConfigError, ConfigRef, EntryEvaluation, ProjectProfileInput, SectorLabel,
+    ConditionCheck, ConditionOutcome, ConfigError, ConfigRef, EntryEvaluation, ProjectProfileInput, RuleKind,
     SubjectNotFound, _Model,
 )
 from modules.proc_legal.contract import LegalSource, TEXT_ID_PATTERN, load_source_file, normalize_article_key
@@ -39,6 +39,10 @@ _LABELS_WITHOUT_REPO_FORMAT = ("internal", "contractual")
 # test them until a written mapping is cited and this guard is lifted (a conscious change, with its own issue).
 _FIELDS_NEEDING_AFI_MAPPING = ("zone.regional_development", "zone.zone_type")
 _TEXT_ID_RE = re.compile(TEXT_ID_PATTERN)
+_SECTOR_SLUG_RE = re.compile(r"[a-z][a-z0-9_]{0,31}")
+# Codes the conversation and the dashboard use for "none of the listed sectors" and "sector not asked".
+_RESERVED_SECTORS = ("other", "not_asked")
+_LABEL_MAX = 60
 Kind = Literal["incentive", "qualification"]
 
 # field -> value type
@@ -93,10 +97,35 @@ def _normalise(condition: Condition) -> Condition:
     return Condition(field=field, op=op, value=value)
 
 
+class SectorLabels(_Model):
+    fr: str
+    ar: str
+    # The slug and both labels are read from a written source: when the catalogue quotes it, the kind of the cited
+    # rule and the citation travel with the label and are resolved against `config/texts/` like an entry's citation.
+    label: RuleKind | None = None
+    citation: Citation | None = None
+
+    @field_validator("fr", "ar")
+    @classmethod
+    def _label_well_formed(cls, value: str) -> str:
+        value = value.strip()
+        if not 1 <= len(value) <= _LABEL_MAX:
+            raise ValueError(f"a sector label is 1 to {_LABEL_MAX} characters once stripped")
+        return value
+
+    @model_validator(mode="after")
+    def _citation_carries_its_label(self):
+        if (self.citation is None) != (self.label is None):
+            raise ValueError("sector_labels: a citation and the label of the cited rule go together")
+        return self
+
+
 class Catalogue(_Model):
     status: str
-    # The closed sector vocabulary: written by a person from the sector list of the cited text, in file order.
-    sector_labels: list[SectorLabel] = []
+    # The closed sector vocabulary: slugs written by a person from the sector list of the cited text, in file order.
+    sectors: list[str] = []
+    # The French and Arabic label of every sector slug, written by the same person; shown as buttons by the conversation.
+    sector_labels: dict[str, SectorLabels] = {}
     # The unit of every amount written in a condition; required as soon as a condition tests the investment amount.
     amount_unit: Literal["TND"] | None = None
     entries: list[CatalogueEntry] = []
@@ -108,18 +137,25 @@ class Catalogue(_Model):
             raise ValueError(f"status must be one of {_STATUSES}")
         return value
 
-    @field_validator("sector_labels")
+    @field_validator("sectors")
     @classmethod
-    def _sector_slugs_unique(cls, value: list[SectorLabel]) -> list[SectorLabel]:
-        slugs = [item.slug for item in value]
-        if len(set(slugs)) != len(slugs):
-            raise ValueError("sector slugs must be unique")
+    def _sectors_well_formed(cls, value: list[str]) -> list[str]:
+        if any(_SECTOR_SLUG_RE.fullmatch(slug) is None for slug in value):
+            raise ValueError("each sector must be a slug of at most 32 lowercase ASCII letters, digits and "
+                             "underscores, starting with a letter")
+        if len(set(value)) != len(value):
+            raise ValueError("sectors must be unique")
         return value
 
-    @property
-    def sectors(self) -> list[str]:
-        """The sector slugs, in file order (derived from `sector_labels`)."""
-        return [item.slug for item in self.sector_labels]
+    @model_validator(mode="after")
+    def _sector_labels_match(self):
+        if any(slug in _RESERVED_SECTORS for slug in self.sectors):
+            raise ValueError(f"sectors: {' and '.join(_RESERVED_SECTORS)} are reserved slugs")
+        if any(slug not in self.sector_labels for slug in self.sectors):
+            raise ValueError("sector_labels: every sector needs a French and an Arabic label")
+        if any(slug not in self.sectors for slug in self.sector_labels):
+            raise ValueError("sector_labels: a label is given for a slug that is not in sectors")
+        return self
 
     @model_validator(mode="before")
     @classmethod
@@ -224,7 +260,7 @@ def _fold(text: str) -> str:
     return " ".join(unicodedata.normalize("NFC", text).split())
 
 
-def _problem(entry: CatalogueEntry | SectorLabel, cite: Citation, texts: list[LegalSource],
+def _problem(entry: CatalogueEntry | SectorLabels, cite: Citation, texts: list[LegalSource],
              allow_fictitious: bool) -> CitationProblemReason | None:
     if entry.label in _LABELS_WITHOUT_REPO_FORMAT:
         return "no_repo_format_for_label"
@@ -263,10 +299,12 @@ def verify_citations(catalogue: Catalogue, texts_dir: Path | str = DEFAULT_TEXTS
         reason = _problem(entry, entry.citation, texts, allow_fictitious)
         if reason is not None:
             problems.append(CitationProblem(entry_id=entry.id, reason=reason))
-    for sector in catalogue.sector_labels:
-        reason = _problem(sector, sector.citation, texts, allow_fictitious)
+    for slug, labels in catalogue.sector_labels.items():
+        if labels.citation is None:
+            continue
+        reason = _problem(labels, labels.citation, texts, allow_fictitious)
         if reason is not None:
-            problems.append(CitationProblem(entry_id=f"sector:{sector.slug}", reason=reason))
+            problems.append(CitationProblem(entry_id=f"sector:{slug}", reason=reason))
     return problems
 
 

@@ -1,6 +1,5 @@
 import { createTranslator } from "next-intl";
 
-import type { AppLocale } from "@/i18n/routing";
 import ar from "@/messages/ar.json";
 import fr from "@/messages/fr.json";
 
@@ -8,7 +7,7 @@ const messages = { fr, ar } as const;
 
 export type Translate = (key: string, values?: Record<string, string | number>) => string;
 
-export function translatorFor(locale: AppLocale): Translate {
+export function translatorFor(locale: "fr" | "ar"): Translate {
   return createTranslator({ locale, messages: messages[locale] as never }) as unknown as Translate;
 }
 

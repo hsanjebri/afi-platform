@@ -7,6 +7,8 @@ import { BriefingReply } from "@/components/rassed/briefing-reply";
 import type { AppLocale } from "@/i18n/routing";
 import { useRouter } from "@/i18n/navigation";
 import type { ReplyView } from "@/lib/briefing";
+import type { VoiceTransport } from "@/lib/voice-transport";
+import { grantVoiceConsent, hasVoiceConsent } from "@/lib/voice-consent";
 import {
   VOICE_COMMANDS,
   isArabicScript,
@@ -18,19 +20,7 @@ import {
 } from "@/lib/voice";
 import { ConsoleIcon } from "./console-icons";
 
-/**
- * Where the platform's voice module plugs in (#61, then hands-free in #91): `start` opens the microphone turn,
- * `stop` ends it and returns the transcript written by the platform (never by a browser recogniser), or null.
- * Until it is wired the dock says so and the commands work by touch, the text fallback #91 keeps.
- */
-export interface VoiceTransport {
-  start(): Promise<void>;
-  stop(): Promise<string | null>;
-  /** True when the last `stop` returned null because the service refused or could not be reached. */
-  failed?(): boolean;
-  /** The same clip in another recognition language; null when unavailable or nothing was heard. */
-  again?(locale: string): Promise<string | null>;
-}
+export type { VoiceTransport };
 
 /** Tried when the first transcript names no command: French said to the ar-TN model comes back mangled. */
 export const SECOND_PASS_LOCALE = "fr-FR";
@@ -48,8 +38,6 @@ type Phase =
   | "opening";
 
 
-const CONSENT_KEY = "afi_voice_consent"; // shared with VoiceMic
-
 /** The Director General's voice button and panel: consent first, push to talk, commands that drive the screen. */
 export function VoiceDock({ transport = null }: { transport?: VoiceTransport | null }) {
   const t = useTranslations("voice");
@@ -64,7 +52,7 @@ export function VoiceDock({ transport = null }: { transport?: VoiceTransport | n
   const holding = useRef(false);
 
   useEffect(() => {
-    setConsent(sessionStorage.getItem(CONSENT_KEY) === "granted");
+    setConsent(hasVoiceConsent(sessionStorage));
   }, []);
 
   useEffect(() => {
@@ -75,7 +63,7 @@ export function VoiceDock({ transport = null }: { transport?: VoiceTransport | n
   }, [open]);
 
   function accept() {
-    sessionStorage.setItem(CONSENT_KEY, "granted");
+    grantVoiceConsent(sessionStorage);
     setConsent(true);
   }
 
@@ -129,7 +117,7 @@ export function VoiceDock({ transport = null }: { transport?: VoiceTransport | n
       run(route.command);
       return;
     }
-    const q = questionFrom(said, french, locale);
+    const q = questionFrom(said, french, locale === "ar" ? "ar" : "fr");
     const asked = routeSpeech(q.text);
     setHeard(q.text);
     if (asked.kind !== "ask") {
