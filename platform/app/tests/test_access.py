@@ -295,6 +295,7 @@ LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("GET", "/legal/search"): _READ | {"legal_admin"},
     ("GET", "/dashboard/rassed"): _READ,
     ("GET", "/dashboard/dalila"): frozenset({"dalila_admin", "afi_agent"}),
+    ("GET", "/dashboard/rassed/phase-two"): _READ,
     ("POST", "/assistant/briefing"): _READ,
     ("POST", "/voice/transcribe"): _READ,
     ("GET", "/watch/items"): frozenset({"legal_admin", "director_general", "procurement_officer"}),

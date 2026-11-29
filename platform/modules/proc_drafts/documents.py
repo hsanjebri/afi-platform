@@ -347,6 +347,79 @@ def _preparation_checklist(doc, f: dict) -> None:
         doc.add_paragraph(f["observations"])
 
 
+WEEKLY_SCOPE_NOTE = ("Note préparée par code chaque lundi. Les lignes « simulé » reposent sur des contrats d'exemple "
+                     "ou sur un calendrier supposé : ce ne sont pas des données de l'AFI. Rien n'est envoyé ni "
+                     "signé sans validation par une personne.")
+SESSION_KIND_FR = {"commission": "commission", "board": "conseil d'administration"}
+
+
+def _dash(value) -> str:
+    """A figure nobody holds is shown as a dash, never guessed."""
+    return "—" if value is None or value == "" else str(value)
+
+
+def _expiry_lines(doc, title: str, rows: list[dict], total: int, empty: str) -> None:
+    doc.add_paragraph(title)
+    if not rows:
+        doc.add_paragraph(empty)
+        return
+    table = doc.add_table(rows=1, cols=2)
+    for cell, name in zip(table.rows[0].cells, ("Lot", "J120")):
+        cell.text = name
+    for row in rows:
+        for cell, value in zip(table.add_row().cells, (_dash(row.get("lot")), _date_fr(row.get("j120")))):
+            cell.text = value
+    if total > len(rows):
+        doc.add_paragraph(_more(total - len(rows)))
+
+
+def _weekly_brief(doc, f: dict) -> None:
+    sample, simulated = _dash(f.get("sample_label")), _dash(f.get("simulated_label"))
+    doc.add_paragraph(f"Semaine {_dash(f.get('iso_week'))} : du {_date_fr(f.get('week_start'))} au "
+                      f"{_date_fr(f.get('week_end'))} (situation au {_date_fr(f.get('as_of'))}).")
+    _expiry_lines(doc, "Offres qui expirent cette semaine", f.get("expiring_this_week") or [],
+                  f.get("expiring_total") or 0, "Aucune offre n'expire cette semaine.")
+    _expiry_lines(doc, "Offres expirées la semaine passée", f.get("expired_last_week") or [],
+                  f.get("expired_last_week_total") or 0, "Aucune offre n'a expiré la semaine passée.")
+    doc.add_paragraph(f"Lots critiques (risque simulé : {simulated})")
+    doc.add_paragraph(f"Lots critiques : {_dash(f.get('critical_total'))} ; alertes en cours : "
+                      f"{_dash(f.get('alerts_total'))} dont urgentes : {_dash(f.get('alerts_urgent'))}.")
+    critical = f.get("critical") or []
+    if critical:
+        table = doc.add_table(rows=1, cols=4)
+        for cell, name in zip(table.rows[0].cells, ("Lot", "Risque", "J120", "Étape bloquante")):
+            cell.text = name
+        for lot in critical:
+            risk = _dash(lot.get("risk_display")) + (" — offres expirées" if lot.get("expired") else "")
+            values = (_dash(lot.get("lot")), risk, _date_fr(lot.get("j120")), _dash(lot.get("step")))
+            for cell, value in zip(table.add_row().cells, values):
+                cell.text = value
+    else:
+        doc.add_paragraph("Aucun lot critique.")
+    doc.add_paragraph(f"Séances de la semaine (calendrier supposé, {simulated})")
+    sessions = f.get("sessions_this_week") or []
+    if f.get("committee_load_status") != "computed":
+        doc.add_paragraph("Charge des séances non calculée.")
+    elif not sessions:
+        doc.add_paragraph("Aucune séance cette semaine dans le calendrier supposé.")
+    for session in sessions:
+        full = " — complète" if session.get("full") else ""
+        doc.add_paragraph(f"{SESSION_KIND_FR.get(session.get('kind'), _dash(session.get('kind')))} le "
+                          f"{_date_fr(session.get('date'))} : {_dash(session.get('used'))} dossier(s) pour une "
+                          f"capacité de {_dash(session.get('capacity'))}{full}")
+    doc.add_paragraph(f"Pénalités et budget (contrats d'exemple, {sample})")
+    total = f.get("penalty_total")
+    doc.add_paragraph(f"Pénalités de retard : {'—' if total is None else _money(total)}, dont "
+                      f"{_dash(f.get('penalty_capped_contracts'))} contrat(s) au plafond de 5 %.")
+    committed, paid = f.get("committed_total"), f.get("paid_total")
+    doc.add_paragraph(f"Engagé : {'—' if committed is None else _money(committed)} ; payé : "
+                      f"{'—' if paid is None else _money(paid)} ; contrats sans date de démarrage : "
+                      f"{_dash(f.get('budget_undated'))}.")
+    doc.add_paragraph("Observations")
+    doc.add_paragraph(f.get("observations") or "—")
+    doc.add_paragraph(WEEKLY_SCOPE_NOTE)
+
+
 def build_docx(draft: Draft) -> bytes:
     doc = Document()
     doc.core_properties.author = "Rassed"
@@ -358,7 +431,7 @@ def build_docx(draft: Draft) -> bytes:
     _banner(doc, draft)
     {"reminder_letter": _reminder, "penalty_letter": _penalty, "opening_checklist": _opening_checklist,
      "opening_minutes": _opening_minutes, "dg_synthesis": _dg_synthesis,
-     "preparation_checklist": _preparation_checklist}[draft.kind](doc, draft.fields)
+     "preparation_checklist": _preparation_checklist, "weekly_brief": _weekly_brief}[draft.kind](doc, draft.fields)
     _banner(doc, draft)
     out = io.BytesIO()
     doc.save(out)

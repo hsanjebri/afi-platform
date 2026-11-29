@@ -640,7 +640,125 @@
         "empty": "Aucun lot à surveiller.",
         "onlyUndated": "Aucun lot daté : {undated, plural, one {# lot n’a pas de dates suivies} other {# lots n’ont pas de dates suivies}}.",
         "count": "{shown, plural, one {# lot affiché} other {# lots affichés}} sur {total, plural, one {# lot daté} other {# lots datés}} ; {undated, plural, one {# lot sans dates} other {# lots sans dates}}."
+      },
+      "committeeLoad": {
+        "empty": "Aucune séance dans le calendrier supposé (simulé).",
+        "full": "{full, plural, one {# séance est complète} other {# séances sont complètes}} sur {sessions, plural, one {# séance} other {# séances}} (simulé).",
+        "room": "Aucune séance complète sur {sessions, plural, one {# séance} other {# séances}} (simulé)."
+      },
+      "penalties": {
+        "empty": "Aucun contrat d’exemple.",
+        "capped": "{capped, plural, one {# contrat atteint} other {# contrats atteignent}} le plafond de sa pénalité, sur {contracts, plural, one {# contrat d’exemple} other {# contrats d’exemple}} (simulé).",
+        "uncapped": "Aucun contrat au plafond de sa pénalité, sur {contracts, plural, one {# contrat d’exemple} other {# contrats d’exemple}} (simulé)."
+      },
+      "budget": {
+        "empty": "Aucun engagement daté sur les contrats d’exemple.",
+        "progress": "{paid_pct, plural, one {# %} other {# %}} de l’engagé est payé (contrats d’exemple, simulé)."
+      },
+      "zones": {
+        "empty": "Aucun lot suivi pour ces filtres.",
+        "progress": "{signed, plural, one {# lot signé} other {# lots signés}} sur {lots, plural, one {# lot suivi} other {# lots suivis}}, dans {zones, plural, one {# zone} other {# zones}}."
       }
+    },
+    "phaseTwo": {
+      "title": "Phase 2 : exemples et simulations",
+      "lede": "Ces graphiques reposent sur des contrats d’exemple, un calendrier supposé ou le suivi des lots de l’AFI. Chacun dit d’où viennent ses chiffres.",
+      "filtersNotApplied": "filtres non appliqués",
+      "unavailableTitle": "Phase 2 indisponible",
+      "unavailableBody": "Les graphiques de la phase 2 s’afficheront dès que la plateforme répondra.",
+      "tnd": "TND",
+      "yes": "oui",
+      "no": "non",
+      "committee": {
+        "title": "Charge des séances et capacité",
+        "badge": "simulé · calendrier supposé",
+        "plan": "Plan affiché",
+        "optimised": "plan optimisé",
+        "currentPractice": "pratique actuelle",
+        "used": "dossiers inscrits",
+        "capacity": "capacité de la séance",
+        "fullSession": "séance complète",
+        "restricted": "Réservé aux rôles de planification.",
+        "unavailable": "Le calendrier des séances n’a pas pu être calculé.",
+        "noComparison": "Pas de comparaison avec la pratique actuelle pour ce calcul.",
+        "unitNote": "Dossiers par séance de commission ou de conseil ; la ligne en escalier est la capacité de chaque séance.",
+        "kinds": {
+          "commission": "commission",
+          "board": "conseil d’administration"
+        },
+        "columns": {
+          "date": "Date",
+          "kind": "Séance",
+          "used": "Dossiers",
+          "capacity": "Capacité",
+          "full": "Complète"
+        }
+      },
+      "penalties": {
+        "title": "Pénalités de retard et plafond de 5 %",
+        "badge": "simulé · contrats d’exemple",
+        "penalty": "pénalité due (plafonnée)",
+        "uncapped": "pénalité avant plafond",
+        "cap": "plafond de ce contrat",
+        "total": "Total des pénalités dues : {total} TND",
+        "unitNote": "Une barre par contrat ; le repère marque le plafond propre à chaque contrat, calculé par la plateforme.",
+        "states": {
+          "on_time": "à temps",
+          "in_progress": "en cours, dans les délais",
+          "late_ongoing": "en retard, non livré",
+          "late_delivered": "livré en retard"
+        },
+        "columns": {
+          "contract": "Contrat",
+          "state": "État",
+          "daysLate": "Jours de retard",
+          "penalty": "Pénalité due",
+          "uncapped": "Avant plafond",
+          "cap": "Plafond",
+          "capped": "Plafonnée"
+        }
+      },
+      "budget": {
+        "title": "Engagé et payé",
+        "badge": "simulé · contrats d’exemple",
+        "committed": "engagé (cumul)",
+        "paid": "payé (cumul)",
+        "undated": "{count, plural, one {# contrat sans date de démarrage n’est pas sur la courbe} other {# contrats sans date de démarrage ne sont pas sur la courbe}}",
+        "unitNote": "Montants HT en TND, cumulés par mois, jusqu’à la date de situation.",
+        "columns": {
+          "month": "Mois",
+          "committed": "Engagé (cumul)",
+          "paid": "Payé (cumul)"
+        }
+      },
+      "zones": {
+        "title": "Avancement par zone",
+        "badge": "données de suivi AFI · zones proposées : {proposed} / validées : {validated}",
+        "mapLabel": "Carte des gouvernorats",
+        "lots": "lots",
+        "signed": "signés",
+        "open": "en cours",
+        "expired": "expirés",
+        "unsuccessful": "infructueux",
+        "unplaced": "Non placés",
+        "unplacedNote": "Gouvernorats absents de la carte ou écrits autrement : ils restent comptés ici.",
+        "unlocated": "{count, plural, one {# lot sans localisation} other {# lots sans localisation}}",
+        "unsetZone": "zone non renseignée",
+        "noGovernorate": "gouvernorat non renseigné",
+        "unitNote": "Lots suivis par l’AFI. Les zones proposées par le code attendent la validation d’une personne.",
+        "columns": {
+          "governorate": "Gouvernorat",
+          "zone": "Zone",
+          "lots": "Lots",
+          "signed": "Signés",
+          "open": "En cours",
+          "expired": "Expirés",
+          "unsuccessful": "Infructueux",
+          "validated": "Validées",
+          "proposed": "Proposées"
+        }
+      },
+      "loading": "Chargement de la phase 2…"
     }
   },
   "assistant": {
@@ -983,7 +1101,8 @@
       "opening_checklist": "Liste de contrôle d’ouverture",
       "opening_minutes": "Procès-verbal d’ouverture",
       "dg_synthesis": "Synthèse DG",
-      "preparation_checklist": "Checklist de préparation d’un marché"
+      "preparation_checklist": "Checklist de préparation d’un marché",
+      "weekly_brief": "Note du lundi"
     },
     "action": {
       "created": "Préparé par la plateforme",

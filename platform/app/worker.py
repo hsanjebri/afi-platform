@@ -1,5 +1,5 @@
 """Celery worker entry point: `celery -A app.worker worker -B` (run from platform/; -B runs the
-daily schedule in the same process, fine for one worker).
+schedule in the same process, fine for one worker).
 
 The worker attaches the Redis transport on `worker_init` (so its events reach the API and the other roles),
 subscribes its logging handler and starts its consumer on `worker_ready`, and stops both on
@@ -49,6 +49,9 @@ celery.conf.beat_schedule = {
     "insights-nightly-summaries": {"task": "insights.nightly_summaries", "schedule": crontab(hour=2, minute=30)},
     "rassed-daily-watch": {"task": "proc_watch.daily_run", "schedule": crontab(hour=6, minute=30)},
     "dalila-sources-daily": {"task": "dalila_sources.read_sources", "schedule": crontab(hour=5, minute=0)},
+    # after the 07:00 alerts, so the brief counts the alerts of the day
+    "rassed-weekly-brief": {"task": "proc_drafts.weekly_brief",
+                            "schedule": crontab(day_of_week="mon", hour=7, minute=30)},
 }
 
 _consumer: RedisStreamConsumer | None = None
@@ -237,6 +240,21 @@ def morning_briefing(as_of: str) -> dict:
     from datetime import date
     from modules.proc_assistant.contract import run_morning_briefing
     return run_morning_briefing(date.fromisoformat(as_of)).model_dump(mode="json")
+
+
+@celery.task(name="proc_drafts.weekly_brief")
+def weekly_brief() -> dict:
+    """Prepare the Monday brief as a pending « projet à valider » draft (proc_drafts.weekly_brief). The same
+    week and the same figures give the same draft, so a redelivered or repeated run creates nothing new. Nothing
+    is sent or notified: a person reads, edits and validates it (BF18). Unavailable tender data is a status, not
+    a failure; only the exception class is logged."""
+    from modules.proc_drafts.contract import DraftRejected, weekly_brief as prepare
+    try:
+        draft = prepare()
+    except DraftRejected as e:
+        log.warning("weekly brief not prepared: %s", type(e).__name__)
+        return {"status": "unavailable"}
+    return {"status": "created", "draft_id": draft.id, "target": draft.target}
 
 
 @celery.task(name="insights.nightly_summaries")
