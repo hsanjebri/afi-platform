@@ -170,7 +170,17 @@
         "PDF": "PDF fişi"
       },
       "humansDecide": "Hiçbir rezervasyon yapılmaz: AFI'den bir kişi karar verir.",
-      "voiceHeard": "Şunu dediniz: « {text} »"
+      "voiceHeard": "Şunu dediniz: « {text} »",
+      "welcomeTitle": "Merhaba, ben Dalila. Endüstriyel arazi bulmanıza yardım ediyorum.",
+      "statusReady": "Yardıma hazır",
+      "statusListening": "Dinliyorum…",
+      "statusThinking": "Araştırıyorum…",
+      "statusSpeaking": "Yanıtlıyorum…",
+      "mascotLabel": "Dalila, AFI asistanı",
+      "composerLabel": "Dalila'ya mesajınız",
+      "placeholder": "Dalila'ya yazın veya konuşmak için mikrofonu basılı tutun",
+      "spoken": "Sesli söylendi",
+      "name": "Dalila"
     },
     "map": {
       "title": "Bölge ve parsel haritası",

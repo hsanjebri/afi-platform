@@ -56,7 +56,7 @@ function render(initialReply: Reply, locale: "fr" | "ar" = "fr"): string {
 }
 
 const AREA_LINE = "dalila-requested-area";
-const FREE = 'data-testid="dalila-free-text"';
+const COMPOSER = 'name="text"';
 
 beforeEach(() => vi.clearAllMocks());
 
@@ -86,35 +86,34 @@ describe("the area line", () => {
   });
 });
 
-describe("the free-text field", () => {
-  it("test_free_text_field_at_governorate_and_zone", () => {
+describe("the free-text composer", () => {
+  it("test_composer_takes_free_text_at_governorate_and_zone", () => {
     for (const step of ["governorate", "zone"] as const) {
       const html = render(reply({ step }));
-      expect(html).toContain(FREE);
-      expect(html).toContain(fr.dalila.conversation.freeTextLabel);
-      expect(html).toContain('name="text"');
+      expect(html).toContain(COMPOSER);
       expect(html).toContain('maxLength="500"');
+      expect(html).toContain(fr.dalila.conversation.composerLabel);
     }
   });
 
-  it("test_area_step_keeps_area_field", () => {
+  it("test_area_step_keeps_one_text_field_with_the_area_example", () => {
     const html = render(reply({ step: "area" }));
-    expect(html).toContain(fr.dalila.conversation.areaLabel);
-    expect(html).not.toContain(FREE);
+    expect(html).toContain(fr.dalila.conversation.areaPlaceholder);
+    expect(html).toContain(fr.dalila.conversation.areaNote);
     expect(html.match(/name="text"/g)).toHaveLength(1);
   });
 
-  it("test_no_text_field_at_ranked_and_done", () => {
+  it("test_composer_stays_open_at_ranked_and_done", () => {
     for (const step of ["ranked", "done"] as const) {
       const html = render(reply({ step, ranked: [LOT] }));
-      expect(html).not.toContain(FREE);
-      expect(html).not.toContain('name="text"');
+      expect(html).toContain(COMPOSER);
+      expect(html).toContain("Zone Exemple");
     }
   });
 
-  it("test_free_text_field_precedes_choice_buttons", () => {
+  it("test_choice_buttons_and_the_composer_are_both_offered_at_a_question", () => {
     const html = render(reply({ step: "governorate" }));
-    expect(html.indexOf(FREE)).toBeGreaterThan(-1);
-    expect(html.indexOf(FREE)).toBeLessThan(html.indexOf('value="gov:1"'));
+    expect(html).toContain('value="gov:1"');
+    expect(html).toContain(COMPOSER);
   });
 });

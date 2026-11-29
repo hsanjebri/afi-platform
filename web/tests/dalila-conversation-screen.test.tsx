@@ -95,13 +95,13 @@ describe("the Dalila conversation screen", () => {
     expect(kept.getItem(CONVERSATION_STORAGE_KEY)).toBe(fresh.conversation_id);
   });
 
-  it("the area field takes typed text: no numeric keyboard, and a placeholder showing the request", () => {
+  it("the area composer takes typed text: no numeric keyboard, and a placeholder showing the request", () => {
     const html = render("fr", REPLY);
-    const input = html.match(/<input[^>]*name="text"[^>]*>/)?.[0] ?? "";
-    expect(input).not.toBe("");
-    expect(input).not.toContain("inputMode");
-    expect(input).not.toContain("inputmode");
-    expect(input).toContain(`placeholder="${PLACEHOLDER.replace(/"/g, "&quot;")}"`);
+    const box = html.match(/<textarea[^>]*name="text"[^>]*>/)?.[0] ?? "";
+    expect(box).not.toBe("");
+    expect(box).not.toContain("inputMode");
+    expect(box).not.toContain("inputmode");
+    expect(box).toContain(`placeholder="${PLACEHOLDER.replace(/"/g, "&quot;")}"`);
   });
 
   it("shows no 'no lot matches' message at a question", () => {

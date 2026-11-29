@@ -160,6 +160,16 @@
         "PDF": "Fiche PDF"
       },
       "humansDecide": "Aucune réservation n’est faite : une personne de l’AFI décide.",
+      "welcomeTitle": "Bonjour, je suis Dalila. Je vous aide à trouver un terrain industriel.",
+      "statusReady": "Prête à vous aider",
+      "statusListening": "Je vous écoute…",
+      "statusThinking": "Je cherche…",
+      "statusSpeaking": "Je vous réponds…",
+      "mascotLabel": "Dalila, l’assistante de l’AFI",
+      "composerLabel": "Votre message à Dalila",
+      "placeholder": "Écrivez à Dalila, ou maintenez le micro pour parler",
+      "spoken": "Dit à voix haute",
+      "name": "Dalila",
       "voiceHeard": "Vous avez dit : « {text} »"
     },
     "map": {
