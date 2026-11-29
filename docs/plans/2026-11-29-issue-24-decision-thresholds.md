@@ -45,7 +45,9 @@ U7 consommateur language · U8 consommateur dalila_semantic · U9 consommateur a
 
 ## Reste après fusion (opérateur)
 
-- Lancer le banc d'essai en direct (`--live`) pour passer `simulated` en `measured`.
+- Fournir des jeux non synthétiques publics ou internes sans données personnelles et faire évoluer le chargeur,
+  qui n'accepte aujourd'hui que des jeux synthétiques ; puis lancer le banc en direct (`--live`). Les jeux
+  synthétiques sont refusés avant tout appel et ne peuvent pas produire de seuil `measured`.
 - Activer un troisième modèle de décision (`anthropic.chat` / `openai.chat`, déjà déclarés, désactivés).
 - Route de l'assistant juridique : issue de suite.
 

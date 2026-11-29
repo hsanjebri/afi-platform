@@ -146,7 +146,7 @@ formulation monte la `version` du jeu concerné.
 
 `eval/decide/{language_detect,concept_decide,briefing_route}.yaml` : des jeux de départ (choix fermé : un texte,
 des options, la bonne option, un niveau `public` ou `internal`), inventés comme les autres. Ils servent à
-mesurer, par tâche et par modèle, à partir de quelle probabilité une réponse du modèle est assez fiable.
+exercer le banc ; leur caractère synthétique interdit de produire une mesure applicable.
 Le banc envoie les requêtes que la production envoie (mêmes constructeurs) ; le seuil est dérivé par le code
 (`app/evaluation/thresholds.py`) : la plus petite probabilité dont l'ensemble accepté a une précision d'au
 moins 0,90 sur au moins 10 réponses. Jamais par un modèle.
@@ -155,7 +155,9 @@ Sans `--live`, aucun modèle n'est appelé et le rapport est étiqueté « simul
 Les blocs commités dans `platform/modules/inference/registry.yaml` sont des substituts « simulé »
 (`report: simulated:not-run`), ignorés par les consommateurs, qui gardent leur constante provisoire.
 
-Étapes pour l'opérateur (clés et modèles réels requis) :
+Une mesure applicable exige un jeu non synthétique, public ou interne et sans données personnelles.
+Le chargeur actuel impose `synthetic: true` : il faut d'abord une évolution du chargeur et des jeux adaptés.
+`--live` refuse les jeux actuels avant tout appel. Ensuite, étapes pour l'opérateur (clés et modèles réels requis) :
 
 1. `cd platform && python -m app.evaluation.decide_benchmark --task <tâche> --model <modèle> --out <dossier> --live`
 2. Relire le rapport, puis recopier le bloc `registry_block` imprimé sous `thresholds:` du registre

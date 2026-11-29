@@ -86,14 +86,14 @@ def test_unknown_model_is_refused(tmp_path):
 
 def test_report_carries_fingerprints(task):
     report = bench.run_benchmark(task, bench.load_items(task), "ollama.chat", decide=_always_right(task),
-                                 live=True, now=NOW)
+                                 live=False, now=NOW)
     assert report["model_fingerprint"] == inference.model_fingerprint("ollama.chat")
     assert report["request_fingerprint"] == inference.request_fingerprint(task.probe())
-    assert report["basis"] == "measured" and report["answered"] == report["items"] and report["errors"] == {}
+    assert report["basis"] == "simulated" and report["answered"] == report["items"] and report["errors"] == {}
     assert report["report_id"].startswith(f"{task.task}.ollama.chat.20261129T120000Z.")
     block = report["registry_block"]  # every answer right at 0.9: the smallest value is 0.9 over all items
-    assert (block["value"], block["accepted"], block["basis"]) == (0.9, report["items"], "measured")
-    assert block["report"] == report["report_id"]
+    assert (block["value"], block["accepted"], block["basis"]) == (0.9, report["items"], "simulated")
+    assert block["report"] == "simulated:" + report["report_id"]
     inference.DecisionThreshold(**block)  # the block is a valid registry block
 
 
@@ -101,7 +101,7 @@ def test_wrong_answers_below_target_give_no_threshold(task):
     def always_first(request, model):
         return _decision(request, model, request.options[0])
 
-    report = bench.run_benchmark(task, bench.load_items(task), "ollama.chat", decide=always_first, live=True)
+    report = bench.run_benchmark(task, bench.load_items(task), "ollama.chat", decide=always_first, live=False)
     assert report["derived"] is None and report["registry_block"] is None
 
 
@@ -109,13 +109,13 @@ def test_item_errors_are_counted_by_class_and_never_by_message(task):
     def broken(request, model):
         raise inference.NoModelAvailable("SECRET-TEXT")
 
-    report = bench.run_benchmark(task, bench.load_items(task), "ollama.chat", decide=broken, live=True)
+    report = bench.run_benchmark(task, bench.load_items(task), "ollama.chat", decide=broken, live=False)
     assert report["errors"] == {"NoModelAvailable": report["items"]} and report["answered"] == 0
     assert "SECRET-TEXT" not in json.dumps(report)
 
 
 def test_answer_from_another_model_is_not_counted(task):
-    report = bench.run_benchmark(task, bench.load_items(task), "ollama.chat", live=True,
+    report = bench.run_benchmark(task, bench.load_items(task), "ollama.chat", live=False,
                                  decide=lambda request, model: _decision(request, "lunaroute.chat", request.options[0]))
     assert report["answered"] == 0 and report["errors"] == {"BenchmarkRefused": report["items"]}
 
@@ -140,3 +140,12 @@ def test_a_personal_datum_in_an_item_is_refused(tmp_path):
         "  level: public\n  options: [en, fr]\n  expected: fr\n", encoding="utf-8")
     with pytest.raises(SetValidationError, match="téléphone"):
         load_set(set_file, languages=(), world={}, root=tmp_path)
+
+
+def test_live_synthetic_set_is_refused_before_any_model_call():
+    task = bench.TASKS["language.detect"]
+    calls = []
+    with pytest.raises(bench.BenchmarkRefused, match="synthétique"):
+        bench.run_benchmark(task, bench.load_items(task), "ollama.chat", live=True,
+                            decide=lambda request, model: calls.append(request))
+    assert calls == []

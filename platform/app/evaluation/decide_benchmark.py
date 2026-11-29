@@ -9,7 +9,7 @@ jamais relâché et un élément confidentiel est refusé dès le chargement du 
 empreintes (modèle, requête de sonde) que le registre vérifie avant d'appliquer un seuil.
 
 Sans `--live`, aucun modèle n'est appelé : une réponse de substitution déterministe fait tourner la chaîne et le
-rapport est étiqueté « simulé » (jamais appliqué). Avec `--live`, le rapport est `measured`. Ce n'est pas un test
+rapport est étiqueté « simulé » (jamais appliqué). `--live` refuse les jeux synthétiques. Ce n'est pas un test
 pytest : un test sauté fait échouer la CI. Le seuil n'entre pas seul dans le registre : l'opérateur en reprend le
 bloc, que le test du registre relit.
 """
@@ -125,6 +125,8 @@ def run_benchmark(task: BenchTask, eval_set: EvalSet, model: str, *, decide: Dec
                   target: str = TARGET_PRECISION, min_accepted: int = MIN_ACCEPTED,
                   now: Callable[[], datetime] = lambda: datetime.now(UTC)) -> dict[str, Any]:
     """Run every item on `model` and build the report. Nothing of an item's text is kept in the report."""
+    if live and eval_set.synthetic:
+        raise BenchmarkRefused("un jeu synthétique ne peut pas produire une mesure en direct")
     samples: list[Sample] = []
     rows: list[dict[str, Any]] = []
     errors: dict[str, int] = {}
