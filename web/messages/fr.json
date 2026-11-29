@@ -51,7 +51,8 @@
     "brandTagline": "Co-pilote des marchés publics",
     "brandBy": "Agence Foncière Industrielle",
     "collapse": "Réduire le menu",
-    "expand": "Agrandir le menu"
+    "expand": "Agrandir le menu",
+    "demo": "démo"
   },
   "dalila": {
     "conversation": {
@@ -1197,8 +1198,12 @@
       "subject": "Objet du courrier",
       "extra_paragraph": "Paragraphe ajouté",
       "supplier": "Fournisseur",
-      "observations": "Observations"
-    }
+      "observations": "Observations",
+      "legal_reference": "Référence légale"
+    },
+    "overdueDays": "Échéance dépassée de {days} jours",
+    "dueToday": "Échéance aujourd’hui",
+    "daysLeftValue": "{days} jours"
   },
   "briefing": {
     "title": "Briefing DG",
@@ -1247,6 +1252,7 @@
     "askTitle": "Une autre question ?",
     "placeholder": "Par exemple : où en est le marché 12 ?",
     "answerTitle": "Réponse",
+    "askedLabel": "Question :",
     "synthesisTitle": "Synthèse pour la Direction générale",
     "synthesisLede": "Un document Word rempli par le code à partir des données du portefeuille, à relire et valider par une personne."
   },

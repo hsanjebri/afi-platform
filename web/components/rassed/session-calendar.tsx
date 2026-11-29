@@ -101,10 +101,10 @@ export function SessionCalendar({ events, month, today, locale, t, lotName }: Se
                       <span
                         key={e.kind}
                         className={`cal-chip ev-${e.kind}${e.lots.some((l) => l.expired) ? " has-expired" : ""}`}
-                        title={chipTitle(e)}
+                        title={e.lots.length > 0 ? chipTitle(e) : undefined}
                       >
                         <span className="cal-chip-text">{chipText(e)}</span>
-                        <span className="visually-hidden"> : {chipTitle(e)}</span>
+                        {e.lots.length > 0 && <span className="visually-hidden"> : {chipTitle(e)}</span>}
                       </span>
                     ))}
                     {hidden > 0 && <span className="cal-more">{t("seances.calendar.more", { count: hidden })}</span>}

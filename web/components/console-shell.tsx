@@ -56,6 +56,11 @@ export async function ConsoleShell({
   const roles = new Intl.ListFormat(locale, { type: "conjunction" }).format(user.roles.map((r) => t(`roles.${r}`)));
   const now = new Date();
   const hour = Number(new Intl.DateTimeFormat("en-GB", { hour: "numeric", hour12: false, timeZone: TIME_ZONE }).format(now));
+  // A demo account's name is a French role label (« Direction générale (démo) »): in Arabic it shows as its role.
+  // A person's real name is never translated, and the stored identity is left as it is.
+  const demo = /\((?:démo|test e2e)\)\s*$/i.test(user.display_name);
+  const shownName =
+    locale === "ar" && demo && user.roles.length > 0 ? `${t(`roles.${user.roles[0]}`)} (${t("shell.demo")})` : user.display_name;
   const greeting = t(hour >= 18 || hour < 4 ? "shell.greetingEvening" : "shell.greetingMorning");
   const today = new Intl.DateTimeFormat(locale === "ar" ? "ar-TN" : "fr-FR", {
     weekday: "long",
@@ -96,10 +101,10 @@ export async function ConsoleShell({
         )}
         <div className="sidebar-foot">
           <span className="avatar" aria-hidden="true">
-            {initials(user.display_name)}
+            {initials(shownName)}
           </span>
           <span className="user-text">
-            <span className="user-name">{user.display_name}</span>
+            <span className="user-name">{shownName}</span>
             <span className="user-roles">{roles}</span>
           </span>
           <form action={signOut} className="sign-out">
@@ -116,7 +121,7 @@ export async function ConsoleShell({
           <SidebarToggle collapsed={collapsed} labels={{ collapse: t("shell.collapse"), expand: t("shell.expand") }} />
           <div className="topbar-heading">
             <h1>
-              <span className="greeting">{greeting}</span> <strong>{user.display_name}</strong>
+              <span className="greeting">{greeting}</span> <strong>{shownName}</strong>
             </h1>
             <p>{t(`areaHints.${area}`)}</p>
           </div>

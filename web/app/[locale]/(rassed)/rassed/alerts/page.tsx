@@ -18,6 +18,7 @@ import {
 import { ApiUnavailable, apiGet } from "@/lib/api";
 import { deadlineGauge, LEVELS, lotNumber } from "@/lib/dashboard";
 import { currentUser } from "@/lib/session";
+import { daysBetween, tunisToday } from "@/lib/tender-file";
 import { PrepareDraft } from "@/components/prepare-draft";
 import { canPrepareDraft } from "@/lib/rassed-tools";
 import { prepareReminder } from "../prepare-actions";
@@ -30,6 +31,9 @@ import { AcknowledgeForm } from "./acknowledge-form";
 export default async function AlertRegister({ searchParams }: PageProps<"/[locale]/rassed/alerts">) {
   const locale = await getLocale();
   const t = await getTranslations();
+  // Counted from today, not the stored `days_left` of the last morning run: the same count as the tender file.
+  const today = tunisToday();
+  const daysLeft = (a: { due: string }) => daysBetween(today, a.due.slice(0, 10));
   const query = await searchParams;
   const view = parseView(query.view);
   const level = parseLevel(query.level);
@@ -155,14 +159,14 @@ export default async function AlertRegister({ searchParams }: PageProps<"/[local
                     ) : (
                       <>
                         <span className="entry-gauge" aria-hidden="true">
-                          <span style={{ "--fill": deadlineGauge(a.days_left) } as CSSProperties} />
+                          <span style={{ "--fill": deadlineGauge(daysLeft(a)) } as CSSProperties} />
                         </span>
                         <strong>
-                          {a.days_left < 0
-                            ? t("dashboard.overdueBy", { days: -a.days_left })
-                            : a.days_left === 0
+                          {daysLeft(a) < 0
+                            ? t("dashboard.overdueBy", { days: -daysLeft(a) })
+                            : daysLeft(a) === 0
                               ? t("dashboard.dueToday")
-                              : t("dashboard.dueIn", { days: a.days_left })}
+                              : t("dashboard.dueIn", { days: daysLeft(a) })}
                         </strong>
                         <span>{t("dashboard.dueOn", { date: dateFmt.format(new Date(a.due)) })}</span>
                       </>

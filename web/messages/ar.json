@@ -51,7 +51,8 @@
     "brandTagline": "مساعد الصفقات العمومية",
     "brandBy": "الوكالة العقارية الصناعية",
     "collapse": "تصغير القائمة",
-    "expand": "توسيع القائمة"
+    "expand": "توسيع القائمة",
+    "demo": "تجريبي"
   },
   "dalila": {
     "conversation": {
@@ -1197,8 +1198,12 @@
       "subject": "موضوع المراسلة",
       "extra_paragraph": "فقرة مضافة",
       "supplier": "المزوّد",
-      "observations": "ملاحظات"
-    }
+      "observations": "ملاحظات",
+      "legal_reference": "المرجع القانوني"
+    },
+    "overdueDays": "تجاوز الأجل بـ {days} يوما",
+    "dueToday": "الأجل اليوم",
+    "daysLeftValue": "{days} يوما"
   },
   "briefing": {
     "title": "إحاطة المدير العام",
@@ -1247,6 +1252,7 @@
     "askTitle": "سؤال آخر؟",
     "placeholder": "مثلا: ما وضعية الصفقة 12؟",
     "answerTitle": "الجواب",
+    "askedLabel": "السؤال:",
     "synthesisTitle": "خلاصة للإدارة العامة",
     "synthesisLede": "وثيقة وورد يملؤها البرنامج من معطيات المحفظة، يراجعها ويصادق عليها شخص."
   },
