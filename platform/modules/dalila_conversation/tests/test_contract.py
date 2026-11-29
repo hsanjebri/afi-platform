@@ -79,11 +79,14 @@ def test_state_is_frozen_and_refuses_unknown_fields():
         DialogueState(visitor_text="Ahmed")
 
 
-def test_a_choice_label_is_written_in_both_languages():
-    assert ChoiceOption(key="zone:any", labels={"fr": "Toutes", "ar": "كل"}, value=None).labels["ar"] == "كل"
-    for labels in ({"fr": "Toutes"}, {"fr": "Toutes", "ar": " "}, {"fr": "Toutes", "ar": "كل", "en": "All"}):
+def test_a_choice_label_is_written_in_every_language():
+    five = {"fr": "Toutes", "ar": "كل", "en": "All", "de": "Alle", "tr": "Tümü"}
+    assert ChoiceOption(key="zone:any", labels=five, value=None).labels["ar"] == "كل"
+    refused = ({"fr": "Toutes", "ar": "كل"}, {**five, "tr": " "}, {**five, "ja": "全部"},
+               {k: v for k, v in five.items() if k != "de"})
+    for bad in refused:
         with pytest.raises(ValidationError):
-            ChoiceOption(key="zone:any", labels=labels, value=None)
+            ChoiceOption(key="zone:any", labels=bad, value=None)
 
 
 def test_ranked_view_carries_no_price_and_no_date():
@@ -94,9 +97,11 @@ def test_ranked_view_carries_no_price_and_no_date():
 
 def test_converse_request_refuses_unknown_language():
     assert _request(choice="flow:restart", language=None).language is None
-    assert _request(choice="flow:restart", language="ar").language == "ar"
-    with pytest.raises(ValidationError):
-        _request(choice="flow:restart", language="en")
+    for language in ("fr", "ar", "en", "de", "tr"):
+        assert _request(choice="flow:restart", language=language).language == language
+    for unknown in ("ja", "FR", "fr-FR", ""):
+        with pytest.raises(ValidationError):
+            _request(choice="flow:restart", language=unknown)
 
 
 def test_health_lists_contract_functions_only():
@@ -106,5 +111,5 @@ def test_health_lists_contract_functions_only():
 
     defined = {name for name, value in vars(contract).items()
                if inspect.isfunction(value) and value.__module__ == contract.__name__} - {"health"}
-    assert defined == {"converse", "resume", "forget", "converse_spoken"}
+    assert defined == {"converse", "resume", "forget", "converse_spoken", "area_band"}
     assert set(contract.health().details["functions"]) == defined

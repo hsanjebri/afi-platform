@@ -1,0 +1,10 @@
+# Données d'exemple (simulé), inventées : aucune donnée AFI.
+# Les cas limites : somme une unité sous le seuil, deux offres, offre exactement au ratio.
+# Les montants sont à lire avec les seuils inventés du test (catégorie works : min 1000, max 5000).
+purchases:
+  - {id: sample-plan-1, n: 1, ref_kind: plan_line, category: works, nature_key: group-a, estimate_ttc: "400", planned_month: "2026-03", label: simulé}
+  - {id: sample-plan-2, n: 2, ref_kind: plan_line, category: works, nature_key: group-a, estimate_ttc: "599", planned_month: "2026-04", label: simulé}
+offer_counts:
+  - {lot_id: sample-lot-1, n: 10, nature: ordinary, offers_received: 2, label: simulé}
+offer_amounts:
+  - {subject_id: sample-lot-2, n: 11, ref_kind: lot, estimate: "1000", offers: ["800"], offer_source: contract_amount, label: simulé}

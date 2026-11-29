@@ -20,7 +20,6 @@ if TYPE_CHECKING:
 
 _memory_store: Any = None
 _memory_lock = Lock()
-_vocabulary: Vocabulary | None = None
 
 
 @lru_cache(maxsize=1)
@@ -43,11 +42,9 @@ def store() -> Any:
 
 
 def vocabulary() -> Vocabulary:
-    global _vocabulary
-    if _vocabulary is None:
-        from modules.dalila_activities import vocabulary as vocabulary_module
-        _vocabulary = vocabulary_module.load_vocabulary(get_settings().config_path())
-    return _vocabulary
+    """The configured vocabulary, read afresh: a replaced file is seen by the next operation, never a cached object."""
+    from modules.dalila_activities import vocabulary as vocabulary_module
+    return vocabulary_module.load_vocabulary(get_settings().config_path())
 
 
 def zone_directory() -> "ZoneDirectory":
@@ -66,10 +63,9 @@ def neighbour_source() -> "NeighbourSource":
 
 
 def _reset_for_tests() -> None:
-    global _memory_store, _vocabulary
+    global _memory_store
     with _memory_lock:
         _memory_store = None
-    _vocabulary = None
     get_settings.cache_clear()
     _engine.cache_clear()
 
@@ -98,7 +94,7 @@ def confirm_zone(zone_code: int, expected_fingerprint: str, actor: Actor, *,
                  accept_incomplete: bool = False) -> Confirmation:
     from modules.dalila_activities import review
     return review.confirm_zone(store(), zone_directory(), vocabulary(), zone_code, expected_fingerprint, actor,
-                               accept_incomplete=accept_incomplete)
+                               accept_incomplete=accept_incomplete, current_vocabulary=vocabulary)
 
 
 def check_activity(zone_code: int, activity: str) -> ActivityAnswer:

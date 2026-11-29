@@ -5,24 +5,45 @@ import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from modules.identity import passwords
+from kernel.mail import Mailer, default_mailer
+from modules.identity import passwords, secretbox, totp
 from modules.identity.contract import (
     BUSINESS_ROLES,
+    MAX_CODE_INPUT_LENGTH,
     MAX_DISPLAY_NAME_LENGTH,
     MAX_EMAIL_LENGTH,
+    MAX_FAILED_SIGN_INS,
+    MAX_SIGN_IN_LOG_LIMIT,
+    TOTP_ISSUER,
     AccountConflict,
+    AuthenticatorUnavailable,
+    ChallengeGrant,
+    ChallengeStep,
+    Enrolment,
     InvalidInput,
     Invitation,
+    InvitationDelivery,
     IssuedInvitation,
     NotAllowed,
     NotAuthenticated,
+    ResetOutcome,
     Role,
     SeedOutcome,
     SeedRefused,
     SessionGrant,
+    SignInEvent,
+    SignInOutcome,
     User,
 )
-from modules.identity.repository import InvitationRecord, Repository, SessionRecord, UserRecord
+from modules.identity.repository import (
+    ChallengeRecord,
+    FailureResult,
+    InvitationRecord,
+    Repository,
+    SessionRecord,
+    SignInEventRecord,
+    UserRecord,
+)
 from modules.identity.settings import get_identity_settings
 
 log = logging.getLogger(__name__)
@@ -30,11 +51,55 @@ log = logging.getLogger(__name__)
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _BAD_CREDENTIALS = "Identifiants invalides."
 _BAD_SESSION = "Session absente ou expirée."
+_SEED_INCOMPLETE = "Configuration incomplète: IDENTITY_SUPERADMIN_EMAIL et IDENTITY_SUPERADMIN_PASSWORD vont ensemble."
+_SEED_REFUSED_PREFIX = "Configuration du super administrateur refusée: "
+_BAD_CODE = "Code invalide ou connexion expirée."
+_INVITE_SUBJECT = "Invitation à la plateforme AFI / دعوة إلى منصة AFI"
 
 
 def repository() -> Repository:
     from modules.identity.adapters.sql import SqlRepository
     return SqlRepository()
+
+
+def mailer() -> Mailer | None:
+    return default_mailer()
+
+
+def _totp_key() -> bytes:
+    key = get_identity_settings().totp_key_bytes
+    if key is None:
+        raise AuthenticatorUnavailable("Codes d'authentification indisponibles : configuration à vérifier.")
+    return key
+
+
+def _aad(user_id: str) -> bytes:
+    return b"identity.totp:" + user_id.encode("utf-8")
+
+
+def _event(repo: Repository, outcome: SignInOutcome, user_id: str | None, now: datetime, locked: bool = False) -> None:
+    repo.add_sign_in_event(SignInEventRecord(
+        id=uuid.uuid4().hex, at=now, user_id=user_id, outcome=outcome, account_locked=locked,
+    ))
+
+
+def _fail(repo: Repository, rec: UserRecord, now: datetime) -> FailureResult:
+    lock_until = now + timedelta(minutes=get_identity_settings().lockout_minutes)
+    return repo.record_failed_sign_in(
+        rec.user.id, now=now, threshold=MAX_FAILED_SIGN_INS, lock_until=lock_until,
+    )
+
+
+def _is_locked(rec: UserRecord, now: datetime) -> bool:
+    return rec.locked_until is not None and now < rec.locked_until
+
+
+def _new_session(user_id: str, now: datetime) -> tuple[str, SessionRecord]:
+    token = secrets.token_urlsafe(32)
+    expires_at = now + timedelta(hours=get_identity_settings().session_ttl_hours)
+    return token, SessionRecord(
+        token_hash=passwords.hash_token(token), user_id=user_id, created_at=now, expires_at=expires_at,
+    )
 
 
 def _now(now: datetime | None) -> datetime:
@@ -64,24 +129,140 @@ def _check_invitation_roles(roles: list[Role]) -> None:
         raise InvalidInput("Rôle inconnu ou non invitable.")
 
 
-def login(email: str, password: str, *, now: datetime | None = None, repo: Repository | None = None) -> SessionGrant:
+def login(
+    email: str, password: str, *, now: datetime | None = None, repo: Repository | None = None,
+) -> SessionGrant | ChallengeGrant:
     repo = repo or repository()
     now = _now(now)
     rec = repo.find_user_by_email(email.strip().lower())
-    if rec is None or not rec.user.active:
+    if rec is None:
         passwords.verify_dummy(password)
+        _event(repo, "unknown_account", None, now)
         raise NotAuthenticated(_BAD_CREDENTIALS)
-    if not passwords.verify_password(rec.password_hash, password):
+    if not rec.user.active:
+        passwords.verify_dummy(password)
+        _event(repo, "inactive_account", rec.user.id, now)
+        raise NotAuthenticated(_BAD_CREDENTIALS)
+    correct = passwords.verify_password(rec.password_hash, password)
+    if _is_locked(rec, now):
+        _event(repo, "refused_locked", rec.user.id, now)
+        raise NotAuthenticated(_BAD_CREDENTIALS)
+    if not correct:
+        result = _fail(repo, rec, now)
+        if result == "already_locked":
+            _event(repo, "refused_locked", rec.user.id, now)
+        else:
+            _event(repo, "password_failed", rec.user.id, now, locked=result == "locked_now")
         raise NotAuthenticated(_BAD_CREDENTIALS)
     if passwords.needs_rehash(rec.password_hash):
         repo.update_password_hash(rec.user.id, passwords.hash_password(password))
-    repo.delete_expired_sessions(now)
+    if "super_admin" not in rec.user.roles:
+        repo.delete_expired_sessions(now)
+        token, session = _new_session(rec.user.id, now)
+        if not repo.open_password_session(session, now=now):
+            _event(repo, "refused_locked", rec.user.id, now)
+            raise NotAuthenticated(_BAD_CREDENTIALS)
+        _event(repo, "signed_in", rec.user.id, now)
+        return SessionGrant(token=token, user=rec.user, expires_at=session.expires_at)
+    try:
+        key = _totp_key()
+    except AuthenticatorUnavailable:
+        _event(repo, "authenticator_unavailable", rec.user.id, now)
+        raise
+    step: ChallengeStep = "code" if rec.totp_enrolled_at is not None else "enrol"
+    sealed = None if step == "code" else secretbox.encrypt(key, totp.new_secret(), aad=_aad(rec.user.id))
     token = secrets.token_urlsafe(32)
-    expires_at = now + timedelta(hours=get_identity_settings().session_ttl_hours)
-    repo.add_session(SessionRecord(
-        token_hash=passwords.hash_token(token), user_id=rec.user.id, created_at=now, expires_at=expires_at,
-    ))
-    return SessionGrant(token=token, user=rec.user, expires_at=expires_at)
+    expires_at = now + timedelta(minutes=get_identity_settings().challenge_ttl_minutes)
+    challenge = ChallengeRecord(
+        token_hash=passwords.hash_token(token), user_id=rec.user.id, step=step, totp_secret=sealed,
+        created_at=now, expires_at=expires_at,
+    )
+    if not repo.open_challenge(challenge, now=now):
+        _event(repo, "refused_locked", rec.user.id, now)
+        raise NotAuthenticated(_BAD_CREDENTIALS)
+    _event(repo, "code_requested", rec.user.id, now)
+    return ChallengeGrant(token=token, step=step, user_id=rec.user.id, expires_at=expires_at)
+
+
+def _complete_challenge(
+    token: str, code: str, now: datetime, repo: Repository, kind: ChallengeStep,
+) -> SessionGrant:
+    """Shared by verify_code and confirm_enrolment: writes exactly one sign-in event per call."""
+    success: SignInOutcome = "signed_in" if kind == "code" else "enrolled"
+    chal = repo.get_challenge(passwords.hash_token(token))
+    if chal is None or now >= chal.expires_at or chal.step != kind:
+        _event(repo, "code_failed", None, now)
+        raise NotAuthenticated(_BAD_CODE)
+    rec = repo.get_user(chal.user_id)
+    if rec is None:
+        _event(repo, "code_failed", None, now)
+        raise NotAuthenticated(_BAD_CODE)
+    if not rec.user.active:
+        _event(repo, "inactive_account", rec.user.id, now)
+        raise NotAuthenticated(_BAD_CODE)
+    if _is_locked(rec, now):
+        _event(repo, "refused_locked", rec.user.id, now)
+        raise NotAuthenticated(_BAD_CODE)
+    sealed = chal.totp_secret if kind == "enrol" else rec.totp_secret
+    if sealed is None:
+        _event(repo, "code_failed", None, now)
+        raise NotAuthenticated(_BAD_CODE)
+    try:
+        secret = secretbox.decrypt(_totp_key(), sealed, aad=_aad(rec.user.id))
+    except (AuthenticatorUnavailable, secretbox.SecretUnreadable) as exc:
+        _event(repo, "authenticator_unavailable", rec.user.id, now)
+        if isinstance(exc, secretbox.SecretUnreadable):
+            log.warning("Secret d'authentification illisible pour le compte %s.", rec.user.id)
+            raise AuthenticatorUnavailable(
+                "Codes d'authentification indisponibles : configuration à vérifier."
+            ) from None
+        raise
+    after = rec.totp_last_step if kind == "code" else None
+    step = None if len(code) > MAX_CODE_INPUT_LENGTH else totp.match(secret, code, now, after_step=after)
+    if step is not None:
+        new_token, session = _new_session(rec.user.id, now)
+        repo.delete_expired_sessions(now)
+        opener = repo.open_code_session if kind == "code" else repo.open_enrolment_session
+        if opener(passwords.hash_token(token), user_id=rec.user.id, step=step, now=now, session=session):
+            _event(repo, success, rec.user.id, now)
+            return SessionGrant(token=new_token, user=rec.user, expires_at=session.expires_at)
+    result = _fail(repo, rec, now)
+    if result == "already_locked":
+        _event(repo, "refused_locked", rec.user.id, now)
+    else:
+        _event(repo, "code_failed", rec.user.id, now, locked=result == "locked_now")
+    raise NotAuthenticated(_BAD_CODE)
+
+
+def verify_code(
+    token: str, code: str, *, now: datetime | None = None, repo: Repository | None = None,
+) -> SessionGrant:
+    return _complete_challenge(token, code, _now(now), repo or repository(), "code")
+
+
+def confirm_enrolment(
+    token: str, code: str, *, now: datetime | None = None, repo: Repository | None = None,
+) -> SessionGrant:
+    return _complete_challenge(token, code, _now(now), repo or repository(), "enrol")
+
+
+def enrolment(token: str, *, now: datetime | None = None, repo: Repository | None = None) -> Enrolment:
+    repo = repo or repository()
+    now = _now(now)
+    chal = repo.get_challenge(passwords.hash_token(token))
+    if chal is None or now >= chal.expires_at or chal.step != "enrol" or chal.totp_secret is None:
+        raise NotAuthenticated(_BAD_CODE)
+    rec = repo.get_user(chal.user_id)
+    if rec is None or not rec.user.active:
+        raise NotAuthenticated(_BAD_CODE)
+    try:
+        secret = secretbox.decrypt(_totp_key(), chal.totp_secret, aad=_aad(rec.user.id))
+    except secretbox.SecretUnreadable:
+        raise AuthenticatorUnavailable("Codes d'authentification indisponibles : configuration à vérifier.") from None
+    return Enrolment(
+        secret=totp.to_base32(secret), otpauth_uri=totp.provisioning_uri(secret, rec.user.email, TOTP_ISSUER),
+        account=rec.user.email, issuer=TOTP_ISSUER,
+    )
 
 
 def authenticate(token: str, *, now: datetime | None = None, repo: Repository | None = None) -> User:
@@ -93,11 +274,43 @@ def authenticate(token: str, *, now: datetime | None = None, repo: Repository | 
     rec = repo.get_user(session.user_id)
     if rec is None or not rec.user.active:
         raise NotAuthenticated(_BAD_SESSION)
+    if "super_admin" in rec.user.roles and rec.totp_enrolled_at is None:
+        raise NotAuthenticated(_BAD_SESSION)
     return rec.user
 
 
-def logout(token: str, *, repo: Repository | None = None) -> None:
-    (repo or repository()).delete_session(passwords.hash_token(token))
+def logout(token: str, *, now: datetime | None = None, repo: Repository | None = None) -> None:
+    repo = repo or repository()
+    token_hash = passwords.hash_token(token)
+    session = repo.get_session(token_hash)
+    repo.delete_session(token_hash)
+    if session is not None and repo.get_user(session.user_id) is not None:
+        _event(repo, "signed_out", session.user_id, _now(now))
+
+
+def reset_authenticator(
+    email: str, *, now: datetime | None = None, repo: Repository | None = None,
+) -> ResetOutcome:
+    repo = repo or repository()
+    now = _now(now)
+    rec = repo.find_user_by_email(email.strip().lower())
+    if rec is None:
+        raise InvalidInput("Compte introuvable.")
+    repo.reset_authenticator(rec.user.id)
+    _event(repo, "authenticator_reset", rec.user.id, now)
+    return "reset" if rec.totp_enrolled_at is not None else "not_enrolled"
+
+
+def list_sign_ins(
+    requested_by: str, *, user_id: str | None = None, limit: int = 100, repo: Repository | None = None,
+) -> list[SignInEvent]:
+    repo = repo or repository()
+    requester = repo.get_user(requested_by)
+    if requester is None or not has_role(requester.user, "super_admin"):
+        raise NotAllowed("Seul un super administrateur actif peut consulter le journal.")
+    if not 1 <= limit <= MAX_SIGN_IN_LOG_LIMIT:
+        raise InvalidInput(f"La limite doit être comprise entre 1 et {MAX_SIGN_IN_LOG_LIMIT}.")
+    return repo.list_sign_in_events(user_id=user_id, limit=limit)
 
 
 def authenticate_api_key(key):
@@ -136,7 +349,35 @@ def invite(
         expires_at=now + timedelta(hours=settings.invite_ttl_hours),
     )
     repo.add_invitation(InvitationRecord(invitation=invitation, token_hash=passwords.hash_token(token), created_at=now))
-    return IssuedInvitation(invitation=invitation, token=token, link=f"{settings.invite_url}#{token}")
+    link = f"{settings.invite_url}#{token}"
+    delivery: InvitationDelivery
+    try:
+        m = mailer()
+        if m is None:
+            delivery = "not_configured"
+        else:
+            m.send(invitation.email, _INVITE_SUBJECT, _invite_body(link, invitation.expires_at))
+            delivery = "sent"
+    except Exception as exc:  # noqa: BLE001 - nothing after the invitation is stored may fail the request
+        log.warning("Invitation %s non envoyée: %s", invitation.id, type(exc).__name__)
+        delivery = "failed"
+    return IssuedInvitation(invitation=invitation, token=token, link=link, delivery=delivery)
+
+
+def _invite_body(link: str, expires_at: datetime) -> str:
+    expiry = expires_at.astimezone(UTC).isoformat()
+    return (
+        "Bonjour,\n\n"
+        "Vous êtes invité(e) à créer votre compte sur la plateforme AFI. "
+        "Ouvrez le lien ci-dessous pour choisir votre mot de passe :\n\n"
+        f"{link}\n\n"
+        f"Ce lien expire le {expiry} (UTC).\n\n"
+        "---\n\n"
+        "مرحبًا،\n\n"
+        "تمت دعوتك لإنشاء حسابك على منصة AFI. افتح الرابط التالي لاختيار كلمة المرور:\n\n"
+        f"{link}\n\n"
+        f"تنتهي صلاحية هذا الرابط في {expiry} (UTC).\n"
+    )
 
 
 def accept_invitation(
@@ -160,15 +401,24 @@ def ensure_super_admin(*, now: datetime | None = None, repo: Repository | None =
     if not has_email and not has_password:
         log.warning("Super administrateur non configuré: définir IDENTITY_SUPERADMIN_EMAIL et IDENTITY_SUPERADMIN_PASSWORD.")
         return "not_configured"
-    if has_email != has_password:
-        raise SeedRefused("Configuration incomplète: IDENTITY_SUPERADMIN_EMAIL et IDENTITY_SUPERADMIN_PASSWORD vont ensemble.")
+    if not has_email:
+        raise SeedRefused(_SEED_INCOMPLETE)
     try:
         email = _normalise_email(settings.superadmin_email)
         name = _check_display_name(settings.superadmin_name)
+    except InvalidInput as exc:
+        if not has_password:
+            raise SeedRefused(_SEED_INCOMPLETE) from None
+        raise SeedRefused(f"{_SEED_REFUSED_PREFIX}{exc}") from None
+    repo = repo or repository()
+    if repo.has_super_admin():
+        return "exists"
+    if not has_password:
+        raise SeedRefused(_SEED_INCOMPLETE)
+    try:
         passwords.check_policy(password)
     except InvalidInput as exc:
-        raise SeedRefused(f"Configuration du super administrateur refusée: {exc}") from None
-    repo = repo or repository()
+        raise SeedRefused(f"{_SEED_REFUSED_PREFIX}{exc}") from None
     now = _now(now)
     user = User(id=uuid.uuid4().hex, display_name=name, email=email, roles=["super_admin"])
     record = UserRecord(user=user, password_hash=passwords.hash_password(password), created_at=now)
@@ -176,4 +426,6 @@ def ensure_super_admin(*, now: datetime | None = None, repo: Repository | None =
         created = repo.seed_super_admin(record)
     except AccountConflict:
         raise SeedRefused("L'e-mail du super administrateur appartient déjà à un autre compte.") from None
+    if settings.totp_key_bytes is None:
+        log.warning("Le super administrateur ne pourra pas se connecter tant que IDENTITY_TOTP_KEY n'est pas défini.")
     return "created" if created else "exists"

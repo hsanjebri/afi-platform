@@ -12,6 +12,7 @@ import "../console-screens.css";
 import "../console-pages.css";
 import "../console-chat.css";
 import "../console-extra.css";
+import "../console-tools.css";
 import "../console-voice.css";
 import "../console-files.css";
 

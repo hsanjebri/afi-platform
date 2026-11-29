@@ -83,6 +83,8 @@ export interface AssistantAnswer {
   fictitious_corpus: boolean;
   level: "confidential";
   conversation_id?: string | null;
+  /** Read-only hint: the guided preparation exists for this request (#161). */
+  suggest?: "preparation" | null;
 }
 
 /** The shape of a conversation id issued by the API (CONVERSATION_ID_PATTERN in proc_conversation). */

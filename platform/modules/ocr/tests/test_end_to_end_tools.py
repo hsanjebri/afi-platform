@@ -15,8 +15,9 @@ from pathlib import Path
 
 import pytest
 
+from modules.inference import contract as inference
 from modules.ocr import service
-from modules.ocr.contract import DEFAULT_LIMITS, OcrError, OcrTimeout, ScanRequest
+from modules.ocr.contract import DEFAULT_LIMITS, VISION_TASK, OcrError, OcrTimeout, ScanRequest
 from modules.ocr.tests import synthetic
 
 MARKER = "AFI-FICTITIOUS-MARKER-7731"
@@ -73,6 +74,41 @@ def test_real_french_and_arabic_scan_end_to_end():
     assert _cer(french, pdf.pages[0].text) <= FRENCH_CER_BOUND
     assert _cer(arabic, pdf.pages[1].text) <= ARABIC_CER_BOUND
     assert pdf.pages[1].script == "arabic"
+
+
+def test_public_scan_falls_back_per_page_with_real_tools(monkeypatch):
+    _need()
+    vision_text = "Texte invente lu par le modele de test."
+    task = inference.TaskSpec(task=VISION_TASK, operation="read_image", priority="background",
+                              model="a.vision", fallbacks=[])
+    model = inference.ModelSpec(id="a.vision", provider="fake", name="n", clearance="public",
+                                operations=["read_image"], enabled=True)
+    requests: list[inference.ReadImageRequest] = []
+
+    def read_image(request):
+        requests.append(request)
+        if len(requests) == 2:
+            raise inference.NoModelAvailable("no model")
+        usage = inference.CallUsage(provider="fake", model="vision-model", latency_ms=1, trace_id="t")
+        return inference.ImageReading(task=request.task, text=vision_text, usage=usage)
+
+    monkeypatch.setattr(inference, "list_tasks", lambda: [task])
+    monkeypatch.setattr(inference, "list_models", lambda: [model])
+    monkeypatch.setattr(inference, "read_image", read_image)
+    french = _document(synthetic.FICTITIOUS_FR)
+    pages = [synthetic.render_page(french, "fra"), synthetic.render_page(french, "fra")]
+
+    result = service.read_scan(ScanRequest(content=synthetic.as_pdf(pages), level="public"))
+
+    assert len(requests) == 2 and all(r.level == "public" for r in requests)
+    assert result.engine == "vision" and result.source == "ocr:vision" and result.needs_review is True
+    first, second = result.pages
+    assert first.engine == "vision" and first.text == vision_text and first.confidence is None
+    assert first.model == "vision-model" and first.fallback is None and first.needs_review is True
+    assert second.engine == "tesseract" and second.fallback == "unavailable" and second.model is None
+    assert 0 < second.confidence <= 100
+    assert _cer(french, second.text) <= FRENCH_CER_BOUND
+    assert result.confidence == second.confidence
 
 
 def test_no_logger_carries_scan_content_with_real_tools(caplog):

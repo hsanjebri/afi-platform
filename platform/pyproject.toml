@@ -24,6 +24,7 @@ dependencies = [
     "celery>=5.4",
     "redis>=5.0",
     "argon2-cffi>=23.1",
+    "cryptography>=42",         # AES-GCM for authenticator secrets at rest (modules/identity/secretbox.py)
     "packaging>=23",            # needed by kombu's redis transport (celery worker)
     "h11>=0.14",
     "python-docx>=1.1",         # Word drafts filled by code, never by a model (proc_drafts)
@@ -34,6 +35,13 @@ dependencies = [
     "rdflib>=7.1,<8",
     "owlready2>=0.47,<1",       # HermiT; needs Java, present only in the platform image
     "pillow>=11.0",  # decode and re-encode scanned pages in the OCR worker
+    "opentelemetry-api>=1.45.2,<2",  # kernel-owned providers, exporters off by default
+    "opentelemetry-sdk>=1.45.2,<2",
+    "opentelemetry-exporter-otlp-proto-http>=1.45.2,<2",
+    # project study PDF (dalila_study): renderer, Arabic shaping, font subsetting; exact pins keep its bytes stable
+    "fpdf2==2.9.0",
+    "uharfbuzz==0.57.0",
+    "fonttools==4.68.0",
 ]
 
 [project.optional-dependencies]
@@ -52,10 +60,11 @@ include = ["app*", "kernel*", "modules*"]
 [tool.setuptools.package-data]
 "modules.inference" = ["registry.yaml"]
 "modules.voice" = ["voices.yaml"]
-"modules.dalila_tools" = ["config/*.yaml"]
+"modules.dalila_tools" = ["config/*.yaml", "config/texts/*.yaml", "config/texts/*.md"]
 "modules.dalila_activities" = ["config/*.yaml"]
 "modules.dalila_ontology" = ["vocabulary/*.ttl", "vocabulary/*.yaml", "queries/*.rq", "probes/*.ttl", "probes/*.json"]
 "modules.dalila_semantic" = ["queries/*.rq"]
+"modules.dalila_study" = ["fonts/*.ttf", "fonts/*.txt"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
@@ -86,14 +95,17 @@ modules = [
     "modules.proc_conversation",
     "modules.dalila_sources",
     "modules.dalila_tools", "modules.proc_watch",
-    "modules.proc_legal_assistant",
+    "modules.proc_legal_assistant", "modules.proc_preparation",
     "modules.dalila_activities",
     "modules.dalila_ontology",
     "modules.grounding",
     "modules.dalila_semantic",
     "modules.ocr",
     "modules.dalila_conversation",
+    "modules.dalila_learning",
     "modules.dalila_widget",
+    "modules.dalila_study",
+    "modules.admin_console",
 ]
 ignore_imports = ["modules.** -> modules.*.contract"]  # the one allowed door between modules
 

@@ -48,6 +48,13 @@ MILESTONE_FR = {
     "j90": "J90",
     "j120": "J120",
     "control_commission_opinion": "avis de la commission de contrôle",
+    "works_statement_acceptance": "acceptation du décompte provisoire (art. 101)",
+    "supplies_services_acceptance": "réception des fournitures ou services livrés (art. 101)",
+    "payment_refusal_notice": "notification d'un refus de paiement (art. 102)",
+    "payment_order": "ordonnancement du paiement (art. 103)",
+    "payment_by_accountant": "paiement par le comptable public (art. 103)",
+    "final_settlement_submission": "établissement du décompte définitif (art. 104)",
+    "final_settlement_review": "examen du décompte définitif par la commission (art. 104)",
 }
 RULE_KIND_FR = {"legal": "légal", "contractual": "contractuel", "internal": "interne",
                 "recommendation": "recommandation"}
@@ -86,6 +93,11 @@ def _label(n: int, lot_id: str) -> str:
 
 def _iso(value: date | None) -> str | None:
     return None if value is None else value.isoformat()
+
+
+def _lot_sort_key(lot_id: str) -> tuple[int, int]:
+    head, _, tail = lot_id.partition(".")
+    return (int(head) if head.isdigit() else 0, int(tail) if tail.isdigit() else 0)
 
 
 def _open_lots(or_contract, tenders) -> list[tuple[str, int, Any, str | None]]:

@@ -11,8 +11,9 @@ from kernel.events import Event
 from modules.insights import projection
 from modules.insights import store as sql_store
 from modules.insights.contract import (
-    CAPTURED_EVENTS, BreakdownRow, CapturedEvent, CaptureOutcome, CaptureStore, DashboardFilters, OfferTimeline,
-    PlanGaps, RassedDashboard, SignedSeries, StepDurations, Summary, SummaryRebuild, Watchlist,
+    CAPTURED_EVENTS, BreakdownRow, CapturedEvent, CaptureOutcome, CaptureStore, DalilaDashboard, DalilaPhaseTwoPayload,
+    DashboardFilters,
+    OfferTimeline, PlanGaps, RassedDashboard, SignedSeries, StepDurations, Summary, SummaryRebuild, Watchlist,
 )
 
 log = logging.getLogger(__name__)
@@ -109,6 +110,39 @@ def rebuild_recent_summaries(days: int = 7, now: datetime | None = None,
     today = sql_store.tunis_date(eng, now or datetime.now(UTC))
     day_from, day_to = today - timedelta(days=days), today - timedelta(days=1)
     return rebuild_summaries(day_from, day_to, eng)
+
+
+def dalila_dashboard(day_from: date, day_to: date, engine: Engine | None = None) -> DalilaDashboard:
+    """Reads only `breakdowns` (so only released cells) and the supply through dalila_tools' contract."""
+    from modules.insights import dashboard_dalila
+    _check_window(day_from, day_to)
+    return dashboard_dalila.build(
+        day_from, day_to,
+        {name: breakdowns(day_from, day_to, name, engine) for name in dashboard_dalila.EVENTS},
+        dashboard_dalila.load_supply())
+
+
+def dalila_phase_two(day_from: date, day_to: date, engine: Engine | None = None) -> DalilaPhaseTwoPayload:
+    """Journey, language, channel and incentives; reads only `breakdowns`, so only released cells."""
+    from modules.insights import dashboard_dalila_phase2
+    _check_window(day_from, day_to)
+    turns = breakdowns(day_from, day_to, dashboard_dalila_phase2.TURN_COMPLETED, engine)
+    return dashboard_dalila_phase2.build(day_from, day_to, turns)
+
+
+DEFAULT_DALILA_DAYS = 30
+
+
+def resolve_dalila_window(start: date | None, end: date | None, now: datetime | None = None,
+                          engine: Engine | None = None) -> tuple[date, date]:
+    """Fill the missing bounds: `end` is yesterday in Tunis (today is still being written), `start` is 29 days before
+    `end`, so the default window is the last 30 complete days. The clock is read only when `end` is missing."""
+    if end is None:
+        today = sql_store.tunis_date(engine or get_engine(), now or datetime.now(UTC))
+        end = today - timedelta(days=1)
+    if start is None:
+        start = end - timedelta(days=DEFAULT_DALILA_DAYS - 1)
+    return start, end
 
 
 def breakdowns(day_from: date, day_to: date, event_name: str | None = None,

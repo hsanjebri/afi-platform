@@ -1,17 +1,24 @@
+import base64
 import logging
+import secrets
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from modules.identity import passwords, service
+from kernel.mail import RecordingMailer
+from modules.identity import passwords, service, totp
 from modules.identity.adapters.memory import MemoryRepository
 from modules.identity.contract import (
+    MAX_DISPLAY_NAME_LENGTH,
+    MAX_PASSWORD_LENGTH,
+    MIN_PASSWORD_LENGTH,
     AccountConflict,
     InvalidInput,
     InvitationRejected,
     NotAllowed,
     NotAuthenticated,
     SeedRefused,
+    ChallengeGrant,
 )
 from modules.identity.repository import UserRecord
 from modules.identity.settings import IdentitySettings
@@ -21,7 +28,11 @@ PASSWORD = "correct-horse-battery"  # fake test value
 ADMIN_PASSWORD = "admin-fake-password-1"  # fake test value
 
 
+TOTP_KEY = base64.urlsafe_b64encode(secrets.token_bytes(32)).decode("ascii")  # generated per run
+
+
 def make_settings(**kw) -> IdentitySettings:
+    kw.setdefault("totp_key", TOTP_KEY)
     return IdentitySettings(_env_file=None, **kw)
 
 
@@ -287,7 +298,8 @@ def test_seed_creates_then_exists(repo, monkeypatch):
     rec = repo.find_user_by_email("root@example.test")
     assert rec.user.roles == ["super_admin"] and rec.password_hash.startswith("$argon2id$")
     assert service.ensure_super_admin(now=NOW, repo=repo) == "exists"
-    assert service.login("root@example.test", ADMIN_PASSWORD, now=NOW, repo=repo).user.roles == ["super_admin"]
+    grant = service.login("root@example.test", ADMIN_PASSWORD, now=NOW, repo=repo)
+    assert isinstance(grant, ChallengeGrant) and grant.step == "enrol"
 
 
 def test_seed_is_idempotent(repo, monkeypatch):
@@ -318,24 +330,198 @@ def test_seed_refuses_email_of_business_account(repo, monkeypatch):
     assert repo.find_user_by_email("root@example.test").user.roles == ["finance"]
 
 
+INCOMPLETE = "Configuration incomplète: IDENTITY_SUPERADMIN_EMAIL et IDENTITY_SUPERADMIN_PASSWORD vont ensemble."
+WEAK_MESSAGE = (
+    "Configuration du super administrateur refusée: "
+    f"Le mot de passe doit contenir entre {MIN_PASSWORD_LENGTH} et {MAX_PASSWORD_LENGTH} caractères."
+)
+BAD_EMAIL_MESSAGE = "Configuration du super administrateur refusée: Adresse e-mail invalide."
+WEAK = "x" * (MIN_PASSWORD_LENGTH - 1)
+
+
 def test_seed_refuses_weak_password(repo, monkeypatch):
     use_settings(monkeypatch, superadmin_email="root@example.test", superadmin_password="short")
     with pytest.raises(SeedRefused) as exc:
         service.ensure_super_admin(now=NOW, repo=repo)
+    assert str(exc.value) == WEAK_MESSAGE
     assert "short" not in str(exc.value)
     assert not repo._users
 
 
-def test_seed_with_weak_password_is_refused_even_when_super_admin_exists(repo, monkeypatch):
-    """Pins today's behaviour: the password policy is checked before the repository is consulted."""
+def test_seed_ignores_configured_password_when_super_admin_exists(repo, monkeypatch):
     use_settings(monkeypatch, superadmin_email="root@example.test", superadmin_password=ADMIN_PASSWORD)
     assert service.ensure_super_admin(now=NOW, repo=repo) == "created"
     before = repo.find_user_by_email("root@example.test")
-    use_settings(monkeypatch, superadmin_email="root@example.test", superadmin_password="short")
+    use_settings(monkeypatch, superadmin_email="root@example.test", superadmin_password=WEAK)
+
+    def fail(*a, **k):
+        raise AssertionError("must not be called when a super administrator exists")
+
+    for name in ("check_policy", "hash_password", "verify_password"):
+        monkeypatch.setattr(service.passwords, name, fail)
+    monkeypatch.setattr(repo, "seed_super_admin", fail)
+    assert service.ensure_super_admin(now=NOW, repo=repo) == "exists"
+    assert repo.find_user_by_email("root@example.test") == before
+    assert len(repo._users) == 1
+
+
+@pytest.mark.parametrize("length, super_admin, expected", [
+    (MIN_PASSWORD_LENGTH, False, "created"),
+    (MIN_PASSWORD_LENGTH - 1, False, "refused"),
+    (MIN_PASSWORD_LENGTH, True, "exists"),
+    (MIN_PASSWORD_LENGTH - 1, True, "exists"),
+    (MAX_PASSWORD_LENGTH + 1, True, "exists"),
+])
+def test_seed_password_policy_boundaries(repo, monkeypatch, length, super_admin, expected):
+    if super_admin:
+        add_admin(repo)
+        before = repo.find_user_by_email("root@example.test")
+    use_settings(monkeypatch, superadmin_email="root@example.test" if not super_admin else "other@example.test",
+                 superadmin_password="x" * length)
+    if expected == "refused":
+        with pytest.raises(SeedRefused) as exc:
+            service.ensure_super_admin(now=NOW, repo=repo)
+        assert str(exc.value) == WEAK_MESSAGE
+        assert not repo._users
+        return
+    assert service.ensure_super_admin(now=NOW, repo=repo) == expected
+    if super_admin:
+        assert repo.find_user_by_email("root@example.test") == before
+        assert len(repo._users) == 1
+    else:
+        assert len(repo._users) == 1
+
+
+@pytest.mark.parametrize("blank", ["", "   "])
+def test_seed_empty_password_with_super_admin_exists(repo, monkeypatch, blank):
+    add_admin(repo)
+    use_settings(monkeypatch, superadmin_email="root@example.test", superadmin_password=blank)
+    assert service.ensure_super_admin(now=NOW, repo=repo) == "exists"
+    assert len(repo._users) == 1
+
+
+@pytest.mark.parametrize("blank", ["", "   "])
+def test_seed_empty_password_without_super_admin_is_refused(repo, monkeypatch, blank):
+    use_settings(monkeypatch, superadmin_email="root@example.test", superadmin_password=blank)
     with pytest.raises(SeedRefused) as exc:
         service.ensure_super_admin(now=NOW, repo=repo)
-    assert "short" not in str(exc.value)
-    assert repo.find_user_by_email("root@example.test") == before and len(repo._users) == 1
+    assert str(exc.value) == INCOMPLETE
+    assert not repo._users
+
+
+@pytest.mark.parametrize("password", ["", "   ", WEAK, ADMIN_PASSWORD])
+@pytest.mark.parametrize("store", ["boom", "with_super_admin", "empty"])
+def test_seed_invalid_email_is_refused_before_the_repository(monkeypatch, store, password):
+    target = {"boom": Boom, "with_super_admin": MemoryRepository, "empty": MemoryRepository}[store]()
+    if store == "with_super_admin":
+        add_admin(target)
+    use_settings(monkeypatch, superadmin_email="not-an-email", superadmin_password=password)
+    with pytest.raises(SeedRefused) as exc:
+        service.ensure_super_admin(now=NOW, repo=target)
+    assert str(exc.value) == (INCOMPLETE if not password.strip() else BAD_EMAIL_MESSAGE)
+    if store == "with_super_admin":
+        assert set(target._users) == {"root@example.test"} or len(target._users) == 1
+    if store == "empty":
+        assert not target._users
+
+
+@pytest.mark.parametrize("password", ["", ADMIN_PASSWORD])
+def test_seed_invalid_display_name_is_refused_before_the_repository(monkeypatch, password):
+    use_settings(monkeypatch, superadmin_email="root@example.test", superadmin_password=password,
+                 superadmin_name="x" * (MAX_DISPLAY_NAME_LENGTH + 1))
+    with pytest.raises(SeedRefused) as exc:
+        service.ensure_super_admin(now=NOW, repo=Boom())
+    if password:
+        assert str(exc.value).startswith("Configuration du super administrateur refusée: ")
+    else:
+        assert str(exc.value) == INCOMPLETE
+
+
+def test_seed_password_only_still_refused_when_super_admin_exists(repo, monkeypatch):
+    add_admin(repo)
+    use_settings(monkeypatch, superadmin_password=ADMIN_PASSWORD)
+    with pytest.raises(SeedRefused) as exc:
+        service.ensure_super_admin(now=NOW, repo=repo)
+    assert str(exc.value) == INCOMPLETE
+
+
+def test_seed_exists_under_another_email(repo, monkeypatch):
+    add_admin(repo)
+    use_settings(monkeypatch, superadmin_email="someone-else@example.test", superadmin_password=WEAK)
+    assert service.ensure_super_admin(now=NOW, repo=repo) == "exists"
+    assert len(repo._users) == 1
+    assert repo.find_user_by_email("someone-else@example.test") is None
+
+
+def test_seed_reports_exists_when_super_admin_appears_after_the_read(monkeypatch):
+    class Racing(MemoryRepository):
+        def __init__(self):
+            super().__init__()
+            self.calls = []
+
+        def has_super_admin(self):
+            self.calls.append("has_super_admin")
+            return False
+
+        def seed_super_admin(self, record):
+            self.calls.append("seed_super_admin")
+            return False
+
+    racing = Racing()
+    use_settings(monkeypatch, superadmin_email="root@example.test", superadmin_password=ADMIN_PASSWORD)
+    assert service.ensure_super_admin(now=NOW, repo=racing) == "exists"
+    assert racing.calls == ["has_super_admin", "seed_super_admin"]
+
+
+class DatabaseDown(Exception):
+    pass
+
+
+class DownRepository:
+    def __init__(self):
+        self.has_super_admin_calls = 0
+
+    def has_super_admin(self):
+        self.has_super_admin_calls += 1
+        raise DatabaseDown("database down")
+
+    def __getattr__(self, name):
+        def fail(*a, **k):
+            raise AssertionError(f"repository.{name} must not be called")
+        return fail
+
+
+@pytest.mark.parametrize("password", ["", WEAK, ADMIN_PASSWORD])
+def test_seed_surfaces_database_error_before_judging_the_password(monkeypatch, password):
+    stub = DownRepository()
+    use_settings(monkeypatch, superadmin_email="root@example.test", superadmin_password=password)
+    with pytest.raises(DatabaseDown):
+        service.ensure_super_admin(now=NOW, repo=stub)
+    assert stub.has_super_admin_calls == 1
+
+
+@pytest.mark.parametrize("password", ["", WEAK, ADMIN_PASSWORD])
+def test_seed_invalid_email_never_reaches_a_down_database(monkeypatch, password):
+    stub = DownRepository()
+    use_settings(monkeypatch, superadmin_email="not-an-email", superadmin_password=password)
+    with pytest.raises(SeedRefused):
+        service.ensure_super_admin(now=NOW, repo=stub)
+    assert stub.has_super_admin_calls == 0
+
+
+def test_seed_exists_path_logs_nothing(repo, monkeypatch, caplog):
+    caplog.set_level(logging.DEBUG)
+    add_admin(repo)
+    fake = "fake-weak-value"
+    use_settings(monkeypatch, superadmin_email="root@example.test", superadmin_password=fake)
+    assert service.ensure_super_admin(now=NOW, repo=repo) == "exists"
+    assert not [r for r in caplog.records if r.name.startswith("modules.identity")]
+    assert fake not in caplog.text
+
+
+def test_seed_not_configured_with_super_admin_touches_nothing(monkeypatch):
+    use_settings(monkeypatch)
+    assert service.ensure_super_admin(now=NOW, repo=Boom()) == "not_configured"
 
 
 # tokens are stored as hashes
@@ -396,11 +582,95 @@ def test_secrets_never_logged(repo, monkeypatch, caplog):
     attempt(service.accept_invitation, issued.token, "New", "weak-pw", now=NOW, repo=repo)
     service.accept_invitation(issued.token, "New", PASSWORD, now=NOW, repo=repo)
     attempt(service.accept_invitation, issued.token, "New", PASSWORD, now=NOW, repo=repo)
-    grant = service.login("root@example.test", ADMIN_PASSWORD, now=NOW, repo=repo)
+    challenge = service.login("root@example.test", ADMIN_PASSWORD, now=NOW, repo=repo)
     attempt(service.authenticate, "forged", now=NOW, repo=repo)
+    enrol = service.enrolment(challenge.token, now=NOW, repo=repo)
+    secret = totp.from_base32(enrol.secret)
+    attempt(service.confirm_enrolment, challenge.token, "123456", now=NOW, repo=repo)
+    grant = service.confirm_enrolment(challenge.token, totp.hotp(secret, totp.step_of(NOW)), now=NOW, repo=repo)
+    code = totp.hotp(secret, totp.step_of(NOW) + 1)
+    again = service.login("root@example.test", ADMIN_PASSWORD, now=NOW, repo=repo)
+    attempt(service.verify_code, again.token, "000000", now=NOW, repo=repo)
+    attempt(service.verify_code, again.token, code, now=NOW + timedelta(seconds=30), repo=repo)
+    monkeypatch.setattr(service, "mailer", lambda: RecordingMailer(fail=True))
+    failing = service.invite("late@example.test", ["finance"], root.id, now=NOW, repo=repo)
+    assert failing.delivery == "failed"
 
-    tokens = [issued.token, grant.token]
+    tokens = [issued.token, grant.token, challenge.token, again.token, failing.token, failing.link, issued.link]
+    secrets_seen += [enrol.secret, enrol.otpauth_uri, code, "123456", "000000"]
     assert errors
     for text in [caplog.text, *errors]:
-        for secret in secrets_seen + tokens:
-            assert secret not in text
+        for secret_text in secrets_seen + tokens:
+            assert secret_text not in text
+
+
+# delivery
+
+def _admin_with_settings(repo, monkeypatch):
+    add_admin(repo)
+    use_settings(monkeypatch, invite_url="https://example.test/invitation")
+
+
+def test_invitation_delivery_states(repo, monkeypatch):
+    _admin_with_settings(repo, monkeypatch)
+    monkeypatch.setattr(service, "mailer", lambda: None)
+    assert service.invite("a@example.test", ["finance"], "root", now=NOW, repo=repo).delivery == "not_configured"
+    rec = RecordingMailer()
+    monkeypatch.setattr(service, "mailer", lambda: rec)
+    issued = service.invite("  B@Example.TEST ", ["finance"], "root", now=NOW, repo=repo)
+    assert issued.delivery == "sent" and len(rec.sent) == 1
+    to, subject, body = rec.sent[0]
+    assert to == "b@example.test" and subject
+    assert issued.link in body and issued.invitation.expires_at.isoformat() in body
+    assert any(ch in body for ch in "مرحبا")
+    failing = RecordingMailer(fail=True)
+    monkeypatch.setattr(service, "mailer", lambda: failing)
+    late = service.invite("c@example.test", ["finance"], "root", now=NOW, repo=repo)
+    assert late.delivery == "failed"
+    assert service.accept_invitation(late.token, "C", PASSWORD, now=NOW, repo=repo).email == "c@example.test"
+
+
+def test_mailer_construction_error_is_failed(repo, monkeypatch):
+    _admin_with_settings(repo, monkeypatch)
+
+    def broken():
+        raise ValueError("bad settings")
+
+    monkeypatch.setattr(service, "mailer", broken)
+    issued = service.invite("a@example.test", ["finance"], "root", now=NOW, repo=repo)
+    assert issued.delivery == "failed"
+    assert service.accept_invitation(issued.token, "A", PASSWORD, now=NOW, repo=repo).email == "a@example.test"
+
+
+# sign-in log
+
+def test_list_sign_ins_requires_super_admin(repo):
+    add_admin(repo)
+    add_user(repo, "biz@example.test", ("finance",), uid="biz")
+    add_user(repo, "off@example.test", ("super_admin",), uid="off", active=False)
+    assert service.list_sign_ins("root", repo=repo) == []
+    for who in ("biz", "ghost", "off"):
+        with pytest.raises(NotAllowed):
+            service.list_sign_ins(who, repo=repo)
+
+
+def test_list_sign_ins_limit_bounds(repo):
+    add_admin(repo)
+    for limit in (0, 501, -1):
+        with pytest.raises(InvalidInput):
+            service.list_sign_ins("root", limit=limit, repo=repo)
+    for limit in (1, 500):
+        service.list_sign_ins("root", limit=limit, repo=repo)
+
+
+def test_list_sign_ins_newest_first_with_email(repo):
+    add_admin(repo)
+    add_user(repo)
+    service.login("user@example.test", PASSWORD, now=NOW, repo=repo)
+    with pytest.raises(NotAuthenticated):
+        service.login("user@example.test", "wrong-password-xx", now=NOW + timedelta(seconds=1), repo=repo)
+    rows = service.list_sign_ins("root", repo=repo)
+    assert [r.outcome for r in rows] == ["password_failed", "signed_in"]
+    assert rows[0].email == "user@example.test"
+    assert [r.outcome for r in service.list_sign_ins("root", limit=1, repo=repo)] == ["password_failed"]
+    assert service.list_sign_ins("root", user_id="nobody", repo=repo) == []

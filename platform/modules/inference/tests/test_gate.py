@@ -12,10 +12,11 @@ from modules.inference.tests.helpers import fake_model, http_model, write_regist
 from modules.inference.tests.netaudit import NetworkAudit
 
 
-def make_rt(tmp_path, models, tasks, *, ollama_url=None, local_hosts="", allow_fake=True):
+def make_rt(tmp_path, models, tasks, *, ollama_url=None, local_hosts="", allow_fake=True, anthropic_url=None):
     path = write_registry(tmp_path, models, tasks)
     inf = InferenceSettings(_env_file=None, registry_file=path, allow_fake=allow_fake, cache_enabled=False,
-                            meter="off", ollama_base_url=ollama_url, local_hosts=local_hosts)
+                            meter="off", ollama_base_url=ollama_url, local_hosts=local_hosts,
+                            anthropic_base_url=anthropic_url)
     rt = build_runtime(Settings(_env_file=None, inference=inf))
     return rt
 
@@ -88,6 +89,31 @@ def test_non_local_ollama_is_capped_at_internal(tmp_path):
     assert [m.id for m in gate(listed, gen("confidential"), "generate").eligible] == ["o"]
     for rt in (remote, local, listed):
         shutdown(rt)
+
+
+@pytest.mark.parametrize("anthropic_url", [None, "https://anthropic.example.test", "http://127.0.0.1:1"])
+@pytest.mark.parametrize("level,allowed", [("public", True), ("internal", True), ("confidential", False),
+                                           ("personal", False), (None, False)])
+def test_anthropic_task_is_capped_at_internal(tmp_path, anthropic_url, level, allowed):
+    # an external provider: a remote URL, a loopback URL (never "local" for a non-local provider) or none
+    models = [http_model("a1", provider="anthropic", decide_mode="verbalized")]
+    rt = make_rt(tmp_path, models, [task(model="a1")], anthropic_url=anthropic_url)
+    if allowed:
+        assert [m.id for m in gate(rt, gen(level), "generate").eligible] == ["a1"]
+    else:
+        with pytest.raises(PolicyBlocked) as info:
+            gate(rt, gen(level), "generate")
+        assert info.value.clearance == "internal"
+    shutdown(rt)
+
+
+def test_anthropic_and_openai_cannot_be_declared_above_internal(tmp_path):
+    from modules.inference.registry import RegistryError
+    for provider in ("anthropic", "openai"):
+        models = [http_model("a1", provider=provider, clearance="confidential", decide_mode="verbalized")]
+        (tmp_path / provider).mkdir()
+        with pytest.raises(RegistryError):
+            make_rt(tmp_path / provider, models, [task(model="a1")])
 
 
 def test_uncleared_primary_is_skipped_for_cleared_fallback(tmp_path):

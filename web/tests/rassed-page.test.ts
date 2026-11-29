@@ -24,9 +24,13 @@ describe("rassed dashboard page", () => {
     }
   });
 
-  it("carries the dashboard marker once and streams nothing", () => {
+  it("carries the dashboard marker once and streams the phase 2 and forecast sections", () => {
     expect(page.split('data-testid="rassed-dashboard"').length - 1).toBe(1);
-    expect(page).not.toMatch(/Suspense/);
+    // The phase 2 section (committee solver) and the forecast (Monte Carlo) stream, each in its own boundary: neither delays the rest.
+    expect(page.match(/<Suspense\b/g)).toHaveLength(2);
+    expect(page).toMatch(/<Suspense\b[^]*?<\/p>\}>\s*<ForecastSection\b/);
+    expect(page).toContain("<AskDataForm");
+    expect(page).toMatch(/<Suspense\b[^]*?<\/p>\}>\s*<PhaseTwoSection\b/);
     const dir = new URL("../components/rassed/", import.meta.url);
     for (const file of readdirSync(dir).filter((f) => f.endsWith(".tsx"))) {
       expect(readFileSync(new URL(file, dir), "utf8"), file).not.toContain('"rassed-dashboard"');

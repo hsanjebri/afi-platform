@@ -432,7 +432,10 @@ def test_label_maps_cover_their_source_literals():
                 assert table[key][lang].strip(), (name, key, lang)
     for table in (labels.MILESTONE, labels.ALERT_LEVEL, labels.RULE_KIND):
         assert all(table[k]["fr"] and table[k]["ar"] for k in table)
-    assert set(labels.MILESTONE) == {"j60", "j120_minus_45", "j90", "j120", "control_commission_opinion"}
+    assert set(labels.MILESTONE) == {
+        "j60", "j120_minus_45", "j90", "j120", "control_commission_opinion",
+        "works_statement_acceptance", "supplies_services_acceptance", "payment_refusal_notice", "payment_order",
+        "payment_by_accountant", "final_settlement_submission", "final_settlement_review"}
     assert set(labels.ALERT_LEVEL) == {"reminder", "due", "overdue", "escalation"}
     assert set(labels.RULE_KIND) == {"legal", "contractual", "internal", "recommendation"}
     assert set(labels.LEVER_NAME) == set(labels.LEVER) == set(labels.LEVER_SLOT)

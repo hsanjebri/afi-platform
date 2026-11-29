@@ -96,7 +96,8 @@ def _alert_sentence(facts: MorningBriefingFacts, named: int, shown: _Displays) -
     items = []
     for alert in facts.new_alerts[:named]:
         label = shown.add(alert.lot_label, "identifier")
-        milestone = shown.add(_milestone_fr(alert.milestone), "identifier")
+        name = _milestone_fr(alert.milestone) + (" (à confirmer)" if alert.rule_status == "to_confirm" else "")
+        milestone = shown.add(name, "identifier")
         due = shown.add(spoken_date(alert.due), "date")
         delay = shown.add(spoken_due(alert.days_left), "span")
         items.append(f"{label}, {milestone}, {due}, {delay}")
@@ -206,7 +207,7 @@ def _alert_of(change) -> BriefingAlert:
     alert = change.alert
     return BriefingAlert(lot_label=labels.lot_label(alert.n, alert.lot_id, "fr"),
                          milestone=_milestone_fr(alert.milestone), level=alert.level, action=change.action,
-                         due=alert.due, days_left=alert.days_left, kind=alert.kind)
+                         due=alert.due, days_left=alert.days_left, kind=alert.kind, rule_status=alert.rule_status)
 
 
 def turned_critical(today: list, before: dict) -> list:
