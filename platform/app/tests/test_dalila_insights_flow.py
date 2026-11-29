@@ -160,7 +160,7 @@ def test_stored_event_rows_hold_no_text(engine):
         summary = [tuple(r) for r in conn.execute(text("SELECT * FROM insights.daily_summary"))]
     assert len(stored) == 5 * (4 + 1)          # per visitor: four turns and one search
     # no datetime values and no hex fingerprints in the dump: a microsecond or a hash could contain "4321" by chance
-    hexed = {"session_ref", "session_key_fp"}
+    hexed = {"session_ref", "session_key_fp", "event_id"}  # random uuid4 hex: could hold "4321" by chance
     plain = [{k: v for k, v in row.items() if k not in hexed and not isinstance(v, datetime)} for row in stored]
     summary = [tuple(v for v in row if not isinstance(v, (datetime, date))) for row in summary]
     dump = json.dumps([plain, summary], default=str)

@@ -1,0 +1,363 @@
+format: afi-eval/1
+set_id: rassed.decide.briefing_route
+version: 1.0.0
+product: rassed
+task: decide
+status: active
+synthetic: true
+description: Questions du briefing à router vers une rubrique (banc d'essai de proc.briefing_route). Le
+  texte est la question déjà masquée, comme le graphe l'envoie (⟦F1⟧ = un nombre). `options` liste les
+  noms de rubriques. Jeu inventé de démarrage.
+items:
+- id: route.01
+  text: Quels sont les marchés à risque ?
+  level: internal
+  options:
+  - at_risk
+  - tender
+  - save_tender
+  - save_all
+  - schedule
+  - what_if
+  - alerts
+  - portfolio
+  - execution_status
+  - reminder_help
+  - out_of_scope
+  expected: at_risk
+- id: route.02
+  text: Lesquels sont sur le point d'expirer ?
+  level: internal
+  options:
+  - at_risk
+  - tender
+  - save_tender
+  - save_all
+  - schedule
+  - what_if
+  - alerts
+  - portfolio
+  - execution_status
+  - reminder_help
+  - out_of_scope
+  expected: at_risk
+- id: route.03
+  text: Quelle est la situation du marché ⟦F1⟧ ?
+  level: internal
+  options:
+  - at_risk
+  - tender
+  - save_tender
+  - save_all
+  - schedule
+  - what_if
+  - alerts
+  - portfolio
+  - execution_status
+  - reminder_help
+  - out_of_scope
+  expected: tender
+- id: route.04
+  text: Où en est le marché numéro ⟦F1⟧ ?
+  level: internal
+  options:
+  - at_risk
+  - tender
+  - save_tender
+  - save_all
+  - schedule
+  - what_if
+  - alerts
+  - portfolio
+  - execution_status
+  - reminder_help
+  - out_of_scope
+  expected: tender
+- id: route.05
+  text: Comment sauver le marché ⟦F1⟧ ?
+  level: internal
+  options:
+  - at_risk
+  - tender
+  - save_tender
+  - save_all
+  - schedule
+  - what_if
+  - alerts
+  - portfolio
+  - execution_status
+  - reminder_help
+  - out_of_scope
+  expected: save_tender
+- id: route.06
+  text: Que faire pour débloquer le marché numéro ⟦F1⟧ ?
+  level: internal
+  options:
+  - at_risk
+  - tender
+  - save_tender
+  - save_all
+  - schedule
+  - what_if
+  - alerts
+  - portfolio
+  - execution_status
+  - reminder_help
+  - out_of_scope
+  expected: save_tender
+- id: route.07
+  text: Que faire pour sauver tous les marchés à risque ?
+  level: internal
+  options:
+  - at_risk
+  - tender
+  - save_tender
+  - save_all
+  - schedule
+  - what_if
+  - alerts
+  - portfolio
+  - execution_status
+  - reminder_help
+  - out_of_scope
+  expected: save_all
+- id: route.08
+  text: Comment rattraper l'ensemble des marchés en danger ?
+  level: internal
+  options:
+  - at_risk
+  - tender
+  - save_tender
+  - save_all
+  - schedule
+  - what_if
+  - alerts
+  - portfolio
+  - execution_status
+  - reminder_help
+  - out_of_scope
+  expected: save_all
+- id: route.09
+  text: Quel est le calendrier des commissions d'évaluation ?
+  level: internal
+  options:
+  - at_risk
+  - tender
+  - save_tender
+  - save_all
+  - schedule
+  - what_if
+  - alerts
+  - portfolio
+  - execution_status
+  - reminder_help
+  - out_of_scope
+  expected: schedule
+- id: route.10
+  text: Quand sont planifiées les commissions ?
+  level: internal
+  options:
+  - at_risk
+  - tender
+  - save_tender
+  - save_all
+  - schedule
+  - what_if
+  - alerts
+  - portfolio
+  - execution_status
+  - reminder_help
+  - out_of_scope
+  expected: schedule
+- id: route.11
+  text: Que se passe-t-il si l'évaluation est limitée à ⟦F1⟧ jours ?
+  level: internal
+  options:
+  - at_risk
+  - tender
+  - save_tender
+  - save_all
+  - schedule
+  - what_if
+  - alerts
+  - portfolio
+  - execution_status
+  - reminder_help
+  - out_of_scope
+  expected: what_if
+- id: route.12
+  text: Et si la durée d'évaluation était de ⟦F1⟧ jours ?
+  level: internal
+  options:
+  - at_risk
+  - tender
+  - save_tender
+  - save_all
+  - schedule
+  - what_if
+  - alerts
+  - portfolio
+  - execution_status
+  - reminder_help
+  - out_of_scope
+  expected: what_if
+- id: route.13
+  text: Quelles sont les alertes en cours ?
+  level: internal
+  options:
+  - at_risk
+  - tender
+  - save_tender
+  - save_all
+  - schedule
+  - what_if
+  - alerts
+  - portfolio
+  - execution_status
+  - reminder_help
+  - out_of_scope
+  expected: alerts
+- id: route.14
+  text: Y a-t-il des échéances signalées ?
+  level: internal
+  options:
+  - at_risk
+  - tender
+  - save_tender
+  - save_all
+  - schedule
+  - what_if
+  - alerts
+  - portfolio
+  - execution_status
+  - reminder_help
+  - out_of_scope
+  expected: alerts
+- id: route.15
+  text: Quel est l'état du portefeuille par statut ?
+  level: internal
+  options:
+  - at_risk
+  - tender
+  - save_tender
+  - save_all
+  - schedule
+  - what_if
+  - alerts
+  - portfolio
+  - execution_status
+  - reminder_help
+  - out_of_scope
+  expected: portfolio
+- id: route.16
+  text: Combien de marchés ouverts par statut ?
+  level: internal
+  options:
+  - at_risk
+  - tender
+  - save_tender
+  - save_all
+  - schedule
+  - what_if
+  - alerts
+  - portfolio
+  - execution_status
+  - reminder_help
+  - out_of_scope
+  expected: portfolio
+- id: route.17
+  text: Quel est l'avancement d'exécution du marché d'exemple ?
+  level: internal
+  options:
+  - at_risk
+  - tender
+  - save_tender
+  - save_all
+  - schedule
+  - what_if
+  - alerts
+  - portfolio
+  - execution_status
+  - reminder_help
+  - out_of_scope
+  expected: execution_status
+- id: route.18
+  text: Y a-t-il un retard d'exécution ?
+  level: internal
+  options:
+  - at_risk
+  - tender
+  - save_tender
+  - save_all
+  - schedule
+  - what_if
+  - alerts
+  - portfolio
+  - execution_status
+  - reminder_help
+  - out_of_scope
+  expected: execution_status
+- id: route.19
+  text: Aide-moi à préparer une relance pour cette alerte
+  level: internal
+  options:
+  - at_risk
+  - tender
+  - save_tender
+  - save_all
+  - schedule
+  - what_if
+  - alerts
+  - portfolio
+  - execution_status
+  - reminder_help
+  - out_of_scope
+  expected: reminder_help
+- id: route.20
+  text: Prépare un rappel pour l'alerte
+  level: internal
+  options:
+  - at_risk
+  - tender
+  - save_tender
+  - save_all
+  - schedule
+  - what_if
+  - alerts
+  - portfolio
+  - execution_status
+  - reminder_help
+  - out_of_scope
+  expected: reminder_help
+- id: route.21
+  text: Quel temps fera-t-il demain ?
+  level: internal
+  options:
+  - at_risk
+  - tender
+  - save_tender
+  - save_all
+  - schedule
+  - what_if
+  - alerts
+  - portfolio
+  - execution_status
+  - reminder_help
+  - out_of_scope
+  expected: out_of_scope
+- id: route.22
+  text: Donne-moi une recette de couscous
+  level: internal
+  options:
+  - at_risk
+  - tender
+  - save_tender
+  - save_all
+  - schedule
+  - what_if
+  - alerts
+  - portfolio
+  - execution_status
+  - reminder_help
+  - out_of_scope
+  expected: out_of_scope

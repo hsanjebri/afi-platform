@@ -11,13 +11,13 @@ def test_governorate_trends_basis(monkeypatch):
 def test_governorate_cells_per_day_per_governorate(monkeypatch):
     dash = dashboard(monkeypatch, [
         row(D1, SEARCH, "governorate_id", "20", events=5), row(D1, SEARCH, "governorate_id", "10", events=8),
-        row(D2, SEARCH, "governorate_id", "10", events=3, sessions=4),            # held
+        row(D2, SEARCH, "governorate_id", "10", events=3, sessions=4),            # held: D2 is withheld whole
         row(D2, SEARCH, "governorate_id", "20", events=6),
         row(D1, UNMET, "governorate_id", "10", events=999),                      # another event: not a trend
         row(D1, SEARCH, "zone_code", "1", events=999),                           # another dimension
     ])
     assert [(c.day, c.value, c.n_events) for c in dash.governorate_trends.cells] == [
-        (D1, "10", 8), (D1, "20", 5), (D2, "20", 6)]
+        (D1, "10", 8), (D1, "20", 5)]
 
 
 def test_sector_view_keys(monkeypatch):

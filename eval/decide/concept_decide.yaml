@@ -1,0 +1,138 @@
+format: afi-eval/1
+set_id: dalila.decide.concept_decide
+version: 1.0.0
+product: dalila
+task: decide
+status: active
+synthetic: true
+description: Mots de visiteur à rattacher à un concept de l'ontologie, ou à aucun (banc d'essai de dalila.concept_decide).
+  Options écrites comme le code les écrit. Jeu inventé de démarrage.
+items:
+- id: concept.01
+  text: je cherche un terrain à acheter
+  level: public
+  options:
+  - terrain [Lot]
+  - port [Infrastructure]
+  - aucun de ces concepts
+  expected: terrain [Lot]
+- id: concept.02
+  text: où est le port ?
+  level: public
+  options:
+  - terrain [Lot]
+  - port [Infrastructure]
+  - aucun de ces concepts
+  expected: port [Infrastructure]
+- id: concept.03
+  text: quelle zone industrielle ?
+  level: public
+  options:
+  - zone [Zone]
+  - terrain [Lot]
+  - aucun de ces concepts
+  expected: zone [Zone]
+- id: concept.04
+  text: il fait beau aujourd'hui
+  level: public
+  options:
+  - terrain [Lot]
+  - port [Infrastructure]
+  - aucun de ces concepts
+  expected: aucun de ces concepts
+- id: concept.05
+  text: lot disponible
+  level: public
+  options:
+  - terrain [Lot]
+  - zone [Zone]
+  - aucun de ces concepts
+  expected: terrain [Lot]
+- id: concept.06
+  text: infrastructure portuaire
+  level: public
+  options:
+  - port [Infrastructure]
+  - zone [Zone]
+  - aucun de ces concepts
+  expected: port [Infrastructure]
+- id: concept.07
+  text: parcelle de terrain
+  level: public
+  options:
+  - terrain [Lot]
+  - port [Infrastructure]
+  - aucun de ces concepts
+  expected: terrain [Lot]
+- id: concept.08
+  text: zone d'activités
+  level: public
+  options:
+  - zone [Zone]
+  - port [Infrastructure]
+  - aucun de ces concepts
+  expected: zone [Zone]
+- id: concept.09
+  text: recette de cuisine
+  level: public
+  options:
+  - terrain [Lot]
+  - zone [Zone]
+  - aucun de ces concepts
+  expected: aucun de ces concepts
+- id: concept.10
+  text: quel est le port le plus proche
+  level: public
+  options:
+  - port [Infrastructure]
+  - terrain [Lot]
+  - aucun de ces concepts
+  expected: port [Infrastructure]
+- id: concept.11
+  text: terrain constructible
+  level: public
+  options:
+  - terrain [Lot]
+  - zone [Zone]
+  - aucun de ces concepts
+  expected: terrain [Lot]
+- id: concept.12
+  text: zone franche
+  level: public
+  options:
+  - zone [Zone]
+  - terrain [Lot]
+  - aucun de ces concepts
+  expected: zone [Zone]
+- id: concept.13
+  text: résultats du match
+  level: public
+  options:
+  - port [Infrastructure]
+  - zone [Zone]
+  - aucun de ces concepts
+  expected: aucun de ces concepts
+- id: concept.14
+  text: services aux entreprises
+  level: public
+  options:
+  - service [ServiceCategory]
+  - terrain [Lot]
+  - aucun de ces concepts
+  expected: service [ServiceCategory]
+- id: concept.15
+  text: assistance juridique
+  level: public
+  options:
+  - service [ServiceCategory]
+  - zone [Zone]
+  - aucun de ces concepts
+  expected: service [ServiceCategory]
+- id: concept.16
+  text: musique classique
+  level: public
+  options:
+  - service [ServiceCategory]
+  - terrain [Lot]
+  - aucun de ces concepts
+  expected: aucun de ces concepts

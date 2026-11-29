@@ -230,20 +230,23 @@ describe("live ranked updates", () => {
     const rows = () => [...container.querySelectorAll(".dalila-map-ranked li")].map((li) => li.getAttribute("data-lot"));
     expect(rows()).toEqual([]);
 
-    const input = container.querySelector<HTMLInputElement>('input[name="text"]')!;
-    const send = input.closest("p")!.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    const box = container.querySelector<HTMLTextAreaElement>('.dalila-conversation textarea[name="text"]')!;
+    const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+    const send = box.closest("form")!.querySelector<HTMLButtonElement>('button[type="submit"]')!;
     await act(async () => {
-      input.value = "1200";
-      send.click();
+      setValue.call(box, "1200");
+      box.dispatchEvent(new Event("input", { bubbles: true }));
     });
+    await act(async () => send.click());
     expect(converse).toHaveBeenCalledTimes(1);
     expect(rows()).toEqual(["11", "12", "13"]);
 
     vi.mocked(converse).mockResolvedValueOnce({ reply: reply([lot(1, 21), lot(2, 22)]), error: null, text: "" });
     await act(async () => {
-      container.querySelector<HTMLInputElement>('input[name="text"]')!.value = "1500";
-      container.querySelector<HTMLButtonElement>('p.field button[type="submit"]')!.click();
+      setValue.call(box, "1500");
+      box.dispatchEvent(new Event("input", { bubbles: true }));
     });
+    await act(async () => send.click());
     expect(rows()).toEqual(["21", "22"]);
   });
 });

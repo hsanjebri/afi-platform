@@ -756,7 +756,9 @@ def rebuild_recent_summaries(days: int = 7, now: datetime | None = None) -> Summ
 
 
 def breakdowns(day_from: date, day_to: date, event_name: str | None = None) -> list[BreakdownRow]:
-    """Summary groups with at least MIN_SESSIONS distinct sessions; smaller groups are omitted."""
+    """Summary groups released whole or not at all: a (day, event, dimension) group is returned only when every cell
+    (and the residual cell of sessions without a value) holds at least MIN_SESSIONS distinct sessions; otherwise the
+    group is omitted entirely (empty). The total (`all`) keeps its own threshold."""
     from modules.insights import service
     return service.breakdowns(day_from, day_to, event_name)
 

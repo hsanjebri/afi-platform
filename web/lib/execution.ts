@@ -74,16 +74,26 @@ export interface PenaltyLine {
     physical_progress: string | null;
     /** Validated suspension days: they push the contractual end, as in the analysis. */
     suspension_days?: number;
+    delivered?: string | null;
+    delivered_source?: "sample" | "recorded" | null;
+    payments?: { paid_on: string; amount_excl_vat: string }[];
   };
   state: "on_time" | "in_progress" | "late_ongoing" | "late_delivered";
   days_late: number;
   penalty: string;
   capped: boolean;
+  /** #58: paid to the holder so far, what remains to pay, and the part of the penalty above what remains. */
+  paid?: string;
+  remaining_to_pay?: string;
+  beyond_remaining?: string;
 }
 
 /** GET /execution/exposure: the sum of the current penalties, computed by proc_execution. */
 export interface Exposure {
   total: string;
+  paid?: string;
+  remaining_to_pay?: string;
+  beyond_remaining?: string;
   late_contracts: number;
   capped_contracts: number;
   contracts: number;

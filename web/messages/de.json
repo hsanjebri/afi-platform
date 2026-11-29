@@ -171,7 +171,17 @@
         "PDF": "PDF-Datenblatt"
       },
       "humansDecide": "Es wird nichts reserviert: Eine Person bei der AFI entscheidet.",
-      "voiceHeard": "Sie haben gesagt: „{text}“"
+      "voiceHeard": "Sie haben gesagt: „{text}“",
+      "welcomeTitle": "Hallo, ich bin Dalila. Ich helfe Ihnen, ein Industriegrundstück zu finden.",
+      "statusReady": "Bereit zu helfen",
+      "statusListening": "Ich höre zu…",
+      "statusThinking": "Ich suche…",
+      "statusSpeaking": "Ich antworte…",
+      "mascotLabel": "Dalila, die Assistentin der AFI",
+      "composerLabel": "Ihre Nachricht an Dalila",
+      "placeholder": "Schreiben Sie Dalila, oder halten Sie das Mikrofon gedrückt, um zu sprechen",
+      "spoken": "Laut gesagt",
+      "name": "Dalila"
     },
     "map": {
       "title": "Karte der Zonen und Lose",

@@ -141,3 +141,26 @@ formulation monte la `version` du jeu concerné.
   réponse n'est vérifiée que par relecture.
 - **L'image Docker contient les jeux inventés** (`COPY eval /srv/eval` dans `platform/Dockerfile`) :
   aucune donnée AFI, mais le contenu des jeux voyage avec l'image.
+
+## Jeux de décision et seuils (#24)
+
+`eval/decide/{language_detect,concept_decide,briefing_route}.yaml` : des jeux de départ (choix fermé : un texte,
+des options, la bonne option, un niveau `public` ou `internal`), inventés comme les autres. Ils servent à
+exercer le banc ; leur caractère synthétique interdit de produire une mesure applicable.
+Le banc envoie les requêtes que la production envoie (mêmes constructeurs) ; le seuil est dérivé par le code
+(`app/evaluation/thresholds.py`) : la plus petite probabilité dont l'ensemble accepté a une précision d'au
+moins 0,90 sur au moins 10 réponses. Jamais par un modèle.
+
+Sans `--live`, aucun modèle n'est appelé et le rapport est étiqueté « simulé » : il n'est jamais appliqué.
+Les blocs commités dans `platform/modules/inference/registry.yaml` sont des substituts « simulé »
+(`report: simulated:not-run`), ignorés par les consommateurs, qui gardent leur constante provisoire.
+
+Une mesure applicable exige un jeu non synthétique, public ou interne et sans données personnelles.
+Le chargeur actuel impose `synthetic: true` : il faut d'abord une évolution du chargeur et des jeux adaptés.
+`--live` refuse les jeux actuels avant tout appel. Ensuite, étapes pour l'opérateur (clés et modèles réels requis) :
+
+1. `cd platform && python -m app.evaluation.decide_benchmark --task <tâche> --model <modèle> --out <dossier> --live`
+2. Relire le rapport, puis recopier le bloc `registry_block` imprimé sous `thresholds:` du registre
+   (`basis: measured`, `report` = identifiant du rapport). Un humain valide ; rien n'est écrit automatiquement.
+3. Changer le modèle, ses options, le prompt ou les options de décision rend les empreintes périmées : le bloc
+   n'est plus appliqué tant que le banc n'a pas été relancé.

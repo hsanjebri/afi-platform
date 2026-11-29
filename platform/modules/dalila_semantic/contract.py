@@ -185,6 +185,20 @@ def sync_knowledge(*, force: bool = False) -> KnowledgeSyncReport:
     return service.sync_knowledge(force=force)
 
 
+def build_decide_request(text: str, candidates: list, redact=None):
+    """The exact `dalila.concept_decide` request production sends (the benchmark builds its requests with
+    this). `candidates` are ontology `Concept`s; the closed list ends with NONE_OPTION. Returns an inference
+    `DecideRequest`. With no `redact` the text must already be free of personal data."""
+    from modules.dalila_semantic import decision
+    return decision.build_request(text, candidates, redact)
+
+
+def probe_decide_request():
+    """`build_decide_request` on the module's fixed probe: its fingerprint ties a threshold to this prompt."""
+    from modules.dalila_semantic import decision
+    return decision.probe_request()
+
+
 def health() -> ModuleHealth:
     """`ok` with the indexed version, `degraded` when the state table is unreadable."""
     from modules.dalila_semantic import service
