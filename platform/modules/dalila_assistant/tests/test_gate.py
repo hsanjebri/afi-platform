@@ -4,7 +4,7 @@ import pytest
 
 from modules.agent.contract import AgentReply, Fact
 from modules.dalila_assistant import gate
-from modules.dalila_assistant.models import Citation
+from modules.dalila_assistant.models import Citation, Focus
 from modules.dalila_assistant.routes.base import RouteResult
 
 CODE_TEXT = {lang: "Réponse écrite par le code." for lang in ("fr", "ar", "en", "de", "tr")}
@@ -81,3 +81,32 @@ def test_sources_are_the_citation_excerpts_and_titles():
     twelve = [Fact(token="⟦F1⟧", display="12", kind="number", source="tool", tool="incentives", path="article")]
     assert "unsourced_article" not in problems(text, "fr", twelve, [cited])
     assert "unsourced_article" in problems(text, "fr", twelve, [])
+
+
+# ---- database lot ids: people read AFI's lot numbers ------------------------------------------------------------
+
+def lot_result(lot_ids: list[int], numbers: list[str | None]):
+    from modules.dalila_assistant.routes import place_fields as pf
+    zone = pf.PlaceZone(code=7, sanitized=True, lot_count=3)
+    lots = [pf.LotFactsOutput(lot=pf.PlaceLot(lot_number=n, area=None), zone=zone) for n in numbers]
+    output = lots[0] if len(lots) == 1 else pf.LotComparisonOutput(lots=lots)
+    return RouteResult(output=output, code_text=dict(CODE_TEXT), focus=Focus(zone_code=7, lot_ids=lot_ids),
+                       model_words=True)
+
+
+@pytest.mark.parametrize("text", ["Le lot 12 est raccordé au gaz.", "القطعة 12 قريبة من الميناء.",
+                                  "el lot 12 9rib mel port."])
+def test_a_database_lot_id_in_the_prose_is_refused(text):
+    """Id 12 is AFI's lot « 05 »: prose naming « 12 » would show a person the database id."""
+    found = gate.gate_problems(text, reply(text, []), lot_result([12], ["05"]), "fr")
+    assert gate.DATABASE_LOT_ID in found
+
+
+def test_the_lot_number_in_the_prose_is_not_a_database_id():
+    assert not gate.writes_database_lot_id("Le lot 05 est raccordé au gaz.", lot_result([12], ["05"]))
+    assert not gate.writes_database_lot_id("Les lots 05 et B7 sont proches.", lot_result([12, 9], ["05", "B7"]))
+    assert gate.writes_database_lot_id("Les lots 05 et 9 sont proches.", lot_result([12, 9], ["05", "B7"]))
+
+
+def test_an_id_equal_to_its_lot_number_is_not_refused():
+    assert not gate.writes_database_lot_id("Le lot 5 est raccordé au gaz.", lot_result([5], ["05"]))

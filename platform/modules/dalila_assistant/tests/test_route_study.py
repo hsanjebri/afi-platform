@@ -14,15 +14,18 @@ LANGS = ("fr", "ar", "en", "de", "tr")
 
 @pytest.fixture
 def sheets(monkeypatch):
-    """`lot_sheet` over a fixed set of known lots; records each lot asked for."""
-    known = {7: 3, 12: 5}
+    """`lot_sheet` over a fixed set of known lots; records each lot asked for. Database ids differ from AFI's lot
+    numbers on purpose: id 7 is lot « 05 » of Zone Nord, id 12 is lot « A3 » of zone 5."""
+    known = {7: (3, "05", "Zone Nord", "المنطقة الشمالية"), 12: (5, "A3", "Zone Sud", None)}
     asked: list[int] = []
 
     def lot_sheet(*, lot_id: int):
         asked.append(lot_id)
         if lot_id not in known:
             raise tools.SubjectNotFound("not_found")
-        return SimpleNamespace(lot=SimpleNamespace(lot_id=lot_id, zone_code=known[lot_id]))
+        zone, number, fr, ar = known[lot_id]
+        return SimpleNamespace(lot=SimpleNamespace(lot_id=lot_id, zone_code=zone, lot_number=number,
+                                                   zone_name_fr=fr, zone_name_ar=ar, area=None))
 
     monkeypatch.setattr(tools, "lot_sheet", lot_sheet)
     return asked
@@ -41,7 +44,8 @@ def test_lot_7_in_arabic_gives_an_arabic_study_link(sheets):
     assert sheets == [7]
     assert result.focus.lot_ids == [7]
     assert set(result.code_text) == set(LANGS)
-    assert all("7" in text for text in result.code_text.values())
+    assert all("05" in text and "7" not in text for text in result.code_text.values())
+    assert "Zone Nord" in result.code_text["fr"] and "المنطقة الشمالية" in result.code_text["ar"]
 
 
 @pytest.mark.parametrize("language, expected", [("fr", "fr"), ("en", "en"), ("de", "fr"), ("tr", "fr")])
@@ -71,7 +75,7 @@ def test_unknown_lot_gives_needs_input_and_no_link(sheets):
     assert result.outcome == "needs_input"
     assert result.study is None
     assert sheets == [999]
-    assert "999" in result.code_text["fr"]
+    assert all("999" not in text for text in result.code_text.values())
 
 
 @pytest.mark.parametrize("error", [tools.DataNotImported(), tools.DataChanged()])

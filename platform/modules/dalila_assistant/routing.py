@@ -6,10 +6,15 @@ letter folding (`language.normalize_arabic`), accent removal and casefold, on th
 form when the caller has one (Arabizi converted). Nothing matched gives "uncertain": only then may a model pick.
 
 Parameters:
-- lot ids from « lot 12 », « l'lot 12 », « القطعة 12 », « 9at3a 12 » (ids are positive; at most three, in order);
+- lot numbers from « lot 05 », « l'lot A1 », « القطعة 05 », « 9at3a 14 » (at most three, in order). They are AFI's
+  lot numbers, the ones people read, never database ids: each is mapped to its database id here (`lots_for`),
+  scoped by the zone named in the question, else by the listed lots and the focus zone. A number found in two
+  zones, or found nowhere without a named zone, asks for the zone (`LotQuestion`); a number absent from the named
+  zone says so;
 - the zone, for the routes that need one, from the first concept of `dalila_semantic.map_concepts` that carries a
   zone code, when the mapping is `ok` or `degraded`; otherwise the conversation's focus zone. At most one
-  `map_concepts` call per turn, and none for the routes that do not use a zone (equipment maps its own features);
+  `map_concepts` call per turn: only for the routes that use a zone, or to scope a typed lot number (equipment
+  maps its own features);
 - `features_text` (the redacted text) for `equipment`.
 """
 import re
@@ -17,9 +22,14 @@ import unicodedata
 from functools import cache
 from typing import Literal
 
+from pydantic import BaseModel, ConfigDict
+
 from modules.dalila_assistant.models import MAX_FOCUS_LOTS, RouteName
 from modules.dalila_assistant.routes.base import AssistantState, RouteCall
+from modules.dalila_assistant.routes.place_fields import lot_number_key
+from modules.dalila_conversation.contract import Lang
 from modules.dalila_semantic import contract as dalila_semantic
+from modules.dalila_tools import contract as tools
 from modules.language import contract as language
 
 FamilyRoute = Literal["study", "incentives", "activity", "equipment", "knowledge", "compare_lots", "next_lot",
@@ -134,11 +144,13 @@ _AREA = re.compile(
     re.UNICODE)
 # a lot keyword, an optional number sign, then one or more numbers joined by « , », « et », « and », « و »...
 _LOT_KEYWORD = (r"(?:\blots?|\bparcelles?|\bplots?|\bgrundstucke?|\barsa|قطعه|قطع|\b(?:el|l)?\s?9[ia]t3a)")
-_NUMBER = r"\d+\b(?!\s*(?:m2|m\b|ha\b|metres?|meters?|متر|م2))"
+# a lot number as AFI writes it: digits, with at most one letter before or after (« 05 », « A1 », « 12B »)
+_NUMBER = r"[a-z]?\d+[a-z]?\b(?!\s*(?:m2|m\b|ha\b|metres?|meters?|متر|م2))"
 _LOT = re.compile(
     _LOT_KEYWORD + r"\s*(?:n°|no|n|nr|numero|number|#|رقم|r9am|ra9m)?\.?\s*"
     r"(" + _NUMBER + r"(?:\s*(?:,|et|and|und|ve|و|w|&|-)\s*" + _NUMBER + r")*)",
     re.UNICODE)
+_NUMBER_TOKEN = re.compile(r"[a-z]?\d+[a-z]?", re.UNICODE)
 _ARABIC_PREFIXES = ("وال", "بال", "فال", "كال", "لل", "ال", "و", "ف", "ب", "ل")
 _WORD = re.compile(r"\w+", re.UNICODE)
 
@@ -183,40 +195,174 @@ def family_of(text: str, arabic_text: str | None = None) -> FamilyRoute | None:
     for route in PRECEDENCE:
         if any(_matches(tokens, phrase) for tokens in token_lists for phrase in phrases[route]):
             return route
-        if route == "lot_facts" and any(lot_ids(source) for source in sources):
+        if route == "lot_facts" and any(lot_numbers(source) for source in sources):
             return route
         if route == "find_land" and any(_AREA.search(normalize(source)) for source in sources):
             return route
     return None
 
 
-def lot_ids(text: str) -> tuple[int, ...]:
-    """Positive lot numbers named in the text, in order, without duplicates, at most three."""
-    found: list[int] = []
+def lot_numbers(text: str) -> tuple[str, ...]:
+    """AFI lot numbers named in the text, as typed (casefolded), in order, without duplicates, at most three.
+
+    A number made only of zeros is not a lot. Two spellings of one number (« 5 », « 05 ») count once."""
+    found: list[str] = []
+    keys: set[str] = set()
     for match in _LOT.finditer(normalize(text)):
-        for number in re.findall(r"\d+", match.group(1)):
-            value = int(number)
-            if value > 0 and value not in found:
-                found.append(value)
+        for number in _NUMBER_TOKEN.findall(match.group(1)):
+            key = lot_number_key(number)
+            if not any(ch.isdigit() and ch != "0" for ch in key) or key in keys:
+                continue
+            keys.add(key)
+            found.append(number)
     return tuple(found[:MAX_FOCUS_LOTS])
 
 
-def zone_code(text: str, state: AssistantState) -> int | None:
-    """The first mapped concept carrying a zone code (one `map_concepts` call), else the focus zone."""
+LotQuestionReason = Literal["need_zone", "ambiguous_lot", "unknown_lot", "unavailable"]
+
+# code texts; {lot} is the lot number the visitor typed (never a database id)
+LOT_QUESTION_TEXT: dict[LotQuestionReason, dict[Lang, str]] = {
+    "need_zone": {
+        "fr": "Dans quelle zone industrielle se trouve le lot {lot} ? Le même numéro peut exister dans plusieurs "
+              "zones.",
+        "ar": "في أي منطقة صناعية توجد القطعة {lot}؟ قد يوجد نفس الرقم في عدة مناطق.",
+        "en": "Which industrial area is lot {lot} in? The same number can exist in several areas.",
+        "de": "In welchem Industriegebiet liegt das Grundstück {lot}? Dieselbe Nummer kann es in mehreren Gebieten "
+              "geben.",
+        "tr": "{lot} numaralı parsel hangi sanayi bölgesinde? Aynı numara birkaç bölgede bulunabilir.",
+    },
+    "ambiguous_lot": {
+        "fr": "Plusieurs lots portent le numéro {lot}, dans des zones différentes. De quelle zone parlez-vous ?",
+        "ar": "توجد عدة قطع تحمل الرقم {lot} في مناطق مختلفة. عن أي منطقة تتحدث؟",
+        "en": "Several lots carry the number {lot}, in different areas. Which area do you mean?",
+        "de": "Mehrere Grundstücke tragen die Nummer {lot}, in verschiedenen Gebieten. Welches Gebiet meinen Sie?",
+        "tr": "{lot} numarası farklı bölgelerde birkaç parselde var. Hangi bölgeyi kastediyorsunuz?",
+    },
+    "unknown_lot": {
+        "fr": "Je ne trouve pas de lot numéro {lot} dans cette zone. Vérifiez le numéro ou la zone.",
+        "ar": "لم أجد قطعة رقم {lot} في هذه المنطقة. تحقق من الرقم أو من المنطقة.",
+        "en": "I cannot find a lot number {lot} in this area. Please check the number or the area.",
+        "de": "Ich finde kein Grundstück mit der Nummer {lot} in diesem Gebiet. Prüfen Sie Nummer oder Gebiet.",
+        "tr": "Bu bölgede {lot} numaralı parsel bulamadım. Numarayı veya bölgeyi kontrol edin.",
+    },
+    "unavailable": {
+        "fr": "Les données des lots ne sont pas disponibles pour le moment. Réessayez un peu plus tard.",
+        "ar": "معطيات القطع غير متوفرة حاليا. أعد المحاولة بعد قليل.",
+        "en": "Lot data is not available right now. Please try again a little later.",
+        "de": "Die Grundstücksdaten sind gerade nicht verfügbar. Bitte versuchen Sie es etwas später erneut.",
+        "tr": "Parsel verileri şu anda kullanılamıyor. Lütfen biraz sonra tekrar deneyin.",
+    },
+}
+
+
+class LotQuestion(BaseModel):
+    """A typed lot number that code cannot map to one lot: the turn asks the visitor instead of running a route.
+
+    `outcome` is the reply's outcome; `code_text` is the reply text in each language. No database id inside."""
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    route: RouteName
+    reason: LotQuestionReason
+    number: str
+    outcome: Literal["needs_input", "unavailable"]
+    code_text: dict[Lang, str]
+    zone_code: int | None = None
+
+
+def _question(route: RouteName, reason: LotQuestionReason, number: str, zone: int | None) -> LotQuestion:
+    shown = number.upper()
+    return LotQuestion(route=route, reason=reason, number=shown,
+                       outcome="unavailable" if reason == "unavailable" else "needs_input",
+                       code_text={lang: text.format(lot=shown) for lang, text in LOT_QUESTION_TEXT[reason].items()},
+                       zone_code=zone)
+
+
+class _Unavailable(Exception):
+    pass
+
+
+def _zone_matches(zone: int, key: str) -> list[int]:
+    """Database ids of the lots of one zone whose AFI number is `key`; none for an unknown zone."""
+    try:
+        lots = tools.zone_lots(zone_code=zone).lots
+    except tools.SubjectNotFound:
+        return []
+    except (tools.DataNotImported, tools.DataChanged, tools.ConfigError):
+        raise _Unavailable from None
+    return [lot.lot_id for lot in lots if lot.lot_number is not None and lot_number_key(lot.lot_number) == key]
+
+
+def _listed_matches(state: AssistantState, key: str) -> list[int]:
+    """Database ids of the listed (ranked) lots whose AFI number is `key`."""
+    found = []
+    for lot_id in state.listed_lot_ids:
+        try:
+            facts = tools.lot_sheet(lot_id=lot_id).lot
+        except tools.SubjectNotFound:
+            continue
+        except (tools.DataNotImported, tools.DataChanged, tools.ConfigError):
+            raise _Unavailable from None
+        if facts.lot_number is not None and lot_number_key(facts.lot_number) == key:
+            found.append(lot_id)
+    return found
+
+
+def lots_for(numbers: tuple[str, ...], named_zone: int | None, state: AssistantState,
+             route: RouteName) -> tuple[int, ...] | LotQuestion:
+    """The database ids of typed AFI lot numbers, in order, or the question to ask.
+
+    With a zone named in the question, the number is looked up in that zone only (absent: `unknown_lot`). Otherwise
+    it is looked up among the listed lots and in the focus zone: one lot is the answer, several lots in different
+    zones ask for the zone (`ambiguous_lot`), none asks for the zone (`need_zone`). A data failure is `unavailable`."""
+    ids: list[int] = []
+    for number in numbers:
+        key = lot_number_key(number)
+        try:
+            if named_zone is not None:
+                found = list(dict.fromkeys(_zone_matches(named_zone, key)))
+                if not found:
+                    return _question(route, "unknown_lot", number, named_zone)
+            else:
+                found = _listed_matches(state, key)
+                if state.focus_zone_code is not None:
+                    found += _zone_matches(state.focus_zone_code, key)
+                found = list(dict.fromkeys(found))
+                if not found:
+                    return _question(route, "need_zone", number, None)
+        except _Unavailable:
+            return _question(route, "unavailable", number, named_zone)
+        if len(found) > 1:
+            return _question(route, "ambiguous_lot", number, named_zone)
+        if found[0] not in ids:
+            ids.append(found[0])
+    return tuple(ids[:MAX_FOCUS_LOTS])
+
+
+def named_zone(text: str) -> int | None:
+    """The first mapped concept carrying a zone code (one `map_concepts` call), or None."""
     try:
         mapping = dalila_semantic.map_concepts(text)
     except dalila_semantic.SemanticError:
-        return state.focus_zone_code
+        return None
     if mapping.status in ("ok", "degraded"):
         for concept in mapping.matched:
             if concept.zone_code is not None:
                 return concept.zone_code
-    return state.focus_zone_code
+    return None
+
+
+def zone_code(text: str, state: AssistantState) -> int | None:
+    """The first mapped concept carrying a zone code (one `map_concepts` call), else the focus zone."""
+    named = named_zone(text)
+    return named if named is not None else state.focus_zone_code
 
 
 def classify(text: str, arabic_text: str | None, state: AssistantState,
-             choice: str | None) -> RouteCall | Literal["uncertain"]:
-    """The route and parameters for one turn, from code alone; "uncertain" when no family matched."""
+             choice: str | None) -> RouteCall | LotQuestion | Literal["uncertain"]:
+    """The route and parameters for one turn, from code alone; "uncertain" when no family matched.
+
+    Typed lot numbers become database ids in `RouteCall.lot_ids`; when they cannot, the `LotQuestion` is the turn's
+    answer (needs_input, or unavailable on a data failure)."""
     if choice is not None:
         return RouteCall(route="guided_choice", zone_code=state.focus_zone_code)
     if not text or not text.strip():
@@ -224,7 +370,14 @@ def classify(text: str, arabic_text: str | None, state: AssistantState,
     route = family_of(text, arabic_text)
     if route is None:
         return "uncertain"
-    lots = lot_ids(text) or (lot_ids(arabic_text) if arabic_text else ())
-    zone = zone_code(text, state) if route in ZONE_ROUTES else state.focus_zone_code
+    numbers = lot_numbers(text) or (lot_numbers(arabic_text) if arabic_text else ())
+    named = named_zone(text) if route in ZONE_ROUTES or numbers else None
+    zone = (named if named is not None else state.focus_zone_code) if route in ZONE_ROUTES else state.focus_zone_code
+    lots: tuple[int, ...] = ()
+    if numbers:
+        found = lots_for(numbers, named, state, route)
+        if isinstance(found, LotQuestion):
+            return found
+        lots = found
     return RouteCall(route=route, zone_code=zone, lot_ids=lots, query=text,
                      features_text=text if route == "equipment" else None)

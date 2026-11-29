@@ -1,11 +1,25 @@
-"""The code router: route families and their precedence, lot ids in every script, the zone from map_concepts."""
+"""The code router: route families and their precedence, lot numbers in every script mapped to database ids, the
+zone from map_concepts."""
+from types import SimpleNamespace
+
 import pytest
 
 from modules.dalila_assistant import routing
 from modules.dalila_assistant.routes.base import AssistantState, RouteCall
 from modules.dalila_semantic import contract as dalila_semantic
+from modules.dalila_tools import contract as tools
 
 FOCUS_ZONE = 77
+
+# AFI lot numbers per zone, with database ids that differ from them: zone 12 holds « 12 » as id 112 and « 05 » as
+# id 105; zone 31 holds « 05 » as id 205 and « A1 » as id 207; the focus zone 77 holds « 05 » as id 305.
+CATALOGUE: dict[int, list[tuple[int, str | None]]] = {
+    12: [(112, "12"), (105, "05"), (103, "3"), (109, "9")],
+    31: [(205, "05"), (207, "A1"), (299, None)],
+    77: [(305, "05"), (312, "12")],
+}
+LOT_ZONE = {lot_id: zone for zone, lots in CATALOGUE.items() for lot_id, _ in lots}
+LOT_NUMBER = {lot_id: number for lots in CATALOGUE.values() for lot_id, number in lots}
 
 
 def concept(zone_code: int | None, label: str = "zone") -> dalila_semantic.MappedConcept:
@@ -35,6 +49,42 @@ def calls(monkeypatch):
 
     monkeypatch.setattr(routing.dalila_semantic, "map_concepts", fake)
     return {"seen": seen, "result": result}
+
+
+class FakeTools:
+    """`zone_lots` and `lot_sheet` over CATALOGUE; records every read; `failure` makes every read raise it."""
+    SubjectNotFound = tools.SubjectNotFound
+    DataNotImported = tools.DataNotImported
+    DataChanged = tools.DataChanged
+    ConfigError = tools.ConfigError
+
+    def __init__(self):
+        self.reads: list[tuple[str, int]] = []
+        self.failure: Exception | None = None
+
+    def zone_lots(self, *, zone_code: int):
+        self.reads.append(("zone", zone_code))
+        if self.failure:
+            raise self.failure
+        if zone_code not in CATALOGUE:
+            raise tools.SubjectNotFound("zone")
+        return SimpleNamespace(lots=[SimpleNamespace(lot_id=i, lot_number=n) for i, n in CATALOGUE[zone_code]])
+
+    def lot_sheet(self, *, lot_id: int):
+        self.reads.append(("lot", lot_id))
+        if self.failure:
+            raise self.failure
+        if lot_id not in LOT_ZONE:
+            raise tools.SubjectNotFound("lot")
+        return SimpleNamespace(lot=SimpleNamespace(lot_id=lot_id, lot_number=LOT_NUMBER[lot_id],
+                                                   zone_code=LOT_ZONE[lot_id]))
+
+
+@pytest.fixture(autouse=True)
+def catalogue(monkeypatch):
+    fake = FakeTools()
+    monkeypatch.setattr(routing, "tools", fake)
+    return fake
 
 
 def state(**fields) -> AssistantState:
@@ -123,27 +173,90 @@ def test_a_choice_is_guided_choice_without_reading_text(calls):
     assert calls["seen"] == []
 
 
-@pytest.mark.parametrize("text, ids", [
-    ("lot 12", (12,)),
-    ("Lot n° 12", (12,)),
-    ("l'lot 7", (7,)),
-    ("القطعة 12", (12,)),
-    ("القطعة رقم ١٢", (12,)),
-    ("9at3a 14", (14,)),
-    ("compare lots 3, 5 et 9", (3, 5, 9)),
-    ("قارن بين القطعة 3 و 5", (3, 5)),
-    ("lot 12 et lot 12", (12,)),
+@pytest.mark.parametrize("text, numbers", [
+    ("lot 12", ("12",)),
+    ("Lot n° 05", ("05",)),
+    ("l'lot 7", ("7",)),
+    ("lot A1", ("a1",)),
+    ("القطعة 12", ("12",)),
+    ("القطعة رقم ١٢", ("١٢",)),
+    ("9at3a 14", ("14",)),
+    ("compare lots 3, 5 et 9", ("3", "5", "9")),
+    ("قارن بين القطعة 3 و 5", ("3", "5")),
+    ("lot 12 et lot 12", ("12",)),
+    ("lot 5 et lot 05", ("5",)),
     ("lot 0", ()),
-    ("lot 12 de 5000 m2", (12,)),
-    ("lots 1, 2, 3 et 4", (1, 2, 3)),
+    ("lot 00", ()),
+    ("lot 12 de 5000 m2", ("12",)),
+    ("lots 1, 2, 3 et 4", ("1", "2", "3")),
 ])
-def test_lot_ids(text, ids):
-    assert routing.lot_ids(text) == ids
+def test_lot_numbers(text, numbers):
+    assert routing.lot_numbers(text) == numbers
 
 
-def test_lot_12_gives_its_id_and_lot_0_none(calls):
-    assert route_of("lot 12").lot_ids == (12,)
+def test_a_typed_lot_number_becomes_its_database_id_in_the_named_zone(calls):
+    """« lot 05 » in zone 12 is the lot whose AFI number is 05 there (id 105), not the lot with id 5."""
+    assert route_of("parle-moi du lot 05").lot_ids == (105,)
+    assert route_of("القطعة 05 من فضلك").lot_ids == (105,)
+    assert route_of("lot 12").lot_ids == (112,)
     assert routing.classify("lot 0", None, state(), None) == "uncertain"
+
+
+def test_the_named_zone_wins_over_the_focus_zone(calls):
+    calls["result"]["value"] = mapping(matched=[concept(31, "sfax")])
+    assert route_of("le lot 05 de la zone de Sfax", focus_zone_code=FOCUS_ZONE).lot_ids == (205,)
+    assert route_of("lot a1 à Sfax").lot_ids == (207,)
+
+
+def test_without_a_named_zone_the_focus_zone_scopes_the_number(calls):
+    calls["result"]["value"] = mapping(matched=[])
+    assert route_of("parle-moi du lot 05", focus_zone_code=FOCUS_ZONE).lot_ids == (305,)
+
+
+def test_without_a_named_zone_the_listed_lots_scope_the_number(calls, catalogue):
+    calls["result"]["value"] = mapping(matched=[])
+    assert route_of("étude du lot A1", listed_lot_ids=(112, 207, 305)).lot_ids == (207,)
+    assert ("lot", 207) in catalogue.reads
+
+
+def test_a_number_in_two_zones_without_a_named_zone_asks_for_the_zone(calls):
+    calls["result"]["value"] = mapping(matched=[])
+    question = routing.classify("parle-moi du lot 05", None, state(listed_lot_ids=(105, 205)), None)
+    assert isinstance(question, routing.LotQuestion)
+    assert (question.reason, question.outcome, question.route) == ("ambiguous_lot", "needs_input", "lot_facts")
+    assert "05" in question.code_text["fr"] and "zone" in question.code_text["fr"]
+    assert "105" not in question.code_text["fr"] and "205" not in question.code_text["fr"]
+    # the listed lot in one zone and the focus zone in another also make the number ambiguous
+    question = routing.classify("lot 05", None, state(listed_lot_ids=(105,), focus_zone_code=FOCUS_ZONE), None)
+    assert isinstance(question, routing.LotQuestion) and question.reason == "ambiguous_lot"
+
+
+def test_a_number_with_no_scope_asks_for_the_zone(calls):
+    calls["result"]["value"] = mapping(matched=[])
+    question = routing.classify("القطعة 05", None, state(), None)
+    assert isinstance(question, routing.LotQuestion)
+    assert question.reason == "need_zone" and question.outcome == "needs_input"
+    assert set(question.code_text) == {"fr", "ar", "en", "de", "tr"}
+    assert all("05" in text for text in question.code_text.values())
+
+
+def test_a_number_absent_from_the_named_zone_says_so(calls):
+    question = routing.classify("lot 44", None, state(), None)
+    assert isinstance(question, routing.LotQuestion)
+    assert (question.reason, question.zone_code) == ("unknown_lot", 12)
+
+
+@pytest.mark.parametrize("failure", [tools.DataNotImported(), tools.DataChanged()])
+def test_a_data_failure_while_mapping_a_number_is_unavailable(calls, catalogue, failure):
+    catalogue.failure = failure
+    question = routing.classify("lot 05", None, state(), None)
+    assert isinstance(question, routing.LotQuestion)
+    assert (question.reason, question.outcome) == ("unavailable", "unavailable")
+
+
+def test_a_comparison_maps_every_number(calls):
+    assert route_of("compare le lot 3 et le lot 9").lot_ids == (103, 109)
+    assert route_of("compare lot 05 et lot 5").lot_ids == (105,)
 
 
 def test_zone_from_map_concepts_with_one_call(calls):
@@ -176,9 +289,17 @@ def test_two_zones_in_one_question_take_the_first_matched(calls):
 
 
 def test_routes_without_a_zone_tool_do_not_call_map_concepts(calls):
-    for text in ("quels documents faut-il ?", "lot 12", "n7eb 5000 m2", "y a-t-il le gaz ?", "et le suivant ?"):
+    for text in ("quels documents faut-il ?", "n7eb 5000 m2", "y a-t-il le gaz ?", "et le suivant ?"):
         route_of(text, focus_zone_code=FOCUS_ZONE)
     assert calls["seen"] == []
+
+
+def test_a_typed_lot_number_spends_the_one_map_concepts_call(calls):
+    route_of("lot 12", focus_zone_code=FOCUS_ZONE)
+    assert calls["seen"] == ["lot 12"]
+    calls["seen"].clear()
+    route_of("lot 05 : quelles activités sont autorisées ?")
+    assert len(calls["seen"]) == 1
 
 
 def test_equipment_carries_its_features_text(calls):

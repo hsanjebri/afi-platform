@@ -2,13 +2,15 @@
 
 The lot is the one named in the question, else the focus lot. Its existence is checked with `dalila_tools.lot_sheet`;
 the reply carries a `StudyLink` the screens turn into a download the visitor asks for. The PDF speaks fr, ar and en:
-any other reply language falls back to fr.
+any other reply language falls back to fr. The text names the lot by AFI's lot number and its zone; the database
+lot id stays in the link and the focus.
 """
 from typing import get_args
 
 from pydantic import BaseModel, ConfigDict
 
 from modules.dalila_assistant.models import Focus, StudyLang, StudyLink
+from modules.dalila_assistant.routes import place_fields as pf
 from modules.dalila_assistant.routes.base import RouteCall, RouteContext, RouteResult
 from modules.dalila_conversation.contract import Lang
 from modules.dalila_tools import contract as tools
@@ -26,13 +28,12 @@ class StudyOutput(BaseModel):
 
 
 READY: dict[Lang, str] = {
-    "fr": "L'étude de projet du lot {lot} est prête à télécharger, en PDF. Une personne de l'AFI décide de la suite.",
-    "ar": "دراسة المشروع الخاصة بالقطعة {lot} جاهزة للتنزيل بصيغة PDF. يقرر شخص من الوكالة الخطوة التالية.",
-    "en": "The project study for lot {lot} is ready to download as a PDF. A person at AFI decides what comes next.",
-    "de": "Die Projektstudie für das Grundstück {lot} steht als PDF zum Herunterladen bereit. "
+    "fr": "L'étude de projet est prête à télécharger, en PDF : {lot}. Une personne de l'AFI décide de la suite.",
+    "ar": "دراسة المشروع جاهزة للتنزيل بصيغة PDF : {lot}. يقرر شخص من الوكالة الخطوة التالية.",
+    "en": "The project study is ready to download as a PDF: {lot}. A person at AFI decides what comes next.",
+    "de": "Die Projektstudie steht als PDF zum Herunterladen bereit: {lot}. "
           "Eine Person der AFI entscheidet über das Weitere.",
-    "tr": "{lot} numaralı parselin proje çalışması PDF olarak indirilmeye hazır. "
-          "Sonraki adıma AFI'den bir kişi karar verir.",
+    "tr": "Proje çalışması PDF olarak indirilmeye hazır: {lot}. Sonraki adıma AFI'den bir kişi karar verir.",
 }
 NO_LOT: dict[Lang, str] = {
     "fr": "Pour quel lot voulez-vous l'étude de projet ? Indiquez son numéro, par exemple « étude du lot 12 ».",
@@ -43,11 +44,11 @@ NO_LOT: dict[Lang, str] = {
     "tr": "Proje çalışmasını hangi parsel için istiyorsunuz? Numarasını yazın, örneğin “parsel 12 çalışması”.",
 }
 UNKNOWN_LOT: dict[Lang, str] = {
-    "fr": "Le lot {lot} n'est pas enregistré dans les données publiques de l'AFI. Vérifiez son numéro.",
-    "ar": "القطعة {lot} غير مسجلة في البيانات العمومية للوكالة. تحقق من رقمها.",
-    "en": "Lot {lot} is not recorded in AFI's public data. Please check its number.",
-    "de": "Das Grundstück {lot} ist in den öffentlichen Daten der AFI nicht verzeichnet. Prüfen Sie die Nummer.",
-    "tr": "{lot} numaralı parsel AFI'nin kamuya açık verilerinde kayıtlı değil. Numarasını kontrol edin.",
+    "fr": "Ce lot n'est pas enregistré dans les données publiques de l'AFI. Vérifiez son numéro et sa zone.",
+    "ar": "هذه القطعة غير مسجلة في البيانات العمومية للوكالة. تحقق من رقمها ومنطقتها.",
+    "en": "This lot is not recorded in AFI's public data. Please check its number and its area.",
+    "de": "Dieses Grundstück ist in den öffentlichen Daten der AFI nicht verzeichnet. Prüfen Sie Nummer und Gebiet.",
+    "tr": "Bu parsel AFI'nin kamuya açık verilerinde kayıtlı değil. Numarasını ve bölgesini kontrol edin.",
 }
 UNAVAILABLE: dict[Lang, str] = {
     "fr": "Les données des lots ne sont pas disponibles pour le moment. Réessayez plus tard.",
@@ -63,8 +64,9 @@ def study_lang(language: Lang) -> StudyLang:
     return language if language in STUDY_LANGS else FALLBACK_STUDY_LANG  # type: ignore[return-value]
 
 
-def _texts(template: dict[Lang, str], **values) -> dict[Lang, str]:
-    return {lang: text.format(**values) for lang, text in template.items()}
+def _ready(facts) -> dict[Lang, str]:
+    """The ready text naming the lot by its AFI number and its zone (never the database id)."""
+    return {lang: text.format(lot=pf.lot_label(facts, lang, with_zone=True)) for lang, text in READY.items()}
 
 
 class StudyRoute:
@@ -88,14 +90,14 @@ class StudyRoute:
         try:
             sheet = tools.lot_sheet(lot_id=lot_id)
         except tools.SubjectNotFound:
-            return RouteResult(outcome="needs_input", code_text=_texts(UNKNOWN_LOT, lot=lot_id))
+            return RouteResult(outcome="needs_input", code_text=dict(UNKNOWN_LOT))
         except (tools.DataNotImported, tools.DataChanged):
             return RouteResult(outcome="unavailable", code_text=dict(UNAVAILABLE))
         lang = study_lang(ctx.language)
         return RouteResult(
             output=StudyOutput(lot_id=lot_id, lang=lang),
             outcome="code_answer",
-            code_text=_texts(READY, lot=lot_id),
+            code_text=_ready(sheet.lot),
             focus=Focus(zone_code=sheet.lot.zone_code, lot_ids=[lot_id]),
             study=StudyLink(lot_id=lot_id, lang=lang),
             model_words=False,
