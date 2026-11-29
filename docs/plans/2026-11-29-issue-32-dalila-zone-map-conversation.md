@@ -88,7 +88,7 @@ Web:
 - The 8 Dalila languages are `LanguageCode = Literal["fr","ar","en","de","tr","aeb","arq","ayl"]`
   (`platform/modules/language/contract.py:21`): five written languages and three Maghrebi dialects (Tunisian,
   Algerian, Libyan), Arabizi being Tunisian in Latin script.
-- 19 test files type a locale parameter as `AppLocale` and index `{fr, ar}` catalogues with it (list in U4).
+- 19 test files type a locale parameter as `AppLocale` and index `{fr, ar}` catalogues with it (list in U4a-U4d).
 - `web/next.config.ts`: no CSP, no headers; `output: "standalone"`. No `NEXT_PUBLIC_*` anywhere; server env is
   read at run time (`web/lib/api.ts:18` `API_URL`).
 - CI `.github/workflows/tests.yml`, job `web`: `npm ci`, `npm run typecheck`, `npm test`, `npm run build`.
@@ -147,17 +147,37 @@ is `(zone_code, lot_id)`, both integers on both sides. No back-end unit.
   in the legend, and a text value in the data table; ranked lots carry their number. Tests:
   `dalila-map-style.test.ts::test_each_state_class_has_unique_colour_and_dash`,
   `dalila-map-legend.test.tsx::test_every_entry_has_text_label`.
-- R7. *The map failing never breaks the conversation.* If `/dalila/zones` fails, a zone's lots fail, or MapLibre
-  cannot start (no WebGL), the map area shows a translated notice and the lists stay; the conversation is
-  unaffected. Tests: `dalila-map.test.tsx::test_engine_failure_shows_notice_and_lists`,
-  `dalila-workspace.test.tsx::test_zones_unavailable_keeps_conversation`.
+- R7. *The map failing never breaks the conversation.* If `/dalila/zones` fails for any reason (an HTTP error, a
+  network error, a malformed or truncated JSON body, a body read error, a body of the wrong shape), a zone's lots
+  fail the same ways, or MapLibre cannot start (no WebGL), the map area shows a translated notice and the lists
+  stay; the conversation is unaffected. The guard sits where the page and the server action fetch (`apiGet` is not
+  changed for its other callers); only Next.js control-flow errors are rethrown (`unstable_rethrow` from
+  `next/navigation`). Tests: `dalila-map.test.tsx::test_engine_failure_shows_notice_and_lists`,
+  `dalila-workspace.test.tsx::test_zones_unavailable_keeps_conversation`,
+  `dalila-workspace.test.tsx::test_page_truncated_json_gives_null_zones`,
+  `dalila-map-actions.test.ts::test_truncated_json_is_unavailable`.
+- R8. *The current view is drawn as soon as the engine is ready.* The engine is React state: the render effect
+  depends on both the engine and the view, so a view computed before the dynamic import resolves, and ranked
+  lots whose zone loaded during the import, are drawn when the engine arrives; the engine itself queues the last
+  view until MapLibre's `load`. Tests: `dalila-map.test.tsx::test_view_before_import_resolves_is_drawn`,
+  `dalila-map.test.tsx::test_lots_loaded_during_import_are_drawn`,
+  `dalila-map-engine.test.ts::test_render_before_load_is_applied_on_load`.
+- R9. *Pins never hide each other.* Pins at the same position (approximate pins sharing a zone centre, or exact
+  pins sharing a footprint centre) are fanned out with fixed pixel offsets in rank order, so every rank stays
+  visible. Tests: `dalila-map-view.test.ts::test_coincident_pins_fan_out_in_rank_order`,
+  `dalila-map-engine.test.ts::test_marker_offsets_applied`.
 
 **Placement of a ranked lot (display only).** If the lot is in its zone's loaded lots and has at least one `ok`
-footprint whose coordinates are all valid WGS84 (finite, lon in [-180, 180], lat in [-90, 90]), the pin sits at
+footprint whose coordinates are all drawable (finite, lon in [-180, 180], lat in [-85.0511, 85.0511], the
+Web-Mercator limit: beyond it MapLibre's projection is singular), the pin sits at
 the bounding-box centre of its first such footprint (exact). Else, if the zone has a stored centre, the pin sits
 there flagged *approximate*. Else the lot is listed as not on the map with a reason: `no_zone` (null
 `zone_code`), `zone_unavailable` (the zone's lots failed or were refused), `not_in_zone` (the lot id is not in
-the zone's lots), `no_position` (no drawable footprint and no zone centre), or `loading`.
+the zone's lots), `no_position` (no drawable footprint and no zone centre), or `loading`. Zone centres follow
+the same coordinate rule. Pins whose positions are equal (to 1e-7 degrees) form a group; in rank order, member
+`i` of a group of `n` gets the pixel offset `x = (i - (n - 1) / 2) * 32` (mirrored in RTL so rank 1 sits at the
+inline start), `y = 0`; a lone pin gets `[0, 0]`. Out-of-range coordinates are flagged `out_of_range` and never
+enter the bounds.
 
 **Fit to bounds.** With pins: the bounds of the ranked lots' drawable footprints plus approximate pin positions.
 Else with a picked zone whose lots are drawable: those lots. Else: all zone centres. Else: a constant default
@@ -180,6 +200,14 @@ Arabic or French UI. Rejected: adding `aeb`, `arq`, `ayl` as UI locales, because
 standard in those dialects and 60 branches in `web/app`, `web/components` and `web/lib` test `locale === "ar"` and treat every other locale as French, so an RTL dialect locale
 would render French data names in an RTL page. The agent's own reply text stays French or Arabic as the
 conversation module ships it (`ConverseRequest.language: Literal["fr","ar"]`); see Out of scope.
+
+Server actions that forward the locale to the back end as a language (checked in `web/app` and `web/lib`): only
+`web/app/[locale]/(rassed)/rassed/legal/actions.ts:42-46` forwards it verbatim, and `AskRequest.language` accepts
+`fr`, `ar`, `en` only (`platform/modules/proc_legal_assistant/models.py:68`), so it must map `de` and `tr` (and any
+locale it cannot send) to `fr` (U3b). The others already map to `fr`/`ar`: `dalila/actions.ts:35,61` (from the
+form's `language`), `rassed/briefing/actions.ts:38`, `rassed/preparation/actions.ts:23`. The remaining actions use
+the locale only to build redirect paths (`alerts`, `ao/[n]`, `ao/[n]/record-actions`, `prepare-actions`,
+`projets`, `sign-in`), which is correct for every locale. The voice route handlers do not forward the locale.
 
 **MapLibre specifics.** One exact `maplibre-gl` version, imported dynamically in the client effect, its CSS
 imported from the map component. No symbol (text) layers, so no glyphs are needed: zone centres are a circle
@@ -234,7 +262,12 @@ export interface ZoneProps { code: number; selected: boolean }
 /** `rank` is 0 for a lot the conversation did not rank (MapLibre filters handle 0 better than null). */
 export interface LotProps { lot_id: number; zone_code: number; styleClass: StyleClass; rank: number }
 
-export interface RankPin { rank: number; lot_id: number; zone_code: number; position: GeoPoint; approximate: boolean }
+/** `offset` is the marker's pixel offset [x, y] that fans out pins sharing a position (see Approach). */
+export interface RankPin {
+  rank: number; lot_id: number; zone_code: number; position: GeoPoint; approximate: boolean; offset: [number, number];
+}
+/** Web-Mercator latitude limit: a coordinate beyond it is not drawable. */
+export const MAX_MERCATOR_LAT = 85.0511;
 export interface RankRow {
   rank: number; lot_id: number; zone_code: number | null; zone_name: string | null;
   placed: boolean; approximate: boolean; reason: NotOnMapReason | null;
@@ -285,7 +318,7 @@ Fill opacity 0.35, line width 2. Ranked outline `#0f4268`, width 4. Zone circle 
 Source ids `dalila-zones`, `dalila-lots`; layer ids `dalila-background`, `dalila-basemap`, `dalila-zones-circle`,
 `dalila-lots-fill`, `dalila-lots-line-<class>`, `dalila-lots-ranked`.
 
-### CSS class names (U8 writes them, U9, U10, U13, U14 use them)
+### CSS class names (U8 writes them; U10, U14, U15, U16 use them)
 
 `.dalila-workspace`, `.dalila-workspace-chat`, `.dalila-workspace-map`, `.dalila-map`, `.dalila-map-canvas`,
 `.dalila-map-notice`, `.dalila-map-legend`, `.dalila-legend-item`, `.dalila-legend-swatch` with
@@ -416,12 +449,11 @@ does not list, the unit stops and reports it instead of editing that file.
 - **Done when:** `npx vitest run tests/dalila-map-types.test.ts tests/dalila-map-style.test.ts` is green and
   `npm run typecheck` reports nothing in these files.
 
-### U3: Five UI locales with French fallback
+### U3a: Five UI locales with French fallback
 
 - **Module:** `web/`
 - **Depends on:** none
-- **Files:** `web/i18n/routing.ts`, `web/i18n/messages.ts` (new), `web/i18n/request.ts`, `web/lib/format.ts`,
-  `web/components/locale-switcher.tsx`, `web/proxy.ts`, `web/tests/i18n.test.ts`,
+- **Files:** `web/i18n/routing.ts`, `web/i18n/messages.ts` (new), `web/i18n/request.ts`, `web/tests/i18n.test.ts`,
   `web/tests/i18n-messages.test.ts` (new).
 - **Change:**
   - `routing.ts`: `locales: ["fr", "ar", "en", "de", "tr"]`, default `fr`, `localePrefix: "always"` unchanged.
@@ -432,36 +464,60 @@ does not list, the unit stops and reports it instead of editing that file.
     mutated; a leaf in `own` whose `base` counterpart is an object (or the reverse) keeps `base`.
   - `request.ts`: for `fr` and `ar` load the file as today; for any other locale load `fr.json` and the locale's
     file and return `mergeMessages(fr, own)`.
-  - `format.ts`: `intlLocale` returns `ar-TN`, `fr-TN`, `en-TN`, `de-TN`, `tr-TN` for the five locales.
-  - `locale-switcher.tsx`: `NAMES` gains `en: "English"`, `de: "Deutsch"`, `tr: "Türkçe"`.
-  - `proxy.ts`: matcher `"/(fr|ar|en|de|tr)/:path*"`.
   - `i18n.test.ts`: the pinned list becomes `["fr", "ar", "en", "de", "tr"]`; add `direction` is `ltr` for
     `en`, `de`, `tr`. The fr/ar full-parity test stays as it is.
   - `lib/locale.ts` is not changed (only `ar` is RTL among the five).
 - **Tests:** `i18n-messages.test.ts`: `test_merge_overrides_leaf`, `test_merge_keeps_missing_from_base`,
   `test_merge_is_deep` (a nested key two levels down), `test_merge_does_not_mutate_inputs`,
-  `test_merge_type_clash_keeps_base`, `test_intl_locale_for_each_locale` (all five);
-  `tests/proxy.test.ts` (unchanged) passes because it iterates `routing.locales`.
-- **Done when:** `npx vitest run tests/i18n.test.ts tests/i18n-messages.test.ts tests/proxy.test.ts` is green.
-  `npm run typecheck` is expected to fail until U4 lands (same wave); the gate after wave 1 checks it.
+  `test_merge_type_clash_keeps_base`.
+- **Done when:** `npx vitest run tests/i18n.test.ts tests/i18n-messages.test.ts` is green. `npm run typecheck`
+  can only pass once U4a-d have landed too (same wave); the gate after wave 1 checks it.
 
-### U4: Narrow test locales to French and Arabic
+### U3b: Locale edges: formats, switcher, proxy, legal language
+
+- **Module:** `web/`
+- **Depends on:** U3a (its tests iterate the widened `routing.locales`)
+- **Files:** `web/lib/format.ts`, `web/components/locale-switcher.tsx`, `web/proxy.ts`,
+  `web/app/[locale]/(rassed)/rassed/legal/actions.ts`, `web/tests/locale-edges.test.ts` (new),
+  `web/tests/legal-language.test.ts` (new).
+- **Change:**
+  - `format.ts`: `intlLocale` returns `ar-TN`, `fr-TN`, `en-TN`, `de-TN`, `tr-TN` for the five locales.
+  - `locale-switcher.tsx`: `NAMES` gains `en: "English"`, `de: "Deutsch"`, `tr: "Türkçe"`.
+  - `proxy.ts`: matcher `"/(fr|ar|en|de|tr)/:path*"`.
+  - `legal/actions.ts`: the `language` sent to `/assistant/ask` is `ar` for `ar`, `en` for `en`, and `fr` for
+    every other locale (`de`, `tr`, unknown), because `AskRequest.language` accepts only `fr`, `ar`, `en`. Export
+    nothing new beyond what the test needs (a small exported `legalLanguage(locale: string): "fr" | "ar" | "en"`
+    is fine). The locale used elsewhere in the action is unchanged.
+- **Tests:** `locale-edges.test.ts`: `test_intl_locale_for_each_locale` (all five), `test_switcher_names_every_locale`
+  (every `routing.locales` entry has a non-empty name), `tests/proxy.test.ts` (unchanged) passes.
+  `legal-language.test.ts` (mocks as in `tests/assistant-conversation.test.ts:87`): `test_de_and_tr_send_fr`,
+  `test_en_sends_en`, `test_ar_sends_ar`, `test_unknown_locale_sends_fr` — each asserts the `language` field of the
+  mocked `apiPost` body.
+- **Done when:** `npx vitest run tests/locale-edges.test.ts tests/legal-language.test.ts tests/proxy.test.ts
+  tests/assistant-conversation.test.ts` is green.
+
+### U4a-U4d: Narrow test locales to French and Arabic
+
+Four units with the same recipe and disjoint files, run in parallel.
 
 - **Module:** `web/` (tests only)
 - **Depends on:** none
-- **Files:** `web/tests/penalty-chart.test.tsx`, `web/tests/phase-two-render.tsx`,
-  `web/tests/phase-two-view.test.tsx`, `web/tests/dalila-insights.test.tsx`, `web/tests/signed-chart.test.tsx`,
-  `web/tests/dalila-conversation-screen.test.tsx`, `web/tests/ledger.test.tsx`, `web/tests/budget-chart.test.tsx`,
-  `web/tests/briefing-form.test.tsx`, `web/tests/plan-gap-chart.test.tsx`, `web/tests/dashboard-messages.test.ts`,
-  `web/tests/dalila-ranked-lots.test.tsx`, `web/tests/durations-chart.test.tsx`, `web/tests/watch-blocking.test.ts`,
-  `web/tests/offer-timeline.test.tsx`, `web/tests/zone-map-chart.test.tsx`, `web/tests/watchlist.test.tsx`,
-  `web/tests/briefing-reply.test.tsx`, `web/tests/committee-load-chart.test.tsx`.
+- **Files:**
+  - U4a: `web/tests/penalty-chart.test.tsx`, `web/tests/phase-two-render.tsx`, `web/tests/phase-two-view.test.tsx`,
+    `web/tests/signed-chart.test.tsx`, `web/tests/ledger.test.tsx`.
+  - U4b: `web/tests/budget-chart.test.tsx`, `web/tests/plan-gap-chart.test.tsx`, `web/tests/durations-chart.test.tsx`,
+    `web/tests/committee-load-chart.test.tsx`, `web/tests/zone-map-chart.test.tsx`.
+  - U4c: `web/tests/briefing-form.test.tsx`, `web/tests/briefing-reply.test.tsx`, `web/tests/watch-blocking.test.ts`,
+    `web/tests/watchlist.test.tsx`, `web/tests/offer-timeline.test.tsx`.
+  - U4d: `web/tests/dalila-insights.test.tsx`, `web/tests/dalila-conversation-screen.test.tsx`,
+    `web/tests/dalila-ranked-lots.test.tsx`, `web/tests/dashboard-messages.test.ts`.
 - **Change:** in each file replace every `AppLocale` type annotation with the literal type `"fr" | "ar"` (a
   local `type TestLocale = "fr" | "ar";` where it is used more than once) and drop the `AppLocale` import when
   it becomes unused. No assertion, fixture or behaviour changes. This keeps these fr/ar-only tests type-correct
-  once U3 widens `AppLocale` to five locales; the narrowing is valid before U3 too.
-- **Tests:** the 19 files themselves, unchanged in behaviour.
-- **Done when:** `npx vitest run` on these 19 files is green and `git diff --stat` shows only type-annotation and
+  once U3a widens `AppLocale` to five locales; the narrowing is valid before U3a too. If a file imports a helper
+  from another unit's file (for example `phase-two-render.tsx`), only the unit owning that helper edits it.
+- **Tests:** the files themselves, unchanged in behaviour.
+- **Done when:** `npx vitest run` on the unit's files is green and `git diff --stat` shows only type-annotation and
   import lines changed in them.
 
 ### U5: French map messages
@@ -486,10 +542,11 @@ does not list, the unit stops and reports it instead of editing that file.
 
 ### U7a: English catalogue · U7b: German catalogue · U7c: Turkish catalogue
 
-Three units with the same shape, run in parallel.
+Three units with the same shape, run in parallel in wave 2, so that `fr.json` and `ar.json` (edited by U5 and
+U6 in wave 1) are committed and stable while they are read. Nothing edits them in wave 2.
 
 - **Module:** `web/`
-- **Depends on:** none
+- **Depends on:** U5, U6 (read their committed result)
 - **Files:** U7a `web/messages/en.json` (new); U7b `web/messages/de.json` (new); U7c `web/messages/tr.json`
   (new). Each unit touches only its own file.
 - **Change:** a JSON object holding exactly the namespaces of `PARTIAL_NAMESPACES` (`app`, `areas`, `roles`,
@@ -531,11 +588,13 @@ Three units with the same shape, run in parallel.
   ranked: readonly RankedLot[]; selectedZone: number | null; locale: AppLocale }): MapView` implementing the
   Approach's placement, fit and status rules, plus exported helpers `drawable(shape: MapShape): DrawStatus`
   (`ok` only when the status is `ok`, the geometry is `Polygon` or `MultiPolygon` with well-formed rings, and
-  every position is finite and in WGS84 range; `out_of_range` when a position is out of range; the API status
+  every position is finite with lon in [-180, 180] and lat in [-`MAX_MERCATOR_LAT`, `MAX_MERCATOR_LAT`];
+  `out_of_range` when a position is outside those ranges; the API status
   otherwise; a malformed `ok` geometry counts as `invalid`), `boundsOf(geometries, points): Bounds | null`, and
   `zoneName(marker | undefined, locale)` (`name_ar` for `ar`, `name_fr` otherwise, the other name when that one
   is null, else null). Details:
-  - `zones` features: one Point per zone with a non-null centre in range; `zonesNotPlaced` counts the others;
+  - `zones` features: one Point per zone with a non-null centre in range (same coordinate rule); `zonesNotPlaced`
+    counts the others;
     `selected` true for `selectedZone`.
   - `lots` features: one feature per drawable footprint of each lot of each `ok` zone in `zoneLots`, with
     `styleClass` from `styleClassFor(state_code, all state codes of all loaded lots)` and `rank` the ranked lot's
@@ -544,7 +603,9 @@ Three units with the same shape, run in parallel.
   - `lotRows`: one per lot of each `ok` zone, zone order then API lot order; `status` is `ok` when at least one
     footprint is drawable, else the first non-`ok` draw status of its footprints, else the lot's
     `footprint_status`.
-  - `ranked`: one `RankRow` per ranked lot in the conversation's array order; `pins` for placed ones.
+  - `ranked`: one `RankRow` per ranked lot in the conversation's array order; `pins` for placed ones, each with
+    the fan-out `offset` of the Approach (groups by position rounded to 1e-7 degrees, members in ascending
+    `rank`, x mirrored when `direction(locale)` is `rtl`).
   - `legend`: one entry per style class present among `lotRows`, in `STYLE_CLASSES` order, `code` set for
     `c0`..`c4` and null for `other`/`none`, `count` the number of lots.
   - `zoneRows`: one per zone of `zones` in API order with its cached state.
@@ -558,7 +619,12 @@ Three units with the same shape, run in parallel.
   reason), `test_loading_zone_is_loading`, `test_lot_missing_from_zone_is_not_in_zone`,
   `test_no_footprint_falls_back_to_zone_centre_approximate`, `test_no_footprint_no_centre_is_no_position`,
   `test_lot_with_two_footprints_draws_both_pins_first`, `test_out_of_range_coordinates_not_drawn`
-  (lon 181, lat -91, NaN; lon exactly 180 and lat exactly -90 are drawable), `test_malformed_ok_geometry_is_invalid`,
+  (lon 181, NaN, Infinity), `test_mercator_latitude_limit` (lat 85.0511 and -85.0511 drawable; 85.0512 and
+  -85.0512 `out_of_range` and absent from the bounds; a zone centre at 85.0512 not placed),
+  `test_malformed_ok_geometry_is_invalid`,
+  `test_coincident_pins_fan_out_in_rank_order` (three footprint-less ranked lots in one zone with a centre:
+  three approximate pins, offsets `[-32, 0]`, `[0, 0]`, `[32, 0]` for ranks 1, 2, 3 in LTR and mirrored in RTL;
+  a lone pin has `[0, 0]`; two exact pins sharing a footprint centre also fan out),
   `test_unmatched_footprints_not_drawn`, `test_fit_bounds_cover_ranked_lots`,
   `test_fit_single_point_gives_degenerate_bounds` (west == east), `test_fit_falls_back_to_zone_then_zones_then_null`,
   `test_fit_key_changes_only_with_placement`, `test_zone_name_by_locale_with_fallback` (ar, fr, en; null names),
@@ -589,20 +655,22 @@ Three units with the same shape, run in parallel.
     `dalila-zones-circle` calling `onZoneClick(code)`, then applies the last view passed to `render`.
     `render(view)`: before `load`, remember it; after, `setData` both sources, replace the markers (remove old
     ones; for each pin create a `div.dalila-rank-marker` with `data-rank`, `data-lot`, `data-approximate`,
-    `role="img"`, `aria-label` from `labels.rankMarker(pin)`, text the rank, and `new lib.Marker({ element
-    }).setLngLat([lon, lat]).addTo(map)`), and call `fitBounds(view.fitBounds ?? TUNISIA_BOUNDS, { padding: 48,
+    `role="img"`, `aria-label` from `labels.rankMarker(pin)`, text the rank, and `new lib.Marker({ element,
+    offset: pin.offset }).setLngLat([lon, lat]).addTo(map)`), and call `fitBounds(view.fitBounds ?? TUNISIA_BOUNDS, { padding: 48,
     maxZoom: 16 })` only when `view.fitKey` differs from the last fitted key. `destroy()` removes markers and
     calls `map.remove()`. Never calls `setRTLTextPlugin`, `addProtocol` or any network API.
   - `fake-maplibre.ts`: `createFakeMaplibre()` returning `{ lib, maps, markers }` where `lib` has `Map`,
     `Marker`, `NavigationControl`, `AttributionControl` classes recording constructor options and calls
     (`addControl(control, position)`, `addSource`, `getSource(id).setData(data)`, `addLayer`, `on(event,
     layerOrFn, fn?)`, `fitBounds(bounds, options)`, `remove()`), a `fire(event, payload?)` helper on each fake map,
-    and a `setRTLTextPlugin` spy that must never be called. Reused read-only by U13 and U15.
-- **Tests:** `dalila-map-engine.test.ts`: `test_mount_uses_given_style_and_no_remote_plugin`,
+    and a `setRTLTextPlugin` spy that must never be called. Reused read-only by U15 and U17.
+- **Tests:** `dalila-map-engine.test.ts`, annotated `// @vitest-environment happy-dom` (containers and marker
+  elements are DOM nodes): `test_mount_uses_given_style_and_no_remote_plugin`,
   `test_controls_top_right_in_ltr_top_left_in_rtl`, `test_control_strings_from_labels`,
   `test_render_before_load_is_applied_on_load`, `test_render_sets_sources_and_layers_once`,
   `test_three_pins_give_three_numbered_markers` (text `1`, `2`, `3`, `aria-label` from labels),
-  `test_rerender_replaces_markers` (3 then 1: two removed), `test_fit_only_when_fit_key_changes`,
+  `test_rerender_replaces_markers` (3 pins then 1 pin: the three old markers are removed and one new marker is
+  added), `test_marker_offsets_applied` (each marker's `offset` equals its pin's), `test_fit_only_when_fit_key_changes`,
   `test_null_bounds_fit_default_view`, `test_zone_click_reports_code`, `test_destroy_removes_map_and_markers`,
   `test_one_line_layer_per_style_class_with_its_dash`.
 - **Done when:** `npx vitest run tests/dalila-map-engine.test.ts` is green; typecheck clean for these files.
@@ -610,7 +678,7 @@ Three units with the same shape, run in parallel.
 ### U11: Locale catalogue coverage test
 
 - **Module:** `web/` (tests only)
-- **Depends on:** U3, U5, U6, U7a, U7b, U7c
+- **Depends on:** U3a, U5, U6, U7a, U7b, U7c
 - **Files:** `web/tests/dalila-locales.test.ts` (new).
 - **Change / Tests:** for each of `en`, `de`, `tr`: `test_<locale>_has_exactly_the_partial_namespaces`;
   `test_<locale>_covers_every_french_key` (every leaf of `fr` under `PARTIAL_NAMESPACES` exists and is a
@@ -630,13 +698,17 @@ Three units with the same shape, run in parallel.
   reject anything that is not a safe integer >= 1 with `{ok: false, reason: "invalid"}` without calling the API;
   else `apiGet<unknown>(\`/dalila/zones/${zoneCode}/lots\`)`; a body failing `isZoneLots` or whose `zone_code`
   differs from the request → `invalid`; `ApiUnavailable` with status 404 → `not_found`; any other
-  `ApiUnavailable` (401, 403, 503, network) → `unavailable`; any other error is rethrown. It returns the parsed
-  data unchanged on success. No logging of bodies.
+  `ApiUnavailable` (401, 403, 503, network) → `unavailable`; any other error (a `SyntaxError` from a malformed
+  or truncated JSON body, a body read error) → `unavailable`, after `unstable_rethrow(error)` from
+  `next/navigation` so Next.js control-flow errors still propagate. It returns the parsed data unchanged on
+  success. No logging of bodies.
 - **Tests:** mock `server-only`, `next/headers` and `@/lib/api` (keep the real `ApiUnavailable` through
   `importOriginal`) as `tests/assistant-conversation.test.ts` does: `test_valid_code_returns_lots`,
   `test_invalid_codes_never_call_api` (0, -1, 1.5, NaN, `Number.MAX_SAFE_INTEGER + 1`),
   `test_not_found_maps_404`, `test_unavailable_maps_401_403_503_and_network`,
-  `test_malformed_body_is_invalid`, `test_mismatched_zone_code_is_invalid`, `test_path_uses_code`.
+  `test_malformed_body_is_invalid`, `test_mismatched_zone_code_is_invalid`, `test_path_uses_code`,
+  `test_truncated_json_is_unavailable` (the mocked `apiGet` rejects with a `SyntaxError`),
+  `test_body_read_error_is_unavailable` (rejects with a `TypeError`).
 - **Done when:** `npx vitest run tests/dalila-map-actions.test.ts` is green.
 
 ### U13: Conversation exposes its ranked lots
@@ -651,6 +723,9 @@ Three units with the same shape, run in parallel.
   `globalThis.IS_REACT_ACT_ENVIRONMENT = true`), `NextIntlClientProvider` with the real `fr` catalogue, actions
   mocked as in `tests/dalila-conversation-screen.test.tsx`: `test_initial_reply_reports_its_ranked_lots` (three
   invented lots, called with the same three in order), `test_no_reply_reports_empty`,
+  `test_submitted_turn_reports_new_ranked_lots` (start from a reply at `step: "area"`, type into the area field,
+  submit the form; the mocked `converse` returns a reply with three ranked lots; the callback's last call holds
+  them; a second submitted turn returning a different ranking produces a further call with the new lots),
   `test_without_callback_renders_as_before` (the existing screen test still passes unchanged).
 - **Done when:** `npx vitest run tests/dalila-conversation-ranked.test.tsx tests/dalila-conversation-screen.test.tsx`
   is green.
@@ -689,21 +764,25 @@ Three units with the same shape, run in parallel.
 - **Depends on:** U8, U9, U10, U12, U14
 - **Files:** `web/components/dalila/dalila-map.tsx` (new), `web/tests/dalila-map.test.tsx` (new).
 - **Change:** `"use client"`; imports `"maplibre-gl/dist/maplibre-gl.css"` and `"./dalila-map.css"`.
-  `DalilaMap({ locale, zones, ranked, basemap, loadLots = loadZoneLots, initialZoneLots })` where `zones:
+  `DalilaMap({ locale, zones, ranked, basemap, loadLots = loadZoneLots, loadMapLib = () => import("maplibre-gl"),
+  initialZoneLots })` where `loadMapLib` exists so a test can control when the library arrives, and `zones:
   ZoneMarker[] | null`, `ranked: RankedLot[]`, `basemap: BasemapConfig | null`, `loadLots: (code: number) =>
   Promise<ZoneLotsResult>`, `initialZoneLots?: ReadonlyMap<number, ZoneLotsResult>` (test seed; the page leaves
   it out).
   - State: `zoneLots: Map<number, ZoneLotsState>` seeded from `initialZoneLots`; `selectedZone: number | null`;
-    `engineFailed: boolean`.
+    `engine: MapEngine | null`; `engineFailed: boolean`.
   - Loading effect: for each distinct non-null `zone_code` of `ranked`, and `selectedZone`, absent from the
     cache: set `{ok: null}`, call `loadLots(code)`, store the result (a rejected promise stores
     `{ok: false, reason: "unavailable"}`); ignore results after unmount. A failed zone is retried only through
     `pickZone(code)`.
   - `view = useMemo(() => buildMapView({ zones, zoneLots, ranked, selectedZone, locale }), [...])`.
-  - Engine effect (mount once): `import("maplibre-gl")` then `mountMap(lib.default ?? lib, container, { style:
-    buildStyle(basemap), dir: direction(locale), labels, onZoneClick: pickZone })`; any thrown error or rejected
-    import sets `engineFailed`. Cleanup calls `destroy()`. A second effect calls `engine.render(view)` when
-    `view` changes.
+  - Engine effect (mount once): `loadMapLib()` then `mountMap(lib.default ?? lib, container, { style:
+    buildStyle(basemap), dir: direction(locale), labels, onZoneClick: pickZone })` and `setEngine(engine)`; if the
+    component unmounted before the import resolved, the engine is destroyed at once and not stored. Any thrown
+    error or rejected import sets `engineFailed`. Cleanup calls `destroy()`. The render effect is
+    `useEffect(() => { engine?.render(view); }, [engine, view])`, so the engine becoming ready draws the current
+    view (rule R8). `onZoneClick` reads the latest `pickZone` through a ref, so the mount-once engine never calls
+    a stale closure.
   - Markup: `<section class="dalila-map" aria-labelledby>`: `h3` title; the canvas `div.dalila-map-canvas`
     (`ref`), replaced by a `p.dalila-map-notice role="status"` with `unavailable` when `engineFailed`;
     `zonesUnavailable` notice when `zones` is null; `MapRankedList`; a `.dalila-map-zones` list of buttons, one
@@ -717,7 +796,11 @@ Three units with the same shape, run in parallel.
   `fitBounds` called once), `test_engine_failure_shows_notice_and_lists` (the fake `Map` constructor throws:
   notice shown, ranked list still has three rows), `test_zone_button_loads_and_selects`,
   `test_failed_zone_retried_only_on_pick`, `test_rtl_controls_and_labels_in_arabic`,
-  `test_unmount_destroys_engine`.
+  `test_unmount_destroys_engine`, `test_view_before_import_resolves_is_drawn` (`loadMapLib` returns a deferred
+  promise; zones are given; resolve it, fire `load`: the zones source holds the zones without any further prop
+  change), `test_lots_loaded_during_import_are_drawn` (ranked lots given and `loadLots` resolved before the
+  deferred import resolves: after it resolves and `load` fires, three markers exist),
+  `test_unmount_before_import_resolves_destroys_engine`.
 - **Done when:** `npx vitest run tests/dalila-map.test.tsx` is green; typecheck clean.
 
 ### U16: Workspace and page
@@ -725,72 +808,98 @@ Three units with the same shape, run in parallel.
 - **Module:** `web/`
 - **Depends on:** U13, U15
 - **Files:** `web/components/dalila/dalila-workspace.tsx` (new), `web/app/[locale]/(dalila)/dalila/page.tsx`,
-  `web/.env.example`, `web/README.md`, `web/tests/dalila-workspace.test.tsx` (new).
+  `web/tests/dalila-workspace.test.tsx` (new).
 - **Change:**
   - `dalila-workspace.tsx` (`"use client"`): `DalilaWorkspace({ locale, zones, basemap, initialReply,
-    initialZoneLots })`; `const [ranked, setRanked] = useState<RankedLot[]>(initialReply?.ranked ?? [])`;
+    initialZoneLots, loadLots, loadMapLib })` (the last four optional and forwarded; only tests set them);
+    `const [ranked, setRanked] = useState<RankedLot[]>(initialReply?.ranked ?? [])`;
     renders `<div class="dalila-workspace"><div class="dalila-workspace-chat"><Conversation locale
     initialReply onRankedChange={setRanked} /></div><div class="dalila-workspace-map"><DalilaMap locale
-    zones ranked basemap initialZoneLots /></div></div>`.
+    zones ranked basemap initialZoneLots loadLots loadMapLib /></div></div>`.
   - `page.tsx`: fix the stale doc comment (the screen needs a Dalila session; the console layout and the API both
-    check it); fetch `apiGet<unknown>("/dalila/zones")` in a try/catch: `ApiUnavailable` or a body failing
-    `isZoneMarkers` → `zones = null`; other errors rethrow. `basemap = parseBasemap(process.env)`. Render the
-    head section as today and `<DalilaWorkspace locale={locale} zones={zones} basemap={basemap} />` instead of
-    `<Conversation />`.
-  - `.env.example`: commented `DALILA_MAP_BASEMAP_URL=` and `DALILA_MAP_BASEMAP_ATTRIBUTION=` with one line each:
-    off by default, `https` template with `{z}/{x}/{y}`, attribution required, the browser then fetches tiles
-    from that host, never commit a key.
-  - `README.md`: a short "Carte Dalila" paragraph (French, as the README is): what it shows, the two variables,
-    the five UI locales and the French fallback for partial catalogues.
+    check it). Fetch the zones in a helper `readZones(): Promise<ZoneMarker[] | null>`: `try { const body = await
+    apiGet<unknown>("/dalila/zones"); return isZoneMarkers(body) ? body.zones : null; } catch (error) {
+    unstable_rethrow(error); return null; }`, so an HTTP error, a network error, a malformed or truncated JSON body
+    or a body read error all give `null` (rule R7) while Next.js control-flow errors propagate. `apiGet` is not
+    changed. `basemap = parseBasemap(process.env)`. Render the head section as today and `<DalilaWorkspace
+    locale={locale} zones={zones} basemap={basemap} />` instead of `<Conversation />`.
 - **Tests:** `dalila-workspace.test.tsx`: static render (`renderToStaticMarkup`, actions and `@/lib/api` mocked)
   of `DalilaWorkspace` in `fr` and `ar`: `test_conversation_then_map_in_dom_order`,
   `test_initial_ranked_lots_reach_the_map_list` (three rows), `test_zones_unavailable_keeps_conversation`
   (`zones={null}`: the start button and the `zonesUnavailable` notice both render); page tests with
   `next-intl/server` mocked as in `tests/dalila-insights.test.tsx`: `test_page_passes_null_zones_on_api_failure`,
-  `test_page_passes_null_zones_on_malformed_body`, `test_page_reads_basemap_from_env` (set, then unset).
+  `test_page_passes_null_zones_on_malformed_body`, `test_page_truncated_json_gives_null_zones` (the mocked
+  `apiGet` rejects with a `SyntaxError`; the page still renders the conversation), `test_page_read_error_gives_null_zones`
+  (rejects with a `TypeError`), `test_page_reads_basemap_from_env` (set, then unset).
 - **Done when:** `npx vitest run tests/dalila-workspace.test.tsx` is green.
 
 ### U17: Scripted Arabizi demo test
 
 - **Module:** `web/` (tests only)
-- **Depends on:** U16 (and through it every component), U3, U7a
+- **Depends on:** U16 (and through it every component), U3a, U7a
 - **Files:** `web/tests/dalila-map-demo.test.tsx` (new).
-- **Change / Tests:** `// @vitest-environment happy-dom`, fake MapLibre, `converse` mocked. Invented world: one
-  zone with a centre and four lots, each with one `ok` square footprint; `loadZoneLots` mocked to return it.
-  `test_arabizi_demo_request_shows_three_ranked_lots_on_map`: mount `DalilaWorkspace` with an `initialReply` at
-  `step: "area"` and no ranked lots; type the Arabizi request `n7eb 5000 m2` into the area field and submit the
-  form; `converse` (mocked) asserts it received `text === "n7eb 5000 m2"` and returns a reply at
-  `step: "ranked"` with three ranked lots of that zone (ranks 1, 2, 3, scores not in rank order); then assert:
-  the conversation shows three cards, `loadZoneLots` was called once with the zone code, the fake map has three
-  markers numbered 1, 2, 3 bound to the expected lot ids at their footprint centres, the lots source holds the
-  three lots with `rank` 1..3 and the fourth with 0, `fitBounds` was called with bounds containing all three
-  footprints, and the ranked list shows three placed rows. Run the same test for `ar` (with `dir="rtl"`: controls
-  `top-left`, Arabic marker labels) and `en` (English map labels through the merged catalogue). If React's form
-  action cannot be driven under happy-dom, seed the ranked reply through `initialReply` instead, keep every
-  map assertion, and say so in the unit report.
+- **Change / Tests:** `// @vitest-environment happy-dom`; React `createRoot` + `act`; fake MapLibre passed through
+  `loadMapLib`; the conversation actions module mocked (`converse` a `vi.fn`); `loadLots` a `vi.fn` returning an
+  invented world: one zone with a centre and five lots, each with one `ok` square footprint. Mount the real
+  `DalilaWorkspace` (with the real `Conversation`) seeded only with an `initialReply` at `step: "area"`, no ranked
+  lots, and one choice button that the second turn uses.
+  - `test_arabizi_demo_request_shows_three_ranked_lots_on_map`: type the Arabizi request `n7eb 5000 m2` into the
+    area field and **submit the form through the component**; `converse` asserts it received
+    `text === "n7eb 5000 m2"` and returns a reply at `step: "ranked"` with three ranked lots of that zone (ranks
+    1, 2, 3, scores not in rank order) and one choice. Then assert, without re-mounting: three cards in the
+    conversation; `loadLots` called once with the zone code; three markers numbered 1, 2, 3 bound to the expected
+    lot ids at their footprint centres; the lots source holds those three with `rank` 1..3 and the others with 0;
+    `fitBounds` called with bounds containing the three footprints; the map's ranked list shows three placed rows.
+  - `test_second_turn_updates_the_map`: continuing from the state above, click the reply's choice button (a
+    second submitted turn); `converse` returns a different ranking (a different lot set and order in the same
+    zone). Assert the markers and the lots source now follow the new ranking (old markers removed), `fitBounds`
+    was called again because the placement changed, and `loadLots` was not called again (cached zone).
+  - The first test also runs for `ar` (container `dir="rtl"`: controls `top-left`, Arabic marker labels) and `en`
+    (English map labels from the merged catalogue).
+  - There is no seeded "already ranked" shortcut: if a form submission cannot be driven under happy-dom, the unit
+    fails and reports why rather than weakening the test.
 - **Done when:** `npx vitest run tests/dalila-map-demo.test.tsx` is green.
+
+### U18: Basemap configuration in Compose and docs
+
+- **Module:** repository root and `web/`
+- **Depends on:** none
+- **Files:** `docker-compose.yml`, `web/.env.example`, `web/README.md`.
+- **Change:**
+  - `docker-compose.yml`, service `web`, `environment`: add `DALILA_MAP_BASEMAP_URL: ${DALILA_MAP_BASEMAP_URL:-}`
+    and `DALILA_MAP_BASEMAP_ATTRIBUTION: ${DALILA_MAP_BASEMAP_ATTRIBUTION:-}` beside `API_URL` (empty by default,
+    so the map uses no basemap). No other service changes.
+  - `web/.env.example`: commented `DALILA_MAP_BASEMAP_URL=` and `DALILA_MAP_BASEMAP_ATTRIBUTION=` with one line
+    each: off by default, `https` template with `{z}/{x}/{y}`, attribution required, the browser then fetches
+    tiles from that host, never commit a key.
+  - `web/README.md`: a short "Carte Dalila" paragraph (French, as the README is): what it shows, the two
+    variables (local and Compose), the five UI locales and the French fallback for partial catalogues.
+- **Tests:** `docker compose config` (when Docker is available) shows both variables empty on the `web` service;
+  otherwise `grep -n DALILA_MAP_BASEMAP docker-compose.yml` shows both lines with the `:-` empty default.
+- **Done when:** the check above passes and `docker compose config` (if run) reports no error.
 
 ## Dispatch waves
 
 | Wave | Units | Why these can run together |
 | --- | --- | --- |
-| 1 | U1, U2, U3, U4, U5, U6, U7a, U7b, U7c | No dependency between them; every file list is disjoint (package files; new map lib files; i18n and proxy; 19 existing tests; one message file each) |
-| 2 | U8, U9, U10, U11, U12, U13, U14 | Each depends only on wave-1 units (U10 and U13 need the `npm ci` after U1); files disjoint (CSS; view; engine and fake; locale test; server action; conversation; legend components) |
-| 3 | U15 | Needs U8, U9, U10, U12, U14 |
+| 1 | U1, U2, U3a, U4a, U4b, U4c, U4d, U5, U6, U18 | No dependency between them; file lists disjoint (package files; new map lib files; i18n core; four disjoint sets of existing tests; one message file each; Compose and docs). No unit reads a file another wave-1 unit edits |
+| 2 | U3b, U7a, U7b, U7c, U8, U9, U10, U12, U13, U14 | Each depends only on wave-1 units (U10 and U13 need the `npm ci` after U1; U7a-c read the committed `fr.json`/`ar.json`; U3b tests the widened locales); files disjoint (locale edges and legal action; three new catalogues; CSS; view; engine and fake; server action; conversation; legend components) |
+| 3 | U11, U15 | U11 needs U7a-c; U15 needs U8, U9, U10, U12, U14; disjoint files |
 | 4 | U16 | Needs U13 and U15 |
 | 5 | U17 | Needs U16 |
 
 `npm ci` runs between wave 1 and wave 2. After each wave the gates are `npm run typecheck` and `npx vitest run`;
-`npm run build` after waves 4 and 5. `npm run typecheck` may fail inside wave 1 only between U3 and U4 landing;
-both are in wave 1, so the post-wave gate is the check.
+`npm run build` after waves 4 and 5. Inside wave 1, `npm run typecheck` can only pass once U3a and U4a-d have
+all landed; the post-wave gate is the check.
 
 ## Test strategy
 
-- The spec (this plan's rules R1 to R7 and the placement, fit and status rules), the tests named per unit, and
+- The spec (this plan's rules R1 to R9 and the placement, fit and status rules), the tests named per unit, and
   the code are three separate points of truth: pure logic (U2, U9) is tested on inputs and outputs, MapLibre
   (U10, U15, U17) through a recording fake, and React wiring (U13, U15, U16, U17) in happy-dom, so a test can
   fail on a wrong behaviour without reproducing the implementation.
-- Boundaries: WGS84 edges (180 / -90 exactly drawable, 181 / -91 not), five versus six distinct state codes,
+- Boundaries: coordinate edges (lon 180 and lat ±85.0511 drawable, lon 181 and lat ±85.0512 not), five versus
+  six distinct state codes, coincident pins (one, three),
   zero / one / three ranked lots, single-point bounds, invalid zone codes at the action boundary,
   basemap template and attribution limits.
 - Commands, from `web/`: `npm run typecheck`, `npx vitest run`, `npm run build`. CI runs the same.
@@ -807,6 +916,13 @@ both are in wave 1, so the post-wave gate is the check.
 - A lot with 0, 1 or 2 footprints; footprints `invalid`, `missing`, `unparsable`; an `ok` footprint whose
   coordinates are out of WGS84 range (a projected CRS) or malformed.
 - Zones with no centre (`missing`, `unparsable`): counted, listed in the zone buttons, not drawn.
+- Three ranked lots without a footprint in one zone: three approximate pins fanned out around the zone centre,
+  all ranks visible (R9).
+- Coordinates beyond the Web-Mercator latitude limit: `out_of_range`, never drawn, never in the bounds.
+- A malformed or truncated JSON body from either map route: the map's unavailable state, the conversation intact
+  (R7).
+- The map library arriving after the zones or the ranked lots: the current view is drawn when it arrives (R8).
+- Rassed legal questions under `de` or `tr`: sent with language `fr` (the back end accepts fr, ar, en).
 - Six or more distinct state codes; a null state code; every lot with the same code.
 - A second ranked reply replacing the first: markers replaced, refit once; a late response for an older zone only
   fills the cache.
@@ -841,9 +957,12 @@ both are in wave 1, so the post-wave gate is the check.
   (`resume.ts`, `tag-chip.tsx`, `choice-buttons.tsx`, `actions.ts`, `lib/voice-transport.ts`) are unaffected.
 - **Map routes** (`/dalila/zones`, `/dalila/zones/{code}/lots`): first web consumer; no other consumer in
   `widget/` or `mobile/` (`mobile/lib/dalila.ts` uses the conversation only). No route, model or access change.
+- **Server actions forwarding the locale**: only `web/app/[locale]/(rassed)/rassed/legal/actions.ts:42-46`
+  forwards it as a language; U3b maps it (see Approach for the full list checked).
+- **Compose**: `docker-compose.yml` web service gains the two basemap variables, empty by default (U18).
 - **Locales**: `routing.locales` drives `generateStaticParams` (`web/app/[locale]/layout.tsx:26`), `hasLocale`
   checks in 15 pages and actions, `web/lib/paths.ts:7`, the switcher and the proxy matcher. New locales render
-  every non-Dalila screen in French through the merge. 19 test files are narrowed (U4). `web/tests/proxy.test.ts`
+  every non-Dalila screen in French through the merge. 19 test files are narrowed (U4a-U4d). `web/tests/proxy.test.ts`
   and `web/tests/i18n.test.ts` cover the matcher and the list.
 - **Build**: `maplibre-gl` CSS is imported from a client component; the JS is loaded only in the browser through
   a dynamic import; the standalone output and `web/Dockerfile` need no change (the basemap variables are read at
@@ -867,8 +986,8 @@ both are in wave 1, so the post-wave gate is the check.
   fr/ar by design for AFI staff.
 - Risk: the tile basemap, when enabled, may need a CSP if one is added later (`img-src`/`connect-src` for the tile
   host, `worker-src blob:` for MapLibre); there is none today.
-- Risk: driving a React form action under happy-dom (U17); the unit has a stated fallback that keeps every map
-  assertion.
+- Risk: driving a React form action under happy-dom (U13, U17). There is no fallback: the demo must submit
+  through the real component; if it cannot, the unit fails and reports.
 - Open blocker issues: none. #11, #30 and #198 are closed.
 - No `BLOCKING` question.
 
@@ -882,7 +1001,7 @@ both are in wave 1, so the post-wave gate is the check.
    three numbered markers on their footprints, map fitted to them. Repeat on `/ar/dalila` (mirrored layout,
    controls on the left, Arabic legend) and `/en/dalila`. In the browser network panel, with no basemap variable
    set, no request leaves the site's origin. Set the two variables to a tile provider and confirm the basemap and
-   its attribution appear. Narrow the window under 960px: one column.
+   its attribution appear (in Compose, set them in the root `.env`; U18 forwards them to `web`). Narrow the window under 960px: one column.
 3. Regression signals: the conversation page fails to render when the API is down (R7 broken), any third-party
    request at load (R1 broken), a non-Dalila page missing strings in `en` (merge broken).
 
@@ -899,4 +1018,40 @@ both are in wave 1, so the post-wave gate is the check.
 
 ## Design review
 
-To be filled in after the Codex audit and red team.
+Round 1 (the only round), Codex `gpt-6.1-sol` at effort `max`, read-only, on commit `02e146c8`. The dispatcher's
+rulings on the findings were binding and are applied as written.
+
+- **Audit verdict:** SOUND WITH FIXES
+- **Red team verdict:** SOUND WITH FIXES
+- **Raised and fixed:**
+  - Audit, major: widening the locales breaks the Rassed legal form (`legal/actions.ts:42` forwards the locale;
+    `AskRequest.language` accepts fr, ar, en). Now U3b maps `de`, `tr` and any unsendable locale to `fr`, with
+    `tests/legal-language.test.ts`. Every other server action was checked and is listed in the Approach: only this
+    one forwards the locale as a language.
+  - Audit, major: the demo fallback could pass with live updates broken. The fallback is removed: U17 submits the
+    Arabizi turn through the real conversation, then a second turn with a different ranking, and asserts the map
+    updates both times; U13 gains `test_submitted_turn_reports_new_ranked_lots`.
+  - Audit, major: U7a-c read `fr.json`/`ar.json` while U5/U6 edit them in wave 1. U7a-c moved to wave 2 and read
+    the committed files; U11 moved to wave 3 accordingly.
+  - Audit, major: U3 (eight files) and U4 (nineteen) too large. U3 split into U3a (i18n core, five files) and U3b
+    (edges and legal action, six files, wave 2); U4 split into U4a-U4d (four or five files each, disjoint).
+  - Audit and red team, minor: the basemap variables did not reach the Compose `web` service. New U18 forwards
+    them, empty by default, and carries the `.env.example` and README changes (moved out of U16).
+  - Audit, minor: U10's tests lacked a DOM environment; now annotated `happy-dom`. The marker-removal assertion
+    contradicted the recipe; it now expects the three old markers removed and one added.
+  - Red team, major: the first view could be lost when the dynamic import resolved after the render effect. The
+    engine is now React state and the render effect depends on it (rule R8), with
+    `test_view_before_import_resolves_is_drawn`, `test_lots_loaded_during_import_are_drawn` and an unmount-before-
+    import test; a `loadMapLib` prop lets tests defer the import.
+  - Red team, major: a truncated JSON body raised `SyntaxError` through `apiGet` and broke the page. The page's
+    `readZones` and the server action now map every error except Next.js control flow (`unstable_rethrow`) to the
+    unavailable state (rule R7 restated), with `test_page_truncated_json_gives_null_zones`,
+    `test_truncated_json_is_unavailable` and body-read-error tests; `apiGet` is unchanged.
+  - Red team, major: approximate pins at one zone centre hid each other. Coincident pins now fan out with fixed
+    pixel offsets in rank order (rule R9; `RankPin.offset`), with `test_coincident_pins_fan_out_in_rank_order`
+    and `test_marker_offsets_applied`.
+  - Red team, minor: latitude -90 was declared drawable though Mercator is singular there. The drawable range is
+    now lat within ±85.0511 (`MAX_MERCATOR_LAT`), with `test_mercator_latitude_limit` at the limit and just beyond.
+- **Raised and rejected:** none.
+- **Could not be checked:** the final package pins, real WebGL rendering, browser network behaviour and live
+  authenticated flows (nothing built yet); left to the build gates and the browser QA in Verification.
