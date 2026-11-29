@@ -126,6 +126,12 @@ class OntologyChanged(OntologyError):
     """The loaded graph changed while the concepts were enumerated, twice in a row."""
 
 
+def normalize_label(text: str) -> str:
+    """The fold the matcher applies to a label: Arabizi, French, English and Arabic spellings compare equal."""
+    from modules.dalila_ontology import normalize
+    return normalize.normalize_label(text)
+
+
 def rebuild() -> LoadReport:
     """Build the graph, check it with HermiT, then replace the stored graph with one PUT."""
     from modules.dalila_ontology import service

@@ -86,3 +86,11 @@ def test_no_inference_import():
                 if node.module.startswith("modules.language"):
                     assert node.module == "modules.language.contract", path
                     assert {a.name for a in node.names} <= {"normalize_arabic", "VarietyCode"}, path
+
+
+def test_contract_exposes_normalize_label():
+    from modules.dalila_ontology.normalize import normalize_label
+
+    assert contract.normalize_label("Lac 2") == "lac 2"
+    for sample in ("Lac 2", "Terrain  À vendre", "أرض", "9at3a"):
+        assert contract.normalize_label(sample) == normalize_label(sample)
