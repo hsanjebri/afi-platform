@@ -1,6 +1,6 @@
 format: afi-eval/1
 set_id: dalila.fact_exact.aeb-latn
-version: 1.0.0
+version: 1.1.0
 product: dalila
 task: fact_exact
 status: active
@@ -64,3 +64,38 @@ items:
   context_ref: zone_epsilon
   required_facts:
   - TEST-E-11
+- id: aeb-latn.fact.09
+  language: aeb-Latn
+  question: 9addech yb3ed el zone Alpha 3al port ?
+  context_ref: zone_alpha
+  required_facts:
+  - '12'
+- id: aeb-latn.fact.10
+  language: aeb-Latn
+  question: '9arenli el lot TEST-A-07 w TEST-B-15 : anehu el a9bar, w b9addech metre carré ?'
+  context_ref: comparaison_lots
+  required_facts:
+  - TEST-B-15
+  - '3200'
+- id: aeb-latn.fact.11
+  language: aeb-Latn
+  question: chnowa el code mta3 el activité el masmou7 fi zone Theta ?
+  context_ref: zone_theta_activites
+  required_facts:
+  - ACT-TEST-14
+- id: aeb-latn.fact.12
+  language: aeb-Latn
+  question: 9addech el puissance mta3 el poste électrique fi zone Theta w 9addech fiha men borne incendie ?
+  context_ref: zone_theta_equipements
+  required_facts:
+  - '630'
+  - '4'
+- id: aeb-latn.fact.13
+  language: aeb-Latn
+  question: chnowa el wathayek illi lazem nzidhom fil dossier mta3 zone Theta, w 9addech men nosskha ?
+  context_ref: zone_theta_documents
+  required_facts:
+  - DOC-TEST-1
+  - DOC-TEST-2
+  - DOC-TEST-3
+  - '2'

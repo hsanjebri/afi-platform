@@ -25,6 +25,19 @@ _CUES = frozenset({
     "m2", "m²", "م2", "م²", "متر مربع", "مترمربع", "mètres carrés", "metres carres", "mètre carré",
     "metre carre",
 })
+# a word right after a number that names another unit than the square metre: the surface is not readable as typed
+NON_SURFACE_UNITS = frozenset({
+    "ha", "hectare", "hectares", "are", "ares", "km", "km2", "km²", "kilometre", "kilometres", "kilomètre",
+    "kilomètres", "m", "metre", "metres", "mètre", "mètres", "meter", "meters", "acre", "acres",
+    "هكتار", "هكتارات", "هك", "كلم", "كم", "متر", "أمتار", "دونم",
+})
+_SPACES = "[ \u00a0\u202f\u2009]*"
+_WORD = re.compile(rf"{_SPACES}([^\W_]+)")
+# a cue may be two words and follow its number with any spaces or none; the longest cue is tried first
+_CUE_AFTER = [
+    re.compile(_SPACES + r"\s+".join(re.escape(part) for part in cue.split(" ")) + r"(?![^\W_])", re.IGNORECASE)
+    for cue in sorted(_CUES, key=len, reverse=True)
+]
 
 UNCLEAR = "unclear"
 
@@ -73,3 +86,52 @@ def read_area(text: str) -> int | None | str:
     if value < 1 or value > MAX_REQUESTED_AREA:
         return UNCLEAR
     return value
+
+
+def _cue_end(text: str, end: int) -> int | None:
+    """The index just after the cue that follows the number ending at `end`, None when no cue follows."""
+    for pattern in _CUE_AFTER:
+        found = pattern.match(text, end)
+        if found:
+            return found.end()
+    return None
+
+
+def find_area(text: str, *, allow_uncued: bool) -> int | None | str:
+    """The surface of a sentence (1..MAX_REQUESTED_AREA), None when it holds no usable candidate, UNCLEAR otherwise.
+
+    The caller has already replaced every matched place word by " | " (so a place digit is never an area and never
+    groups with the next number). A number followed by a cue (`m2`, `متر مربع`) is cued; a number followed by a
+    non-surface unit (hectares, km, ...) makes the area unclear. Without a cued number, an un-cued one is read only
+    when `allow_uncued` (the sentence also named a place). Two candidates of the same kind are unclear. The chosen
+    run passes `read_area`'s own checks (sign, decimal mark, range) on its own slice."""
+    text = language.number_words_to_digits(text)
+    cued: list[tuple[int, int]] = []     # (slice start, slice end)
+    uncued: list[tuple[int, int]] = []
+    for match in _NUMBER.finditer(text):
+        start, end = match.start(), match.end()
+        unit = _WORD.match(text, end)
+        if unit and unit.group(1).casefold() in NON_SURFACE_UNITS and _cue_end(text, end) is None:
+            return UNCLEAR
+        if start > 0 and text[start - 1].isalpha():
+            continue
+        cue_end = _cue_end(text, end)
+        if cue_end is not None:
+            cued.append((max(start - 1, 0), cue_end))
+            continue
+        if end < len(text) and text[end].isalpha():
+            continue
+        # one character after the run only when it is a decimal mark (read_area refuses any other tail)
+        uncued.append((max(start - 1, 0), end + 1 if text[end:end + 1] in _DECIMAL_MARKS else end))
+    if cued:
+        candidates = cued
+    elif allow_uncued:
+        candidates = uncued
+    else:
+        return None
+    if not candidates:
+        return None
+    if len(candidates) > 1:
+        return UNCLEAR
+    begin, stop = candidates[0]
+    return read_area(text[begin:stop])

@@ -14,7 +14,7 @@ export default function proxy(request: NextRequest) {
 }
 
 export const config = {
-  // Pages only (locale roots, console areas, sign-in); tests/proxy.test.ts keeps it in step with
+  // Pages only (locale roots, console areas, sign-in, the bare invitation link); tests/proxy.test.ts keeps it in step with
   // the locales and areas. Next.js internals and static files never reach the proxy.
-  matcher: ["/", "/(fr|ar)/:path*", "/(rassed|dalila|admin|sign-in)/:path*"],
+  matcher: ["/", "/(fr|ar|en|de|tr)/:path*", "/(rassed|dalila|admin|sign-in)/:path*", "/invitation"],
 };

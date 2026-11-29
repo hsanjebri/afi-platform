@@ -49,6 +49,25 @@ NUMBER_WORDS_EN = _words(
 
 NUMBER_WORDS = NUMBER_WORDS_FR | NUMBER_WORDS_EN
 
+# German and Turkish numbers are kept apart on purpose: `on` (ten, Turkish) and `ein` (one, German) are ordinary
+# French and English words, so they must never enter the shared `NUMBER_WORDS` read with `language=None`. The gate
+# reads these two sets only when the reply language is `de` or `tr`.
+NUMBER_WORDS_DE = _words(
+    """null eins ein eine einen einem einer eines zwei drei vier funf sechs sieben acht neun zehn elf zwolf
+    dreizehn vierzehn funfzehn sechzehn siebzehn achtzehn neunzehn zwanzig dreissig vierzig funfzig sechzig
+    siebzig achtzig neunzig hundert tausend million millionen milliarde milliarden
+    erste erster erstes ersten zweite zweiter zweites zweiten dritte dritter drittes dritten vierte vierter
+    viertes vierten funfte funfter funftes funften sechste sechster sechstes sechsten siebte siebter siebtes
+    siebten achte achter achtes achten neunte neunter neuntes neunten zehnte zehnter zehntes zehnten
+    halfte halbes halber doppelt doppelte dreifach"""
+)
+
+NUMBER_WORDS_TR = _words(
+    """sifir bir iki uc dort bes alti yedi sekiz dokuz on yirmi otuz kirk elli altmis yetmis seksen doksan yuz
+    bin milyon milyar birinci ikinci ucuncu dorduncu besinci altinci yedinci sekizinci dokuzuncu onuncu
+    yarim yarisi ceyrek kat"""
+)
+
 NUMBER_BIGRAMS = frozenset({"pour cent", "pour mille", "في المايه", "per cent"})
 
 VAGUE_QUANTIFIERS = _words(
@@ -58,6 +77,12 @@ VAGUE_QUANTIFIERS = _words(
     barcha chwaya
     beaucoup peu tout toute
     بضع كلها كلهم مجمل جل"""
+) | _words(
+    # German: `alle` and `manche` stay out (French « allé », « manche »)
+    """mehrere einige wenige viele jede jeder jedes jeden keines keine kein kaum zahlreiche meist meisten"""
+) | _words(
+    # Turkish: `her` stays out (English « her »), like the Turkish `on` of the number words
+    """birkac bazi bircok cok az tum butun hic kimi birhayli"""
 )
 
 VAGUE_BIGRAMS = frozenset(
@@ -117,7 +142,21 @@ _UNIT_WORDS_FR = _words(
     دينار دنانير مليم مليمات ملاليم بالمايه بالميه نقطه نقاط مره مرات"""
 ) | _MULTIPLIERS
 
-UNIT_WORDS = _UNIT_WORDS_FR | UNIT_WORDS_EN
+# German and Turkish units join the shared set: they carry no French or English collision (`Tag`, `gün` and `ay`
+# are left out — English « tag », « gun », and a rare English « ay »). A unit is a fact whichever language the
+# visitor reads, so the shared set is the right scope.
+_UNIT_WORDS_DE = _words(
+    """hektar hektare quadratmeter quadratmetern quadratkilometer quadratkilometern meter metern kilometer
+    kilometern monat monate monaten woche wochen tage tagen jahr jahre jahren stunde stunden minute minuten
+    prozent euro dinar dinare"""
+)
+
+_UNIT_WORDS_TR = _words(
+    """hektar metre metrekare kilometre donum hafta haftalar yil yillar saat dakika dakikalar yuzde euro dinar
+    lira"""
+)
+
+UNIT_WORDS = _UNIT_WORDS_FR | UNIT_WORDS_EN | _UNIT_WORDS_DE | _UNIT_WORDS_TR
 
 # `a` is also the French verb "avoir" (« il a retard »): the English article rule has its own sets, read only
 # against English count words, so French replies are judged as before. Derived, never edited by hand.

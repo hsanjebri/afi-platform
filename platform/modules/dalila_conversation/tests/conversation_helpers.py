@@ -7,13 +7,19 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 
 from modules.agent.contract import AgentReply
-from modules.dalila_conversation import service
+from modules.dalila_conversation import choices, service
 from modules.dalila_data.contract import ImportReport, Lot, LotSearch, Zone
 from modules.dalila_tools import contract as tools_service
+from modules.dalila_tools.contract import SectorOption
 
 FINISHED = datetime(2026, 1, 1, tzinfo=timezone.utc)
 DEVICE = "device-0123456789ab"
 ANOTHER_DEVICE = "device-ba9876543210fe"
+
+
+def labels(fr: str, ar: str, en: str | None = None, de: str | None = None, tr: str | None = None) -> dict[str, str]:
+    """The five labels of a button; a language left out reads the French one (a recorded name is not translated)."""
+    return {"fr": fr, "ar": ar, "en": en or fr, "de": de or fr, "tr": tr or fr}
 
 
 def zone(code: int, governorate_id: int, *, name_fr: str | None = None, visible: bool = True) -> Zone:
@@ -77,6 +83,13 @@ def world() -> FakeReads:
     return FakeReads(lots, zones)
 
 
+def with_sectors(monkeypatch, *slugs: str) -> tuple[SectorOption, ...]:
+    """Offer these invented sectors (labels `Secteur <slug>` / `قطاع <slug>`); other tests keep the empty catalogue."""
+    options = tuple(SectorOption(slug=slug, label_fr=f"Secteur {slug}", label_ar=f"قطاع {slug}") for slug in slugs)
+    monkeypatch.setattr(choices.tools, "incentive_sector_options", lambda: options)
+    return options
+
+
 @contextmanager
 def using(fake: FakeReads):
     """Point `dalila_tools` at the fake world for the block."""
@@ -85,13 +98,17 @@ def using(fake: FakeReads):
 
 
 def stub_agent(monkeypatch, *, text: str = "Voici les lots les plus proches de votre demande.",
-               outcome: str = "answered") -> dict:
-    """Replace the agent by a reply made of a clean sentence the gate accepts; returns the recorded calls."""
+               outcome: str = "answered", language: str | None = None) -> dict:
+    """Replace the agent by a reply made of a clean sentence the gate accepts; returns the recorded calls.
+
+    `language` (when given) is asserted against the language of every agent request."""
     calls: dict = {"count": 0, "requests": []}
 
     def run(spec, request) -> AgentReply:
         calls["count"] += 1
         calls["requests"].append(request)
+        if language is not None:
+            assert request.language == language and spec.system_prompt
         from modules.dalila_tools import contract as tools
         result = tools.rank_lots(**request.context)
         from modules.agent.contract import Fact

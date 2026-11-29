@@ -10,6 +10,8 @@ interface Props {
   locale: string;
   view: string;
   level: string | null;
+  /** Which page the person returns to after acknowledging; read server-side against a whitelist. */
+  register?: "alerts" | "integrity";
   /** What the alert is, read out with the action so each button is distinct for screen readers. */
   label: string;
 }
@@ -18,7 +20,7 @@ interface Props {
  * Acknowledging takes two steps: open, then confirm. The confirmation says plainly that nothing is
  * sent; the API records the acknowledgement under the signed-in person.
  */
-export function AcknowledgeForm({ id, locale, view, level, label }: Props) {
+export function AcknowledgeForm({ id, locale, view, level, register = "alerts", label }: Props) {
   const t = useTranslations("alerts");
   const [open, setOpen] = useState(false);
   const [state, action, pending] = useActionState<AcknowledgeState, FormData>(acknowledge, { error: null });
@@ -50,6 +52,7 @@ export function AcknowledgeForm({ id, locale, view, level, label }: Props) {
       <input type="hidden" name="locale" value={locale} />
       <input type="hidden" name="view" value={view} />
       {level && <input type="hidden" name="level" value={level} />}
+      <input type="hidden" name="register" value={register} />
       <p className="ack-explain">{t("acknowledgeExplain")}</p>
       <label htmlFor={noteId}>{t("noteLabel")}</label>
       <textarea id={noteId} ref={noteRef} name="note" rows={2} maxLength={NOTE_MAX} placeholder={t("notePlaceholder")} />

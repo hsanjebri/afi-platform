@@ -5,7 +5,7 @@ Rules kept by this module:
 - Six kinds of draft exist: reminder_letter, penalty_letter, opening_checklist (the list the commission checks at the
   offer-opening session), opening_minutes (the minutes of that session), dg_synthesis (the one-page synthesis for
   the Director General), preparation_checklist (the checklist of a tender being prepared, #161), weekly_brief
-  (the Monday brief, prepared every Monday by a scheduled job) and formal_notice (the « mise en demeure » drawn
+  (the Monday brief, prepared every Monday by a scheduled job), dalila_weekly_brief (the Dalila Monday brief, #40) and formal_notice (the « mise en demeure » drawn
   from the execution analysis). Blanks are shown, never guessed.
 - A draft is filled by code from facts computed elsewhere (alerts, penalties, tenders). No model call is made here, so a
   confidential document is produced without any data leaving AFI.
@@ -29,12 +29,13 @@ MAX_LIMIT = 500
 MAX_TEXT_LENGTH = 2000  # an editable wording field, in characters
 
 DraftKind = Literal["reminder_letter", "penalty_letter", "opening_checklist", "opening_minutes", "dg_synthesis",
-                    "preparation_checklist", "weekly_brief", "formal_notice"]
+                    "preparation_checklist", "weekly_brief", "formal_notice", "dalila_weekly_brief"]
 DraftStatus = Literal["pending", "validated", "discarded"]
 DraftAction = Literal["created", "edited", "validated", "discarded"]
 
 DRAFT_KINDS: tuple[DraftKind, ...] = ("reminder_letter", "penalty_letter", "opening_checklist", "opening_minutes",
-                                      "dg_synthesis", "preparation_checklist", "weekly_brief", "formal_notice")
+                                      "dg_synthesis", "preparation_checklist", "weekly_brief", "formal_notice",
+                                      "dalila_weekly_brief")
 
 # identity role names (strings, as proc_contracts does for alert audiences)
 EDITOR_ROLES = frozenset({"procurement_officer", "committee_secretariat", "director_general"})
@@ -42,6 +43,9 @@ VALIDATOR_ROLES = frozenset({"procurement_officer", "director_general"})
 # A synthesis holds risk scores and a preparation checklist the confidential estimate: only these roles read one
 # (a copy of the dashboard's risk readers, pinned by a test).
 SYNTHESIS_READER_ROLES = frozenset({"procurement_officer", "committee_secretariat", "director_general"})
+# The Dalila Monday brief (#40) holds what visitors asked for: only the Dalila insight readers read it (a copy of
+# `app.access.DALILA_INSIGHT_READERS`, pinned by a test).
+DALILA_BRIEF_READER_ROLES = frozenset({"dalila_admin", "afi_agent"})
 
 # The wording a person may change, per kind; every other field is computed by code and refused on edit.
 EDITABLE_FIELDS: dict[DraftKind, frozenset[str]] = {
@@ -53,6 +57,7 @@ EDITABLE_FIELDS: dict[DraftKind, frozenset[str]] = {
     "preparation_checklist": frozenset({"observations"}),
     "weekly_brief": frozenset({"observations"}),
     "formal_notice": frozenset({"recipient", "supplier", "subject", "extra_paragraph"}),
+    "dalila_weekly_brief": frozenset({"observations"}),
 }
 # The facts both opening documents hold; a None value means "not held" and is shown as a blank.
 _OPENING_FACTS = frozenset({"tender_n", "tender_label", "reference", "object", "nature", "opening", "opening_time",
@@ -80,10 +85,10 @@ REQUIRED_FIELDS: dict[DraftKind, frozenset[str]] = {
         "as_of", "week_start", "week_end", "iso_week",
         "expiring_this_week", "expiring_total",
         "expired_last_week", "expired_last_week_total",
-        "critical_total", "critical",
+        "critical_total", "critical", "uncomputed_total", "uncomputed",
         "alerts_total", "alerts_urgent",
         "sessions_this_week", "committee_load_status",
-        "penalty_total", "penalty_capped_contracts",
+        "penalty_contracts", "penalty_late_contracts", "penalty_capped_contracts", "penalty_not_computable",
         "committed_total", "paid_total", "budget_undated",
         "sample_label", "simulated_label",
     }),
@@ -94,17 +99,29 @@ REQUIRED_FIELDS: dict[DraftKind, frozenset[str]] = {
                                 "threshold_note", "projected_delay_days", "projected_end", "contractual_end",
                                 "contractual_late", "days_past_end", "exposure", "recommendations", "recommended",
                                 "source", "sample"}),
+    # The Dalila Monday brief: every figure is copied from insights.dalila_dashboard and insights.dalila_phase_two over
+    # the previous Monday..Sunday; a cell held back below the session threshold is absent, never 0. Only the
+    # observations are wording.
+    "dalila_weekly_brief": frozenset({
+        "as_of", "week_start", "window_from", "window_to", "iso_week", "min_sessions", "no_data",
+        "journey", "language", "channel_status", "channel", "incentives_status",
+        "unmet_daily", "unanswered_days", "demand_zones",
+    }),
 }
 # Kinds only some roles may read; a kind absent here keeps the roles of the route.
 KIND_READERS: dict[DraftKind, frozenset[str]] = {"dg_synthesis": SYNTHESIS_READER_ROLES,
                                                  "preparation_checklist": SYNTHESIS_READER_ROLES,
-                                                 "weekly_brief": SYNTHESIS_READER_ROLES}  # it holds risk scores
+                                                 "weekly_brief": SYNTHESIS_READER_ROLES,  # it holds risk scores
+                                                 "dalila_weekly_brief": DALILA_BRIEF_READER_ROLES}
 
 
 def may_read(kind: DraftKind, roles) -> bool:
-    """Whether a user holding these roles may read a draft of this kind (the route decides for the other kinds)."""
+    """Whether a user holding these roles may read a draft of this kind (the route decides for the other kinds,
+    except that a user who only holds Dalila reader roles reads the Dalila brief and nothing else: the routes let them in)."""
     allowed = KIND_READERS.get(kind)
-    return allowed is None or bool(allowed & set(roles))
+    if allowed is not None:
+        return bool(allowed & set(roles))
+    return not set(roles) <= DALILA_BRIEF_READER_ROLES or not roles
 
 
 
@@ -233,6 +250,13 @@ def opening_minutes_from_tender(tender_n: int, *, created_by: str = "system",
     """The minutes draft of a tender's opening session; refused while a lot's opening is still in the future."""
     from modules.proc_drafts import service
     return service.opening_minutes_from_tender(tender_n, created_by=created_by, now=now)
+
+
+def dalila_weekly_brief(*, created_by: str = "system", now: datetime | None = None) -> Draft:
+    """The Dalila Monday brief draft (« projet à valider »), figures copied from the insights contract over the
+    previous Monday..Sunday. Nothing is sent. Raises DraftRejected when the insights data is unavailable."""
+    from modules.proc_drafts import dalila_weekly
+    return dalila_weekly.dalila_weekly_brief(created_by, now)
 
 
 def dg_synthesis(*, created_by: str = "system", now: datetime | None = None) -> Draft:

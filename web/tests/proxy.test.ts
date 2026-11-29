@@ -11,4 +11,8 @@ describe("proxy matcher", () => {
     for (const locale of routing.locales) expect(patterns).toContain(locale);
     for (const area of AREAS) expect(patterns).toContain(area);
   });
+
+  it("covers the bare /invitation link so it is redirected to a locale", () => {
+    expect(config.matcher).toContain("/invitation");
+  });
 });

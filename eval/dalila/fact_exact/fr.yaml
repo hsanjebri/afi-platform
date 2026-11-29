@@ -1,6 +1,6 @@
 format: afi-eval/1
 set_id: dalila.fact_exact.fr
-version: "1.0.0"
+version: "1.1.0"
 product: dalila
 task: fact_exact
 status: active
@@ -51,3 +51,28 @@ items:
     question: 'Quel lot fait 3150 mètres carrés dans la zone Epsilon ?'
     context_ref: zone_epsilon
     required_facts: ["TEST-E-11"]
+  - id: fr.fact.09
+    language: fr
+    question: 'Quelle est la distance entre la zone Alpha et le port ?'
+    context_ref: zone_alpha
+    required_facts: ["12"]
+  - id: fr.fact.10
+    language: fr
+    question: 'Compare les lots TEST-A-07 et TEST-B-15 : lequel est le plus grand, et de combien de mètres carrés ?'
+    context_ref: comparaison_lots
+    required_facts: ["TEST-B-15", "3200"]
+  - id: fr.fact.11
+    language: fr
+    question: 'Quel code d''activité est autorisé dans la zone Theta ?'
+    context_ref: zone_theta_activites
+    required_facts: ["ACT-TEST-14"]
+  - id: fr.fact.12
+    language: fr
+    question: 'Quelle est la puissance du poste électrique de la zone Theta et combien de bornes incendie compte-t-elle ?'
+    context_ref: zone_theta_equipements
+    required_facts: ["630", "4"]
+  - id: fr.fact.13
+    language: fr
+    question: 'Quels documents faut-il joindre au dossier de la zone Theta, et en combien d''exemplaires ?'
+    context_ref: zone_theta_documents
+    required_facts: ["DOC-TEST-1", "DOC-TEST-2", "DOC-TEST-3", "2"]

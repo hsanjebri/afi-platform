@@ -24,6 +24,7 @@ dependencies = [
     "celery>=5.4",
     "redis>=5.0",
     "argon2-cffi>=23.1",
+    "cryptography>=42",         # AES-GCM for authenticator secrets at rest (modules/identity/secretbox.py)
     "packaging>=23",            # needed by kombu's redis transport (celery worker)
     "h11>=0.14",
     "python-docx>=1.1",         # Word drafts filled by code, never by a model (proc_drafts)
@@ -101,8 +102,11 @@ modules = [
     "modules.dalila_semantic",
     "modules.ocr",
     "modules.dalila_conversation",
+    "modules.dalila_learning",
     "modules.dalila_widget",
     "modules.dalila_study",
+    "modules.admin_console",
+    "modules.dalila_assistant",
 ]
 ignore_imports = ["modules.** -> modules.*.contract"]  # the one allowed door between modules
 
