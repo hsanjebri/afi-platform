@@ -1,7 +1,7 @@
 # Rassed: completion forecast and ask the data
 
 - **Issue:** #78 (labels `features`, `rassed`, `wave-3`; milestone Phase 2)
-- **Status:** Draft, awaiting the Codex audit
+- **Status:** Revised after Codex audit round 1 (both verdicts DO NOT IMPLEMENT), awaiting round 2
 - **Kind / product:** features · rassed
 - **Base:** `origin/main` at `79e5906` (includes #77's PR #240, merge `b3f2c7e`)
 - **Branch / worktree:** `issue-78-completion-forecast-ask-data`,
@@ -132,7 +132,11 @@ Rules (each has a test in U1):
   `expired` (`as_of > j120.date()`, same rule as `is_expired`) > `missing_dates` (no `opening`, or a step of
   `STEPS` between `opening` and the last dated step has no date, or `simulate_lot` returns `None`) >
   `out_of_order` (two present dates, consecutive in `STEPS` order, where the later step is strictly earlier;
-  equal dates are allowed). Skipped lots are counted, never simulated, never guessed.
+  equal dates are allowed) > `inconsistent` (status in `OPEN_STATUSES` while `signature_date` is set, or a
+  simulation result without a `signature_date` entry). Skipped lots are counted, never guessed.
+- **R1b Bad data never crashes the forecast:** the per-lot simulation result is checked before use, never
+  indexed blindly; one bad lot is counted under its reason and the rest of its group is still forecast. The
+  only exceptions `completion_forecast` raises are R5's input errors.
 - **R2 Thin means simulé:** a forecast lot's remaining steps are `STEPS[k+1:]` (`k` from `lot_state`). If any
   remaining step of any forecast lot in the group has fewer than `THIN_SAMPLES` (5) observed samples, the
   group is `simulated=True`, `label="simulé"`, and `thin_steps` lists those steps in `STEPS` order. Exactly 5
@@ -148,13 +152,13 @@ Rules (each has a test in U1):
 Rejected: pooling every lot's draws into one distribution (answers "when does a typical lot finish", not
 "when is the zone done"); averaging the per-lot `signature_p50` (not a quantile of anything).
 
-**2. Ask the data (insights).** Deterministic only: **no model is used.** The keyword parser covers the
+**2. Ask the data (insights).** Deterministic only: **no model is used.** The full-coverage phrase parser covers the
 ruling's done-when in both languages, and the closed-choice model would add a local runtime dependency and
 a failure mode for no gain at this scope. If a later issue wants it, `proc_legal_assistant/notes.py` is the
 pattern (choice among `MetricId` values only, local task, reply text never read).
 
-The fixed catalogue (`insights/ask_metrics.py`), with French and Arabic name, definition and unit written in
-code:
+The fixed catalogue (`insights/ask_catalogue.py`, computed by `insights/ask_metrics.py`), with French and
+Arabic name, definition, unit and recognising phrases written in code:
 
 | id | value | filters | risk |
 | --- | --- | --- | --- |
@@ -174,15 +178,49 @@ Filters: governorate is matched by code (both the question and each lot's `gover
 portfolio; step is a stage among `TIMELINE_STATUSES`; period is `start`/`end` `YYYY-MM` on `launch_month`,
 through the existing `select_lots`. `DashboardFilters` is not changed.
 
+**Reading the question: the whole question must be understood (ruling after audit round 1).**
+
+- **Tokens.** The question is folded (`ask_text.fold`: NFKC, casefold, French accents removed,
+  `normalize_arabic`, apostrophes to spaces, tatweel removed, Arabic-Indic digits to ASCII) and cut into
+  tokens on anything that is not a letter or a digit; `j120` / `j-120` / `J 120` become one token `j120`.
+- **Arabic prefixes.** A token is matched through its variants, tried in this order: as written; without a
+  leading `ال`; without a leading `في`, `و` or `ف`, then `ب`, `ل` or `ك`, then `ال` (`لل` counts as `ل` +
+  `ال`), every variant keeping at least two letters. Vocabulary terms are stored in the same folded form
+  without `ال`. The as-written variant wins over a stripped one, so `باجة` stays Béja and `بباجة` is Béja
+  too. `في` written as its own word is a function word.
+- **Coverage.** Every token must be consumed by exactly one of: a metric phrase, a filter term
+  (governorate, zone, procedure, step, period), a no-op phrase (`ce jour`, `aujourd hui`, `actuellement`,
+  `حاليا`, `الان`), or a fixed function word (`ask_vocab.FUNCTION_WORDS_FR` / `_AR`: interrogatives,
+  articles, prepositions, auxiliaries such as `combien, de, d, des, du, le, la, les, l, y, a, t, il, est,
+  sont, en, au, aux, dans, pour, quel, quelle, nombre, كم, عدد, هل, ما, هو, هي, في, من, على, الى, التي,
+  يوجد, توجد, هناك, قداش`). Negations (`pas, ne, non, sans, aucun, غير, ليس, لا, بدون`) are never function
+  words. **Any token left over means the question is not answered**: status `unknown_place` when every
+  leftover token directly follows a place word (`a` (à), `au`, `aux`, `dans`, `gouvernorat`, `region`,
+  `wilaya`, `ville`, `zone`, `في`, `ولايه`, `منطقه`), otherwise `not_understood`; both carry the leftover
+  terms as written, the reader's available metrics, the 24 governorates, and no number.
+- **Metric phrases, not keywords.** A metric is recognised only by one of its phrases, stored in
+  `ask_catalogue.py` next to its definition. Phrases are matched on the token sequence with function words
+  skipped, as contiguous runs. `late_tenders` needs a tender noun and a lateness word together
+  (`appels offres retard`, `ao retard`, `marches retard`, `طلبات عروض متاخره`, `طلب عروض متاخر`,
+  `صفقات متاخره`, with singular and plural forms); `retard` alone, `retards de paiement`,
+  `factures en retard` are not phrases, and their extra words are leftovers. A tender noun with a step term
+  and no other metric phrase is `open_tenders` at that step; a tender noun alone is a leftover (all tenders
+  or open ones is not decided for the reader).
+- **Never a guess on places.** A token or span matching two different vocabulary entries at the same
+  variant rank (a governorate and a zone, two zones, a zone and a procedure) gives `ambiguous` with the
+  candidates, unless the word right before it is `zone` / `منطقه` (then the zone) or `gouvernorat` /
+  `ولايه` (then the governorate). Two different governorates, zones, procedures, steps or periods named,
+  or two different metric phrases, also give `ambiguous`.
+
 Rules (each has a test):
 
 - **R6 Numbers from code:** every number in an `AskAnswer` is computed by `ask_metrics`; the `insights.ask*`
   modules import neither `modules.inference` nor `modules.agent` (AST test).
-- **R7 Never a guess:** no metric recognised gives `out_of_scope` with the reader's available metrics and
-  `value=None`. A place-like term that is not a known governorate, zone or procedure gives `unknown_place`
-  with the term and the 24 governorates, `value=None`. Two governorates, two zones or two steps give
-  `ambiguous`. A filter the metric does not accept gives `unsupported_filter`. None of these returns a
-  number.
+- **R7 Never a guess:** a number is returned only when exactly one metric phrase is found, every token is
+  consumed, nothing is ambiguous, every parsed filter is accepted by the metric, and a risk metric is asked
+  by a risk reader. Otherwise the status is `not_understood`, `unknown_place`, `ambiguous`, `out_of_scope`
+  (no metric phrase and no leftover, e.g. "combien à Sfax ?"), `unsupported_filter` or `restricted`, with
+  `value=None`, `lots=None`, `forecast=None`, and `available_metrics` always filled.
 - **R8 Permissions:** a reader outside `RISK_READERS` never receives `near_j120_lots` or
   `completion_forecast` in `available_metrics`, and asking for one gives `restricted` with `value=None`
   and `forecast=None`; no simulation runs.
@@ -191,17 +229,6 @@ Rules (each has a test):
 - **R10 Zero is an answer:** a known governorate with no matching lot answers `0` (status `answered`), not
   `no_data`. `no_data` is only for a mean with no case or a forecast with no forecast lot.
 - **R11 The question is never logged or stored:** no log record contains the question text (caplog test).
-
-Metric precedence when several keyword sets match: `near_j120_lots` > `late_tenders` >
-`completion_forecast` > `avg_evaluation_days` > `open_tenders` ("en cours ... en retard" is late).
-
-Place resolution: when one span matches both a governorate and a zone, the governorate wins unless the
-question contains a zone keyword (`zone`, `منطقة`). Unknown-place detection fires on the token after a
-French preposition (`à`, `au`, `aux`, `dans`, `gouvernorat de|d'`, `région de|d'`, `wilaya de|d'`, one
-article `la|le|les|l'` skipped) or after the Arabic words `في`, `ولاية`, `بولاية`, `منطقة`, `بمنطقة`, when
-that token is not a known place term, not a vocabulary keyword (metric, step, period words) and not in a
-short allow-list (`ce, cette, date, jour, présent, total, cours, attente, commission, fin, partir`;
-`مرحلة, طور, انتظار, اللجنة, التقييم, هذا, هذه, شهر, سنة`).
 
 **3. Routes.** `GET /dashboard/rassed/forecast` (same query parameters as `/dashboard/rassed`) returns
 `ZoneForecasts`; a non-risk reader gets `risk_access="restricted"`, `zones=[]`, and no simulation runs.
@@ -218,7 +245,7 @@ short allow-list (`ce, cette, date, jour, présent, total, cours, attente, commi
 `observed_step_durations` (after line 427):
 
 ```python
-ForecastSkip = Literal["not_open", "expired", "missing_dates", "out_of_order"]
+ForecastSkip = Literal["not_open", "expired", "missing_dates", "out_of_order", "inconsistent"]
 MAX_FORECAST_LOTS = 1000
 
 class GroupForecast(BaseModel):
@@ -257,7 +284,7 @@ MetricId = Literal["late_tenders", "open_tenders", "near_j120_lots", "avg_evalua
 FilterName = Literal["governorate", "zone", "procedure", "step", "period"]
 StageStep = Literal["published", "opened", "under_evaluation", "evaluated", "at_commission",
                     "approved_waiting_signature"]
-AskStatus = Literal["answered", "no_data", "out_of_scope", "unknown_place", "ambiguous",
+AskStatus = Literal["answered", "no_data", "out_of_scope", "not_understood", "unknown_place", "ambiguous",
                     "unsupported_filter", "restricted"]
 ASK_MAX = 500
 
@@ -303,10 +330,10 @@ class AskAnswer(BaseModel):
     lots: int | None = None
     forecast: ForecastRange | None = None
     label: str | None = None
-    unknown_term: str | None = None
+    unknown_terms: list[str] = []               # leftover tokens, as written
     candidates: list[str] = []
     available_metrics: list[MetricInfo]         # always, filtered to the reader
-    governorates: list[GovernorateRef] = []     # filled on unknown_place
+    governorates: list[GovernorateRef] = []     # filled on unknown_place and not_understood
 
 class ZoneForecast(BaseModel):
     governorate: str | None                     # the lot text, like ZoneProgress
@@ -365,124 +392,175 @@ service. No issue numbers in code or comments.
   `modules/proc_or/forecast.py` (new), `modules/proc_or/tests/test_forecast.py` (new).
 - **Change:** the contract shapes above. `forecast.completion_forecast`: `s = settings or ORSettings()`;
   validate ids (R5); `ctx = service.build_context(s, lots=lots, plan=[], as_of=as_of)`; for each distinct
-  id, classify per R1 (implement the gap and order checks in `forecast.py`, do not change `lot_state`);
-  simulate each forecast lot once with `lot_uniforms(lot, s.seed, s.n_runs)` and
-  `simulate_lot(lot, ctx.as_of, ctx.settings, ctx.samples, ctx.cal, u)`, keeping `days["signature_date"]`
-  (cache per lot, a lot may sit in several groups); per group, `np.max` across its forecast lots' arrays,
-  `np.quantile(arr, [0.1, 0.5, 0.9], method="lower")`, date = `as_of + timedelta(days=int(q))`; thin per R2
-  from `ctx.samples` and `THIN_SAMPLES`; `observed_samples = {step: len(arr)}`.
-- **Tests** (`test_forecast.py`, builders from `modules/proc_or/tests/helpers.py`, small `n_runs` such as
-  `ORSettings(n_runs=500, seed=42, use_session_calendars=False)`):
-  - `test_five_cases_per_step_is_not_simulated`: history of 5 signed lots of distinct tenders with all seven
-    dates and positive gaps, one open lot at `evaluation_report`: `simulated is False`, `label is None`,
-    `thin_steps == []`.
-  - `test_four_cases_on_one_step_is_simulated`: same but one history lot lacks `board_date`, so
-    `board_date` has 4 samples: `simulated is True`, `label == "simulé"`, `"board_date" in thin_steps`.
-  - `test_thin_step_already_passed_does_not_label`: thin `sent_for_evaluation` but the open lot is past it:
-    not simulated.
+  id, classify per R1 (implement the gap, order and status checks in `forecast.py`, do not change
+  `lot_state` or `simulate_lot`); simulate each remaining lot once with `lot_uniforms(lot, s.seed, s.n_runs)`
+  and `simulate_lot(lot, ctx.as_of, ctx.settings, ctx.samples, ctx.cal, u)`; a `None` result is
+  `missing_dates`, a result without `"signature_date"` in `days` is `inconsistent` (R1b); keep
+  `days["signature_date"]` (cache per lot, a lot may sit in several groups); per group, `np.max` across its
+  forecast lots' arrays, `np.quantile(arr, [0.1, 0.5, 0.9], method="lower")`, date =
+  `as_of + timedelta(days=int(q))`; thin per R2 from `ctx.samples` and `THIN_SAMPLES`;
+  `observed_samples = {step: len(arr)}`.
+- **Hand-computed oracle** (ruling 5; derived from `simulate.py:70-124`). Settings
+  `ORSettings(n_runs=20_000, seed=42, use_session_calendars=False, signature_delay_days=(3, 3))`, so
+  `Calendars.from_settings` returns `None` (`simulate.py:24-26`) and every step is a plain bootstrap draw.
+  History: five signed lots of five distinct tenders, all seven dates in the past, the
+  `commission_submission -> board_date` gap being 5 days for one lot and 25 days for four, every other gap
+  positive. Open lot A: status `at_commission`, dates up to `commission_submission` set to `as_of` exactly,
+  `j120` far ahead. Then `board_date` is in progress with elapsed 0, draws 5 (probability 1/5) or 25 (4/5),
+  and `signature_date` adds exactly 3 days (`simulate.py:88-90`): lot A finishes at `as_of + 8` or
+  `as_of + 28`. Lot B: same shape, another tender number (independent draws).
+- **Tests** (`test_forecast.py`; lots built with `modules/proc_or/tests/helpers.py` `lot(n, status, ...)`
+  and explicit dates):
+  - `test_oracle_single_lot`: group `{A}` gives `p10 == as_of + 8`, `p50 == p90 == as_of + 28`.
+  - `test_oracle_group_is_quantile_of_run_maximum`: group `{A, B}` gives `p10 == p50 == p90 == as_of + 28`,
+    because both lots draw 5 only with probability 1/25 < 0.10. Taking the maximum of the per-lot quantiles
+    would give `p10 == as_of + 8`, so this test separates the two methods.
+  - `test_five_cases_per_step_is_not_simulated`: the oracle history (5 samples for `board_date` and
+    `signature_date`): `simulated is False`, `label is None`, `thin_steps == []`.
+  - `test_four_cases_on_one_step_is_simulated`: drop one history lot's `board_date`, so `board_date` has 4
+    samples: `simulated is True`, `label == "simulé"`, `thin_steps == ["board_date"]`.
+  - `test_thin_step_already_passed_does_not_label`: thin `sent_for_evaluation` while the open lot is past it.
   - `test_missing_opening_is_not_forecast`, `test_gap_between_dated_steps_is_not_forecast`
     (`sent_for_evaluation` missing, `evaluation_report` set), `test_out_of_order_dates_are_not_forecast`
     (`evaluation_report` one day before `sent_for_evaluation`), `test_equal_consecutive_dates_are_forecast`.
+  - `test_open_status_with_signature_date_is_not_forecast_and_zone_still_forecast` (ruling 6): group
+    `{A, C}` where C has status `at_commission` and ordered dates through `signature_date`: no exception,
+    `not_forecast == {"inconsistent": 1}`, `forecast_lots == 1`, and the quantiles equal `test_oracle_single_lot`.
   - `test_expired_and_not_open_are_counted_apart`: a lot one day past J120 is `expired`, a lot exactly on
-    J120 is forecast, a signed lot is `not_open`; precedence holds for a signed lot with no opening
-    (`not_open`).
-  - `test_group_is_the_latest_lot`: two open lots; group P50 >= each lot's own single-lot group P50.
-  - `test_empty_group_has_no_dates`: a group whose only lot is skipped has `forecast_lots == 0` and all
-    quantiles `None`; a group with an empty id list likewise.
+    J120 is forecast, a signed lot is `not_open`; a signed lot with no opening is `not_open` (precedence).
+  - `test_empty_group_has_no_dates`: a group whose only lot is skipped, and a group with an empty id list,
+    have `forecast_lots == 0` and all quantiles `None`.
   - `test_same_seed_same_result_any_order`: groups and ids shuffled, identical output.
   - `test_unknown_or_repeated_id_raises`, `test_too_many_lots_raises` (1001 ids).
 - **Done when:** `pytest modules/proc_or -q` is green and `lint-imports` passes.
 
-### U2: insights contract for the forecast and the question
+### U2: insights contract and text folding
 
 - **Module:** `platform/modules/insights`
 - **Depends on:** none
 - **Files:** `modules/insights/contract.py` (models after line 368, functions after line 499),
-  `modules/insights/tests/test_ask_contract.py` (new).
+  `modules/insights/ask_text.py` (new), `modules/insights/tests/test_ask_contract.py` (new),
+  `modules/insights/tests/test_ask_text.py` (new).
 - **Change:** exactly the insights shapes above. Functions delegate lazily to `dashboard_forecast` (U4) and
-  `ask` (U5), which do not exist yet; the lazy import keeps `contract.py` importable.
-- **Tests:** `test_ask_request_bounds` (empty and 501 characters rejected, 500 accepted);
-  `test_answer_defaults_carry_no_number` (`AskAnswer(status="out_of_scope", as_of=..., available_metrics=[])`
-  has `value is None`, `forecast is None`); `test_metric_ids_closed` (the `MetricId` literal has exactly the
-  five ids).
-- **Done when:** `pytest modules/insights/tests/test_ask_contract.py modules/insights/tests/test_contract.py -q`
+  `ask` (U5), which do not exist yet; the lazy import keeps `contract.py` importable. `ask_text.py`, pure:
+
+  ```python
+  @dataclass(frozen=True)
+  class Token:
+      written: str                     # as the person typed it
+      folded: str
+      variants: tuple[str, ...]        # matching order, as written first (Approach, "Arabic prefixes")
+
+  def fold(text: str) -> str: ...
+  def tokens(text: str) -> list[Token]: ...
+  def variants(folded: str) -> tuple[str, ...]: ...
+  def term(text: str) -> tuple[str, ...]   # a vocabulary entry: folded tokens, leading ال removed
+  ```
+
+  `fold` uses `normalize_arabic` from `modules.language.contract`.
+- **Tests:** `test_ask_contract.py`: `test_ask_request_bounds` (empty and 501 characters rejected, 500
+  accepted); `test_answer_defaults_carry_no_number`; `test_metric_ids_closed` (exactly five ids).
+  `test_ask_text.py`: `test_arabic_acceptance_tokens` (the tokens of "كم عدد طلبات العروض المتأخرة في صفاقس ؟"
+  are `كم, عدد, طلبات, العروض, المتاخره, في, صفاقس`, and the variants of `المتاخره` include `متاخره`);
+  `test_prefix_combinations` (`وبصفاقس`, `بالصفاقس`, `لصفاقس`, `فصفاقس`, `فيصفاقس` all have `صفاقس` among
+  their variants); `test_as_written_first_and_two_letters_kept` (`باجه` first variant is `باجه`; no variant
+  shorter than two letters); `test_french_accents_and_apostrophes` (`d’offres` gives `d`, `offres`; `Médenine`
+  folds to `medenine`); `test_j120_token` (`J120`, `j-120`, `J 120`).
+- **Done when:** `pytest modules/insights/tests/test_ask_contract.py modules/insights/tests/test_ask_text.py modules/insights/tests/test_contract.py -q`
   is green.
 
 ### U3a: governorates in French and Arabic
 
 - **Module:** `platform/modules/insights`
-- **Depends on:** U2 (`GovernorateRef`)
+- **Depends on:** U2 (`GovernorateRef`, `ask_text`)
 - **Files:** `modules/insights/geo.py` (new), `modules/insights/tests/test_geo.py` (new).
 - **Change:** `GOVERNORATES: tuple[GovernorateRef, ...]`, the 24 entries copied from
   `modules/dalila_tools/config/governorates.yaml` (code, fr, ar), with a comment that the list is public
   geography and the dalila file stays the evidence. `ALIASES: dict[int, tuple[str, ...]]` for spelling
-  variants (French without accents or article: `Beja`, `Kef`, `Le Kef`, `Gabes`, `Medenine`, `Kebili`,
-  `Manouba`, `La Manouba`; Arabic with and without `ال`). `fold(text)`: casefold, NFD accent strip,
-  `normalize_arabic` from `modules.language.contract`, apostrophes unified, whitespace collapsed.
-  `governorate_terms() -> list[tuple[str, int]]` (folded term, code), longest first.
-  `resolve_governorate(value: str | None) -> int | None` for lot text: folds, drops a leading `ولاية` or
-  `gouvernorat de`, exact match on a term. `by_code(code) -> GovernorateRef`.
-  `ZONE_ALIASES: tuple[tuple[str, str], ...] = ()` (French zone name, Arabic zone value), empty and marked
-  to_confirm: no French zone names exist in the repository.
-- **Tests:** `test_twenty_four_unique_codes`; `test_resolves_arabic_french_and_variants` (`صفاقس`,
-  `ولاية صفاقس`, `Sfax`, `SFAX`, `sfax ` all give the Sfax code; `Le Kef` and `الكاف` agree);
-  `test_unknown_value_resolves_to_none` (`Paris`, empty, `None`).
+  variants (`Beja`, `Kef`, `Le Kef`, `Gabes`, `Medenine`, `Kebili`, `Manouba`, `La Manouba`, `Ben Arous`,
+  `Sidi Bouzid`; Arabic forms with and without `ال`). `governorate_terms() -> list[tuple[tuple[str, ...], int]]`
+  (`ask_text.term` of each name and alias, code), longest first. `resolve_governorate(value: str | None) ->
+  int | None` for lot text: `fold`, drop a leading `ولايه` or `gouvernorat de`, exact match on a term.
+  `by_code(code) -> GovernorateRef`. `ZONE_ALIASES: tuple[tuple[str, str], ...] = ()` (French zone name,
+  Arabic zone value), empty and marked to_confirm.
+- **Tests:** `test_twenty_four_unique_codes`; `test_no_term_shared_by_two_governorates`;
+  `test_resolves_arabic_french_and_variants` (`صفاقس`, `ولاية صفاقس`, `Sfax`, `SFAX`, `sfax ` give Sfax's code;
+  `Le Kef` and `الكاف` agree); `test_unknown_value_resolves_to_none` (`Paris`, empty, `None`).
 - **Done when:** `pytest modules/insights/tests/test_geo.py -q` is green.
 
-### U3b: deterministic question parser
+### U3b: metric phrases and the full-coverage parser
 
 - **Module:** `platform/modules/insights`
-- **Depends on:** U2 (`MetricId`, `StageStep`)
-- **Files:** `modules/insights/ask_vocab.py` (new), `modules/insights/ask_parse.py` (new),
-  `modules/insights/tests/test_ask_parse.py` (new).
-- **Change:** `ask_vocab.py` holds code-owned keyword tuples, already folded the way `parse` folds:
-  per metric (late: `retard`, `en retard`, `expire`, `متاخر`, `متاخره`, `تاخير`, `تاخر`; open: `ouvert`,
-  `en cours`, `مفتوح`, `جاري`; near J120: `j120`, `j-120`, `bientot expir`, `expirent bientot`,
-  `قريب من الانتهاء`, `اجل 120`; mean evaluation: `duree moyenne`, `delai moyen`, `moyenne`, `معدل`,
-  `متوسط` combined with `evaluation` / `تقييم`; forecast: `prevision`, `quand`, `date de fin`,
-  `achevement`, `توقع`, `متى`, `انتهاء`), per stage step (`en evaluation`, `en cours d'evaluation`,
-  `قيد التقييم`, `في مرحلة التقييم` -> under_evaluation; `en commission`, `لدى اللجنة` -> at_commission;
-  `en attente de signature`, `في انتظار الامضاء`, `في انتظار التوقيع` -> approved_waiting_signature; and so
-  on), period words (`cette annee`, `هذه السنة`, `ce mois`, `هذا الشهر`, a four-digit year, French month
-  names and the Tunisian Arabic month names `جانفي` to `ديسمبر`), the zone keywords, the two allow-lists and
-  the preposition lists from the Approach. `ask_parse.py`:
+- **Depends on:** U2 (`MetricId`, `StageStep`, `MetricInfo`, `ask_text`)
+- **Files:** `modules/insights/ask_catalogue.py` (new), `modules/insights/ask_vocab.py` (new),
+  `modules/insights/ask_parse.py` (new), `modules/insights/tests/test_ask_parse.py` (new).
+- **Change:** `ask_catalogue.py`: `CATALOGUE: tuple[MetricInfo, ...]` (the table in the Approach; French and
+  Arabic names, definitions, units "appels d'offres" / "طلبات عروض", "lots" / "أقساط", "jours" / "أيام",
+  "dates" / "تواريخ") and `PHRASES: dict[MetricId, tuple[tuple[str, ...], ...]]` beside it, built with
+  `ask_text.term` (e.g. late: `appels offres retard`, `appel offres retard`, `ao retard`, `marches retard`,
+  `marche retard`, `طلبات عروض متاخره`, `طلب عروض متاخر`, `صفقات متاخره`; open: `appels offres cours`,
+  `appels offres ouverts`, `طلبات عروض جاريه`, `طلبات عروض مفتوحه`; near J120: `lots proches j120`,
+  `lots j120 proche`, `اقساط قريبه j120`; mean evaluation: `duree moyenne evaluation`,
+  `delai moyen evaluation`, `معدل مده تقييم`, `متوسط مده تقييم`; forecast: `prevision achevement`,
+  `date fin probable`, `توقع انتهاء`, `موعد انتهاء متوقع`) and `TENDER_NOUNS` (for "noun + step").
+  `available(include_risk) -> list[MetricInfo]`. `ask_vocab.py`: function words fr/ar, negations (for a
+  test that they are absent from the function words), no-op phrases, place words, zone and governorate
+  keywords, step phrases (`evaluation`, `cours evaluation` -> under_evaluation; `commission`, `لدي لجنه` ->
+  at_commission; `attente signature`, `انتظار امضاء`, `انتظار توقيع` -> approved_waiting_signature; and so on),
+  period phrases (`cette annee`, `هذه سنه`, `ce mois`, `هذا شهر`, a four-digit year, French months and the
+  Tunisian Arabic months `جانفي` to `ديسمبر`, optionally followed by a year). `ask_parse.py`:
 
   ```python
   @dataclass(frozen=True)
   class Vocabulary:
-      governorates: tuple[tuple[str, int], ...]   # (folded term, code), longest first
-      zones: tuple[tuple[str, str], ...]          # (folded term, zone value)
-      procedures: tuple[tuple[str, str], ...]     # (folded term, nature value)
+      governorates: tuple[tuple[tuple[str, ...], int], ...]   # (term, code)
+      zones: tuple[tuple[tuple[str, ...], str], ...]          # (term, zone value)
+      procedures: tuple[tuple[tuple[str, ...], str], ...]     # (term, nature value)
 
   @dataclass(frozen=True)
   class Parsed:
-      metrics: tuple[MetricId, ...]               # every metric whose keywords matched, precedence order
+      metrics: frozenset[MetricId]
       governorates: frozenset[int]
       zones: frozenset[str]
       procedures: frozenset[str]
       steps: frozenset[StageStep]
-      start: str | None
-      end: str | None
-      unknown_terms: tuple[str, ...]              # original spelling
+      periods: frozenset[tuple[str, str]]       # (start, end) YYYY-MM
+      leftovers: tuple[str, ...]                # unconsumed tokens, as written
+      leftovers_after_place_word: bool          # every leftover follows a place word
+      ambiguous: tuple[str, ...]                # candidate labels of a span matching two entries
 
   def parse(question: str, vocab: Vocabulary, as_of: date) -> Parsed: ...
   ```
 
-  Matching is on whole words of the folded question, with the Arabic proclitics `ب`, `و`, `ل`, `في` allowed
-  before a place term (`بصفاقس`). A month without a year takes `as_of`'s year; `cette année` is
-  `YYYY-01..YYYY-12`; `ce mois` is `as_of`'s month. The governorate-versus-zone rule and unknown-place rule
-  are as in the Approach. `parse` is pure: no I/O, no settings.
-- **Tests** (vocabulary built inline; the zone value is a synthetic Arabic phrase, not AFI data):
-  - `test_done_when_french` and `test_done_when_arabic`: "combien d'appels d'offres en retard à Sfax ?" and
-    "كم عدد طلبات العروض المتأخرة في صفاقس ؟" give `metrics[0] == "late_tenders"`, the Sfax code, no unknown.
-  - `test_arabic_proclitic_place` ("بصفاقس").
-  - `test_unknown_governorate_french` ("... en retard à Paris ?" -> `unknown_terms == ("Paris",)`) and
-    `test_unknown_governorate_arabic` ("... في باريس").
-  - `test_allow_listed_words_are_not_places` ("à ce jour", "à la commission", "في مرحلة التقييم").
-  - `test_precedence_late_over_open`, `test_no_metric_word_gives_empty_metrics`.
+  Matching follows the Approach exactly: longest span first, variants in order, function words skipped
+  inside a metric phrase but never consumed as its first token, as-written rank before stripped rank,
+  same-rank double match is ambiguous unless a zone or governorate keyword precedes. A month without a year
+  takes `as_of`'s year; `cette année` is `YYYY-01..YYYY-12`; `ce mois` is `as_of`'s month. Pure: no I/O.
+- **Tests** (vocabulary built inline; zone and nature values are synthetic Arabic phrases, not AFI data).
+  Each asserts the full `Parsed`, not one field:
+  - `test_french_acceptance_question_as_written` ("combien d'appels d'offres en retard à Sfax ?") and
+    `test_arabic_acceptance_question_as_written` ("كم عدد طلبات العروض المتأخرة في صفاقس ؟"):
+    `metrics == {"late_tenders"}`, Sfax's code, no leftover, nothing ambiguous.
+  - `test_late_payment_is_not_understood_fr` ("combien de retards de paiement à Sfax ?") and `_ar`
+    ("كم عدد التأخيرات في الدفع في صفاقس ؟"): no metric, `paiement` / `الدفع` among the leftovers.
+  - `test_bare_late_word_is_not_a_metric` ("combien en retard à Sfax ?"), `test_invoices_late_is_leftover`
+    ("combien de factures en retard à Sfax ?"), `test_amount_question_is_leftover`
+    ("Quel montant total pour les appels d'offres en retard à Sfax ?": leftovers `montant`, `total`).
+  - `test_unknown_place_french` ("... en retard à Paris ?": leftovers `("Paris",)`,
+    `leftovers_after_place_word is True`), `test_unknown_place_arabic_separate` ("... في باريس"),
+    `test_unknown_place_arabic_attached` ("... المتأخرة بباريس": leftover `بباريس`).
+  - `test_attached_known_place` ("... المتأخرة بصفاقس" gives Sfax), `test_beja_as_written_and_attached`
+    (`باجة` and `بباجة` give Béja).
+  - `test_negation_is_a_leftover` ("... qui ne sont pas en retard ...", "... غير المتأخرة ...").
+  - `test_noop_phrases_are_consumed` ("à ce jour", "حاليا").
+  - `test_span_matching_governorate_and_zone_is_ambiguous` (a synthetic zone value whose term equals a
+    governorate name) and `test_zone_keyword_disambiguates` ("zone ..." / "منطقة ...").
+  - `test_two_metric_phrases_are_both_returned`, `test_two_governorates_are_both_returned` (U5 turns them
+    into `ambiguous`).
+  - `test_tender_noun_with_step_is_open_tenders` ("combien d'appels d'offres en cours d'évaluation à Sfax ?"),
+    `test_tender_noun_alone_is_leftover` ("combien d'appels d'offres à Sfax ?").
   - `test_period_month_and_year` (French and Arabic month names; "en 2026").
-  - `test_two_governorates_are_both_returned` (ambiguity is decided by U5).
-  - `test_zone_wins_only_with_zone_keyword`.
+  - `test_negations_are_not_function_words` (set intersection is empty).
 - **Done when:** `pytest modules/insights/tests/test_ask_parse.py -q` is green.
 
 ### U4: zone forecast view
@@ -501,55 +579,90 @@ service. No issue numbers in code or comments.
   Zones sorted by governorate then zone (Python string order). `ORSettings` default unless a module-level
   `OR_SETTINGS` is set (tests lower `n_runs`, as `dashboard_phase2` does). `thin_threshold` from the result, `None`
   when restricted.
-- **Tests** (`modules/insights/tests/dashboard_helpers.py` `lot(...)`, `InMemoryRepository`):
+  **Fixture locations (audit round 1):** `proc_contracts.list_tenders` replaces every lot's `zone` and
+  `governorate` (`platform/modules/proc_contracts/service.py:379-396`, `with_location`): a validated row
+  wins as a whole, otherwise `locate(lot.object)`. So a lot built with `governorate=...` and put in
+  `InMemoryRepository` comes back with `None`. Tests that go through `list_tenders` give each lot its place
+  either through its `object` text, using the markers of `proc_contracts/locations.py:13-14`
+  (`... ولاية صفاقس`, `... بالمنطقة الصناعية <name> ...`), or through a validated row
+  `repo.add_location(TenderLocation(...))` (`adapters/memory.py:90`; fields in
+  `proc_contracts/contract.py:375-395`). Each fixture uses both routes at least once, with an Arabic and a
+  French governorate text. Pure functions receive lots directly and keep the helper's `governorate=`.
+- **Tests** (`modules/insights/tests/dashboard_helpers.py` `lot(...)`, `InMemoryRepository`,
+  `OR_SETTINGS` set to U1's oracle settings):
+  `test_zone_oracle` (one zone holding U1's lots A and B, the history lots signed elsewhere: the zone's
+  `p10 == p50 == p90 == as_of + 28`; a second zone holding only A: `p10 == as_of + 8`, `p50 == as_of + 28`);
   `test_restricted_reader_gets_no_zone_and_no_simulation` (monkeypatch `completion_forecast` to raise);
   `test_zone_with_only_signed_lots_has_no_dates` (empty zone: `open_lots == 0`, quantiles `None`);
   `test_zone_filter_matching_nothing_gives_no_zone`; `test_four_vs_five_history_cases_propagates_label`;
-  `test_not_forecast_counts_reach_the_zone` (one out-of-order lot in the zone);
-  `test_fixed_seed_gives_fixed_dates` (two calls, equal).
+  `test_bad_lot_counted_and_zone_still_forecast` (one out-of-order lot and one open lot with a
+  `signature_date` beside lot A: `not_forecast == {"out_of_order": 1, "inconsistent": 1}`, dates as the
+  oracle); `test_location_comes_from_object_and_validated_row`.
 - **Done when:** `pytest modules/insights/tests/test_dashboard_forecast.py -q` is green.
 
-### U5: metric catalogue and the answer
+### U5: metric computations and the answer
 
 - **Module:** `platform/modules/insights`
 - **Depends on:** U2, U3a, U3b, U4
 - **Files:** `modules/insights/ask_metrics.py` (new), `modules/insights/ask.py` (new),
   `modules/insights/tests/test_ask_metrics.py` (new), `modules/insights/tests/test_ask.py` (new).
-- **Change:** `ask_metrics.py`: `CATALOGUE: tuple[MetricInfo, ...]` (the table in the Approach, French and
-  Arabic texts written here, units "appels d'offres" / "طلبات عروض", "lots" / "أقساط", "jours" / "أيام",
-  "dates" / "تواريخ"); `available(include_risk) -> list[MetricInfo]`; `select(lots, filters: AskFilters)`
-  applying zone, procedure and period through `select_lots(DashboardFilters(start, end, zone, procedure))`,
-  then governorate by `geo.resolve_governorate(lot.governorate) == code`, then step by `lot.status == step`;
-  one pure function per metric taking `(lots, as_of)` and returning `(value, lots_counted)`;
+- **Change:** `ask_metrics.py` (the catalogue and phrases are U3b's `ask_catalogue.py`):
+  `select(lots, filters: AskFilters)` applying zone, procedure and period through
+  `select_lots(DashboardFilters(start, end, zone, procedure))`, then governorate by
+  `geo.resolve_governorate(lot.governorate) == code`, then step by `lot.status == step`; one pure function
+  per metric taking `(lots, as_of)` and returning `(value, lots_counted)`, as defined in the Approach table;
   `forecast_metric(selected, all_lots, as_of, settings)` calling `proc_or.completion_forecast` with one group.
   `ask.py` `answer(question, include_risk, as_of=None, settings=None)`: `day`; `all_lots = list_tenders()`;
-  build `Vocabulary` from `geo.governorate_terms()`, the distinct non-empty `zone` values (folded, plus the
-  value with a leading `المنطقة الصناعية` / `zone industrielle` removed when 3 or more characters remain,
-  plus `ZONE_ALIASES`) and the distinct `nature` values; `parse`; then in this order: unknown terms ->
-  `unknown_place`; more than one governorate, zone, procedure or step -> `ambiguous` with `candidates`;
-  no metric -> `out_of_scope`; risk metric and not `include_risk` -> `restricted`; a parsed filter the
-  metric does not accept -> `unsupported_filter`; else compute. `label` per R9. Never log the question.
-- **Tests:**
-  - `test_ask_metrics.py`: `test_late_counts_tenders_not_lots` (one tender with two expired lots counts 1,
-    `lots == 2`); `test_late_boundary_on_j120_day` (on the J120 day not late, the day after late);
-    `test_late_excludes_signed_unsuccessful_not_launched`; `test_near_j120_boundary` (on `j120_minus_45`
-    counted, the day before not, expired not); `test_avg_evaluation_rounding_and_exclusions` (negative and
-    future reports excluded, one decimal half-up); `test_avg_evaluation_no_case_is_none`;
-    `test_governorate_filter_by_code` (lot texts `صفاقس`, `ولاية صفاقس`, `Sfax` all counted, a lot with an
-    unresolvable governorate never counted); `test_step_filter`; `test_period_filter`.
+  build `Vocabulary` from `geo.governorate_terms()`, the distinct non-empty `zone` values (`ask_text.term`,
+  plus the term with a leading `منطقه صناعيه` / `zone industrielle` removed when at least one token
+  remains, plus `ZONE_ALIASES`) and the distinct `nature` values; `parse`; then in this order:
+  `parsed.ambiguous`, or more than one metric, governorate, zone, procedure, step or period -> `ambiguous`
+  with `candidates`; leftovers -> `unknown_place` if `leftovers_after_place_word` else `not_understood`
+  (with `unknown_terms` and the 24 governorates); no metric -> `out_of_scope`; risk metric and not
+  `include_risk` -> `restricted`; a parsed filter the metric does not accept -> `unsupported_filter`; else
+  compute. `available_metrics = ask_catalogue.available(include_risk)` on every status. `label` per R9.
+  Never log the question.
+  **Fixture locations (audit round 1):** `proc_contracts.list_tenders` replaces every lot's `zone` and
+  `governorate` (`platform/modules/proc_contracts/service.py:379-396`, `with_location`): a validated row
+  wins as a whole, otherwise `locate(lot.object)`. So a lot built with `governorate=...` and put in
+  `InMemoryRepository` comes back with `None`. Tests that go through `list_tenders` give each lot its place
+  either through its `object` text, using the markers of `proc_contracts/locations.py:13-14`
+  (`... ولاية صفاقس`, `... بالمنطقة الصناعية <name> ...`), or through a validated row
+  `repo.add_location(TenderLocation(...))` (`adapters/memory.py:90`; fields in
+  `proc_contracts/contract.py:375-395`). Each fixture uses both routes at least once, with an Arabic and a
+  French governorate text. Pure functions receive lots directly and keep the helper's `governorate=`.
+- **Tests** (ruling 5: expected numbers are written as literals computed by hand from a small fixture
+  described in a comment, plus, for the done-when, a direct comprehension):
+  - `test_ask_metrics.py`, a six-tender fixture whose expected values are worked out in the test's comment:
+    `test_late_hand_count` (expected literal, one tender with two expired lots counts once, `lots` literal);
+    `test_open_tenders_hand_count` (expected literal; signed, unsuccessful and not-launched lots excluded,
+    an expired open lot included); `test_late_boundary_on_j120_day` (on the J120 day not late, the day after
+    late); `test_near_j120_hand_count_and_boundary` (on `j120_minus_45` counted, the day before not,
+    expired not); `test_avg_evaluation_hand_value` (durations 3, 4 and 8 days give `5.0`; durations 1 and 2
+    give `1.5`, half-up; a negative and a future report excluded); `test_avg_evaluation_no_case_is_none`;
+    `test_governorate_filter_by_code` (lot texts `صفاقس`, `ولاية صفاقس`, `Sfax` all counted, an
+    unresolvable text never counted); `test_step_filter`; `test_period_filter`.
   - `test_ask.py`: `test_done_when_french_equals_direct_count` and `test_done_when_arabic_equals_direct_count`
-    (synthetic portfolio through `InMemoryRepository`; expected value computed in the test by a direct
-    comprehension over the fixture: status in the six open statuses, `opening` and `j120` set,
-    `as_of > j120`, governorate resolving to Sfax, distinct `n`; assert `status == "answered"`, value equal,
-    `metric.id == "late_tenders"`, `metric.definition_fr` equal to the catalogue text, `as_of`);
-    `test_known_governorate_without_lots_answers_zero`; `test_unknown_governorate_gives_list_not_number`
-    (French and Arabic); `test_out_of_scope_lists_metrics_for_reader` (non-risk list has 3 ids, risk list 5);
-    `test_risk_metric_restricted_for_non_risk_reader` (monkeypatch `completion_forecast` to raise; asks
-    "lots proches de J120 à Sfax" and "prévision pour Sfax"); `test_unsupported_filter`
-    (mean evaluation with a step); `test_two_governorates_ambiguous`; `test_forecast_answer_has_range_and_label`;
-    `test_question_never_logged` (caplog at DEBUG, the question text absent);
-    `test_ask_modules_import_no_model` (AST over `ask.py`, `ask_parse.py`, `ask_vocab.py`, `ask_metrics.py`,
-    `geo.py`: no import of `modules.inference` or `modules.agent`).
+    (fixture through `InMemoryRepository` with locations as above; assert the hand literal **and** the
+    direct comprehension: status in the six open statuses, `opening` and `j120` set, `as_of > j120`,
+    governorate resolving to Sfax, distinct `n`; `status == "answered"`, `metric.id == "late_tenders"`,
+    `metric.definition_fr` equal to the catalogue text, `as_of`);
+    `test_known_governorate_without_lots_answers_zero`;
+    `test_leftovers_get_the_list_and_no_number` (parametrised, fr and ar: "combien de retards de paiement à
+    Sfax ?", "كم عدد التأخيرات في الدفع في صفاقس ؟", "combien d'appels d'offres en retard à Paris ?",
+    "كم عدد طلبات العروض المتأخرة في باريس ؟", "كم عدد طلبات العروض المتأخرة بباريس ؟",
+    "combien de factures en retard à Sfax ?", "Quel montant total pour les appels d'offres en retard à Sfax ?":
+    status in `{"unknown_place", "not_understood"}`, `value is None`, `lots is None`, non-empty
+    `available_metrics` and `unknown_terms`, 24 governorates);
+    `test_out_of_scope_lists_metrics_for_reader` (non-risk list has 3 ids, risk list 5);
+    `test_risk_metric_restricted_for_non_risk_reader` (monkeypatch `completion_forecast` to raise; asks the
+    near-J120 and forecast phrases for Sfax); `test_unsupported_filter` (mean evaluation with a step);
+    `test_two_governorates_ambiguous`; `test_place_matching_two_entries_ambiguous` (a zone value equal to a
+    governorate name); `test_forecast_answer_matches_oracle` (U1's oracle lots placed in Sfax:
+    `forecast.p50 == as_of + 28`, `label` from the forecast); `test_question_never_logged` (caplog at DEBUG,
+    the question text absent); `test_ask_modules_import_no_model` (AST over `ask.py`, `ask_parse.py`,
+    `ask_vocab.py`, `ask_catalogue.py`, `ask_metrics.py`, `ask_text.py`, `geo.py`: no import of
+    `modules.inference` or `modules.agent`).
 - **Done when:** `pytest modules/insights -q` is green and `lint-imports` passes.
 
 ### U6: routes and access
@@ -566,46 +679,60 @@ service. No issue numbers in code or comments.
   `("GET", "/dashboard/rassed/forecast"): READ_TENDERS` and `("POST", "/dashboard/rassed/ask"): READ_TENDERS`;
   `LITERAL_MATRIX` rows with `_READ`. `len(LITERAL_MATRIX) == len(POLICY)` holds with both 2 larger than on
   the base (U0 adds handlers, not rows).
-- **Tests:** `test_api_rassed_ask.py`, pattern of `app/tests/test_api_rassed_dashboard.py` (`_client`, `_use`):
+- **Tests:** fixtures give places through `object` text or `repo.add_location(...)` (see U4's note;
+  `_use` monkeypatches `proc_contracts.service.repository`). `test_api_rassed_ask.py`, pattern of
+  `app/tests/test_api_rassed_dashboard.py` (`_client`, `_use`):
   `test_done_when_french_route` and `test_done_when_arabic_route` (risk reader and a non-risk reader such as
   `evaluation_member` both get the direct count; the response carries `metric.definition_fr`,
   `metric.definition_ar` and `as_of`); `test_risk_metric_restricted_over_http` (non-risk reader, status
-  `restricted`, no `value`, no forecast); `test_question_too_long_is_422`; `test_role_outside_read_tenders_is_403`
+  `restricted`, no `value`, no forecast); `test_unknown_place_over_http_has_no_value` ("... بباريس");
+  `test_question_too_long_is_422`; `test_role_outside_read_tenders_is_403`
   (`legal_admin`). `test_api_rassed_forecast.py`: `test_risk_reader_gets_zones`,
   `test_non_risk_reader_gets_restricted_and_no_dates` (no `p10`/`p50`/`p90` key with a value),
   `test_bad_period_is_422`.
 - **Done when:** `pytest app -q` is green and `lint-imports` passes.
 
-### W1: web data types, validators and messages
+### W1a: web data types and validators
 
 - **Module:** `web/`
 - **Depends on:** none (shapes fixed in this plan)
-- **Files:** `web/lib/rassed-forecast.ts` (new), `web/lib/rassed-ask.ts` (new), `web/messages/fr.json`,
-  `web/messages/ar.json`, `web/tests/rassed-forecast.test.ts` (new), `web/tests/rassed-ask.test.ts` (new).
+- **Files:** `web/lib/rassed-forecast.ts` (new), `web/lib/rassed-ask.ts` (new),
+  `web/tests/rassed-forecast.test.ts` (new), `web/tests/rassed-ask.test.ts` (new).
 - **Change:** TS types mirroring `ZoneForecasts`, `ZoneForecast`, `ForecastRange`, `AskAnswer`,
   `MetricInfo`, `AskFilters`, `GovernorateRef`; hand-written validators `parseForecast(raw): ZoneForecasts | null`
-  and `parseAskAnswer(raw): AskAnswer | null` in the style of `web/lib/rassed-phase-two.ts` (unknown status
-  or metric id -> `null`); `ASK_MAX = 500` and `cleanAskQuestion(raw): string | "empty" | "too_long"`;
-  `metricText(metric, locale)` picking `name_*`, `definition_*`, `unit_*`. Messages, same keys in both files,
-  every Arabic value containing Arabic script (P10/P50/P90 written with an Arabic gloss):
-  `charts.forecast` = `title, lede, governorate, zone, unlocated, unset, openLots, forecastLots, notForecast,
-  reasons.not_open, reasons.expired, reasons.missing_dates, reasons.out_of_order, p10, p50, p90, thin,
-  noOpenLots, noForecast, empty, method, unavailableTitle, unavailableBody, loading`; top-level `askData` =
-  `title, lede, label, placeholder, submit, pending, example, value, definition, asOf, filters, filterNames.governorate,
-  filterNames.zone, filterNames.procedure, filterNames.step, filterNames.period, available, governorates,
-  observed, status.no_data, status.out_of_scope, status.unknown_place, status.ambiguous,
+  and `parseAskAnswer(raw): AskAnswer | null` in the style of `web/lib/rassed-phase-two.ts` (unknown status,
+  skip reason or metric id -> `null`; a status other than `answered` and `no_data` carrying a `value` ->
+  `null`); `ASK_MAX = 500` and `cleanAskQuestion(raw): string | "empty" | "too_long"`;
+  `metricText(metric, locale)` picking `name_*`, `definition_*`, `unit_*`.
+- **Tests:** validators accept the plan's shapes, reject an unknown status, a non-ISO date, and a
+  `not_understood` answer with a value; `cleanAskQuestion` at 500 and 501 characters and whitespace-only.
+- **Done when:** `cd web && npx vitest run tests/rassed-forecast.test.ts tests/rassed-ask.test.ts && npm run typecheck`
+  is green.
+
+### W1b: web messages
+
+- **Module:** `web/`
+- **Depends on:** none
+- **Files:** `web/messages/fr.json`, `web/messages/ar.json`.
+- **Change:** same keys in both files, every Arabic value containing Arabic script (P10/P50/P90 written with
+  an Arabic gloss). `charts.forecast` = `title, lede, governorate, zone, unlocated, unset, openLots,
+  forecastLots, notForecast, reasons.not_open, reasons.expired, reasons.missing_dates, reasons.out_of_order,
+  reasons.inconsistent, p10, p50, p90, thin, noOpenLots, noForecast, empty, method, unavailableTitle,
+  unavailableBody, loading`; top-level `askData` = `title, lede, label, placeholder, submit, pending, example,
+  value, definition, asOf, filters, filterNames.governorate, filterNames.zone, filterNames.procedure,
+  filterNames.step, filterNames.period, available, governorates, unknownTerms, candidates, observed,
+  status.no_data, status.out_of_scope, status.not_understood, status.unknown_place, status.ambiguous,
   status.unsupported_filter, status.restricted, errors.empty, errors.tooLong, errors.unavailable,
-  errors.forbidden`. Insert `forecast` inside `charts` after `phaseTwo` (fr.json/ar.json line 663 block) and
-  `askData` after `assistant` (line 764 block). Step names reuse the existing `status.*` keys; the simulé
-  badge reuses `charts.simulated`, the restricted note `charts.restricted`.
-- **Tests:** validators accept the plan's shapes, reject an unknown status and a non-ISO date;
-  `cleanAskQuestion` at 500 and 501 characters and whitespace-only; `web/tests/i18n.test.ts` stays green.
-- **Done when:** `cd web && npx vitest run && npm run typecheck` is green.
+  errors.forbidden`. Insert `forecast` inside `charts` after the `phaseTwo` block (line 663 in both files)
+  and `askData` after the `assistant` block (line 764). Step names reuse the existing `status.*` keys; the
+  simulé badge reuses `charts.simulated`, the restricted note `charts.restricted`.
+- **Tests:** `web/tests/i18n.test.ts` (parity, non-empty, Arabic script) stays green.
+- **Done when:** `cd web && npx vitest run tests/i18n.test.ts` is green.
 
 ### W2: forecast section
 
 - **Module:** `web/`
-- **Depends on:** W1
+- **Depends on:** W1a, W1b
 - **Files:** `web/components/rassed/forecast-section.tsx` (new), `web/components/rassed/forecast-view.tsx`
   (new), `web/tests/forecast-view.test.tsx` (new).
 - **Change:** `ForecastSection({query, raw})`, async server component like `phase-two-section.tsx`:
@@ -622,7 +749,7 @@ service. No issue numbers in code or comments.
 ### W3: ask-the-data box
 
 - **Module:** `web/`
-- **Depends on:** W1
+- **Depends on:** W1a, W1b
 - **Files:** `web/app/[locale]/(rassed)/rassed/ask-data-actions.ts` (new),
   `web/app/[locale]/(rassed)/rassed/ask-data-form.tsx` (new), `web/app/[locale]/(rassed)/rassed/ask-data-answer.tsx`
   (new), `web/tests/ask-data-actions.test.ts` (new), `web/tests/ask-data-answer.test.tsx` (new).
@@ -631,10 +758,11 @@ service. No issue numbers in code or comments.
   `errors.*` (403 -> forbidden, 0 or 5xx -> unavailable). `AskDataForm` (`"use client"`, `useActionState`,
   as `legal/ask-form.tsx`). `AskDataAnswer`: the value with the metric unit, the definition, `asOf`, the
   applied filters, the label (`observed` or `charts.simulated`), the forecast range when present; for the
-  other statuses the status message plus the available metrics (name and definition), and the governorate
-  list on `unknown_place`. The answer component prints only fields from the payload: it never builds a number.
+  other statuses the status message, the `unknownTerms` or `candidates` when present, the available metrics
+  (name and definition), and the governorate list on `unknown_place` and `not_understood`. The answer component prints only fields from the payload: it never builds a number.
 - **Tests:** action maps 403/0/500 and a malformed payload; answer renders the value and definition in fr and
-  ar, renders the metric list and no number for `out_of_scope`, and the governorates for `unknown_place`.
+  ar, renders the metric list and no number for `out_of_scope` and `not_understood` (the leftover term
+  shown as typed), and the governorates for `unknown_place`.
   Follow `web/tests/briefing-actions.test.ts` and `web/tests/briefing-form.test.tsx`.
 - **Done when:** `cd web && npx vitest run tests/ask-data-actions.test.ts tests/ask-data-answer.test.tsx && npm run typecheck`
   is green.
@@ -656,13 +784,13 @@ service. No issue numbers in code or comments.
 
 | Wave | Units | Why these can run together |
 | --- | --- | --- |
-| 1 | U0, U1, U2, W1 | No dependency. Files: insights `adapters/http.py`; proc_or `contract.py`, `forecast.py`, test; insights `contract.py`, one test; web libs, messages, two tests. No overlap |
-| 2 | U3a, U3b, U4, W2, W3 | U3a/U3b need U2's models, U4 needs U1 and U2, W2/W3 need W1. Each owns only new files |
+| 1 | U0, U1, U2, W1a, W1b | No dependency. Files: insights `adapters/http.py`; proc_or `contract.py`, `forecast.py`, test; insights `contract.py`, `ask_text.py`, two tests; web libs and two tests; the two message files. No overlap |
+| 2 | U3a, U3b, U4, W2, W3 | U3a/U3b need U2 (models, `ask_text`), U4 needs U1 and U2, W2/W3 need W1a and W1b. Each owns only new files |
 | 3 | U5, W4 | U5 needs U3a, U3b, U4; W4 needs W2, W3. Disjoint (insights vs web) |
 | 4 | U6 | Needs U0 (same `http.py`) and U5; owns `access.py`, `test_access.py` |
 
 Shared files and their single owner: `insights/adapters/http.py` U0 then U6 (ordered); `proc_or/contract.py`
-U1; `insights/contract.py` U2; `app/access.py`, `app/tests/test_access.py` U6; `web/messages/*.json` W1;
+U1; `insights/contract.py` U2; `app/access.py`, `app/tests/test_access.py` U6; `web/messages/*.json` W1b;
 `page.tsx` W4. Not touched: `app/api.py` (the insights router is already included, `app/api.py:26`, `:82-86`),
 `app/worker.py` (in use by the parallel #35 build), `pyproject.toml`, `package.json`, any migration folder.
 
@@ -675,9 +803,14 @@ U1; `insights/contract.py` U2; `app/access.py`, `app/tests/test_access.py` U6; `
   `pytest -q`. From `web/`: `npx vitest run`, `npm run typecheck`, `npm run build`.
 - No test needs AFI data: lots come from the existing `lot(...)` builders and `InMemoryRepository`; the
   session-wide synthetic dataset (`platform/conftest.py`) is unaffected. No `afi_data` test is added.
-- Monte Carlo tests fix `seed=42` and lower `n_runs` (500) for speed; assertions are on labels, counts,
-  `None`-ness and orderings, plus equality across two runs, never on a hard-coded date that a change of
-  bootstrap would move.
+- Monte Carlo tests fix `seed=42`. The forecast's values are checked against U1's hand-computed oracle
+  (two-valued bootstrap, fixed signature delay, no session calendars), whose expected dates follow from
+  `simulate.py` by arithmetic and whose quantile-of-maximum case separates the specified method from the
+  tempting wrong one. Other forecast tests assert labels, counts, `None`-ness and equality across runs.
+- Metric tests compare against literals worked out by hand from small fixtures, plus a direct
+  comprehension for the done-when; neither calls `ask_metrics`.
+- Parser tests cover the ruling's leftover cases in both languages ("retard de paiement", "en retard à
+  Paris", "بباريس") and the Arabic acceptance question as written.
 - Manual / browser: the forecast table and the ask box in fr and ar at narrow width (RTL), and a non-risk
   role (`evaluation_member`) seeing "restricted".
 
@@ -691,11 +824,15 @@ U1; `insights/contract.py` U2; `app/access.py`, `app/tests/test_access.py` U6; `
 - One tender with several lots (tenders vs lots counts).
 - A governorate known but with no lot (answers 0); an unknown governorate in French and Arabic (list, no
   number); two governorates (ambiguous); a lot whose governorate text resolves to nothing (never counted).
-- Arabic proclitic `بصفاقس`; uppercase or accented French; `à ce jour` not taken for a place.
-- A question with no metric word; a risk metric asked by a non-risk reader; a mean with no case.
+- Arabic prefixes: `بصفاقس`, `وبالصفاقس`, `المتأخرة` (article kept by `normalize_arabic`); `باجة` kept as
+  written; uppercase or accented French; `à ce jour` consumed as a no-op.
+- Leftovers in both languages: an unknown place in any form (`à Paris`, `في باريس`, `بباريس`), an unrelated
+  qualifier (`de paiement`, `في الدفع`), an unrelated noun (`factures`, `montant total`), a negation.
+- A bare lateness word without a tender noun; a tender noun alone; a tender noun with a step.
+- One name matching a governorate and a zone (ambiguous unless a zone or governorate word precedes).
+- A lot with an open status and a `signature_date` (inconsistent, counted, the zone still forecast).
+- A question with no metric phrase; a risk metric asked by a non-risk reader; a mean with no case.
 - A question of 500 vs 501 characters; whitespace only.
-- Known limitation: an unknown Arabic place attached with a proclitic and no `في` / `ولاية` (`بباريس`) is not
-  detected; the answer then states its applied filters (no governorate), so the reader sees no place was used.
 
 ## Project rules
 
@@ -731,17 +868,22 @@ U1; `insights/contract.py` U2; `app/access.py`, `app/tests/test_access.py` U6; `
 
 - Non-blocking: **`late_tenders` visibility.** Assumed visible to every dashboard reader because it is the
   observed J120 expiry already shown on the dashboard; `near_j120_lots` and the forecast are gated. If the
-  ruling's "J120" is meant to cover expiry too, add `late_tenders` to the risk set (one line in
-  `ask_metrics.CATALOGUE`, one test changes).
+  ruling's "J120" is meant to cover expiry too, set `risk=True` on `late_tenders` in
+  `ask_catalogue.CATALOGUE` (one line, two tests change).
 - Non-blocking: **French zone names.** No list of AFI zones exists in French or Arabic; zones are matched
   against the Arabic values in the data, and French zone questions resolve only through `ZONE_ALIASES`,
   shipped empty. Governorates are fully covered in both languages. Filling the aliases needs a validated
   list (AFI, or its public zone list).
+- Non-blocking: **Strictness costs some phrasings.** Full coverage refuses any question with a word the
+  vocabulary does not know, so some legitimate wordings will get the metric list instead of a number. That
+  is the ruling's intended trade; the phrase and function-word lists grow with tests, and the evaluation set
+  (tracked under ops) measures the refusal rate.
 - Non-blocking: **Everything is "simulé" on real data**, because AFI has no signature dates (R2). This is the
   rule applied honestly, not a defect.
 - Non-blocking: **Base is red.** PR #253 (a `web/lib/drafts.ts` parse error and two `proc_drafts`
-  migration heads) is open; U0 fixes the two missing insights handlers. The dispatcher fetches again before
-  pushing; if main has fixed `http.py` by then, U0 is dropped on rebase.
+  migration heads) is open; U0 fixes the two missing insights handlers. Checked again at the round 1 rebase:
+  origin/main has no commit after `79e5906` and `http.py` still has only `/dashboard/rassed`, so U0 stays.
+  `/implement-plan` re-checks before running U0.
 - Open blocker issues: none (#77 closed, PR #240 merged into the base).
 
 ## Verification
@@ -768,10 +910,58 @@ U1; `insights/contract.py` U2; `app/access.py`, `app/tests/test_access.py` U6; `
 
 ## Design review
 
-Left for the Codex audit and red team (`gpt-6.1-sol`, effort `max`).
+### Round 1 (Codex `gpt-6.1-sol`, effort `max`)
 
-- **Audit verdict:**
-- **Red team verdict:**
-- **Raised and fixed:**
-- **Raised and rejected:**
-- **Could not be checked:**
+- **Audit verdict:** DO NOT IMPLEMENT ("the parser specification permits unsupported questions to receive
+  numbers and fails its required Arabic example").
+- **Red team verdict:** DO NOT IMPLEMENT ("the parser can answer a different question with a number").
+- **Binding ruling after round 1** (posted on the issue): answer only when every content word is accounted
+  for; metrics by phrase, not keyword; Arabic prefixes normalized and the acceptance question matched as
+  written; unknown places refused in every form and ambiguous places never guessed; independent hand-computed
+  oracles; bad data never crashes the forecast; mechanical fixes as raised.
+
+**Raised and fixed**
+
+- *Unknown places silently widen the answer* (audit blocker, red team major). The plan accepted `بباريس`
+  going undetected and relied on showing the applied filters. Now the full-coverage rule refuses any
+  leftover token, attached prefixes included (`not_understood` / `unknown_place`, no number), and the known
+  limitation is removed. Tests: U3b `test_unknown_place_arabic_attached`, U5
+  `test_leftovers_get_the_list_and_no_number`, U6 `test_unknown_place_over_http_has_no_value`.
+- *A keyword selects an unrelated metric* (audit blocker on "factures en retard", red team blocker on
+  "montant total ... en retard"). Metrics are now recognised only by phrases stored next to their
+  definitions (`ask_catalogue.PHRASES`), metric precedence is gone (two phrases are `ambiguous`), and the
+  extra words are leftovers. Tests: U3b `test_invoices_late_is_leftover`, `test_amount_question_is_leftover`,
+  `test_bare_late_word_is_not_a_metric`, `test_late_payment_is_not_understood_fr` / `_ar`.
+- *The Arabic acceptance question cannot match* (both, major): `normalize_arabic` keeps `ال`, and prefix
+  handling covered places only. Now every token is matched through prefix variants (`ال`, `في`, `و`, `ف`,
+  `ب`, `ل`, `ك`, `لل`) defined in `ask_text` (U2), as written first. Tests: U2
+  `test_arabic_acceptance_tokens`, U3b `test_arabic_acceptance_question_as_written`, U5 and U6 done-when.
+- *An inconsistent status crashes the whole forecast* (red team major, reproduced): an open lot with ordered
+  dates through `signature_date` passed R1 and `simulate_lot` returned empty `days`. New skip reason
+  `inconsistent`, the result is checked before use (R1b), and the zone is still forecast. Tests: U1
+  `test_open_status_with_signature_date_is_not_forecast_and_zone_still_forecast`, U4
+  `test_bad_lot_counted_and_zone_still_forecast`.
+- *Fixtures lose their locations* (audit major, reproduced): `list_tenders` overwrites `zone` and
+  `governorate` (`proc_contracts/service.py:379-396`). Tests that go through the repository now set places
+  through `object` text markers or `repo.add_location(...)`; note in U4, U5, U6.
+- *Calculation tests lack independent oracles* (audit major): the "group P50 >= lot P50" invariant would pass
+  a max-of-quantiles implementation. U1 now has a hand-computed oracle (`as_of + 8` / `as_of + 28`) whose
+  two-lot case gives P10 `as_of + 28` only for the quantile of the run maximum; U4 and U5 reuse it. Metric
+  tests use hand-worked literals, and `test_open_tenders_hand_count` was added.
+- *W1 touched six files* (audit minor): split into W1a (libs, tests) and W1b (messages).
+- *Ambiguous places* (ruling 4): the earlier "the governorate wins" tie-break was a guess; a span matching two
+  entries is now `ambiguous` unless the person's own word (`zone`, `gouvernorat`, `منطقة`, `ولاية`) decides.
+
+**Raised and rejected**
+
+- None. The plan's earlier position, that displaying the applied filters made an undetected place
+  acceptable, was withdrawn rather than defended: it lets a number answer a question that was not asked.
+
+**Could not be checked**
+
+- Both runs: new code, routes, UI, browser and Docker behaviour (not built). The full suite was not run
+  because its setup writes synthetic files and may migrate a database; the audit ran focused existing tests
+  and `lint-imports` with the conftest disabled, both passing, and found no same-wave file overlap.
+- Not re-audited yet: the revised parser rules and the oracle arithmetic (the planner derived the oracle
+  from `simulate.py:70-124` and `simulate.py:24-26`; U1 must confirm it against the code, never by printing
+  the output and copying it).
