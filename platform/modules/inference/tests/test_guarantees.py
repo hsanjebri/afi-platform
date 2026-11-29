@@ -7,6 +7,7 @@ import time
 import traceback
 
 import pytest
+import yaml
 from pydantic import ValidationError
 
 from modules.inference.cache import BoundedCache, MemoryCache
@@ -26,6 +27,8 @@ from modules.inference.contract import (
 )
 from modules.inference.meter import AsyncMeter, SqlSink
 from modules.inference.runtime import shutdown, use_runtime
+from modules.inference.registry import REGISTRY_FILE
+from modules.inference.tests.anthropic_fixtures import anthropic_handler
 from modules.inference.tests.fake_http_server import (
     Close,
     FakeHTTPServer,
@@ -193,6 +196,48 @@ def test_unconfigured_provider_makes_no_network_request(world):
             generate(gen("proc.only_luna"))
     assert audit.events == [] and resolutions == [] and server.request_count() == 0
     assert [r.error_kind for r in world.rows(rt) if r.outcome == "failed"] == ["not_configured"]
+
+
+@pytest.mark.parametrize("task,provider", [("proc.only_anthropic", "anthropic"), ("proc.only_openai", "openai")])
+@pytest.mark.parametrize("shape", ["no_url_no_key", "key_without_url", "url_without_key"])
+def test_unconfigured_fallback_provider_makes_no_network_request(world, task, provider, shape):
+    server = world.server(anthropic_handler({}) if provider == "anthropic" else OK)
+    servers = {} if shape in ("no_url_no_key", "key_without_url") else {provider: server}
+    rt = world.runtime(servers, api_key=None if shape != "key_without_url" else FAKE_KEY, real_adapters=True)
+    with use_runtime(rt), NetworkAudit() as audit:
+        with pytest.raises(NoModelAvailable):
+            generate(gen(task))
+    assert audit.events == []  # no name resolved, no socket opened
+    assert server.request_count() == 0
+    assert [r.error_kind for r in world.rows(rt) if r.outcome == "failed"] == ["not_configured"]
+
+
+def test_confidential_call_on_anthropic_is_blocked_before_any_request(world):
+    claude = world.server(anthropic_handler({}))
+    rt = world.runtime({"anthropic": claude}, real_adapters=True)
+    with use_runtime(rt), NetworkAudit() as audit:
+        for level in ("confidential", "personal", None):
+            with pytest.raises(PolicyBlocked):
+                generate(gen("proc.only_anthropic", level=level))
+        with pytest.raises(PolicyBlocked):
+            list(stream(gen("proc.stream_anthropic", level="confidential")))
+    assert claude.request_count() == 0 and audit.connects_to(claude.port) == []
+    assert connects(audit) == []
+    assert [r.outcome for r in world.rows(rt)] == ["blocked"] * 4
+    # control: a public call goes through the same runtime to the same server
+    with use_runtime(rt):
+        assert generate(gen("proc.only_anthropic")).usage.model == "anthropic.chat"
+    assert claude.request_count() == 1
+
+
+def test_confidential_call_on_openai_is_blocked_before_any_request(world):
+    server = world.server()
+    rt = world.runtime({"openai": server.url + "/v1"}, real_adapters=True)
+    with use_runtime(rt), NetworkAudit() as audit:
+        for level in ("confidential", "personal", None):
+            with pytest.raises(PolicyBlocked):
+                generate(gen("proc.only_openai", level=level))
+    assert server.request_count() == 0 and connects(audit) == []
 
 
 # -- G2 ---------------------------------------------------------------------------------------------
@@ -596,6 +641,61 @@ def test_task_changes_model_by_configuration_only(world, tmp_path):
             served[primary] = generate(request).usage.model
     assert served == {"lunaroute.chat": "lunaroute.chat", "lunaroute.chat2": "lunaroute.chat2"}
     assert [r.json["model"] for r in luna.requests] == ["luna-chat", "luna-chat-2"]
+    # a third primary on another provider with another wire shape: the same request, the same one-line change
+    claude = world.server(anthropic_handler({"*": "reply:from-anthropic"}))
+    rt = world.runtime({"lunaroute": luna, "anthropic": claude}, registry=write_standard_registry(
+        tmp_path, primary="anthropic.chat", name="anthropic.chat"))
+    with use_runtime(rt):
+        reply = generate(request)
+    assert (reply.text, reply.usage.model, reply.usage.provider) == ("from-anthropic", "anthropic.chat", "anthropic")
+    assert [r.path for r in claude.requests] == ["/v1/messages"]  # the Messages path, not /chat/completions
+    assert claude.requests[0].json["model"] == "claude-chat"
+    assert claude.requests[0].headers["x-api-key"] == FAKE_KEY and "authorization" not in claude.requests[0].headers
+    assert luna.request_count() == 2  # the Anthropic call did not touch the first server
+
+
+def _shipped_registry_with(tmp_path, *, enable: str, task: str, model: str):
+    """A copy of the shipped registry with one model switched on and one task line pointed at it."""
+    shipped = yaml.safe_load(REGISTRY_FILE.read_text(encoding="utf-8"))
+    raw = yaml.safe_load(REGISTRY_FILE.read_text(encoding="utf-8"))
+    for entry in raw["models"]:
+        if entry["id"] == enable:
+            entry["enabled"] = True
+    for entry in raw["tasks"]:
+        if entry["task"] == task:
+            entry["model"] = model
+    assert [t for t, u in zip(shipped["tasks"], raw["tasks"], strict=True) if t != u] == [
+        next(t for t in shipped["tasks"] if t["task"] == task)]  # the only task line that differs
+    path = tmp_path / f"{enable}.yaml"
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    return path
+
+
+def test_one_line_switch_to_openai_through_build_runtime(world, tmp_path):
+    openai = world.server(openai_handler({"*": "reply:from-openai"}))
+    registry = _shipped_registry_with(tmp_path, enable="openai.chat", task="proc.summarise", model="openai.chat")
+    # the runtime builds its own adapters and client from the settings: no code and no injected adapter
+    rt = world.runtime({"openai": openai.url + "/v1"}, registry=registry, real_adapters=True)
+    with use_runtime(rt):
+        reply = generate(gen("proc.summarise"))
+    assert (reply.text, reply.usage.model, reply.usage.provider) == ("from-openai", "openai.chat", "openai")
+    (sent,) = openai.requests
+    assert sent.path == "/v1/chat/completions" and sent.json["model"] == "to-confirm-openai-chat"
+    assert sent.headers["authorization"] == f"Bearer {FAKE_KEY}"
+
+
+def test_one_line_switch_to_anthropic_through_build_runtime(world, tmp_path):
+    claude = world.server(anthropic_handler({"*": "reply:from-anthropic"}))
+    registry = _shipped_registry_with(tmp_path, enable="anthropic.chat", task="proc.summarise",
+                                      model="anthropic.chat")
+    rt = world.runtime({"anthropic": claude}, registry=registry, real_adapters=True)
+    with use_runtime(rt):
+        reply = generate(gen("proc.summarise"))
+        streamed = list(stream(gen("proc.summarise")))
+    assert (reply.text, reply.usage.model) == ("from-anthropic", "anthropic.chat")
+    assert "".join(c.text for c in streamed if hasattr(c, "text")) == "from-anthropic"
+    assert [r.path for r in claude.requests] == ["/v1/messages", "/v1/messages"]
+    assert claude.requests[0].json["model"] == "to-confirm-anthropic-chat"
 
 
 # -- the cache stays out of the way of a refused call, and is used for a cacheable one ----------------

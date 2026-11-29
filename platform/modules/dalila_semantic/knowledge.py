@@ -48,7 +48,8 @@ def search_knowledge(question: str, *, k: int = 5, ports: Ports) -> KnowledgeRes
             return _failed(reasons, "query_refused")
         per_collection.append([
             KnowledgePassage(collection=hit.collection, document_id=hit.document_id, source=hit.source,
-                             title=hit.title, excerpt=hit.excerpt, citation=dict(hit.citation))
+                             title=hit.title, excerpt=hit.excerpt, citation=dict(hit.citation),
+                             level=hit.level)
             for hit in hits
         ])
 

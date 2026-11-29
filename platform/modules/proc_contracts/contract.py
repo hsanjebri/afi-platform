@@ -1,9 +1,11 @@
-"""proc_contracts public contract: tender lots, annual plan items, life-cycle events, alerts."""
+"""proc_contracts public contract: tender lots, annual plan items, life-cycle events, the nine-phase contract
+record, alerts."""
 from collections.abc import Sequence
 from datetime import date, datetime
-from typing import TYPE_CHECKING, Any, Literal, Protocol
+from decimal import Decimal
+from typing import TYPE_CHECKING, Annotated, Any, Literal, Protocol, Union
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 from kernel.health import ModuleHealth
 from modules.audit.contract import ActorKind
@@ -146,12 +148,14 @@ class ReplaceReport(BaseModel):
     reapplied_steps: int = 0         # recorded step dates put back on the imported lots
     conflicts: list[StepConflict] = []
     orphan_events: list[str] = []    # lots with recorded steps that are absent from the import
+    orphan_entries: list[str] = []   # lots with contract record entries (#56) that are absent from the import
 
 
 def replace_all(lots: list[TenderLot], plan: list[PlanItem]) -> ReplaceReport:
     """Replace every lot and plan item in the database. Step dates recorded by people (life-cycle
     events) are put back on the imported lots first: a recorded date wins over the file, and every
-    difference is reported. The events themselves are never deleted (#65)."""
+    difference is reported. The events themselves are never deleted (#65), nor are the contract record entries
+    (#56): a lot that disappears or shifts is reported and its entries stay."""
     from modules.proc_contracts import service
     return service.replace_all(lots, plan)
 
@@ -207,6 +211,167 @@ def list_events(lot_id: str | None = None) -> list[RecordedEvent]:
     return service.list_events(lot_id)
 
 
+# ---- the nine-phase contract record (#56): from the plan line to final settlement ------------
+# Everything here records a fact that already happened; nothing is approved, paid, released, sent or signed.
+Phase = Literal["planning", "bids", "committee_sessions", "contract", "service_orders",
+                "payment_statements", "amendments", "acceptances", "guarantees"]
+PHASES: tuple[Phase, ...] = ("planning", "bids", "committee_sessions", "contract", "service_orders",
+                             "payment_statements", "amendments", "acceptances", "guarantees")  # to_confirm: D6
+OPTIONAL_PHASES: frozenset[Phase] = frozenset({"amendments"})   # a contract with no amendment is complete
+ContractStage = Literal["not_planned", "planned", "tendering", "awarded", "signed", "in_execution",
+                        "provisionally_accepted", "finally_accepted", "settled"]
+EntryLabel = Literal["recorded", "simulé"]
+Money = Annotated[Decimal, Field(max_digits=18, decimal_places=3)]   # TND: three decimals, never a float
+NOTE_MAX = 500
+
+
+class EntryRejected(ValueError):
+    """The entry breaks a rule (not confirmed, future date, unknown lot, duplicate...). Nothing was written."""
+
+
+class _EntryBase(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    lot_id: str
+    on: date
+    recorded_by: str                 # the person who records
+    confirmed: bool = False          # must be True: records a fact, decides nothing (BF18)
+    correction: bool = False         # True to replace an entry already recorded (note required)
+    corrects: int | None = None      # id of the entry replaced; required with correction=True
+    note: str | None = None
+    label: EntryLabel = "recorded"   # "simulé" only for labelled sample data, never from the HTTP route
+
+
+class BidReceived(_EntryBase):
+    kind: Literal["bid"] = "bid"
+    bidder: str
+    amount_excl_vat: Money = Field(gt=0)
+
+
+class CommitteeSessionEntry(_EntryBase):
+    kind: Literal["committee_session"] = "committee_session"
+    body: Literal["opening", "evaluation", "purchasing_commission", "markets_commission", "board"]
+    number: str | None = None
+    opinion: Literal["favourable", "unfavourable", "reserved"] | None = None
+
+
+class ServiceOrder(_EntryBase):
+    kind: Literal["service_order"] = "service_order"
+    order: Literal["start", "stop", "resume"]
+    number: str | None = None
+
+
+class PaymentStatement(_EntryBase):
+    kind: Literal["payment_statement"] = "payment_statement"
+    statement: Literal["advance", "interim", "final"]
+    number: int = Field(ge=1)
+    amount_excl_vat: Money = Field(gt=0)
+
+
+class Amendment(_EntryBase):
+    kind: Literal["amendment"] = "amendment"
+    number: int = Field(ge=1)
+    amount_delta: Money = Decimal("0")      # may be negative
+    days_delta: int = 0                     # may be negative
+
+
+class Acceptance(_EntryBase):
+    kind: Literal["acceptance"] = "acceptance"
+    acceptance: Literal["provisional", "final"]
+    with_reserves: bool = False
+
+
+class GuaranteeLodged(_EntryBase):
+    kind: Literal["guarantee"] = "guarantee"
+    guarantee: Literal["bid", "performance", "retention", "advance"]
+    amount: Money = Field(gt=0)
+    reference: str | None = None
+
+
+class GuaranteeReleased(_EntryBase):
+    """The accountant released a guarantee: recorded after the fact, never ordered from here."""
+    kind: Literal["guarantee_release"] = "guarantee_release"
+    of_entry: int                            # id of the GuaranteeLodged entry
+
+
+RecordEntry = Annotated[Union[BidReceived, CommitteeSessionEntry, ServiceOrder, PaymentStatement, Amendment,
+                              Acceptance, GuaranteeLodged, GuaranteeReleased], Field(discriminator="kind")]
+
+
+class RecordedEntry(BaseModel):
+    id: int | None = None
+    entry: RecordEntry
+    n: int                                   # tender number when recorded (D5)
+    lot_label: str | None                    # lot label as written by AFI when recorded (D5)
+    phase: Phase
+    trigger: str | None                      # rules_draft.yaml trigger name (#76); None when none
+    recorded_at: datetime
+    superseded_by: int | None = None         # filled on read, never stored
+    flags: list[str] = []
+
+
+class PhaseStatus(BaseModel):
+    phase: Phase
+    covered: bool
+    source: Literal["plan_link", "import", "recorded", "none"]
+    entries: int                             # current entries of this phase
+
+
+class PlanLine(BaseModel):
+    plan_n: int | None
+    status: Literal["confirmed", "proposed", "unmatched"]
+    object: str | None = None
+
+
+class ContractRecord(BaseModel):
+    lot_id: str
+    n: int
+    plan_line: PlanLine
+    stage: ContractStage
+    phases: list[PhaseStatus]               # the nine, in PHASES order
+    missing_phases: list[Phase]             # not covered, optional ones excluded, up to the stage reached
+    timeline: list[RecordedEntry]           # current entries (corrected ones left out), by date then id
+    lifecycle: list[RecordedEvent]          # the steps already recorded (signature included)
+    original_amount: Decimal | None         # amount_tnd of the lot, to the millime
+    current_amount: Decimal | None          # original + amendments
+    total_paid: Decimal                     # sum of the statements
+    contract_days: int | None
+    current_days: int | None                # contract_days + amendments
+    outstanding_guarantees: Decimal         # lodged and not released
+    flags: list[str]
+    simulated: bool                         # True as soon as one entry is « simulé »
+
+
+# rules_draft.yaml trigger each entry starts (#76 plugs the deadlines in; nothing is activated here)
+ENTRY_TRIGGERS: dict[tuple[str, str | None], str] = {
+    ("payment_statement", "interim"): "provisional_statement_received",
+    ("payment_statement", "final"): "provisional_statement_received",   # to_confirm
+    ("acceptance", "provisional"): "acceptance",
+    ("acceptance", "final"): "final_acceptance",
+}
+
+
+def record_entry(entry: RecordEntry, *, session: SessionRef | None = None,
+                 actor_kind: ActorKind = "user") -> RecordedEntry:
+    """Record a completed fact of the contract (bid received, session held, statement received...).
+    Append-only and audited; nothing is sent and nothing is approved. Raises EntryRejected or ReadOnlyStore."""
+    from modules.proc_contracts import service
+    return service.record_entry(entry, session=session, actor_kind=actor_kind)
+
+
+def list_entries(lot_id: str | None = None) -> list[RecordedEntry]:
+    """Every entry, oldest first, corrected ones included (`superseded_by` says which)."""
+    from modules.proc_contracts import service
+    return service.list_entries(lot_id)
+
+
+def contract_record(lot_id: str, as_of: date | None = None) -> ContractRecord:
+    """The full record of one lot, from its plan line to final settlement, as known on `as_of`.
+    Read-only. Raises EntryRejected("lot inconnu") when the lot does not exist."""
+    from modules.proc_contracts import service
+    return service.contract_record(lot_id, as_of)
+
+
 # ---- tender location: zone, governorate, directorate (#51) -----------------
 class LocationRejected(ValueError):
     """The location change breaks a rule (not confirmed, unknown tender, nothing set...). Nothing was written."""
@@ -248,6 +413,100 @@ def location_history(n: int) -> list[TenderLocation]:
     """Every validation of tender n, oldest first (empty when never validated)."""
     from modules.proc_contracts import service
     return service.location_history(n)
+
+
+# ---- the nine phases of the specification (#68) ---------------------------------
+# Planning (plan_items) and the award chain (STEPS, lifecycle_events) are upstream and already stored. The nine
+# phases are the offers and the committee sessions (here), then the seven phases of the contract's life, which
+# proc_execution owns (its contract.POST_AWARD_PHASES).
+SPEC_PHASES = ("bids", "committee_sessions", "contract", "service_orders", "payment_statements",
+               "amendments", "acceptances", "guarantees", "final_settlement")
+PRE_AWARD_PHASES: dict[str, str] = {"bids": "bids", "committee_sessions": "committee_sessions"}   # phase -> table
+BIDDER_REF_PATTERN = r"^[A-Za-z0-9._-]{1,32}$"   # an opaque offer code: never a company or person name, CIN or RNE
+MAX_PHASE_NOTE_LENGTH = 2000
+CommitteeBody = Literal["opening", "evaluation", "purchasing", "markets_commission", "board"]
+
+
+class PhaseRejected(ValueError):
+    """The record breaks a rule (not confirmed, future date, unknown lot...). French message, nothing was written."""
+
+
+class BidRecord(BaseModel):
+    """What a person submits for one offer received on a lot. The agent prepares, a human decides (BF18)."""
+    lot_id: str
+    bidder_ref: str = Field(pattern=BIDDER_REF_PATTERN)
+    received_on: date
+    amount_tnd: Decimal | None = Field(None, gt=0, max_digits=14, decimal_places=3)
+    recorded_by: str
+    confirmed: bool = False          # must be True
+    note: str | None = Field(None, max_length=MAX_PHASE_NOTE_LENGTH)
+
+
+class Bid(BaseModel):
+    """A stored offer. Confidential by nature: it is never read by an agent or sent to a model."""
+    id: int | None = None
+    lot_id: str
+    bidder_ref: str
+    received_on: date
+    amount_tnd: Decimal | None
+    recorded_by: str
+    recorded_at: datetime
+    note: str | None
+    confidential: Literal[True] = True
+
+
+class CommitteeSessionRecord(BaseModel):
+    """What a person submits for one session of a committee (opening, evaluation, purchasing, markets, board)."""
+    body: CommitteeBody
+    number: str = Field(min_length=1, max_length=64)
+    held_on: date
+    lot_ids: list[str] = Field(min_length=1)
+    recorded_by: str
+    confirmed: bool = False          # must be True
+    note: str | None = Field(None, max_length=MAX_PHASE_NOTE_LENGTH)
+
+
+class CommitteeSession(BaseModel):
+    id: int | None = None
+    body: CommitteeBody
+    number: str
+    held_on: date
+    lot_ids: list[str]
+    recorded_by: str
+    recorded_at: datetime
+    note: str | None
+
+
+def record_bid(record: BidRecord, *, session: SessionRef | None = None, actor_kind: ActorKind = "user") -> Bid:
+    """Store one offer received on a lot, confirmed by a named person, with an audit entry that carries no
+    offer data. Raises PhaseRejected or ReadOnlyStore."""
+    from modules.proc_contracts import service
+    return service.record_bid(record, session=session, actor_kind=actor_kind)
+
+
+def list_bids(lot_id: str) -> list[Bid]:
+    """The offers of one lot, oldest first. `lot_id` is required: there is no listing of every offer."""
+    from modules.proc_contracts import service
+    return service.list_bids(lot_id)
+
+
+def record_committee_session(record: CommitteeSessionRecord, *, session: SessionRef | None = None,
+                             actor_kind: ActorKind = "user") -> CommitteeSession:
+    """Store one committee session with the lots it examined. Raises PhaseRejected or ReadOnlyStore."""
+    from modules.proc_contracts import service
+    return service.record_committee_session(record, session=session, actor_kind=actor_kind)
+
+
+def list_committee_sessions(lot_id: str | None = None) -> list[CommitteeSession]:
+    """Sessions oldest first, only those that examined `lot_id` when it is given."""
+    from modules.proc_contracts import service
+    return service.list_committee_sessions(lot_id)
+
+
+def phase_tables() -> dict[str, str]:
+    """{phase: "proc_contracts.<table>"} for the phases this module owns, read from the declared tables."""
+    from modules.proc_contracts.adapters import sql
+    return {phase: sql.metadata.tables[f"{SCHEMA}.{table}"].fullname for phase, table in PRE_AWARD_PHASES.items()}
 
 
 # ---- annual plan vs tracking table (#52) --------------------------------------
@@ -564,3 +823,23 @@ def snapshot_as_of(lots: list[TenderLot], as_of: date) -> list[TenderLot]:
     status and derived fields recomputed (backtests without look-ahead). Pure."""
     from modules.proc_contracts import service
     return service.snapshot_as_of(lots, as_of)
+
+
+# ---- plan lookup for a purchase not yet tracked (#161) --------------------------
+class PlanLineCheck(BaseModel):
+    """Is a purchase being prepared in the annual plan? Read only, internal; computed by code from the plan."""
+    status: Literal["found", "not_found", "to_decide", "plan_not_loaded"]
+    reason: Literal["matched", "no_line_of_this_kind", "below_similarity", "several_close_lines", "plan_empty"] | None = None
+    plan_n: int | None = None
+    plan_label: str | None = None
+    score: float | None = None
+    amount_gap: float | None = None   # |log(estimate / plan estimate)|, as plan_matching.amount_gap; None when unknown
+    label: Literal["internal"] = "internal"
+
+
+def find_plan_line(object_text: str, nature: str, estimate_ttc: Decimal | None = None) -> PlanLineCheck:
+    """Look the purchase up in the annual plan: found, not found, several close lines, or plan not loaded.
+
+    The estimate (confidential) is only compared with the plan's own estimates and never stored."""
+    from modules.proc_contracts import service
+    return service.find_plan_line(object_text, nature, estimate_ttc)

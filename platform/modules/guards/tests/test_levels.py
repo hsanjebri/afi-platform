@@ -98,3 +98,43 @@ def test_levels_module_imports_no_model():
     assert imported
     for name in imported:
         assert name.split(".")[0] in stdlib or name == "kernel.data_levels", name
+
+
+def test_record_entry_bidder_and_amounts_are_confidential():
+    for field in ("bidder", "amount_excl_vat", "amount", "amount_delta", "opinion", "note", "reference"):
+        assert label_field("record_entry", field) == "confidential", field
+    assert label_fields("record_entry", ["kind", "on", "bidder"]) == "confidential"
+    assert label_fields("record_entry", ["kind", "on", "number"]) == "internal"
+
+
+def test_record_entry_recorded_by_is_personal():
+    assert label_field("record_entry", "recorded_by") == "personal"
+    assert label_fields("record_entry", ["kind", "amount", "recorded_by"]) == "personal"
+
+
+def test_record_entry_unknown_field_is_confidential():
+    assert label_field("record_entry", "bank_account") == "confidential"
+    assert label_field("record_entry", "Bidder") == "confidential"
+    assert label_fields("record_entry", ["kind", "bank_account"]) == "confidential"
+    from modules.guards import contract
+    assert "bank_account" not in contract.known_fields("record_entry")   # fail closed, and visibly so
+
+
+def test_contract_record_amounts_are_confidential():
+    for field in ("original_amount", "current_amount", "total_paid", "outstanding_guarantees"):
+        assert label_field("contract_record", field) == "confidential", field
+    assert label_field("contract_record", "stage") == "internal"
+    assert label_field("contract_record", "contract_days") == "internal"
+    # the timeline and the lifecycle carry whole entries: bidders, amounts, the name of who recorded
+    assert label_field("contract_record", "timeline") == "personal"
+    assert label_field("contract_record", "lifecycle") == "personal"
+
+
+def test_known_fields_lists_explicit_entries_only():
+    from modules.guards import contract
+    fields = contract.known_fields("record_entry")
+    assert {"bidder", "recorded_by", "on"} <= fields
+    assert "bank_account" not in fields
+    assert fields == frozenset(FIELD_LEVELS["record_entry"])
+    assert contract.known_fields("unknown_record") == frozenset()
+    assert contract.known_fields("Record_Entry") == frozenset()

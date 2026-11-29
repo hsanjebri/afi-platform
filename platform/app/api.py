@@ -12,6 +12,8 @@ from app import readiness
 from app.access import enforce_access
 from app.bus import connected
 from kernel.health import ModuleHealth
+from kernel.telemetry import configure_telemetry
+from kernel.telemetry.asgi import TelemetryMiddleware, fastapi_kwargs
 from modules.audit.adapters.http import router as audit_router
 from modules.dalila_activities.adapters.http import router as activities_router
 from modules.dalila_conversation.adapters.http import router as dalila_conversation_router
@@ -21,6 +23,7 @@ from modules.dalila_widget.adapters.http import router as widget_router
 from modules.identity import contract as identity
 from modules.identity.adapters.http import redacted_validation_error
 from modules.identity.adapters.http import router as identity_router
+from modules.inference.adapters.http import router as inference_router
 from modules.insights.adapters.http import router as insights_router
 from modules.proc_assistant.adapters.http import router as assistant_router
 from modules.proc_conversation.adapters.http import router as conversation_router
@@ -30,6 +33,7 @@ from modules.proc_drafts.adapters.http import router as drafts_router
 from modules.proc_execution.adapters.http import router as execution_router
 from modules.proc_legal.adapters.http import router as legal_router
 from modules.proc_or.adapters.http import router as or_router
+from modules.proc_preparation.adapters.http import router as preparation_router
 from modules.proc_rules.adapters.http import router as rules_router
 from modules.proc_watch.adapters.http import router as watch_router
 from modules.dalila_study.adapters.http import router as study_router
@@ -63,6 +67,7 @@ log = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    configure_telemetry("api")  # after the server built its own logging config
     log.info("Super administrateur: %s", identity.ensure_super_admin())  # SeedRefused stops the start
     with connected("api", consume=True):
         yield
@@ -70,14 +75,15 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(title="AFI platform API", version="0.1.0", lifespan=lifespan,
               description="Dalila and Rassed. Computations only: humans decide (BF18).",
-              dependencies=[Depends(enforce_access)])
+              dependencies=[Depends(enforce_access)], **fastapi_kwargs())
+app.add_middleware(TelemetryMiddleware, service="api")
 app.add_exception_handler(RequestValidationError, redacted_validation_error)
 # the guard is attached again on each router: it runs once per request whatever FastAPI does with app-level dependencies
 for _router in (identity_router, contracts_router, or_router, rules_router, audit_router, drafts_router,
                 execution_router, legal_router, assistant_router, insights_router, watch_router,
-                dalila_sources_router, legal_assistant_router, study_router,
+                dalila_sources_router, legal_assistant_router, study_router, preparation_router,
                 activities_router, conversation_router, dalila_conversation_router,
-                dalila_map_router, widget_router, voice_router):
+                dalila_map_router, widget_router, voice_router, inference_router):
     app.include_router(_router, dependencies=[Depends(enforce_access)])
 
 

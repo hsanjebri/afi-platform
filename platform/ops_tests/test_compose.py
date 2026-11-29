@@ -13,6 +13,8 @@ COMPOSE_FILE = REPO / "docker-compose.yml"
 
 LONG_RUNNING = ["postgres", "redis", "fuseki", "api", "worker", "voice", "web"]
 ONE_SHOT = ["migrate", "load"]
+OPT_IN = {"jaeger": ["observability"]}
+JAEGER_IMAGE = "docker.io/jaegertracing/jaeger:2.1.0@sha256:778b0f45d1cb4f94abcfdb86e5ad83155e16c0bce86d5fc2b6bb1cbd5b7386bc"
 HEALTH_KEYS = ("test", "interval", "timeout", "retries", "start_period")
 TAG = "${AFI_IMAGE_TAG:-dev}"
 DIGEST = re.compile(r"@sha256:[0-9a-f]{64}$")
@@ -69,7 +71,7 @@ def check_one_shot(compose: dict) -> list[str]:
         if service.get("ports"):
             problems.append(f"{name}: publishes ports")
     for name, service in services(compose).items():
-        if name not in ONE_SHOT and name not in LONG_RUNNING:
+        if name not in ONE_SHOT and name not in LONG_RUNNING and name not in OPT_IN:
             problems.append(f"{name}: unknown service")
         if name in LONG_RUNNING and (service.get("healthcheck") or {}).get("disable"):
             problems.append(f"{name}: long-running service disables its check")
@@ -189,8 +191,26 @@ def check_load(compose: dict) -> list[str]:
     if load.get("command") not in ([], None):
         problems.append("load: command is not empty, so arguments would not append to the entrypoint")
     for name, service in services(compose).items():
-        if name != "load" and service.get("profiles"):
+        if name != "load" and name not in OPT_IN and service.get("profiles"):
             problems.append(f"{name}: has a profile")
+    return problems
+
+
+def check_opt_in(compose: dict) -> list[str]:
+    problems = []
+    for name, profiles in OPT_IN.items():
+        service = services(compose).get(name)
+        if service is None:
+            problems.append(f"{name}: missing")
+            continue
+        if service.get("profiles") != profiles:
+            problems.append(f"{name}: profiles are not exactly {profiles}")
+        if name == "jaeger" and service.get("image") != JAEGER_IMAGE:
+            problems.append("jaeger: image is not the pinned jaeger 2.1.0")
+        for other, spec in services(compose).items():
+            depends = spec.get("depends_on") or {}
+            if name in depends:
+                problems.append(f"{other}: depends on the opt-in service {name}")
     return problems
 
 
@@ -260,7 +280,7 @@ def check_ci_defaults(compose: dict) -> list[str]:
 # --- tests: the real file ----------------------------------------------------------------------------------
 
 def test_compose_file_parses(compose):
-    assert set(services(compose)) == set(LONG_RUNNING + ONE_SHOT)
+    assert set(services(compose)) == set(LONG_RUNNING + ONE_SHOT + list(OPT_IN))
 
 
 def test_long_running_services_have_full_healthchecks(compose):
@@ -408,6 +428,20 @@ def test_fuseki_and_postgres_and_ci_checkers_reject_violations():
     assert check_fuseki(mutated(lambda d: d["services"]["fuseki"]["environment"].update(FUSEKI_ADMIN_PASSWORD="admin")))
     assert check_postgres_health(mutated(lambda d: d["services"]["postgres"]["healthcheck"].update(test=["CMD-SHELL", "pg_isready"])))
     assert check_ci_defaults(mutated(lambda d: d["services"]["api"].update(ports=["${AFI_BIND_ADDRESS:-127.0.0.1}:${API_HOST_PORT:-9000}:8000"])))
+
+
+def test_opt_in_services_have_only_their_profile_and_no_dependants(compose):
+    assert check_opt_in(compose) == []
+    assert services(compose)["jaeger"]["profiles"] == ["observability"]
+
+
+def test_opt_in_checker_rejects_a_missing_profile_and_a_dependant():
+    assert check_opt_in(mutated(lambda d: d["services"]["jaeger"].pop("profiles")))
+    assert check_opt_in(mutated(lambda d: d["services"]["jaeger"].update(profiles=["observability", "tools"])))
+    assert check_opt_in(mutated(lambda d: d["services"]["api"]["depends_on"].update(jaeger={"condition": "service_started"})))
+    assert check_opt_in(mutated(lambda d: d["services"]["jaeger"].update(image="docker.io/jaegertracing/jaeger:2.1.0")))
+    assert check_load(mutated(lambda d: d["services"]["api"].update(profiles=["observability"])))
+    assert check_load(mutated(lambda d: d["services"]["load"].update(profiles=["observability"])))
 
 
 def test_networks_isolate_fuseki(compose):

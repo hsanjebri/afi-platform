@@ -12,12 +12,12 @@ from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, Field
 
-from modules.inference.contract import Priority
+from modules.inference.contract import Priority, _PrivateModel
 
 ErrorKind = Literal[
     "not_configured", "not_local", "tls", "connect", "timeout", "deadline", "rate_limited",
     "server", "auth", "client", "quota", "invalid_response", "unexpected",
-    "scan_refused", "guard_refused", "guard_unavailable", "guard_skipped",
+    "scan_refused", "guard_refused", "guard_unavailable", "guard_skipped", "unsupported", "busy",
 ]
 RETRYABLE: frozenset[str] = frozenset({"connect", "timeout", "rate_limited", "server"})
 
@@ -179,5 +179,29 @@ class SpeechAdapter(Protocol):
     def transcribe(self, call: TranscribeCall, budget: Budget) -> TranscribeReply: ...
 
     def speak(self, call: SpeakCall, budget: Budget) -> SpeakReply: ...
+
+    def close(self) -> None: ...
+
+
+class ImageCall(_PrivateModel):
+    model_name: str
+    image: bytes = Field(repr=False)
+    image_sha256: str
+    mime_type: str
+    instruction: str
+    max_tokens: int
+    priority: Priority
+    require_local: bool = True
+    request_options: dict[str, Any] = Field(default_factory=dict)
+
+
+class ImageReply(_PrivateModel):
+    text: str = Field(repr=False)
+    input_tokens: int = Field(0, ge=0)
+    output_tokens: int = Field(0, ge=0)
+
+
+class VisionAdapter(Protocol):
+    def read_image(self, call: ImageCall, budget: Budget) -> ImageReply: ...
 
     def close(self) -> None: ...

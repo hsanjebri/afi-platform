@@ -23,6 +23,7 @@ value; a malformed reply is ``invalid_response``; the model name and usage a rep
 not trusted (the model is the one asked for, a usage that is not a non-negative integer is a
 provider failure). Nothing here decides anything.
 """
+import base64
 import json
 import math
 import time
@@ -40,49 +41,28 @@ from modules.inference.adapters.base import (
     EmbedReply,
     HttpClient,
     HttpResponse,
+    ImageCall,
+    ImageReply,
     ProviderError,
     StreamEvent,
 )
+from modules.inference.adapters.http_wire import (
+    MAX_BODY_BYTES,
+    invalid,
+    sse_data,
+    status_error,
+    token_count,
+)
 
 log = get_logger("inference.http")
-
-MAX_BODY_BYTES = 4_194_304
-MAX_EVENT_BYTES = 1_048_576
-
-
-def _status_error(status: int) -> ProviderError:
-    if status == 401 or status == 403:
-        return ProviderError("auth", status)
-    if status == 408:
-        return ProviderError("timeout", status)
-    if status == 429:
-        return ProviderError("rate_limited", status)
-    if 500 <= status <= 599:
-        return ProviderError("server", status)
-    return ProviderError("client", status)
-
-
-def _invalid(status: int | None = None) -> ProviderError:
-    return ProviderError("invalid_response", status)
-
-
-def _token_count(usage: Any, field: str) -> int:
-    """A missing count is 0; a present one must be a non-negative integer."""
-    if not isinstance(usage, dict) or field not in usage:
-        return 0
-    value = usage[field]
-    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-        raise _invalid()
-    return value
-
 
 def _usage_counts(payload: dict[str, Any]) -> tuple[int, int] | None:
     if "usage" not in payload or payload["usage"] is None:
         return None
     usage = payload["usage"]
     if not isinstance(usage, dict):
-        raise _invalid()
-    return _token_count(usage, "prompt_tokens"), _token_count(usage, "completion_tokens")
+        raise invalid()
+    return token_count(usage, "prompt_tokens"), token_count(usage, "completion_tokens")
 
 
 _RESERVED = frozenset({"model", "messages", "max_tokens", "temperature", "logprobs", "top_logprobs",
@@ -104,16 +84,16 @@ def _parse_logprobs(choice: dict[str, Any]) -> list[dict[str, float]] | None:
     if block is None:
         return None
     if not isinstance(block, dict) or not isinstance(block.get("content"), list):
-        raise _invalid()
+        raise invalid()
     result: list[dict[str, float]] = []
     for token in block["content"]:
         if not isinstance(token, dict) or not isinstance(token.get("top_logprobs"), list):
-            raise _invalid()
+            raise invalid()
         entry: dict[str, float] = {}
         for alt in token["top_logprobs"]:
             if (not isinstance(alt, dict) or not isinstance(alt.get("token"), str)
                     or not _is_number(alt.get("logprob"))):
-                raise _invalid()
+                raise invalid()
             entry[alt["token"]] = float(alt["logprob"])
         result.append(entry)
     return result
@@ -174,7 +154,7 @@ class OpenAICompatAdapter:
         status = response.status
         if not 200 <= status <= 299:
             response.close()
-            error = _status_error(status)
+            error = status_error(status)
             self._log(model_name, status, error.kind, started)
             raise error
         return response
@@ -190,10 +170,10 @@ class OpenAICompatAdapter:
             raise
         except Exception:  # not JSON, not UTF-8, too deep: the reply is never echoed
             self._log(model_name, status, "invalid_response", started)
-            raise _invalid(status) from None
+            raise invalid(status) from None
         if not isinstance(payload, dict):
             self._log(model_name, status, "invalid_response", started)
-            raise _invalid(status)
+            raise invalid(status)
         return payload
 
     # -- operations ------------------------------------------------------------------------
@@ -219,12 +199,12 @@ class OpenAICompatAdapter:
         try:
             choices = data["choices"]
             if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
-                raise _invalid(status)
+                raise invalid(status)
             choice = choices[0]
             message = choice["message"]
             text = message["content"]
             if not isinstance(text, str) or text == "":
-                raise _invalid(status)
+                raise invalid(status)
             counts = _usage_counts(data)
             top = _parse_logprobs(choice) if call.top_logprobs else None
         except ProviderError as exc:
@@ -232,7 +212,7 @@ class OpenAICompatAdapter:
             raise
         except (KeyError, TypeError):
             self._log(call.model_name, status, "invalid_response", started)
-            raise _invalid(status) from None
+            raise invalid(status) from None
         self._log(call.model_name, status, "ok", started)
         in_tokens, out_tokens = counts or (0, 0)
         return ChatReply(text=text, input_tokens=in_tokens, output_tokens=out_tokens, top_logprobs=top)
@@ -258,7 +238,7 @@ class OpenAICompatAdapter:
             counts: tuple[int, int] | None = None
             done = False
             has_text = False
-            for data in self._sse_data(response, status):
+            for data in sse_data(response, status):
                 if data == "[DONE]":
                     done = True
                     break
@@ -274,7 +254,7 @@ class OpenAICompatAdapter:
                         extended = True
                     yield StreamEvent(text=text)
             if not done or not has_text:
-                raise _invalid(status)
+                raise invalid(status)
             if not extended:
                 response.extend_deadline(stream_deadline)
             in_tokens, out_tokens = counts if counts is not None else (None, None)
@@ -287,52 +267,33 @@ class OpenAICompatAdapter:
             raise
         except Exception:
             kind = "invalid_response"
-            raise _invalid(status) from None
+            raise invalid(status) from None
         finally:
             response.close()
             self._log(call.model_name, status, kind, started)
-
-    @staticmethod
-    def _sse_data(response: HttpResponse, status: int) -> Iterator[str]:
-        """Yield the data of each complete event (terminated by a blank line), incrementally."""
-        buffer = b""
-        for chunk in response.iter_bytes():
-            buffer += chunk
-            buffer = buffer.replace(b"\r\n", b"\n")
-            while b"\n\n" in buffer:
-                raw, buffer = buffer.split(b"\n\n", 1)
-                lines = []
-                for line in raw.decode("utf-8").split("\n"):
-                    if line.startswith("data:"):
-                        value = line[5:]
-                        lines.append(value[1:] if value.startswith(" ") else value)
-                if lines:
-                    yield "\n".join(lines)
-            if len(buffer) > MAX_EVENT_BYTES:
-                raise _invalid(status)
 
     @staticmethod
     def _parse_stream_event(data: str, status: int) -> tuple[str, tuple[int, int] | None]:
         try:
             event = json.loads(data)
         except ValueError:
-            raise _invalid(status) from None
+            raise invalid(status) from None
         if not isinstance(event, dict):
-            raise _invalid(status)
+            raise invalid(status)
         text = ""
         choices = event.get("choices")
         if choices is not None:
             if not isinstance(choices, list):
-                raise _invalid(status)
+                raise invalid(status)
             if choices:
                 choice = choices[0]
                 delta = choice.get("delta") if isinstance(choice, dict) else None
                 if not isinstance(delta, dict):
-                    raise _invalid(status)
+                    raise invalid(status)
                 content = delta.get("content")
                 if content is not None:
                     if not isinstance(content, str):
-                        raise _invalid(status)
+                        raise invalid(status)
                     text = content
         return text, _usage_counts(event)
 
@@ -348,17 +309,17 @@ class OpenAICompatAdapter:
         try:
             items = data["data"]
             if not isinstance(items, list) or len(items) != len(call.texts):
-                raise _invalid(status)
+                raise invalid(status)
             by_index: dict[int, list[float]] = {}
             for item in items:
                 index = item["index"]
                 vector = item["embedding"]
                 if (isinstance(index, bool) or not isinstance(index, int) or index in by_index
                         or not 0 <= index < len(call.texts)):
-                    raise _invalid(status)
+                    raise invalid(status)
                 if (not isinstance(vector, list) or len(vector) != call.dimensions
                         or not all(_is_number(v) for v in vector)):
-                    raise _invalid(status)
+                    raise invalid(status)
                 by_index[index] = [float(v) for v in vector]
             counts = _usage_counts(data)
         except ProviderError as exc:
@@ -366,10 +327,54 @@ class OpenAICompatAdapter:
             raise
         except (KeyError, TypeError):
             self._log(call.model_name, status, "invalid_response", started)
-            raise _invalid(status) from None
+            raise invalid(status) from None
         self._log(call.model_name, status, "ok", started)
         vectors = [by_index[i] for i in range(len(call.texts))]
         return EmbedReply(vectors=vectors, input_tokens=counts[0] if counts else 0)
+
+    def read_image(self, call: ImageCall, budget: Budget) -> ImageReply:
+        started = time.monotonic()
+        self._check_configured()
+        data_url = f"data:{call.mime_type};base64,{base64.b64encode(call.image).decode('ascii')}"
+        payload: dict[str, Any] = {
+            "model": call.model_name,
+            "messages": [
+                {"role": "system", "content": call.instruction},
+                {"role": "user", "content": [
+                    {"type": "text", "text": "Transcribe this page."},
+                    {"type": "image_url", "image_url": {"url": data_url}},
+                ]},
+            ],
+            "max_tokens": call.max_tokens,
+            "temperature": 0,
+            "stream": False,
+        }
+        response = self._post("/chat/completions", _with_options(call, payload), call.priority, budget,
+                              require_local=call.require_local, stream=False,
+                              model_name=call.model_name, started=started)
+        status = response.status
+        data = self._read_json(response, call.model_name, started)
+        text, counts = self._parse_image_reply(data, status, call.model_name, started)
+        self._log(call.model_name, status, "ok", started)
+        return ImageReply(text=text, input_tokens=counts[0], output_tokens=counts[1])
+
+    def _parse_image_reply(self, data: dict[str, Any], status: int, model_name: str,
+                           started: float) -> tuple[str, tuple[int, int]]:
+        try:
+            choices = data["choices"]
+            if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+                raise invalid(status)
+            text = choices[0]["message"]["content"]
+            if not isinstance(text, str):
+                raise invalid(status)
+            counts = _usage_counts(data)
+        except ProviderError as exc:
+            self._log(model_name, status, exc.kind, started)
+            raise
+        except (KeyError, TypeError):
+            self._log(model_name, status, "invalid_response", started)
+            raise invalid(status) from None
+        return text, counts or (0, 0)
 
     def close(self) -> None:
         """Nothing to release: the client keeps no connection between calls."""

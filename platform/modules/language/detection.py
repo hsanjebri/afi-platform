@@ -2,14 +2,16 @@
 
 The script comes from letter counts. Candidates are scored by DISTINCT cue words of the lexicon. A model is
 asked only when the code is not confident; the code's caps (short text, mixed) bind every path, and strong code
-evidence is never overturned. Linear on long input: only the first MAX_DETECT_CHARS characters are read.
+evidence is never overturned. A model's answer is never confident; it is adopted only among the code's top two
+candidates, and never into or out of arq or ayl (policy "guarded"; see AdoptionPolicy). Linear on long input: only the first MAX_DETECT_CHARS characters are read.
 """
 import unicodedata
 from collections import Counter
+from dataclasses import dataclass
 
 from kernel.data_levels import DataLevel
 from modules.language import inference_port, lexicon, tokens
-from modules.language.contract import Detection, LanguageCode, Script
+from modules.language.contract import AdoptionPolicy, Detection, LanguageCode, Script
 from modules.language.normalize import normalize_arabic
 
 MAX_DETECT_CHARS = 10000
@@ -20,6 +22,9 @@ SHORT_CAP = 0.5  # to_confirm
 SHORT_WORDS = 3  # to_confirm
 CONFIDENT_AT = 0.6  # to_confirm
 MODEL_ACCEPT_AT = 0.5  # to_confirm
+DEFAULT_POLICY: AdoptionPolicy = "guarded"  # to_confirm: the only policy measured (2026-11-28, synthetic) to add no confident error
+KEEP_LOW_CAP = 0.5  # to_confirm: below CONFIDENT_AT, so a model's answer is never confident
+UNTRUSTED_DIALECTS = frozenset({"arq", "ayl"})  # to_confirm: the model lost accuracy on these (2026-11-28, synthetic)
 STRONG_SCORE = 3.0  # to_confirm
 STRONG_SHARE = 0.6  # to_confirm
 DIALECT_FIRE_SCORE = 3.0  # to_confirm: combined dialect score needed to switch off the standard language
@@ -108,12 +113,29 @@ def _raw_char_cues(text: str, spans: list[tuple[int, int]]) -> dict[str, dict[st
     return out
 
 
+@dataclass(frozen=True)
+class _Analysis:
+    script: Script
+    candidates: tuple[LanguageCode, ...]
+    order: tuple[str, ...]
+    effective: dict[str, float]
+    top: str
+    top_score: float
+    code_conf: float
+    cap: float
+    strong: bool
+    mixed: bool
+    options: tuple[str, ...]
+    top_two: frozenset[str]
+
+
 def _empty() -> Detection:
     return Detection(language=None, script=None, confidence=0.0, low_confidence=True, decided_by="none",
                      model_status="not_needed", mixed=False)
 
 
-def detect(text: str, *, level: DataLevel | None = None, use_model: bool = True) -> Detection:
+def _analyse(text: str) -> "_Analysis | Detection":
+    """The code result with its ranking and caps; a final Detection for text without letters."""
     text = text[:MAX_DETECT_CHARS]
     _facts, words, spans = tokens.scan(text, lexicon.ARABIZI_WORDS)
     arabic_letters, latin_letters = tokens.letter_counts(" ".join(words))
@@ -178,43 +200,79 @@ def detect(text: str, *, level: DataLevel | None = None, use_model: bool = True)
     code_conf = min(code_conf, cap)
     share = top_score / total if total > 0 else 0.0
     strong = top_score >= STRONG_SCORE and share >= STRONG_SHARE
-
-    def result(language: str, confidence: float, decided_by: str, status: str,
-               model_choice: str | None = None) -> Detection:
-        return Detection(language=language, script=script, confidence=confidence,
-                         low_confidence=confidence < CONFIDENT_AT, decided_by=decided_by,
-                         model_status=status, mixed=mixed, model_choice=model_choice)
-
-    if code_conf >= CONFIDENT_AT:
-        return result(top, code_conf, "code", "not_needed")
-    if not use_model:
-        return result(top, code_conf, "code", "not_allowed")
-
     scored = [c for c in candidates if scores[c] > 0]
-    options = sorted(scored if len(scored) >= 2 else candidates)
-    decision, status = inference_port.call_decide(
-        "language.detect", _INSTRUCTION, text[:MODEL_TEXT_CHARS], options, level, inference_port.DETECT_BUDGET_S)
+    options = tuple(sorted(scored if len(scored) >= 2 else candidates))
+    return _Analysis(script=script, candidates=candidates, order=tuple(order), effective=effective, top=top,
+                     top_score=top_score, code_conf=code_conf, cap=cap, strong=strong, mixed=mixed,
+                     options=options, top_two=_top_two(order, effective, top))
+
+def _top_two(order: list[str], effective: dict[str, float], top: str) -> frozenset[str]:
+    """The candidates the code ranks first or second (all of them when it has no evidence); top is always in."""
+    positive = [c for c in order if effective[c] > 0]
+    if not positive:
+        return frozenset(order)
+    threshold = effective[positive[1]] if len(positive) > 1 else effective[positive[0]]
+    return frozenset(c for c in positive if effective[c] >= threshold) | {top}
+
+
+def _result(a: _Analysis, language: str, confidence: float, decided_by: str, status: str,
+            model_choice: str | None = None) -> Detection:
+    return Detection(language=language, script=a.script, confidence=confidence,
+                     low_confidence=confidence < CONFIDENT_AT, decided_by=decided_by,
+                     model_status=status, mixed=a.mixed, model_choice=model_choice)
+
+
+def _consult(a: _Analysis, text: str, level: DataLevel | None, use_model: bool = True):
+    """At most one model call: (decision, status). No call when the code is confident or use_model is off."""
+    if a.code_conf >= CONFIDENT_AT:
+        return None, "not_needed"
+    if not use_model:
+        return None, "not_allowed"
+    return inference_port.call_decide(
+        "language.detect", _INSTRUCTION, text[:MODEL_TEXT_CHARS], list(a.options), level,
+        inference_port.DETECT_BUDGET_S)
+
+
+def _settle(a: _Analysis, decision, status: str, policy: AdoptionPolicy) -> Detection:
+    """The code answer, or the model's choice when the policy adopts it."""
     if status != "used":
-        return result(top, code_conf, "code", status)
+        return _result(a, a.top, a.code_conf, "code", status)
     try:
-        return _adopt(decision, options, top, top_score, strong, cap, code_conf, result)
+        return _adopt(a, decision, policy)
     except Exception:  # a malformed decision (no probabilities, not a mapping, not a number): the code answer stands
-        return result(top, code_conf, "code", "rejected")
+        return _result(a, a.top, a.code_conf, "code", "rejected")
 
 
-def _adopt(decision, options, top, top_score, strong, cap, code_conf, result) -> Detection:
+def _adopt(a: _Analysis, decision, policy: AdoptionPolicy) -> Detection:
     """The model's choice against the code's answer; may raise on a malformed decision (the caller catches it)."""
+    top, cap, code_conf = a.top, a.cap, a.code_conf
     choice = getattr(decision, "choice", None)
-    if choice not in options:
-        return result(top, code_conf, "code", "rejected")
+    if choice not in a.options:
+        return _result(a, top, code_conf, "code", "rejected")
     probability = float(decision.probabilities.get(choice, 0.0))
-    if choice != top and top_score > 0:
+    if choice != top and a.top_score > 0:
         # a model that disagrees with evidence is itself evidence of uncertainty, adopted or not;
         # with no evidence at all the code's top is only a tie-break and there is nothing to disagree with
         cap = min(cap, MIXED_CAP)
         code_conf = min(code_conf, cap)
     if probability < MODEL_ACCEPT_AT:
-        return result(top, code_conf, "code", "rejected", choice)
-    if choice != top and strong:
-        return result(top, code_conf, "code", "overruled", choice)
-    return result(choice, min(probability, cap), "model", "used", choice)
+        return _result(a, top, code_conf, "code", "rejected", choice)
+    if choice != top and a.strong:
+        return _result(a, top, code_conf, "code", "overruled", choice)
+    if policy == "record_only":
+        return _result(a, top, code_conf, "code", "not_trusted", choice)
+    if policy in ("top_two", "guarded") and choice not in a.top_two:
+        return _result(a, top, code_conf, "code", "not_trusted", choice)
+    if policy in ("no_arq_ayl", "guarded") and (choice in UNTRUSTED_DIALECTS or top in UNTRUSTED_DIALECTS):
+        return _result(a, top, code_conf, "code", "not_trusted", choice)
+    if policy in ("keep_low", "guarded"):
+        cap = min(cap, KEEP_LOW_CAP)
+    return _result(a, choice, min(probability, cap), "model", "used", choice)
+
+
+def detect(text: str, *, level: DataLevel | None = None, use_model: bool = True) -> Detection:
+    analysis = _analyse(text)
+    if isinstance(analysis, Detection):
+        return analysis
+    decision, status = _consult(analysis, text, level, use_model)
+    return _settle(analysis, decision, status, DEFAULT_POLICY)

@@ -1,8 +1,15 @@
-"""Behaviour every identity Repository must have. Subclass in a test_*.py file and provide a `repo` fixture:
+"""Behaviour every identity Repository must have. Subclass in a test_*.py file and provide two fixtures,
+`repo` (may hold setup rows) and `empty_repo` (a repository with no stored user at all), and implement
+`stored_user_count(self, repo) -> int`:
 
     class TestMemory(RepositoryContract):
         @pytest.fixture
         def repo(self): return MemoryRepository()
+
+        @pytest.fixture
+        def empty_repo(self): return MemoryRepository()
+
+        def stored_user_count(self, repo): return len(repo._users)
 """
 import hashlib
 from datetime import UTC, datetime, timedelta
@@ -42,6 +49,9 @@ def redeem(repo, token="raw-invite-token", *, now=NOW, uid="u2", name="New User"
 
 
 class RepositoryContract:
+    def stored_user_count(self, repo) -> int:
+        raise NotImplementedError
+
     # users
 
     def test_add_find_and_get_user(self, repo):
@@ -78,6 +88,33 @@ class RepositoryContract:
         with pytest.raises(AccountConflict):
             repo.seed_super_admin(user_record("s1", "a@example.test", ("super_admin",)))
         assert repo.get_user("s1") is None
+
+    def test_has_super_admin_false_on_an_empty_store(self, empty_repo):
+        assert self.stored_user_count(empty_repo) == 0
+        assert empty_repo.has_super_admin() is False
+        assert self.stored_user_count(empty_repo) == 0
+
+    def test_has_super_admin_ignores_other_roles(self, empty_repo):
+        empty_repo.add_user(user_record("f1", "fin@example.test", ("finance",)))
+        empty_repo.add_user(user_record("d1", "dg@example.test", ("director_general",)))
+        assert empty_repo.has_super_admin() is False
+        assert self.stored_user_count(empty_repo) == 2
+
+    def test_has_super_admin_true_after_seed(self, repo):
+        assert repo.seed_super_admin(user_record("s1", "root@example.test", ("super_admin",))) is True
+        assert repo.has_super_admin() is True
+
+    def test_has_super_admin_counts_an_inactive_super_admin(self, repo):
+        repo.add_user(user_record("s1", "root@example.test", ("super_admin",), active=False))
+        assert repo.has_super_admin() is True
+        assert repo.seed_super_admin(user_record("s2", "root2@example.test", ("super_admin",))) is False
+
+    def test_has_super_admin_with_several_super_admins_and_emails(self, repo):
+        repo.add_user(user_record("s1", "root1@example.test", ("super_admin",)))
+        repo.add_user(user_record("s2", "root2@example.test", ("super_admin",)))
+        before = self.stored_user_count(repo)
+        assert repo.has_super_admin() is True
+        assert self.stored_user_count(repo) == before
 
     # invitations
 

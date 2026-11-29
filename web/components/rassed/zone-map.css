@@ -1,0 +1,28 @@
+.zone-map .tile-grid {
+  display: grid;
+  gap: 4px;
+  max-width: 28rem;
+  margin: 0.5rem 0;
+}
+.zone-map .tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 0.25rem;
+  border-radius: 4px;
+  font-size: 0.7rem;
+  background: rgba(23, 89, 139, calc(0.12 + var(--share, 0) * 0.55));
+  color: #1f1f1f;
+}
+.zone-map .tile-count {
+  font-weight: 700;
+}
+.zone-map .unplaced h4 {
+  margin: 0.5rem 0 0.1rem;
+  font-size: 0.85rem;
+}
+.zone-map .unplaced ul {
+  margin: 0;
+  padding-inline-start: 1.25rem;
+  font-size: 0.8rem;
+}

@@ -23,8 +23,10 @@ def _lexicon(*patterns: str, arabizi: tuple[str, ...] = ()) -> re.Pattern[str]:
 
 _NATURES: dict[Nature, re.Pattern[str]] = {
     "works": _lexicon("travaux", "works", "أشغال", arabizi=("achghal", "ashghal", "a4ghal")),
-    "supplies": _lexicon("fournitures?", "acquisitions?", "supplies", "supply", "goods", "تزويد", "اقتناء",
-                      arabizi=("tazwid", "tazwed", "i9tina", "e9tina", "iqtina", "eqtina")),
+    "supplies": _lexicon("fournitures?", "acquisitions?", "acquerir", "acquiert", "acquerons", "acheter", "achete",
+                         "achats?", "purchas\\w*", "buy(?:ing)?", "supplies", "supply", "goods", "تزويد", "اقتناء",
+                         "شراء", "اشتراء", "نشري", "نشتري",
+                         arabizi=("tazwid", "tazwed", "i9tina", "e9tina", "iqtina", "eqtina")),
     # "service" alone names an organisational unit ("service des marchés"): only unambiguous forms count
     "services": _lexicon("prestations?", "marché de services?", r"services d(?:e|u|es)(?!\w)", r"services d'\w+", "خدمات",
                        arabizi=("khadamet", "khadamat", "5adamet", "5adamat")),
@@ -33,10 +35,18 @@ _NATURES: dict[Nature, re.Pattern[str]] = {
 }
 # the bare plural names the services nature only in a confidently English question ("les services concernés" is French)
 _ENGLISH_SERVICES = _lexicon("services")
+# goods nouns name the supplies nature only when no other nature is named: "maintenance des ordinateurs" is a
+# service, "travaux d'équipement" is works
+_GOODS = _lexicon("ordinateurs?", r"matériels? informatiques?", "équipements?", "computers?", "laptops?",
+                  "تجهيزات?", "معدات", "حواسيب", "حاسوبا?", "كمبيوترات?", "كمبيوتر")
+# the purchasing unit ("service des achats") names an organisational unit, not a nature
+_PURCHASING_UNIT = re.compile(r"(?<!\w)services? (?:des|du|de) achats?(?!\w)")
 _NON_IT = _lexicon("non informatiques?", "hors informatique", r"non[- ]it", r"non[- ]computer", "غير إعلامية",
                     arabizi=("(?:mouch|moch|mech|ghir|8ir) (?:i3lamia|e3lamia|i3lamiya|informatique)",))
-_IT = _lexicon("informatiques?", r"télécom\w*", "logiciels?", "computer", "software", "information technology", "ict", "إعلامية", "اتصالات",
-             arabizi=("i3lamia", "e3lamia", "i3lamiya", "ittisalat", "itisalet"))
+_IT = _lexicon("informatiques?", r"télécom\w*", "logiciels?", "computers?", "software", "information technology", "ict",
+               "ordinateurs?", "pc", "pcs", r"postes? de travail", "serveurs?", "imprimantes?", "laptops?",
+               "إعلامية", "اتصالات", "حواسيب", "حاسوبا?", "كمبيوترات?", "كمبيوتر",
+               arabizi=("i3lamia", "e3lamia", "i3lamiya", "ittisalat", "itisalet"))
 
 _TENDER_KINDS: dict[str, Nature] = {"works": "works", "study": "studies"}
 
@@ -53,10 +63,12 @@ def detect_nature(question: str, *, english: bool = False) -> Nature | None:
     """The one nature the question names; None when it names none or several.
 
     `english` (a confidently English question) also lets the bare plural "services" name the services nature."""
-    text = normalise(question)
+    text = _PURCHASING_UNIT.sub(" ", normalise(question))
     found = [nature for nature, pattern in _NATURES.items() if pattern.search(text)]
     if english and "services" not in found and _ENGLISH_SERVICES.search(text):
         found.append("services")
+    if not found and _GOODS.search(text):
+        found.append("supplies")
     return found[0] if len(found) == 1 else None
 
 

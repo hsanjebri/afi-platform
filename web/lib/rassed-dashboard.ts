@@ -23,6 +23,16 @@ export const HEADING_KEYS = [
   "watchlist.empty",
   "watchlist.onlyUndated",
   "watchlist.count",
+  "committeeLoad.empty",
+  "committeeLoad.full",
+  "committeeLoad.room",
+  "penalties.empty",
+  "penalties.capped",
+  "penalties.uncapped",
+  "budget.empty",
+  "budget.progress",
+  "zones.empty",
+  "zones.progress",
 ] as const;
 export type HeadingKey = (typeof HEADING_KEYS)[number];
 
@@ -217,7 +227,7 @@ export type RassedDashboard = {
 
 // ---------------------------------------------------------------- query
 
-type RawParams = URLSearchParams | Record<string, string | string[] | undefined>;
+export type RawParams = URLSearchParams | Record<string, string | string[] | undefined>;
 
 export type DashboardQuery = { query: URLSearchParams; step: PlanGapStepKey; invalid: string[] };
 
