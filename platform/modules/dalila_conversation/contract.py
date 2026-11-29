@@ -17,6 +17,7 @@ from modules.dalila_learning.contract import MAX_TERM_CHARS
 SCHEMA = None  # owns no tables: the dialogue state lives in a store, no table
 
 Step = Literal["governorate", "zone", "area", "ranked", "done"]
+Channel = Literal["web", "widget", "mobile", "unknown"]   # closed set of arrival channels; never a raw string
 TagKind = Literal["ZONE", "LOT", "CHOIX", "PDF"]
 Outcome = Literal["question", "ranked", "fewer_than_three", "none_found", "restate", "fallback", "forgotten"]
 
@@ -115,6 +116,7 @@ class ConverseRequest(BaseModel):
     text: str | None = Field(default=None, min_length=1, max_length=MAX_TEXT_CHARS)
     choice: str | None = Field(default=None, pattern=CHOICE_KEY_PATTERN)
     language: Literal["fr", "ar"] | None = None   # the screen locale; None keeps the stored/detected one
+    channel: Channel = "unknown"                  # where the turn came from; an old client sends none
 
     @model_validator(mode="after")
     def _one_of_text_or_choice(self):
@@ -157,6 +159,7 @@ class SpokenRequest(BaseModel):
     conversation_id: str | None = Field(default=None, pattern=CONVERSATION_ID_PATTERN)
     transcript: str = Field(min_length=1, max_length=MAX_TEXT_CHARS)
     language: Literal["fr", "ar"] | None = None
+    channel: Channel = "unknown"
 
 
 class SpokenReply(BaseModel):

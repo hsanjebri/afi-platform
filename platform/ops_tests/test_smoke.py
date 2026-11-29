@@ -2,12 +2,14 @@
 --print-tag, which exit before any Docker call; otherwise its text is read."""
 
 import ast
+import contextlib
 import importlib.util
+import io
 import os
 import re
 import subprocess
 import threading
-from email.message import Message
+from email.message import EmailMessage, Message
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -345,28 +347,87 @@ def test_page_request_does_not_follow_a_redirect_unless_asked():
         server.server_close()
 
 
-def test_every_page_fetch_of_the_run_passes_follow_false():
-    module = load_pages_module()
-    cookie_headers = Message()
-    cookie_headers["Set-Cookie"] = "afi_session=tok; Path=/"
-    web_calls = []
+def _invitation_mail(link: str, to: str = "u@example.com") -> bytes:
+    message = EmailMessage()
+    message["To"] = to
+    message["From"] = "smoke@example.test"
+    message["Subject"] = "Invitation"
+    message.set_content(f"Open {link} to accept.")
+    return bytes(message)
+
+
+def _drive_run(module, inbox_messages, *, web_html='<main data-testid="invitation-page">Invitation</main>',
+               invitation_answer='{"delivery": "sent", "token": null, "link": null}'):
+    """Runs the checker with a fake network. Returns (result, web calls, accept bodies, printed lines)."""
+    session = Message()
+    session["Set-Cookie"] = "afi_session=tok; Path=/"
+    challenge = Message()
+    challenge["Set-Cookie"] = "afi_challenge=chal; Path=/auth; HttpOnly"
+    web_calls, accepted = [], []
 
     def fake_request(url, *, body=None, cookie=None, follow=True):
         if url.startswith(module.WEB):
             web_calls.append((url, follow))
-            return 200, Message(), ""
+            return 200, Message(), web_html
+        if url.endswith("/auth/login") and body["email"] == "a@example.com":
+            return 202, challenge, '{"step": "enrol", "expires_at": "2030-01-01T00:00:00Z"}'
+        if url.endswith("/auth/enrolment") and body is None:
+            return 200, Message(), '{"secret": "JBSWY3DPEHPK3PXP", "otpauth_uri": "x", "account": "a", "issuer": "i"}'
+        if url.endswith("/auth/enrolment"):
+            return 200, session, ""
         if url.endswith("/admin/invitations"):
-            return 201, cookie_headers, '{"token": "t"}'
+            return 201, Message(), invitation_answer
         if url.endswith("/auth/invitations/accept"):
-            return 201, cookie_headers, ""
-        return 200, cookie_headers, ""
+            accepted.append(body)
+            return 201, Message(), ""
+        return 200, session, ""
 
     module._request = fake_request
+    module.INBOX_WAIT_S = 0
     config = {"admin_email": "a@example.com", "admin_password": "x", "user_email": "u@example.com",
-              "user_password": "y", "texts": {"rassed": ["T"], "ar_rassed": ["T"], "dalila": ["D"]}}
-    module.run(config)
-    assert len(web_calls) == 4
+              "user_password": "y", "texts": {"rassed": ["T"], "ar_rassed": ["T"], "dalila": ["D"],
+                                              "invitation": ["Invitation"]}}
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        result = module.run(config, inbox=lambda: inbox_messages)
+    return result, web_calls, accepted, out.getvalue().splitlines()
+
+
+def test_every_page_fetch_of_the_run_passes_follow_false():
+    module = load_pages_module()
+    link = f"{module.WEB}/fr/invitation#abc"
+    _, web_calls, _, _ = _drive_run(module, [_invitation_mail(link)])
+    assert len(web_calls) == 5
     assert all(follow is False for _, follow in web_calls)
+
+
+def test_invitation_link_comes_from_the_email():
+    module = load_pages_module()
+    link = f"{module.WEB}/fr/invitation#abc"
+    _, web_calls, accepted, lines = _drive_run(module, [_invitation_mail(link)])
+    assert web_calls[0] == (f"{module.WEB}/fr/invitation", False)
+    assert [body["token"] for body in accepted] == ["abc"]
+    assert "PASS invitation e-mail received" in lines and "PASS invitation accepted" in lines
+    assert not any("abc" in line for line in lines)
+
+    for inbox in ([], [_invitation_mail("http://web:3001/fr/invitation#abc")],
+                  [_invitation_mail("http://localhost:3000/fr/invitation#abc")],
+                  [_invitation_mail(f"{module.WEB}/fr/invitation")],
+                  [_invitation_mail(link, to="other@example.com")]):
+        result, web_calls, accepted, lines = _drive_run(module, inbox)
+        assert result is False and web_calls == [] and accepted == []
+        assert lines[-1].startswith("FAIL invitation e-mail received")
+
+
+def test_run_stops_when_the_invitation_response_holds_a_link_or_is_not_sent():
+    module = load_pages_module()
+    mail = [_invitation_mail(f"{module.WEB}/fr/invitation#abc")]
+    for answer in ('{"delivery": "sent", "token": "t", "link": null}',
+                   '{"delivery": "sent", "token": null, "link": "l"}',
+                   '{"delivery": "failed", "token": "t", "link": "l"}'):
+        result, web_calls, accepted, lines = _drive_run(module, mail, invitation_answer=answer)
+        assert result is False and web_calls == [] and accepted == []
+        assert lines[-1].startswith("FAIL invitation created")
 
 
 def test_marker_inventory_counts_chart_elements_inside_the_marker_only():

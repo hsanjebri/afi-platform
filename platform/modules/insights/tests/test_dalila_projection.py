@@ -2,6 +2,8 @@
 from datetime import UTC, datetime
 from typing import get_args
 
+import pytest
+
 from kernel.events import Event
 from modules.dalila_conversation.contract import AREA_BANDS, INSIGHT_EVENTS, LANGUAGES, Outcome, Step
 from modules.insights import projection
@@ -113,7 +115,7 @@ def test_dimensions_subset_of_allowlist():
 
 
 def test_dimensions_are_the_planned_ones():
-    assert projection.DIMENSIONS["dalila_conversation.turn_completed"] == ("step", "outcome", "language")
+    assert projection.DIMENSIONS["dalila_conversation.turn_completed"] == ("step", "outcome", "language", "channel")
     for name in ("dalila_conversation.search_completed", "dalila_conversation.search_unmet"):
         assert projection.DIMENSIONS[name] == ("governorate_id", "zone_code", "area_band", "outcome")
     # candidates is a count to read, not a group: a group per count would be a rare, identifying value
@@ -125,3 +127,23 @@ def test_no_dalila_allowlist_holds_free_text_or_raw_area():
         target_field, target_kind, attrs = projection.ALLOWLIST[name]
         assert target_field is None and target_kind is None
         assert not {"text", "requested_area", "area", "device_id", "conversation_id"} & set(attrs)
+
+
+@pytest.mark.parametrize("channel", ["web", "widget", "mobile", "unknown"])
+def test_listed_channel_codes_are_kept(channel):
+    out = project(ev("dalila_conversation.turn_completed", TURN | {"channel": channel}))
+    assert out.attrs["channel"] == channel
+
+
+@pytest.mark.parametrize("raw", ["https://example.org/?utm_source=x", "Web", "desktop", "", "web ", 3, None, True])
+def test_any_non_listed_channel_is_dropped(raw):
+    out = project(ev("dalila_conversation.turn_completed", TURN | {"channel": raw}))
+    assert "channel" not in out.attrs
+
+
+def test_channel_set_equals_the_emitter_set():
+    from typing import get_args
+
+    from modules.dalila_conversation.contract import Channel
+    from modules.insights.contract import ChannelCode
+    assert get_args(Channel) == get_args(ChannelCode)
