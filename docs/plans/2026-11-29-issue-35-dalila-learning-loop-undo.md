@@ -1,14 +1,14 @@
 # Dalila: learning loop with checks and undo
 
 - **Issue:** #35
-- **Status:** Draft, revision 2 (audit round 1 absorbed)
+- **Status:** Draft, revision 3 (audit rounds 1 and 2 absorbed; round 2 closed by ruling, no third round)
 - **Kind / product:** features · dalila
 - **Modules touched:** new `platform/modules/dalila_learning`; `platform/modules/dalila_conversation`
   (contract, service, voice path); `platform/app/worker.py`; new `platform/app/dalila_learning_night.py`; new
   `platform/app/evaluation/dalila_score.py`; shared: `platform/pyproject.toml`, `platform/conftest.py`,
   `platform/kernel/tests/test_migrations_all.py`, `.env.example`
 - **Plan item:** D1-12 · phase 1 · wave 2
-- **Base:** `origin/main` at `ceb4a21`, branch `issue-35-dalila-learning-loop-undo`
+- **Base:** `origin/main` at `7489566`, branch `issue-35-dalila-learning-loop-undo`
 - **Date:** 2026-11-29
 
 All paths below are relative to `platform/` unless they start with `docs/`, `eval/` or `.env`.
@@ -28,7 +28,9 @@ set does not regress); automatic publication at a nightly job on the Africa/Tuni
 publication and rejection audited; undo through the contract and a CLI with `--by`, audited, effective on the next
 turn. The admin console (#39) and web screens are out of scope. The ruling after audit round 1 (posted on the
 issue) adds: guards on raw and normalized text, a required evaluator, stage-evaluate-promote, an audit outbox,
-typed turns only, a store-supplied denominator, a permanent block after undo, and stronger evidence bounds.
+typed turns only, a store-supplied denominator, a permanent block after undo, and stronger evidence bounds. The
+ruling after audit round 2 adds: the full guards outbound scan plus a strict character set, one fenced night-run
+claim, a cumulative nightly cap, a fixed call order (outbox, purge, then date and claim), and settings floors.
 
 Done when: a synonym learned at night is understood the next day and can be undone. This is one end-to-end test
 with an injected clock (U11).
@@ -45,7 +47,7 @@ with an injected clock (U11).
 - `modules/dalila_conversation/contract.py:33-44` (`DialogueState`): frozen, `extra="forbid"`, strict, docstring
   "codes and references only, no text and no visitor word". The store keeps only this state, in Redis with an idle
   TTL of 1800 s (`settings.py`, `store.py`, `memory.py:170` keys `"{device_id}:{conversation_id}"`).
-- `modules/dalila_conversation/contract.py:163-167` (`converse_spoken`) passes the contract's own `converse` to
+- `modules/dalila_conversation/contract.py:165-169` (`converse_spoken`) passes the contract's own `converse` to
   `spoken.converse_spoken` (`spoken.py:105-122`), which fuzzy-matches the transcript to an offered button
   (`match_choice`, `MATCH_THRESHOLD=0.8`, `spoken.py:41-76`) and sends either `choice=key` or `text=transcript`
   through that same `converse`. A spoken turn is therefore indistinguishable from a typed one inside `_turn` today.
@@ -60,6 +62,11 @@ with an injected clock (U11).
 - `modules/guards/contract.py:221`: `redact_personal_data(text, known_names=None) -> RedactionResult(text, removed)`,
   pure, raises `GuardsRefused` on oversize input. Its e-mail detector needs the `@` and dots, and its Latin name
   detector needs an honorific and capitals (`guards/detectors.py:430`, `:556`): normalization defeats both.
+  `redact_personal_data` finds personal data only. The full scan is `scan_outbound(OutboundScanRequest(text, task,
+  model, clearance, level, ...)) -> OutboundScan(allowed, level, findings, reasons)` (`guards/contract.py:152-179`,
+  `:239`); its `FindingKind` (`contract.py:134-136`) covers personal kinds and confidential ones (`amount`,
+  `bidder_name`, `confidential_document_id`). A quoted local part (`"alice"@example.test`) gives no personal
+  finding, and a short amount (`5dt`) only a confidential one (`guards/scanner.py:125`).
 - `modules/audit/contract.py:190`: `record(AuditEvent)`; a repeated `dedupe_key` returns the stored entry. `details`
   keys in `FORBIDDEN_DETAIL_KEYS` (`contract.py:20`) are refused; actions ending in `.confirmed`/`.approved`/...
   require a `validation`.
@@ -105,79 +112,107 @@ module and are served to the conversation through `dalila_learning.contract`; da
 | D5 | `conversation_ref` is the first 32 hex chars of SHA-256 of the conversation id. Evidence is unique per **(term, conversation_ref)**: the first resolution of a term in a conversation counts, later ones are ignored (ruling r1-8: once per term). | Distinct conversations without keeping the id; a conversation cannot vote for two concepts. | Unique per (term, concept, conversation): lets one conversation vote twice. |
 | D6 | One-way dependency: dalila_conversation → dalila_learning contract. dalila_learning reads `dalila_tools`, `dalila_ontology`, `guards`, `audit`, `language` contracts only. | No contract cycle. | Learning reading pairs back from the conversation's contract. |
 | D7 | Proposals are computed in code from the store's `term_evidence()`, which returns per term the **distinct conversations across all concepts** (the denominator) and per concept the distinct conversations and distinct Tunis dates (ruling r1-6). | The share needs a true denominator. | Summing per-concept counts in the caller. |
-| D8 | Night run is **stage, evaluate, promote** (ruling r1-3). The evaluator is a **required** argument (ruling r1-2). Staged synonyms are visible only to the evaluator and the probe, never to visitors. | No publication without an evaluation, and recovery from any crash point. | Publish then evaluate then revert: visitors see unevaluated synonyms; a crash loses the baseline. |
+| D8 | Night run is **stage, evaluate, promote** (ruling r1-3) under **one fenced global claim** (ruling r2-2). The evaluator is a **required** argument (ruling r1-2). Staged synonyms are visible only to the evaluator and the probe of the run that staged them, never to visitors. | No publication without an evaluation, and recovery from any crash point. | Publish then evaluate then revert: visitors see unevaluated synonyms; a crash loses the baseline. |
 | D9 | The evaluator and the night entry point live in `app/` (`app/dalila_learning_night.py`), used by both the worker task and its CLI `python -m app.dalila_learning_night`. The module CLI has no night command. | Modules cannot import `app`; one builder for both callers (ruling r1-2). | A module-level `run-night` with no evaluator (audit blocker). |
 | D10 | Audit outbox (ruling r1-4): every decision (published, rejected, withdrawn, night run) is a `decisions` row written in the same transaction as the state change, with its frozen audit event and `audited = false`. Every run, before anything else, replays all unaudited decisions of any date with their dedupe key; undo replays its own at once. | A failed audit write is retried by the next run, whatever its date. | Re-auditing only the current run date. |
 | D11 | Undo withdraws the published record and **blocks the term for every concept** (ruling r1-7): never staged or published again, new evidence for it ignored. | Undo must stick. | Blocking only the (term, concept) pair. |
-| D12 | Evidence bounds (ruling r1-8): at least `min_conversations = 5` distinct conversations on at least `min_dates = 2` distinct Tunis dates for the leading concept; share ≥ `min_consistency = 0.8`; at most `max_publications = 10` per night. | Makes poisoning cost several days and several conversations; caps a bad night. | Three conversations, any day (red-team major). |
+| D12 | Evidence bounds (rulings r1-8, r2-3, r2-5): at least `min_conversations = 5` distinct conversations on at least `min_dates = 2` distinct Tunis dates for the leading concept; share ≥ `min_consistency = 0.8`; at most `max_publications = 10` per Tunis date, cumulative; configuration can only tighten these. | Makes poisoning cost several days and several conversations; caps a bad night. | Three conversations, any day (red-team major). |
 | D13 | CLI for undo and listing is the module's own `python -m modules.dalila_learning` (`list`, `undo <id> --by <who>`). | Dalila precedent; keeps `app/cli.py` out. | A subcommand in `app/cli.py`. |
 | D14 | Matcher probe: with a given synonym view, every governorate and zone label must resolve to its own concept, every published synonym to its own concept, and no term to two concepts. A failing candidate is rejected `probe_regressed`. | The #18 Dalila sets do not exercise the conversation today, so this is the check that can fail now. | — |
 
 **Term rules** (`terms.py`, pure, shared by capture and night):
 
+- `charset_problem(raw)` (ruling r2-1), on the raw text **before** normalization: after stripping outer spaces, every
+  character must be a Latin letter (including accented Latin), an Arabic letter or Arabic diacritic/tatweel, a
+  space, an apostrophe (`'` or `’`), a hyphen, or an Arabizi digit `2 3 5 7 8 9` that is part of a word holding at
+  least two letters. Anything else (`@`, quotes, dots, commas, slashes, currency signs, other digits, emoji,
+  control characters) gives `charset`.
 - `normalize_term(text)`: NFKC, `language.contract.normalize_arabic`, casefold, NFKD then drop combining marks,
-  NFC, every non-alphanumeric char to a space, collapse spaces, strip. A copy of `dalila_ontology/normalize.py:9`
-  (not exported), documented as such.
+  NFC, apostrophes and hyphens to spaces, collapse spaces, strip. Mirrors `dalila_ontology/normalize.py:9` (not
+  exported), documented as such.
 - Bounds after normalization: `MIN_TERM_CHARS = 2` ≤ length ≤ `MAX_TERM_CHARS = 40`; words ≤ `MAX_TERM_WORDS = 4`;
-  letters all Latin or all Arabic; an Arabic-script term has no digit; a Latin term may hold digits (Arabizi) only
-  from `235789`, at most `MAX_TERM_DIGITS = 3`, each next to a letter, and at least two letters. Reason codes:
-  `too_short`, `too_long`, `too_many_words`, `mixed_script`, `no_script`, `digits`.
-- `guards_problem(text)`: `personal_data` when `redact_personal_data(text).removed` is non-empty; `guards_refused` on
-  `GuardsRefused`.
-- `capture_term(raw) -> str | None` (ruling r1-1): `guards_problem(raw)` on the **raw** text first; then normalize;
-  then bounds; then `guards_problem(term)` on the normalized term. Any problem gives `None`, and nothing is kept.
-  Never raises. The night re-runs bounds and `guards_problem(term)`; the raw text is never stored, so the raw scan
-  happens only at capture.
+  letters all Latin or all Arabic; an Arabic-script term has no digit; a Latin term holds at most
+  `MAX_TERM_DIGITS = 3` Arabizi digits, each next to a letter. Reason codes: `too_short`, `too_long`,
+  `too_many_words`, `mixed_script`, `no_script`, `digits`.
+- `guards_problem(text)` (ruling r2-1): the **full** outbound scan,
+  `guards.scan_outbound(OutboundScanRequest(text=text, task=SCAN_TASK, model=SCAN_MODEL, clearance="public",
+  level="public"))`, where `SCAN_TASK` and `SCAN_MODEL` are constants of the module that satisfy
+  `EGRESS_TASK_PATTERN` / `EGRESS_MODEL_PATTERN` (`guards/contract.py:85-87`; the implementer reads the patterns
+  and picks a value naming this module, such as `dalila_learning` for the task). The text is clean only when
+  `findings == []` and `reasons == []`; any personal **or** confidential finding gives `guards_finding`; an
+  exception gives `guards_refused`. `scan_outbound` writes no egress record (`record_egress` is a separate call,
+  never made here).
+- `capture_term(raw) -> str | None`: `charset_problem(raw)`, then `guards_problem(raw)`, then normalize, then
+  bounds, then `guards_problem(term)`. Any problem gives `None` and nothing is kept. Never raises. The night re-runs
+  bounds and `guards_problem(term)` (the raw text is never stored).
 
-**Settings** (`DALILA_LEARNING_` prefix, `get_dalila_learning_settings()`): `store: db|memory = db`;
-`min_conversations: int = 5 (ge 2, le 100)`; `min_dates: int = 2 (ge 1, le 30)`;
-`min_consistency: float = 0.8 (ge 0.5, le 1.0)`, compared as `Fraction(str(value))`;
-`max_publications: int = 10 (ge 1, le 100)`; `retention_days: int = 30 (ge 2, le 90)`;
+**Settings** (`DALILA_LEARNING_` prefix, `get_dalila_learning_settings()`). The safeguard bounds are floors and
+ceilings that configuration can only make stricter (ruling r2-5): `store: db|memory = db`;
+`min_conversations: int = 5 (ge 5, le 100)`; `min_dates: int = 2 (ge 2, le 30)`;
+`min_consistency: float = 0.8 (ge 0.8, le 1.0)`, compared as `Fraction(str(value))`;
+`max_publications: int = 10 (ge 1, le 10)`; `retention_days: int = 30 (ge 2, le 90)`;
 `night_hour: int = 3 (ge 0, le 23)`; `night_minute: int = 15 (ge 0, le 59)`; `stale_run_minutes: int = 60 (ge 5,
 le 720)`.
 
 **Record statuses.** `synonyms.status` is `staged | published | rejected | withdrawn`. Visitors see `published`
 only. A term may have at most one `staged` or `published` record (partial unique index). A term with a
-`withdrawn` record is blocked.
+`withdrawn` record is blocked. A staged record carries the `run_id` and `token` of the run that staged it; a
+published record carries `published_on`, the Tunis date of the run that promoted it.
+
+**One night run at a time, fenced** (ruling r2-2). A single global lock row `night_lock(id = 1, run_id, token,
+claimed_at)` is the only claim, whatever the date. Claiming increments `token` (a takeover always yields a larger
+token) and succeeds when `run_id` is null or `claimed_at` is older than `stale_run_minutes`. Every write a run
+makes (adopting, staging, settling, finishing, releasing) happens in a transaction that first locks the lock row
+(`SELECT ... FOR SHARE` in SQL, the store mutex in memory) and checks that its `token` is still current; otherwise
+it raises `Fenced` and writes nothing. Releasing sets `run_id` to null under the same check. The `runs` table keeps
+one row per attempt (`run_id`, `run_date`, `token`, status, baseline, report) with a partial unique index on
+`run_date` where `status = 'completed'`.
 
 **The night run** (`run_night(*, evaluate, now=None)`, `evaluate: Callable[[Mapping[str, ConceptRef]], Fraction |
-None]` receives the synonym view to score against):
+None]` receives the synonym view to score against). Every call follows this order (ruling r2-4):
 
-1. `run_date` is the Africa/Tunis date of `now` (`zoneinfo`).
-2. Claim the run row `runs(run_date)`: `completed` → return its stored report as `already_ran`, write nothing;
-   `running` younger than `stale_run_minutes` → `skipped_running`; `failed`, `deferred`, a stale `running`, or no
-   row → claimed (status `running`).
-3. Flush the audit outbox: every `decisions` row with `audited = false`, any date, in id order.
-4. Resume: if any `staged` records exist (from any earlier run), go to step 10 with the baseline persisted on the
-   run that staged them.
-5. Purge evidence with `observed_at < now - retention_days`.
+1. Flush the audit outbox: every `decisions` row with `audited = false`, any date, in id order. Done on every call,
+   including a completed date, a busy lock and a resume.
+2. Purge evidence with `observed_at < now - retention_days`. Also done on every call (idempotent, unfenced).
+3. Date check: `run_date` is the Africa/Tunis date of `now` (`zoneinfo`). A completed run for `run_date` → return
+   its stored report as `already_ran`.
+4. Claim check: claim the global lock. Held by a live claim → `skipped_running`. Otherwise this call gets
+   `(run_id, token)` and inserts its `runs` row (`running`).
+5. Adopt: staged records left by an earlier, dead run are re-tagged with this run's `run_id` and `token` (fenced),
+   keeping the baseline persisted on the run that staged them; if any exist, go to step 11.
 6. Aggregate `term_evidence()`. For each term not blocked and not already `staged`/`published`: the leading concept
    (most conversations; a tie is not enough evidence), `n`, its distinct Tunis dates `d`, the denominator `total`.
    Enough evidence: `n >= min_conversations`, `d >= min_dates`, `Fraction(n, total) >= min_consistency`. A term
    with an existing `rejected` record for that concept is skipped. Below the bounds: no record, keeps collecting.
-7. Checks, first failure wins, each a reason code recorded as `rejected`: `bounds`, `personal_data` or
+7. Checks, first failure wins, each a reason code recorded as `rejected`: `bounds`, `guards_finding` or
    `guards_refused`, `already_a_label`, `label_collision`, `synonym_collision`, `ontology_collision` (for a zone
    target any IRI other than its own individual; for a governorate any IRI), `probe_regressed` (D14, view =
    published ∪ candidates so far). Transient failures (`ontology_unavailable`, `labels_unavailable`) defer the
    candidate: no record.
-8. Order the passing candidates by `n` descending then term ascending; keep the first `max_publications`; the rest
-   are deferred (no record, retried next night).
-9. `baseline = evaluate(published view)`. `None` → run status `deferred`, nothing staged, return. Otherwise, in one
-   transaction: insert the kept candidates as `staged` and the step-7 rejections as `rejected` (each with its
-   decision row), and persist `baseline` (as `"num/den"`) on the run row.
-10. `after = evaluate(published ∪ staged view)`. `None` → run status `deferred`, staged records stay staged, return
-    (the next call resumes at step 4 with the persisted baseline).
-11. One transaction: if `after >= baseline`, every staged record → `published`; else every staged record →
-    `rejected` with reason `evaluation_regressed`; a decision row per record.
-12. Flush the outbox again, write the run-summary decision and flush it, mark the run `completed` with counts.
-    Any exception marks the run `failed`; the next call (same or later date) resumes from the persisted state.
+8. Cap, cumulative per Tunis date (ruling r2-3): `room = max_publications - published_on(run_date)`. Order the
+   passing candidates by `n` descending then term ascending and keep the first `room` (none when `room <= 0`); the
+   rest are deferred (no record).
+9. `baseline = evaluate(published view)`. `None` → run `deferred`, release, nothing staged, return.
+10. Fenced transaction: insert the kept candidates as `staged` (with `run_id`, `token`) and the step-7 rejections as
+    `rejected` (each with its decision row), and persist `baseline` (as `"num/den"`) on the run row.
+11. `after = evaluate(published ∪ staged-by-this-run view)`: only rows carrying this run's `run_id` and `token`.
+    `None` → run `deferred`, release; staged rows stay staged and are adopted by the next call (step 5).
+12. Fenced transaction: if `after >= baseline`, this run's staged rows → `published` with `published_on =
+    run_date`, but only up to `max_publications - published_on(run_date)` of them (adopted rows promoted on a
+    date that already holds publications are trimmed, the rest go back to collecting by being deleted from
+    `staged` with no decision); else this run's staged rows → `rejected` with reason `evaluation_regressed`; a
+    decision row per settled record.
+13. Flush the outbox, write the run-summary decision and flush it, mark the run `completed` with counts, release
+    the lock (all fenced except the flushes). Any exception marks the run `failed` (fenced) and releases; `Fenced`
+    itself returns `failed` with reason `fenced` and writes nothing more.
 
 **Rules later work will rely on, each with a test:**
 
 - R1. No model is called by the learning loop or the typed matcher (`test_night_run.py::test_no_model_module_imported`,
   `test_typed_match.py::test_typed_match_calls_no_model`).
-- R2. Nothing is stored unless `capture_term` accepted it, raw and normalized scans both clean
-  (`test_terms.py::test_email_and_titled_name_refused_before_normalization`,
+- R2. Nothing is stored unless `capture_term` accepted it: strict character set before normalization, then the full
+  guards scan on the raw text and on the normalized term (`test_terms.py::test_quoted_email_never_captured`,
+  `::test_amount_never_captured`, `::test_email_and_titled_name_refused_before_normalization`,
   `test_learning_capture.py::test_text_with_personal_data_leaves_no_pending_term`).
 - R3. A pending term never survives a step change, a restart, a resolution or a speech turn
   (`test_learning_capture.py::test_pending_term_cleared_on_*`).
@@ -188,15 +223,21 @@ None]` receives the synonym view to score against):
   (`test_night_run.py::test_run_night_requires_an_evaluator`, `::test_unavailable_evaluator_defers_and_retries`).
 - R8. A staged synonym is never understood by a visitor
   (`test_night_run.py::test_staged_synonym_invisible_to_visitors`).
-- R9. Every decision is audited exactly once, even after a failed audit write on an earlier date
-  (`test_outbox.py::test_unaudited_decision_of_an_earlier_date_is_flushed`).
+- R9. Every decision is audited exactly once, and every call flushes the outbox first, even on a completed date
+  (`test_outbox.py::test_unaudited_decision_of_an_earlier_date_is_flushed`,
+  `test_night_run.py::test_completed_date_still_flushes_the_outbox`).
 - R10. Undo takes effect on the next turn and blocks the term for every concept for good
   (`test_undo.py::test_withdrawn_term_never_staged_again_for_any_concept`, U11 end-to-end).
 - R11. At most one concept per staged or published term (`store_cases.py::case_one_live_concept_per_term`).
 - R12. A learning failure never breaks a turn (`test_learning_capture.py::test_learning_down_turn_still_answers`).
-- R13. Evidence is kept at most `retention_days` (`test_night_run.py::test_retention_boundary`).
-- R14. At most `max_publications` synonyms are published per night
-  (`test_night_run.py::test_publication_cap_boundary`).
+- R13. Evidence is kept at most `retention_days`, purged on every call, including resumes
+  (`test_night_run.py::test_retention_boundary`, `::test_resume_still_purges`).
+- R14. At most `max_publications` synonyms are published per Tunis date, across crashes and retries
+  (`test_night_run.py::test_publication_cap_boundary`, `::test_crash_after_promotion_never_exceeds_the_cap`).
+- R15. Only the current claim writes; the evaluator scores and promotion settles only the current run's staged rows
+  (`test_night_run.py::test_overlapping_runners`, `::test_stale_worker_after_takeover_writes_nothing`,
+  `store_cases.py::case_fenced_write_refused`).
+- R16. Settings cannot weaken the safeguards (`test_settings.py::test_safeguard_floors`).
 
 ## Work units
 
@@ -208,28 +249,30 @@ exhaustive. "Shared" files are edited at the given lines only.
 - **Module:** `dalila_learning` + registration
 - **Depends on:** none
 - **Files:** new `L/__init__.py`, `L/contract.py`, `L/settings.py`, `L/tests/__init__.py`, `L/tests/test_settings.py`;
-  shared `pyproject.toml:95` (add `"modules.dalila_learning",` after `"modules.dalila_conversation",` in the
-  independence list `:84-97`), `conftest.py:52` (add `os.environ["DALILA_LEARNING_STORE"] = "memory"` after the
+  shared `pyproject.toml:100` (add `"modules.dalila_learning",` after `"modules.dalila_conversation",` in the
+  independence list `:85-103`), `conftest.py:52` (add `os.environ["DALILA_LEARNING_STORE"] = "memory"` after the
   `DALILA_CONVERSATION_STORE` line).
 - **Change:**
   - `contract.py`: the term constants; `ConceptKind = Literal["governorate", "zone"]`; models (frozen,
     `extra="forbid"`): `ConceptRef(kind, code: int ge 1)` with `key` property and `from_choice_key(key) ->
     ConceptRef | None` (None for `zone:any`, lots, restart, malformed); `Synonym(id, term, concept, status:
     Literal["staged","published","rejected","withdrawn"], reason: str | None, conversations: int, dates: int,
-    consistency: str, run_date: date, decided_at, withdrawn_at, withdrawn_by)`; `NightReport(run_date, status:
-    Literal["completed","already_ran","skipped_running","deferred","failed"], published, rejected, deferred,
-    purged, audited: int, reasons: dict[str, int])`; `SynonymView = Mapping[str, ConceptRef]`;
-    `EvaluationPort = Callable[[SynonymView], Fraction | None]`. Errors: `LearningError`, `SynonymNotFound`,
-    `NotPublished`, `InvalidActor`, `AuditPending`. Functions delegating lazily (import inside the body):
-    `normalize_term`, `capture_term` (to `terms`); `record_evidence(term, concept, conversation_ref) -> bool`,
-    `published_synonyms() -> dict[str, ConceptRef]`, `list_synonyms(status=None, limit=100)`, `undo(synonym_id, *,
-    by, now=None) -> Synonym`, `use_clock(clock)`, `health()` (to `service`); `run_night(*, evaluate:
-    EvaluationPort, now=None) -> NightReport` (to `night`; `evaluate` has **no default**); `night_schedule() ->
-    tuple[int, int]`.
-  - `settings.py`: as in Approach (pattern `modules/dalila_sources/settings.py`).
-- **Tests:** `test_settings.py`: defaults; every bound on both sides (`min_conversations` 1/2, `min_dates` 0/1,
-  `min_consistency` 0.49/0.5 and 1.0/1.01, `max_publications` 0/1, `retention_days` 1/2 and 90/91, `night_hour`
-  23/24, `night_minute` 59/60, `stale_run_minutes` 4/5); `night_schedule()` default `(3, 15)` and env override;
+    consistency: str, run_date: date, published_on: date | None, decided_at, withdrawn_at, withdrawn_by)`;
+    `NightReport(run_date, status: Literal["completed","already_ran","skipped_running","deferred","failed"],
+    published, rejected, deferred, purged, audited: int, reasons: dict[str, int])`; `SynonymView =
+    Mapping[str, ConceptRef]`; `EvaluationPort = Callable[[SynonymView], Fraction | None]`. Errors:
+    `LearningError`, `Fenced(LearningError)`, `SynonymNotFound`, `NotPublished`, `InvalidActor`, `AuditPending`.
+    Functions delegating lazily (import inside the body): `normalize_term`, `capture_term` (to `terms`);
+    `record_evidence(term, concept, conversation_ref) -> bool`, `published_synonyms() -> dict[str, ConceptRef]`,
+    `list_synonyms(status=None, limit=100)`, `undo(synonym_id, *, by, now=None) -> Synonym`, `use_clock(clock)`,
+    `health()` (to `service`); `run_night(*, evaluate: EvaluationPort, now=None) -> NightReport` (to `night`;
+    `evaluate` has **no default**); `night_schedule() -> tuple[int, int]`.
+  - `settings.py`: as in Approach, the safeguard bounds as `Field(ge=..., le=...)` floors and ceilings (pattern
+    `modules/dalila_sources/settings.py`).
+- **Tests:** `test_settings.py`: defaults; `test_safeguard_floors`: `min_conversations` 4 refused / 5 accepted,
+  `min_dates` 1 refused / 2 accepted, `max_publications` 11 refused / 10 accepted / 0 refused,
+  `min_consistency` 0.79 refused / 0.8 accepted / 1.01 refused; `retention_days` 1/2 and 90/91, `night_hour` 23/24,
+  `night_minute` 59/60, `stale_run_minutes` 4/5; `night_schedule()` default `(3, 15)` and env override;
   `ConceptRef.from_choice_key` for `governorate:10`, `zone:1`, `zone:any`, `lot:5`, `flow:restart`,
   `governorate:0`, `governorate:x`; `inspect.signature(contract.run_night).parameters["evaluate"].default is
   inspect.Parameter.empty`.
@@ -240,14 +283,16 @@ exhaustive. "Shared" files are edited at the given lines only.
 - **Module:** `dalila_learning`
 - **Depends on:** U1
 - **Files:** new `L/terms.py`, `L/tests/test_terms.py`.
-- **Change:** `normalize_term`, `bounds_problem(term)`, `guards_problem(text)`, `capture_term(raw)` exactly as under
-  Term rules (raw scan, normalize, bounds, normalized scan).
-- **Tests:** normalization (case, Latin accents, harakat and tatweel, punctuation, spaces); bounds at 1/2 chars,
-  40/41 chars, 4/5 words; `sfa9s` accepted; `9999` refused; 3/4 digits; a digit not next to a letter refused; an
-  Arabic term with a digit refused; mixed script refused; punctuation-only refused;
-  `test_email_and_titled_name_refused_before_normalization` (synthetic `alice@example.test` and `Mme Alice Martin`
-  refused although their normalized forms pass guards); a phone number written with spaces or dots refused;
-  `capture_term` never raises (oversize input gives `None`).
+- **Change:** `charset_problem`, `normalize_term`, `bounds_problem`, `guards_problem` (full `scan_outbound`),
+  `capture_term`, exactly as under Term rules (character set, raw scan, normalize, bounds, normalized scan).
+- **Tests:** `test_quoted_email_never_captured` (`"alice"@example.test` → `None`); `test_amount_never_captured`
+  (`5dt` → `None`; also `guards_problem("5dt") == "guards_finding"`, proving the confidential scan runs);
+  `test_email_and_titled_name_refused_before_normalization` (synthetic `alice@example.test`, `Mme Alice Martin`);
+  character set: `@`, `"`, `.`, `,`, `/`, `$`, `€`, `1`, `0`, `4`, `6`, an emoji, a tab each refused; `'`, `’`,
+  `-` accepted; a lone Arabizi digit word (`9`) refused; `sfa9s` accepted; normalization (case, Latin accents,
+  harakat and tatweel, apostrophe and hyphen to space); bounds at 1/2 chars, 40/41 chars, 4/5 words; 3/4 Arabizi
+  digits; an Arabic term with a digit refused; mixed script refused; `capture_term` never raises (oversize input
+  and a guards exception give `None`, the latter via a monkeypatched `scan_outbound`).
 - **Done when:** `pytest modules/dalila_learning -rs` green.
 
 ### U3: store protocol and memory adapter
@@ -255,28 +300,32 @@ exhaustive. "Shared" files are edited at the given lines only.
 - **Module:** `dalila_learning`
 - **Depends on:** U1
 - **Files:** new `L/store.py`, `L/tests/store_cases.py`, `L/tests/test_store_memory.py`.
-- **Change:** `LearningStore` Protocol:
-  `add_evidence(term, concept, conversation_ref, observed_at, observed_on) -> bool` (False when the
-  (term, conversation_ref) pair exists or the term is blocked); `purge_evidence(before) -> int`;
-  `term_evidence() -> list[TermEvidence]` with `TermEvidence(term, total_conversations, by_concept:
-  dict[ConceptRef, ConceptEvidence(conversations, dates)])`; `blocked_terms() -> set[str]`;
-  `live() -> dict[str, Synonym]` (staged and published); `published() -> dict[str, Synonym]`;
-  `record_for(term, concept)`; `stage(run_date, records: list[NewRecord], rejections: list[NewRecord],
-  decisions, baseline: str)` (one transaction; a second live concept for a term raises `LearningError`);
-  `staged() -> list[Synonym]`; `settle_staged(publish: bool, decisions)`; `withdraw(id, by, at, decision) ->
-  Synonym`; `get(id)`; `list_records(status, limit)`; `unaudited_decisions() -> list[Decision]`;
-  `mark_audited(decision_id)`; `add_decision(decision)`; `claim_run(run_date, now, stale_after) ->
-  Literal["claimed","done","running"]`; `finish_run(run_date, status, report_json, at)`; `run_report(run_date)`;
-  `baseline_of_staged() -> str | None`. `Decision(id, target, action, at, actor, actor_kind, details, dedupe_key,
-  audited)`. `MemoryLearningStore` (dicts + `threading.Lock`); `store()` factory by `settings.store`, a
-  module-global memory instance and `reset()`.
-  `store_cases.py` holds the behavioural cases as functions taking a store, run by both adapters' tests.
+- **Change:** `LearningStore` Protocol. Unfenced: `add_evidence(term, concept, conversation_ref, observed_at,
+  observed_on) -> bool` (False when the (term, conversation_ref) pair exists or the term is blocked);
+  `purge_evidence(before) -> int`; `term_evidence() -> list[TermEvidence]` with `TermEvidence(term,
+  total_conversations, by_concept: dict[ConceptRef, ConceptEvidence(conversations, dates)])`;
+  `blocked_terms() -> set[str]`; `live() -> dict[str, Synonym]`; `published() -> dict[str, Synonym]`;
+  `published_on(day) -> int`; `record_for(term, concept)`; `get(id)`; `list_records(status, limit)`;
+  `withdraw(id, by, at, decision) -> Synonym` (one transaction with its decision); `unaudited_decisions()`;
+  `mark_audited(decision_id)`; `completed_report(run_date) -> dict | None`.
+  Claim and fenced (each takes `claim: Claim(run_id, token)` and raises `Fenced` when the lock row's token is no
+  longer `claim.token`): `claim(run_date, now, stale_after) -> Claim | None` (increments the token; None while a
+  live claim holds); `adopt_staged(claim) -> str | None` (re-tags orphan staged rows, returns their persisted
+  baseline); `stage(claim, records, rejections, decisions, baseline)`; `staged_view(claim) -> dict[str,
+  ConceptRef]` (this run's rows only); `settle(claim, publish: bool, room: int, decisions) -> tuple[int, int]`;
+  `finish(claim, status, report_json, at)`; `release(claim)`.
+  `Decision(id, target, action, at, actor, actor_kind, details, dedupe_key, audited)`. `MemoryLearningStore`
+  (dicts + one `threading.Lock` used as the lock row); `store()` factory by `settings.store`, a module-global
+  memory instance and `reset()`. `store_cases.py` holds the behavioural cases as functions taking a store, run by
+  both adapters' tests.
 - **Tests (cases):** `case_conversation_counts_once_per_term` (same conversation resolving the term to A then B:
-  A=1, B=0, total=1); `case_disjoint_conversations` (A=4 from four conversations, B=2 from two others: total=6);
-  dates counted per concept; blocked term evidence refused; `case_one_live_concept_per_term`; purge keeps a row at
-  exactly `before` and deletes one second older; `claim_run` claimed → done after finish → running inside the
-  stale window → claimed at one second past `stale_after` (exactly `stale_after` is still running) → `failed` and
-  `deferred` rows reclaimed; withdraw sets the block; unaudited decisions returned across dates.
+  A=1, B=0, total=1); `case_disjoint_conversations` (A=4, B=2 from six conversations: total=6); dates per concept;
+  blocked term evidence refused; `case_one_live_concept_per_term`; purge keeps a row at exactly `before` and
+  deletes one second older; claim: a second claim while live returns None, exactly `stale_after` later still None,
+  one second more succeeds with a larger token; `case_fenced_write_refused` (after a takeover every fenced call with
+  the old claim raises `Fenced` and changes nothing); `staged_view` excludes rows of another run;
+  `settle(room=k)` promotes at most `k`; `published_on` counts by Tunis date; withdraw sets the block; unaudited
+  decisions returned across dates.
 - **Done when:** `pytest modules/dalila_learning -rs` green.
 
 ### U4: SQL adapter and migrations
@@ -286,24 +335,30 @@ exhaustive. "Shared" files are edited at the given lines only.
 - **Files:** new `L/adapters/__init__.py`, `L/adapters/sql.py`, `L/migrations/dalila_learning_0001_schema.py`,
   `L/migrations/dalila_learning_0002_tables.py`, `L/tests/test_store_sql.py`; shared
   `kernel/tests/test_migrations_all.py:55` (add `"dalila_learning": {"alembic_version", "evidence", "synonyms",
-  "decisions", "runs"},` next to the `dalila_sources` entry in `EXPECTED_RELATIONS :33-57`).
+  "decisions", "runs", "night_lock"},` next to the `dalila_sources` entry in `EXPECTED_RELATIONS :33-57`).
 - **Change:** tables (`0002` is a frozen copy of `adapters/sql.py`, pattern `dalila_sources_0002`):
   `evidence(id bigserial pk, term varchar(40), kind varchar(16) check in ('governorate','zone'), code int check >
   0, conversation_ref char(32), observed_at timestamptz, observed_on date, unique(term, conversation_ref),
   index(observed_at))`; `synonyms(id bigserial pk, term varchar(40), kind, code, status varchar(16) check in
   ('staged','published','rejected','withdrawn'), reason varchar(64) null, conversations int, dates int,
-  consistency varchar(16), run_date date, decided_at timestamptz, withdrawn_at timestamptz null, withdrawn_by
-  varchar(100) null, unique(term, kind, code), check ((status = 'withdrawn') = (withdrawn_at is not null and
-  withdrawn_by is not null)))` plus partial unique index `on synonyms(term) where status in ('staged','published')`;
-  `decisions(id bigserial pk, target varchar(64), action varchar(64), at timestamptz, actor varchar(100),
-  actor_kind varchar(16), details jsonb, dedupe_key varchar(200) unique, audited boolean default false)`;
-  `runs(run_date date pk, status varchar(16) check in ('running','deferred','completed','failed'), started_at,
-  finished_at null, baseline varchar(32) null, report jsonb default '{}')`. `0001` creates the schema only,
-  `down_revision=None`, no branch label. `blocked_terms` = terms with a `withdrawn` record. `claim_run` uses
-  `INSERT ... ON CONFLICT DO NOTHING` then `SELECT ... FOR UPDATE`.
+  consistency varchar(16), run_date date, run_id bigint null, token bigint null, published_on date null,
+  decided_at timestamptz, withdrawn_at timestamptz null, withdrawn_by varchar(100) null, unique(term, kind, code),
+  check ((status = 'withdrawn') = (withdrawn_at is not null and withdrawn_by is not null)), check ((status =
+  'staged') = (run_id is not null and token is not null)))` plus partial unique index `on synonyms(term) where
+  status in ('staged','published')` and index on `published_on`; `decisions(id bigserial pk, target varchar(64),
+  action varchar(64), at timestamptz, actor varchar(100), actor_kind varchar(16), details jsonb, dedupe_key
+  varchar(200) unique, audited boolean default false)`; `runs(run_id bigserial pk, run_date date, token bigint,
+  status varchar(16) check in ('running','deferred','completed','failed'), started_at, finished_at null, baseline
+  varchar(32) null, report jsonb default '{}')` plus partial unique index `on runs(run_date) where status =
+  'completed'`; `night_lock(id smallint pk check (id = 1), run_id bigint null, token bigint not null default 0,
+  claimed_at timestamptz null)` seeded with one row by `0002`. `claim` is one `UPDATE night_lock SET token = token +
+  1, run_id = :new, claimed_at = :now WHERE id = 1 AND (run_id IS NULL OR claimed_at < :stale) RETURNING token`;
+  every fenced method opens a transaction, runs `SELECT token FROM night_lock WHERE id = 1 FOR SHARE`, compares,
+  then writes (a takeover's `UPDATE` waits on that share lock, so no write of an old claim can land after it). `0001`
+  creates the schema only, `down_revision=None`, no branch label.
 - **Tests:** `test_store_sql.py` runs every `store_cases` case on a `temporary_database` after
   `migrations.upgrade` (`pytest.mark.integration`, `skipif(not db_available())`, pattern
-  `dalila_semantic/tests/test_state_store.py:12-30`).
+  `dalila_semantic/tests/test_state_store.py:12-30`), plus two engines racing `claim` (exactly one wins).
 - **Done when:** `pytest modules/dalila_learning kernel/tests/test_migrations_all.py -rs` green with a database.
 
 ### U5: audit outbox
@@ -351,32 +406,37 @@ exhaustive. "Shared" files are edited at the given lines only.
 ### U7: night run
 
 - **Module:** `dalila_learning`
-- **Depends on:** U2, U3, U5
+- **Depends on:** U2, U3, U5, U6 (its visibility tests call `published_synonyms()`, built in U6)
 - **Files:** new `L/night.py`, `L/tests/test_night_checks.py`, `L/tests/test_night_run.py`.
 - **Change:** `NightPorts` dataclass with defaults from contracts: `labels() -> dict[ConceptRef, list[str]]`
   (governorates from `dalila_tools.contract.group_lots(by="governorate")` + `governorate_names()` with the fallback
   labels of `dalila_conversation/choices.py:17-30`; zones from `group_lots(by="zone")` with the fallback of
   `choices.py:33-50`), `ontology_match(term) -> list[str]` (`dalila_ontology.contract.match_label` IRIs),
   `zone_iri(code)` (`dalila_ontology.contract.concepts()` by `zone_code`). `run_night(*, evaluate, now=None,
-  ports=None, store=None)` follows the twelve steps of the Approach; `candidates(term_evidence, settings) -> list`
-  and `probe(view, labels) -> set[str]` are pure functions. The report holds counts only, never a term.
-- **Tests:** `test_night_checks.py` (pure): conversations 4/5 (`min_conversations=5`); dates 1/2; consistency
-  `4/5` passes and `3/4` fails at 0.8, overlapping vs disjoint evidence from the store cases; a tie for the lead
-  is not enough; each reason code (`bounds`, `personal_data`, `already_a_label`, `label_collision` for another
-  governorate and for a zone, `synonym_collision`, `ontology_collision` zone own IRI allowed / other refused,
-  governorate any IRI refused, `probe_regressed`); `ontology_unavailable` and `labels_unavailable` defer.
-  `test_night_run.py`: `test_run_night_requires_an_evaluator` (calling without `evaluate` raises `TypeError`);
-  `test_unavailable_evaluator_defers_and_retries` (baseline `None`: nothing staged, run `deferred`, next call the
-  same date claims it); after-score `None`: staged stay staged, the next call (a later date) resumes from the
-  persisted baseline without re-scoring it; `after == baseline` publishes; `after < baseline` rejects all staged as
-  `evaluation_regressed`; the evaluator receives the staged view on the second call;
-  `test_staged_synonym_invisible_to_visitors` (`published_synonyms()` during the evaluator call excludes it);
-  `test_publication_cap_boundary` (10 candidates all staged, 11 → 10 staged and 1 deferred, ordered by
-  conversations then term); `test_second_run_same_tunis_date_writes_nothing`; crash injected after staging and
-  after promotion: the next call completes without duplicate records or audits; `test_retention_boundary`;
-  `test_every_decision_audited_once`; a failed audit on date D is flushed by the run of D+1; a blocked term with
-  enough evidence is never staged; `test_no_model_module_imported` (no `modules.inference` / `modules.agent` import
-  in the package source).
+  ports=None, store=None)` follows the thirteen steps of the Approach in that order; `candidates(term_evidence,
+  settings) -> list` and `probe(view, labels) -> set[str]` are pure functions. The report holds counts only.
+- **Tests:** `test_night_checks.py` (pure): conversations 4/5; dates 1/2; consistency `4/5` passes and `3/4` fails
+  at 0.8, overlapping vs disjoint evidence; a tie for the lead is not enough; each reason code (`bounds`,
+  `guards_finding`, `already_a_label`, `label_collision` for another governorate and for a zone,
+  `synonym_collision`, `ontology_collision` zone own IRI allowed / other refused, governorate any IRI refused,
+  `probe_regressed`); `ontology_unavailable` and `labels_unavailable` defer. `test_night_run.py`:
+  `test_run_night_requires_an_evaluator`; `test_unavailable_evaluator_defers_and_retries`; after-score `None`:
+  staged stay staged, the next call (a later date) adopts them, keeps the persisted baseline and does not re-score
+  it; `after == baseline` publishes; `after < baseline` rejects this run's staged rows as `evaluation_regressed`;
+  the evaluator's second call receives exactly this run's staged rows; `test_staged_synonym_invisible_to_visitors`;
+  `test_publication_cap_boundary` (10 candidates all published, 11 → 10 and 1 deferred, ordered by conversations
+  then term); `test_crash_after_promotion_never_exceeds_the_cap` (11 eligible, 10 promoted, crash before
+  `finish`; a retry the same date publishes 0; the next date may publish the eleventh);
+  `test_second_run_same_tunis_date_writes_nothing`; `test_completed_date_still_flushes_the_outbox` (an undo whose
+  audit failed after the date completed is flushed by a later call the same date); `test_resume_still_purges`
+  (repeated `None` after-scores across dates: evidence past retention is purged on each call);
+  `test_retention_boundary`; `test_overlapping_runners` (a second call while the first holds the claim, injected
+  between staging and evaluation, returns `skipped_running`, writes nothing, and the first run's evaluator and
+  promotion see only its own rows); `test_stale_worker_after_takeover_writes_nothing` (the first run stalls past
+  `stale_run_minutes`, a second run takes over and completes; the first run's next fenced write raises `Fenced`,
+  it returns `failed`/`fenced`, and no row it staged or settled changes); crash injected after staging and after
+  promotion: the next call completes without duplicate records or audits; `test_every_decision_audited_once`; a
+  blocked term with enough evidence is never staged; `test_no_model_module_imported`.
 - **Done when:** `pytest modules/dalila_learning -rs` green.
 
 ### U8: module CLI (list, undo)
@@ -396,7 +456,7 @@ exhaustive. "Shared" files are edited at the given lines only.
 
 - **Module:** `dalila_conversation`
 - **Depends on:** U6
-- **Files:** `modules/dalila_conversation/contract.py` (`DialogueState :33-44`; `converse_spoken :163-167`),
+- **Files:** `modules/dalila_conversation/contract.py` (`DialogueState :33-44`; `converse_spoken :165-169`),
   `modules/dalila_conversation/service.py` (top imports; `_turn :214-241`; `converse :262-272`), new
   `modules/dalila_conversation/match.py`, new `modules/dalila_conversation/tests/test_typed_match.py`, new
   `modules/dalila_conversation/tests/test_learning_capture.py`.
@@ -485,14 +545,16 @@ exhaustive. "Shared" files are edited at the given lines only.
 
 ## Dispatch waves
 
+A unit whose tests call another unit's code waits for that unit's wave (ruling r2-6).
+
 | Wave | Units | Why these can run together |
 | --- | --- | --- |
 | 1 | U1 | Contract, settings and the two registration lines; everything imports it |
 | 2 | U2, U3 | Both need U1 only; `terms.py` vs `store.py`, no shared file |
 | 3 | U4, U5 | Both need U3 only; SQL adapter, migrations and `test_migrations_all.py` vs `outbox.py` |
-| 4 | U6, U7 | Need U2, U3, U5; `service.py` vs `night.py`, own tests, no shared file |
-| 5 | U8, U9, U10 | U8 needs U6 (module `__main__`), U9 needs U6 (conversation files only), U10 needs U7 (`app/` files and `.env.example`); no shared file |
-| 6 | U11 | Needs U7 and U9 |
+| 4 | U6 | Needs U2, U3, U5; `service.py` and its tests |
+| 5 | U7, U8, U9 | U7 needs U6 (`published_synonyms` in its tests), U8 needs U6 (module `__main__`), U9 needs U6 (conversation files only); `night.py` vs `__main__.py` vs `dalila_conversation/*`, no shared file |
+| 6 | U10, U11 | U10 needs U7 (`app/` night entry, worker, `.env.example`); U11 needs U7 and U9 (one new test file and the README); no shared file |
 
 Shared files and their single owner: `pyproject.toml`, `conftest.py` (U1); `kernel/tests/test_migrations_all.py`
 (U4); `modules/dalila_conversation/contract.py` (U9); `app/worker.py`, `.env.example` (U10). Not touched:
@@ -500,11 +562,12 @@ Shared files and their single owner: `pyproject.toml`, `conftest.py` (U1); `kern
 
 ## Test strategy
 
-Three points of truth: this plan (rules R1-R14, the twelve night steps, the boundaries), the tests named per unit,
+Three points of truth: this plan (rules R1-R16, the thirteen night steps, the boundaries), the tests named per unit,
 the code. Every threshold has a test on both sides of its edge: conversations 4/5, dates 1/2, consistency 0.75/0.8,
-publications 10/11, term length 1/2 and 40/41, words 4/5, digits 3/4, retention, stale window, Tunis midnight,
+publications 10/11 (cumulative across a crash), settings floors 4/5, 1/2, 11/10, term length 1/2 and 40/41, words 4/5, digits 3/4, retention, stale window, Tunis midnight,
 `by` length 100/101, every settings bound. Crash points (after staging, after promotion, during audit) are
-injected by a store wrapper that raises once. The done-when (U11) runs through contracts with an injected clock.
+injected by a store wrapper that raises once; overlap and takeover are driven by an evaluator callback that
+starts a second `run_night` or advances the clock past `stale_run_minutes`. The done-when (U11) runs through contracts with an injected clock.
 
 Commands, from `platform/`: `lint-imports`; `pytest modules/dalila_learning modules/dalila_conversation -rs`;
 `pytest app/tests/test_dalila_learning_wiring.py app/tests/test_dalila_learning_done_when.py
@@ -523,7 +586,11 @@ need PostgreSQL (present in CI). Nothing needs AFI data.
 - A spoken turn after a typed unmatched term: pending cleared, no evidence.
 - A zone label shared by two offered zones: restate, nothing captured.
 - Redis state written before this change: loads with default pending fields.
-- Crash after staging, after promotion, or while auditing: the next call (any date) resumes from persisted state.
+- Crash after staging, after promotion, or while auditing: the next call (any date) resumes from persisted state;
+  the cap still holds for the date (R14).
+- Two workers at once, or a worker that stalls past the stale window: one claim wins; the other writes nothing
+  (R15).
+- A call on a completed date: flushes the outbox and purges, then returns `already_ran`.
 - Undo while a run is between staging and promotion: undo refuses `staged` (`NotPublished`); undo of a published
   term during a run blocks it, and the run never stages a blocked term.
 - Tunis midnight: a run at 23:30 UTC belongs to the next Tunis date; evidence dates use the same rule.
@@ -534,7 +601,8 @@ need PostgreSQL (present in CI). Nothing needs AFI data.
   model is called anywhere in the loop or the typed matcher (R1).
 - **Humans decide.** Adding a synonym is not an award, approval, signature, notification or payment (scope
   ruling 5); action names avoid the validation-requiring verbs. A person can undo at any time, and undo is final.
-- **Data protection.** Guards scan the raw text and the normalized term before anything is kept (R2); only a
+- **Data protection.** A strict character set, then the full guards outbound scan (personal and confidential) on
+  the raw text and the normalized term, before anything is kept (R2); only a
   bounded, normalized, clean term is stored; no conversation id, no device id, no raw text; nothing reaches a model.
   Evidence is purged after `retention_days`; a pending term lives only for the idle TTL. Audit details use allowed
   keys only. Residual: a bare first name without an honorific is not detected by guards (known limit of the
@@ -630,3 +698,42 @@ need PostgreSQL (present in CI). Nothing needs AFI data.
 - **Raised and rejected:** none.
 - **Could not be checked:** the auditors did not run PostgreSQL, Redis or Celery, and the implementation does not
   exist yet; concurrency of `claim_run` under two workers and the crash-resume paths rest on the named tests.
+
+### Round 2 (Codex `gpt-6.1-sol`, effort `max`), the final round
+
+- **Audit verdict:** DO NOT IMPLEMENT
+- **Red team verdict:** DO NOT IMPLEMENT
+- **Closed by:** the coordinator's binding "Ruling after audit round 2" on the issue. Each finding has a definite
+  fix, so the ruling closes round 2 **without a third Codex round**; the spec audit after the build checks each fix
+  against its named test.
+- **Raised and fixed:**
+  - Blocker (red team): capture admitted sensitive data: `"alice"@example.test` gives no personal finding, and
+    `5dt` passes the personal checks though the full scanner calls it confidential. Now a strict character set is
+    checked on the raw text before normalization, and `guards_problem` is the full `scan_outbound` (personal and
+    confidential) on the raw text and the normalized term (ruling r2-1; Term rules; U2 tests
+    `test_quoted_email_never_captured`, `test_amount_never_captured`).
+  - Blocker (both): promotion was not tied to the evaluated batch; claims were per date and staging was global. Now
+    one global lock row with a fencing token that grows on every takeover; staged rows carry `run_id` and `token`;
+    the evaluator and `settle` see only the current run's rows; every run write is fenced and a stale worker writes
+    nothing (ruling r2-2; R15; U3 `case_fenced_write_refused`, U4 claim race, U7 `test_overlapping_runners`,
+    `test_stale_worker_after_takeover_writes_nothing`).
+  - Major (both): a crash after promotion let a retry exceed the cap. The cap is now cumulative per Tunis date
+    (`published_on`), applied at selection and again at promotion (ruling r2-3; R14;
+    `test_crash_after_promotion_never_exceeds_the_cap`).
+  - Major (both): staged recovery skipped retention, and a completed date skipped the outbox. Every call now runs
+    outbox flush, then purge, then the date and claim checks, also on completed dates and resumes (ruling r2-4;
+    night steps 1-4; R9, R13; `test_completed_date_still_flushes_the_outbox`, `test_resume_still_purges`).
+  - Major (both): settings could weaken the safeguards. `min_conversations ge 5`, `min_dates ge 2`,
+    `max_publications le 10`, and `min_consistency ge 0.8` (same principle) (ruling r2-5; R16;
+    `test_safeguard_floors`).
+  - Major/minor (both): U7's tests called U6's `published_synonyms()` in the same wave. U7 now depends on U6 and
+    the waves are re-derived: six waves, U6 alone in wave 4, U7 with U8 and U9 in wave 5, U10 with U11 in wave 6
+    (ruling r2-6).
+- **Raised and rejected:**
+  - Minor (audit): U1 (seven files) and U4 (six) exceed the five-file target. Kept: in U1 two of the seven are a
+    one-line registration in `pyproject.toml` and `conftest.py` and one is an empty `tests/__init__.py`; in U4 one
+    is an empty `adapters/__init__.py` and one a single dict line in `test_migrations_all.py`. Splitting them would
+    add waves without lowering what an implementer has to read.
+- **Could not be checked:** the implementation does not exist yet; SQL locking under real concurrency, crash
+  recovery and Celery behaviour rest on the named tests (U3/U4 store cases, the U4 claim race, the U7 crash and
+  takeover tests). The auditors ran the existing import-boundary checks and read-only synthetic guards probes only.
