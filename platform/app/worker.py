@@ -54,6 +54,20 @@ celery.conf.beat_schedule = {
                             "schedule": crontab(day_of_week="mon", hour=7, minute=30)},
 }
 
+TRACE_EXPORT_TASK = "inference.export_traces"
+TRACE_EXPORT_EVERY_S = 60.0
+
+
+def trace_beat_schedule(trace) -> dict:
+    """The Langfuse export entry (#20): present only when the export is enabled, so an off switch leaves
+    the schedule exactly as it was."""
+    if not trace.enabled:
+        return {}
+    return {"inference-export-traces": {"task": TRACE_EXPORT_TASK, "schedule": TRACE_EXPORT_EVERY_S}}
+
+
+celery.conf.beat_schedule.update(trace_beat_schedule(get_settings().trace))
+
 _consumer: RedisStreamConsumer | None = None
 _running: dict[str, tuple[ExitStack, object, float]] = {}  # task id -> (open scopes, span handle, start)
 
@@ -255,6 +269,19 @@ def weekly_brief() -> dict:
         log.warning("weekly brief not prepared: %s", type(e).__name__)
         return {"status": "unavailable"}
     return {"status": "created", "draft_id": draft.id, "target": draft.target}
+
+
+@celery.task(name=TRACE_EXPORT_TASK, soft_time_limit=50, time_limit=60)
+def export_traces() -> dict:
+    """Send the next batch of model-call rows to Langfuse (inference.export_traces, #20): metadata always, text
+    only when the capture gate allowed it. A Langfuse or database failure is logged by class name and returned
+    as a status: it never propagates, never retries, and never touches a model call (the API does not wait on it)."""
+    from modules.inference.contract import export_traces as export
+    try:
+        return export().model_dump(mode="json")
+    except Exception as e:  # class name only: a message can carry a URL
+        log.warning("trace export failed: %s", type(e).__name__)
+        return {"status": "failed"}
 
 
 @celery.task(name="insights.nightly_summaries")
