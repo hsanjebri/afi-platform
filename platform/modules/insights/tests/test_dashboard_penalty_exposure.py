@@ -20,34 +20,35 @@ def bar_for(days: int):
 
 def test_day_49_below_cap():
     bar = bar_for(49)
-    assert (bar.days_late, bar.penalty, bar.uncapped, bar.cap, bar.capped) == (
-        49, Decimal("49000"), Decimal("49000"), Decimal("50000"), False)
+    assert (bar.days_late, bar.penalty_pct, bar.uncapped_pct, bar.cap_pct, bar.capped) == (
+        49, Decimal("4.90"), Decimal("4.90"), Decimal("5.00"), False)
 
 
 def test_day_50_reaches_cap_exactly():
     bar = bar_for(50)
     # proc_rules caps only when the raw amount is strictly above the cap: at the cap it is not yet "capped"
-    assert (bar.penalty, bar.uncapped, bar.cap, bar.capped) == (
-        Decimal("50000"), Decimal("50000"), Decimal("50000"), False)
+    assert (bar.penalty_pct, bar.uncapped_pct, bar.cap_pct, bar.capped) == (
+        Decimal("5.00"), Decimal("5.00"), Decimal("5.00"), False)
 
 
 def test_day_51_is_capped():
     bar = bar_for(51)
-    assert (bar.penalty, bar.uncapped, bar.cap, bar.capped) == (
-        Decimal("50000"), Decimal("51000"), Decimal("50000"), True)
+    assert (bar.penalty_pct, bar.uncapped_pct, bar.cap_pct, bar.capped) == (
+        Decimal("5.00"), Decimal("5.10"), Decimal("5.00"), True)
 
 
 def test_on_time_contract_has_zero_bar():
     bar = bar_for(0)
-    assert (bar.days_late, bar.penalty, bar.uncapped, bar.capped, bar.state) == (0, Decimal("0"), Decimal("0"), False, "on_time")
-    assert bar.cap == Decimal("50000")
+    assert (bar.days_late, bar.penalty_pct, bar.uncapped_pct, bar.capped, bar.state) == (
+        0, Decimal("0"), Decimal("0"), False, "on_time")
+    assert bar.cap_pct == Decimal("5.00")
 
 
-def test_total_and_capped_count_equal_exposure():
+def test_chart_carries_counts_and_no_money_fields():
     lines = [late_by(51, ref="A"), late_by(10, ref="B"), late_by(0, ref="C")]
     exposure = exposure_of(lines)
     chart = penalties_from(lines, exposure)
-    assert chart.total == exposure.total == Decimal("60000")
+    assert not hasattr(chart, "total")
     assert chart.capped_contracts == exposure.capped_contracts == 1
     assert chart.as_of == AS_OF
     assert (chart.heading.key, chart.heading.params) == ("penalties.capped", {"capped": 1, "contracts": 3})
@@ -56,9 +57,8 @@ def test_total_and_capped_count_equal_exposure():
 def test_cap_is_per_contract_not_on_total():
     lines = [late_by(60, "1000000", "A"), late_by(60, "200000", "B")]
     chart = penalties_from(lines, exposure_of(lines))
-    assert [bar.cap for bar in chart.bars] == [Decimal("50000"), Decimal("10000")]
-    assert chart.total == Decimal("60000")
-    assert chart.total not in [bar.cap for bar in chart.bars]      # no mark sits on the total
+    assert [bar.cap_pct for bar in chart.bars] == [Decimal("5.00"), Decimal("5.00")]    # each mark is its own contract's
+    assert all(not hasattr(bar, name) for bar in chart.bars for name in ("penalty", "uncapped", "cap"))
 
 
 def test_assumed_final_amount_flag_passed_through():
@@ -83,7 +83,6 @@ def test_uncapped_and_empty_headings():
 def test_share_is_penalty_over_contract_value():
     line = late_by(7, amount="300000")           # 300 a day: 2 100 over 300 000 = 0.70 %
     bar = penalties_from([line], exposure_of([line])).bars[0]
-    assert bar.penalty == Decimal("2100")
     assert bar.penalty_pct == (line.penalty * 100 / line.contract.amount_excl_vat).quantize(Decimal("0.01"))
     assert bar.penalty_pct == Decimal("0.70")
     odd = late_by(1, amount="3000000")           # 3 000 / 3 000 000 -> 0.10 ; rounding half up below

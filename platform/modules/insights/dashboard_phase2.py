@@ -100,7 +100,6 @@ def penalties_from(lines: list[PenaltyLine], exposure: Exposure) -> PenaltyExpos
             not_computable += 1
             continue
         bars.append(PenaltyBar(ref=line.contract.ref, state=line.state, days_late=line.days_late,
-                               penalty=line.penalty, uncapped=line.uncapped, cap=line.cap,
                                penalty_pct=_pct(line.penalty, value), uncapped_pct=_pct(line.uncapped, value),
                                cap_pct=_pct(line.cap, value), capped=line.capped, flags=list(line.flags)))
     if exposure.contracts == 0:
@@ -110,7 +109,7 @@ def penalties_from(lines: list[PenaltyLine], exposure: Exposure) -> PenaltyExpos
                                                           "contracts": exposure.contracts})
     else:
         heading = Heading(key="penalties.uncapped", params={"contracts": exposure.contracts})
-    return PenaltyExposureChart(as_of=exposure.as_of, bars=bars, total=exposure.total,
+    return PenaltyExposureChart(as_of=exposure.as_of, bars=bars,
                                 contracts=exposure.contracts, late_contracts=exposure.late_contracts,
                                 capped_contracts=exposure.capped_contracts, not_computable=not_computable,
                                 heading=heading)
