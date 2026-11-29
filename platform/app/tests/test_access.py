@@ -40,6 +40,11 @@ EXECUTION_ROUTES = [
 ]
 LEGAL_ROUTES = [
     ("GET", "/legal/texts"), ("GET", "/legal/texts/{text_id}/articles/{article}"), ("GET", "/legal/search"),
+    ("GET", "/legal/notes"), ("POST", "/legal/notes"), ("POST", "/legal/notes/{note_id}/receive"),
+    ("GET", "/legal/amendments/{text_id}"), ("POST", "/legal/amendments/{text_id}"),
+    ("GET", "/rules/internal"), ("GET", "/rules/internal/{rule_id}/decisions"),
+    ("POST", "/rules/internal/{rule_id}/validate"), ("POST", "/rules/internal/{rule_id}/deactivate"),
+    ("POST", "/rules/internal/{rule_id}/undo"),
 ]
 ASSISTANT_ROUTES = [("POST", "/assistant/briefing"), ("POST", "/voice/transcribe")]
 WATCH_ROUTES = [("GET", "/watch/items"), ("POST", "/watch/items/{item_id}/decision")]
@@ -59,7 +64,7 @@ DALILA_MAP_ROUTES = [
 ]
 DALILA_INSIGHT_ROUTES = [("GET", "/dashboard/dalila")]
 SAMPLE_PARAMS = {"n": "1", "lot_id": "1.1", "alert_id": "abc", "event_id": "abc", "draft_id": "999", "ref": "S-404",
-                 "text_id": "fictif-x", "article": "1", "item_id": "999", "document_id": "999", "zone_code": "999"}
+                 "text_id": "fictif-x", "article": "1", "note_id": "note-x", "rule_id": "evaluation_target", "item_id": "999", "document_id": "999", "zone_code": "999"}
 GUARDED = sorted(key for key, rule in POLICY.items() if rule != PUBLIC)
 NON_PUBLIC_NON_ADMIN = [key for key in GUARDED if key[1] not in ("/auth/me", "/auth/logout")]
 
@@ -295,6 +300,16 @@ LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("GET", "/legal/texts"): _READ | {"legal_admin"},
     ("GET", "/legal/texts/{text_id}/articles/{article}"): _READ | {"legal_admin"},
     ("GET", "/legal/search"): _READ | {"legal_admin"},
+    ("GET", "/legal/notes"): _READ | {"legal_admin"},
+    ("POST", "/legal/notes"): frozenset({"legal_admin"}),
+    ("POST", "/legal/notes/{note_id}/receive"): frozenset({"legal_admin"}),
+    ("GET", "/legal/amendments/{text_id}"): _READ | {"legal_admin"},
+    ("POST", "/legal/amendments/{text_id}"): frozenset({"legal_admin"}),
+    ("GET", "/rules/internal"): _READ | {"legal_admin"},
+    ("GET", "/rules/internal/{rule_id}/decisions"): _READ | {"legal_admin"},
+    ("POST", "/rules/internal/{rule_id}/validate"): frozenset({"legal_admin", "director_general"}),
+    ("POST", "/rules/internal/{rule_id}/deactivate"): frozenset({"legal_admin", "director_general"}),
+    ("POST", "/rules/internal/{rule_id}/undo"): frozenset({"legal_admin", "director_general"}),
     ("GET", "/dashboard/rassed"): _READ,
     ("GET", "/dashboard/dalila"): frozenset({"dalila_admin", "afi_agent"}),
     ("GET", "/dashboard/rassed/phase-two"): _READ,
