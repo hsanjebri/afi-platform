@@ -37,7 +37,20 @@ from modules.inference.contract import (
 from modules.guards.contract import EGRESS_MODEL_PATTERN, EGRESS_TASK_PATTERN
 
 DEFAULT_ADAPTER_PROVIDERS: frozenset[str] = frozenset(
-    {"lunaroute", "ollama", "azure", "cohere", "tapra", "fake"})
+    {"lunaroute", "ollama", "anthropic", "openai", "azure", "cohere", "tapra", "fake"})
+_CHAT: frozenset[Operation] = frozenset({"generate", "stream", "decide"})
+# what each provider's adapter can serve: a model that lists anything else is refused at load, so no call
+# can be routed to a capability the provider does not have (Anthropic has no embeddings and no audio)
+PROVIDER_OPERATIONS: dict[Provider, frozenset[Operation]] = {
+    "lunaroute": _CHAT | {"embed"},
+    "ollama": _CHAT | {"embed"},
+    "fake": _CHAT | {"embed"},
+    "anthropic": _CHAT,
+    "openai": _CHAT | {"embed", "transcribe", "speak"},
+    "azure": frozenset({"transcribe", "speak"}),
+    "cohere": frozenset({"transcribe"}),
+    "tapra": frozenset({"speak"}),
+}
 REGISTRY_FILE = Path(__file__).with_name("registry.yaml")  # the shipped registry
 _TOP_KEYS = {"version", "models", "tasks"}
 _EGRESS_MODEL = re.compile(EGRESS_MODEL_PATTERN)
@@ -206,6 +219,10 @@ def load_registry(
             raise RegistryError(f"duplicate model id {entry.id!r}")
         if entry.provider == "fake" and not allow_fake:
             raise RegistryError(f"model {entry.id!r}: provider 'fake' is not allowed (allow_fake is off)")
+        for operation in entry.spec.operations:
+            if operation not in PROVIDER_OPERATIONS[entry.provider]:
+                raise RegistryError(
+                    f"model {entry.id!r}: provider {entry.provider!r} does not support {operation!r}")
         if entry.spec.enabled and entry.provider not in adapters:
             raise RegistryError(f"model {entry.id!r}: enabled but provider {entry.provider!r} has no adapter")
         if entry.provider != "fake" and (not _EGRESS_MODEL.fullmatch(entry.id) or _DIGIT_RUN.search(entry.id)):
