@@ -169,7 +169,7 @@ describe("rates and unanswered", () => {
 });
 
 describe("sector view", () => {
-  const sector = (locale: AppLocale, data = dashboard().sector_trends, days: readonly string[] = []) =>
+  const sector = (locale: TestLocale, data = dashboard().sector_trends, days: readonly string[] = []) =>
     renderToStaticMarkup(<InsightsSectorTrends data={data} days={days} locale={locale} t={translator(locale)} />);
 
   it("sector_view_renders_labels_by_locale", () => {
