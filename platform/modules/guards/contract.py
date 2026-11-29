@@ -52,7 +52,7 @@ __all__ = [
     "PseudonymKind", "Pseudonym", "PseudonymiseRequest", "PseudonymisedText", "FindingKind",
     "ScanFinding", "OutboundScanRequest", "OutboundScan", "EgressRecord", "redact_personal_data",
     "pseudonymise", "restore", "scan_outbound", "record_egress", "list_egress", "wrap_untrusted",
-    "label_document", "label_field", "label_fields", "known_fields", "payload_digest", "health",
+    "value_matchable", "label_document", "label_field", "label_fields", "known_fields", "payload_digest", "health",
     "GuardsError", "GuardsUnavailable", "MappingNotFound", "GuardsRefused", "RefusalReason",
     "MAX_TEXT_CHARS", "MAX_PAYLOAD_CHARS", "MAX_KNOWN_VALUES", "MAX_KNOWN_VALUE_CHARS",
     "MAX_MATCH_CANDIDATES", "MAX_REDACTION_PASSES", "PLACEHOLDER_PATTERN", "EGRESS_TASK_PATTERN",
@@ -192,6 +192,12 @@ class EgressRecord(_GuardsModel):
     blocked: bool
     replaced: int = Field(0, ge=0)
     payload_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+def value_matchable(value: str) -> bool:
+    """False when a known value is too short for redaction and scanning to match (they skip it silently)."""
+    from modules.guards import service
+    return service.value_matchable(value)
 
 
 def label_document(document_type: str) -> DataLevel:

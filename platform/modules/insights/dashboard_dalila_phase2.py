@@ -8,7 +8,7 @@ from collections.abc import Sequence
 from datetime import date
 from typing import get_args
 
-from modules.dalila_conversation.contract import LANGUAGES, Step
+from modules.dalila_conversation.contract import Step
 from modules.insights.contract import (
     BreakdownRow, ChannelCode, DalilaChannelCell, DalilaChannelView, DalilaIncentiveView, DalilaJourneyStep,
     DalilaLanguageCell, DalilaPhaseTwoPayload,
@@ -17,6 +17,9 @@ from modules.insights.contract import (
 TURN_COMPLETED = "dalila_conversation.turn_completed"
 STEP_ORDER: tuple[str, ...] = get_args(Step)
 CHANNELS: tuple[str, ...] = get_args(ChannelCode)
+# the languages this view publishes (`DalilaLanguageCell.language`); the conversation speaks more (en/de/tr, #268),
+# those cells are dropped here rather than failing the cell model, until the view and its labels are widened
+VIEW_LANGUAGES: tuple[str, ...] = get_args(DalilaLanguageCell.model_fields["language"].annotation)
 
 
 def _turns(rows: Sequence[BreakdownRow], dimension: str) -> list[BreakdownRow]:
@@ -40,7 +43,7 @@ def build_journey(rows: Sequence[BreakdownRow]) -> list[DalilaJourneyStep]:
 def build_language(rows: Sequence[BreakdownRow]) -> list[DalilaLanguageCell]:
     return [
         DalilaLanguageCell(language=r.value, day=r.day, n_events=r.n_events, n_sessions=r.n_sessions)  # type: ignore[arg-type]
-        for r in sorted(_turns(rows, "language"), key=lambda r: (r.day, r.value)) if r.value in LANGUAGES
+        for r in sorted(_turns(rows, "language"), key=lambda r: (r.day, r.value)) if r.value in VIEW_LANGUAGES
     ]
 
 

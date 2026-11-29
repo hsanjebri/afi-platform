@@ -77,13 +77,14 @@ def _rule_ids(cat: Catalogue) -> list[str]:
     if isinstance(thresholds, dict):
         ids.append(thresholds.get("id", ARTICLE_50_ID))
     ids += [r["id"] for r in data.get("committee_routing") or [] if isinstance(r, dict) and "id" in r]
+    ids += list(cat.integrity)
     if isinstance(data.get("late_penalty"), dict):
         ids.append("late_penalty")
     return ids
 
 
 def list_rule_states(cat: Catalogue | None = None) -> list[CitationState]:
-    """Every rule's effective state: deadlines in file order, article 50, committee routing, then late_penalty.
+    """Every rule's effective state: deadlines in file order, article 50, committee routing, integrity, then late_penalty.
 
     A rule that cannot be read is left out (the catalogue problems name it); this never raises."""
     states: list[CitationState] = []

@@ -370,6 +370,98 @@ class PhaseTwoCharts(BaseModel):
     zones: ZoneMap
 
 
+MetricId = Literal["late_tenders", "open_tenders", "near_j120_lots", "avg_evaluation_days",
+                   "completion_forecast"]
+FilterName = Literal["governorate", "zone", "procedure", "step", "period"]
+StageStep = Literal["published", "opened", "under_evaluation", "evaluated", "at_commission",
+                    "approved_waiting_signature"]
+AskStatus = Literal["answered", "no_data", "out_of_scope", "not_understood", "unknown_place", "ambiguous",
+                    "unsupported_filter", "restricted"]
+ASK_MAX = 500
+
+
+class GovernorateRef(BaseModel):
+    code: int
+    fr: str
+    ar: str
+
+
+class MetricInfo(BaseModel):
+    id: MetricId
+    name_fr: str
+    name_ar: str
+    definition_fr: str
+    definition_ar: str
+    unit_fr: str
+    unit_ar: str
+    filters: list[FilterName]
+    risk: bool
+
+
+class ZoneRef(BaseModel):
+    zone: str
+    governorate: GovernorateRef | None          # when the lots' governorate text resolves
+    governorate_text: str | None                # raw text otherwise (None: lots carry no governorate)
+
+
+class AskFilters(BaseModel):
+    governorate: GovernorateRef | None = None
+    zone: ZoneRef | None = None
+    procedure: str | None = None
+    step: StageStep | None = None
+    start: str | None = None                    # YYYY-MM
+    end: str | None = None
+
+
+class ForecastRange(BaseModel):
+    lots: int
+    forecast_lots: int
+    not_forecast: dict[str, int]
+    p10: date | None
+    p50: date | None
+    p90: date | None
+    simulated: bool
+    label: str | None
+    thin_steps: list[str]
+
+
+class AskRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=ASK_MAX)
+
+
+class AskAnswer(BaseModel):
+    status: AskStatus
+    as_of: date
+    metric: MetricInfo | None = None
+    filters: AskFilters = AskFilters()
+    value: int | float | None = None
+    lots: int | None = None
+    forecast: ForecastRange | None = None
+    label: str | None = None
+    unknown_terms: list[str] = []               # leftover tokens, as written
+    candidates: list[str] = []
+    available_metrics: list[MetricInfo]         # always, filtered to the reader
+    governorates: list[GovernorateRef] = []     # filled on unknown_place and not_understood
+
+
+class ZoneForecast(BaseModel):
+    governorate: str | None                     # the lot text, like ZoneProgress
+    zone: str                                   # a value or UNSET
+    lots: int                                   # selected lots in the zone, any status
+    open_lots: int                              # status in TIMELINE_STATUSES
+    forecast: ForecastRange
+
+
+class ZoneForecasts(BaseModel):
+    as_of: date
+    risk_access: RiskAccess
+    zones: list[ZoneForecast]                   # [] when restricted
+    applied: AppliedFilters
+    n_runs: int | None
+    seed: int | None
+    thin_threshold: int | None                  # None when restricted
+
+
 MIN_SESSIONS = 5                # a breakdown is released only with at least this many distinct sessions
 SUMMARY_TZ = "Africa/Tunis"     # a summary day is a calendar day in this zone
 CAPTURED_EVENTS: tuple[str, ...] = (
@@ -553,6 +645,18 @@ def rassed_phase_two(filters: DashboardFilters, include_risk: bool,
     (same rules as rassed_dashboard)."""
     from modules.insights import dashboard_phase2
     return dashboard_phase2.rassed_phase_two(filters, include_risk, as_of)
+
+
+def rassed_forecast(filters: DashboardFilters, include_risk: bool, as_of: date | None = None) -> ZoneForecasts:
+    """Per-zone P10/P50/P90 finish dates of the open lots; restricted readers get no simulation."""
+    from modules.insights import dashboard_forecast
+    return dashboard_forecast.rassed_forecast(filters, include_risk, as_of)
+
+
+def ask_data(question: str, include_risk: bool, as_of: date | None = None) -> AskAnswer:
+    """Answer a French or Arabic question from the fixed metric list; a number only when fully understood."""
+    from modules.insights import ask
+    return ask.answer(question, include_risk, as_of)
 
 
 def portfolio_status(filters: DashboardFilters, include_risk: bool = False) -> Summary:

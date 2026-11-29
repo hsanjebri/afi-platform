@@ -104,7 +104,47 @@
   "pages": {
     "rassed": "La veille J120, la fiche de chaque appel d’offres et le planning des séances s’afficheront ici.",
     "dalila": "Espace réservé à Dalila.",
-    "admin": "Comptes, invitations et rôles du personnel."
+    "admin": "Comptes, invitations et rôles du personnel.",
+    "adminModulesLink": "Modules de la plateforme : appels, erreurs, latence"
+  },
+  "adminModules": {
+    "title": "Modules de la plateforme",
+    "scope": "Portée : processus API uniquement (200 derniers appels en mémoire, remis à zéro au redémarrage). Le worker et la voix ne sont pas couverts.",
+    "failingCount": "{count} module(s) en panne",
+    "noneFailing": "Aucun module en panne parmi ceux qui ont reçu des appels.",
+    "unavailable": "L’API de la plateforme ne répond pas. Les modules s’afficheront dès qu’elle sera joignable.",
+    "module": "Module",
+    "status": "Statut",
+    "calls": "Appels",
+    "errors": "Erreurs",
+    "p95": "Latence p95",
+    "logLevel": "Niveau de log",
+    "apply": "Appliquer",
+    "applied": "Niveau de log modifié.",
+    "confirm": "Changer le niveau de log du module {module} en {level} ?",
+    "lastCalls": "Derniers appels",
+    "noCalls": "Aucun appel enregistré pour ce module.",
+    "operation": "Opération",
+    "outcome": "Résultat",
+    "duration": "Durée",
+    "endedAt": "Fin",
+    "requestId": "Identifiant de requête",
+    "statuses": {
+      "failing": "En panne",
+      "degraded": "Dégradé",
+      "unknown": "Inconnu",
+      "healthy": "Sain"
+    },
+    "outcomes": {
+      "ok": "Réussi",
+      "error": "Erreur",
+      "cancelled": "Annulé"
+    },
+    "levelErrors": {
+      "invalid": "Niveau ou module refusé.",
+      "forbidden": "Réservé au super administrateur.",
+      "unavailable": "L’API ne répond pas."
+    }
   },
   "areaHints": {
     "rassed": "Appels d’offres, délais et séances",
@@ -447,6 +487,76 @@
       }
     }
   },
+  "integrity": {
+    "title": "Signaux d’intégrité",
+    "lede": "Signaux à examiner par une personne, levés à partir des règles de recommandation du catalogue. Les chiffres sont calculés par la plateforme.",
+    "notAccusation": "Signal à examiner, pas une accusation ; aucune action automatique.",
+    "restricted": "Page réservée à la direction générale et aux agents des marchés.",
+    "back": "Retour au registre des alertes",
+    "empty": "Aucun signal d’intégrité ouvert.",
+    "signal": {
+      "integrity_split_min": "Achats fractionnés sous le seuil minimal",
+      "integrity_split_max": "Achats fractionnés sous le seuil maximal",
+      "integrity_single_offer": "Offre unique",
+      "integrity_low_offer": "Offre anormalement basse",
+      "unknown": "Signal d’intégrité"
+    },
+    "threshold": {
+      "article_50_min": "Seuil minimal de l’article 50",
+      "article_50_max": "Seuil maximal de l’article 50",
+      "max_offers": "Nombre d’offres maximal",
+      "min_ratio_to_estimate": "Rapport minimal à l’estimation",
+      "unknown": "Seuil"
+    },
+    "rule": {
+      "integrity_split_purchase": "Fractionnement d’achats",
+      "integrity_single_offer": "Offre unique",
+      "integrity_abnormally_low_offer": "Offre anormalement basse",
+      "unknown": "Règle d’intégrité"
+    },
+    "thresholdValue": "Valeur du seuil",
+    "comparedValue": "Valeur comparée",
+    "estimate": "Estimation",
+    "category": "Catégorie",
+    "members": "Éléments concernés",
+    "planLine": "Plan, ligne {n}",
+    "lot": "AO {n}, lot {ref}",
+    "amount": "Montant",
+    "formula": "Comparaison",
+    "basis": "Base du signal",
+    "legalRef": "Art. {article} ({version})",
+    "reason": {
+      "rule_inactive": "règle inactive",
+      "category_unknown": "catégorie inconnue",
+      "no_estimate": "estimation absente",
+      "offer_count_unknown": "nombre d’offres non fourni",
+      "procedure_unknown": "procédure inconnue",
+      "not_competitive": "procédure non concurrentielle",
+      "no_offer_amount": "montant d’offre absent",
+      "no_confirmed_estimate": "estimation non confirmée par une personne",
+      "estimate_shared": "estimation partagée par plusieurs marchés",
+      "lot_unsuccessful": "lot infructueux",
+      "no_planned_month": "mois prévu absent",
+      "rule_invalid": "règle invalide dans le catalogue",
+      "unknown": "raison inconnue"
+    },
+    "flag": {
+      "to_confirm": "à confirmer",
+      "at_boundary_inclusivity_to_confirm": "seuil atteint pile : inclusion à confirmer",
+      "category_from_title": "catégorie déduite du titre",
+      "estimate_basis_to_confirm": "estimation : base TTC à confirmer",
+      "amount_basis_to_confirm": "montant : base TTC à confirmer",
+      "unknown": "à vérifier"
+    },
+    "coverage": {
+      "title": "Couverture des règles",
+      "evaluated": "Évalués",
+      "signals": "Signaux",
+      "notEvaluated": "Non évalués",
+      "none": "Tous les éléments ont été évalués.",
+      "count": "{reason} : {count}"
+    }
+  },
   "alerts": {
     "summary": "Résumé des alertes",
     "lede": "{pending, plural, one {# alerte attend} other {# alertes attendent}} une prise en compte, sur {open} ouvertes.",
@@ -489,7 +599,8 @@
       "level_changed": "Niveau modifié",
       "seen_again": "Alerte rouverte",
       "acknowledged": "Prise en compte",
-      "resolved": "Alerte close"
+      "resolved": "Alerte close",
+      "evidence_changed": "Signal mis à jour"
     },
     "actor": {
       "system": "par la plateforme",
@@ -501,6 +612,7 @@
     "emptyResolvedTitle": "Aucune alerte close",
     "emptyResolvedBody": "Les alertes closes par la synchronisation quotidienne apparaîtront ici.",
     "foot": "Les alertes sont levées et closes chaque matin par la plateforme, à partir des règles du catalogue. Une prise en compte n’envoie rien et n’approuve rien.",
+    "integrityLink": "Signaux d’intégrité",
     "title": "Registre des alertes",
     "columns": {
       "tender": "Appel d’offres",
@@ -829,6 +941,36 @@
         }
       },
       "loading": "Chargement de la phase 2…"
+    },
+    "forecast": {
+      "title": "Prévision de fin par zone",
+      "lede": "Pour chaque zone, la fourchette de dates de signature du dernier lot ouvert, tirée de simulations Monte Carlo sur les durées observées. Un lot aux dates manquantes ou incohérentes n’est pas prévu : il est compté à part.",
+      "governorate": "Gouvernorat",
+      "zone": "Zone",
+      "unlocated": "Non localisé",
+      "unset": "Non renseignée",
+      "openLots": "Lots ouverts",
+      "forecastLots": "Lots prévus",
+      "notForecast": "Lots non prévus",
+      "reasons": {
+        "not_open": "pas ouvert (signé, infructueux ou non lancé)",
+        "expired": "offre expirée (au-delà de J120)",
+        "missing_dates": "dates manquantes",
+        "out_of_order": "dates dans le désordre",
+        "inconsistent": "statut incohérent avec les dates",
+        "simulation_error": "erreur de simulation"
+      },
+      "p10": "P10 (optimiste)",
+      "p50": "P50 (médiane)",
+      "p90": "P90 (prudent)",
+      "thin": "Simulé : moins de 5 cas observés pour {steps}.",
+      "noOpenLots": "Aucun lot ouvert",
+      "noForecast": "Aucun lot prévu",
+      "empty": "Aucune zone pour ces filtres.",
+      "method": "{runs, plural, one {# tirage} other {# tirages}}, graine {seed}. P10, P50 et P90 : 10 %, 50 % et 90 % des tirages se terminent à cette date ou avant.",
+      "unavailableTitle": "Prévision indisponible",
+      "unavailableBody": "La prévision s’affichera dès que la plateforme répondra.",
+      "loading": "Chargement de la prévision…"
     }
   },
   "assistant": {
@@ -916,6 +1058,46 @@
     "chipTender": "Marché",
     "chipLot": "Lot",
     "prepareButton": "Préparer ce marché pas à pas"
+  },
+  "askData": {
+    "title": "Interroger les données",
+    "lede": "Posez une question en français ou en arabe. La réponse est un nombre calculé par le code parmi une liste fixe d’indicateurs, avec sa définition et sa date de calcul. Aucun modèle n’intervient.",
+    "label": "Votre question",
+    "placeholder": "Exemple : combien d’appels d’offres en retard à Sfax ?",
+    "submit": "Demander",
+    "pending": "Calcul en cours…",
+    "example": "Exemple : combien d’appels d’offres en retard à Sfax ?",
+    "value": "Résultat",
+    "definition": "Définition",
+    "asOf": "Au {date}",
+    "filters": "Filtres appliqués",
+    "filterNames": {
+      "governorate": "Gouvernorat",
+      "zone": "Zone",
+      "procedure": "Procédure",
+      "step": "Étape",
+      "period": "Période"
+    },
+    "available": "Indicateurs disponibles",
+    "governorates": "Gouvernorats connus",
+    "unknownTerms": "Termes non compris",
+    "candidates": "Possibilités",
+    "observed": "observé",
+    "status": {
+      "no_data": "Aucune donnée pour calculer cet indicateur avec ces filtres.",
+      "out_of_scope": "La question ne dit pas quel indicateur calculer. Voici les indicateurs disponibles.",
+      "not_understood": "Question non comprise en entier, donc aucun nombre. Voici les indicateurs disponibles.",
+      "unknown_place": "Lieu inconnu, donc aucun nombre. Voici les gouvernorats connus.",
+      "ambiguous": "Question ambiguë, donc aucun nombre. Précisez parmi les possibilités.",
+      "unsupported_filter": "Cet indicateur n’accepte pas l’un de ces filtres, donc aucun nombre.",
+      "restricted": "Cet indicateur est réservé aux rôles de planification."
+    },
+    "errors": {
+      "empty": "Écrivez une question.",
+      "tooLong": "La question est trop longue (500 caractères au plus).",
+      "unavailable": "Le service est indisponible, réessayez plus tard.",
+      "forbidden": "Votre rôle ne permet pas de poser cette question."
+    }
   },
   "seances": {
     "summary": "Plan des séances en chiffres",
