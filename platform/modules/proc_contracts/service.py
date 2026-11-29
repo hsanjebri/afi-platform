@@ -770,8 +770,8 @@ def health() -> ModuleHealth:
 
 def _catalogue_items(nature: str | None, language: str) -> list[DocumentCheckItem]:
     """Required items from the catalogue for a given nature. All items when nature is unknown."""
-    from modules.proc_rules.adapters.yaml_catalogue import get_catalogue
-    cat = get_catalogue()
+    from modules.proc_rules import contract as proc_rules_contract
+    cat = proc_rules_contract.get_catalogue()
     reqs = cat.data.get("tender_file_requirements", {})
     lang = language if language in ("fr", "ar", "en") else "fr"
     items: list[DocumentCheckItem] = []
