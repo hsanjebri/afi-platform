@@ -11,6 +11,7 @@ import re
 import unicodedata
 
 from modules.dalila_conversation.contract import MAX_REQUESTED_AREA
+from modules.language import contract as language
 
 _ASCII = "0-9"
 _ARABIC_INDIC = "\u0660-\u0669"
@@ -46,7 +47,11 @@ def _words(text: str) -> str:
 
 
 def read_area(text: str) -> int | None | str:
-    """The surface of the text (1 to MAX_REQUESTED_AREA), None when it holds no number, "unclear" otherwise."""
+    """The surface of the text (1 to MAX_REQUESTED_AREA), None when it holds no number, "unclear" otherwise.
+
+    Number words are first written in digits by the language module (#220: a spoken « ألفين متر مربع » arrives as
+    words), so the rules below apply to them unchanged."""
+    text = language.number_words_to_digits(text)
     # a digit glued to a letter belongs to a word, as in the "2" of "m2" or of "م2"
     matches = [match for match in _NUMBER.finditer(text)
                if not (match.start() > 0 and text[match.start() - 1].isalpha())]

@@ -15,7 +15,7 @@ from kernel.data_levels import DataLevel
 from kernel.health import ModuleHealth
 
 SCHEMA = None  # owns no tables
-FUNCTIONS = ['detect', 'normalize_arabic', 'fact_tokens', 'arabizi_to_arabic', 'rewrite_reply', 'evaluate_detection']
+FUNCTIONS = ['detect', 'normalize_arabic', 'fact_tokens', 'arabizi_to_arabic', 'rewrite_reply', 'evaluate_detection', 'number_words_to_digits']
 MODEL_TASKS = ['language.detect', 'language.rewrite_reply', 'language.arabizi_refine']
 
 LanguageCode = Literal["fr", "ar", "en", "de", "tr", "aeb", "arq", "ayl"]
@@ -119,6 +119,13 @@ def fact_tokens(text: str) -> list[str]:
     """Canonical forms of the facts in a text, e.g. "num:-10", "num:1500 TND", "id:TEST-A-07"."""
     from modules.language import service
     return service.fact_tokens(text)
+
+
+def number_words_to_digits(text: str) -> str:
+    """Each run of number words (French, written Arabic, derja) written in digits; the rest unchanged (#220).
+    Code only. A lone "un", "une" or "واحد" stays a word."""
+    from modules.language import numbers
+    return numbers.number_words_to_digits(text)
 
 
 def arabizi_to_arabic(text: str, *, level: DataLevel | None = None, refine: bool = False) -> Conversion:

@@ -99,3 +99,26 @@ def test_detached_sign_is_ignored_like_a_word():
 def test_hyphen_after_number_unclear():
     # the tail is not a cue, so this was already unclear; pinned so a later relaxation cannot accept "5000-"
     assert read_area("5000-") == UNCLEAR
+
+
+# ---- number words (#220) ----
+
+@pytest.mark.parametrize("text,area", [
+    ("deux mille mètres carrés", 2000),
+    ("deux mille cinq cents", 2500),
+    ("نحب ألفين متر مربع", 2000),
+    ("ثلاث آلاف و خمسمية متر مربع", 3500),
+    ("زوز آلاف م2", 2000),
+    ("dix millions", 10_000_000),             # MAX_REQUESTED_AREA, the upper bound
+])
+def test_number_words_are_read(text, area):
+    assert read_area(text) == area
+
+
+@pytest.mark.parametrize("text", ["cinq mille ou six mille", "onze millions", "zéro", "deux mille hectares"])
+def test_number_words_keep_the_rules(text):
+    assert read_area(text) == UNCLEAR
+
+
+def test_no_number_word_is_still_no_number():
+    assert read_area("un terrain s'il vous plaît") is None
