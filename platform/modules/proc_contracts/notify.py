@@ -134,9 +134,10 @@ def _default_notifier() -> tuple[Notifier | None, str]:
 
 
 def _trigger(history: list[AlertHistoryEntry], as_of: date) -> AlertHistoryEntry | None:
-    """The day's system row that calls for a message, if any (the latest one)."""
-    rows = [h for h in history if h.by is None and h.action in TRIGGERS and h.at.date() == as_of]
-    return max(rows, key=lambda h: h.id or 0, default=None)
+    """The day's system row that calls for a message, if any (the latest one). One rule, shared with
+    `alerts_changed_on`."""
+    from modules.proc_contracts.service import trigger_row
+    return trigger_row(history, as_of)
 
 
 def notify_alerts(as_of: date, repo, notifier: Notifier | None = None, base_url: str | None = None,

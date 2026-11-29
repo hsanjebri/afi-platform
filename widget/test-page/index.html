@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <title>Page hôte hostile pour le widget Dalila</title>
+  <style>
+    :root { font-size: 40px !important; color: #ff00ff; }
+    * { font-family: "Comic Sans MS", cursive !important; color: lime !important; letter-spacing: 6px !important; box-sizing: content-box !important; }
+    body { direction: rtl; background: #222; margin: 0; padding: 24px; }
+    div { border: 6px dashed red !important; padding: 30px !important; background: yellow !important; width: 90% !important; height: 90px !important; }
+    button { background: black !important; color: white !important; font-size: 30px !important; border-radius: 0 !important; display: block !important; width: 100% !important; }
+    input { width: 5px !important; height: 80px !important; background: red !important; opacity: 0.2 !important; }
+    dalila-widget { display: none !important; position: static !important; width: 1px !important; visibility: hidden !important; }
+  </style>
+</head>
+<body>
+  <h1>Page hôte hostile (test visuel)</h1>
+  <p>Cette page applique des règles CSS agressives pour vérifier que le widget reste lisible.</p>
+
+  <div id="decoys" class="dw-launcher dw-panel dw-messages dw-message dw-badge dw-sources dw-followups dw-form dw-input dw-send dw-error">
+    Élément de la page portant les noms de classes internes du widget.
+  </div>
+
+  <button type="button" onclick="Dalila.setContext({ language: 'fr' })">Langue : français</button>
+  <button type="button" onclick="Dalila.setContext({ language: 'ar' })">Langue : arabe</button>
+  <button type="button" onclick="Dalila.setContext({ language: 'en' })">Langue : anglais</button>
+  <button type="button" onclick="Dalila.setContext({ zone: 12 })">Zone d'exemple : 12</button>
+
+  <script src="http://localhost:3000/widget.js" data-api="http://localhost:8000" data-key="REPLACE_WITH_ISSUED_KEY" defer></script>
+</body>
+</html>

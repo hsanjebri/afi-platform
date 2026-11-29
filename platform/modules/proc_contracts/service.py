@@ -6,7 +6,7 @@ from kernel.config import get_settings
 from kernel.events import Event, bus
 from kernel.health import ModuleHealth
 from modules.proc_contracts.contract import (
-    EVENT_ORDER, SCHEMA, SEVERITY, STEPS, Alert, AlertHistoryEntry, AlertLevel, AlertNotFound, AlertRejected, AlertStatus,
+    EVENT_ORDER, SCHEMA, SEVERITY, STEPS, Alert, AlertChange, AlertHistoryEntry, AlertLevel, AlertNotFound, AlertRejected, AlertStatus,
     AlertSyncReport, AuditRepairReport, EventRejected, LegalReference, LifecycleEvent, LocationChange, LocationRejected,
     LocationStatus, PlanItem, PlanLinkChange, PlanLinkDecision, PlanLinkRejected, PlanMatch, PlanMatchReport,
     RecordedEvent, StepGap, UnmatchedPlanLine, ReplaceReport, StepConflict, StoredAlert, TenderLocation, TenderLot,
@@ -678,6 +678,29 @@ def list_stored_alerts(status: AlertStatus | None = None, level: AlertLevel | No
              if (status is None or a.status == status) and (level is None or a.level == level)
              and (n is None or a.n == n)]
     return sorted(found, key=lambda a: (STATUS_ORDER[a.status], SEVERITY[a.level], a.days_left, a.n, a.lot_id))
+
+
+def trigger_row(history: list[AlertHistoryEntry], as_of: date) -> AlertHistoryEntry | None:
+    """The day's system row that calls for a message, if any (the latest one). One rule for `notify` and the
+    morning briefing."""
+    from modules.proc_contracts.notify import TRIGGERS
+    rows = [h for h in history if h.by is None and h.action in TRIGGERS and h.at.date() == as_of]
+    return max(rows, key=lambda h: h.id or 0, default=None)
+
+
+def alerts_changed_on(as_of: date, repo: Repository | None = None) -> list[AlertChange]:
+    """Unresolved stored alerts raised or moved to a new level by the day's sync, latest row per alert,
+    most severe first, then due date, then lot id."""
+    repo = repo or repository()
+    changes: list[AlertChange] = []
+    for raw in repo.list_stored_alerts():
+        alert = _current_view(raw)
+        if alert.status == "resolved" or alert.id is None:
+            continue
+        row = trigger_row(repo.alert_history(alert.id), as_of)
+        if row is not None:
+            changes.append(AlertChange(alert=alert, action=row.action, at=row.at))
+    return sorted(changes, key=lambda c: (SEVERITY[c.alert.level], c.alert.due, c.alert.lot_id))
 
 
 def get_alert_history(alert_id: int, repo: Repository | None = None) -> list[AlertHistoryEntry]:

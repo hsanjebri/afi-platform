@@ -43,6 +43,7 @@ _HEALTH_MODULES = (
     "proc_execution", "proc_assistant", "dalila_data", "proc_watch",
     "dalila_sources",
     "dalila_activities", "dalila_ontology", "dalila_semantic", "dalila_conversation",
+    "dalila_widget",
 )
 
 POLICY: dict[tuple[str, str], Rule] = {
@@ -126,6 +127,11 @@ POLICY: dict[tuple[str, str], Rule] = {
     ("POST", "/dalila/conversation"): PUBLIC,
     ("POST", "/dalila/conversation/resume"): PUBLIC,
     ("DELETE", "/dalila/conversation/{conversation_id}"): PUBLIC,
+    # the public widget and its legacy route: the key and the origin are checked inside the module
+    ("POST", "/dalila/widget/ask"): PUBLIC,
+    ("OPTIONS", "/dalila/widget/ask"): PUBLIC,
+    ("POST", "/carte/chatbot"): PUBLIC,
+    ("OPTIONS", "/carte/chatbot"): PUBLIC,
 }
 
 

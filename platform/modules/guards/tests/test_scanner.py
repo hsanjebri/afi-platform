@@ -145,7 +145,7 @@ def test_normalised_text_over_the_cap_is_refused():
 
 
 def test_filler_and_whitespace_run_inside_identifier_are_personal():
-    for text in ("CIN 0000\u31640000", "CIN 0000\u28000000", "CIN 0000    0000", "CIN 0000\n0000"):
+    for text in ("CIN 0000\u31640000", "CIN 0000\u28000000", "CIN 0000   0000", "CIN 0000\n0000"):
         result = scanner.scan(req(text, level="public", clearance="confidential"))
         assert "personal_data_found" in result.reasons, repr(text)
 
@@ -153,3 +153,16 @@ def test_filler_and_whitespace_run_inside_identifier_are_personal():
 def test_mademoiselle_name_is_personal():
     result = scanner.scan(req("Mademoiselle Fakename Alpha", level="public", clearance="confidential"))
     assert "personal_data_found" in result.reasons
+
+
+def test_list_phone_is_a_personal_finding():
+    result = scanner.scan(req("Tel 25 | 555 | 777", level="public", clearance="confidential"))
+    assert not result.allowed and result.level == "personal"
+    assert [f.kind for f in result.findings] == ["phone"]
+    assert "personal_data_found" in result.reasons
+
+
+def test_dense_list_inputs_are_bounded():
+    for text in ("1, " * 60_000, "1 | " * 45_000, "+1, " * 45_000, "25, 555, 777 x " * 12_000):
+        with bounded(text[:8]):
+            scanner.scan(req(text, level="public", clearance="confidential"))

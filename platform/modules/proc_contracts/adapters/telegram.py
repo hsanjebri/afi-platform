@@ -19,6 +19,7 @@ from modules.proc_contracts.notify import NotificationFailed
 log = logging.getLogger(__name__)
 
 _TOKEN_IN_TEXT = re.compile(r"bot\d+:[A-Za-z0-9_-]+")
+CAPTION_LIMIT = 1024              # Telegram's caption limit for one document
 
 
 class TelegramSettings(BaseSettings):
@@ -93,6 +94,29 @@ class TelegramNotifier:
             with httpx.Client(timeout=self._timeout, transport=self._transport) as client:
                 resp = client.post(url, json=body)
         except httpx.HTTPError as e:     # the message and the request carry the URL: keep the class only
+            raise NotificationFailed(type(e).__name__) from None
+        if resp.status_code != 200:
+            raise NotificationFailed(f"HTTP {resp.status_code}")
+        try:
+            ok = resp.json().get("ok") is True
+        except ValueError:
+            ok = False
+        if not ok:
+            raise NotificationFailed("telegram_not_ok")
+
+    def send_document(self, role: str, filename: str, data: bytes, mime_type: str, caption: str) -> None:
+        """One `sendDocument` call (multipart). The caption limit is checked before any I/O."""
+        chat = self._chats.get(role)
+        if chat is None:
+            raise NotificationFailed("no_chat_for_role")
+        if len(caption) > CAPTION_LIMIT:
+            raise ValueError(f"caption too long: at most {CAPTION_LIMIT} characters")
+        url = f"{self._api_base}/bot{self._token.get_secret_value()}/sendDocument"
+        try:
+            with httpx.Client(timeout=self._timeout, transport=self._transport) as client:
+                resp = client.post(url, data={"chat_id": chat, "caption": caption},
+                                   files={"document": (filename, data, mime_type)})
+        except httpx.HTTPError as e:     # the request carries the URL: keep the class only
             raise NotificationFailed(type(e).__name__) from None
         if resp.status_code != 200:
             raise NotificationFailed(f"HTTP {resp.status_code}")

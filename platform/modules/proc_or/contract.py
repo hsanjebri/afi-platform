@@ -3,6 +3,7 @@
 All results are computed by code from AFI's 2026 data plus explicit settings; results built on
 thin data carry label "simulé".
 """
+from collections.abc import Sequence
 from datetime import date
 from typing import Literal
 
@@ -11,6 +12,7 @@ from pydantic import BaseModel, Field, computed_field, model_validator
 from kernel.health import ModuleHealth
 from kernel.results import SIMULATED
 from modules.proc_contracts.contract import TenderLot
+from modules.proc_or import critical as critical_rule
 from modules.proc_or.display import format_risk, result_label
 
 SCHEMA = "proc_or"  # reserved: results are computed on demand
@@ -19,6 +21,7 @@ OPEN_STATUSES = ("published", "opened", "under_evaluation", "evaluated", "at_com
                  "approved_waiting_signature")
 NEEDS_BOARD = ("published", "opened", "under_evaluation", "evaluated", "at_commission")
 MAX_LOTS_PER_CALL = 200  # most distinct lot ids one lot_risks_and_steps call accepts
+CRITICAL_THRESHOLD: float = critical_rule.CRITICAL_THRESHOLD   # one rule for the synthesis and the briefing
 
 
 class Session(BaseModel):
@@ -440,6 +443,22 @@ def lot_risks_and_steps(lot_ids: list[str], settings: ORSettings | None = None,
     the repository."""
     from modules.proc_or import service
     return service.lot_risks_and_steps(lot_ids, settings or ORSettings(), lots, as_of)
+
+
+def lot_sort_key(lot_id: str) -> tuple[int, int]:
+    """Numeric lot id: ("2.9") sorts before ("2.10")."""
+    return critical_rule.lot_sort_key(lot_id)
+
+
+def is_critical(risk: LotRisk, threshold: float = CRITICAL_THRESHOLD) -> bool:
+    """A known risk at or above the threshold, or offers already expired (whatever the risk)."""
+    return critical_rule.is_critical(risk, threshold)
+
+
+def rank_critical(risks: Sequence[LotRisk], threshold: float = CRITICAL_THRESHOLD) -> list[LotRisk]:
+    """Critical lots only, ordered as the synthesis and the briefing show them: risk descending, days left
+    ascending (unknown last), lot id read numerically."""
+    return critical_rule.rank_critical(risks, threshold)
 
 
 def blocking_step(risk: LotRisk, path: CriticalPathResult | None) -> str | None:

@@ -5,7 +5,7 @@ Everything here is a single linear pass over the text. No function raises with a
 
 import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 from itertools import chain, repeat
 
@@ -48,6 +48,7 @@ _PLUS_WINDOW = 3
 class Normalised:
     text: str
     origin: tuple[int, ...]
+    original: str = field(default="", compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -136,7 +137,7 @@ def normalise(
         origin = tuple(range(total))
     else:
         origin = tuple(chain.from_iterable(map(repeat, range(len(original)), lengths)))
-    return Normalised("".join(mapped), origin)
+    return Normalised("".join(mapped), origin, original)
 
 
 
@@ -155,8 +156,42 @@ def to_original(n: Normalised, start: int, end: int) -> tuple[int, int]:
 
 
 _GROUP = re.compile(r"[0-9]+")
-# one to three separators; a run of spaces of any length is one (possessive, so no backtracking)
-_GAP = re.compile(r"(?: ++|[-./_()]){1,3}")
+# one to three separators; a whitespace run (spaces, tabs, up to one blank line) is one
+_GAP = re.compile(r"(?: {1,8}(?! )|[-./_()]){1,3}")
+_GAP_MAX_CHARS = 16  # original characters between two digit groups, whitespace and invisible characters included
+_GAP_SPACES = 3  # spaces or tabs on each side of a line break
+_GAP_NEWLINES = 2  # at most one blank line
+
+
+def gap_ok(n: Normalised, a: int, b: int) -> bool:
+    """True when the normalised text [a, b) between two digit groups joins them into one number."""
+    text = n.text
+    if not _GAP.fullmatch(text, a, b):
+        return False
+    original = n.original
+    if not original:
+        return True
+    before, after = n.origin[a - 1] + 1, n.origin[b]
+    if after - before > _GAP_MAX_CHARS:
+        return False
+    newlines = original.count("\n", before, after)
+    if newlines > _GAP_NEWLINES:
+        return False
+    if newlines == 0:
+        return "    " not in text[a:b]
+    # with line breaks, the spaces or tabs between two breaks or next to a digit group count separately
+    run = 0
+    for k in range(a, b):
+        if text[k] != " ":
+            run = 0
+            continue
+        if original[n.origin[k]] == "\n":
+            run = 0
+            continue
+        run += 1
+        if run > _GAP_SPACES:
+            return False
+    return True
 
 
 def digit_runs(n: Normalised) -> list[DigitRun]:
@@ -174,7 +209,7 @@ def digit_runs(n: Normalised) -> list[DigitRun]:
 
     for m in _GROUP.finditer(text):
         a, b = m.span()
-        if spans and _GAP.fullmatch(text, spans[-1][1], a):
+        if spans and gap_ok(n, spans[-1][1], a):
             spans.append((a, b))
             continue
         if spans:

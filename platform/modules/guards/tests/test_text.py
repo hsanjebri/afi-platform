@@ -104,7 +104,7 @@ def test_digit_runs_join_separators():
     assert len(mixed) == 1 and mixed[0].digits == "0" * 8
     three = runs("00   00")
     assert len(three) == 1
-    assert len(runs("00    00")) == 1  # a run of whitespace of any length is one separator
+    assert len(runs("00    00")) == 2  # four spaces end a number
     assert len(runs("00 - - 00")) == 2
     assert len(runs("00 a 00")) == 2
     # span excludes surrounding text
@@ -195,11 +195,23 @@ def test_invisible_fillers_are_dropped(filler):
     assert skeleton(f"ab{filler}cd").text == "abcd"
 
 
-def test_whitespace_run_of_any_length_is_one_separator():
-    for gap in ("    ", "\t\t\t\t\t", "\n", "\r\n\r\n", " " * 500, " \u00a0\u202f \n "):
+def test_whitespace_run_between_digit_groups_is_bounded():
+    # up to three spaces or tabs on each side of a line break, and up to one blank line, are one separator
+    for gap in ("   ", "\t\t\t", "\n", "\r\n", "   \n", " \u00a0\u202f\n", "\n\n", "\r\n\r\n", "  \n\n  ", "   \n   "):
         runs = digit_runs(normalise(f"0000{gap}0000"))
         assert [r.digits for r in runs] == ["00000000"], repr(gap)
         assert runs[0].groups == (4, 4)
+    for gap in ("    ", "\t\t\t\t\t", "\n\n\n", " " * 500, " \u00a0\u202f \n ", "\n    ", " " * 17):
+        runs = digit_runs(normalise(f"0000{gap}0000"))
+        assert [r.digits for r in runs] == ["0000", "0000"], repr(gap)
+
+
+def test_gap_between_digit_groups_is_bounded_in_original_characters():
+    filler = "\u200b"
+    for dashes, joined in ((15, True), (16, False)):  # a one character separator and invisible ones: 16 versus 17
+        runs = digit_runs(normalise("0000-" + filler * dashes + "0000"))
+        assert len(runs) == (1 if joined else 2), dashes
+    assert [r.digits for r in digit_runs(normalise("Tel 25" + " " * 1100 + "555 777"))] == ["25", "555777"]
 
 
 def test_whitespace_run_counts_once_but_other_joiners_still_count():

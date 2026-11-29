@@ -109,6 +109,9 @@ CUT_CASES = [
     pytest.param("telephone +216 20", " 123 456 ", ["123 456", "456"], id="phone_split_first_space"),
     pytest.param("telephone +216 20 123", " 456 ", ["456", "20 123"], id="phone_split_second_space"),
     pytest.param("Contact M.", "Ahmed Ben Salah ", ["Ahmed", "Salah"], id="honorific_then_name"),
+    pytest.param("telephone 25, 555, 777", "suite ", ["25, 555", "555, 777"], id="list_phone_left_of_cut"),
+    pytest.param("Contact", "25 | 555 | 777 ", ["25 | 555", "555 | 777"], id="list_phone_right_of_cut"),
+    pytest.param("Ligne 12,", "25, 555, 777 ", ["555, 777"], id="list_window_right_of_cut"),
 ]
 
 
@@ -122,6 +125,27 @@ def test_identifier_across_a_cut_never_indexed(make, before, after, fragments):
         return
     for fragment in fragments:
         assert fragment not in out
+
+
+def test_list_split_by_a_long_gap_across_a_cut_is_consistent():
+    gap = " " * 1100
+    text = _exact_paragraphs("Tel 25," + gap, "555, 777 ")
+    out = GuardsRedactor().redact(text)
+    assert "25," + gap in out
+    assert "555, 777" in out
+    cut = text.index("\n\n")
+    window = text[max(0, cut - 1024) : cut + 2 + 1024]
+    assert "phone" not in guards.redact_personal_data(window).removed
+
+
+def test_space_gap_phone_probe_across_a_cut_is_consistent():
+    gap = " " * 1100
+    text = _exact_paragraphs("Tel 25" + gap, "555 777 ")
+    try:
+        out = GuardsRedactor().redact(text)
+    except RedactionUnsafe:
+        return
+    assert ("25" + gap in out) == ("555 777" in out)
 
 
 def test_raw_window_catches_what_the_pieces_alone_do_not():
@@ -490,7 +514,7 @@ def test_fingerprint_changes_with_each_field(store):
         assert fingerprint(source, document) != base
     finally:
         indexing.REDACTION_SCHEME = monkey_scheme
-    assert REDACTION_SCHEME == "guards.redact_personal_data/2"
+    assert REDACTION_SCHEME == "guards.redact_personal_data/3"
 
 
 def test_fingerprint_ignores_body_hash_and_state(store):
