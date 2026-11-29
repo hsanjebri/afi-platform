@@ -63,6 +63,8 @@ os.environ["CONVERSATION_STORE"] = "memory"
 os.environ["INFERENCE_RECORDING_STORE"] = "memory"
 # nor Dalila's dialogue memory
 os.environ["DALILA_CONVERSATION_STORE"] = "memory"
+# nor Dalila's learning store
+os.environ["DALILA_LEARNING_STORE"] = "memory"
 
 _DEFAULT_TELEMETRY = _tracing.get_state()
 _REAL_SETTINGS = pytest.StashKey[object]()

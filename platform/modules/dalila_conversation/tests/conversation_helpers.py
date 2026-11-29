@@ -16,6 +16,11 @@ DEVICE = "device-0123456789ab"
 ANOTHER_DEVICE = "device-ba9876543210fe"
 
 
+def labels(fr: str, ar: str, en: str | None = None, de: str | None = None, tr: str | None = None) -> dict[str, str]:
+    """The five labels of a button; a language left out reads the French one (a recorded name is not translated)."""
+    return {"fr": fr, "ar": ar, "en": en or fr, "de": de or fr, "tr": tr or fr}
+
+
 def zone(code: int, governorate_id: int, *, name_fr: str | None = None, visible: bool = True) -> Zone:
     return Zone(code=code, name_fr=name_fr or f"Zone {code}", name_ar=f"منطقة {code}", governorate_id=governorate_id,
                 visible=visible, sanitized=False, location_status="missing", has_outline=False)
@@ -85,13 +90,17 @@ def using(fake: FakeReads):
 
 
 def stub_agent(monkeypatch, *, text: str = "Voici les lots les plus proches de votre demande.",
-               outcome: str = "answered") -> dict:
-    """Replace the agent by a reply made of a clean sentence the gate accepts; returns the recorded calls."""
+               outcome: str = "answered", language: str | None = None) -> dict:
+    """Replace the agent by a reply made of a clean sentence the gate accepts; returns the recorded calls.
+
+    `language` (when given) is asserted against the language of every agent request."""
     calls: dict = {"count": 0, "requests": []}
 
     def run(spec, request) -> AgentReply:
         calls["count"] += 1
         calls["requests"].append(request)
+        if language is not None:
+            assert request.language == language and spec.system_prompt
         from modules.dalila_tools import contract as tools
         result = tools.rank_lots(**request.context)
         from modules.agent.contract import Fact
