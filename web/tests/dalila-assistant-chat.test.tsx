@@ -43,7 +43,8 @@ const LABELS: DalilaAssistantLabels = {
   humansDecide: "Une personne de l'AFI décide.",
   choices: "Raccourcis",
   simulated: "simulé",
-  errors: { invalid: "invalide", unavailable: "indisponible", rate_limited: "trop vite", consent: "consentement", voice: "voix" },
+  errors: { invalid: "invalide", unavailable: "indisponible", rate_limited: "trop vite", consent: "consentement", voice: "voix", length: "trop long", mic_unavailable: "micro indisponible", voice_unavailable: "voix indisponible" },
+  lengthLimit: "limite de 500 caractères",
 };
 
 const GUIDED: Reply = {

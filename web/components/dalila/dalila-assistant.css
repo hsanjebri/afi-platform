@@ -123,6 +123,17 @@
   font-weight: 600;
 }
 
+.dalila-chat .dalila-chat-limit {
+  margin: 0;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.dalila-chat .dalila-chat-composer-wrap {
+  min-width: 0;
+}
+
 .dalila-chat .dalila-chat-composer {
   display: grid;
   grid-template-columns: 1fr;
