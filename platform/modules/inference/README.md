@@ -68,6 +68,33 @@ est inchangé. Pour accepter une nouvelle clé, l'ajouter à `ALLOWED_REQUEST_OP
 mauvais jeton. Une réponse verbalisée qui commence par `</think>` est lue après ce marqueur. Le prix par
 jeton de `lunaroute.chat` reste à confirmer (`to_confirm`).
 
+## Enregistrement, rejeu et comparaison (#21)
+
+**Enregistrement.** Actif par défaut (`INFERENCE_RECORDING_ENABLED`), dans la base d'AFI uniquement
+(table `inference.recordings`, 30 jours). Chaque `generate`, `decide` et `stream` réussi et non servi par le
+cache est capté **avant** `protection.restore` (la réponse brute de l'adaptateur) puis rédigé dans un thread
+dédié : `guards.redact` avec toutes les valeurs connues de l'appel, puis `guards.scan`. L'enregistreur échoue
+fermé : il jette la capture et compte la raison (`known_value_too_short`, `personal_data_found`, `scan_failed`,
+`redact_refused`, `queue_full`, `error`) ; aucune exception ne remonte à l'appel. Le niveau stocké ne fait
+que monter. `embed`, `transcribe` et `speak` ne sont pas enregistrés. La purge quotidienne
+(`inference.purge_recordings`, 03 h 15) tourne même si l'enregistrement est coupé.
+
+**Rejeu.** `python -m app.replay [--ids ...] [--limit N] [--registry fichier] [--json] [--no-save]` rejoue
+des enregistrements contre un registre candidat par la porte ordinaire (gate, guards, localité) : un
+enregistrement confidentiel n'atteint jamais un modèle externe. Le cache et l'enregistrement sont coupés
+et le compteur du rejeu ne jette aucune ligne ; une tentative échouée qui a pu être facturée compte dans
+`spend_unknown`. Le rejeu est pour la ligne de commande : il installe le runtime candidat pour tout le processus.
+
+**Comparaison.** Calculée par le code, jamais par un modèle : accord de décision, similarité de mots,
+nombres conservés, coût, jetons, latence. Un prix nul est signalé `cost_known = false`, jamais « vert ».
+Le rapport ne contient que des nombres, des empreintes et des codes (aucune réponse, option ou invite).
+
+**Porte.** Les rapports forment une chaîne numérotée sans trou (`platform/reports/replay/`). La CI
+(`platform/scripts/check_registry_reports.py`) échoue si `registry.yaml` change sans que le dernier rapport
+porte sur l'empreinte du registre de la révision de base. Le rapport de référence `0001` a `recordings: 0` :
+aucune qualité n'est mesurée tant qu'aucun appel réel n'est enregistré. Changer le registre reste un geste
+humain, seulement précédé d'un rapport.
+
 ## Configuration (variables d'environnement, dans `.env`, jamais dans le dépôt)
 
 | Variable | Rôle | Défaut |
