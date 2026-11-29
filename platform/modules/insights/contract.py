@@ -421,6 +421,12 @@ def dalila_dashboard(day_from: date, day_to: date) -> DalilaDashboard:
     return service.dalila_dashboard(day_from, day_to)
 
 
+def resolve_dalila_window(start: date | None, end: date | None, now: datetime | None = None) -> tuple[date, date]:
+    """The (start, end) to read: a missing end is yesterday in Tunis, a missing start is 29 days before the end."""
+    from modules.insights import service
+    return service.resolve_dalila_window(start, end, now)
+
+
 def capture(event: Event) -> CaptureOutcome:
     """Project a bus event and store it once (keyed on the event id)."""
     from modules.insights import service

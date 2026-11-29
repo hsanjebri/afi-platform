@@ -121,6 +121,21 @@ def dalila_dashboard(day_from: date, day_to: date, engine: Engine | None = None)
         dashboard_dalila.load_supply())
 
 
+DEFAULT_DALILA_DAYS = 30
+
+
+def resolve_dalila_window(start: date | None, end: date | None, now: datetime | None = None,
+                          engine: Engine | None = None) -> tuple[date, date]:
+    """Fill the missing bounds: `end` is yesterday in Tunis (today is still being written), `start` is 29 days before
+    `end`, so the default window is the last 30 complete days. The clock is read only when `end` is missing."""
+    if end is None:
+        today = sql_store.tunis_date(engine or get_engine(), now or datetime.now(UTC))
+        end = today - timedelta(days=1)
+    if start is None:
+        start = end - timedelta(days=DEFAULT_DALILA_DAYS - 1)
+    return start, end
+
+
 def breakdowns(day_from: date, day_to: date, event_name: str | None = None,
                engine: Engine | None = None) -> list[BreakdownRow]:
     _check_window(day_from, day_to)

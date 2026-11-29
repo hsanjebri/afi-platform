@@ -35,6 +35,8 @@ ACTIVITY_READERS: frozenset[Role] = frozenset({"dalila_admin", "afi_agent"})
 DALILA_MAP_READERS: frozenset[Role] = frozenset({"dalila_admin", "afi_agent"})
 # who may speak to the Rassed dock (#61): the Director General only
 VOICE_USERS: frozenset[Role] = frozenset({"director_general"})
+# who reads the Dalila insights dashboard (#36): what visitors ask for; never PUBLIC, though the conversation is
+DALILA_INSIGHT_READERS: frozenset[Role] = frozenset({"dalila_admin", "afi_agent"})
 
 # the modules of app.api.MODULES (kept in step by a test): each has a public GET /health/{module}
 _HEALTH_MODULES = (
@@ -115,6 +117,7 @@ POLICY: dict[tuple[str, str], Rule] = {
     ("GET", "/legal/texts/{text_id}/articles/{article}"): READ_TENDERS | {"legal_admin"},
     ("GET", "/legal/search"): READ_TENDERS | {"legal_admin"},
     ("GET", "/dashboard/rassed"): READ_TENDERS,
+    ("GET", "/dashboard/dalila"): DALILA_INSIGHT_READERS,
     # the briefing: reading roles; a reminder draft is decided inside the contract from the roles
     ("POST", "/assistant/briefing"): READ_TENDERS,
     # push to talk (#61): the Director General's voice commands and the dictation mic of the assistants

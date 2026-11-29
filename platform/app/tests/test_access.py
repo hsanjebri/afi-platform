@@ -57,6 +57,7 @@ DALILA_MAP_ROUTES = [
     ("GET", "/dalila/zones"), ("GET", "/dalila/zones/{zone_code}"), ("GET", "/dalila/zones/{zone_code}/lots"),
     ("GET", "/dalila/lots/{lot_id}"),
 ]
+DALILA_INSIGHT_ROUTES = [("GET", "/dashboard/dalila")]
 SAMPLE_PARAMS = {"n": "1", "lot_id": "1.1", "alert_id": "abc", "event_id": "abc", "draft_id": "999", "ref": "S-404",
                  "text_id": "fictif-x", "article": "1", "item_id": "999", "document_id": "999", "zone_code": "999"}
 GUARDED = sorted(key for key, rule in POLICY.items() if rule != PUBLIC)
@@ -73,7 +74,7 @@ def test_policy_covers_every_route_exactly():
     assert set(found) == set(POLICY) and len(found) == len(set(found))
     assert set(BUSINESS_ROUTES + IDENTITY_ROUTES + AUDIT_ROUTES + DRAFT_ROUTES + EXECUTION_ROUTES + LEGAL_ROUTES
                + ASSISTANT_ROUTES + WATCH_ROUTES + DALILA_SOURCES_ROUTES
-               + DALILA_ACTIVITIES_ROUTES + DALILA_MAP_ROUTES) <= set(found)
+               + DALILA_ACTIVITIES_ROUTES + DALILA_MAP_ROUTES + DALILA_INSIGHT_ROUTES) <= set(found)
     assert {k for k in POLICY if k[1].startswith("/health/")} == {("GET", f"/health/{m}") for m in MODULES}
     assert _leaves(app.routes) <= {"/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc"}
 
@@ -293,6 +294,7 @@ LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("GET", "/legal/texts/{text_id}/articles/{article}"): _READ | {"legal_admin"},
     ("GET", "/legal/search"): _READ | {"legal_admin"},
     ("GET", "/dashboard/rassed"): _READ,
+    ("GET", "/dashboard/dalila"): frozenset({"dalila_admin", "afi_agent"}),
     ("POST", "/assistant/briefing"): _READ,
     ("POST", "/voice/transcribe"): _READ,
     ("GET", "/watch/items"): frozenset({"legal_admin", "director_general", "procurement_officer"}),
@@ -324,7 +326,7 @@ LITERAL_ROLE_ROUTES = [
 
 def test_literal_matrix_equals_policy():
     assert set(ROLES) == _ALL_BUSINESS | {"super_admin"}
-    assert len(LITERAL_MATRIX) == len(POLICY) == 99 + 5 + 1 + 2 + 1 + 1 + 2 + 3  # contract record (#56): 3 routes; guided preparation (#161): 2 routes; main (#30, #198) + dalila widget (5) + voice push to talk (#61) + Dalila by voice (#34): 2 + dalila study (#42): 1 public route + push-to-talk turn of the DG (#61): /voice/turns
+    assert len(LITERAL_MATRIX) == len(POLICY)
     assert set(LITERAL_MATRIX) == set(POLICY)
     for key, expected in LITERAL_MATRIX.items():
         assert POLICY[key] == expected, key
