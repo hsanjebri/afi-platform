@@ -424,6 +424,32 @@ def decide(request: DecideRequest) -> Decision:
     return service.decide(request)
 
 
+def threshold(task: str) -> DecisionThreshold | None:
+    """The stored threshold block of a decide task (applicable or not), or None. Raises UnknownTask."""
+    from modules.inference.runtime import runtime
+    return runtime().registry.threshold(task)
+
+
+def request_fingerprint(request: DecideRequest) -> str:
+    """A digest of what a decide request sends (deadline excluded); see `applicable_threshold`."""
+    from modules.inference import thresholds
+    return thresholds.request_fingerprint(request)
+
+
+def applicable_threshold(request: DecideRequest, decision: Decision | None = None) -> DecisionThreshold | None:
+    """The threshold a consumer may apply to a decision, or None: only a `measured` block whose model and
+    request fingerprints still match is applied (pass the module's production request on its fixed probe),
+    and, with `decision`, only when that model served it. None means: keep the consumer's own constant."""
+    from modules.inference import thresholds
+    return thresholds.applicable_threshold(request, decision)
+
+
+def meets(decision: Decision, threshold: DecisionThreshold) -> bool:
+    """Whether the choice's probability reaches the threshold (equality accepted)."""
+    from modules.inference import thresholds
+    return thresholds.meets(decision, threshold)
+
+
 def embed(request: EmbedRequest) -> EmbedResult:
     """Embed texts for a task. Raises UnknownTask, PolicyBlocked, NoModelAvailable."""
     from modules.inference import service
