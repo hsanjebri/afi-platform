@@ -93,3 +93,49 @@ def test_same_draft_same_bytes_and_file_names():
     assert documents.file_name(reminder()) == "reminder_letter-3-v1-projet.docx"
     validated = penalty().model_copy(update={"status": "validated", "version": 2})
     assert documents.file_name(validated) == "penalty_letter-9-v2-valide.docx"
+
+
+WEEKLY_SECTIONS = ("Offres qui expirent cette semaine", "Offres expirées la semaine passée",
+                   "Lots critiques (risque simulé : simulé)", "Séances de la semaine (calendrier supposé, simulé)",
+                   "Pénalités et budget (contrats d'exemple, simulé)", "Observations")
+
+
+def weekly(**over) -> Draft:
+    fields = {"as_of": "2026-11-27", "week_start": "2026-11-23", "week_end": "2026-11-29", "iso_week": "2026-W48",
+              "expiring_this_week": [{"lot_id": "5.1", "lot": "AO 5, lot 1", "j120": "2026-11-25"}],
+              "expiring_total": 12,
+              "expired_last_week": [], "expired_last_week_total": 0,
+              "critical_total": 1, "critical": [{"lot": "AO 9", "risk_display": "62 %", "expired": False,
+                                                 "j120": "2026-12-01", "step": "passage en commission"}],
+              "alerts_total": 3, "alerts_urgent": 1,
+              "sessions_this_week": [{"kind": "commission", "date": "2026-11-24", "used": 5, "capacity": 5,
+                                      "full": True}],
+              "committee_load_status": "computed", "penalty_total": "9000.000", "penalty_capped_contracts": 1,
+              "committed_total": "5085000", "paid_total": "3332000", "budget_undated": 0,
+              "sample_label": "simulé", "simulated_label": "simulé", "observations": ""}
+    fields.update(over)
+    return Draft(id=11, kind="weekly_brief", target="weekly:2026-11-23:abc", title="Note du lundi", fields=fields,
+                 created_by="system", created_at=NOW)
+
+
+def test_weekly_brief_renders_every_section_and_blanks():
+    text = text_of(weekly())
+    for title in WEEKLY_SECTIONS:
+        assert title in text
+    assert text.count(documents.BANNER_PENDING) == 2
+    assert "Semaine 2026-W48 : du 23/11/2026 au 29/11/2026" in text
+    assert "AO 5, lot 1" in text and "25/11/2026" in text and "+ 11 autres" in text     # 12 expiring, 1 shown
+    assert "Aucune offre n'a expiré la semaine passée." in text
+    assert "commission le 24/11/2026 : 5 dossier(s) pour une capacité de 5 — complète" in text
+    assert all(documents._money(value) in text for value in ("9000.000", "5085000", "3332000"))
+    blank = text_of(weekly(penalty_total=None, committed_total=None, paid_total=None, budget_undated=None,
+                           committee_load_status="unavailable", sessions_this_week=[], expiring_this_week=[],
+                           expiring_total=0, critical=[], critical_total=None))
+    assert "Pénalités de retard : —" in blank and "Engagé : —" in blank
+    assert "Charge des séances non calculée." in blank and "Aucune offre n'expire cette semaine." in blank
+    assert "Aucun lot critique." in blank
+
+
+def test_weekly_brief_document_is_deterministic_and_shows_observations():
+    assert documents.build_docx(weekly()) == documents.build_docx(weekly())
+    assert "À suivre lundi." in text_of(weekly(observations="À suivre lundi."))

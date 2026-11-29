@@ -27,6 +27,16 @@ def rewrite_reply(reply, language, script, *, source_language=None, source_scrip
                                  source_script=source_script, level=level)
 
 
-def evaluate_detection(items, *, use_model=False):
+def evaluate_detection(items, *, use_model=False, level=None):
     from modules.language import evaluation
-    return evaluation.evaluate_detection(items, use_model=use_model)
+    return evaluation.evaluate_detection(items, use_model=use_model, level=level)
+
+
+def compare_adoption_policies(items, *, level=None):
+    from modules.language import evaluation
+    return evaluation.compare_adoption_policies(items, level=level)
+
+
+def select_adoption_policy(comparison):
+    from modules.language import evaluation
+    return evaluation.select_adoption_policy(comparison)

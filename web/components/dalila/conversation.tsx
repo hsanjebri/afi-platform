@@ -10,6 +10,7 @@ import { VoiceMic } from "@/components/voice-mic";
 import type { AppLocale } from "@/i18n/routing";
 import {
   applyReply,
+  conversationLanguage,
   deviceId,
   INITIAL,
   keptConversation,
@@ -67,7 +68,7 @@ export function Conversation({
     resumeKept({
       storage,
       deviceId: known,
-      language: locale === "ar" ? "ar" : "fr",
+      language: conversationLanguage(locale),
       action: (form) => resume(INITIAL_TURN, form),
     })
       .then((fresh) => {
@@ -93,7 +94,7 @@ export function Conversation({
   }, [state.reply]);
 
   const reply = screen.reply;
-  const language = locale === "ar" ? "ar" : "fr";
+  const language = conversationLanguage(locale);
 
   async function onSpoken(said: string) {
     setHeard(said);

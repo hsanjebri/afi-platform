@@ -4,10 +4,11 @@ from pydantic import ValidationError
 
 from modules.dalila_conversation.contract import MAX_REQUESTED_AREA, ChoiceOption, DialogueState
 from modules.dalila_conversation.flow import TransitionRefused, next_state
+from modules.dalila_conversation.tests.conversation_helpers import labels
 
 
 def option(key: str, value: int | None = None) -> ChoiceOption:
-    return ChoiceOption(key=key, labels={"fr": key, "ar": key}, value=value)
+    return ChoiceOption(key=key, labels=labels(key, key), value=value)
 
 
 def test_governorate_choice_moves_to_the_zone_step():

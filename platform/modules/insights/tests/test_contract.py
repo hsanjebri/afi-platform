@@ -9,6 +9,10 @@ PLAN_HEADING_KEYS = {
     "signed.progress", "durations.empty", "durations.allThin", "durations.slowest", "planGap.empty",
     "planGap.late", "planGap.noneLate", "watchlist.empty", "watchlist.onlyUndated", "watchlist.count",
 }
+PHASE_TWO_HEADING_KEYS = {
+    "committeeLoad.empty", "committeeLoad.full", "committeeLoad.room", "penalties.empty", "penalties.capped",
+    "penalties.uncapped", "budget.empty", "budget.progress", "zones.empty", "zones.progress",
+}
 
 
 def test_health_reports_built_module():
@@ -18,10 +22,10 @@ def test_health_reports_built_module():
     assert h.details["planned"] == []
 
 
-def test_heading_keys_are_exactly_the_nineteen():
+def test_heading_keys_are_exactly_the_twenty_nine():
     keys = get_args(contract.HeadingKey)
-    assert len(keys) == 19 and len(set(keys)) == 19
-    assert set(keys) == PLAN_HEADING_KEYS
+    assert len(keys) == 29 and len(set(keys)) == 29
+    assert set(keys) == PLAN_HEADING_KEYS | PHASE_TWO_HEADING_KEYS
 
 
 def test_risk_readers_hold_exactly_the_three_planning_roles():
@@ -33,6 +37,14 @@ def test_dashboard_functions_are_callable():
     for fn in ("rassed_dashboard", "portfolio_status", "offer_timeline", "expiry_watchlist",
                "signed_plan_vs_reality", "bottlenecks", "plan_vs_reality"):
         assert callable(getattr(contract, fn))
+
+
+def test_rassed_phase_two_is_exposed():
+    import inspect
+    signature = inspect.signature(contract.rassed_phase_two)
+    assert list(signature.parameters) == ["filters", "include_risk", "as_of"]
+    assert signature.parameters["as_of"].default is None
+    assert signature.return_annotation == "PhaseTwoCharts" or signature.return_annotation is contract.PhaseTwoCharts
 
 
 def test_stub_models_are_gone():
@@ -80,3 +92,9 @@ def test_single_chart_functions_match_the_aggregate(monkeypatch):
     assert restricted == contract.rassed_dashboard(filters, include_risk=False).timeline
     assert restricted.rows
     assert all(r.risk is None and r.risk_display is None and r.band is None for r in restricted.rows)
+
+
+def test_dalila_phase_two_is_exposed():
+    assert callable(contract.dalila_phase_two)
+    assert set(contract.DalilaPhaseTwoPayload.model_fields) == {
+        "day_from", "day_to", "min_sessions", "journey", "language", "channel", "incentives"}

@@ -4,7 +4,17 @@
  * reducer. Facts come from the API and are never parsed, sorted or computed here.
  */
 
-export type Lang = "fr" | "ar";
+export type Lang = "fr" | "ar" | "en" | "de" | "tr";
+/** The languages the API writes a reply in, as `LANGUAGES` of dalila_conversation/contract.py. */
+export const LANGUAGES: readonly Lang[] = ["fr", "ar", "en", "de", "tr"];
+
+/**
+ * The conversation language of a screen locale: the locale when the API knows it, French otherwise. Total on
+ * purpose: a locale added to the site later (#32) reaches the API without any change here.
+ */
+export function conversationLanguage(locale: string): Lang {
+  return (LANGUAGES as readonly string[]).includes(locale) ? (locale as Lang) : "fr";
+}
 export type Step = "governorate" | "zone" | "area" | "ranked" | "done";
 export type Outcome =
   | "question"
@@ -16,7 +26,7 @@ export type Outcome =
   | "forgotten";
 export type TagKind = "ZONE" | "LOT" | "CHOIX" | "PDF";
 
-/** As `ChoiceOption`: the key comes back, the label is written by the API in both languages. */
+/** As `ChoiceOption`: the key comes back, the label is written by the API in every language. */
 export interface ChoiceOption {
   key: string;
   labels: Record<Lang, string>;
@@ -46,6 +56,7 @@ export interface Reply {
   conversation_id: string;
   step: Step;
   text: string;
+  language: Lang;
   tags: Tag[];
   choices: ChoiceOption[];
   ranked: RankedLot[];
@@ -68,6 +79,8 @@ export interface RequestBody {
   text?: string;
   choice?: string;
   language: Lang;
+  /** Closed arrival code (`Channel` in the API); this screen is the web channel. */
+  channel: "web";
 }
 
 /** As `ResumeRequest`: opening a kept conversation, no text and no button. */
@@ -124,7 +137,7 @@ export function buildRequest(input: {
   const text = (input.text ?? "").trim();
   const choice = (input.choice ?? "").trim();
   if ((text === "") === (choice === "")) return null;
-  const body: RequestBody = { device_id: input.deviceId, language: input.language };
+  const body: RequestBody = { device_id: input.deviceId, language: input.language, channel: "web" };
   if (input.conversationId !== null) body.conversation_id = input.conversationId;
   if (text !== "") {
     if (text.length > TEXT_MAX) return null;
@@ -171,9 +184,14 @@ export function isReply(value: unknown): value is Reply {
   );
 }
 
-/** The button to show in a language: the API writes both, the screen never translates a choice itself. */
+/**
+ * The button to show in a language: the API writes every language, the screen never translates a choice itself.
+ * A missing or blank label falls back to French, then Arabic, then the first label there is.
+ */
 export function labelOf(option: ChoiceOption, language: Lang): string {
-  return option.labels[language] ?? option.labels.fr;
+  const labels: Partial<Record<Lang, string>> = option.labels;
+  const chain = [labels[language], labels.fr, labels.ar, ...Object.values(labels)];
+  return chain.find((label) => typeof label === "string" && label.trim() !== "") ?? "";
 }
 
 /** The spoken turn's answer (#34): the turn's reply, and the reply spoken in Dalila's voice when it could be. */

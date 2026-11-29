@@ -34,7 +34,7 @@ from modules.guards.detectors import PATTERN_KINDS, detect
 from modules.guards.store import SqlStore, Store
 
 __all__ = [
-    "store", "use_store", "reset_store", "label_document", "label_field", "label_fields",
+    "store", "use_store", "reset_store", "label_document", "label_field", "label_fields", "known_fields",
     "payload_digest", "redact_personal_data", "pseudonymise", "restore", "scan_outbound",
     "record_egress", "list_egress", "wrap_untrusted", "health",
 ]
@@ -95,6 +95,15 @@ def _guarded(op: str, work: Callable[[], _T]) -> _T:
     return result  # type: ignore[return-value]
 
 
+def value_matchable(value: str) -> bool:
+    """Whether a known value is long enough (after normalisation) for `redact` and `scan` to match it.
+
+    `detectors` skips a known value whose skeleton is shorter than 2 characters; a caller that must not
+    store text containing such a value uses this to learn that, because the skip is silent."""
+    from modules.guards.text import skeleton
+    return len(skeleton(value).text) >= 2
+
+
 def label_document(document_type: str) -> DataLevel:
     return _guarded("label_document", lambda: levels.label_document(document_type))
 
@@ -105,6 +114,10 @@ def label_field(record_type: str, field: str) -> DataLevel:
 
 def label_fields(record_type: str, fields: list[str]) -> DataLevel:
     return _guarded("label_fields", lambda: levels.label_fields(record_type, fields))
+
+
+def known_fields(record_type: str) -> frozenset[str]:
+    return _guarded("known_fields", lambda: levels.known_fields(record_type))
 
 
 def payload_digest(text: str) -> str:

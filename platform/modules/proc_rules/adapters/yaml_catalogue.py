@@ -29,6 +29,7 @@ READING_VALUES = ("period", "ceiling")
 _PROCEDURE_ID = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 CORPUS_TEXT_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")  # the corpus text id pattern (proc_legal)
 VALID_KINDS = ("legal", "contractual", "internal")
+INTEGRITY_KINDS = ("internal", "recommendation")
 DOCUMENT_KINDS = (*VALID_KINDS, "recommendation")  # a preparation document may also be a recommendation
 DOCUMENT_NATURES = ("works", "supplies", "services", "studies")
 
@@ -76,6 +77,54 @@ def citation(entry: dict[str, Any]) -> tuple[str | None, str | None]:
     else:
         article = None
     return text, article
+
+
+def _number(v: Any) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def _ratio(v: Any) -> bool:
+    return _number(v) and 0 < v <= 1
+
+
+def _count(minimum: int):
+    return lambda v: isinstance(v, int) and not isinstance(v, bool) and v >= minimum
+
+
+def _mapping(v: Any) -> bool:
+    return isinstance(v, dict) and bool(v)
+
+
+def _names(v: Any) -> bool:
+    return isinstance(v, list) and bool(v) and all(isinstance(x, str) and x for x in v)
+
+
+# parameters each integrity rule needs, with their validity check
+INTEGRITY_PARAMETERS = {
+    "integrity_split_purchase": {
+        "min_members": _count(2), "same_nature_min_similarity": _ratio, "category_by_purchase_kind": _mapping,
+    },
+    "integrity_single_offer": {"competitive_natures": _names, "max_offers": _count(1)},
+    "integrity_abnormally_low_offer": {"min_ratio_to_estimate": _ratio},
+}
+
+
+def integrity_entry_problems(entry: dict[str, Any]) -> list[str]:
+    """Defects of one integrity entry: a kind outside internal / recommendation, a citation, a missing or
+    out-of-range parameter. An entry with any defect is never evaluated."""
+    rule_id = entry.get("id")
+    label = rule_id if isinstance(rule_id, str) and rule_id else "integrity"
+    problems = []
+    kind = entry.get("kind")
+    if not (isinstance(kind, str) and kind in INTEGRITY_KINDS):
+        problems.append(f"{label}: kind = {kind!r} is not one of {', '.join(INTEGRITY_KINDS)}")
+    if "citation" in entry:
+        problems.append(f"{label}: an integrity rule carries no citation")
+    for name, valid in INTEGRITY_PARAMETERS.get(rule_id if isinstance(rule_id, str) else "", {}).items():
+        value = entry.get(name)
+        if not valid(value):
+            problems.append(f"{label}: {name} = {value!r} is not valid")
+    return problems
 
 
 def kind_is_valid(entry: dict[str, Any]) -> bool:
@@ -189,6 +238,13 @@ class Catalogue:
         return value if isinstance(value, dict) else {}
 
     @property
+    def integrity(self) -> dict[str, dict[str, Any]]:
+        """The integrity section by rule id; an item with no string id is left out (catalogue_problems names it)."""
+        value = self.data.get("integrity")
+        items = value if isinstance(value, list) else []
+        return {e["id"]: e for e in items if isinstance(e, dict) and isinstance(e.get("id"), str)}
+
+    @property
     def committee_routing(self) -> list[dict[str, Any]]:
         return list(self.data.get("committee_routing") or [])
 
@@ -202,6 +258,9 @@ class Catalogue:
             entries.append((th.get("id", ARTICLE_50_ID), th, True))
         for r in self.committee_routing:
             entries.append((r["id"], r, True))
+        for i in self.data.get("integrity") if isinstance(self.data.get("integrity"), list) else []:
+            if isinstance(i, dict) and isinstance(i.get("id"), str):
+                entries.append((i["id"], i, is_legal_entry(i)))  # never forced to non-legal (fail closed)
         seen: set[str] = set()
         for rule_id, _, _ in entries:
             if rule_id in seen:
@@ -273,8 +332,17 @@ def catalogue_problems(cat: Catalogue) -> list[str]:
     for key, value in (mapping.items() if isinstance(mapping, dict) else []):
         if value != PLACEHOLDER and not (isinstance(value, str) and CORPUS_TEXT_ID.fullmatch(value)):
             problems.append(f"citation_texts.{key} = {value!r} is not a valid corpus text id")
+    integrity_ids = {id(e) for e in cat.integrity.values()}
+    section = cat.data.get("integrity")
+    if section is not None and not isinstance(section, list):
+        problems.append(f"integrity = {section!r} is not a list")
+    for i, item in enumerate(section if isinstance(section, list) else []):
+        if not (isinstance(item, dict) and isinstance(item.get("id"), str)):
+            problems.append(f"integrity.{i}: not a mapping with an id")
     for rule_id, entry, legal in entries:
-        if not kind_is_valid(entry):
+        if id(entry) in integrity_ids:
+            problems += integrity_entry_problems(entry)
+        elif not kind_is_valid(entry):
             problems.append(f"{rule_id}: kind = {entry.get('kind')!r} is not one of {', '.join(VALID_KINDS)}")
         if legal:
             try:

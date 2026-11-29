@@ -6,16 +6,25 @@ service was available when this was written. The adapter assumes:
 * ``POST {base_url}/v1/messages``; ``base_url`` is the origin only (no ``/v1``).
 * Headers: ``x-api-key: <key>`` and ``anthropic-version: 2023-06-01``. Never ``Authorization``.
   Priority class: ``X-AFI-Priority`` (a header name that has to be confirmed).
-* Body: ``model``, ``max_tokens`` (always sent, the API requires it), ``temperature``, ``stream``,
-  ``messages`` without any ``system`` message; the ``system`` messages are joined by a blank line
-  into the top-level ``system`` field (left out when there is none).
-* Reply: ``content`` is a list of blocks; the ``text`` blocks are concatenated. Any other block
-  type, a block without a text string, or an empty ``content`` is ``invalid_response``.
+* Body: ``model``, ``max_tokens`` (always sent, the API requires it), ``stream``, ``messages``
+  without any ``system`` message, and ``system`` as a list of text blocks, one per system message.
+  No sampling field (``temperature``, ``top_p``, ``top_k``) is ever sent: current models refuse
+  them, and request options cannot add them.
+* The payload carries exactly the strings the guards scanned, in their order, unmodified: system
+  messages are never joined (joining could rebuild a value the scan saw only in pieces), and they
+  are accepted only before the first user or assistant message; a system message after one is
+  refused (``client``) before any request.
+* Reply: ``content`` is a list of blocks; the ``text`` blocks are concatenated, ``thinking`` and
+  ``redacted_thinking`` blocks (current models always think) are skipped, any other block type or
+  a text block without a text string is ``invalid_response``. A reply with no text at all is
+  ``invalid_response`` too, so the next model of the chain serves the call.
   ``usage.input_tokens`` and ``usage.output_tokens``.
 * Streams are server-sent events with a JSON ``data`` that carries a ``type``: ``message_start``
   (input tokens), ``content_block_delta`` with ``delta.type == "text_delta"`` and ``delta.text``,
   ``message_delta`` (output tokens), ``message_stop`` (end), ``ping`` (ignored), ``error`` with
-  ``error.type``. A stream that ends without ``message_stop`` is ``invalid_response``.
+  ``error.type``; thinking blocks and their deltas are ignored. A stream that ends without
+  ``message_stop``, or without any non-empty text, is ``invalid_response`` raised before anything
+  is yielded, so the chain can still fall back.
 * Anthropic has no embeddings, no audio and no log probabilities: ``embed`` and a call that asks
   for ``top_logprobs`` are refused as ``unsupported`` before any request, never answered with an
   invented value.
@@ -56,7 +65,10 @@ from modules.inference.adapters.http_wire import (
 log = get_logger("inference.http")
 
 ANTHROPIC_VERSION = "2023-06-01"
-_RESERVED = frozenset({"model", "messages", "system", "max_tokens", "temperature", "stream"})
+_RESERVED = frozenset({"model", "messages", "system", "max_tokens", "temperature", "top_p", "top_k", "stream"})
+# blocks a current model adds around its answer; they carry no answer text and are skipped
+_THINKING_BLOCKS = frozenset({"thinking", "redacted_thinking"})
+_THINKING_DELTAS = frozenset({"thinking_delta", "signature_delta"})
 # the error.type of a stream `error` event -> the kind it is reported as
 _STREAM_ERRORS: dict[str, ErrorKind] = {
     "overloaded_error": "server",
@@ -71,22 +83,29 @@ _STREAM_ERRORS: dict[str, ErrorKind] = {
 
 
 def _body(call: ChatCall, *, stream: bool) -> dict[str, Any]:
-    """The request body. `system` messages are hoisted; request options never override a reserved field."""
+    """The request body: the scanned strings, in order, unmodified; request options never override a
+    reserved field and never add a sampling field."""
     if call.top_logprobs:
         raise ProviderError("unsupported")  # Anthropic has no log probabilities
-    system = [m.content for m in call.messages if m.role == "system"]
-    messages = [{"role": m.role, "content": m.content} for m in call.messages if m.role != "system"]
+    system: list[dict[str, str]] = []
+    messages: list[dict[str, str]] = []
+    for m in call.messages:
+        if m.role == "system":
+            if messages:  # after a user or assistant message: refused, never moved or joined
+                raise ProviderError("client")
+            system.append({"type": "text", "text": m.content})
+        else:
+            messages.append({"role": m.role, "content": m.content})
     if not messages:
         raise ProviderError("client")  # the API needs at least one non-system message
     payload: dict[str, Any] = {
         "model": call.model_name,
         "messages": messages,
         "max_tokens": call.max_tokens,
-        "temperature": call.temperature,
         "stream": stream,
     }
     if system:
-        payload["system"] = "\n\n".join(system)
+        payload["system"] = system
     extra = {k: v for k, v in call.request_options.items() if k not in _RESERVED}
     return {**payload, **extra} if extra else payload
 
@@ -187,9 +206,15 @@ class AnthropicAdapter:
                 raise invalid(status)
             parts: list[str] = []
             for block in blocks:
-                if not isinstance(block, dict) or block.get("type") != "text" or not isinstance(block.get("text"), str):
+                if not isinstance(block, dict):
+                    raise invalid(status)
+                if block.get("type") in _THINKING_BLOCKS:
+                    continue
+                if block.get("type") != "text" or not isinstance(block.get("text"), str):
                     raise invalid(status)
                 parts.append(block["text"])
+            if not "".join(parts):  # no answer text: the next model serves the call
+                raise invalid(status)
             counts = _usage_counts(data.get("usage"))
         except ProviderError as exc:
             self._log(call.model_name, status, exc.kind, started)
@@ -238,10 +263,12 @@ class AnthropicAdapter:
                             out_tokens = token_count(usage, "output_tokens")
                 elif etype == "content_block_start":
                     block = event.get("content_block")
-                    if not isinstance(block, dict) or block.get("type") != "text":
+                    if not isinstance(block, dict) or block.get("type") not in ({"text"} | _THINKING_BLOCKS):
                         raise invalid(status)
                 elif etype == "content_block_delta":
                     delta = event.get("delta")
+                    if isinstance(delta, dict) and delta.get("type") in _THINKING_DELTAS:
+                        continue
                     if (not isinstance(delta, dict) or delta.get("type") != "text_delta"
                             or not isinstance(delta.get("text"), str)):
                         raise invalid(status)
@@ -254,10 +281,8 @@ class AnthropicAdapter:
                             extended = True
                         yield StreamEvent(text=text)
                 # ping, content_block_stop and event types this adapter does not know are ignored
-            if not done:
+            if not done or not extended:  # no end, or no answer text: nothing was yielded, so it falls back
                 raise invalid(status)
-            if not extended:
-                response.extend_deadline(stream_deadline)
             yield StreamEvent(done=True, input_tokens=in_tokens, output_tokens=out_tokens)
         except ProviderError as exc:
             kind = exc.kind

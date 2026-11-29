@@ -4,8 +4,10 @@ from datetime import date
 from fastapi import APIRouter, HTTPException, Query
 
 from modules.proc_or.contract import (
-    BacktestResult, ORSettings, SaveResult, ScheduleRequest, ScheduleResult, TenderRisk, WhatIfRequest,
-    WhatIfResult, backtest, save_all, save_tender, schedule, tender_risk, what_if,
+    AssignmentRequest, AssignmentResult, BacktestResult, ORSettings, PaymentScheduleRequest, PaymentScheduleResult,
+    PlanScheduleRequest, PlanScheduleResult, SaveResult, ScheduleRequest, ScheduleResult, TenderRisk, WhatIfRequest,
+    WhatIfResult, assign_work, backtest, payment_schedule, plan_schedule, save_all, save_tender, schedule, tender_risk,
+    what_if,
 )
 
 router = APIRouter(tags=["operations research"])
@@ -29,6 +31,27 @@ def post_schedule(req: ScheduleRequest) -> ScheduleResult:
 @router.post("/or/what-if", response_model=WhatIfResult)
 def post_what_if(req: WhatIfRequest) -> WhatIfResult:
     return what_if(req)
+
+
+@router.post("/or/plan-schedule", response_model=PlanScheduleResult)
+def post_plan_schedule(req: PlanScheduleRequest) -> PlanScheduleResult:
+    """Annual plan placed under a monthly capacity given by the caller (CP-SAT). A proposal: humans decide."""
+    return plan_schedule(req)
+
+
+@router.post("/or/assignments", response_model=AssignmentResult)
+def post_assignments(req: AssignmentRequest) -> AssignmentResult:
+    """Work spread over people under the capacities given by the caller. Nothing is assigned."""
+    return assign_work(req)
+
+
+@router.post("/or/payment-schedule", response_model=PaymentScheduleResult)
+def post_payment_schedule(req: PaymentScheduleRequest) -> PaymentScheduleResult:
+    """Payment dates inside the article 103 limits, read from the rule catalogue. Nothing is ordered or paid."""
+    try:
+        return payment_schedule(req)
+    except ValueError as e:
+        raise HTTPException(404, str(e)) from e
 
 
 @router.get("/or/backtest", response_model=BacktestResult)

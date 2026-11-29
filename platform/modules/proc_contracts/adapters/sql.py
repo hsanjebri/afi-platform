@@ -12,9 +12,11 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 
 from kernel.db import get_engine
 from modules.proc_contracts.contract import (
-    SCHEMA, AlertHistoryEntry, Bid, CommitteeSession, EventRejected, PhaseRejected, PlanItem, PlanLinkDecision,
-    RecordedEvent, StoredAlert, TenderLocation, TenderLot,
+    SCHEMA, Acceptance, AlertHistoryEntry, Amendment, Bid, BidReceived, CommitteeSession, CommitteeSessionEntry,
+    EventRejected, ExecutionEvent, GuaranteeLodged, GuaranteeReleased, PaymentStatement, PhaseRejected, PlanItem, PlanLinkDecision,
+    RecordedEntry, RecordedEvent, ServiceOrder, StoredAlert, TenderLocation, TenderLot,
 )
+from modules.proc_contracts.contract_record import subkind_of
 
 metadata = MetaData(schema=SCHEMA)
 
@@ -76,12 +78,12 @@ lifecycle_events = Table(
 )
 
 
-# stored alerts (#47, #66): one row per (lot, milestone), level changes go to alert_history
+# stored alerts (#47, #66): one row per (subject, milestone), level changes go to alert_history
 alerts = Table(
     "alerts", metadata,
     Column("id", Integer, primary_key=True, autoincrement=True),
     Column("alert_key", String(64), nullable=False, unique=True, index=True),  # unique index
-    Column("lot_id", String(16), nullable=False, index=True),
+    Column("lot_id", String(32), nullable=False, index=True),   # a lot id or a plan-line id
     Column("n", Integer, nullable=False),
     Column("milestone", String(40), nullable=False),
     Column("level", String(16), nullable=False),
@@ -95,6 +97,8 @@ alerts = Table(
     Column("audience", JSON().with_variant(JSONB(), "postgresql"), nullable=False),
     Column("flags", JSON().with_variant(JSONB(), "postgresql"), nullable=False),
     Column("legal_reference", JSON().with_variant(JSONB(), "postgresql")),
+    Column("family", String(16), nullable=False, server_default="deadline"),
+    Column("evidence", JSON().with_variant(JSONB(), "postgresql")),
     Column("status", String(16), nullable=False, index=True),
     Column("first_raised_at", DateTime(timezone=True), nullable=False),
     Column("last_seen_at", DateTime(timezone=True), nullable=False),
@@ -167,6 +171,81 @@ committee_sessions = Table(
     Column("note", Text),
     Index("ux_proc_contracts_committee_sessions_body_number", "body", "number", unique=True),
 )
+
+
+# the nine-phase contract record (#56): append-only, no foreign key (a re-import deletes the lots, not these)
+record_entries = Table(
+    "record_entries", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("lot_id", String(16), nullable=False, index=True),
+    Column("n", Integer, nullable=False),                       # tender number when recorded
+    Column("lot_label", Text),                                  # lot label as written by AFI when recorded
+    Column("kind", String(24), nullable=False),
+    Column("subkind", String(24)),                              # body, order, statement, acceptance, guarantee
+    Column("phase", String(24), nullable=False),
+    Column("on_date", Date, nullable=False),
+    Column("amount", Numeric(18, 3)),                           # bid or statement amount, amendment delta, guarantee
+    Column("days_delta", Integer),
+    Column("number", Text),
+    Column("of_entry", Integer),
+    Column("details", JSON().with_variant(JSONB(), "postgresql")),   # bidder, opinion, with_reserves, reference
+    Column("trigger", String(48)),
+    Column("label", String(12), nullable=False),
+    Column("recorded_by", Text, nullable=False),
+    Column("recorded_at", DateTime(timezone=True), nullable=False),
+    Column("correction", Boolean, nullable=False, default=False),
+    Column("corrects", Integer),
+    Column("note", Text),
+    Column("flags", JSON().with_variant(JSONB(), "postgresql")),
+)
+
+
+def _entry_to_row(rec: RecordedEntry) -> dict:
+    """One RecordedEntry as a table row. Amounts stay Decimal; the kind-specific text goes to `details`."""
+    e = rec.entry
+    amount = next((getattr(e, f) for f in ("amount_excl_vat", "amount", "amount_delta") if hasattr(e, f)), None)
+    details = {k: v for k, v in {
+        "bidder": getattr(e, "bidder", None), "opinion": getattr(e, "opinion", None),
+        "with_reserves": getattr(e, "with_reserves", None), "reference": getattr(e, "reference", None),
+    }.items() if v is not None}
+    number = getattr(e, "number", None)
+    return {"lot_id": e.lot_id, "n": rec.n, "lot_label": rec.lot_label, "kind": e.kind, "subkind": subkind_of(e),
+            "phase": rec.phase, "on_date": e.on, "amount": amount, "days_delta": getattr(e, "days_delta", None),
+            "number": None if number is None else str(number), "of_entry": getattr(e, "of_entry", None),
+            "details": details or None, "trigger": rec.trigger, "label": e.label, "recorded_by": e.recorded_by,
+            "recorded_at": rec.recorded_at, "correction": e.correction, "corrects": e.corrects, "note": e.note,
+            "flags": list(rec.flags)}
+
+
+def _row_to_entry(row) -> RecordedEntry:
+    """The inverse of _entry_to_row: the typed model of the row's kind."""
+    d = row["details"] or {}
+    common = {"lot_id": row["lot_id"], "on": row["on_date"], "recorded_by": row["recorded_by"], "confirmed": True,
+              "correction": row["correction"], "corrects": row["corrects"], "note": row["note"],
+              "label": row["label"]}
+    kind, sub, amount, number = row["kind"], row["subkind"], row["amount"], row["number"]
+    if kind == "bid":
+        entry = BidReceived(**common, bidder=d["bidder"], amount_excl_vat=amount)
+    elif kind == "committee_session":
+        entry = CommitteeSessionEntry(**common, body=sub, number=number, opinion=d.get("opinion"))
+    elif kind == "service_order":
+        entry = ServiceOrder(**common, order=sub, number=number)
+    elif kind == "payment_statement":
+        entry = PaymentStatement(**common, statement=sub, number=int(number), amount_excl_vat=amount)
+    elif kind == "amendment":
+        entry = Amendment(**common, number=int(number), amount_delta=amount, days_delta=row["days_delta"] or 0)
+    elif kind == "acceptance":
+        entry = Acceptance(**common, acceptance=sub, with_reserves=bool(d.get("with_reserves", False)))
+    elif kind == "guarantee":
+        entry = GuaranteeLodged(**common, guarantee=sub, amount=amount, reference=d.get("reference"))
+    elif kind == "guarantee_release":
+        entry = GuaranteeReleased(**common, of_entry=row["of_entry"])
+    elif kind == "execution_event":
+        entry = ExecutionEvent(**common, event=sub, of_entry=row["of_entry"])
+    else:
+        raise ValueError(f"unknown record entry kind: {kind}")
+    return RecordedEntry(id=row["id"], entry=entry, n=row["n"], lot_label=row["lot_label"], phase=row["phase"],
+                         trigger=row["trigger"], recorded_at=row["recorded_at"], flags=row["flags"] or [])
 
 
 class SchemaNotMigrated(RuntimeError):
@@ -339,3 +418,16 @@ class SqlRepository:
             q = q.where(committee_sessions.c.lot_ids.contains([lot_id]))
         with _migrated(), self.engine.connect() as conn:
             return [CommitteeSession(**r) for r in conn.execute(q).mappings()]
+    # ---- contract record entries (#56) ----
+    def list_entries(self, lot_id: str | None = None) -> list[RecordedEntry]:
+        q = select(record_entries).order_by(record_entries.c.id)
+        if lot_id is not None:
+            q = q.where(record_entries.c.lot_id == lot_id)
+        with _migrated(), self.engine.connect() as conn:
+            return [_row_to_entry(r) for r in conn.execute(q).mappings()]
+
+    def add_entry(self, entry: RecordedEntry) -> RecordedEntry:
+        with _migrated(), self.engine.begin() as conn:
+            new_id = conn.execute(insert(record_entries).values(**_entry_to_row(entry))
+                                  .returning(record_entries.c.id)).scalar_one()
+        return entry.model_copy(update={"id": new_id})

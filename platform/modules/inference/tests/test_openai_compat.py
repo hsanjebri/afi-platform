@@ -177,6 +177,17 @@ def test_reply_model_claim_is_ignored_and_bad_usage_is_a_provider_failure():
         assert info.value.kind == "invalid_response"
 
 
+def test_empty_chat_reply_is_invalid_response():
+    with pytest.raises(ProviderError) as info:
+        adapter(ScriptedHttp(ScriptedResponse(body=chat_body("")))).chat(chat_call(), budget())
+    assert info.value.kind == "invalid_response"
+
+
+def test_one_character_chat_reply_succeeds():
+    reply = adapter(ScriptedHttp(ScriptedResponse(body=chat_body("x")))).chat(chat_call(), budget())
+    assert reply.text == "x"
+
+
 def test_stream_yields_deltas_then_usage():
     chunks = [
               sse(delta(role="assistant")), sse(delta("Bon")), sse(delta("jour")),
@@ -230,10 +241,52 @@ def test_stream_stuck_on_an_incomplete_first_event_never_extends():
     assert response.extensions == [] and response.closed
 
 
-def test_stream_with_only_done_extends_once_at_the_end():
+def test_stream_with_only_done_is_invalid_response():
     response = ScriptedResponse(chunks=[b"data: [DONE]\n\n"])
+    gen = adapter(ScriptedHttp(response)).chat_stream(chat_call(), budget(), stream_deadline=5.0)
+    with pytest.raises(ProviderError) as info:
+        next(gen)
+    assert info.value.kind == "invalid_response"
+    assert response.closed and response.extensions == []
+
+
+@pytest.mark.parametrize("event", [
+    {"choices": []},                                                  # no choices at all
+    {"choices": [{"delta": {"reasoning_content": "x"}}]},             # reasoning only
+    {"choices": [{"delta": {"content": ""}}]},                        # empty content
+    {"choices": [{"delta": {"role": "assistant"}}]},                  # role only
+])
+def test_stream_without_any_text_is_invalid_response(event):
+    response = ScriptedResponse(chunks=[sse(event), b"data: [DONE]\n\n"])
+    gen = adapter(ScriptedHttp(response)).chat_stream(chat_call(), budget(), stream_deadline=5.0)
+    with pytest.raises(ProviderError) as info:
+        next(gen)
+    assert info.value.kind == "invalid_response"
+    assert response.closed and response.extensions == []
+
+
+def test_stream_with_one_character_of_text_succeeds():
+    response = ScriptedResponse(chunks=[sse(delta("x")), b"data: [DONE]\n\n"])
     events = list(adapter(ScriptedHttp(response)).chat_stream(chat_call(), budget(), stream_deadline=5.0))
-    assert [e.done for e in events] == [True] and response.extensions == [5.0]
+    assert [e.text for e in events] == ["x", ""] and events[-1].done
+    assert response.extensions == [5.0]
+
+
+def test_empty_content_delta_before_real_text_is_not_a_failure():
+    chunks = [sse(delta("")), sse(delta("Bon")), b"data: [DONE]\n\n"]
+    response = ScriptedResponse(chunks=chunks)
+    events = list(adapter(ScriptedHttp(response)).chat_stream(chat_call(), budget(), stream_deadline=5.0))
+    assert [e.text for e in events] == ["Bon", ""] and events[-1].done
+    assert response.extensions == [5.0]
+
+
+def test_usage_only_chunk_after_text_is_not_a_failure():
+    chunks = [sse(delta("a")), sse({"choices": [], "usage": {"prompt_tokens": 4, "completion_tokens": 1}}),
+              b"data: [DONE]\n\n"]
+    events = list(adapter(ScriptedHttp(ScriptedResponse(chunks=chunks))).chat_stream(
+        chat_call(), budget(), stream_deadline=5.0))
+    assert [e.text for e in events] == ["a", ""] and events[-1].done
+    assert (events[-1].input_tokens, events[-1].output_tokens) == (4, 1)
 
 
 def test_stream_closes_the_response_when_abandoned():
