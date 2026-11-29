@@ -78,7 +78,7 @@ def test_unknown_outcome_dropped():
 
 
 def test_unknown_step_and_language_dropped():
-    out = project(ev("dalila_conversation.turn_completed", TURN | {"step": "payment", "language": "en"}))
+    out = project(ev("dalila_conversation.turn_completed", TURN | {"step": "payment", "language": "ja"}))
     assert "step" not in out.attrs and "language" not in out.attrs
     for step in get_args(Step):
         assert project(ev("dalila_conversation.turn_completed", TURN | {"step": step})).attrs["step"] == step
@@ -125,3 +125,9 @@ def test_no_dalila_allowlist_holds_free_text_or_raw_area():
         target_field, target_kind, attrs = projection.ALLOWLIST[name]
         assert target_field is None and target_kind is None
         assert not {"text", "requested_area", "area", "device_id", "conversation_id"} & set(attrs)
+
+
+def test_english_german_and_turkish_are_kept_in_the_attributes():
+    for lang in ("en", "de", "tr"):
+        out = project(ev("dalila_conversation.turn_completed", TURN | {"language": lang}))
+        assert out.attrs["language"] == lang
