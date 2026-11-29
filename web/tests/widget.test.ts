@@ -739,3 +739,26 @@ describe("voice", () => {
     expect(findAll(widget.shadow(), "dw-bot")).toHaveLength(1);
   });
 });
+
+describe("zone given by name", () => {
+  it("sends zone_name for a zone name and nothing extra for an id", async () => {
+    const widget = load(async () => jsonResponse(ANSWER));
+    widget.dalila.setContext({ zone: "  Zone synthétique A " });
+    expect(widget.dalila.getContext().zone).toBe("Zone synthétique A");
+    await ask(widget, "Quels lots ?");
+    expect(bodyJson(widget.calls[0]!).context).toEqual({
+      zone_code: null, lot_id: null, language: "fr", zone_name: "Zone synthétique A",
+    });
+    widget.dalila.setContext({ zone: 12 });
+    await ask(widget, "Et ici ?");
+    expect(bodyJson(widget.calls[1]!).context).toEqual({ zone_code: 12, lot_id: null, language: "fr" });
+  });
+
+  it("ignores an empty or overlong zone name and keeps the zone it had", async () => {
+    const widget = load(async () => jsonResponse(ANSWER));
+    widget.dalila.setContext({ zone: "   " });
+    widget.dalila.setContext({ zone: "x".repeat(101) });
+    await ask(widget, "Quels lots ?");
+    expect(bodyJson(widget.calls[0]!).context).toEqual({ zone_code: 12, lot_id: null, language: "fr" });
+  });
+});

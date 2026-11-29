@@ -161,11 +161,17 @@
     return Object.prototype.hasOwnProperty.call(object, name);
   }
 
-  var context = { zone: null, lot: null, language: "fr" };
+  var context = { zone: null, zoneName: null, lot: null, language: "fr" };
+  function zoneName(value) {
+    if (typeof value !== "string") return null;
+    var trimmed = value.trim();
+    return trimmed.length >= 1 && trimmed.length <= 100 ? trimmed : null;
+  }
   var initialLanguage = script ? script.getAttribute("data-lang") : null;
   if (isLanguage(initialLanguage)) context.language = initialLanguage;
   var initialZone = script ? Number(script.getAttribute("data-zone")) : NaN;
   if (isId(initialZone)) context.zone = initialZone;
+  else if (script && zoneName(script.getAttribute("data-zone"))) context.zoneName = zoneName(script.getAttribute("data-zone"));
 
   var conversationId = null; // the id the server returned; script memory only, never storage
   var voiceConsent = false; // for this page load only
@@ -176,7 +182,16 @@
 
   function setContext(next) {
     if (!next || typeof next !== "object") return;
-    if (has(next, "zone") && (next.zone === null || isId(next.zone))) context.zone = next.zone;
+    if (has(next, "zone")) {
+      // a zone id, or a zone name the server resolves (« Zone synthétique A », « zone A »); null clears both
+      if (next.zone === null || isId(next.zone)) {
+        context.zone = next.zone;
+        context.zoneName = null;
+      } else if (zoneName(next.zone)) {
+        context.zone = null;
+        context.zoneName = zoneName(next.zone);
+      }
+    }
     if (has(next, "lot") && (next.lot === null || isId(next.lot))) context.lot = next.lot;
     if (has(next, "language") && isLanguage(next.language)) {
       context.language = next.language;
@@ -184,7 +199,7 @@
     }
   }
   function getContext() {
-    return { zone: context.zone, lot: context.lot, language: context.language };
+    return { zone: context.zone !== null ? context.zone : context.zoneName, lot: context.lot, language: context.language };
   }
   function setOpen(open) {
     wantOpen = open;
@@ -526,6 +541,7 @@
         question: question,
         context: { zone_code: context.zone, lot_id: context.lot, language: context.language },
       };
+      if (context.zoneName) payload.context.zone_name = context.zoneName;
       if (conversationId) payload.conversation_id = conversationId;
       var body = JSON.stringify(payload);
       new Promise(function (resolve) {
