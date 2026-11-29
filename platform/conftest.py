@@ -46,6 +46,8 @@ os.environ["TELEGRAM_BOT_TOKEN"] = ""
 os.environ["TELEGRAM_CHAT_IDS"] = ""
 # the suite never writes to a shared Fuseki
 os.environ["DALILA_ONTOLOGY_STORE"] = "memory"
+# nor the synonyms the learning loop proposes
+os.environ["DALILA_LEARNING_STORE"] = "memory"
 # nor conversation memory
 os.environ["CONVERSATION_STORE"] = "memory"
 # nor Dalila's dialogue memory
