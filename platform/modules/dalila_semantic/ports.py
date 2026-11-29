@@ -41,3 +41,4 @@ class Ports:
     decide: Callable[..., Any]  # inference.decide
     redact: Callable[[str], str]  # guards.redact_personal_data, text only
     state: StateStore
+    learning_lookup: Callable[..., Any]  # dalila_learning.lookup: synonyms learned from visitors (overlay)

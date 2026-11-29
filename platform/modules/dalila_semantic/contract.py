@@ -121,16 +121,19 @@ class SemanticUnavailable(SemanticError):
     """A tool step could not be answered (ontology unavailable, not loaded or changed)."""
 
 
-def map_concepts(text: str, *, variety: VarietyCode | None = None) -> ConceptMapping:
+def map_concepts(text: str, *, variety: VarietyCode | None = None, staged_run: str | None = None) -> ConceptMapping:
     """Link a visitor's words to ontology concepts.
 
     Exact label matches are code facts (R5: one ontology version per answer). A decision model only picks among a
     shortlist and is accepted at 0.5 or more (R1); visitor text reaches a model redacted (R2). Raises InputRefused
     only for blank or over-long input (R4); every provider failure becomes a status and reason codes.
+
+    Synonyms learned from visitors (dalila_learning) match as `exact`. `staged_run` is for the learning loop's
+    night probe alone: it previews the synonyms staged by that run, which visitors never see.
     """
     from modules.dalila_semantic import service
 
-    return service.map_concepts(text, variety=variety)
+    return service.map_concepts(text, variety=variety, staged_run=staged_run)
 
 
 def zones_for(features: list[str]) -> ZoneSelection:

@@ -49,7 +49,17 @@ def _prepare_query(text: str, ports: Ports) -> _Query:
     return _Query(prepared, cut)
 
 
-def _exact(cleaned: str, cat: dict[str, Concept], ports: Ports) -> tuple[list[Concept], bool]:
+def _learned(gram: str, staged_run: str | None, ports: Ports) -> list[str]:
+    """IRIs of the synonyms learned for this word; a failure of the overlay never breaks the mapping."""
+    try:
+        return sorted(ports.learning_lookup(gram, staged_run=staged_run))
+    except Exception as exc:
+        logger.warning("learned synonyms unavailable: %s", type(exc).__name__)
+        return []
+
+
+def _exact(cleaned: str, cat: dict[str, Concept], ports: Ports,
+           staged_run: str | None = None) -> tuple[list[Concept], bool]:
     grams, capped = textprep.ngrams(textprep.words(cleaned))
     found: list[Concept] = []
     seen: set[str] = set()
@@ -60,6 +70,11 @@ def _exact(cleaned: str, cat: dict[str, Concept], ports: Ports) -> tuple[list[Co
                 continue
             seen.add(item.iri)
             found.append(cat[item.iri])
+        for iri in _learned(gram, staged_run, ports):   # the overlay: synonyms learned from visitors
+            if iri in seen or iri not in cat:
+                continue
+            seen.add(iri)
+            found.append(cat[iri])
     return found, capped
 
 
@@ -108,14 +123,14 @@ def _semantic(version: OntologyVersion, cat: dict[str, Concept], exact: list[Con
     return reasons, shortlist
 
 
-def _read(cleaned: str, query: _Query, ports: Ports) -> _Read | None:
+def _read(cleaned: str, query: _Query, ports: Ports, staged_run: str | None = None) -> _Read | None:
     """One bracketed attempt; None when the ontology changed during it."""
     try:
         start = ports.version()
         if start is None:
             raise _Stop("ontology_not_loaded")
         cat = catalogue.get(start, ports)
-        exact, capped = _exact(cleaned, cat, ports)
+        exact, capped = _exact(cleaned, cat, ports, staged_run)
         reasons: list[Reason] = ["lookups_capped"] if capped else []
         semantic_reasons, shortlist = _semantic(start, cat, exact, query, ports)
         end = ports.version()
@@ -148,7 +163,8 @@ def _unavailable(reason: Reason) -> ConceptMapping:
     return ConceptMapping(status="unavailable", version=None, matched=[], suggestions=[], reasons=[reason])
 
 
-def map_concepts(text: str, variety: VarietyCode | None, ports: Ports) -> ConceptMapping:
+def map_concepts(text: str, variety: VarietyCode | None, ports: Ports,
+                 staged_run: str | None = None) -> ConceptMapping:
     if len(text) > MAX_TEXT_CHARS:
         raise InputRefused("too_long")
     cleaned = textprep.clean(text)
@@ -158,7 +174,7 @@ def map_concepts(text: str, variety: VarietyCode | None, ports: Ports) -> Concep
     result: _Read | None = None
     try:
         for _ in range(2):
-            result = _read(cleaned, query, ports)
+            result = _read(cleaned, query, ports, staged_run)
             if result is not None:
                 break
     except _Stop as stop:

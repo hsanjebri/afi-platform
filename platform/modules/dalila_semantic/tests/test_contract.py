@@ -55,17 +55,19 @@ def test_constants():
 
 def test_contract_functions_delegate_to_service(monkeypatch):
     calls = []
-    monkeypatch.setattr(service, "map_concepts", lambda text, variety=None: calls.append(("map", text, variety)))
+    monkeypatch.setattr(service, "map_concepts", lambda text, variety=None, staged_run=None: calls.append(
+        ("map", text, variety, staged_run)))
     monkeypatch.setattr(service, "zones_for", lambda features: calls.append(("zones", features)))
     monkeypatch.setattr(service, "search_knowledge", lambda question, k=5: calls.append(("search", question, k)))
     monkeypatch.setattr(service, "sync_concepts", lambda force=False: calls.append(("sync", force)))
     monkeypatch.setattr(service, "health", lambda: calls.append(("health",)))
     contract.map_concepts("terrain", variety="fr")
+    contract.map_concepts("lac2", staged_run="run-1")
     contract.zones_for(["a", "b"])
     contract.search_knowledge("q", k=7)
     contract.sync_concepts(force=True)
     contract.health()
-    assert calls == [("map", "terrain", "fr"), ("zones", ["a", "b"]), ("search", "q", 7), ("sync", True),
+    assert calls == [("map", "terrain", "fr", None), ("map", "lac2", None, "run-1"), ("zones", ["a", "b"]), ("search", "q", 7), ("sync", True),
                      ("health",)]
 
 

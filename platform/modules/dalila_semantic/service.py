@@ -9,6 +9,7 @@ from modules.language.contract import VarietyCode
 
 def default_ports() -> Ports:
     """Ports whose callables look the contract function up at call time, so tests can monkeypatch it."""
+    from modules.dalila_learning import contract as learning
     from modules.dalila_ontology import contract as ontology
     from modules.dalila_semantic.adapters.sql import SqlStateStore
     from modules.guards import contract as guards
@@ -26,13 +27,15 @@ def default_ports() -> Ports:
         decide=lambda *a, **kw: inference.decide(*a, **kw),
         redact=lambda text: guards.redact_personal_data(text).text,
         state=SqlStateStore(),
+        learning_lookup=lambda *a, **kw: learning.lookup(*a, **kw),
     )
 
 
-def map_concepts(text: str, *, variety: VarietyCode | None = None, ports: Ports | None = None) -> ConceptMapping:
+def map_concepts(text: str, *, variety: VarietyCode | None = None, ports: Ports | None = None,
+                 staged_run: str | None = None) -> ConceptMapping:
     from modules.dalila_semantic import mapping
 
-    return mapping.map_concepts(text, variety=variety, ports=ports or default_ports())
+    return mapping.map_concepts(text, variety=variety, ports=ports or default_ports(), staged_run=staged_run)
 
 
 def zones_for(features: list[str], *, ports: Ports | None = None) -> ZoneSelection:

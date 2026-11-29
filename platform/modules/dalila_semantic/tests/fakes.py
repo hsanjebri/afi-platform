@@ -169,7 +169,8 @@ def expanding_redact(text: str, marker: str = "x", placeholder: str = "[EXPANDED
 
 def make_ports(*, ontology: FakeOntology | None = None, retrieval: FakeRetrieval | None = None,
                decider: FakeDecider | None = None, state: FakeStateStore | None = None,
-               redact: Callable[[str], str] = real_redact, **overrides: Any) -> Ports:
+               redact: Callable[[str], str] = real_redact, learning_lookup: Callable[..., Any] | None = None,
+               **overrides: Any) -> Ports:
     ontology = ontology or FakeOntology([(None, [], {})])
     retrieval = retrieval or FakeRetrieval()
     decider = decider or FakeDecider()
@@ -178,6 +179,7 @@ def make_ports(*, ontology: FakeOntology | None = None, retrieval: FakeRetrieval
         select=ontology.select, search=retrieval.search, index=retrieval.index,
         delete_documents=retrieval.delete_documents, decide=decider.decide, redact=redact,
         state=state or FakeStateStore(),
+        learning_lookup=learning_lookup or (lambda gram, **kw: []),
     )
     fields.update(overrides)
     return Ports(**fields)
