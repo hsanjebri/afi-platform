@@ -177,3 +177,17 @@ def test_limit_window_slides():
     assert limit.allow("d") is False
     now[0] = 60.0
     assert limit.allow("d") is True
+
+
+def test_a_french_second_pass_is_forwarded(monkeypatch):
+    log = patch_inference(monkeypatch, text="lis-moi les alertes")
+    patch_detect(monkeypatch, "fr")
+    r = client(monkeypatch, "director_general").post(PATH, content=clip(), headers={**HEADERS, "x-voice-locale": "fr-FR"})
+    assert r.status_code == 200 and r.json()["text"] == "lis-moi les alertes"
+    assert log.transcribe_requests[-1].language == "fr-FR"
+
+
+def test_an_unaccepted_locale_is_422(monkeypatch):
+    log = patch_inference(monkeypatch)
+    r = client(monkeypatch, "director_general").post(PATH, content=clip(), headers={**HEADERS, "x-voice-locale": "en-US"})
+    assert r.status_code == 422 and log.transcribe_requests == []

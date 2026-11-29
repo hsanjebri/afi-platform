@@ -1,5 +1,10 @@
 import { getLocale, getTranslations } from "next-intl/server";
+import { InsightsChannel } from "@/components/dalila/insights-channel";
 import { InsightsDemandSupply } from "@/components/dalila/insights-demand-supply";
+import { InsightsIncentives } from "@/components/dalila/insights-incentives";
+import { InsightsJourney } from "@/components/dalila/insights-journey";
+import { InsightsLanguage } from "@/components/dalila/insights-language";
+import { InsightsSectorTrends } from "@/components/dalila/insights-sector-trends";
 import { InsightsTrends } from "@/components/dalila/insights-trends";
 import { InsightsUnanswered } from "@/components/dalila/insights-unanswered";
 import { InsightsUnmet } from "@/components/dalila/insights-unmet";
@@ -7,6 +12,7 @@ import "@/components/dalila/insights.css";
 import type { AppLocale } from "@/i18n/routing";
 import { ApiUnavailable, apiGet } from "@/lib/api";
 import { formatDate } from "@/lib/format";
+import { phaseTwoQuery, type DalilaPhaseTwo } from "@/lib/dalila-insights-phase-two";
 import { parseWindowQuery, windowDays, zoneLabel, type DalilaDashboard } from "@/lib/dalila-insights";
 
 type Translate = (key: string, values?: Record<string, string | number>) => string;
@@ -18,7 +24,8 @@ type Translate = (key: string, values?: Record<string, string | number>) => stri
 export default async function DalilaInsights({ searchParams }: PageProps<"/[locale]/dalila/insights">) {
   const locale = (await getLocale()) as AppLocale;
   const t = (await getTranslations("dalilaInsights")) as unknown as Translate;
-  const query = parseWindowQuery(await searchParams);
+  const raw = await searchParams;
+  const query = parseWindowQuery(raw);
 
   let data: DalilaDashboard;
   try {
@@ -31,6 +38,14 @@ export default async function DalilaInsights({ searchParams }: PageProps<"/[loca
         <p>{t("unavailableBody")}</p>
       </section>
     );
+  }
+
+  // phase 2 (#40) has its own route: when it is down the four first views stay on screen
+  let phaseTwo: DalilaPhaseTwo | null = null;
+  try {
+    phaseTwo = await apiGet<DalilaPhaseTwo>(`/dashboard/dalila/phase-two?${phaseTwoQuery(raw).toString()}`);
+  } catch (error) {
+    if (!(error instanceof ApiUnavailable)) throw error;
   }
 
   const days = windowDays(data.day_from, data.day_to);
@@ -55,8 +70,26 @@ export default async function DalilaInsights({ searchParams }: PageProps<"/[loca
       </section>
       <InsightsDemandSupply data={data.demand_supply} locale={locale} t={t} />
       <InsightsUnmet data={data.unmet_demand} days={days} zoneName={zoneName} locale={locale} t={t} />
-      <InsightsTrends data={data.sector_trends} days={days} locale={locale} t={t} />
+      <InsightsSectorTrends data={data.sector_trends} days={days} locale={locale} t={t} />
+      <InsightsTrends data={data.governorate_trends} days={days} locale={locale} t={t} />
       <InsightsUnanswered data={data.unanswered} locale={locale} t={t} />
+      <section className="register-head insights-head" data-testid="insights-phase-two">
+        <h2>{t("phaseTwo.title")}</h2>
+        <p className="register-lede">{t("phaseTwo.lede")}</p>
+      </section>
+      {phaseTwo === null ? (
+        <section className="panel panel-empty" role="status" data-testid="phase-two-unavailable">
+          <h2>{t("phaseTwo.unavailableTitle")}</h2>
+          <p>{t("phaseTwo.unavailableBody")}</p>
+        </section>
+      ) : (
+        <>
+          <InsightsJourney cells={phaseTwo.journey} locale={locale} t={t} />
+          <InsightsLanguage cells={phaseTwo.language} locale={locale} t={t} />
+          <InsightsChannel view={phaseTwo.channel} locale={locale} t={t} />
+          <InsightsIncentives view={phaseTwo.incentives} t={t} />
+        </>
+      )}
     </div>
   );
 }

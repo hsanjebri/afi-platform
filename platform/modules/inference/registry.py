@@ -95,6 +95,14 @@ class ModelEntry(BaseModel, extra="forbid"):
     def clearance(self):
         return self.spec.clearance
 
+    @property
+    def max_concurrent(self) -> int | None:
+        return self.spec.max_concurrent
+
+    @property
+    def live_reserve(self) -> int:
+        return self.spec.live_reserve
+
 
 class _RawModel(BaseModel, extra="forbid"):
     """A model line of the file: the contract's fields and the registry's extras side by side."""
@@ -110,6 +118,8 @@ class _RawModel(BaseModel, extra="forbid"):
     price_in_per_mtok: float = Field(0.0, ge=0.0)
     price_out_per_mtok: float = Field(0.0, ge=0.0)
     to_confirm: bool = True
+    max_concurrent: int | None = Field(None, ge=1)
+    live_reserve: int = Field(1, ge=0)
     request_options: dict[str, StrictStr | StrictInt | StrictFloat | StrictBool] = Field(default_factory=dict)
 
     @field_validator("request_options")
@@ -173,6 +183,9 @@ class Registry:
         spec = self.task(name)
         return [self._models[m] for m in (spec.model, *spec.fallbacks)]
 
+    def model(self, model_id: str) -> ModelEntry | None:
+        return self._models.get(model_id)
+
     def fingerprint(self, name: str) -> str:
         """Changes whenever the task or any model of its chain changes (cache keys depend on it)."""
         payload = {
@@ -228,7 +241,8 @@ def load_registry(
             m = _RawModel.model_validate(item)
             spec = ModelSpec(id=m.id, provider=m.provider, name=m.name, clearance=m.clearance,
                              operations=m.operations, enabled=m.enabled,
-                             request_options=m.request_options)
+                             request_options=m.request_options, max_concurrent=m.max_concurrent,
+                             live_reserve=m.live_reserve)
             entry = ModelEntry(spec=spec, decide_mode=m.decide_mode, dimensions=m.dimensions,
                                price_in_per_mtok=m.price_in_per_mtok,
                                price_out_per_mtok=m.price_out_per_mtok, to_confirm=m.to_confirm)

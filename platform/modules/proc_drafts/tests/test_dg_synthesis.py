@@ -23,6 +23,7 @@ NOW = datetime(2030, 6, 20, 12, 0, tzinfo=UTC)
 J120 = date(2030, 7, 15)
 PERSON = Actor(id="u-officer", name="Nom Affichable Fictif")
 RESTRICTED_KINDS = {"dg_synthesis", "preparation_checklist", "weekly_brief"}  # the kinds only SYNTHESIS_READER_ROLES read
+DALILA_KIND = "dalila_weekly_brief"                                             # read by the Dalila readers only (#40)
 
 
 @pytest.fixture
@@ -57,6 +58,7 @@ class World:
         self.batches: list[list[str]] = []
         self.save_raises = False
         self.calls: list[str] = []
+        self.save_dates: list = []
         monkeypatch.setattr(kernel.config, "get_settings", lambda: SimpleNamespace(today=lambda: AS_OF))
         monkeypatch.setattr(or_contract, "lot_risks_and_steps", self.lot_risks_and_steps)
         monkeypatch.setattr(or_contract, "save_all", self.save_all)
@@ -76,7 +78,8 @@ class World:
             failed=[SimpleNamespace(lot_id=x, error="RuntimeError") for x in lot_ids if x not in found],
             run_info=SimpleNamespace(as_of=AS_OF))
 
-    def save_all(self, threshold=0.5, settings=None):
+    def save_all(self, threshold=0.5, settings=None, as_of=None):
+        self.save_dates.append(as_of)
         if self.save_raises:
             raise RuntimeError("save failed")
         return self.saves
@@ -119,6 +122,38 @@ def text(draft):
 
 def ids(draft):
     return [x["lot_id"] for x in draft.fields["critical"]]
+
+
+def test_build_fields_dates_the_risk_batch(world, monkeypatch):
+    monkeypatch.setattr(or_contract, "MAX_LOTS_PER_CALL", 2)
+    world.risks = [lot_risk(f"{i}.1", 0.9) for i in (1, 2, 3, 4, 5)]
+    real = world.lot_risks_and_steps
+    seen: list = []
+
+    def spy(lot_ids, settings=None, lots=None, as_of=None):
+        seen.append(as_of)
+        return real(lot_ids, settings, lots, as_of)
+
+    monkeypatch.setattr(or_contract, "lot_risks_and_steps", spy)
+    given = date(2031, 1, 15)
+    synthesis.build_fields(given)
+    assert seen == [given, given, given]
+
+
+def test_risk_date_is_not_the_server_date(world, monkeypatch):
+    world.risks = [lot_risk("1.1", 0.9)]
+    seen: list = []
+    real = world.lot_risks_and_steps
+
+    def spy(lot_ids, settings=None, lots=None, as_of=None):
+        seen.append(as_of)
+        return real(lot_ids, settings, lots, as_of)
+
+    monkeypatch.setattr(or_contract, "lot_risks_and_steps", spy)
+    given = date(2031, 1, 15)
+    assert kernel.config.get_settings().today() != given
+    synthesis.build_fields(given)
+    assert seen == [given]
 
 
 # ---- selection and order ---------------------------------------------------------------------------
@@ -359,6 +394,14 @@ def test_recommendations_only_for_listed_lots(s, world):
     assert "AO 11, lot 1" not in [r["lot"] for r in draft.fields["recommendations"]]
 
 
+def test_build_fields_passes_its_date_to_save_all(s, world):
+    day = date(2031, 3, 4)                                      # not the date the settings return
+    assert day != AS_OF
+    world.risks = [lot_risk("1.1", 0.9)]
+    synthesis.build_fields(day)
+    assert world.save_dates == [day]
+
+
 def test_recommendations_note_when_save_all_raises(s, world):
     world.risks = [lot_risk("1.1", 0.9)]
     world.save_raises = True
@@ -506,14 +549,15 @@ def test_may_read_by_kind_others_refused(role):
     assert may_read("dg_synthesis", [role]) is False
     assert may_read("dg_synthesis", []) is False
     for kind in DRAFT_KINDS:
-        if kind not in RESTRICTED_KINDS:
+        if kind not in RESTRICTED_KINDS | {DALILA_KIND}:
             assert may_read(kind, [role]) is True
             assert kind not in KIND_READERS
 
 
 def test_reader_roles_value():
     assert SYNTHESIS_READER_ROLES == {"procurement_officer", "committee_secretariat", "director_general"}
-    assert KIND_READERS == {kind: SYNTHESIS_READER_ROLES for kind in RESTRICTED_KINDS}
+    assert KIND_READERS == {kind: SYNTHESIS_READER_ROLES for kind in RESTRICTED_KINDS} | {
+        DALILA_KIND: frozenset({"dalila_admin", "afi_agent"})}
 
 
 def test_may_read_by_kind():
@@ -521,7 +565,7 @@ def test_may_read_by_kind():
         assert may_read("dg_synthesis", [role])
     for role in ("finance", "technical", "evaluation_member", "legal_admin"):
         assert not may_read("dg_synthesis", [role])
-        assert all(may_read(k, [role]) for k in DRAFT_KINDS if k not in RESTRICTED_KINDS)
+        assert all(may_read(k, [role]) for k in DRAFT_KINDS if k not in RESTRICTED_KINDS | {DALILA_KIND})
 
 
 # ---- audit round: behaviours pinned after review -----------------------------------------------------

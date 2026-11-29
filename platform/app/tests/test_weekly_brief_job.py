@@ -1,7 +1,6 @@
 """The Monday brief job: Monday 07:30 Tunis, after the 07:00 alerts; one pending draft per week and data; nothing
 is sent. The contracts the brief reads are replaced by invented figures; no real data is read."""
-from datetime import datetime
-from decimal import Decimal
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -31,14 +30,16 @@ def stores():
 def figures(monkeypatch):
     """The brief's sources, replaced one at a time; `state` lets a test change the figures between runs."""
     state = {"alerts_total": 3}
-    base = {"critical_total": 1, "critical": [], "alerts_urgent": 0}
+    base = {"critical_total": 1, "critical": [], "uncomputed_total": 0, "uncomputed": [], "alerts_urgent": 0}
+    # a fixed Monday morning: the week of the brief follows the run instant, whatever day the suite runs
+    monkeypatch.setattr(drafts_service, "_now", lambda now=None: datetime(2026, 11, 23, 6, 30, tzinfo=UTC))
     monkeypatch.setattr(synthesis, "build_fields", lambda as_of: {**base, "alerts_total": state["alerts_total"]})
     monkeypatch.setattr(contracts, "list_tenders", lambda *a, **k: [
         contracts.TenderLot(id="1", n=1, status="opened", j120=datetime(2026, 11, 26, 9, 0))])
     monkeypatch.setattr(insights, "rassed_phase_two", lambda filters, include_risk, as_of=None: SimpleNamespace(
         committee_load=None, committee_load_status="unavailable",
-        penalties=SimpleNamespace(total=Decimal("9000.000"), capped_contracts=1),
-        budget=SimpleNamespace(committed_total=Decimal("100"), paid_total=Decimal("40"), undated=0)))
+        penalties=SimpleNamespace(contracts=6, late_contracts=4, capped_contracts=1, not_computable=0),
+        budget=SimpleNamespace(committed_total="100", paid_total="40", undated=0)))
     return state
 
 
@@ -67,7 +68,7 @@ def test_job_creates_a_pending_draft(figures):
     assert result["status"] == "created" and result["target"].startswith("weekly:2026-11-23:")
     drafts = list_drafts(kind="weekly_brief")
     assert [(d.id, d.status, d.label) for d in drafts] == [(result["draft_id"], "pending", "projet à valider")]
-    assert drafts[0].fields["expiring_total"] == 1 and drafts[0].fields["penalty_total"] == "9000.000"
+    assert drafts[0].fields["expiring_total"] == 1 and drafts[0].fields["penalty_late_contracts"] == 4
 
 
 def test_job_twice_same_day_one_draft(figures):

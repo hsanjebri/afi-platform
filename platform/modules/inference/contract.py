@@ -18,9 +18,12 @@ leaves AFI. Anthropic and OpenAI adapters are present and disabled in the regist
 """
 import hashlib
 from collections.abc import Iterator
+from datetime import datetime
+from decimal import Decimal
+from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError, model_validator
 from pydantic_core import InitErrorDetails, PydanticCustomError
 
 from kernel.data_levels import (  # noqa: F401  (re-exported for callers)
@@ -298,6 +301,69 @@ class Speech(_PrivateModel):
     usage: CallUsage
 
 
+RecordingOperation = Literal["generate", "decide", "stream"]
+
+
+class Recording(_PrivateModel):
+    """One recorded, already-redacted call. Its texts never reach a repr, a log or a validation error."""
+
+    id: int
+    seq: int = Field(ge=1)  # == id, monotone
+    recorded_at: AwareDatetime
+    trace_id: str
+    task: TaskName
+    operation: RecordingOperation
+    level: DataLevel
+    model: str
+    request: list[Message] = Field(repr=False)  # already redacted
+    options: list[str] = Field(default_factory=list, repr=False)
+    max_tokens: int = Field(1024, ge=1)
+    temperature: float = Field(0.0, ge=0.0, le=2.0)
+    reply: str = Field(repr=False)  # pre-restoration, already redacted
+    usage: CallUsage
+
+
+class RecordingStats(BaseModel):
+    queued: int = Field(0, ge=0)
+    stored: int = Field(0, ge=0)
+    dropped: int = Field(0, ge=0)
+    reasons: dict[str, int] = Field(default_factory=dict)
+
+
+class ReplayOutcome(_PrivateModel):
+    """What one replay attempt produced; internal to the module, exposed for the tests."""
+
+    recording_id: int
+    chosen: str | None = None
+    reply: str = Field(default="", repr=False)
+    usage: CallUsage | None = None
+    error_kind: str | None = None
+
+
+class Comparison(BaseModel):
+    """Numbers only: no reply, no option, no prompt. Computed by code, never by a model."""
+
+    agreement: float = Field(ge=0.0, le=1.0)
+    similarity: float = Field(ge=0.0, le=1.0)
+    numbers_preserved: int = Field(ge=0)
+    numbers_expected: int = Field(ge=0)
+    cost_usd: float = Field(ge=0.0)
+    tokens: int = Field(ge=0)
+    latency_ms: int = Field(ge=0)
+    cost_known: bool
+    spend_unknown: int = Field(ge=0)
+    error_kind: str | None = None
+
+
+class ReplayReport(BaseModel):
+    seq: int = Field(ge=1)
+    recorded_at: AwareDatetime
+    registry_fingerprint: str  # sha256 of the registry in force before the change
+    candidate_registry_sha256: str  # sha256 of the file actually replayed
+    recordings: int = Field(ge=0)
+    rows: list[Comparison]
+
+
 class TaskSpec(BaseModel):
     """`pseudonymise` is off by default; when on, the text is pseudonymised before it leaves and
     the stream operation is refused."""
@@ -328,12 +394,47 @@ class ModelSpec(BaseModel):
     operations: list[Operation] = Field(min_length=1)
     enabled: bool = True
     request_options: dict[str, str | int | float | bool] = Field(default_factory=dict)  # merged into chat bodies
+    # simultaneous provider calls allowed on this model (None = no cap); `live_reserve` of them are kept for
+    # `live` calls, so a `background` (night) call may use at most `max_concurrent - live_reserve`
+    max_concurrent: int | None = Field(None, ge=1)
+    live_reserve: int = Field(1, ge=0)
 
     @model_validator(mode="after")
     def _external_clearance_cap(self):
         if self.provider not in LOCAL_PROVIDERS and not clearance_allows(EXTERNAL_MAX_CLEARANCE, self.clearance):
             raise ValueError(f"an external provider cannot be cleared above {EXTERNAL_MAX_CLEARANCE!r}")
         return self
+
+    @model_validator(mode="after")
+    def _reserve_within_cap(self):
+        if self.max_concurrent is not None and self.live_reserve > self.max_concurrent:
+            raise ValueError("live_reserve cannot exceed max_concurrent")
+        return self
+
+
+class CostLine(BaseModel):
+    """What one task spent on one model. Computed by code from the meter rows, never by a model.
+
+    `price_confirmed` is False when the registry still carries a placeholder price (zero, or marked to
+    confirm): the cost shown is then only as good as that price and is labelled « prix non confirmé »."""
+
+    task: str
+    model: str | None  # None: attempts that never reached a model (a policy refusal); nothing to price
+    calls: int
+    failures: int
+    busy: int  # attempts refused at the model's concurrency cap: they add no tokens and no cost
+    tokens_in: int
+    tokens_out: int
+    cost_usd: Decimal
+    price_confirmed: bool
+    price_note: str | None = None
+
+
+class CostReport(BaseModel):
+    lines: list[CostLine]
+    total_usd: Decimal
+    generated_at: datetime
+    since: datetime | None = None
 
 
 ThresholdBasis = Literal["measured", "simulated"]
@@ -510,6 +611,15 @@ def read_image(request: ReadImageRequest) -> ImageReading:
     return service.read_image(request)
 
 
+def cost_report(since: datetime | None = None) -> CostReport:
+    """Cost per task and model from the meter, from `since` (inclusive) or from the start. Read only.
+
+    Amounts are `Decimal` USD computed by code from recorded rows and the registry's prices; a line whose
+    price is still a placeholder says so (`price_confirmed`)."""
+    from modules.inference import service
+    return service.cost_report(since)
+
+
 def list_tasks() -> list[TaskSpec]:
     """The task registry: operation, priority class, model and fallbacks per task."""
     from modules.inference import service
@@ -526,3 +636,47 @@ def health() -> ModuleHealth:
     """`ok` with counts and flags (never a URL or a key), or `down` with the failure's class name."""
     from modules.inference import service
     return service.health()
+
+
+def recordings(since: AwareDatetime | None = None, limit: int = 1000) -> list[Recording]:
+    """Recorded calls, newest first, already redacted. Never returns an unredacted text."""
+    from modules.inference import service
+    return service.recordings(since, limit)
+
+
+def purge_recordings(now: AwareDatetime | None = None) -> int:
+    """Delete recordings older than the retention window; returns how many rows went. Runs whatever
+    the recording setting, so retention never depends on capture being on."""
+    from modules.inference import service
+    return service.purge_recordings(now)
+
+
+def recording_stats() -> RecordingStats:
+    """Queue, stored and dropped counts, with the drop reason of every capture that never landed."""
+    from modules.inference import service
+    return service.recording_stats()
+
+
+def replay(ids: list[int] | None = None, registry_path: Path | None = None,
+           limit: int = 100) -> ReplayReport:
+    """Replay recordings against a candidate registry through the ordinary gate. Comparison is code."""
+    from modules.inference import service
+    return service.replay(ids, registry_path, limit)
+
+
+def save_report(report: ReplayReport) -> ReplayReport:
+    """Append a report to the sequence chain; a `seq` other than the next one is refused."""
+    from modules.inference import reports
+    return reports.save_report(report)
+
+
+def reports() -> list[ReplayReport]:
+    """The report chain, in sequence order."""
+    from modules.inference import reports
+    return reports.read_reports()
+
+
+def last_report_for(sha256: str) -> ReplayReport | None:
+    """The highest-sequence report whose candidate registry digest is `sha256`."""
+    from modules.inference import reports
+    return reports.last_report_for(sha256)

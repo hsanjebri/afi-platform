@@ -15,11 +15,13 @@ export async function POST(request: Request) {
   if (body.byteLength === 0) return new Response(null, { status: 400 });
   if (body.byteLength > VOICE_MAX_BYTES) return new Response(null, { status: 413 });
   const consent = request.headers.get("x-voice-consent") ?? "";
+  // a second pass in another recognition language (the platform accepts only its allow-list)
+  const locale = request.headers.get("x-voice-locale");
   const result = await apiPostBytes<{ text: string; language: string | null; audio_ms: number }>(
     "/voice/transcribe",
     body,
     "audio/wav",
-    { "x-voice-consent": consent },
+    locale ? { "x-voice-consent": consent, "x-voice-locale": locale } : { "x-voice-consent": consent },
   );
   if (!result.ok) return new Response(null, { status: result.status || 502 });
   return Response.json(result.data, { headers: { "cache-control": "no-store" } });

@@ -18,6 +18,9 @@ import {
 import { ApiUnavailable, apiGet } from "@/lib/api";
 import { deadlineGauge, LEVELS, lotNumber } from "@/lib/dashboard";
 import { currentUser } from "@/lib/session";
+import { PrepareDraft } from "@/components/prepare-draft";
+import { canPrepareDraft } from "@/lib/rassed-tools";
+import { prepareReminder } from "../prepare-actions";
 import { AcknowledgeForm } from "./acknowledge-form";
 
 /**
@@ -61,11 +64,15 @@ export default async function AlertRegister({ searchParams }: PageProps<"/[local
     return lot === null ? t("dashboard.tender", { n: a.n }) : t("dashboard.tenderLot", { n: a.n, lot });
   };
   const milestoneName = (m: string) => (t.has(`milestone.${m}`) ? t(`milestone.${m}`) : m);
+  const mayPrepare = user !== null && canPrepareDraft(user.roles);
 
   return (
     <div className="register">
       <section className="register-head" aria-label={t("alerts.summary")}>
         <h2 className="register-title">{t("alerts.title")}</h2>
+        <p className="register-lede">
+          <Link href="/rassed/alerts/integrite">{t("alerts.integrityLink")}</Link>
+        </p>
         <p className="register-lede">
           {counts.toAcknowledge === 0
             ? t("alerts.ledeNone", { open: counts.open })
@@ -184,6 +191,15 @@ export default async function AlertRegister({ searchParams }: PageProps<"/[local
                       />
                     ) : (
                       <span className="entry-pending">{t("alerts.pending")}</span>
+                    )}
+                    {mayPrepare && a.status !== "resolved" && (
+                      <PrepareDraft
+                        action={prepareReminder}
+                        fields={{ id: a.id }}
+                        locale={locale}
+                        label={t("prepare.reminder")}
+                        ariaLabel={t("prepare.reminderFor", { what: `${lotName(a)}, ${milestoneName(a.milestone)}` })}
+                      />
                     )}
                   </div>
                 </div>

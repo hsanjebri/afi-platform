@@ -1,0 +1,396 @@
+{
+  "app": {
+    "name": "AFI Platform",
+    "tagline": "Industrial Land Agency"
+  },
+  "areas": {
+    "rassed": "Rassed",
+    "dalila": "Dalila",
+    "admin": "Administration"
+  },
+  "roles": {
+    "super_admin": "Super administrator",
+    "dalila_admin": "Dalila administrator",
+    "afi_agent": "AFI agent",
+    "procurement_officer": "Procurement officer",
+    "committee_secretariat": "Committee secretariat",
+    "evaluation_member": "Evaluation member",
+    "technical": "Technical",
+    "finance": "Finance",
+    "director_general": "Director General",
+    "legal_admin": "Legal"
+  },
+  "signIn": {
+    "title": "Sign in",
+    "intro": "Access is restricted to AFI staff, by invitation.",
+    "email": "Email address",
+    "password": "Password",
+    "submit": "Sign in",
+    "pending": "Signing in…",
+    "invalid": "Incorrect email address or password, or account temporarily locked.",
+    "unavailable": "The sign-in service is not responding. Try again in a moment.",
+    "devTitle": "Development mode: test accounts",
+    "devBody": "The password is “dev” for all. This mode is refused in production.",
+    "pitch": "Tracking AFI's tenders: offer validity, committee sessions, alerts before expiry.",
+    "invited": "Your account is ready. Sign in with the password you just chose.",
+    "codeTitle": "Verification code",
+    "codeIntro": "Enter the 6-digit code shown by your authenticator app.",
+    "code": "6-digit code",
+    "codeSubmit": "Confirm",
+    "codeInvalid": "Incorrect code. Check your phone's clock and try again.",
+    "challengeExpired": "The verification has expired. Start signing in again from the beginning.",
+    "enrolTitle": "Turn on two-step verification",
+    "enrolIntro": "Add this account to your authenticator app with the key below, then enter the code it shows.",
+    "enrolKey": "Setup key",
+    "enrolOpenApp": "Open the authenticator app",
+    "authenticatorUnavailable": "Code verification is temporarily unavailable. Try again in a moment."
+  },
+  "shell": {
+    "nav": "Areas",
+    "signOut": "Sign out",
+    "language": "Language",
+    "refusedTitle": "Access denied",
+    "refusedBody": "Your role does not give access to this area.",
+    "noAreaTitle": "No area available",
+    "noAreaBody": "Your account has no access to any area at the moment. Contact the administrator.",
+    "unavailableTitle": "Service unavailable",
+    "unavailableBody": "The sign-in service is not responding. Try again in a moment.",
+    "greetingMorning": "Good morning,",
+    "greetingEvening": "Good evening,",
+    "today": "Today",
+    "otherAreas": "Other areas",
+    "screens": "Screens",
+    "brandTagline": "Public procurement co-pilot",
+    "brandBy": "Industrial Land Agency",
+    "collapse": "Collapse menu",
+    "expand": "Expand menu"
+  },
+  "areaHints": {
+    "rassed": "Tenders, deadlines and sessions",
+    "dalila": "Dalila area",
+    "admin": "Accounts, invitations and roles"
+  },
+  "dalilaNav": {
+    "label": "Dalila screens",
+    "conversation": "Conversation",
+    "insights": "Insights"
+  },
+  "dalila": {
+    "assistant": {
+      "title": "Dalila assistant",
+      "placeholder": "Ask your question about the plots…",
+      "send": "Send",
+      "counter": "characters",
+      "input": "Your question",
+      "you": "You",
+      "assistant": "Dalila",
+      "thinking": "Dalila is thinking…",
+      "welcome": "Hello, I am Dalila. Ask me about AFI lots or about the purchase procedure.",
+      "suggestion1": "Which lots are available in Sfax?",
+      "suggestion2": "How do I buy an AFI plot?",
+      "suggestion3": "What area does an industrial project need?",
+      "caption": {
+        "model": "Reply written by the model, facts computed by code",
+        "code": "Reply built by code"
+      },
+      "ranked": {
+        "rank": "Rank",
+        "lot": "Lot",
+        "zone": "Zone",
+        "area": "Area",
+        "score": "Score"
+      },
+      "citations": {
+        "title": "Sources",
+        "label": {
+          "legal": "Legal text",
+          "contractual": "Contractual",
+          "internal": "Internal rule",
+          "recommendation": "Recommendation"
+        },
+        "page": "p."
+      },
+      "study": "Study sheet (PDF)",
+      "heard": "You said:",
+      "humansDecide": "Nothing is reserved: a person at AFI decides.",
+      "choices": "Your choices",
+      "simulated": "simulated",
+      "errors": {
+        "invalid": "The request was not understood. Please rephrase your question.",
+        "unavailable": "The service is not answering right now. Try again in a moment.",
+        "rate_limited": "Too many requests. Wait a moment before trying again.",
+        "consent": "The microphone needs your consent: accept voice use, then try again.",
+        "voice": "The voice could not be processed. Type your question.",
+        "length": "Text too long: 500 characters at most. Please shorten your question.",
+        "mic_unavailable": "Microphone unavailable: please type your question.",
+        "voice_unavailable": "Voice unavailable: please type your question."
+      },
+      "modeLabel": "Conversation mode",
+      "modeAssistant": "Free assistant",
+      "modeGuided": "Guided path",
+      "newConversation": "New conversation",
+      "intro": "Ask in your own words: Dalila answers with AFI's lots, zones and texts. Every value is calculated by code.",
+      "lengthLimit": "500-character limit reached."
+    },
+    "conversation": {
+      "title": "Find a plot",
+      "lede": "Choose a governorate, a zone and an area: Dalila ranks the lots registered by AFI. Every value is computed by code.",
+      "start": "Start",
+      "resuming": "Resuming the conversation…",
+      "choicesLabel": "Your choices",
+      "areaLabel": "Desired area",
+      "areaPlaceholder": "e.g. 5000, or “n7eb 5000 m2”",
+      "areaNote": "The area unit is not documented by AFI: the ranking compares areas as recorded.",
+      "send": "Send",
+      "errors": {
+        "invalid": "The request was not understood. Check the area or choose a button.",
+        "unavailable": "The service is not responding at the moment. Try again in a moment."
+      },
+      "modelWritten": "Introduction written by the model, cards computed by code",
+      "codeWritten": "Answer produced by code",
+      "rankedTitle": "Ranked lots",
+      "candidates": "{n} lots match your request.",
+      "candidatesTop": "{n} lots match your request; the first {shown} are ranked below.",
+      "none": "No lot matches this zone and this area.",
+      "rankLabel": "Rank {rank}",
+      "lotLabel": "Lot {id}",
+      "areaValue": "Area {area}",
+      "requestedArea": "Requested area: {area}",
+      "freeTextLabel": "Or type your request",
+      "freeTextPlaceholder": "e.g. \"I need 5000 m2 in …\"",
+      "freeTextNote": "Governorate, zone and area can go in one sentence.",
+      "areaUnknown": "Area not recorded",
+      "scoreValue": "Score {score} out of {max}",
+      "tagsLabel": "Markers",
+      "pdfSoon": "soon",
+      "tags": {
+        "ZONE": "Zone",
+        "LOT": "Lot",
+        "CHOIX": "Your choice",
+        "PDF": "PDF sheet"
+      },
+      "humansDecide": "No reservation is made: a person at AFI decides.",
+      "voiceHeard": "You said: “{text}”"
+    },
+    "map": {
+      "title": "Map of zones and lots",
+      "label": "Interactive map of zones and lots",
+      "unavailable": "The map cannot be displayed at the moment. The conversation and the lists remain usable.",
+      "zonesTitle": "Zones",
+      "zonesUnavailable": "The list of zones is not available at the moment.",
+      "zoneName": "Zone {code}",
+      "showZoneLots": "Show the lots of {zone}",
+      "zonesNotPlaced": "{count, plural, one {# zone with no position recorded by AFI} other {# zones with no position recorded by AFI}}",
+      "loadingLots": "Loading the lots of {zone}…",
+      "zoneLotsUnavailable": "The lots of {zone} are not available.",
+      "legendTitle": "Legend",
+      "legendNote": "The state code is the one recorded by AFI; its meaning is not documented.",
+      "stateCode": "State code {code}",
+      "stateOther": "Other state codes",
+      "stateNone": "No state code",
+      "legendCount": "{count, plural, one {# lot} other {# lots}}",
+      "legendZone": "Zone (position recorded by AFI)",
+      "legendRanked": "Lot ranked by Dalila: the number is its rank",
+      "legendApproximate": "Approximate position: point recorded for the zone",
+      "rankedTitle": "Ranked lots on the map",
+      "rankedEmpty": "The lots ranked by the conversation will appear here and on the map.",
+      "rankedItem": "Rank {rank}: lot {lot}",
+      "rankMarker": "Lot ranked {rank}: lot {lot}",
+      "approximate": "approximate position: point recorded for the zone",
+      "notOnMap": {
+        "no_zone": "zone not stated: not on the map",
+        "zone_unavailable": "zone unavailable: not on the map",
+        "not_in_zone": "not among the lots of the zone: not on the map",
+        "no_position": "no position recorded: not on the map",
+        "loading": "loading…"
+      },
+      "footprintStatus": {
+        "ok": "Outline available",
+        "invalid": "Outline invalid",
+        "missing": "Outline missing",
+        "unparsable": "Outline unreadable",
+        "out_of_range": "Coordinates out of range"
+      },
+      "notDrawnTitle": "{count, plural, one {# lot with no outline on the map} other {# lots with no outline on the map}}",
+      "dataTitle": "View the lots as a table",
+      "columns": {
+        "zone": "Zone",
+        "lot": "Lot",
+        "state": "State code",
+        "footprint": "Outline",
+        "rank": "Rank"
+      },
+      "notRanked": "—",
+      "controls": {
+        "zoomIn": "Zoom in",
+        "zoomOut": "Zoom out",
+        "resetBearing": "Reset orientation to north",
+        "toggleAttribution": "Show map credits"
+      }
+    }
+  },
+  "dalilaInsights": {
+    "title": "What visitors ask for",
+    "lede": "Four views built by code from the nightly summaries of Dalila conversations. No figure, rate or threshold is produced by a model.",
+    "window": "From {from} to {to}",
+    "minSessions": "A cell is shown only if at least {min} distinct sessions contribute to it.",
+    "notShown": "not shown",
+    "notShownHint": "A withheld cell and an empty cell look alike: the screen never shows 0 in their place.",
+    "unavailableTitle": "The summaries are not available",
+    "unavailableBody": "The dashboard could not be built. Try again after the nightly rebuild.",
+    "zoneFallback": "Zone {code}",
+    "governorateLabel": "Governorate {id}",
+    "dayColumn": "Day",
+    "eventsUnit": "searches",
+    "bands": {
+      "lt_1000": "Under 1,000",
+      "1000_4999": "1,000 to 4,999",
+      "5000_19999": "5,000 to 19,999",
+      "20000_99999": "20,000 to 99,999",
+      "ge_100000": "100,000 and over",
+      "unknown": "Area not specified"
+    },
+    "bandsNote": "Area bands: the team's choice (recommendation), without a source. The unit is not documented by AFI.",
+    "outcomes": {
+      "none_found": "No lot found",
+      "fewer_than_three": "Fewer than three lots",
+      "restate": "Question to rephrase",
+      "fallback": "Fallback answer"
+    },
+    "demandSupply": {
+      "title": "Demand versus supply by zone",
+      "lede": "Searches published by zone, against the lots registered in the zone. The order puts the widest gap first.",
+      "supplyBasis": "Supply counts all registered lots; the state of the lot is not interpreted. It does not say what is still available.",
+      "zone": "Zone",
+      "demand": "Searches",
+      "lots": "Lots",
+      "area": "Recorded area",
+      "areaMissing": "{count, plural, =0 {} one {including # lot with no area} other {including # lots with no area}}",
+      "areaNote": "Sum of the areas as recorded, unit not documented.",
+      "empty": "No zone is registered."
+    },
+    "unmet": {
+      "title": "Unmet demand",
+      "lede": "Searches that found nothing or fewer than three lots, by day, zone, governorate, area band and outcome.",
+      "daily": "Total per day",
+      "byZone": "By zone",
+      "byGovernorate": "By governorate",
+      "byBand": "By area band",
+      "byOutcome": "By outcome",
+      "empty": "No cell is shown for this period."
+    },
+    "trends": {
+      "title": "Trends by governorate",
+      "lede": "Searches published by governorate and by day.",
+      "sectorNotCaptured": "Sector not yet asked of visitors: the trend is given by governorate.",
+      "empty": "No cell is shown for this period."
+    },
+    "unanswered": {
+      "title": "Unanswered questions",
+      "lede": "Turns where the guide could not answer (question to rephrase or fallback answer), against all turns of the day.",
+      "unanswered": "Unanswered",
+      "turns": "Turns",
+      "rate": "Rate",
+      "byOutcome": "By outcome",
+      "partial": "A daily sum may cover only the cells shown.",
+      "empty": "No day is shown for this period."
+    },
+    "phaseTwo": {
+      "title": "Journey, language, channel and incentives",
+      "lede": "Four more views, built by code from the same nightly summaries. No figure or rate is produced by a model.",
+      "notPublished": "not published",
+      "notCollected": "not collected",
+      "unavailableTitle": "Phase 2 views are not available",
+      "unavailableBody": "They could not be built. The first four views remain valid.",
+      "journey": {
+        "title": "Visitor journey",
+        "lede": "Sessions that reached each step of the conversation, day by day. In brackets: the share that continued from the previous step on the same day.",
+        "step": "Step",
+        "empty": "No step is published for this period.",
+        "note": "Sessions from one day are never added to those of another day. The continuation rate is shown only if both steps are published.",
+        "steps": {
+          "governorate": "Governorate",
+          "zone": "Zone",
+          "area": "Area",
+          "ranked": "Results",
+          "done": "Completed"
+        }
+      },
+      "language": {
+        "title": "Conversation language",
+        "lede": "Sessions by screen language, day by day.",
+        "language": "Language",
+        "empty": "No language is published for this period.",
+        "note": "The visitor's geographic origin is not collected: this view covers language only.",
+        "codes": {
+          "fr": "French",
+          "ar": "Arabic"
+        }
+      },
+      "channel": {
+        "title": "Arrival channel",
+        "lede": "Sessions by arrival channel (website, widget, mobile), day by day.",
+        "channel": "Channel",
+        "empty": "No channel is published for this period.",
+        "codes": {
+          "web": "Website",
+          "widget": "Widget",
+          "mobile": "Mobile",
+          "unknown": "Unknown channel"
+        }
+      },
+      "incentives": {
+        "title": "Awareness of incentives",
+        "lede": "Share of visitors who saw the investment incentives.",
+        "pending": "No cell is published for this period."
+      }
+    }
+  },
+  "voice": {
+    "open": "Voice command",
+    "close": "Close",
+    "title": "Voice assistant",
+    "subtitle": "Talk to Rassed: the command opens the screen you want.",
+    "status": "Voice service being prepared",
+    "statusBody": "The microphone will be connected to the platform's voice module. In the meantime, tap a command below.",
+    "consentTitle": "Before you speak",
+    "consentBody": "The microphone listens only while you hold the button. The audio stays on AFI's platform and is sent to no outside service. Limited to general questions until the voice provider is validated.",
+    "consentAccept": "I understand, turn on",
+    "hold": "Hold to speak",
+    "listening": "I'm listening…",
+    "thinking": "Looking…",
+    "speaking": "Answer in progress",
+    "notWired": "The voice service is not connected yet: tap a command below.",
+    "youSaid": "You said",
+    "noMatch": "I did not recognise a command. Try one of these.",
+    "commandsTitle": "What you can say",
+    "toConfirm": "Wordings to confirm with the architecture document.",
+    "opening": "Opening the screen…",
+    "commands": {
+      "at_risk": "“Which tenders are at risk?”",
+      "alerts": "“Read me the alerts”",
+      "briefing": "“Prepare the briefing”",
+      "sessions": "“Go to the sessions”",
+      "projects": "“Show the projects”",
+      "execution": "“Open execution”",
+      "legal": "“The legal assistant”"
+    },
+    "commandHints": {
+      "at_risk": "Dashboard and J120 list",
+      "alerts": "Alerts register",
+      "briefing": "DG briefing and summary",
+      "sessions": "Commission sessions",
+      "projects": "Projects and files",
+      "execution": "Execution and penalties",
+      "legal": "Questions about the decree"
+    },
+    "holdQuestion": "Hold to dictate your question",
+    "notWiredQuestion": "Dictation coming soon: the platform's voice service is not connected yet. Write your question.",
+    "emptyTurn": "I heard nothing: try again or write your question.",
+    "unavailable": "The voice service is unavailable right now: tap a command below.",
+    "asking": "Consulting Rassed…",
+    "answerTitle": "Rassed’s answer",
+    "openScreen": "Open the screen",
+    "askHint": "Or ask a question: “How many lots are critical?”, “Which alerts are active?”"
+  }
+}

@@ -68,6 +68,7 @@ class Harness:
         directory = self.tmp_path / subdir
         directory.mkdir(exist_ok=True)
         path = write_registry(directory, models or _models(), tasks or _tasks(), thresholds=thresholds)
+        settings_kw.setdefault("recording_store", "memory")
         settings_kw.setdefault("live_backoff_s", 0.01)
         settings_kw.setdefault("background_backoff_s", 0.01)
         settings = Settings(_env_file=None, inference=InferenceSettings(

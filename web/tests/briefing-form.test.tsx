@@ -9,7 +9,6 @@ vi.mock("@/app/[locale]/(rassed)/rassed/briefing/actions", () => ({
 
 import { BriefingForm } from "@/app/[locale]/(rassed)/rassed/briefing/briefing-form";
 import type { AskState, SynthesisState } from "@/app/[locale]/(rassed)/rassed/briefing/actions";
-import type { AppLocale } from "@/i18n/routing";
 import { intlLocale } from "@/lib/format";
 import ar from "@/messages/ar.json";
 import fr from "@/messages/fr.json";
@@ -17,7 +16,7 @@ import fr from "@/messages/fr.json";
 const catalogues = { fr, ar } as const;
 
 function render(
-  locale: AppLocale,
+  locale: "fr" | "ar",
   props: { canPrepare?: boolean; canReadRisk?: boolean; initialAsk?: AskState; initialSynthesis?: SynthesisState } = {},
 ): string {
   return renderToStaticMarkup(

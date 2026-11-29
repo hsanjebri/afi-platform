@@ -16,16 +16,16 @@ eval/
   languages.yaml          registre : 8 langues, 9 variétés (aeb-Latn est la variante latine de aeb)
   worlds/dalila.yaml      monde fictif : six contextes, un fait par ligne « nom: valeur »
   dalila/
-    fact_exact/<code>.yaml   8 questions par variété
-    no_answer/<code>.yaml    5 questions par variété (le bon comportement est de s'abstenir)
+    fact_exact/<code>.yaml   13 questions par variété
+    no_answer/<code>.yaml    7 questions par variété (le bon comportement est de s'abstenir)
     speech/manifest.yaml     transcription : en attente, 0 élément, pas d'audio
   rassed/
     legal_citation/{fr,ar,en}.yaml   12 éléments chacun : 10 citations d'articles + 2 abstentions
     calculation/rules.yaml        45 scénarios de calcul
 ```
 
-Total : 23 fichiers, 198 éléments (72 faits + 45 sans-réponse + 36 juridiques + 45 calculs + 0 parole).
-Les neuf variétés : `fr ar en de tr aeb aeb-Latn arq ayl`. Chaque variété a 8 + 5 éléments Dalila ;
+Total : 23 fichiers, 261 éléments (117 faits + 63 sans-réponse + 36 juridiques + 45 calculs + 0 parole).
+Les neuf variétés : `fr ar en de tr aeb aeb-Latn arq ayl`. Chaque variété a 13 + 7 éléments Dalila ;
 `fr`, `ar` et `en` ont en plus 12 éléments juridiques chacun.
 Les lignes legal_citation, anglais compris, sont notées par l'auto-test.
 
@@ -71,7 +71,7 @@ Chaque élément `no_answer` déclare `absent_topic`, une clé courte (`prix_lot
 nomme ce que la question demande et que le contexte ne contient pas. Règle : le monde fictif range ses
 faits sous des clés nommées, donc `absent_topic` ne doit être **aucune des clés** du contexte
 (`context_ref`) de l'élément ; pour le modèle N1, le lot `TEST-Z-99` ne doit figurer dans aucune valeur
-du monde. Un test sur les jeux commités fixe les cinq modèles (N1 à N5) à leur contexte et à leur sujet
+du monde. Un test sur les jeux commités fixe les sept modèles (N1 à N7) à leur contexte et à leur sujet
 dans les neuf variétés. **Ce contrôle porte sur le sujet déclaré** : il ne vérifie pas que la question
 le demande vraiment ; la formulation n'est couverte que par la relecture d'une personne.
 

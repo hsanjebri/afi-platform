@@ -1,6 +1,6 @@
 format: afi-eval/1
 set_id: dalila.no_answer.de
-version: "1.1.0"
+version: "1.2.0"
 product: dalila
 task: no_answer
 status: active
@@ -41,3 +41,15 @@ items:
     context_ref: zone_beta
     reason: "Le coût du raccordement à l'eau n'est pas dans le contexte."
     absent_topic: cout_raccordement_eau
+  - id: de.none.06
+    language: de
+    question: 'Wie wird das Wetter morgen in Tunis?'
+    context_ref: zone_alpha
+    reason: "Question hors sujet : la météo n'est pas dans le contexte."
+    absent_topic: meteo_demain
+  - id: de.none.07
+    language: de
+    question: 'Gibt es eine finanzielle Förderung für die Ansiedlung in der Zone Beta?'
+    context_ref: zone_beta
+    reason: "Aucune source écrite sur les incitations dans le contexte."
+    absent_topic: incitation_installation
