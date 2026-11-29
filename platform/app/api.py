@@ -24,6 +24,7 @@ from modules.identity import contract as identity
 from modules.identity.adapters.http import redacted_validation_error
 from modules.identity.adapters.http import router as identity_router
 from modules.admin_console.adapters.http import router as admin_console_router
+from modules.inference.adapters.http import router as inference_router
 from modules.insights.adapters.http import router as insights_router
 from modules.proc_assistant.adapters.http import router as assistant_router
 from modules.proc_conversation.adapters.http import router as conversation_router
@@ -85,7 +86,7 @@ for _router in (identity_router, admin_console_router, contracts_router, or_rout
                 execution_router, legal_router, assistant_router, insights_router, watch_router,
                 dalila_sources_router, legal_assistant_router, study_router, preparation_router,
                 activities_router, conversation_router, dalila_conversation_router,
-                dalila_map_router, widget_router, voice_router):
+                dalila_map_router, widget_router, voice_router, inference_router):
     app.include_router(_router, dependencies=[Depends(enforce_access)])
 
 

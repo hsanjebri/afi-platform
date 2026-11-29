@@ -23,6 +23,7 @@ value; a malformed reply is ``invalid_response``; the model name and usage a rep
 not trusted (the model is the one asked for, a usage that is not a non-negative integer is a
 provider failure). Nothing here decides anything.
 """
+import base64
 import json
 import math
 import time
@@ -40,6 +41,8 @@ from modules.inference.adapters.base import (
     EmbedReply,
     HttpClient,
     HttpResponse,
+    ImageCall,
+    ImageReply,
     ProviderError,
     StreamEvent,
 )
@@ -326,6 +329,50 @@ class OpenAICompatAdapter:
         self._log(call.model_name, status, "ok", started)
         vectors = [by_index[i] for i in range(len(call.texts))]
         return EmbedReply(vectors=vectors, input_tokens=counts[0] if counts else 0)
+
+    def read_image(self, call: ImageCall, budget: Budget) -> ImageReply:
+        started = time.monotonic()
+        self._check_configured()
+        data_url = f"data:{call.mime_type};base64,{base64.b64encode(call.image).decode('ascii')}"
+        payload: dict[str, Any] = {
+            "model": call.model_name,
+            "messages": [
+                {"role": "system", "content": call.instruction},
+                {"role": "user", "content": [
+                    {"type": "text", "text": "Transcribe this page."},
+                    {"type": "image_url", "image_url": {"url": data_url}},
+                ]},
+            ],
+            "max_tokens": call.max_tokens,
+            "temperature": 0,
+            "stream": False,
+        }
+        response = self._post("/chat/completions", _with_options(call, payload), call.priority, budget,
+                              require_local=call.require_local, stream=False,
+                              model_name=call.model_name, started=started)
+        status = response.status
+        data = self._read_json(response, call.model_name, started)
+        text, counts = self._parse_image_reply(data, status, call.model_name, started)
+        self._log(call.model_name, status, "ok", started)
+        return ImageReply(text=text, input_tokens=counts[0], output_tokens=counts[1])
+
+    def _parse_image_reply(self, data: dict[str, Any], status: int, model_name: str,
+                           started: float) -> tuple[str, tuple[int, int]]:
+        try:
+            choices = data["choices"]
+            if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+                raise invalid(status)
+            text = choices[0]["message"]["content"]
+            if not isinstance(text, str):
+                raise invalid(status)
+            counts = _usage_counts(data)
+        except ProviderError as exc:
+            self._log(model_name, status, exc.kind, started)
+            raise
+        except (KeyError, TypeError):
+            self._log(model_name, status, "invalid_response", started)
+            raise invalid(status) from None
+        return text, counts or (0, 0)
 
     def close(self) -> None:
         """Nothing to release: the client keeps no connection between calls."""

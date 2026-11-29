@@ -38,6 +38,9 @@ VOICE_USERS: frozenset[Role] = frozenset({"director_general"})
 # who reads the Dalila insights dashboard (#36): what visitors ask for; never PUBLIC, though the conversation is
 DALILA_INSIGHT_READERS: frozenset[Role] = frozenset({"dalila_admin", "afi_agent"})
 
+# who reads the inference cost view (#23): the platform admin and the Director General; never PUBLIC
+COST_READERS: frozenset[Role] = frozenset({"super_admin", "director_general"})
+
 # the modules of app.api.MODULES (kept in step by a test): each has a public GET /health/{module}
 _HEALTH_MODULES = (
     "inference", "language", "voice", "retrieval", "guards", "identity", "audit", "insights", "ocr",
@@ -73,6 +76,7 @@ POLICY: dict[tuple[str, str], Rule] = {
     ("GET", "/admin/modules"): frozenset({"super_admin"}),  # #22: no business data, only call metrics
     ("GET", "/admin/modules/{module}"): frozenset({"super_admin"}),
     ("PUT", "/admin/modules/{module}/log-level"): frozenset({"super_admin"}),
+    ("GET", "/inference/costs"): COST_READERS,
     ("GET", "/tenders"): READ_TENDERS,
     ("PUT", "/tenders/{n}/location"): frozenset({"procurement_officer"}),
     ("GET", "/tenders/{n}/location/history"): READ_TENDERS,

@@ -59,38 +59,99 @@ def _sources() -> list[Path]:
 # ---- R1 ----------------------------------------------------------------------------------------------------------
 
 
+def _contract_function_names() -> list[str]:
+    names = [n for n in dir(inference) if callable(getattr(inference, n)) and not n.startswith("_")
+             and getattr(getattr(inference, n), "__module__", "") == "modules.inference.contract"
+             and not isinstance(getattr(inference, n), type)]
+    assert {"generate", "stream", "decide", "embed", "transcribe", "speak", "read_image"} <= set(names)
+    return names
+
+
 @pytest.mark.parametrize("level,document_type", [
-    (None, None), ("public", None), ("internal", None), ("confidential", None), ("personal", None),
-    ("public", "offer"),
+    (None, None), ("internal", None), ("confidential", None), ("personal", None),
+    ("public", "offer"), ("public", "estimate"), ("public", "unknown_type"), ("internal", "tender_notice"),
 ])
-def test_read_scan_never_calls_inference_at_any_level(tmp_path, monkeypatch, level, document_type):
+def test_read_scan_never_calls_inference_unless_public(tmp_path, monkeypatch, level, document_type):
     calls: list[str] = []
 
     def patched(name):
         def fail(*args, **kwargs):
             calls.append(name)
-            raise AssertionError(f"inference.{name} must never be called by ocr")
+            raise AssertionError(f"inference.{name} must not be called for a non-public scan")
         return fail
 
-    names = [n for n in dir(inference) if callable(getattr(inference, n)) and not n.startswith("_")
-             and getattr(getattr(inference, n), "__module__", "") == "modules.inference.contract"
-             and not isinstance(getattr(inference, n), type)]
-    assert {"generate", "stream", "decide", "embed", "transcribe", "speak"} <= set(names)
-    for name in names:
+    for name in _contract_function_names():
         monkeypatch.setattr(inference, name, patched(name))
     result = service.read_scan(
         ScanRequest(content=_png(), level=level, document_type=document_type),
         limits=_limits(), resolve=_tools(tmp_path))
     assert result.engine == "tesseract"
+    assert result.source == "ocr:tesseract"
+    assert all(page.fallback is None and page.engine == "tesseract" for page in result.pages)
     assert calls == []
 
 
+def test_public_read_calls_only_image_reading(tmp_path, monkeypatch):
+    calls: list[str] = []
+
+    def recording(name, reply):
+        def call(*args, **kwargs):
+            calls.append(name)
+            return reply(*args, **kwargs)
+        return call
+
+    def read_image(request):
+        return inference.ImageReading(
+            task=request.task, text="texte invente",
+            usage=inference.CallUsage(provider="fake", model="vision-model", latency_ms=1, trace_id="t"))
+
+    task = inference.TaskSpec(task="ocr.read_page", operation="read_image", priority="background",
+                              model="a.vision")
+    model = inference.ModelSpec(id="a.vision", provider="fake", name="n", clearance="public",
+                                operations=["read_image"], enabled=True)
+    replies = {"list_tasks": lambda: [task], "list_models": lambda: [model], "read_image": read_image}
+    for name in _contract_function_names():
+        monkeypatch.setattr(inference, name, recording(name, replies.get(name, lambda *a, **k: 1 / 0)))
+    result = service.read_scan(ScanRequest(content=_png(), level="public"), limits=_limits(),
+                               resolve=_tools(tmp_path))
+    assert result.engine == "vision"
+    assert result.pages[0].text == "texte invente"
+    assert "read_image" in calls
+    assert set(calls) <= {"list_tasks", "list_models", "read_image"}
+
+
+_CLIENTS = r"openai|anthropic|ollama|langchain|httpx|requests|urllib|socket|http\.client"
+_VISION_USES = {"read_image", "list_tasks", "list_models", "ReadImageRequest", "MAX_IMAGE_BYTES",
+                "PolicyBlocked", "UnknownTask", "OperationMismatch", "NoModelAvailable"}
+
+
 def test_ocr_source_has_no_model_or_network_client():
-    pattern = re.compile(r"inference|openai|anthropic|ollama|langchain|httpx|requests|urllib|socket|http\.client",
-                         re.IGNORECASE)
+    full = re.compile(r"inference|" + _CLIENTS, re.IGNORECASE)
+    clients = re.compile(_CLIENTS, re.IGNORECASE)  # vision.py names the model service, nothing else
     hits = [(p.name, n) for p in _sources() for n, line in enumerate(p.read_text().splitlines(), 1)
-            if pattern.search(line)]
+            if (clients if p.name == "vision.py" else full).search(line)]
     assert hits == []
+
+
+def test_only_vision_module_uses_inference():
+    import ast
+
+    importers, used = [], set()
+    for path in _sources():
+        tree = ast.parse(path.read_text())
+        for node in ast.walk(tree):
+            names = []
+            if isinstance(node, ast.Import):
+                names = [a.name for a in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                names = [node.module or ""] + [f"{node.module}.{a.name}" for a in node.names]
+            if any(n.startswith("modules.inference") for n in names):
+                importers.append(path.name)
+            if path.name == "vision.py" and isinstance(node, ast.Attribute) \
+                    and isinstance(node.value, ast.Name) and node.value.id == "inference":
+                used.add(node.attr)
+    assert set(importers) == {"vision.py"}
+    assert used and used <= _VISION_USES, sorted(used - _VISION_USES)
 
 
 # ---- R2 ----------------------------------------------------------------------------------------------------------

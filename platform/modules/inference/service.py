@@ -25,6 +25,7 @@ import logging
 import sys
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 from uuid import uuid4
@@ -35,12 +36,14 @@ from modules.inference.adapters.base import (
     ChatCall,
     ChatMessage,
     EmbedCall,
+    ImageCall,
     ProviderError,
     SpeakCall,
     TranscribeCall,
 )
 from modules.inference.cache import NullCache, cache_key, cacheable
 from modules.inference.contract import (
+    CostReport,
     SCHEMA,
     CallUsage,
     DecideRequest,
@@ -49,9 +52,12 @@ from modules.inference.contract import (
     EmbedResult,
     GenerateRequest,
     GenerateResult,
+    ImageReading,
     ModelSpec,
     NoModelAvailable,
     PolicyBlocked,
+    READ_IMAGE_LEVEL,
+    ReadImageRequest,
     Speech,
     SpeakRequest,
     StreamChunk,
@@ -60,7 +66,9 @@ from modules.inference.contract import (
     TranscribeRequest,
     Transcription,
 )
+from modules.inference import vision
 from modules.inference.decisions import InvalidDecision, choose, from_logprobs, from_verbalized, instruction, labels
+from modules.inference.costs import build_cost_report
 from modules.inference.gate import GateResult, gate
 from modules.inference.meter import MeterRow, cost_usd
 from modules.inference.registry import ModelEntry
@@ -133,6 +141,11 @@ def _record_attempts(rt: Runtime, attempts, by_id: dict[str, ModelEntry], spec: 
     for a in attempts:
         if a.ok and skip_ok:
             continue
+        if a.error_kind == "busy":  # the model was full: nothing was sent, so no tokens, no cost, no failure
+            _record(rt, trace_id=trace, task=spec.task, operation=operation, priority=spec.priority,
+                    data_level=level, provider=a.provider, model=a.model_id, outcome="busy", error_kind="busy",
+                    attempt=0, latency_ms=a.latency_ms, fallback_used=a.model_id != spec.model)
+            continue
         model = by_id.get(a.model_id)
         ins = done.input_tokens if (a.ok and done) else 0
         outs = done.output_tokens if (a.ok and done) else 0
@@ -199,6 +212,8 @@ def _make_result(operation: str, task: str, payload: dict[str, Any], usage: Call
         return EmbedResult(task=task, vectors=payload["vectors"], usage=usage)
     if operation == "transcribe":
         return Transcription(task=task, text=payload["text"], language=payload["language"], usage=usage)
+    if operation == "read_image":
+        return ImageReading(task=task, text=payload["text"], usage=usage)
     if operation == "speak":
         return Speech(task=task, audio=payload["audio"], mime_type=payload["mime_type"], usage=usage)
     raise ValueError(f"unknown operation {operation!r}")
@@ -290,6 +305,34 @@ def _outbound(rt: Runtime, protection: CallProtection, gated: GateResult, reques
     prepared = protection.prepare(model, budget, build)
     protection.record_send(model, prepared, budget)
     return _Outbound(prepared.outbound, prepared.sent_options, prepared, gated.require_local)
+
+
+# -- concurrency slot ----------------------------------------------------------------------------
+
+
+def _slot(rt: Runtime, model: ModelEntry, spec: TaskSpec, budget: Budget, hold_until: float | None = None):
+    """A place on `model` for this attempt, or `ProviderError("busy")`: the chain moves on, no backoff.
+
+    Taken before anything is prepared or sent, so a refused attempt writes no egress record."""
+    now = rt.clock()
+    hold_s = None if hold_until is None else max(0.0, hold_until - now)
+    lease = rt.limiter.acquire(model, spec.priority, max(0.0, budget.deadline - now), hold_s)
+    if lease is None:
+        raise ProviderError("busy")
+    return lease
+
+
+def _limited(rt: Runtime, spec: TaskSpec, attempt: Callable[[ModelEntry, Budget], _Done]
+             ) -> Callable[[ModelEntry, Budget], _Done]:
+    """The attempt, holding a place on its model for the provider call only (never across a backoff sleep)."""
+    def run(model: ModelEntry, budget: Budget) -> _Done:
+        lease = _slot(rt, model, spec, budget)
+        try:
+            return attempt(model, budget)
+        finally:
+            lease.release()
+
+    return run
 
 
 # -- per-attempt calls ---------------------------------------------------------------------------
@@ -386,6 +429,31 @@ def _speak_metric(spec: TaskSpec, model: ModelEntry, cost: Decimal | None, balan
                          spec.task, model.id, cost, balance)
 
 
+def _read_image_attempt(rt: Runtime, request: ReadImageRequest, spec: TaskSpec, gated: GateResult,
+                        protection: CallProtection, build) -> Callable[[ModelEntry, Budget], _Done]:
+    def attempt(model: ModelEntry, budget: Budget) -> _Done:
+        if request.data_level() != READ_IMAGE_LEVEL:
+            raise ProviderError("scan_refused")  # the gate refuses it first; an image is never sent otherwise
+        if is_local_destination(rt, model):
+            require_local = gated.require_local or model.provider != "fake"
+        else:
+            protection.record_image_send(model, request, budget)  # before the send; a failure sends nothing
+            require_local = gated.require_local
+        adapter = _adapter(rt, model)
+        read = getattr(adapter, "read_image", None)
+        if read is None:
+            raise ProviderError("not_configured")
+        call = ImageCall.model_construct(
+            model_name=model.name, image=request.image, image_sha256=request.image_sha256(),
+            mime_type=request.mime_type, instruction=vision.instruction(request.languages),
+            max_tokens=request.max_tokens, priority=spec.priority, require_local=require_local,
+            request_options=model.request_options)
+        reply = read(call, budget)
+        return _Done({"text": reply.text}, reply.input_tokens, reply.output_tokens)
+
+    return attempt
+
+
 def _speak_attempt(rt: Runtime, request: SpeakRequest, spec: TaskSpec, gated: GateResult,
                    protection: CallProtection, build) -> Callable[[ModelEntry, Budget], _Done]:
     def attempt(model: ModelEntry, budget: Budget) -> _Done:
@@ -409,7 +477,7 @@ def _speak_attempt(rt: Runtime, request: SpeakRequest, spec: TaskSpec, gated: Ga
 
 
 _ATTEMPTS = {"generate": _generate_attempt, "decide": _decide_attempt, "embed": _embed_attempt,
-             "transcribe": _transcribe_attempt, "speak": _speak_attempt}
+             "transcribe": _transcribe_attempt, "speak": _speak_attempt, "read_image": _read_image_attempt}
 
 
 def _builder(request, operation: str):
@@ -417,6 +485,8 @@ def _builder(request, operation: str):
         return _audio_builder()
     if operation == "speak":
         return _speak_builder()
+    if operation == "read_image":
+        return vision.image_builder()
     return _embed_builder() if operation == "embed" else _chat_builder(request, operation == "decide")
 
 
@@ -437,7 +507,7 @@ def _begin(rt: Runtime, request, operation: str, gated: GateResult, spec: TaskSp
     and drops the non-local models; with none left the call is refused before any network or cache I/O."""
     protection = CallProtection(rt, spec, request, operation, level, trace, deadline)
     build = _builder(request, operation)
-    pre = None if operation == "transcribe" else protection.preflight(gated.eligible, build)
+    pre = None if operation in ("transcribe", "read_image") else protection.preflight(gated.eligible, build)
     if pre is not None and pre.failed_kind:
         _record(rt, trace_id=trace, task=spec.task, operation=operation, priority=spec.priority, data_level=level,
                 outcome="failed", error_kind=pre.failed_kind, attempt=0)
@@ -490,7 +560,8 @@ def _serve(request, operation: str):
     if operation not in ("transcribe", "speak") and not isinstance(rt.cache, NullCache) and protection.cache_allowed(
             pre, operation, request.temperature if operation == "generate" else None):
         key = cache_key(operation=operation, fingerprint=rt.registry.fingerprint(request.task),
-                        request_json=request.model_dump_json(exclude={"known", "deadline_s"}))
+                        request_json=vision.cache_identity(request) if operation == "read_image"
+                        else request.model_dump_json(exclude={"known", "deadline_s"}))
         hit = _cache_read(rt, key, deadline)
         if hit is not None:
             try:
@@ -505,7 +576,8 @@ def _serve(request, operation: str):
                         latency_ms=usage.latency_ms)
                 return result
 
-    outcome = run_chain(eligible, _ATTEMPTS[operation](rt, request, spec, gated, protection, build), policy,
+    attempt = _limited(rt, spec, _ATTEMPTS[operation](rt, request, spec, gated, protection, build))
+    outcome = run_chain(eligible, attempt, policy,
                         started_at=started_at, model_id=lambda m: m.id, provider=lambda m: m.provider,
                         clock=rt.clock, sleep=rt.sleep)
     done: _Done | None = outcome.value
@@ -553,7 +625,8 @@ class _ChunkStream:
     closes the provider stream and records the call."""
 
     def __init__(self, rt: Runtime, spec: TaskSpec, level, trace: str, started_at: float, deadline: float,
-                 served: ModelEntry, attempt_no: int, source: Iterator, first) -> None:
+                 served: ModelEntry, attempt_no: int, source: Iterator, first, lease) -> None:
+        self._lease = lease  # the place on the model, held until the stream ends one way or another
         self._rt, self._spec, self._level, self._trace = rt, spec, level, trace
         self._started_at, self._deadline = started_at, deadline
         self._served, self._attempt_no = served, attempt_no
@@ -573,9 +646,13 @@ class _ChunkStream:
                 cost_usd=cost_usd(ins, outs, s.price_in_per_mtok, s.price_out_per_mtok),
                 latency_ms=_ms(self._rt.clock() - self._started_at), fallback_used=s.id != self._spec.model)
 
-    def _interrupt(self, kind: str) -> StreamInterrupted:
+    def _end(self) -> None:
         self._finished = True
         _close(self._source)
+        self._lease.release()
+
+    def _interrupt(self, kind: str) -> StreamInterrupted:
+        self._end()
         self._row("interrupted", kind)
         return StreamInterrupted(f"stream of task {self._spec.task!r} interrupted ({kind})")
 
@@ -603,8 +680,7 @@ class _ChunkStream:
                 cost_usd=cost_usd(ins, outs, s.price_in_per_mtok, s.price_out_per_mtok),
                 latency_ms=_ms(self._rt.clock() - self._started_at), fallback_used=s.id != self._spec.model,
                 trace_id=self._trace)
-            self._finished = True
-            _close(self._source)
+            self._end()
             self._row("ok", None, ins, outs)
             return StreamChunk(task=self._spec.task, index=self._index, text="", done=True, usage=usage)
         chunk = StreamChunk(task=self._spec.task, index=self._index, text=event.text)
@@ -615,8 +691,7 @@ class _ChunkStream:
         """Early close by the consumer: the provider stream is closed and the call recorded (tokens unknown)."""
         if self._finished:
             return
-        self._finished = True
-        _close(self._source)
+        self._end()
         self._row("ok", None)
 
     def __del__(self) -> None:
@@ -641,21 +716,26 @@ def stream(request: GenerateRequest) -> Iterator[StreamChunk]:
                                                deadline)
 
     def attempt(model: ModelEntry, budget: Budget):
-        out = _outbound(rt, protection, gated, request, model, budget, build)
-        call = ChatCall.model_construct(model_name=model.name, messages=out.outbound,
-                                        max_tokens=request.max_tokens, temperature=request.temperature,
-                                        top_logprobs=None, priority=spec.priority, require_local=out.require_local,
-                                        request_options=model.request_options)
-        source = iter(_adapter(rt, model).chat_stream(call, budget, stream_deadline=deadline))
+        lease = _slot(rt, model, spec, budget, hold_until=deadline)  # kept until the stream ends
         try:
-            first = next(source)
-        except StopIteration:
-            _close(source)
-            raise ProviderError("invalid_response") from None
+            out = _outbound(rt, protection, gated, request, model, budget, build)
+            call = ChatCall.model_construct(model_name=model.name, messages=out.outbound,
+                                            max_tokens=request.max_tokens, temperature=request.temperature,
+                                            top_logprobs=None, priority=spec.priority,
+                                            require_local=out.require_local, request_options=model.request_options)
+            source = iter(_adapter(rt, model).chat_stream(call, budget, stream_deadline=deadline))
+            try:
+                first = next(source)
+            except StopIteration:
+                _close(source)
+                raise ProviderError("invalid_response") from None
+            except BaseException:
+                _close(source)
+                raise
         except BaseException:
-            _close(source)
+            lease.release()
             raise
-        return source, first
+        return source, first, lease
 
     outcome = run_chain(eligible, attempt, policy, started_at=started_at, model_id=lambda m: m.id,
                         provider=lambda m: m.provider, clock=rt.clock, sleep=rt.sleep)
@@ -663,9 +743,9 @@ def stream(request: GenerateRequest) -> Iterator[StreamChunk]:
         raise _fail(rt, protection, outcome, by_id, spec, "stream", gated.level, trace, started_at)
     _record_attempts(rt, [a for a in outcome.attempts if a.error_kind != "guard_skipped"], by_id, spec, "stream",
                      gated.level, trace, None, skip_ok=True)
-    source, first = outcome.value
+    source, first, lease = outcome.value
     return _ChunkStream(rt, spec, gated.level, trace, started_at, deadline, outcome.served_by,
-                        outcome.attempts[-1].attempt, source, first)
+                        outcome.attempts[-1].attempt, source, first, lease)
 
 
 # -- the rest ------------------------------------------------------------------------------------
@@ -675,8 +755,17 @@ def transcribe(request: TranscribeRequest) -> Transcription:
     return _serve(request, "transcribe")
 
 
+def read_image(request: ReadImageRequest) -> ImageReading:
+    return _serve(request, "read_image")
+
+
 def speak(request: SpeakRequest) -> Speech:
     return _serve(request, "speak")
+
+
+def cost_report(since: datetime | None = None) -> CostReport:
+    rt = runtime()
+    return build_cost_report(rt.meter.totals(since), rt.registry, since, datetime.now(UTC))
 
 
 def list_tasks() -> list[TaskSpec]:

@@ -1,5 +1,6 @@
 import { getLocale, getTranslations } from "next-intl/server";
 import { ConsoleIcon } from "@/components/console-icons";
+import { Link } from "@/i18n/navigation";
 import { canAsk } from "@/lib/assistant";
 import { currentUser } from "@/lib/session";
 import { AskForm } from "./ask-form";
@@ -8,6 +9,7 @@ import { AskForm } from "./ask-form";
 export default async function LegalAssistant() {
   const locale = await getLocale();
   const t = await getTranslations("assistant");
+  const tTexts = await getTranslations("legalTexts");
   const user = await currentUser();
   const allowed = user !== null && canAsk(user.roles);
 
@@ -21,6 +23,9 @@ export default async function LegalAssistant() {
           <h2>{t("title")}</h2>
           <p>{t("lede")}</p>
         </div>
+        <Link href="/rassed/legal/textes" className="exec-tool-link legal-texts-link">
+          {tTexts("link")}
+        </Link>
       </header>
       {allowed ? (
         <AskForm locale={locale} />

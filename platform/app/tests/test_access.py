@@ -252,6 +252,7 @@ LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("GET", "/admin/modules"): frozenset({"super_admin"}),
     ("GET", "/admin/modules/{module}"): frozenset({"super_admin"}),
     ("PUT", "/admin/modules/{module}/log-level"): frozenset({"super_admin"}),
+    ("GET", "/inference/costs"): frozenset({"super_admin", "director_general"}),
     ("GET", "/tenders"): _READ,
     ("PUT", "/tenders/{n}/location"): frozenset({"procurement_officer"}),
     ("GET", "/tenders/{n}/location/history"): _READ,

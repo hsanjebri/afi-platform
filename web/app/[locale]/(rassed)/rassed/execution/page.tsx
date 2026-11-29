@@ -1,4 +1,4 @@
-import type { CSSProperties } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { ConsoleIcon } from "@/components/console-icons";
 import { getLocale, getTranslations } from "next-intl/server";
 import { Link } from "@/i18n/navigation";
@@ -15,6 +15,10 @@ import {
   type SampleContract,
 } from "@/lib/execution";
 import { formatDate } from "@/lib/format";
+import { PrepareDraft } from "@/components/prepare-draft";
+import { canPrepareDraft, formalNoticeEligible } from "@/lib/rassed-tools";
+import { currentUser } from "@/lib/session";
+import { prepareFormalNotice } from "../prepare-actions";
 
 /** One-click scenarios for the empty state: typed figures only, analysed by the API like any other. */
 const EXAMPLES: ReadonlyArray<{ p: string; t: string; f?: string }> = [
@@ -38,6 +42,10 @@ const MISSING_KEYS: Record<string, string> = {
 export default async function ExecutionAnalysisScreen({ searchParams }: PageProps<"/[locale]/rassed/execution">) {
   const locale = (await getLocale()) as "fr" | "ar";
   const t = await getTranslations("execution");
+  const tp = await getTranslations("prepare");
+  const tc = await getTranslations("penaltyCalc");
+  const user = await currentUser();
+  const mayPrepare = user !== null && canPrepareDraft(user.roles);
   const query = parseQuery(await searchParams);
 
   let samples: SampleContract[];
@@ -88,6 +96,10 @@ export default async function ExecutionAnalysisScreen({ searchParams }: PageProp
       <header className="exec-head">
         <h2>{t("title")}</h2>
         <p className="exec-lede">{t("lede")}</p>
+        <Link href="/rassed/execution/penalite" className="exec-tool-link">
+          <ConsoleIcon name="execution" size={16} />
+          {tc("link")}
+        </Link>
       </header>
 
       <section className="panel exec-portfolio" aria-labelledby="exec-portfolio-title">
@@ -274,7 +286,19 @@ export default async function ExecutionAnalysisScreen({ searchParams }: PageProp
               </ul>
             </div>
           )}
-          {analysis && <Result a={analysis} locale={locale} t={t} pct={pct} day={day} samples={samples} />}
+          {analysis && (
+            <Result a={analysis} locale={locale} t={t} pct={pct} day={day} samples={samples}>
+              {mayPrepare && analysis.contract_ref && formalNoticeEligible(analysis.status) && (
+                <PrepareDraft
+                  action={prepareFormalNotice}
+                  fields={{ ref: analysis.contract_ref }}
+                  locale={locale}
+                  label={tp("formalNotice")}
+                  ariaLabel={tp("formalNoticeFor", { ref: analysis.contract_ref })}
+                />
+              )}
+            </Result>
+          )}
         </section>
       </div>
     </div>
@@ -290,6 +314,7 @@ function Result({
   pct,
   day,
   samples,
+  children,
 }: {
   a: ExecutionAnalysis;
   locale: "fr" | "ar";
@@ -297,6 +322,8 @@ function Result({
   pct: (v: string) => string;
   day: (iso: string) => string;
   samples: SampleContract[];
+  /** Actions on this contract (the formal-notice draft), shown under its status. */
+  children?: ReactNode;
 }) {
   const tone = statusTone(a.status);
   const r = ruler(a);
@@ -315,6 +342,7 @@ function Result({
         <div className="exec-badges">
           {a.label && <span className="sample-tag">{t("simulated")}</span>}
           <span className={`exec-status tone-${tone}`}>{t(`status.${a.status}`)}</span>
+          {children}
         </div>
       </div>
 
