@@ -16,7 +16,13 @@ from kernel.db import db_available
 from kernel.testing import guarded_engine, temporary_database
 from modules.dalila_activities.adapters import sql as sql_adapter
 from modules.dalila_activities.adapters.sql import SqlStore, make_engine
-from modules.dalila_activities.contract import SCHEMA, DocumentNotFound, RowNotFound
+from modules.audit import contract as audit
+from modules.dalila_activities import review
+from modules.dalila_activities.contract import (
+    ACTION_CONFIRMATION_ABANDONED, SCHEMA, Actor, DocumentNotFound, ReviewRefused, RowNotFound, ZoneDocumentRef,
+)
+from modules.dalila_activities.settings import get_settings
+from modules.dalila_activities.vocabulary import load_vocabulary
 from modules.dalila_activities.tests import store_cases
 from modules.dalila_activities.tests.store_cases import (
     ALICE, BOB, T0, ZONE, activate, begin, edit, extract, fingerprint, proposed, states,
@@ -365,3 +371,35 @@ def test_engine_debug_logs_carry_no_document_text(engine, caplog):
         own.dispose()
     assert caplog.records and not any(marker in r.getMessage() for r in caplog.records)
     assert not any(r.levelno < logging.INFO for r in caplog.records if r.name.endswith("dalila_activities"))
+
+
+# ------------------------------------------------------------------ vocabulary re-read during confirmation
+
+class _ZoneDirectory:
+    def zone_exists(self, zone_code):
+        return zone_code == ZONE
+
+    def zone_documents(self, zone_code):
+        return [ZoneDocumentRef(id=1, zone_code=ZONE, doc_type="cahier_charges", file_name="f.pdf")]
+
+    def all_documents(self):
+        return self.zone_documents(ZONE)
+
+
+def test_confirmation_rechecks_vocabulary_before_activation(make_store):
+    store = make_store()
+    vocab = load_vocabulary(get_settings().config_path())
+    store.save_extraction(ZONE, 1, "specs.pdf", "a" * 64, [(1, "text_layer", "page one")],
+                          [proposed().model_copy(update={"activity_id": "chemical"})], T0)
+    expected = review.table_fingerprint(store.list_rows(ZONE), store.list_documents(ZONE), vocab.fingerprint)
+    moved = vocab.model_copy(update={"fingerprint": "moved"})
+    queue = [vocab, moved]
+
+    with pytest.raises(ReviewRefused) as excinfo:
+        review.confirm_zone(store, _ZoneDirectory(), vocab, ZONE, expected, ALICE,
+                            current_vocabulary=lambda: queue.pop(0))
+    assert excinfo.value.reason == "superseded"
+    assert store.active_confirmation(ZONE) is None
+    abandoned = [e for e in audit.list_events(f"zone:{ZONE}", module="dalila_activities")
+                 if e.action == ACTION_CONFIRMATION_ABANDONED]
+    assert len(abandoned) == 1 and abandoned[0].actor == "alice"
