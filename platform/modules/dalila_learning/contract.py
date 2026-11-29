@@ -133,6 +133,16 @@ def lookup(term: str, *, staged_run: str | None = None) -> list[str]:
     return service.lookup(term, staged_run=staged_run)
 
 
+def undo(term: str, *, by: str) -> Decision:
+    """Withdraw a learned synonym at once and block the term for every concept, audited with its author.
+
+    Raises `UnknownTerm` when no published (or staged) synonym has this term. Final: lifting the block is out of
+    scope (admin console, #39).
+    """
+    from modules.dalila_learning import service
+    return service.undo(term, by=by)
+
+
 def run_night(*, evaluator: MappingProbe, on_date: date | None = None, now: datetime | None = None) -> NightReport:
     """Propose, check, stage, evaluate and publish the night's synonyms; safe to run twice.
 

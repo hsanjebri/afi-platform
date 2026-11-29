@@ -10,6 +10,8 @@ from modules.dalila_learning.contract import (
     TUNIS,
     ZONE_IRI_PREFIX,
     CaptureResult,
+    Decision,
+    UnknownTerm,
     Evidence,
 )
 
@@ -59,6 +61,18 @@ def lookup(term: str, *, staged_run: str | None = None) -> list[str]:
     except Exception as exc:  # the overlay falls back to no synonym; the class name is the only trace
         log.warning("lookup store failed: %s", type(exc).__name__)
         return []
+
+
+def undo(term: str, *, by: str) -> Decision:
+    from modules.dalila_learning import night
+    from modules.dalila_ontology.contract import normalize_label
+    if not by.strip():
+        raise ValueError("undo needs the identifier of its author")
+    decision = store.store().withdraw(normalize_label(term), by.strip(), _tunis(None))
+    if decision is None:
+        raise UnknownTerm()
+    night.flush_outbox()      # the decision is already stored; a failed audit stays in the outbox
+    return decision
 
 
 def health() -> ModuleHealth:
