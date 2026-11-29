@@ -81,7 +81,7 @@ FIELD_LEVELS: Mapping[str, Mapping[str, DataLevel]] = MappingProxyType({
     "contract_record": MappingProxyType({
         **{name: "internal" for name in (
             "lot_id", "n", "stage", "phases", "missing_phases", "flags", "simulated", "contract_days",
-            "current_days", "plan_line",
+            "current_days", "plan_line", "deadlines",
         )},
         "original_amount": "confidential",  # law: amount
         "current_amount": "confidential",  # law: amount

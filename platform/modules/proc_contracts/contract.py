@@ -337,6 +337,32 @@ class PlanLine(BaseModel):
     object: str | None = None
 
 
+ExecutionDeadlineState = Literal["open", "overdue", "lapsed", "met", "met_late"]
+
+
+class ExecutionDeadline(BaseModel):
+    """A deadline of articles 101 to 104 started by a recorded entry. Computed on read from the catalogue, never
+    stored; dates, ids and rule fields only. Information: it orders, pays and notifies nothing."""
+    rule_id: str
+    trigger: str                      # catalogue trigger name that started it
+    trigger_entry: int                # id of the entry (or fallback order event) that started it
+    about_entry: int                  # the statement or acceptance the chain concerns (the root)
+    started_on: date
+    due: date | None
+    days_left: int | None             # while not met, else None
+    state: ExecutionDeadlineState
+    closed_by: int | None = None
+    closed_on: date | None = None
+    obligation: Literal["act", "window"]
+    kind: Literal["legal", "contractual", "internal", "recommendation"]
+    rule_status: Literal["active", "to_confirm", "inactive"]
+    source: str
+    article: str | None = None        # only when proc_rules reads the rule active
+    version: str | None = None
+    flags: list[str] = []
+    simulated: bool = False
+
+
 class ContractRecord(BaseModel):
     lot_id: str
     n: int
@@ -354,6 +380,7 @@ class ContractRecord(BaseModel):
     outstanding_guarantees: Decimal         # lodged and not released
     flags: list[str]
     simulated: bool                         # True as soon as one entry is « simulé »
+    deadlines: list[ExecutionDeadline] = []  # computed on read from the entries, never stored
 
 
 # rules_draft.yaml trigger each entry starts. The final statement starts none: it is the final settlement that

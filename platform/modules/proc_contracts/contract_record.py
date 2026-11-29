@@ -385,9 +385,11 @@ def build_record(lot: TenderLot, all_entries: list[RecordedEntry], lifecycle: li
         flags.append("lot_changed_since_recording:" + ",".join(moved))
     if any(r.entry.label == "simulé" for r in entries):
         flags.append("simulated_entries")
+    from modules.proc_contracts.execution_deadlines import execution_deadlines   # it imports this module
     return ContractRecord(
         lot_id=lot.id, n=lot.n, plan_line=plan_line, stage=stage, phases=phases, missing_phases=missing,
         timeline=current, lifecycle=sorted(lifecycle, key=lambda e: (e.on, e.id or 0)),
         original_amount=original, current_amount=amount_now, total_paid=paid, contract_days=lot.contract_days,
         current_days=current_days(lot, current), outstanding_guarantees=outstanding_guarantees(current),
-        flags=flags, simulated="simulated_entries" in flags)
+        flags=flags, simulated="simulated_entries" in flags,
+        deadlines=execution_deadlines(lot, entries, as_of))
