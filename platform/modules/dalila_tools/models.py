@@ -172,6 +172,7 @@ class LotSearchResult(_Model):
 class LotGroup(_Model):
     key: int | None = None
     zone_name_fr: str | None = None
+    zone_name_ar: str | None = None  # the zone's Arabic name as recorded (#219); None when the dump has none
     lot_count: int = Field(ge=0)
     area_sum: int
     area_missing: int = Field(ge=0)

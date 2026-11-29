@@ -1,11 +1,12 @@
 "use client";
 
-import { useActionState, useEffect, useId, useState } from "react";
+import { useActionState, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { ChoiceButtons } from "@/components/dalila/choice-buttons";
 import { RankedLots } from "@/components/dalila/ranked-lots";
 import { resumeKept } from "@/components/dalila/resume";
 import { TagChips } from "@/components/dalila/tag-chip";
+import { VoiceMic } from "@/components/voice-mic";
 import type { AppLocale } from "@/i18n/routing";
 import {
   applyReply,
@@ -17,7 +18,8 @@ import {
   type ConversationState,
   type Reply,
 } from "@/lib/dalila-conversation";
-import { converse, INITIAL_TURN, resume } from "@/app/[locale]/(dalila)/dalila/actions";
+import { converse, converseSpoken, INITIAL_TURN, resume } from "@/app/[locale]/(dalila)/dalila/actions";
+import { createVoiceTransport, VISITOR_VOICE_ROUTE } from "@/lib/voice-transport";
 
 type Translate = (key: string, values?: Record<string, string | number>) => string;
 
@@ -39,6 +41,19 @@ export function Conversation({
   const [device, setDevice] = useState("");
   const [resuming, setResuming] = useState(false);
   const areaId = useId();
+  const [heard, setHeard] = useState("");
+  const [spokenError, setSpokenError] = useState<"invalid" | "unavailable" | null>(null);
+  const [speaking, setSpeaking] = useState(false);
+  const deviceRef = useRef("");
+  deviceRef.current = device;
+  // Dalila by voice (#34): the clip goes to the platform with the device id; the words come back first
+  const transport = useMemo(
+    () =>
+      typeof window === "undefined"
+        ? null
+        : createVoiceTransport(fetch, { route: VISITOR_VOICE_ROUTE, headers: () => ({ "x-device-id": deviceRef.current }) }),
+    [],
+  );
 
   useEffect(() => {
     const storage = window.localStorage;
@@ -79,6 +94,37 @@ export function Conversation({
   const reply = screen.reply;
   const language = locale === "ar" ? "ar" : "fr";
 
+  async function onSpoken(said: string) {
+    setHeard(said);
+    setSpokenError(null);
+    setSpeaking(true);
+    try {
+      const result = await converseSpoken({
+        deviceId: device,
+        conversationId: screen.conversationId,
+        language,
+        transcript: said,
+      });
+      if (result.spoken === null) {
+        setSpokenError(result.error);
+        return;
+      }
+      const spoken = result.spoken;
+      setScreen((current) => {
+        const next = applyReply(current, spoken.reply);
+        rememberConversation(window.localStorage, next.conversationId);
+        return next;
+      });
+      if (spoken.audio_b64 && spoken.audio_mime) {
+        void new Audio(`data:${spoken.audio_mime};base64,${spoken.audio_b64}`).play().catch(() => undefined);
+      }
+    } catch {
+      setSpokenError("unavailable");
+    } finally {
+      setSpeaking(false);
+    }
+  }
+
   return (
     <div className="assistant dalila-conversation" aria-busy={pending}>
       <form action={action} className="panel">
@@ -115,6 +161,19 @@ export function Conversation({
             )}
             <ChoiceButtons choices={reply.choices} language={language} t={t} disabled={pending} />
           </>
+        )}
+        <p className="dalila-voice">
+          <VoiceMic transport={transport} onTranscript={onSpoken} disabled={!device || pending || speaking} />
+          {heard && (
+            <span className="reply-caption" role="status">
+              {t("voiceHeard", { text: heard })}
+            </span>
+          )}
+        </p>
+        {spokenError !== null && (
+          <p className="ack-error" role="alert">
+            {t(`errors.${spokenError}`)}
+          </p>
         )}
         {state.error !== null && (
           <p className="ack-error" role="alert">

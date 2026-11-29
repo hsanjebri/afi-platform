@@ -175,3 +175,23 @@ export function isReply(value: unknown): value is Reply {
 export function labelOf(option: ChoiceOption, language: Lang): string {
   return option.labels[language] ?? option.labels.fr;
 }
+
+/** The spoken turn's answer (#34): the turn's reply, and the reply spoken in Dalila's voice when it could be. */
+export type SpokenReply = {
+  reply: Reply;
+  matched_choice: string | null;
+  audio_b64: string | null;
+  audio_mime: string | null;
+  spoken: boolean;
+};
+
+export function isSpokenReply(value: unknown): value is SpokenReply {
+  if (typeof value !== "object" || value === null) return false;
+  const candidate = value as Partial<SpokenReply>;
+  return (
+    isReply(candidate.reply) &&
+    typeof candidate.spoken === "boolean" &&
+    (candidate.audio_b64 === null || typeof candidate.audio_b64 === "string") &&
+    (candidate.audio_mime === null || candidate.audio_mime === "audio/wav")
+  );
+}
