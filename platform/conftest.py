@@ -144,6 +144,14 @@ def _fresh_rule_confirmations():
 
 
 @pytest.fixture(autouse=True)
+def _fresh_legal_notes():
+    """Every test starts without internal notes or amendment links: ids restart from 1."""
+    from modules.proc_legal import notes
+    notes._reset_memory_store()
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _fresh_conversation_store():
     """Every test starts without conversation memory: no state leaks between tests."""
     from modules.proc_conversation import service
