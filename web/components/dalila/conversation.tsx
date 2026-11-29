@@ -16,6 +16,7 @@ import {
   rememberConversation,
   TEXT_MAX,
   type ConversationState,
+  type RankedLot,
   type Reply,
 } from "@/lib/dalila-conversation";
 import { converse, converseSpoken, INITIAL_TURN, resume } from "@/app/[locale]/(dalila)/dalila/actions";
@@ -30,10 +31,13 @@ type Translate = (key: string, values?: Record<string, string | number>) => stri
 export function Conversation({
   locale,
   initialReply = null,
+  onRankedChange,
 }: {
   locale: AppLocale;
   /** Only a test sets it; the page leaves it out. */
   initialReply?: Reply | null;
+  /** Called with the ranked lots of the current reply (empty without one), as the reply changes. */
+  onRankedChange?: (ranked: RankedLot[]) => void;
 }) {
   const t = useTranslations("dalila.conversation") as unknown as Translate;
   const [state, action, pending] = useActionState(converse, INITIAL_TURN);
@@ -90,6 +94,10 @@ export function Conversation({
       return next;
     });
   }, [state.reply]);
+
+  useEffect(() => {
+    onRankedChange?.(screen.reply?.ranked ?? []);
+  }, [screen.reply, onRankedChange]);
 
   const reply = screen.reply;
   const language = locale === "ar" ? "ar" : "fr";
