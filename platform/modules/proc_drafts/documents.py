@@ -346,6 +346,7 @@ def _preparation_checklist(doc, f: dict) -> None:
     if f.get("observations"):
         doc.add_paragraph(f["observations"])
 
+
 FORMAL_NOTICE_BASIS = "Base : clauses du marché (contractuel). Seuils d'analyse internes, à valider par l'AFI."
 FORMAL_NOTICE_RECOMMENDED = "L'analyse d'exécution recommande de préparer une mise en demeure."
 FORMAL_NOTICE_REQUESTED = ("Ce courrier est préparé à la demande d'une personne ; l'analyse recommande d'abord "
