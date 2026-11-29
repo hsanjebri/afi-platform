@@ -136,7 +136,7 @@
       "rankedEmpty": "Sohbetin sıraladığı parseller burada ve haritada görünecek.",
       "rankedItem": "Sıra {rank}: parsel {lot}",
       "rankMarker": "{rank}. sırada sıralanan parsel: parsel {lot}",
-      "approximate": "yaklaşık konum (bölge için kaydedilen nokta)",
+      "approximate": "yaklaşık konum: bölge için kaydedilen nokta",
       "notOnMap": {
         "no_zone": "bölge belirtilmemiş: haritada yok",
         "zone_unavailable": "bölge kullanılamıyor: haritada yok",

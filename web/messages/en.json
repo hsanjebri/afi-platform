@@ -136,7 +136,7 @@
       "rankedEmpty": "The lots ranked by the conversation will appear here and on the map.",
       "rankedItem": "Rank {rank}: lot {lot}",
       "rankMarker": "Lot ranked {rank}: lot {lot}",
-      "approximate": "approximate position (point recorded for the zone)",
+      "approximate": "approximate position: point recorded for the zone",
       "notOnMap": {
         "no_zone": "zone not stated: not on the map",
         "zone_unavailable": "zone unavailable: not on the map",

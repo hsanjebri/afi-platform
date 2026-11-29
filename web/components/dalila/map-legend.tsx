@@ -58,6 +58,7 @@ export function MapLegend({
       {notDrawn > 0 && <p className="dalila-legend-notdrawn">{t("notDrawnTitle", { count: notDrawn })}</p>}
       <details className="dalila-map-data">
         <summary>{t("dataTitle")}</summary>
+        <div className="dalila-map-data-scroll">
         <table>
           <caption>{t("dataTitle")}</caption>
           <thead>
@@ -81,6 +82,7 @@ export function MapLegend({
             ))}
           </tbody>
         </table>
+        </div>
       </details>
     </section>
   );

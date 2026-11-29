@@ -43,6 +43,16 @@ describe("dalila-map.css", () => {
     expect(media![0]).toMatch(/\.dalila-workspace\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)\s*;/);
     expect(media![0]).toMatch(/min-block-size:\s*320px/);
   });
+
+  it("test_collapsed_table_has_no_overflow_only_its_wrapper_scrolls", () => {
+    const details = rulesFor(".dalila-map-data {").join("\n") + rulesFor(".dalila-map-data{").join("\n");
+    const own = css.match(/\.dalila-map-data\s*\{([^{}]*)\}/)?.[1] ?? "";
+    expect(own).not.toBe("");
+    expect(own).not.toMatch(/overflow/);
+    expect(details).not.toMatch(/overflow/);
+    const wrapper = css.match(/\.dalila-map-data-scroll\s*\{([^{}]*)\}/)?.[1] ?? "";
+    expect(wrapper).toMatch(/overflow-x:\s*auto/);
+  });
 });
 
 const conversationCss = readFileSync(resolve(__dirname, "../components/dalila/dalila-conversation.css"), "utf8");

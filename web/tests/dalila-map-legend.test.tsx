@@ -89,6 +89,7 @@ describe("MapLegend", () => {
     const html = legend("fr", { lotRows: rows });
     expect(html).toContain("4 lots sans tracé sur la carte");
     expect(html).toContain('<details class="dalila-map-data">');
+    expect(html).toMatch(/<\/summary><div class="dalila-map-data-scroll"><table>.*<\/table><\/div><\/details>/);
     for (const [i, s] of STATUSES.entries()) {
       const tr = html.match(new RegExp(`<tr data-lot="${i + 1}" data-status="${s}">.*?</tr>`))?.[0] ?? "";
       expect(tr).toContain(fr.dalila.map.footprintStatus[s]);
@@ -144,6 +145,8 @@ describe("MapRankedList", () => {
     );
     expect(html).toContain('data-approximate="true"');
     expect(html).toContain(fr.dalila.map.approximate);
+    expect(html).not.toContain("))");
+    expect(html).toContain(" — ");
   });
 
   it("test_ranked_list_reasons_translated", () => {

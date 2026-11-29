@@ -167,8 +167,11 @@
 }
 
 .dalila-map-data {
-  overflow-x: auto;
   font-size: 0.85rem;
+}
+
+.dalila-map-data-scroll {
+  overflow-x: auto;
 }
 
 .dalila-rank-marker {

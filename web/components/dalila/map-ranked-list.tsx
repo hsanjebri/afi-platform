@@ -21,7 +21,7 @@ export function MapRankedList({ rows, t }: { rows: RankRow[]; t: Translate }) {
               data-reason={row.reason ?? ""}
             >
               {t("rankedItem", { rank: row.rank, lot: row.lot_id })}
-              {row.approximate && <span> ({t("approximate")})</span>}
+              {row.approximate && <span> — {t("approximate")}</span>}
               {row.reason !== null && <span> ({t(`notOnMap.${row.reason}`)})</span>}
             </li>
           ))}

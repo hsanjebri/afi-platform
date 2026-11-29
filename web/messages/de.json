@@ -136,7 +136,7 @@
       "rankedEmpty": "Die im Gespräch gereihten Lose erscheinen hier und auf der Karte.",
       "rankedItem": "Rang {rank}: Los {lot}",
       "rankMarker": "Los auf Rang {rank}: Los {lot}",
-      "approximate": "ungefähre Position (für die Zone erfasster Punkt)",
+      "approximate": "ungefähre Position: für die Zone erfasster Punkt",
       "notOnMap": {
         "no_zone": "Zone nicht angegeben: nicht auf der Karte",
         "zone_unavailable": "Zone nicht verfügbar: nicht auf der Karte",
