@@ -282,8 +282,17 @@
     "trends": {
       "title": "Vilayete göre eğilimler",
       "lede": "Vilayet ve güne göre yayımlanan aramalar.",
-      "sectorNotCaptured": "Sektör henüz ziyaretçilere sorulmuyor: eğilim vilayete göre verilir.",
       "empty": "Bu dönemde gösterilen hücre yok."
+    },
+    "sectorTrends": {
+      "title": "Sektöre göre eğilimler",
+      "lede": "Sektöre ve güne göre yayımlanan aramalar. Bir gün yalnızca diğer görünümlerde o gün hiçbir şey gizlenmemişse gösterilir.",
+      "notCaptured": "Sektör henüz ziyaretçilere sorulmuyor.",
+      "empty": "Bu dönem için gösterilen gün yok.",
+      "codes": {
+        "other": "Diğer sektör",
+        "not_asked": "Sektör sorulmadı"
+      }
     },
     "unanswered": {
       "title": "Yanıtsız sorular",
@@ -310,6 +319,7 @@
         "note": "Bir güne ait oturumlar hiçbir zaman başka bir günün oturumlarıyla toplanmaz. Devam oranı yalnızca iki adım da yayımlanmışsa gösterilir.",
         "steps": {
           "governorate": "Vilayet",
+          "sector": "Sektör",
           "zone": "Bölge",
           "area": "Alan",
           "ranked": "Sonuçlar",
