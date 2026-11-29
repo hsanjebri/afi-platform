@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from kernel.health import ModuleHealth
 from modules.audit.contract import ActorKind
 from modules.identity.contract import SessionRef
+from modules.proc_rules.contract import IntegrityEvidence
 
 if TYPE_CHECKING:
     from modules.proc_contracts.notify import Notifier
@@ -600,6 +601,8 @@ def plan_link_history(n: int) -> list[PlanLinkDecision]:
 # ---- alerts (J-milestones of offer validity, legal deadlines) ---------------
 AlertLevel = Literal["reminder", "due", "overdue", "escalation"]   # catalogue alert_levels
 SEVERITY: dict[str, int] = {"escalation": 0, "overdue": 1, "due": 2, "reminder": 3}
+AlertFamily = Literal["deadline", "integrity"]   # integrity: signals to review, never an accusation
+INTEGRITY_READERS = frozenset({"procurement_officer", "director_general"})   # the roles that may read integrity rows
 
 
 class LegalReference(BaseModel):
@@ -630,6 +633,8 @@ class Alert(BaseModel):
     message: str                     # French, for the screens
     flags: list[str] = []
     legal_reference: LegalReference | None = None   # J120 alert only, and only when cited
+    family: AlertFamily = "deadline"
+    evidence: IntegrityEvidence | None = None       # integrity alert only: rule inputs and threshold, no name
 
 
 def list_alerts(as_of: date | None = None, levels: list[AlertLevel] | None = None,
@@ -642,7 +647,7 @@ def list_alerts(as_of: date | None = None, levels: list[AlertLevel] | None = Non
 # ---- stored alerts: status and history (#47, #66) ---------------------------
 AlertStatus = Literal["new", "acknowledged", "resolved"]
 AlertAction = Literal["raised", "level_changed", "seen_again", "acknowledged", "resolved",
-                      "notified", "notify_failed"]   # history column: free text, 16 characters at most
+                      "notified", "notify_failed", "evidence_changed"]   # history column: free text, 16 characters at most
 
 
 class AlertNotFound(LookupError):
@@ -654,7 +659,8 @@ class AlertRejected(ValueError):
 
 
 class StoredAlert(BaseModel):
-    """One row per (lot, milestone): the level moves inside the row, every change is in the history."""
+    """One row per (subject, milestone), a lot or a plan line: the level moves inside the row, every change is in
+    the history. `family` tells a deadline row from an integrity signal."""
     id: int | None = None
     alert_key: str                   # "<lot_id>:<milestone>", stable across level changes
     lot_id: str
@@ -671,6 +677,8 @@ class StoredAlert(BaseModel):
     audience: list[str]              # identity roles to inform; nothing is sent from here
     flags: list[str] = []
     legal_reference: LegalReference | None = None
+    family: AlertFamily = "deadline"
+    evidence: IntegrityEvidence | None = None
     status: AlertStatus
     first_raised_at: datetime
     last_seen_at: datetime
@@ -689,7 +697,7 @@ class AlertHistoryEntry(BaseModel):
 class AlertChange(BaseModel):
     """One stored alert the day's sync raised or moved to a new level: what a morning message is about."""
     alert: StoredAlert
-    action: Literal["raised", "level_changed"]
+    action: Literal["raised", "level_changed", "evidence_changed"]
     at: datetime
 
 
@@ -701,8 +709,32 @@ class AlertSyncReport(BaseModel):
     seen_again: int                  # resolved alerts that became active again
     resolved: int
     unchanged: int
-    published: int                   # proc_contracts.alert_raised events sent on the bus
+    published: int                   # proc_contracts.alert_raised events sent on the bus (deadline rows only)
     by_level: dict[str, int]
+    integrity_active: int = 0        # integrity signals active on as_of
+    integrity_error: str | None = None   # class name of the failure that left the integrity rows untouched
+
+
+class IntegrityCoverage(BaseModel):
+    """What one integrity rule could evaluate today: counts only, never a list of subjects."""
+    rule_id: str
+    kind: Literal["legal", "contractual", "internal", "recommendation"]
+    status: Literal["active", "to_confirm", "inactive"]
+    evaluated: int
+    signals: int
+    not_evaluated: dict[str, int] = {}   # reason -> number of subjects
+
+
+class IntegrityRun(BaseModel):
+    alerts: list[Alert]
+    coverage: list[IntegrityCoverage]
+
+
+class IntegrityView(BaseModel):
+    """Stored integrity rows (unresolved first) and the coverage computed now. Read only, internal."""
+    alerts: list[StoredAlert]
+    coverage: list[IntegrityCoverage]
+    as_of: date
 
 
 class AuditRepairReport(BaseModel):
@@ -786,17 +818,18 @@ def notify_test(role: str) -> NotifyTestResult:
 
 
 def list_stored_alerts(status: AlertStatus | None = None, level: AlertLevel | None = None,
-                       n: int | None = None) -> list[StoredAlert]:
-    """Stored alerts, unresolved and most severe first."""
+                       n: int | None = None, family: AlertFamily = "deadline") -> list[StoredAlert]:
+    """Stored alerts of one family (deadline unless asked), unresolved and most severe first."""
     from modules.proc_contracts import service
-    return service.list_stored_alerts(status, level, n)
+    return service.list_stored_alerts(status, level, n, family=family)
 
 
-def alerts_changed_on(as_of: date) -> list[AlertChange]:
-    """Unresolved stored alerts whose day's sync wrote a system `raised` or `level_changed` row dated `as_of`:
-    the latest row per alert, most severe first, then due date, then lot id."""
+def alerts_changed_on(as_of: date, family: AlertFamily = "deadline") -> list[AlertChange]:
+    """Unresolved stored alerts of one family (deadline unless asked) whose day's sync wrote a system `raised`,
+    `level_changed` or `evidence_changed` row dated `as_of`: the latest row per alert, most severe first,
+    then due date, then lot id."""
     from modules.proc_contracts import service
-    return service.alerts_changed_on(as_of)
+    return service.alerts_changed_on(as_of, family=family)
 
 
 def get_alert_history(alert_id: int) -> list[AlertHistoryEntry]:

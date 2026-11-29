@@ -78,12 +78,12 @@ lifecycle_events = Table(
 )
 
 
-# stored alerts (#47, #66): one row per (lot, milestone), level changes go to alert_history
+# stored alerts (#47, #66): one row per (subject, milestone), level changes go to alert_history
 alerts = Table(
     "alerts", metadata,
     Column("id", Integer, primary_key=True, autoincrement=True),
     Column("alert_key", String(64), nullable=False, unique=True, index=True),  # unique index
-    Column("lot_id", String(16), nullable=False, index=True),
+    Column("lot_id", String(32), nullable=False, index=True),   # a lot id or a plan-line id
     Column("n", Integer, nullable=False),
     Column("milestone", String(40), nullable=False),
     Column("level", String(16), nullable=False),
@@ -97,6 +97,8 @@ alerts = Table(
     Column("audience", JSON().with_variant(JSONB(), "postgresql"), nullable=False),
     Column("flags", JSON().with_variant(JSONB(), "postgresql"), nullable=False),
     Column("legal_reference", JSON().with_variant(JSONB(), "postgresql")),
+    Column("family", String(16), nullable=False, server_default="deadline"),
+    Column("evidence", JSON().with_variant(JSONB(), "postgresql")),
     Column("status", String(16), nullable=False, index=True),
     Column("first_raised_at", DateTime(timezone=True), nullable=False),
     Column("last_seen_at", DateTime(timezone=True), nullable=False),
