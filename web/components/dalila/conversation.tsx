@@ -18,7 +18,8 @@ import {
   type ConversationState,
   type Reply,
 } from "@/lib/dalila-conversation";
-import { converse, converseSpoken, INITIAL_TURN, resume } from "@/app/[locale]/(dalila)/dalila/actions";
+import { converse, converseSpoken, resume } from "@/app/[locale]/(dalila)/dalila/actions";
+import { INITIAL_TURN } from "@/lib/dalila-turn";
 import { createVoiceTransport, VISITOR_VOICE_ROUTE } from "@/lib/voice-transport";
 
 type Translate = (key: string, values?: Record<string, string | number>) => string;

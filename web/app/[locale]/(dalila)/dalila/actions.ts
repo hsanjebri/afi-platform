@@ -9,17 +9,10 @@ import {
   type Reply,
   type SpokenReply,
 } from "@/lib/dalila-conversation";
+import { INITIAL_TURN, type TurnState } from "@/lib/dalila-turn";
 
-export type TurnState = {
-  /** The reply the API gave, or null before the first turn and after a forget. */
-  reply: Reply | null;
-  /** A failure the screen tells apart: a refused body or an unreachable API. */
-  error: "invalid" | "unavailable" | null;
-  /** The text the visitor typed, kept so a refusal does not empty the field. */
-  text: string;
-};
+export type { TurnState };
 
-export const INITIAL_TURN: TurnState = { reply: null, error: null, text: "" };
 
 /**
  * One turn of the guided conversation. The screen sends a button key or a typed surface, never both;
