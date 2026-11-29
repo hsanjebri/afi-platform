@@ -148,6 +148,11 @@ sub-page of the alerts screen.**
    "recommendation")`, no `citation` key allowed (an integrity entry with one is a problem, never a legal rule), and
    every parameter present and numeric where the rule needs a number. `_entries()` and `_rule_ids()` include the
    section so `rule(id)`, `citation_state`, `catalogue_problems` and `rassed rules-status` see the three rules.
+   These checks are enforced at run time, not only reported (G10): `_entries()` classifies an integrity entry with
+   the same `is_legal_entry` as every other entry (never forced to non-legal), so one spelled `kind: legal` or
+   carrying a citation goes down the legal path and can only become active through a recorded confirmation; and
+   the detectors evaluate nothing for an entry that fails `integrity_entry_problems(entry)`, reporting every
+   subject `rule_invalid`.
 
 2. **Detectors** (`proc_rules/integrity.py`, exported by `proc_rules/contract.py`). Inputs are anonymous by
    construction: every input model has `model_config = ConfigDict(extra="forbid")` and no field for a bidder, an
@@ -168,7 +173,7 @@ sub-page of the alerts screen.**
      evidence: IntegrityEvidence)`.
    - `NotEvaluated(rule_id, subject_id, reason)` with reasons `rule_inactive`, `category_unknown`,
      `no_estimate`, `offer_count_unknown`, `procedure_unknown`, `not_competitive`, `no_offer_amount`,
-     `no_confirmed_estimate`, `estimate_shared`, `lot_unsuccessful`, `no_planned_month`.
+     `no_confirmed_estimate`, `estimate_shared`, `lot_unsuccessful`, `no_planned_month`, `rule_invalid`.
    - `IntegrityCheck(rule_id, kind, status, signals: list[IntegritySignal], not_evaluated: list[NotEvaluated])`.
    - `split_purchase_check(purchases, cat=None)`, `single_offer_check(counts, cat=None)`,
      `abnormally_low_offer_check(amounts, cat=None)`, `integrity_parameters(cat=None) -> dict`.
@@ -280,6 +285,12 @@ Guarantees, each stated as a rule with the test that breaks if it is violated:
   `test_integrity_store.py::test_changed_evidence_reopens_and_renotifies`.
 - **G8, no stale citation.** A stored integrity row never shows an article or version that is not cited at read
   time. Test: `test_integrity_store.py::test_article_dropped_when_article_50_confirmation_is_void`.
+- **G10, an invalid integrity entry never runs.** An `integrity` entry whose kind is not `internal` or
+  `recommendation`, that carries a citation, or whose parameters are missing or out of range produces no signal
+  (every subject `rule_invalid`), and an entry spelled `kind: legal` with `status: active` never reads `active`
+  without a recorded confirmation. Tests: `proc_rules/tests/test_integrity_catalogue.py::
+  test_legal_spelled_integrity_entry_never_reads_active` and `proc_rules/tests/test_integrity_rules.py::
+  test_invalid_entry_evaluates_nothing`.
 - **G9, the two-role restriction holds on every route.** The integrity rows, their evidence and their history
   (including acknowledgement notes) are readable only by `procurement_officer` and `director_general`:
   `GET /alerts/integrity` by policy, and `GET /alerts/{alert_id}/history` by a check in the handler that answers
@@ -323,19 +334,22 @@ Rejected alternatives, one line each:
   - YAML: add the `integrity:` list as in Approach 1, after `committee_routing`. Amend the header comment (lines 1-3)
     to say the `integrity` section holds team recommendations, labelled `recommendation`, to be validated by AFI.
   - `yaml_catalogue.py`: leave `VALID_KINDS` (`:31`) unchanged. Add `INTEGRITY_KINDS = ("internal",
-    "recommendation")` and a property `integrity -> dict[str, dict]` (id to entry). `_entries()` (`:187`) also
-    yields each `integrity` entry as non-legal. `catalogue_problems` (`:230`) checks `integrity` entries against
-    `INTEGRITY_KINDS` instead of `VALID_KINDS` (message `"<id>: kind = ... is not one of internal,
-    recommendation"`), reports `"<id>: an integrity rule carries no citation"` when one has a `citation` key, and
-    reports a missing or non-numeric parameter (`min_members`, `same_nature_min_similarity`, `max_offers`,
-    `min_ratio_to_estimate`; ratio and similarity must be in (0, 1]).
+    "recommendation")`, a property `integrity -> dict[str, dict]` (id to entry), and
+    `integrity_entry_problems(entry) -> list[str]`: kind not in `INTEGRITY_KINDS` (message `"<id>: kind = ... is not
+    one of internal, recommendation"`), a `citation` key (`"<id>: an integrity rule carries no citation"`), a
+    missing or non-numeric parameter (`min_members` ≥ 2, `same_nature_min_similarity` and `min_ratio_to_estimate`
+    in (0, 1], `max_offers` ≥ 1). `_entries()` (`:187`) also yields each `integrity` entry, classified with
+    `is_legal_entry(entry)` like every other entry (G10). `catalogue_problems` (`:230`) uses
+    `integrity_entry_problems` for `integrity` entries instead of the `VALID_KINDS` check.
   - `confirm.py:73` `_rule_ids`: append the integrity ids.
 - **Tests** (`test_integrity_catalogue.py`): the shipped catalogue has the three rules, each `kind ==
   "recommendation"`, no `citation`, status `to_confirm`; `catalogue_problems(shipped) == []`;
   `citation_state(id).status == "to_confirm"` for each; `list_rule_states()` lists the three ids; an integrity entry
   with `kind: legal`, with a `citation`, with `min_ratio_to_estimate: 0` or `1.5`, or with `max_offers` missing is
   each reported by `catalogue_problems`; a deadline with `kind: recommendation` is still reported exactly as
-  `test_catalogue_shape.py:214` expects (regression guard).
+  `test_catalogue_shape.py:214` expects (regression guard); `test_legal_spelled_integrity_entry_never_reads_active`
+  (G10: an integrity entry with `kind: legal, status: active` and no confirmation has `citation_state(id).status !=
+  "active"`, and the same with a `citation` key).
 - **Done when:** from `platform/`: `pytest modules/proc_rules app/tests/test_cli_rules.py
   app/evaluation/tests/test_eval_committed_sets.py -rs` and `lint-imports` are green, with
   `test_catalogue_shape.py`, `test_citations.py` and `test_confirm.py` unchanged.
@@ -351,7 +365,9 @@ Rejected alternatives, one line each:
 - **Change:**
   - `integrity.py`: the models and the three checks of Approach 2, plus `integrity_parameters(cat)`. Use
     `procedure.article_50_check` for the sum, `procedure._amount` for Decimal validation, `citations.citation_state`
-    for statuses. All formulas and French sentences are code. No I/O besides the catalogue.
+    for statuses. Each check first calls `integrity_entry_problems(entry)` (from U1a) and, on any problem,
+    evaluates nothing and reports every subject `rule_invalid` (G10). All formulas and French sentences are code.
+    No I/O besides the catalogue.
   - `contract.py`: export `IntegrityPurchase`, `OfferCount`, `OfferAmounts`, `IntegrityMember`,
     `IntegrityEvidence`, `IntegritySignal`, `NotEvaluated`, `IntegrityCheck`, `split_purchase_check`,
     `single_offer_check`, `abnormally_low_offer_check`, `integrity_parameters`.
@@ -383,6 +399,8 @@ Rejected alternatives, one line each:
     nothing; two offers below give one signal with the lowest as compared value and the count as input; no estimate
     gives `no_confirmed_estimate`; empty offers gives `no_offer_amount`.
   - `test_inactive_rule_evaluates_nothing` (each rule, status `inactive_until_afi_note` in a test catalogue).
+  - `test_invalid_entry_evaluates_nothing` (G10: for each rule, kind `legal`, a `citation` key, and an
+    out-of-range parameter each give no signal and every subject `rule_invalid`).
   - `test_inputs_reject_bidder_and_title_fields` (G5), `test_integrity_module_imports_no_model` (G6, scans
     `proc_rules/integrity.py` only).
 - **Done when:** `pytest modules/proc_rules -rs` and `lint-imports` are green.
@@ -523,7 +541,9 @@ Rejected alternatives, one line each:
   - `app/tests/test_access.py`: add the same entry to `LITERAL_MATRIX`, add the route to `BUSINESS_ROUTES`, and
     change the count line (`:290`) by deriving it from the current file: append `+ 1  # integrity alerts` to the sum
     as it reads in the worktree at that time (it reads `99 + 5 + 1 + 2` today; another merged PR may have moved it).
-- **Tests** (`test_api_integrity.py`): `GET /alerts/integrity` as `director_general` returns alerts with evidence
+- **Tests** (`test_api_integrity.py`): `test_response_keys_match_plan` (the JSON keys of `IntegrityView`,
+  `IntegrityCoverage`, `StoredAlert` and `IntegrityEvidence` equal the lists in this plan's Approach 2 to 4, which
+  `web/lib/integrity.ts` mirrors); `GET /alerts/integrity` as `director_general` returns alerts with evidence
   and coverage; as `evaluation_member` it is 403; anonymous is 401;
   `test_history_of_integrity_alert_hidden_from_other_roles` (G9: `evaluation_member` gets 404 on an integrity
   alert's history and 200 on a deadline alert's history; `director_general` gets 200 on both); `GET /alerts/stored`
@@ -534,8 +554,10 @@ Rejected alternatives, one line each:
 ### U5a: web types, helpers and messages
 
 - **Module:** `web/`
-- **Depends on:** U2a (the JSON shape of `StoredAlert.family` / `evidence`, `IntegrityView`, `IntegrityCoverage`,
-  and `evidence_changed`, all fixed in this plan); its tests use fixtures of that shape and do not call the API.
+- **Depends on:** none. It codes against the JSON shapes this plan fixes (`StoredAlert.family` / `evidence`,
+  `IntegrityEvidence`, `IntegrityView`, `IntegrityCoverage`, the `NotEvaluated` reasons, `evidence_changed`), and its
+  tests use fixtures of those shapes without calling the API. The back end is held to the same shapes by
+  `test_api_integrity.py::test_response_keys_match_plan` in U4b, so a drift fails there rather than in the browser.
 - **Files:** `web/lib/integrity.ts` (new), `web/lib/alerts.ts`, `web/messages/fr.json`, `web/messages/ar.json`,
   `web/tests/integrity.test.ts` (new).
 - **Change:**
@@ -585,7 +607,7 @@ Rejected alternatives, one line each:
 
 | Wave | Units | Why these can run together |
 | --- | --- | --- |
-| 1 | U1a, U5a | U1a is the catalogue; U5a needs only the shapes fixed in this plan; `data/`+`proc_rules` vs `web/` |
+| 1 | U1a, U5a | Neither depends on anything; `data/` + `proc_rules` vs `web/`, no shared file |
 | 2 | U1b, U5b | U1b needs U1a; U5b needs U5a; `proc_rules` vs `web/`, no shared file |
 | 3 | U2a | Needs U1b's `IntegrityEvidence`; owns `proc_contracts` contract, service and sql |
 | 4 | U2b, U3 | Both need U2a; `notify.py` + its test vs two new files; no shared file |
@@ -594,7 +616,7 @@ Rejected alternatives, one line each:
 
 ## Test strategy
 
-- The spec (this plan's rule sentences and G1 to G9), the tests and the code are kept independent: every boundary
+- The spec (this plan's rule sentences and G1 to G10), the tests and the code are kept independent: every boundary
   test uses invented thresholds injected into a copy of the catalogue, so a change of a shipped value cannot make a
   boundary test pass by accident, and the Done-when tests read two labelled sample files rather than the code's own
   constants.
@@ -764,3 +786,28 @@ Round 1, Codex `gpt-6.1-sol` at effort `max`, on commit `d712003`.
   were never audited: the `evidence_changed` history action and trigger (G7), the per-handler 404 on history (G9),
   and the separate kind validation for the `integrity` section. Each touches shared code (`AlertAction`,
   `notify.TRIGGERS`, `catalogue_problems`, an existing route).
+
+Round 2 (final), Codex `gpt-6.1-sol` at effort `max`, on commit `9182000`.
+
+- **Audit verdict:** SOUND WITH FIXES (the wave table contradicted a declared dependency). It found no further
+  issue with G7, G9 or A1.
+- **Red team verdict:** SOUND WITH FIXES (a gap in runtime validation).
+- **Raised and fixed:**
+  - Audit major and red team minor: U5a declared a dependency on U2a but ran in wave 1. U5a's honest dependency is
+    the shapes this plan fixes, not U2a's code, so U5a now declares none. The contract it relied on is enforced from
+    the other side: U4b's `test_response_keys_match_plan` fails if the back end's JSON keys drift from the plan.
+    The wave table now agrees with every declared edge.
+  - Red team major: an integrity entry was forced to non-legal in `_entries()`, and its validation was only
+    diagnostic. So a mis-edited entry (`kind: legal, status: active`) could read as active without a confirmation.
+    Two changes close it (G10):
+    - integrity entries are now classified with `is_legal_entry` like every other entry, so a legal-looking one can
+      only become active through a confirmation;
+    - the detectors evaluate nothing for an entry with any `integrity_entry_problems`, and report `rule_invalid`.
+    Tests are in U1a and U1b; the web reason list gains `rule_invalid`.
+- **Raised and rejected:**
+  - Audit minor: U1b and U2a each touch six files, one over the guideline. Rejected. U1b's six include two small
+    fixture files and the README section. U2a's six are a migration, the table definition it mirrors, and their
+    two tests. Splitting further would separate a migration from its table, or fixtures from the tests that read
+    them. Each piece would then be untestable alone, which costs more than one extra file in a context window.
+- **Could not be checked:** the same as round 1. The implementation is unbuilt, and grouping quality on AFI's real
+  plan needs the confidential data.
