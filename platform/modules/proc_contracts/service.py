@@ -1,6 +1,7 @@
 """proc_contracts implementation: store choice, life-cycle events, alerts."""
 from collections.abc import Sequence
-from datetime import UTC, date, datetime, time
+import logging
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Protocol
 
@@ -10,7 +11,7 @@ from kernel.health import ModuleHealth
 from modules.proc_contracts.contract import (
     EVENT_ORDER, SCHEMA, SEVERITY, STEPS, Alert, AlertChange, AlertFamily, AlertHistoryEntry, AlertLevel, AlertNotFound,
     AlertRejected, AlertStatus, AlertSyncReport, AuditRepairReport, Bid, BidRecord, CommitteeSession,
-    CommitteeSessionRecord, ContractRecord, EntryRejected, EventRejected, LegalReference, LifecycleEvent,
+    CommitteeSessionRecord, ContractRecord, IntegrityView, EntryRejected, EventRejected, LegalReference, LifecycleEvent,
     LocationChange, LocationRejected, LocationStatus, PhaseRejected, PlanItem, PlanLine, PlanLineCheck,
     PlanLinkChange, PlanLinkDecision, PlanLinkRejected, PlanMatch, PlanMatchReport, RecordEntry, RecordedEntry,
     RecordedEvent, StepGap, UnmatchedPlanLine, ReplaceReport, StepConflict, StoredAlert, TenderLocation, TenderLot,
@@ -24,6 +25,8 @@ from modules.proc_contracts import contract_record as cr
 from modules.proc_contracts import plan_matching as pm
 from modules.proc_contracts.locations import locate, normalise_field
 from modules.proc_rules import contract as rules
+
+log = logging.getLogger(__name__)
 
 
 class Repository(Protocol):
@@ -705,6 +708,15 @@ def sync_alerts(as_of: date | None = None, repo: Repository | None = None, *,
     if last is not None and as_of < last:
         raise ValueError(f"alertes déjà synchronisées au {last} : une synchronisation au {as_of} "
                          "réécrirait l'historique à l'envers")
+    integrity_error: str | None = None
+    if not keep_integrity:
+        from modules.proc_contracts import integrity    # imported here: integrity itself calls service.match_plan
+        try:
+            extra = [*extra, *integrity.integrity_run(as_of, repo).alerts]
+        except Exception as e:  # noqa: BLE001 - an integrity failure never blocks or resolves anything
+            integrity_error = type(e).__name__
+            log.exception("integrity run failed: integrity rows left as they were")
+            keep_integrity = True
     if keep_integrity:
         stored = {k: s for k, s in stored.items() if s.family != "integrity"}
         extra = [a for a in extra if a.family != "integrity"]
@@ -781,7 +793,7 @@ def sync_alerts(as_of: date | None = None, repo: Repository | None = None, *,
     for a in deadline_active:
         by_level[a.level] = by_level.get(a.level, 0) + 1
     return AlertSyncReport(as_of=as_of, active=len(deadline_active), published=published, by_level=by_level,
-                           integrity_active=len(extra), **counts)
+                           integrity_active=len(extra), integrity_error=integrity_error, **counts)
 
 
 STATUS_WORDS = ("active", "to_confirm", "inactive")
@@ -865,6 +877,18 @@ def alerts_changed_on(as_of: date, repo: Repository | None = None, *,
         if row is not None:
             changes.append(AlertChange(alert=alert, action=row.action, at=row.at))
     return sorted(changes, key=lambda c: (SEVERITY[c.alert.level], c.alert.due, c.alert.lot_id))
+
+
+def integrity_view(as_of: date | None = None, repo: Repository | None = None) -> IntegrityView:
+    """Stored integrity rows (unresolved first, then those resolved in the last 30 days) and the coverage computed
+    now. Read only: nothing is written, nothing is sent."""
+    from modules.proc_contracts import integrity
+    as_of = as_of or get_settings().today()
+    repo = repo or repository()
+    since = _day_stamp(as_of - timedelta(days=30))
+    rows = [a for a in list_stored_alerts(family="integrity", repo=repo)
+            if a.status != "resolved" or (a.resolved_at is not None and a.resolved_at >= since)]
+    return IntegrityView(alerts=rows, coverage=integrity.integrity_run(as_of, repo).coverage, as_of=as_of)
 
 
 def alert_family(alert_id: int, repo: Repository | None = None) -> AlertFamily:

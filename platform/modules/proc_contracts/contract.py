@@ -757,6 +757,21 @@ def sync_alerts(as_of: date | None = None) -> AlertSyncReport:
     return service.sync_alerts(as_of)
 
 
+def integrity_alerts(as_of: date | None = None) -> IntegrityView:
+    """The stored integrity signals (unresolved first, then those resolved in the last 30 days) and, per integrity
+    rule, what could and could not be evaluated today (counts only). Read only, decides nothing, never sent to a
+    model. A signal is something for a person to review, not an accusation."""
+    from modules.proc_contracts import service
+    return service.integrity_view(as_of)
+
+
+def alert_family(alert_id: int) -> AlertFamily:
+    """The family of one stored alert ("deadline" or "integrity"). Read only, never sent to a model.
+    Raises AlertNotFound."""
+    from modules.proc_contracts import service
+    return service.alert_family(alert_id)
+
+
 # ---- notifications to AFI staff (#47): internal information, decides nothing (BF18) -------
 class NotificationReport(BaseModel):
     as_of: date
