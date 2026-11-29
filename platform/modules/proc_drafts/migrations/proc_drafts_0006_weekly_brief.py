@@ -1,21 +1,21 @@
-"""The trust gate accepts the Monday brief: `ck_drafts_kind` lists six kinds.
+"""The trust gate accepts the Monday brief: `ck_drafts_kind` lists seven kinds.
 
-The downgrade restores the five-kind check and deletes nothing, so it fails loudly while a weekly brief draft
+The downgrade restores the six-kind check and deletes nothing, so it fails loudly while a weekly brief draft
 exists; those rows must be removed by a person first.
 """
 from alembic import op
 
-revision = "proc_drafts_0005"
-down_revision = "proc_drafts_0004"
+revision = "proc_drafts_0006"
+down_revision = "proc_drafts_0005"
 branch_labels = None
 depends_on = None
 
 SCHEMA = "proc_drafts"
 
 OLD_KINDS = ("kind IN ('reminder_letter', 'penalty_letter', 'opening_checklist', 'opening_minutes', "
-             "'dg_synthesis')")
+             "'dg_synthesis', 'preparation_checklist')")
 NEW_KINDS = ("kind IN ('reminder_letter', 'penalty_letter', 'opening_checklist', 'opening_minutes', "
-             "'dg_synthesis', 'weekly_brief')")
+             "'dg_synthesis', 'preparation_checklist', 'weekly_brief')")
 
 
 def upgrade() -> None:
