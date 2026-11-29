@@ -70,7 +70,7 @@ DALILA_MAP_ROUTES = [
 ]
 DALILA_INSIGHT_ROUTES = [("GET", "/dashboard/dalila"), ("GET", "/dashboard/dalila/phase-two")]
 SAMPLE_PARAMS = {"n": "1", "lot_id": "1.1", "alert_id": "abc", "event_id": "abc", "draft_id": "999", "ref": "S-404",
-                 "text_id": "fictif-x", "article": "1", "item_id": "999", "document_id": "999", "zone_code": "999",
+                 "text_id": "fictif-x", "article": "1", "item_id": "999", "document_id": "999", "zone_code": "999", "synonym_id": "999", "key_id": "abc", "edit_id": "abc",
                  "module": "proc_or"}
 GUARDED = sorted(key for key, rule in POLICY.items() if rule != PUBLIC)
 NON_PUBLIC_NON_ADMIN = [key for key in GUARDED if key[1] not in ("/auth/me", "/auth/logout")]
@@ -248,7 +248,7 @@ _HEALTH = ("inference", "language", "voice", "retrieval", "guards", "identity", 
            "proc_importers", "proc_rules", "proc_legal", "proc_contracts", "proc_or", "proc_drafts",
            "proc_execution", "proc_assistant", "dalila_data", "proc_watch", "dalila_sources",
            "dalila_activities", "dalila_ontology", "dalila_semantic", "dalila_conversation",
-           "dalila_widget", "admin_console")
+           "dalila_widget", "admin_console", "dalila_learning")
 LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("GET", "/"): "public",
     ("GET", "/health"): "public",
@@ -262,6 +262,18 @@ LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("POST", "/dalila/activities/rows/edit"): frozenset({"dalila_admin"}),
     ("POST", "/dalila/activities/rows/reject"): frozenset({"dalila_admin"}),
     ("POST", "/dalila/activities/zone/confirm"): frozenset({"dalila_admin"}),
+    ("GET", "/dalila/learning/synonyms"): frozenset({"dalila_admin", "afi_agent"}),
+    ("POST", "/dalila/learning/synonyms/{synonym_id}/undo"): frozenset({"dalila_admin", "afi_agent"}),
+    ("GET", "/dalila/widget/keys"): frozenset({"dalila_admin", "afi_agent"}),
+    ("POST", "/dalila/widget/keys"): frozenset({"dalila_admin"}),
+    ("POST", "/dalila/widget/keys/{key_id}/revoke"): frozenset({"dalila_admin"}),
+    ("POST", "/dalila/widget/keys/{key_id}/legacy-origin-only"): frozenset({"dalila_admin"}),
+    ("GET", "/dalila/knowledge/edits"): frozenset({"dalila_admin", "afi_agent"}),
+    ("POST", "/dalila/knowledge/edits"): frozenset({"dalila_admin", "afi_agent"}),
+    ("POST", "/dalila/knowledge/edits/{edit_id}/undo"): frozenset({"dalila_admin", "afi_agent"}),
+    ("GET", "/dalila/ontology"): frozenset({"dalila_admin", "afi_agent"}),
+    ("GET", "/dalila/conversation/languages"): frozenset({"dalila_admin", "afi_agent"}),
+    ("GET", "/inference/engines"): frozenset({"dalila_admin", "afi_agent"}),
     ("GET", "/dalila/zones"): frozenset({"dalila_admin", "afi_agent"}),
     ("GET", "/dalila/zones/{zone_code}"): frozenset({"dalila_admin", "afi_agent"}),
     ("GET", "/dalila/zones/{zone_code}/lots"): frozenset({"dalila_admin", "afi_agent"}),
@@ -339,7 +351,7 @@ LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("POST", "/voice/transcribe"): _READ,
     ("GET", "/watch/items"): frozenset({"legal_admin", "director_general", "procurement_officer"}),
     ("POST", "/watch/items/{item_id}/decision"): frozenset({"legal_admin"}),
-    ("GET", "/dalila/sources"): frozenset({"dalila_admin"}),
+    ("GET", "/dalila/sources"): frozenset({"dalila_admin", "afi_agent"}),
     ("GET", "/dalila/sources/runs"): frozenset({"dalila_admin"}),
     ("GET", "/dalila/sources/documents"): frozenset({"dalila_admin"}),
     ("GET", "/dalila/sources/documents/{document_id}"): frozenset({"dalila_admin"}),

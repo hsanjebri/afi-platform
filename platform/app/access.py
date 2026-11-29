@@ -40,6 +40,17 @@ DALILA_INSIGHT_READERS: frozenset[Role] = frozenset({"dalila_admin", "afi_agent"
 # who reads the Dalila Monday brief in the drafts queue (#40): the same readers; proc_drafts filters by kind
 DALILA_BRIEF_READERS: frozenset[Role] = DALILA_INSIGHT_READERS
 
+# who reads the read-only status views of the Dalila admin console (#39): sources, ontology, engines, languages
+DALILA_CONSOLE_READERS: frozenset[Role] = frozenset({"dalila_admin", "afi_agent"})
+# who reads the learning log and undoes a learned synonym (#39): never PUBLIC
+LEARNING_ADMINS: frozenset[Role] = frozenset({"dalila_admin", "afi_agent"})
+
+# who corrects a knowledge entry and undoes a correction (#39): an AFI agent does it without a developer
+KNOWLEDGE_EDITORS: frozenset[Role] = frozenset({"dalila_admin", "afi_agent"})
+# site keys of the public widget (#39): afi_agent reads the list, only dalila_admin issues, revokes or flags a key
+WIDGET_KEY_READERS: frozenset[Role] = frozenset({"dalila_admin", "afi_agent"})
+WIDGET_KEY_ADMINS: frozenset[Role] = frozenset({"dalila_admin"})
+
 # who reads the inference cost view (#23): the platform admin and the Director General; never PUBLIC
 COST_READERS: frozenset[Role] = frozenset({"super_admin", "director_general"})
 
@@ -50,7 +61,7 @@ _HEALTH_MODULES = (
     "proc_execution", "proc_assistant", "dalila_data", "proc_watch",
     "dalila_sources",
     "dalila_activities", "dalila_ontology", "dalila_semantic", "dalila_conversation",
-    "dalila_widget", "admin_console",
+    "dalila_widget", "admin_console", "dalila_learning",
 )
 
 POLICY: dict[tuple[str, str], Rule] = {
@@ -146,11 +157,23 @@ POLICY: dict[tuple[str, str], Rule] = {
     ("POST", "/voice/transcribe"): READ_TENDERS,
     ("GET", "/watch/items"): WATCH_READERS,
     ("POST", "/watch/items/{item_id}/decision"): WATCH_VALIDATORS,
-    ("GET", "/dalila/sources"): SOURCE_REVIEWERS,
+    ("GET", "/dalila/sources"): DALILA_CONSOLE_READERS,  # the list only; runs, documents and decisions stay reviewers
     ("GET", "/dalila/sources/runs"): SOURCE_REVIEWERS,
     ("GET", "/dalila/sources/documents"): SOURCE_REVIEWERS,
     ("GET", "/dalila/sources/documents/{document_id}"): SOURCE_REVIEWERS,
     ("POST", "/dalila/sources/documents/{document_id}/decision"): SOURCE_REVIEWERS,
+    ("GET", "/dalila/learning/synonyms"): LEARNING_ADMINS,
+    ("POST", "/dalila/learning/synonyms/{synonym_id}/undo"): LEARNING_ADMINS,
+    ("GET", "/dalila/widget/keys"): WIDGET_KEY_READERS,
+    ("POST", "/dalila/widget/keys"): WIDGET_KEY_ADMINS,
+    ("POST", "/dalila/widget/keys/{key_id}/revoke"): WIDGET_KEY_ADMINS,
+    ("POST", "/dalila/widget/keys/{key_id}/legacy-origin-only"): WIDGET_KEY_ADMINS,
+    ("GET", "/dalila/knowledge/edits"): KNOWLEDGE_EDITORS,
+    ("POST", "/dalila/knowledge/edits"): KNOWLEDGE_EDITORS,
+    ("POST", "/dalila/knowledge/edits/{edit_id}/undo"): KNOWLEDGE_EDITORS,
+    ("GET", "/dalila/ontology"): DALILA_CONSOLE_READERS,
+    ("GET", "/dalila/conversation/languages"): DALILA_CONSOLE_READERS,
+    ("GET", "/inference/engines"): DALILA_CONSOLE_READERS,
     ("POST", "/assistant/ask"): READ_TENDERS,
     ("POST", "/preparation"): READ_TENDERS,
     ("POST", "/preparation/checklist"): DRAFT_EDITORS,
