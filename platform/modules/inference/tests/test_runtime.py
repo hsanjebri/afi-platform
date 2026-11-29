@@ -29,7 +29,16 @@ def settings(**kw) -> Settings:
 
 
 @pytest.fixture(autouse=True)
-def isolated_default():
+def isolated_default(monkeypatch):
+    # These tests supply their own provider configuration; a developer's shell must not supply the rest.
+    for name in (
+        "LUNAROUTE_BASE_URL", "LUNAROUTE_API_KEY", "OLLAMA_BASE_URL",
+        "ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "OPENAI_BASE_URL", "OPENAI_API_KEY",
+        "INFERENCE_AZURE_SPEECH_REGION", "AZURE_SPEECH_REGION", "INFERENCE_AZURE_SPEECH_KEY",
+        "AZURE_SPEECH_KEY", "INFERENCE_COHERE_API_KEY", "COHERE_API_KEY",
+        "INFERENCE_TAPRA_API_KEY", "TAPRA_API_KEY",
+    ):
+        monkeypatch.delenv(name, raising=False)
     rtmod.reset_runtime()
     yield
     rtmod.reset_runtime()
