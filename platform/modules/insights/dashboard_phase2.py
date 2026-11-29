@@ -67,16 +67,19 @@ def committee_load_from(result: ScheduleResult, settings: ORSettings) -> Committ
                          assumption=_assumption(settings), heading=heading)
 
 
-def load_committee(include_risk: bool) -> tuple[CommitteeLoad | None, str]:
+def load_committee(include_risk: bool, as_of: date) -> tuple[CommitteeLoad | None, str]:
     """The committee chart, or None with its status. A restricted reader never runs the solver."""
     if not include_risk:
         return None, "restricted"
     from modules.proc_or import contract as proc_or
     settings = OR_SETTINGS or ORSettings()
     try:
-        result = proc_or.schedule(ScheduleRequest(settings=settings))
+        result = proc_or.schedule(ScheduleRequest(settings=settings, as_of=as_of))
     except Exception as exc:  # class name only: messages can carry solver internals
         log.warning("committee load not computed: %s", type(exc).__name__)
+        return None, "unavailable"
+    if result.solver_status not in proc_or.SOLVED_STATUSES:
+        log.warning("committee load not computed: solver status %s", result.solver_status)
         return None, "unavailable"
     return committee_load_from(result, settings), "computed"
 
@@ -237,7 +240,7 @@ def rassed_phase_two(filters: DashboardFilters, include_risk: bool,
     lines = execution.penalty_lines(day)
     exposure = execution.exposure(day)
     shelves = execution.list_contracts()
-    committee, status = load_committee(include_risk)
+    committee, status = load_committee(include_risk, day)
     return PhaseTwoCharts(
         as_of=day,
         committee_load=committee,
