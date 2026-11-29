@@ -16,6 +16,22 @@ function splitLine(line: string): [string, string | null] {
   return match ? [match[1], match[2]] : [line, null];
 }
 
+const ISO_DAY = /\b(\d{4})-(\d{2})-(\d{2})\b/g;
+
+/** ISO days written by the API (« J120 le 2026-09-17 ») shown in the reader's locale; the API text stays the source. */
+export function localiseDays(text: string, locale: AppLocale): string {
+  const format = new Intl.DateTimeFormat(locale === "ar" ? "ar-TN" : "fr-FR", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+  return text.replace(ISO_DAY, (whole, y: string, m: string, d: string) => {
+    const day = new Date(Date.UTC(Number(y), Number(m) - 1, Number(d)));
+    return day.getUTCMonth() === Number(m) - 1 && day.getUTCDate() === Number(d) ? format.format(day) : whole;
+  });
+}
+
 /** A briefing reply as final server-rendered text, in the order the API returned it. */
 export function BriefingReply({ view, t, locale }: BriefingReplyProps) {
   if (view.kind === "unavailable") {
@@ -23,7 +39,7 @@ export function BriefingReply({ view, t, locale }: BriefingReplyProps) {
       <section role="alert" lang={locale} data-testid="briefing-unavailable">
         <h2>{t("unavailableTitle")}</h2>
         <p>{t("unavailableBody")}</p>
-        {view.text !== "" ? <p dir="auto">{view.text}</p> : null}
+        {view.text !== "" ? <p dir="auto">{localiseDays(view.text, locale)}</p> : null}
       </section>
     );
   }
@@ -47,7 +63,7 @@ export function BriefingReply({ view, t, locale }: BriefingReplyProps) {
       {groups.map((g, i) =>
         g.type === "paragraph" ? (
           <p key={i} dir="auto">
-            {g.text}
+            {localiseDays(g.text, locale)}
           </p>
         ) : (
           <ul key={i}>
@@ -56,11 +72,11 @@ export function BriefingReply({ view, t, locale }: BriefingReplyProps) {
               return (
                 <li key={j} dir="auto">
                   {rest === null ? (
-                    item
+                    localiseDays(item, locale)
                   ) : (
                     <>
                       <span className="brief-lot">{head}</span>
-                      <span className="brief-line">{rest}</span>
+                      <span className="brief-line">{localiseDays(rest, locale)}</span>
                     </>
                   )}
                 </li>

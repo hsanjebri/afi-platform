@@ -8,7 +8,7 @@ import type { AppLocale } from "@/i18n/routing";
 import { documentHref, QUESTION_MAX, offersSynthesis, suggestionsIf } from "@/lib/briefing";
 import { ask, prepareSynthesis, type AskState, type SynthesisState } from "./actions";
 
-const INITIAL_ASK: AskState = { view: null, error: null, question: "" };
+const INITIAL_ASK: AskState = { view: null, error: null, question: "", asked: null };
 const INITIAL_SYNTHESIS: SynthesisState = { draft: null, error: null };
 
 const SUGGESTION_ICON: Record<string, ConsoleIconName> = {
@@ -78,6 +78,12 @@ export function BriefingForm({
               defaultValue={state.question}
               placeholder={t("placeholder")}
               aria-label={t("questionLabel")}
+              onKeyDown={(event) => {
+                // Enter sends, Shift + Enter goes to the line, like the legal assistant composer.
+                if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+                event.preventDefault();
+                if (!pending) event.currentTarget.form?.requestSubmit();
+              }}
             />
             <button type="submit" className="ack-submit brief-send" disabled={pending}>
               <ConsoleIcon name="send" size={18} />
@@ -108,6 +114,11 @@ export function BriefingForm({
             <ConsoleIcon name="dashboard" size={18} />
             {t("answerTitle")}
           </h3>
+          {state.asked && (
+            <p className="brief-asked">
+              <span className="muted">{t("askedLabel")}</span> <q>{state.asked.kind === "topic" ? t(`suggestions.${state.asked.key}`) : state.asked.text}</q>
+            </p>
+          )}
           <BriefingReply view={view} t={t} locale={locale} />
         </section>
       )}
