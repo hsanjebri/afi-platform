@@ -12,7 +12,7 @@ from modules.proc_contracts.contract import (
     CommitteeSessionRecord, ContractRecord, EntryRejected, EventRejected, LegalReference, LifecycleEvent,
     LocationChange, LocationRejected, LocationStatus, PhaseRejected, PlanItem, PlanLine, PlanLineCheck,
     PlanLinkChange, PlanLinkDecision, PlanLinkRejected, PlanMatch, PlanMatchReport, RecordEntry, RecordedEntry,
-    RecordedEntry, RecordedEvent, StepGap, UnmatchedPlanLine, ReplaceReport, StepConflict, StoredAlert, TenderLocation, TenderLot,
+    RecordedEvent, StepGap, UnmatchedPlanLine, ReplaceReport, StepConflict, StoredAlert, TenderLocation, TenderLot,
     TenderStatus,
 )
 from modules.audit import contract as audit

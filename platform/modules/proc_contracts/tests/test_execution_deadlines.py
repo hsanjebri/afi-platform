@@ -269,3 +269,20 @@ def test_contract_record_carries_deadlines():
 @pytest.mark.parametrize("rule_id", sorted(CLOSERS))
 def test_every_closer_rule_exists_in_the_catalogue(rule_id):
     assert rules.get_deadline(rule_id).id == rule_id
+
+
+@pytest.mark.parametrize("rule_id, trigger_entries, days", [
+    ("works_statement_acceptance", lambda: [rec(statement(D))], 8),
+    ("supplies_services_acceptance", lambda: [rec(ev("delivery", D))], 15),
+    ("payment_refusal_notice", lambda: [rec(acceptance(D, "provisional"))], 15),
+    ("payment_order", lambda: [rec(statement(D)), rec(ev("statement_accepted", D, rec(statement(D))))], 30),
+    ("payment_by_accountant", lambda: [rec(ev("payment_order_received", D))], 15),
+    ("final_settlement_submission", lambda: [rec(acceptance(D, "final"))], 90),
+    ("final_settlement_review", lambda: [rec(ev("settlement_received", D))], 20),
+])
+def test_due_dates_are_literal_calendar_day_counts(rule_id, trigger_entries, days):
+    """Literal expectations, independent of deadline_for: trigger day D, due = D + days calendar days."""
+    start = day(D)
+    d = one(derive(trigger_entries()), rule_id)
+    assert (d.due - start).days == days
+    assert d.due == start + timedelta(days=days)

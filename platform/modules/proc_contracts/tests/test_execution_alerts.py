@@ -160,3 +160,41 @@ def test_lot_alerts_unchanged_for_tender_milestones():
     t = lot(1, "under_evaluation", opening=3 - 121)
     assert [a.milestone for a in service.lot_alerts(t, AS_OF, POLICY)] == ["j120"]
     assert service.execution_alerts(t, [], AS_OF, POLICY) == []
+
+
+def _alert_with_catalogue_rule(tmp_path, monkeypatch, version):
+    """One alert for an open works statement, the art. 101 rule read active from a catalogue copy (version or none)."""
+    data = yaml.safe_load(get_settings().rules_path.read_text(encoding="utf-8"))
+    rule = next(r for r in data["deadlines"] if r["id"] == WORKS)
+    rule["status"] = "active"
+    rule["citation"] = {"text": "decree", "article": "101", **({"version": version} if version else {})}
+    copy = tmp_path / "rules.yaml"
+    copy.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    monkeypatch.setenv("RASSED_RULES_FILE", str(copy))
+    get_settings.cache_clear()
+    real = rules.rules_for_trigger
+
+    def for_trigger(trigger, cat=None):
+        # the confirmation store is not under test: read the copy's rule as confirmed
+        return [r.model_copy(update={"status": "active", "article": "101", "version": version})
+                if r.id == WORKS else r for r in real(trigger, cat)]
+
+    monkeypatch.setattr(rules, "rules_for_trigger", for_trigger)
+    try:
+        repo, _ = setup(on=-5)
+        (a,) = exec_alerts(repo)
+        return a
+    finally:
+        monkeypatch.delenv("RASSED_RULES_FILE", raising=False)
+        get_settings.cache_clear()
+
+
+def test_active_versioned_rule_gives_an_alert_with_a_legal_reference(tmp_path, monkeypatch):
+    a = _alert_with_catalogue_rule(tmp_path, monkeypatch, "v-test")
+    assert a.rule_status == "active"
+    assert (a.legal_reference.article, a.legal_reference.version) == ("101", "v-test")
+
+
+def test_active_rule_without_version_gives_no_legal_reference(tmp_path, monkeypatch):
+    a = _alert_with_catalogue_rule(tmp_path, monkeypatch, None)
+    assert a.rule_status == "active" and a.legal_reference is None
