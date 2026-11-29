@@ -9,7 +9,7 @@ from modules.dalila_conversation.tests.conversation_helpers import DEVICE, stub_
 
 URL = "/dalila/conversation"
 KEYS = {"conversation_id", "step", "text", "language", "tags", "choices", "ranked", "candidates", "outcome", "model_written",
-        "grounding_problems", "simulated"}
+        "grounding_problems", "simulated", "citations", "route"}
 VIEW_KEYS = {"rank", "lot_id", "zone_code", "zone_name_fr", "zone_name_ar", "area", "score", "max_score"}
 AREA_STATE = DialogueState(step="area", governorate_id=10, zone_code=1)
 
@@ -192,3 +192,19 @@ def test_invalid_channel_422(client, raw):
 def test_channel_is_optional_for_an_old_client(client, world_used):
     response = client.post(URL, json={"device_id": DEVICE, "choice": "flow:restart"})
     assert response.status_code == 200
+
+
+def test_a_free_text_answer_carries_its_route_and_citations(client, world_used, monkeypatch):
+    from modules.dalila_conversation import answers
+    from modules.dalila_conversation.tests.free_text_helpers import passage
+    from modules.dalila_semantic import contract as semantic
+
+    monkeypatch.setattr(answers.semantic, "search_knowledge",
+                        lambda q, *, k=5: semantic.KnowledgeResult(status="ok", passages=[passage()], reasons=[]))
+    memory.save(DEVICE, "a" * 32, DialogueState(step="zone", governorate_id=10))
+    response = client.post(URL, json={"device_id": DEVICE, "conversation_id": "a" * 32,
+                                      "text": "quels documents faut-il pour un lot ?", "language": "fr"})
+    body = response.json()
+    assert response.status_code == 200
+    assert (body["route"], body["outcome"]) == ("knowledge", "answered")
+    assert set(body["citations"][0]) == {"document", "page", "quote", "rule_kind", "version", "stale"}
