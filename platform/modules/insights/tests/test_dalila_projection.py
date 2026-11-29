@@ -19,6 +19,8 @@ PAYLOADS = {
     "dalila_conversation.turn_completed": TURN,
     "dalila_conversation.search_completed": SEARCH,
     "dalila_conversation.search_unmet": SEARCH,
+    "dalila_conversation.turn_analysed": {"profile": "company", "intent": "browse_lots", "stage": "comparing",
+                                          "sentiment": "neutral"} | SESSION,
 }
 
 
