@@ -220,6 +220,56 @@
       "byOutcome": "By outcome",
       "partial": "A daily sum may cover only the cells shown.",
       "empty": "No day is shown for this period."
+    },
+    "phaseTwo": {
+      "title": "Journey, language, channel and incentives",
+      "lede": "Four more views, built by code from the same nightly summaries. No figure or rate is produced by a model.",
+      "notPublished": "not published",
+      "notCollected": "not collected",
+      "unavailableTitle": "Phase 2 views are not available",
+      "unavailableBody": "They could not be built. The first four views remain valid.",
+      "journey": {
+        "title": "Visitor journey",
+        "lede": "Sessions that reached each step of the conversation, day by day. In brackets: the share that continued from the previous step on the same day.",
+        "step": "Step",
+        "empty": "No step is published for this period.",
+        "note": "Sessions from one day are never added to those of another day. The continuation rate is shown only if both steps are published.",
+        "steps": {
+          "governorate": "Governorate",
+          "zone": "Zone",
+          "area": "Area",
+          "ranked": "Results",
+          "done": "Completed"
+        }
+      },
+      "language": {
+        "title": "Conversation language",
+        "lede": "Sessions by screen language, day by day.",
+        "language": "Language",
+        "empty": "No language is published for this period.",
+        "note": "The visitor's geographic origin is not collected: this view covers language only.",
+        "codes": {
+          "fr": "French",
+          "ar": "Arabic"
+        }
+      },
+      "channel": {
+        "title": "Arrival channel",
+        "lede": "Sessions by arrival channel (website, widget, mobile), day by day.",
+        "channel": "Channel",
+        "empty": "No channel is published for this period.",
+        "codes": {
+          "web": "Website",
+          "widget": "Widget",
+          "mobile": "Mobile",
+          "unknown": "Unknown channel"
+        }
+      },
+      "incentives": {
+        "title": "Awareness of incentives",
+        "lede": "Share of visitors who saw the investment incentives.",
+        "pending": "No cell is published for this period."
+      }
     }
   },
   "voice": {

@@ -220,6 +220,56 @@
       "byOutcome": "Sonuca göre",
       "partial": "Günlük bir toplam yalnızca gösterilen hücreleri kapsıyor olabilir.",
       "empty": "Bu dönemde gösterilen gün yok."
+    },
+    "phaseTwo": {
+      "title": "Yolculuk, dil, kanal ve teşvikler",
+      "lede": "Aynı gecelik özetlerden kod tarafından oluşturulan dört görünüm daha. Hiçbir rakam veya oran bir model tarafından üretilmez.",
+      "notPublished": "yayımlanmadı",
+      "notCollected": "toplanmadı",
+      "unavailableTitle": "2. aşama görünümleri kullanılamıyor",
+      "unavailableBody": "Oluşturulamadılar. İlk dört görünüm geçerliliğini koruyor.",
+      "journey": {
+        "title": "Ziyaretçi yolculuğu",
+        "lede": "Konuşmanın her adımına ulaşan oturumlar, gün gün. Parantez içinde: aynı gün bir önceki adımdan devam edenlerin payı.",
+        "step": "Adım",
+        "empty": "Bu dönem için yayımlanmış adım yok.",
+        "note": "Bir güne ait oturumlar hiçbir zaman başka bir günün oturumlarıyla toplanmaz. Devam oranı yalnızca iki adım da yayımlanmışsa gösterilir.",
+        "steps": {
+          "governorate": "Vilayet",
+          "zone": "Bölge",
+          "area": "Alan",
+          "ranked": "Sonuçlar",
+          "done": "Tamamlandı"
+        }
+      },
+      "language": {
+        "title": "Konuşma dili",
+        "lede": "Ekran diline göre oturumlar, gün gün.",
+        "language": "Dil",
+        "empty": "Bu dönem için yayımlanmış dil yok.",
+        "note": "Ziyaretçinin coğrafi kökeni toplanmıyor: bu görünüm yalnızca dili kapsar.",
+        "codes": {
+          "fr": "Fransızca",
+          "ar": "Arapça"
+        }
+      },
+      "channel": {
+        "title": "Varış kanalı",
+        "lede": "Varış kanalına (web sitesi, widget, mobil) göre oturumlar, gün gün.",
+        "channel": "Kanal",
+        "empty": "Bu dönem için yayımlanmış kanal yok.",
+        "codes": {
+          "web": "Web sitesi",
+          "widget": "Widget",
+          "mobile": "Mobil",
+          "unknown": "Bilinmeyen kanal"
+        }
+      },
+      "incentives": {
+        "title": "Teşviklerin bilinirliği",
+        "lede": "Yatırım teşviklerini gören ziyaretçilerin payı.",
+        "pending": "Bu dönem için yayımlanmış hücre yok."
+      }
     }
   },
   "voice": {

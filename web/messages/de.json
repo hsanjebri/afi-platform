@@ -220,6 +220,56 @@
       "byOutcome": "Nach Ergebnis",
       "partial": "Eine Tagessumme kann nur die angezeigten Zellen abdecken.",
       "empty": "In diesem Zeitraum wird kein Tag angezeigt."
+    },
+    "phaseTwo": {
+      "title": "Verlauf, Sprache, Kanal und Förderungen",
+      "lede": "Vier weitere Ansichten, vom Code aus denselben nächtlichen Zusammenfassungen erstellt. Keine Zahl und keine Quote stammt von einem Modell.",
+      "notPublished": "nicht veröffentlicht",
+      "notCollected": "nicht erhoben",
+      "unavailableTitle": "Die Ansichten der Phase 2 sind nicht verfügbar",
+      "unavailableBody": "Sie konnten nicht erstellt werden. Die ersten vier Ansichten bleiben gültig.",
+      "journey": {
+        "title": "Verlauf der Besucher",
+        "lede": "Sitzungen, die jeden Schritt des Gesprächs erreicht haben, Tag für Tag. In Klammern: der Anteil, der am selben Tag vom vorherigen Schritt aus weitergemacht hat.",
+        "step": "Schritt",
+        "empty": "Für diesen Zeitraum ist kein Schritt veröffentlicht.",
+        "note": "Sitzungen eines Tages werden nie mit denen eines anderen Tages addiert. Die Fortsetzung wird nur angezeigt, wenn beide Schritte veröffentlicht sind.",
+        "steps": {
+          "governorate": "Gouvernorat",
+          "zone": "Zone",
+          "area": "Fläche",
+          "ranked": "Ergebnisse",
+          "done": "Abgeschlossen"
+        }
+      },
+      "language": {
+        "title": "Sprache des Gesprächs",
+        "lede": "Sitzungen nach Bildschirmsprache, Tag für Tag.",
+        "language": "Sprache",
+        "empty": "Für diesen Zeitraum ist keine Sprache veröffentlicht.",
+        "note": "Die geografische Herkunft der Besucher wird nicht erhoben: Diese Ansicht betrifft nur die Sprache.",
+        "codes": {
+          "fr": "Französisch",
+          "ar": "Arabisch"
+        }
+      },
+      "channel": {
+        "title": "Zugangskanal",
+        "lede": "Sitzungen nach Zugangskanal (Website, Widget, Mobil), Tag für Tag.",
+        "channel": "Kanal",
+        "empty": "Für diesen Zeitraum ist kein Kanal veröffentlicht.",
+        "codes": {
+          "web": "Website",
+          "widget": "Widget",
+          "mobile": "Mobil",
+          "unknown": "Unbekannter Kanal"
+        }
+      },
+      "incentives": {
+        "title": "Bekanntheit der Förderungen",
+        "lede": "Anteil der Besucher, die die Investitionsförderungen gesehen haben.",
+        "pending": "Für diesen Zeitraum ist keine Zelle veröffentlicht."
+      }
     }
   },
   "voice": {
