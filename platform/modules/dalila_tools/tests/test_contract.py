@@ -38,8 +38,16 @@ def test_tool_names_and_count():
     assert set(names) == set(EXPECTED)
     for tool in contract.TOOLS:
         assert (tool.input_model, tool.output_model) == EXPECTED[tool.name]
-        exported = getattr(contract, tool.name)  # contract tracing (#19) wraps it; the descriptor keeps the original
-        assert tool.func is getattr(exported, "__wrapped__", exported)
+        assert tool.func.__name__ == tool.name
+
+
+def test_tool_descriptor_calls_are_traced(monkeypatch):
+    from kernel.telemetry.testing import captured_telemetry
+    monkeypatch.setattr(search, "search_lots", lambda query: "answer")
+    tool = _by_name()["search_lots"]
+    with captured_telemetry() as captured:
+        assert tool.func(zone_code=1) == "answer"
+    assert "dalila_tools.search_lots" in [span.name for span in captured.spans()]
 
 
 def test_every_tool_fits_the_agent_tool_spec():

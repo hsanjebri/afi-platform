@@ -1,5 +1,6 @@
 """Contract tracing at every launch path: a fresh interpreter per entry point and per module command line
 (import or `--help` only, never a command that writes), plus the real-module checks of the iterator and cache cases."""
+import importlib
 import json
 import os
 import subprocess
@@ -7,6 +8,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from pydantic import BaseModel
 
 from kernel.config import InferenceSettings, Settings
 from kernel.telemetry.testing import captured_telemetry
@@ -157,3 +159,40 @@ def test_voice_lru_cache_function_is_wrapped_and_keeps_cache_clear():
     assert function.cache_info().hits >= 1
     function.cache_clear()
     assert function.cache_info().currsize == 0
+
+
+def _held_callables(value, depth=0):
+    """Callables a module-level value holds: itself, its list/tuple/set items, dict values, pydantic field values,
+    one level deep plus nested lists and tuples."""
+    if callable(value) and not isinstance(value, type):
+        yield value
+    if isinstance(value, (list, tuple, set, frozenset)):
+        for item in value:
+            yield from _held_callables(item, depth + 1)
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from _held_callables(item, depth + 1)
+    elif isinstance(value, BaseModel) and depth == 0:
+        for name in type(value).model_fields:
+            yield from _held_callables(getattr(value, name), depth + 1)
+    elif isinstance(value, BaseModel):
+        for name in type(value).model_fields:
+            yield from _held_callables(getattr(value, name), depth + 1)
+
+
+@pytest.mark.parametrize("module", CONTRACT_DIRECTORIES)
+def test_no_contract_value_holds_an_unwrapped_original(module):
+    contract = importlib.import_module(f"modules.{module}.contract")
+    originals = {}
+    for attr, obj in vars(contract).items():
+        original = getattr(obj, "__wrapped__", None)
+        if getattr(obj, "__afi_traced__", False) and original is not None:
+            originals[id(original)] = attr
+    offenders = []
+    for attr, value in vars(contract).items():
+        if attr.startswith("__") or id(value) in originals:
+            continue
+        for held in _held_callables(value):
+            if id(held) in originals:
+                offenders.append(f"{attr} holds the original of {originals[id(held)]}")
+    assert offenders == []
