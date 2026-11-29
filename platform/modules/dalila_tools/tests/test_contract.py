@@ -38,7 +38,8 @@ def test_tool_names_and_count():
     assert set(names) == set(EXPECTED)
     for tool in contract.TOOLS:
         assert (tool.input_model, tool.output_model) == EXPECTED[tool.name]
-        assert tool.func is getattr(contract, tool.name)
+        exported = getattr(contract, tool.name)  # contract tracing (#19) wraps it; the descriptor keeps the original
+        assert tool.func is getattr(exported, "__wrapped__", exported)
 
 
 def test_every_tool_fits_the_agent_tool_spec():
