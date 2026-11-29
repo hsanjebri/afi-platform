@@ -23,6 +23,8 @@ def test_models_reject_extra_fields_and_are_frozen():
         (contract.KnowledgePassage, dict(collection="c", document_id="d", source="s", title="t", excerpt="e",
                                          citation={}, level="public")),
         (contract.KnowledgeResult, dict(status="empty", passages=[], reasons=[])),
+        (contract.KnowledgeSyncReport, dict(status="indexed", version=None, documents=0, deleted=0, held={},
+                                            reason=None)),
         (contract.SyncReport, dict(status="indexed", version=None, concepts=0, documents=0, skipped=0, deleted=0,
                                    reason=None)),
     ]
@@ -59,14 +61,16 @@ def test_contract_functions_delegate_to_service(monkeypatch):
     monkeypatch.setattr(service, "zones_for", lambda features: calls.append(("zones", features)))
     monkeypatch.setattr(service, "search_knowledge", lambda question, k=5: calls.append(("search", question, k)))
     monkeypatch.setattr(service, "sync_concepts", lambda force=False: calls.append(("sync", force)))
+    monkeypatch.setattr(service, "sync_knowledge", lambda force=False: calls.append(("sync_knowledge", force)))
     monkeypatch.setattr(service, "health", lambda: calls.append(("health",)))
     contract.map_concepts("terrain", variety="fr")
     contract.zones_for(["a", "b"])
     contract.search_knowledge("q", k=7)
     contract.sync_concepts(force=True)
+    contract.sync_knowledge(force=True)
     contract.health()
     assert calls == [("map", "terrain", "fr"), ("zones", ["a", "b"]), ("search", "q", 7), ("sync", True),
-                     ("health",)]
+                     ("sync_knowledge", True), ("health",)]
 
 
 def test_errors_carry_only_their_reason():
@@ -80,6 +84,7 @@ def test_errors_carry_only_their_reason():
 def test_knowledge_collections_read_through_sources_contract():
     assert contract.KNOWLEDGE_COLLECTIONS == ("dalila_sources",)
     assert contract.KNOWLEDGE_COLLECTIONS == (sources_contract.COLLECTION,)
+    assert contract.KNOWLEDGE_DOCUMENT_PREFIX == "knowledge/"
 
 
 class _Store:

@@ -17,7 +17,9 @@ from modules.language.contract import VarietyCode
 
 SCHEMA = "dalila_semantic"  # PostgreSQL schema owned by this module
 CONCEPT_COLLECTION = "dalila_concepts"  # retrieval collection holding the concept documents
+DUMP_KNOWLEDGE_COLLECTION = "dalila_knowledge"  # the dump's reviewed knowledge rows, indexed `confidential` (#177)
 KNOWLEDGE_COLLECTIONS: tuple[str, ...] = (dalila_sources.COLLECTION,)
+KNOWLEDGE_DOCUMENT_PREFIX = "knowledge/"  # document id = f"knowledge/{entry.id}"
 DECIDE_TASK = "dalila.concept_decide"
 MAX_TEXT_CHARS = 2000
 MAX_LOOKUPS = 64
@@ -107,6 +109,15 @@ class SyncReport(_Model):
     reason: str | None
 
 
+class KnowledgeSyncReport(_Model):
+    status: Literal["indexed", "up_to_date", "not_imported", "busy", "failed"]
+    version: str | None  # sha256 of [import_run_id, sorted (id, content_sha256)]
+    documents: int
+    deleted: int
+    held: dict[str, int]  # rows left out of the index, by reason (copied from the export, plus refused)
+    reason: str | None  # source_unavailable | redaction_failed | embedding_unavailable | index_unavailable | state_unavailable
+
+
 class SemanticError(Exception):
     """Base error; carries a reason code, never text from data or queries."""
 
@@ -161,6 +172,17 @@ def sync_concepts(*, force: bool = False) -> SyncReport:
     from modules.dalila_semantic import service
 
     return service.sync_concepts(force=force)
+
+
+def sync_knowledge(*, force: bool = False) -> KnowledgeSyncReport:
+    """Index the dump's reviewed, redacted knowledge rows at level `confidential`, withdraw the rows that left it.
+
+    The rows come from `dalila_data.list_knowledge_redacted`, which holds back every row a person has not reviewed.
+    State is written last. Never raises: a failure is a status and a reason code.
+    """
+    from modules.dalila_semantic import service
+
+    return service.sync_knowledge(force=force)
 
 
 def health() -> ModuleHealth:

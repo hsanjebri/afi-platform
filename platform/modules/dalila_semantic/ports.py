@@ -30,6 +30,17 @@ class StateStore(Protocol):
 
 
 @dataclass(frozen=True)
+class KnowledgeSyncPorts:
+    """What the dump-knowledge sync runs on; kept apart from `Ports` so the concept sync and its fakes stay as they are."""
+
+    export: Callable[[], Any]  # dalila_data.list_knowledge_redacted
+    index: Callable[..., Any]  # retrieval.index
+    delete_documents: Callable[..., Any]  # retrieval.delete_documents
+    redact: Callable[[str], str]  # guards.redact_personal_data, text only
+    state: StateStore
+
+
+@dataclass(frozen=True)
 class Ports:
     version: Callable[..., Any]  # dalila_ontology.version
     concepts: Callable[..., Any]  # dalila_ontology.concepts
