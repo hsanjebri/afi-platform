@@ -396,10 +396,15 @@ def _turn(session: VoiceSession, clip: AudioClip, timings: _Timings) -> tuple[La
         notice = "no_voice_for_language"
     elif len(reply.text) > settings.max_reply_chars:
         notice = "too_long_to_speak"
+    elif config.speech_level_from_reply and reply.level not in ("public", "internal"):
+        notice = "not_spoken"  # hands-free (#91): the code that wrote the reply decided it is not to be read aloud
     else:
         began = time.monotonic()
+        # hands-free: the session level covers the audio that came in; the speech models only ever see the reply,
+        # at the level the code granted it after the guards scan. Otherwise the highest of the two.
+        speak_level = reply.level if config.speech_level_from_reply else highest_level([config.level, reply.level])
         try:
-            audio = _speak(settings, reply.text, voice, highest_level([config.level, reply.level]))
+            audio = _speak(settings, reply.text, voice, speak_level)
         except Exception:
             notice = "speech_unavailable"
         timings.tts = _ms(began)
