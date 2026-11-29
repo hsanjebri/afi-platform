@@ -74,6 +74,23 @@ jobs:
       - run: npm test
       - run: npm run build
 
+  mobile:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      # no EAS build here: the Apple and Expo accounts are the owner's and no token is in the repository
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
   images:
     runs-on: ubuntu-latest
     steps:
