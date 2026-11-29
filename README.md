@@ -349,7 +349,7 @@ des charges ne sont pas dans le dépôt. Détails, limites et suites : `platform
 | `RASSED_TENDER_SOURCE` | `db` ou `json` (lecture directe de `data/rassed/clean`) | `db` |
 | `RASSED_DATA_DIR`, `RASSED_RULES_FILE` | emplacements des données Rassed | `data/rassed`, `data/rassed/rules/rules_draft.yaml` |
 | `IDENTITY_SUPERADMIN_EMAIL` | e-mail du premier super administrateur, créé au démarrage s'il n'existe aucun compte `super_admin` (vide = pas de création) | vide |
-| `IDENTITY_SUPERADMIN_PASSWORD` | mot de passe de ce compte (12 caractères au moins) ; jamais versionné, ignoré si le compte existe déjà | vide |
+| `IDENTITY_SUPERADMIN_PASSWORD` | mot de passe de ce compte (12 caractères au moins, vérifié seulement à la création) ; jamais versionné, ignoré (même sa longueur) si un compte `super_admin` existe déjà ; l'e-mail est vérifié d'abord, puis la base est lue avant le mot de passe : une base indisponible ou non migrée empêche le démarrage avec sa propre erreur | vide |
 | `IDENTITY_SUPERADMIN_NAME` | nom affiché du premier super administrateur | `Super administrateur` |
 | `IDENTITY_SESSION_TTL_HOURS` | durée de vie absolue d'une session, en heures (1 à 168) | `12` |
 | `IDENTITY_INVITE_TTL_HOURS` | durée de validité d'une invitation, en heures (1 à 720) | `72` |

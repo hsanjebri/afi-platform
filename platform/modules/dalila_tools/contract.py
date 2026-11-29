@@ -41,7 +41,7 @@ __all__ = [
     "LotSearchInput", "LotGroupInput", "ZoneProximityInput", "LotProximityInput", "RankingInput",
     "ZoneSheetInput", "LotSheetInput", "ProjectProfileInput", "ToolDescriptor",
     "search_lots", "group_lots", "zone_proximity", "lot_proximity", "rank_lots", "zone_sheet", "lot_sheet",
-    "check_incentives", "qualify_project", "amenity_kinds", "service_categories", "TOOLS",
+    "check_incentives", "qualify_project", "amenity_kinds", "service_categories", "incentive_sectors", "TOOLS",
     "use_reads",
     "zone_markers", "zone_map", "zone_lots", "lot_detail",
     "GovernorateName", "governorate_names",
@@ -167,6 +167,10 @@ def zone_lots(*, zone_code: int) -> ZoneLots:
 def lot_detail(*, lot_id: int) -> LotDetail:
     """One lot on the map: its sheet and the recorded distances of its zone (never measured from the lot)."""
     return map_views.lot_detail(lot_id)
+def incentive_sectors() -> tuple[str, ...]:
+    """Sector slugs of the catalogue, in file order (a copy). The agent maps the promoter's words to one of these
+    slugs when it prepares the project profile; a sector outside this list is answered as undetermined."""
+    return tuple(catalogue.current()[0].sectors)
 
 
 def _late(original):
@@ -219,11 +223,13 @@ TOOLS: tuple[ToolDescriptor, ...] = (
     ToolDescriptor(
         name="check_incentives",
         description="Check a project profile against the written incentive catalogue. Answers that no written "
-                    "source exists while the catalogue is empty.",
+                    "source exists while no cited entry exists. Entries marked to_confirm are not rules. "
+                    "investment_amount is in Tunisian dinars (TND).",
         input_model=ProjectProfileInput, output_model=CatalogueResult, func=_late(check_incentives)),
     ToolDescriptor(
         name="qualify_project",
-        description="Check a project profile against the written qualification catalogue. Answers that no "
-                    "written source exists while the catalogue is empty.",
+        description="Check a project profile against the written qualification catalogue. Answers that no written "
+                    "source exists while no cited entry exists. Entries marked to_confirm are not rules. "
+                    "investment_amount is in Tunisian dinars (TND).",
         input_model=ProjectProfileInput, output_model=CatalogueResult, func=_late(qualify_project)),
 )

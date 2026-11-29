@@ -7,8 +7,8 @@ from kernel.events import Event, bus
 from kernel.health import ModuleHealth
 from modules.proc_contracts.contract import (
     EVENT_ORDER, SCHEMA, SEVERITY, STEPS, Alert, AlertChange, AlertHistoryEntry, AlertLevel, AlertNotFound, AlertRejected, AlertStatus,
-    AlertSyncReport, AuditRepairReport, EventRejected, LegalReference, LifecycleEvent, LocationChange, LocationRejected,
-    LocationStatus, PlanItem, PlanLinkChange, PlanLinkDecision, PlanLinkRejected, PlanMatch, PlanMatchReport,
+    AlertSyncReport, AuditRepairReport, Bid, BidRecord, CommitteeSession, CommitteeSessionRecord, EventRejected, LegalReference, LifecycleEvent, LocationChange, LocationRejected,
+    LocationStatus, PhaseRejected, PlanItem, PlanLinkChange, PlanLinkDecision, PlanLinkRejected, PlanMatch, PlanMatchReport,
     RecordedEvent, StepGap, UnmatchedPlanLine, ReplaceReport, StepConflict, StoredAlert, TenderLocation, TenderLot,
     TenderStatus,
 )
@@ -39,6 +39,10 @@ class Repository(Protocol):
     def add_location(self, location: TenderLocation) -> TenderLocation: ...
     def list_plan_links(self) -> list[PlanLinkDecision]: ...
     def add_plan_link(self, decision: PlanLinkDecision) -> PlanLinkDecision: ...
+    def add_bid(self, bid: Bid) -> Bid: ...
+    def list_bids(self, lot_id: str) -> list[Bid]: ...
+    def add_committee_session(self, session: CommitteeSession) -> CommitteeSession: ...
+    def list_committee_sessions(self, lot_id: str | None = None) -> list[CommitteeSession]: ...
 
 
 def repository() -> Repository:
@@ -243,6 +247,75 @@ def record_event(event: LifecycleEvent, as_of: date | None = None,
 
 def list_events(lot_id: str | None = None, repo: Repository | None = None) -> list[RecordedEvent]:
     return (repo or repository()).list_events(lot_id)
+
+
+# ---- bids and committee sessions (#68) ---------------------------------------------
+def _check_phase_request(confirmed: bool, recorded_by: str, on: date, as_of: date, what: str) -> str:
+    """Checks that need no data: run before touching the store. Returns the stripped name of the person."""
+    if not confirmed:
+        raise PhaseRejected("confirmation humaine requise (BF18) : confirmed doit valoir true")
+    who = recorded_by.strip()
+    if not who:
+        raise PhaseRejected("recorded_by est obligatoire : qui confirme cet enregistrement ?")
+    if on > as_of:
+        raise PhaseRejected(f"date future ({on}) : la {what} ne peut pas être dans le futur")
+    return who
+
+
+def _known_lots(repo: Repository) -> dict[str, TenderLot]:
+    return {t.id: t for t in repo.list_lots()}
+
+
+def record_bid(record: BidRecord, as_of: date | None = None, repo: Repository | None = None, *,
+               session: SessionRef | None = None, actor_kind: ActorKind = "user",
+               now: datetime | None = None) -> Bid:
+    """Human action (BF18): stores one offer, then writes an audit entry that holds no offer data."""
+    as_of = as_of or get_settings().today()
+    who = _check_phase_request(record.confirmed, record.recorded_by, record.received_on, as_of, "date de réception")
+    repo = repo or repository()
+    lot = _known_lots(repo).get(record.lot_id)
+    if lot is None:
+        raise PhaseRejected(f"lot inconnu : {record.lot_id}")
+    if lot.opening is None:
+        raise PhaseRejected(f"la date d'ouverture de {lot.id} n'est pas enregistrée : "
+                            "une offre se reçoit avant l'ouverture des plis")
+    if record.received_on > lot.opening.date():
+        raise PhaseRejected(f"offre reçue le {record.received_on}, après l'ouverture du {lot.opening.date()}")
+    row = Bid(lot_id=lot.id, bidder_ref=record.bidder_ref, received_on=record.received_on,
+              amount_tnd=record.amount_tnd, recorded_by=who, recorded_at=now or datetime.now(UTC),
+              note=(record.note or "").strip() or None)
+    saved = repo.add_bid(row)                       # ReadOnlyStore on the JSON store
+    audit_trail.write(audit_trail.bid_event(saved, actor_kind))
+    return saved
+
+
+def list_bids(lot_id: str, repo: Repository | None = None) -> list[Bid]:
+    return sorted((repo or repository()).list_bids(lot_id), key=lambda b: b.id or 0)
+
+
+def record_committee_session(record: CommitteeSessionRecord, as_of: date | None = None,
+                             repo: Repository | None = None, *, session: SessionRef | None = None,
+                             actor_kind: ActorKind = "user", now: datetime | None = None) -> CommitteeSession:
+    """Human action (BF18): stores one committee session, then writes its audit entry."""
+    as_of = as_of or get_settings().today()
+    who = _check_phase_request(record.confirmed, record.recorded_by, record.held_on, as_of, "date de la séance")
+    repo = repo or repository()
+    known = _known_lots(repo)
+    unknown = [i for i in record.lot_ids if i not in known]
+    if unknown:
+        raise PhaseRejected("lot inconnu : " + ", ".join(unknown))
+    if any((s.body, s.number) == (record.body, record.number) for s in repo.list_committee_sessions()):
+        raise PhaseRejected(f"la séance {record.number} de cet organe est déjà enregistrée")
+    row = CommitteeSession(body=record.body, number=record.number, held_on=record.held_on,
+                           lot_ids=list(record.lot_ids), recorded_by=who, recorded_at=now or datetime.now(UTC),
+                           note=(record.note or "").strip() or None)
+    saved = repo.add_committee_session(row)         # ReadOnlyStore on the JSON store
+    audit_trail.write(audit_trail.committee_session_event(saved, actor_kind))
+    return saved
+
+
+def list_committee_sessions(lot_id: str | None = None, repo: Repository | None = None) -> list[CommitteeSession]:
+    return sorted((repo or repository()).list_committee_sessions(lot_id), key=lambda s: s.id or 0)
 
 
 # ---- tender location (#51) ---------------------------------------------------------

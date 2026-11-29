@@ -17,7 +17,7 @@ from modules.inference import contract as inference
 from modules.language import contract as language_module
 from modules.language.contract import LanguageCode
 from modules.voice import notices
-from modules.voice.audio import SPEECH_RATES, duration_ms, pcm_to_wav, wav_to_pcm
+from modules.voice.audio import SPEECH_RATES, duration_ms, pcm_to_wav, utterance_refusal, wav_to_pcm
 from modules.voice.contract import (
     PushToTalkReply,
     UnsupportedAudio,
@@ -345,12 +345,13 @@ def _turn(session: VoiceSession, clip: AudioClip, timings: _Timings) -> tuple[La
             _send_notice(session, code, language, still_open)
         return _Stop(outcome, language)
 
-    if clip.sample_rate not in SPEECH_RATES or len(clip.pcm) % 2:
-        raise refuse("unsupported_audio", "unsupported_audio")
-    if clip.duration_ms > settings.max_utterance_s * 1000:
-        raise refuse("too_long", "too_long")
-    if clip.duration_ms <= 0:
+    refusal = utterance_refusal(clip.pcm, clip.sample_rate, settings.max_utterance_s)
+    if refusal == "empty_audio":
         raise refuse(None, "empty_audio")
+    if refusal == "too_long":
+        raise refuse("too_long", "too_long")
+    if refusal == "unsupported_audio":
+        raise refuse("unsupported_audio", "unsupported_audio")
 
     began = time.monotonic()
     try:

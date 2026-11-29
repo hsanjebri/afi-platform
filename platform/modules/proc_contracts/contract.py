@@ -1,9 +1,10 @@
 """proc_contracts public contract: tender lots, annual plan items, life-cycle events, alerts."""
 from collections.abc import Sequence
 from datetime import date, datetime
+from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from kernel.health import ModuleHealth
 from modules.audit.contract import ActorKind
@@ -248,6 +249,100 @@ def location_history(n: int) -> list[TenderLocation]:
     """Every validation of tender n, oldest first (empty when never validated)."""
     from modules.proc_contracts import service
     return service.location_history(n)
+
+
+# ---- the nine phases of the specification (#68) ---------------------------------
+# Planning (plan_items) and the award chain (STEPS, lifecycle_events) are upstream and already stored. The nine
+# phases are the offers and the committee sessions (here), then the seven phases of the contract's life, which
+# proc_execution owns (its contract.POST_AWARD_PHASES).
+SPEC_PHASES = ("bids", "committee_sessions", "contract", "service_orders", "payment_statements",
+               "amendments", "acceptances", "guarantees", "final_settlement")
+PRE_AWARD_PHASES: dict[str, str] = {"bids": "bids", "committee_sessions": "committee_sessions"}   # phase -> table
+BIDDER_REF_PATTERN = r"^[A-Za-z0-9._-]{1,32}$"   # an opaque offer code: never a company or person name, CIN or RNE
+MAX_PHASE_NOTE_LENGTH = 2000
+CommitteeBody = Literal["opening", "evaluation", "purchasing", "markets_commission", "board"]
+
+
+class PhaseRejected(ValueError):
+    """The record breaks a rule (not confirmed, future date, unknown lot...). French message, nothing was written."""
+
+
+class BidRecord(BaseModel):
+    """What a person submits for one offer received on a lot. The agent prepares, a human decides (BF18)."""
+    lot_id: str
+    bidder_ref: str = Field(pattern=BIDDER_REF_PATTERN)
+    received_on: date
+    amount_tnd: Decimal | None = Field(None, gt=0, max_digits=14, decimal_places=3)
+    recorded_by: str
+    confirmed: bool = False          # must be True
+    note: str | None = Field(None, max_length=MAX_PHASE_NOTE_LENGTH)
+
+
+class Bid(BaseModel):
+    """A stored offer. Confidential by nature: it is never read by an agent or sent to a model."""
+    id: int | None = None
+    lot_id: str
+    bidder_ref: str
+    received_on: date
+    amount_tnd: Decimal | None
+    recorded_by: str
+    recorded_at: datetime
+    note: str | None
+    confidential: Literal[True] = True
+
+
+class CommitteeSessionRecord(BaseModel):
+    """What a person submits for one session of a committee (opening, evaluation, purchasing, markets, board)."""
+    body: CommitteeBody
+    number: str = Field(min_length=1, max_length=64)
+    held_on: date
+    lot_ids: list[str] = Field(min_length=1)
+    recorded_by: str
+    confirmed: bool = False          # must be True
+    note: str | None = Field(None, max_length=MAX_PHASE_NOTE_LENGTH)
+
+
+class CommitteeSession(BaseModel):
+    id: int | None = None
+    body: CommitteeBody
+    number: str
+    held_on: date
+    lot_ids: list[str]
+    recorded_by: str
+    recorded_at: datetime
+    note: str | None
+
+
+def record_bid(record: BidRecord, *, session: SessionRef | None = None, actor_kind: ActorKind = "user") -> Bid:
+    """Store one offer received on a lot, confirmed by a named person, with an audit entry that carries no
+    offer data. Raises PhaseRejected or ReadOnlyStore."""
+    from modules.proc_contracts import service
+    return service.record_bid(record, session=session, actor_kind=actor_kind)
+
+
+def list_bids(lot_id: str) -> list[Bid]:
+    """The offers of one lot, oldest first. `lot_id` is required: there is no listing of every offer."""
+    from modules.proc_contracts import service
+    return service.list_bids(lot_id)
+
+
+def record_committee_session(record: CommitteeSessionRecord, *, session: SessionRef | None = None,
+                             actor_kind: ActorKind = "user") -> CommitteeSession:
+    """Store one committee session with the lots it examined. Raises PhaseRejected or ReadOnlyStore."""
+    from modules.proc_contracts import service
+    return service.record_committee_session(record, session=session, actor_kind=actor_kind)
+
+
+def list_committee_sessions(lot_id: str | None = None) -> list[CommitteeSession]:
+    """Sessions oldest first, only those that examined `lot_id` when it is given."""
+    from modules.proc_contracts import service
+    return service.list_committee_sessions(lot_id)
+
+
+def phase_tables() -> dict[str, str]:
+    """{phase: "proc_contracts.<table>"} for the phases this module owns, read from the declared tables."""
+    from modules.proc_contracts.adapters import sql
+    return {phase: sql.metadata.tables[f"{SCHEMA}.{table}"].fullname for phase, table in PRE_AWARD_PHASES.items()}
 
 
 # ---- annual plan vs tracking table (#52) --------------------------------------

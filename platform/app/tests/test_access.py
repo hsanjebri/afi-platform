@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from app.access import ANY_SESSION, POLICY, PUBLIC, _inner_routes, api_routes, enforce_access
 from app.api import MODULES, app
 from modules.identity import contract
-from modules.identity.contract import ROLES, SESSION_COOKIE, SeedRefused
+from modules.identity.contract import MIN_PASSWORD_LENGTH, ROLES, SESSION_COOKIE, SeedRefused
 from modules.identity.settings import get_identity_settings
 from modules.identity.testing import DEFAULT_PASSWORD, add_account, sign_in, signed_in_client, use_memory_identity
 
@@ -160,6 +160,35 @@ def test_startup_seeds_super_admin(monkeypatch):
     assert sum("super_admin" in rec.user.roles for rec in repo._users.values()) == 1
 
 
+def test_startup_proceeds_with_weak_password_when_super_admin_exists(monkeypatch):
+    repo = use_memory_identity(monkeypatch)
+    monkeypatch.setenv("IDENTITY_SUPERADMIN_EMAIL", "root@example.test")
+    monkeypatch.setenv("IDENTITY_SUPERADMIN_PASSWORD", DEFAULT_PASSWORD)
+    get_identity_settings.cache_clear()
+    with TestClient(app, base_url="https://testserver"):
+        pass
+    monkeypatch.setenv("IDENTITY_SUPERADMIN_PASSWORD", "x" * (MIN_PASSWORD_LENGTH - 1))
+    get_identity_settings.cache_clear()
+    with TestClient(app, base_url="https://testserver") as client:
+        assert client.get("/health").status_code == 200
+        sign_in(client, "root@example.test", DEFAULT_PASSWORD)
+        assert client.get("/auth/me").json()["roles"] == ["super_admin"]
+    assert sum("super_admin" in rec.user.roles for rec in repo._users.values()) == 1
+
+
+def test_startup_refuses_weak_password_without_super_admin(monkeypatch):
+    repo = use_memory_identity(monkeypatch)
+    weak = "x" * (MIN_PASSWORD_LENGTH - 1)
+    monkeypatch.setenv("IDENTITY_SUPERADMIN_EMAIL", "root@example.test")
+    monkeypatch.setenv("IDENTITY_SUPERADMIN_PASSWORD", weak)
+    get_identity_settings.cache_clear()
+    with pytest.raises(SeedRefused) as exc:
+        with TestClient(app):
+            pass
+    assert weak not in str(exc.value)
+    assert not repo._users
+
+
 def test_startup_without_configuration_starts(monkeypatch, caplog):
     def boom(*a, **k):
         raise AssertionError("repository touched")
@@ -280,6 +309,7 @@ LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("OPTIONS", "/dalila/widget/ask"): "public",
     ("POST", "/carte/chatbot"): "public",
     ("OPTIONS", "/carte/chatbot"): "public",
+    ("POST", "/voice/turns"): frozenset({"director_general"}),
 }
 LITERAL_ROLE_ROUTES = [
     key for key, rule in sorted(LITERAL_MATRIX.items()) if isinstance(rule, frozenset) and key[1] != "/admin/invitations"
@@ -288,7 +318,7 @@ LITERAL_ROLE_ROUTES = [
 
 def test_literal_matrix_equals_policy():
     assert set(ROLES) == _ALL_BUSINESS | {"super_admin"}
-    assert len(LITERAL_MATRIX) == len(POLICY) == 99 + 5 + 1 + 2 + 1  # main (#30, #198) + dalila widget (5) + voice push to talk (#61) + Dalila by voice (#34): 2 + dalila study (#42): 1 public route
+    assert len(LITERAL_MATRIX) == len(POLICY) == 99 + 5 + 1 + 2 + 1 + 1  # main (#30, #198) + dalila widget (5) + voice push to talk (#61) + Dalila by voice (#34): 2 + dalila study (#42): 1 public route + push-to-talk turn of the DG (#61): /voice/turns
     assert set(LITERAL_MATRIX) == set(POLICY)
     for key, expected in LITERAL_MATRIX.items():
         assert POLICY[key] == expected, key

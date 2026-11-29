@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 
 from modules.audit import contract as audit
 from modules.proc_contracts.contract import (
-    AlertHistoryEntry, PlanLinkDecision, RecordedEvent, StoredAlert, TenderLocation,
+    AlertHistoryEntry, Bid, CommitteeSession, PlanLinkDecision, RecordedEvent, StoredAlert, TenderLocation,
 )
 
 logger = logging.getLogger(__name__)
@@ -42,6 +42,14 @@ def location_key(location_id: int) -> str:
 
 def plan_link_key(decision_id: int) -> str:
     return f"proc_contracts.plan_link_decided:{decision_id}"
+
+
+def bid_key(bid_id: int) -> str:
+    return f"proc_contracts.bid_recorded:{bid_id}"
+
+
+def committee_session_key(session_id: int) -> str:
+    return f"proc_contracts.committee_session_recorded:{session_id}"
 
 
 def _utc(moment: datetime) -> datetime:
@@ -125,6 +133,30 @@ def plan_link_event(d: PlanLinkDecision) -> audit.AuditEvent:
                                       inputs={"tender": d.n}, output={"proposed_plan_n": d.proposed_plan_n}),
         validation=audit.Validation(by=d.decided_by, at=at, decision="confirmed"),
         details={"decision_id": d.id, "plan_n": d.plan_n, "has_note": bool(d.note)})
+
+
+def bid_event(bid: Bid, actor_kind: audit.ActorKind = "user") -> audit.AuditEvent:
+    """A person recorded an offer received on a lot (#68). The offer itself is confidential: the entry holds the
+    row id and the lot, never the offer code or the amount."""
+    at = _utc(bid.recorded_at)
+    return audit.AuditEvent(
+        dedupe_key=bid_key(bid.id), at=at, actor=bid.recorded_by, actor_kind=actor_kind, module=MODULE,
+        action="proc_contracts.bid_recorded", target=f"lot:{bid.lot_id}",
+        sources=[audit.SourceRef(kind="record", ref=f"lot:{bid.lot_id}")],
+        validation=audit.Validation(by=bid.recorded_by, at=at, decision="confirmed"),
+        details={"bid_id": bid.id, "received_on": bid.received_on.isoformat(), "has_note": bool(bid.note)})
+
+
+def committee_session_event(row: CommitteeSession, actor_kind: audit.ActorKind = "user") -> audit.AuditEvent:
+    """A person recorded a committee session (#68)."""
+    at = _utc(row.recorded_at)
+    return audit.AuditEvent(
+        dedupe_key=committee_session_key(row.id), at=at, actor=row.recorded_by, actor_kind=actor_kind, module=MODULE,
+        action="proc_contracts.committee_session_recorded", target=f"committee:{row.body}:{row.number}",
+        sources=[audit.SourceRef(kind="record", ref=f"lot:{lot_id}") for lot_id in row.lot_ids],
+        validation=audit.Validation(by=row.recorded_by, at=at, decision="confirmed"),
+        details={"session_id": row.id, "body": row.body, "held_on": row.held_on.isoformat(),
+                 "lots": len(row.lot_ids), "has_note": bool(row.note)})
 
 
 def write(event: audit.AuditEvent) -> audit.AuditEvent:

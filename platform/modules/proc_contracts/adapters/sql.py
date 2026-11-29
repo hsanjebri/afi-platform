@@ -4,16 +4,16 @@ from contextlib import contextmanager
 
 import psycopg.errors
 from sqlalchemy import (
-    JSON, Boolean, Column, Date, DateTime, Engine, Float, ForeignKey, Integer, MetaData, String, Table, Text,
-    delete, insert, select, update,
+    JSON, BigInteger, Boolean, Column, Date, DateTime, Engine, Float, ForeignKey, Identity, Index, Integer, MetaData,
+    Numeric, String, Table, Text, delete, insert, select, update,
 )
-from sqlalchemy.exc import ProgrammingError
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.exc import IntegrityError, ProgrammingError
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 
 from kernel.db import get_engine
 from modules.proc_contracts.contract import (
-    SCHEMA, AlertHistoryEntry, EventRejected, PlanItem, PlanLinkDecision, RecordedEvent, StoredAlert, TenderLocation,
-    TenderLot,
+    SCHEMA, AlertHistoryEntry, Bid, CommitteeSession, EventRejected, PhaseRejected, PlanItem, PlanLinkDecision,
+    RecordedEvent, StoredAlert, TenderLocation, TenderLot,
 )
 
 metadata = MetaData(schema=SCHEMA)
@@ -138,6 +138,34 @@ plan_links = Table(
     Column("decided_by", Text, nullable=False),
     Column("decided_at", DateTime(timezone=True), nullable=False),
     Column("note", Text),
+)
+
+
+# the two phases before the award (#68), append-only: a re-import of the tracking sheet never touches them
+bids = Table(
+    "bids", metadata,
+    Column("id", BigInteger, Identity(always=True), primary_key=True),
+    Column("lot_id", Text, nullable=False),
+    Column("bidder_ref", Text, nullable=False),          # an opaque offer code, never a name, CIN or RNE
+    Column("received_on", Date, nullable=False),
+    Column("amount_tnd", Numeric(14, 3)),
+    Column("recorded_by", Text, nullable=False),
+    Column("recorded_at", DateTime(timezone=True), nullable=False),
+    Column("note", Text),
+    Index("ix_proc_contracts_bids_lot_id", "lot_id"),
+)
+
+committee_sessions = Table(
+    "committee_sessions", metadata,
+    Column("id", BigInteger, Identity(always=True), primary_key=True),
+    Column("body", Text, nullable=False),
+    Column("number", Text, nullable=False),
+    Column("held_on", Date, nullable=False),
+    Column("lot_ids", ARRAY(Text), nullable=False),
+    Column("recorded_by", Text, nullable=False),
+    Column("recorded_at", DateTime(timezone=True), nullable=False),
+    Column("note", Text),
+    Index("ux_proc_contracts_committee_sessions_body_number", "body", "number", unique=True),
 )
 
 
@@ -281,3 +309,33 @@ class SqlRepository:
             new_id = conn.execute(insert(plan_links).values(**decision.model_dump(exclude={"id"}))
                                   .returning(plan_links.c.id)).scalar_one()
         return decision.model_copy(update={"id": new_id})
+
+    # ---- bids and committee sessions (#68): append-only ----
+    def add_bid(self, bid: Bid) -> Bid:
+        values = bid.model_dump(exclude={"id", "confidential"})
+        with _migrated(), self.engine.begin() as conn:
+            new_id = conn.execute(insert(bids).values(**values).returning(bids.c.id)).scalar_one()
+        return bid.model_copy(update={"id": new_id})
+
+    def list_bids(self, lot_id: str) -> list[Bid]:
+        q = select(bids).where(bids.c.lot_id == lot_id).order_by(bids.c.id)
+        with _migrated(), self.engine.connect() as conn:
+            return [Bid(**r) for r in conn.execute(q).mappings()]
+
+    def add_committee_session(self, session: CommitteeSession) -> CommitteeSession:
+        try:
+            with _migrated(), self.engine.begin() as conn:
+                new_id = conn.execute(insert(committee_sessions).values(**session.model_dump(exclude={"id"}))
+                                      .returning(committee_sessions.c.id)).scalar_one()
+        except IntegrityError as exc:       # the unique index: another person recorded this session first
+            if isinstance(exc.orig, psycopg.errors.UniqueViolation):
+                raise PhaseRejected(f"la séance {session.number} de cet organe est déjà enregistrée") from None
+            raise
+        return session.model_copy(update={"id": new_id})
+
+    def list_committee_sessions(self, lot_id: str | None = None) -> list[CommitteeSession]:
+        q = select(committee_sessions).order_by(committee_sessions.c.id)
+        if lot_id is not None:
+            q = q.where(committee_sessions.c.lot_ids.contains([lot_id]))
+        with _migrated(), self.engine.connect() as conn:
+            return [CommitteeSession(**r) for r in conn.execute(q).mappings()]

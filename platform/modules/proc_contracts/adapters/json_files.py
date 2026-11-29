@@ -4,8 +4,8 @@ from pathlib import Path
 
 from kernel.config import get_settings
 from modules.proc_contracts.contract import (
-    AlertHistoryEntry, PlanItem, PlanLinkDecision, ReadOnlyStore, RecordedEvent, StoredAlert, TenderLocation,
-    TenderLot,
+    AlertHistoryEntry, Bid, CommitteeSession, PlanItem, PlanLinkDecision, ReadOnlyStore, RecordedEvent, StoredAlert,
+    TenderLocation, TenderLot,
 )
 
 
@@ -69,3 +69,18 @@ class JsonRepository:
     def add_plan_link(self, decision: PlanLinkDecision) -> PlanLinkDecision:
         raise ReadOnlyStore("RASSED_TENDER_SOURCE=json est en lecture seule : "
                             "décider d'un lien avec le plan avec la base (RASSED_TENDER_SOURCE=db)")
+
+    # ---- bids and committee sessions: nothing is recorded without a database ----
+    def add_bid(self, bid: Bid) -> Bid:
+        raise ReadOnlyStore("RASSED_TENDER_SOURCE=json est en lecture seule : "
+                            "enregistrer une offre avec la base (RASSED_TENDER_SOURCE=db)")
+
+    def list_bids(self, lot_id: str) -> list[Bid]:
+        return []
+
+    def add_committee_session(self, session: CommitteeSession) -> CommitteeSession:
+        raise ReadOnlyStore("RASSED_TENDER_SOURCE=json est en lecture seule : "
+                            "enregistrer une séance avec la base (RASSED_TENDER_SOURCE=db)")
+
+    def list_committee_sessions(self, lot_id: str | None = None) -> list[CommitteeSession]:
+        return []
