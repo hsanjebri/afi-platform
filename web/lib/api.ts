@@ -118,3 +118,30 @@ export async function apiDownload(path: string): Promise<Response | null> {
     return null;
   }
 }
+
+
+/**
+ * POST raw bytes (a voice clip) to the platform API on the server, with extra headers, and read a JSON answer.
+ * A refusal comes back as its status; status 0 means the API could not be reached.
+ */
+export async function apiPostBytes<T>(
+  path: string,
+  body: ArrayBuffer,
+  contentType: string,
+  extra: Record<string, string> = {},
+): Promise<PostResult<T>> {
+  const { url, headers } = await target(path);
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: "POST",
+      cache: "no-store",
+      headers: { ...extra, ...headers, "content-type": contentType },
+      body,
+    });
+  } catch {
+    return { ok: false, status: 0 };
+  }
+  if (!res.ok) return { ok: false, status: res.status };
+  return { ok: true, data: (await res.json()) as T };
+}
