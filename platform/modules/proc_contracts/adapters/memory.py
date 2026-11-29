@@ -2,8 +2,8 @@
 from collections.abc import Iterable
 
 from modules.proc_contracts.contract import (
-    AlertHistoryEntry, Bid, CommitteeSession, PhaseRejected, PlanItem, PlanLinkDecision, RecordedEvent, StoredAlert,
-    TenderLocation, TenderLot,
+    AlertHistoryEntry, Bid, CommitteeSession, PhaseRejected, PlanItem, PlanLinkDecision, RecordedEntry, RecordedEvent,
+    StoredAlert, TenderLocation, TenderLot,
 )
 
 
@@ -18,6 +18,7 @@ class InMemoryRepository:
         self.plan_links: list[PlanLinkDecision] = []
         self.bids: list[Bid] = []
         self.sessions: list[CommitteeSession] = []
+        self.entries: list[RecordedEntry] = []
 
     def list_lots(self) -> list[TenderLot]:
         return list(self.lots.values())
@@ -118,3 +119,11 @@ class InMemoryRepository:
 
     def list_committee_sessions(self, lot_id: str | None = None) -> list[CommitteeSession]:
         return [s for s in self.sessions if lot_id is None or lot_id in s.lot_ids]
+    # ---- contract record entries (#56): append-only, a re-import never touches them ----
+    def list_entries(self, lot_id: str | None = None) -> list[RecordedEntry]:
+        return [e for e in self.entries if lot_id is None or e.entry.lot_id == lot_id]
+
+    def add_entry(self, entry: RecordedEntry) -> RecordedEntry:
+        saved = entry.model_copy(update={"id": len(self.entries) + 1})
+        self.entries.append(saved)
+        return saved

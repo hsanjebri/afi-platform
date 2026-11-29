@@ -81,6 +81,10 @@ POLICY: dict[tuple[str, str], Rule] = {
     ("GET", "/lots/{lot_id}/events"): READ_TENDERS,
     ("POST", "/lots/{lot_id}/events"): frozenset({"procurement_officer", "committee_secretariat"}),
     ("POST", "/alerts/{alert_id}/acknowledge"): frozenset({"procurement_officer", "director_general"}),
+    # the contract record holds offers and amounts (confidential): read by those who steer, written by the officer
+    ("POST", "/lots/{lot_id}/record/entries"): frozenset({"procurement_officer"}),
+    ("GET", "/lots/{lot_id}/record/entries"): PLANNING,
+    ("GET", "/lots/{lot_id}/record"): PLANNING,
     ("GET", "/tenders/{n}/risk"): PLANNING,
     ("POST", "/or/schedule"): PLANNING,
     ("POST", "/or/what-if"): PLANNING,

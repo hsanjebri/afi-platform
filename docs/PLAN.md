@@ -52,7 +52,7 @@ Défauts de l'existant à corriger (repris dans les lots ci-dessous) :
 1. Un nouvel import Excel remplace tous les lots et efface les dates saisies par les agents.
 2. Les alertes sont calculées à la demande et jamais enregistrées : ni destinataires, ni statut, ni accusé de lecture.
 3. Le bus d'événements vit dans un seul processus : ce que publie `worker` n'atteint jamais `api`.
-4. Le suivi couvre 7 étapes, pas les 9 phases du cahier des charges : exécution, paiements, garanties, offres et séances n'ont pas de tables.
+4. ~~Le suivi couvre 7 étapes, pas les 9 phases du cahier des charges~~ : traité par #56 (R2-01), table `proc_contracts.record_entries` et dossier de marché en neuf phases (liste des phases à confirmer, `docs/plans/2026-11-28-issue-56-contract-record.md`) ; restent les écrans et les délais des art. 101 à 104.
 5. Le comptage en jours ouvrables, les jours fériés et les suspensions n'existent pas ; presque tous les délais du décret sont `to_confirm`.
 6. L'article 72 part de la date de soumission au lieu de la réception du dossier complet.
 7. Aucune route n'est protégée, rien n'écrit dans le journal d'audit, les tables sont créées à l'exécution sans migrations.

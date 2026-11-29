@@ -8,8 +8,10 @@ from datetime import UTC, datetime
 
 from modules.audit import contract as audit
 from modules.proc_contracts.contract import (
-    AlertHistoryEntry, Bid, CommitteeSession, PlanLinkDecision, RecordedEvent, StoredAlert, TenderLocation,
+    AlertHistoryEntry, Bid, CommitteeSession, PlanLinkDecision, RecordedEntry, RecordedEvent, StoredAlert,
+    TenderLocation,
 )
+from modules.proc_contracts.contract_record import subkind_of
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +52,10 @@ def bid_key(bid_id: int) -> str:
 
 def committee_session_key(session_id: int) -> str:
     return f"proc_contracts.committee_session_recorded:{session_id}"
+
+
+def entry_key(entry_id: int) -> str:
+    return f"proc_contracts.entry_recorded:{entry_id}"
 
 
 def _utc(moment: datetime) -> datetime:
@@ -103,6 +109,27 @@ def step_event(rec: RecordedEvent) -> audit.AuditEvent:
         validation=audit.Validation(by=rec.recorded_by, at=at, decision="confirmed"),
         details={"event_id": rec.id, "step": rec.step, "on": on, "previous": previous,
                  "correction": rec.correction, "flags": list(rec.flags), "has_note": bool(rec.note)})
+
+
+def entry_event(rec: RecordedEntry) -> audit.AuditEvent:
+    """A person recorded a fact of the contract (#56). The action is `entry_recorded`, never a BF18 verb: nothing
+    is approved, paid or released from here. Details hold neither the bidder, nor an amount, nor a name, nor the
+    note (the actor goes through the actor field); the flags are the code's reading of the order of facts."""
+    at = _utc(rec.recorded_at)
+    e = rec.entry
+    on = e.on.isoformat()
+    return audit.AuditEvent(
+        dedupe_key=entry_key(rec.id), at=at, actor=e.recorded_by, actor_kind="user", module=MODULE,
+        action="proc_contracts.entry_recorded", target=f"lot:{e.lot_id}",
+        sources=[audit.SourceRef(kind="record", ref=f"entry:{rec.id}"),
+                 audit.SourceRef(kind="record", ref=f"lot:{e.lot_id}")],
+        calculation=audit.Calculation(
+            name="proc_contracts.record_entry", version=CODE_VERSION, inputs={"kind": e.kind, "on": on},
+            output={"phase": rec.phase, "trigger": rec.trigger, "flags": list(rec.flags)}),
+        validation=audit.Validation(by=e.recorded_by, at=at, decision="confirmed"),
+        details={"entry_id": rec.id, "kind": e.kind, "subkind": subkind_of(e), "phase": rec.phase, "on": on,
+                 "label": e.label, "correction": e.correction, "corrects": e.corrects, "flags": list(rec.flags),
+                 "has_note": bool(e.note)})
 
 
 def location_event(loc: TenderLocation) -> audit.AuditEvent:

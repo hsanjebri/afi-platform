@@ -1,17 +1,18 @@
 import logging
 from datetime import date
+from typing import Annotated, Union, get_args
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, create_model
 
 from modules.identity import contract as identity
 from modules.identity.contract import SessionRef, SessionRefKeyMissing, User
 from modules.proc_contracts.contract import (
-    Alert, AlertHistoryEntry, AlertLevel, AlertNotFound, AlertRejected, AlertStatus, EventRejected,
-    LifecycleEvent, LocationChange, LocationRejected, LocationStatus, PlanLinkChange, PlanLinkDecision, PlanLinkRejected,
-    PlanMatchReport, ReadOnlyStore, RecordedEvent, Step, StoredAlert, TenderLocation, TenderLot, TenderStatus,
-    acknowledge_alert, decide_plan_link, get_alert_history, list_alerts, list_events, list_stored_alerts, list_tenders,
-    location_history, match_plan, plan_link_history, record_event, set_tender_location,
+    Alert, AlertHistoryEntry, AlertLevel, AlertNotFound, AlertRejected, AlertStatus, ContractRecord, EntryRejected, EventRejected, LifecycleEvent, LocationChange, LocationRejected, LocationStatus, PlanLinkChange,
+    PlanLinkDecision, PlanLinkRejected, PlanMatchReport, ReadOnlyStore, RecordedEntry, RecordedEvent, RecordEntry,
+    Step, StoredAlert, TenderLocation, TenderLot, TenderStatus, acknowledge_alert, contract_record,
+    decide_plan_link, get_alert_history, list_alerts, list_entries, list_events, list_stored_alerts, list_tenders,
+    location_history, match_plan, plan_link_history, record_entry, record_event, set_tender_location,
 )
 
 router = APIRouter(tags=["tenders"])
@@ -169,3 +170,50 @@ def post_acknowledge(alert_id: int, body: AcknowledgeIn, request: Request,
         raise HTTPException(409, str(e)) from e
     except ReadOnlyStore as e:
         raise HTTPException(409, str(e)) from e
+
+
+# ---- the nine-phase contract record (#56) ----------------------------------------------
+# One request model per entry kind, built from the domain model minus what the server decides: the lot comes from
+# the path, the actor from the session, the label is always "recorded" (« simulé » is for labelled sample data).
+_SERVER_SET = frozenset({"lot_id", "recorded_by", "label"})
+_ENTRY_CLASSES = get_args(get_args(RecordEntry)[0])
+_BODY_CLASSES = {
+    cls.model_fields["kind"].default: create_model(
+        f"{cls.__name__}In", __config__=ConfigDict(extra="forbid"),
+        **{name: (f.annotation, f) for name, f in cls.model_fields.items() if name not in _SERVER_SET})
+    for cls in _ENTRY_CLASSES
+}
+EntryIn = Annotated[Union[tuple(_BODY_CLASSES.values())], Field(discriminator="kind")]
+_DOMAIN_CLASS = {cls.model_fields["kind"].default: cls for cls in _ENTRY_CLASSES}
+
+
+@router.post("/lots/{lot_id}/record/entries", response_model=RecordedEntry, status_code=201, tags=["record"])
+def post_record_entry(lot_id: str, body: EntryIn, request: Request,
+                      user: User = Depends(identity.current_user)) -> RecordedEntry:
+    """Record a fact of the contract that already happened: an offer received, a session held, an order, a
+    statement, an amendment, a reception, a guarantee. A person must confirm it (`confirmed: true`, BF18).
+    Append-only: a mistake is replaced by a correction (`correction: true`, `corrects`, a note), never edited."""
+    domain = _DOMAIN_CLASS[body.kind]
+    try:
+        entry = domain(lot_id=lot_id, recorded_by=user.id, label="recorded", **body.model_dump())
+        return record_entry(entry, session=_session(request), actor_kind="user")
+    except EntryRejected as e:
+        raise HTTPException(422, str(e)) from e
+    except ReadOnlyStore as e:
+        raise HTTPException(409, str(e)) from e
+
+
+@router.get("/lots/{lot_id}/record/entries", response_model=list[RecordedEntry], tags=["record"])
+def get_record_entries(lot_id: str) -> list[RecordedEntry]:
+    """Every entry of the lot, oldest first, corrected ones included (`superseded_by` names the correction)."""
+    return list_entries(lot_id)
+
+
+@router.get("/lots/{lot_id}/record", response_model=ContractRecord, tags=["record"])
+def get_contract_record(lot_id: str, as_of: date | None = None) -> ContractRecord:
+    """The record of one lot, from its plan line to final settlement: phases, missing phases, amounts, flags.
+    Computed by code; amounts are exact to the millime (strings). Read-only."""
+    try:
+        return contract_record(lot_id, as_of)
+    except EntryRejected as e:
+        raise HTTPException(404, str(e)) from e
