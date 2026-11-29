@@ -52,6 +52,8 @@ export function mountMap(lib: MapLib, container: HTMLElement, opts: MountOptions
     style: opts.style as unknown as StyleSpecification,
     bounds: TUNISIA_BOUNDS,
     attributionControl: false,
+    dragRotate: false,
+    touchPitch: false,
     locale: {
       "NavigationControl.ZoomIn": labels.zoomIn,
       "NavigationControl.ZoomOut": labels.zoomOut,
@@ -60,7 +62,8 @@ export function mountMap(lib: MapLib, container: HTMLElement, opts: MountOptions
     },
   });
   const rtl = dir === "rtl";
-  map.addControl(new lib.NavigationControl(), rtl ? "top-left" : "top-right");
+  map.touchZoomRotate.disableRotation();
+  map.addControl(new lib.NavigationControl({ showCompass: false }), rtl ? "top-left" : "top-right");
   map.addControl(new lib.AttributionControl({ compact: true }), rtl ? "bottom-left" : "bottom-right");
   container.setAttribute("aria-label", labels.mapLabel);
 

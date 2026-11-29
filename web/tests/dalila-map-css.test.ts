@@ -64,6 +64,22 @@ describe("dalila-conversation.css", () => {
   });
 });
 
+describe("dalila-conversation.css choice buttons", () => {
+  it("test_choice_buttons_wrap_with_a_gap", () => {
+    const re = /([^{}]+)\{([^{}]*)\}/g;
+    const bodies: string[] = [];
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(conversationCss))) {
+      if (/\.dalila-conversation\s+\.choice-buttons\s*$/.test(m[1].trim())) bodies.push(m[2]);
+    }
+    const all = bodies.join("\n");
+    expect(bodies.length).toBeGreaterThan(0);
+    expect(all).toMatch(/display:\s*flex/);
+    expect(all).toMatch(/flex-wrap:\s*wrap/);
+    expect(all).toMatch(/gap:\s*0\.5rem/);
+  });
+});
+
 describe("dalila-map.css zone list", () => {
   it("test_zone_list_has_no_bullets_and_a_pressed_rule", () => {
     const list = rulesFor(".dalila-map-zones ul").join("\n");

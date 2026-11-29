@@ -21,6 +21,12 @@ export class FakeMap {
   controls: { control: unknown; position: string | undefined }[] = [];
   fitCalls: { bounds: unknown; options: unknown }[] = [];
   addSourceCalls = 0;
+  rotationDisabled = 0;
+  touchZoomRotate = {
+    disableRotation: (): void => {
+      this.rotationDisabled += 1;
+    },
+  };
   handlers: { event: string; layer: string | null; fn: Handler }[] = [];
   constructor(public options: any) {}
   addControl(control: unknown, position?: string): this {

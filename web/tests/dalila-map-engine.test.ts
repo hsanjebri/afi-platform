@@ -56,6 +56,21 @@ describe("map engine", () => {
     expect(rtl).toEqual(["top-left", "bottom-left"]);
   });
 
+  it("test_map_is_north_up_without_compass", () => {
+    const { map } = setup();
+    expect(map.options.dragRotate).toBe(false);
+    expect(map.options.touchPitch).toBe(false);
+    expect(map.rotationDisabled).toBe(1);
+    const nav = map.controls.find((c) => c.position === "top-right")!.control as { options?: { showCompass?: boolean } };
+    expect(nav.options?.showCompass).toBe(false);
+  });
+
+  it("test_zoom_labels_passed_to_locale", () => {
+    const { map } = setup();
+    expect(map.options.locale["NavigationControl.ZoomIn"]).toBe("In");
+    expect(map.options.locale["NavigationControl.ZoomOut"]).toBe("Out");
+  });
+
   it("test_control_strings_from_labels", () => {
     const { map, container } = setup();
     expect(map.options.locale).toEqual({

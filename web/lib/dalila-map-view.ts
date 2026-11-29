@@ -39,6 +39,8 @@ export interface MapViewInput {
 const FAN_STEP = 40;
 /** Approximate pins sit above the zone dot, which is drawn at the same stored point. */
 const APPROX_LIFT = 26;
+/** Vertical gap between stacked approximate pins. */
+const STACK_STEP = 30;
 const POSITION_SCALE = 1e7;
 
 function inRange(lon: number, lat: number): boolean {
@@ -264,7 +266,7 @@ export function buildMapView(input: MapViewInput): MapView {
     }
   }
 
-  // Fan out pins sharing a position, in rank order
+  // Spread pins sharing a position, in rank order
   const mirror = direction(locale) === "rtl";
   const groups = new Map<string, RankPin[]>();
   for (const pin of pins) {
@@ -274,13 +276,17 @@ export function buildMapView(input: MapViewInput): MapView {
     else groups.set(key, [pin]);
   }
   for (const group of groups.values()) {
-    const n = group.length;
-    [...group]
-      .sort((a, b) => a.rank - b.rank)
-      .forEach((pin, i) => {
-        const x = (i - (n - 1) / 2) * FAN_STEP;
-        pin.offset = [x === 0 ? 0 : mirror ? -x : x, pin.approximate ? -APPROX_LIFT : 0];
-      });
+    const byRank = [...group].sort((a, b) => a.rank - b.rank);
+    // exact pins fan out horizontally; approximate pins stack above the dot, rank 1 on top
+    const exact = byRank.filter((pin) => !pin.approximate);
+    const approx = byRank.filter((pin) => pin.approximate);
+    exact.forEach((pin, i) => {
+      const x = (i - (exact.length - 1) / 2) * FAN_STEP;
+      pin.offset = [x === 0 ? 0 : mirror ? -x : x, 0];
+    });
+    approx.forEach((pin, i) => {
+      pin.offset = [0, -(APPROX_LIFT + (approx.length - 1 - i) * STACK_STEP)];
+    });
   }
 
   // Legend

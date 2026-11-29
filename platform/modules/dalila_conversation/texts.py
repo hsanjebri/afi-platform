@@ -9,11 +9,11 @@ from typing import Final
 DALILA_TEXTS: Final[dict[str, dict[str, str]]] = {
     "fallback_header": {
         "fr": "Je n'ai pas pu rédiger une phrase fiable. Voici les lots calculés par le code :",
-        "ar": "تعذّر عليّ صياغة جملة موثوقة. هذه هي الأقساط المحسوبة آليا :",
+        "ar": "تعذّر عليّ صياغة جملة موثوقة. هذه هي القطع المحسوبة آليا :",
     },
     "needs_input": {
         "fr": "Il manque une information pour classer les lots.",
-        "ar": "تنقص معلومة لترتيب الأقساط.",
+        "ar": "تنقص معلومة لترتيب القطع.",
     },
     "unavailable": {
         "fr": "Le service de réponse est momentanément indisponible.",
@@ -36,7 +36,7 @@ DALILA_TEXTS: Final[dict[str, dict[str, str]]] = {
 # The question the agent is asked at the ranking step: code-written, no digit, the visitor's text is not sent.
 RANK_QUESTION: Final[dict[str, str]] = {
     "fr": "Classe les lots de cette zone pour la surface demandée.",
-    "ar": "رتّب أقساط هذه المنطقة حسب المساحة المطلوبة.",
+    "ar": "رتّب قطع هذه المنطقة حسب المساحة المطلوبة.",
 }
 
 TEXTS: Final[dict[str, dict[str, str]]] = {
@@ -66,11 +66,21 @@ TEXTS: Final[dict[str, dict[str, str]]] = {
     },
     "fewer_than_three": {
         "fr": "Seuls {n} lots correspondent à votre demande.",
-        "ar": "لا يوجد سوى {n} أقساط مطابقة لطلبكم.",
+        "ar": "لا توجد سوى {n} قطع مطابقة لطلبكم.",
+    },
+    # the count-specific forms of "fewer_than_three" (Arabic agreement; French singular): `render.code_text` picks
+    # `<key>_<n>` when it exists
+    "fewer_than_three_1": {
+        "fr": "Seul 1 lot correspond à votre demande.",
+        "ar": "لا توجد سوى قطعة واحدة مطابقة لطلبكم.",
+    },
+    "fewer_than_three_2": {
+        "fr": "Seuls 2 lots correspondent à votre demande.",
+        "ar": "لا توجد سوى قطعتين مطابقتين لطلبكم.",
     },
     "intro_fallback": {
         "fr": "Voici les lots les plus proches de votre demande, calculés par le code.",
-        "ar": "هذه هي الأقساط الأقرب إلى طلبكم، محسوبة آليا.",
+        "ar": "هذه هي القطع الأقرب إلى طلبكم، محسوبة آليا.",
     },
     "done": {
         "fr": "Votre préférence est enregistrée. Aucune réservation n'est faite : une personne de l'AFI décide.",

@@ -317,10 +317,12 @@ describe("scripted demo, pins that share a position", () => {
     return markers.map((m) => (m.options as { offset: [number, number] }).offset);
   }
 
-  it("test_offsets_fan_out_in_rank_order_and_mirror_in_rtl", async () => {
+  it("test_approximate_pins_stack_above_the_point_in_rank_order", async () => {
     const ltr = await offsetsFor("fr");
-    expect(ltr[0][0]).toBeLessThan(0);
-    expect(ltr[1][0]).toBeGreaterThan(0);
+    expect(ltr).toEqual([
+      [0, -56],
+      [0, -26],
+    ]);
     act(() => root.unmount());
     container.remove();
     fake = createFakeMaplibre();
@@ -329,8 +331,9 @@ describe("scripted demo, pins that share a position", () => {
     document.body.appendChild(container);
     root = createRoot(container);
     const rtl = await offsetsFor("ar");
-    expect(rtl[0][0]).toBeGreaterThan(0);
-    expect(rtl[1][0]).toBeLessThan(0);
-    expect(rtl[0][0]).toBe(-ltr[0][0]);
+    expect(rtl).toEqual([
+      [0, -56],
+      [0, -26],
+    ]);
   });
 });

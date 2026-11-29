@@ -120,7 +120,7 @@ describe("RankedLots", () => {
   it("renders the Arabic copy inside a right-to-left wrapper", () => {
     const html = render("ar", { ranked: THREE, candidates: 4, tags: [{ kind: "PDF", ref: 1002 }] });
     expect(html.startsWith('<div dir="rtl">')).toBe(true);
-    expect(html).toContain(ar.dalila.conversation.candidatesTop.replace("{n}", "4").replace("{shown}", "3"));
+    expect(html).toContain("4 قطع تطابق طلبكم؛ أول 3 قطع مرتّبة أدناه.");
   });
 });
 

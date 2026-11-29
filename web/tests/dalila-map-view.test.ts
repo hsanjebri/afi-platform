@@ -198,50 +198,55 @@ describe("drawable and coordinate range", () => {
   });
 });
 
-describe("fan-out of coincident pins", () => {
+describe("spreading of coincident pins", () => {
   const noFootprint = new Map<number, ZoneLotsState>([[1, lots(1, [lot(1, []), lot(2, []), lot(3, [])])]]);
+  const offsets = (n: number, locale?: "ar") =>
+    view({
+      zoneLots: noFootprint,
+      ranked: [ranked(1, 1, 1), ranked(2, 2, 1), ranked(3, 3, 1)].slice(0, n),
+      ...(locale ? { locale } : {}),
+    }).pins.map((p) => p.offset);
 
-  it("test_coincident_pins_fan_out_in_rank_order", () => {
-    const ltr = view({ zoneLots: noFootprint, ranked: [ranked(1, 1, 1), ranked(2, 2, 1), ranked(3, 3, 1)] });
-    expect(ltr.pins.map((p) => p.approximate)).toEqual([true, true, true]);
-    expect(ltr.pins.map((p) => p.offset)).toEqual([[-40, -26], [0, -26], [40, -26]]);
-    const rtl = view({ zoneLots: noFootprint, ranked: [ranked(1, 1, 1), ranked(2, 2, 1), ranked(3, 3, 1)], locale: "ar" });
-    expect(rtl.pins.map((p) => p.offset)).toEqual([[40, -26], [0, -26], [-40, -26]]);
-    // delivered out of order: offsets still follow rank
+  it("test_approximate_pins_stack_vertically_rank_one_on_top", () => {
+    expect(offsets(1)).toEqual([[0, -26]]);
+    expect(offsets(2)).toEqual([[0, -56], [0, -26]]);
+    expect(offsets(3)).toEqual([[0, -86], [0, -56], [0, -26]]);
+  });
+
+  it("test_stack_is_not_mirrored_in_rtl", () => {
+    expect(offsets(3, "ar")).toEqual(offsets(3));
+    expect(Object.is(offsets(1, "ar")[0][0], -0)).toBe(false);
+  });
+
+  it("test_stack_follows_rank_not_delivery_order", () => {
     const shuffled = view({ zoneLots: noFootprint, ranked: [ranked(3, 3, 1), ranked(1, 1, 1), ranked(2, 2, 1)] });
-    expect(shuffled.pins.map((p) => [p.rank, p.offset[0]])).toEqual([[3, 40], [1, -40], [2, 0]]);
-    // a lone pin
-    const lone = view({ zoneLots: noFootprint, ranked: [ranked(1, 1, 1)] });
-    expect(lone.pins[0].offset).toEqual([0, -26]);
-    const loneRtl = view({ zoneLots: noFootprint, ranked: [ranked(1, 1, 1)], locale: "ar" });
-    expect(Object.is(loneRtl.pins[0].offset[0], -0)).toBe(false);
-    // two exact pins sharing a footprint centre
+    expect(shuffled.pins.map((p) => [p.rank, p.offset])).toEqual([[3, [0, -26]], [1, [0, -86]], [2, [0, -56]]]);
+  });
+
+  it("test_exact_pins_keep_the_horizontal_fan", () => {
     const exact = view({
       zoneLots: new Map([[1, lots(1, [lot(1, [shape(10, 36)]), lot(2, [shape(10, 36)]), lot(3, [shape(11, 36)])])]]),
       ranked: [ranked(1, 1, 1), ranked(2, 2, 1), ranked(3, 3, 1)],
     });
     expect(exact.pins.map((p) => p.offset)).toEqual([[-20, 0], [20, 0], [0, 0]]);
+    const rtl = view({
+      zoneLots: new Map([[1, lots(1, [lot(1, [shape(10, 36)]), lot(2, [shape(10, 36)])])]]),
+      ranked: [ranked(1, 1, 1), ranked(2, 2, 1)],
+      locale: "ar",
+    });
+    expect(rtl.pins.map((p) => p.offset)).toEqual([[20, 0], [-20, 0]]);
   });
 
-  it("test_approximate_pins_are_lifted_exact_pins_are_not", () => {
+  it("test_mixed_group_stacks_approximate_and_fans_exact", () => {
     const mixed = view({
       zoneLots: new Map([[1, lots(1, [lot(1, [shape(10, 36)]), lot(2, []), lot(3, [])])]]),
       ranked: [ranked(1, 1, 1), ranked(2, 2, 1), ranked(3, 3, 1)],
     });
     const byLot = new Map(mixed.pins.map((p) => [p.lot_id, p]));
     expect(byLot.get(1)!.approximate).toBe(false);
-    expect(byLot.get(1)!.offset[1]).toBe(0);
-    expect(byLot.get(2)!.offset[1]).toBe(-26);
-    expect(byLot.get(3)!.offset[1]).toBe(-26);
-  });
-
-  it("test_rtl_mirrors_x_only_not_the_lift", () => {
-    const input = { zoneLots: noFootprint, ranked: [ranked(1, 1, 1), ranked(2, 2, 1)] };
-    const ltr = view(input).pins.map((p) => p.offset);
-    const rtl = view({ ...input, locale: "ar" }).pins.map((p) => p.offset);
-    expect(rtl.map((o) => o[0])).toEqual(ltr.map((o) => -o[0]));
-    expect(rtl.map((o) => o[1])).toEqual(ltr.map((o) => o[1]));
-    expect(rtl.map((o) => o[1])).toEqual([-26, -26]);
+    expect(byLot.get(1)!.offset).toEqual([0, 0]);
+    expect(byLot.get(2)!.offset).toEqual([0, -56]);
+    expect(byLot.get(3)!.offset).toEqual([0, -26]);
   });
 });
 

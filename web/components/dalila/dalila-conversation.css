@@ -118,3 +118,9 @@
 .dalila-conversation .field button {
   align-self: flex-start;
 }
+
+.dalila-conversation .choice-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
