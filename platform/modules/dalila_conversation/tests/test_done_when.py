@@ -81,3 +81,60 @@ def test_a_thin_zone_gives_two_cards_and_the_honest_count(monkeypatch):
     assert (reply.outcome, reply.candidates, len(reply.ranked)) == ("fewer_than_three", 2, 2)
     assert [view.lot_id for view in reply.ranked] == [ranked.lot.lot_id for ranked in expected.ranked]
     assert "2 lots" in reply.text and reply.model_written is False
+
+
+# ---- #297: three free-text questions, one per script, through the real gate -------------------------------------------
+
+from modules.dalila_conversation import answers  # noqa: E402
+from modules.dalila_conversation.tests.free_text_helpers import STEPS, ask, free_world, passage  # noqa: E402
+from modules.dalila_semantic import contract as semantic  # noqa: E402
+from modules.inference.contract import CallUsage, GenerateResult  # noqa: E402
+
+
+def test_a_french_sentence_with_a_place_and_a_surface_ranks_lots_copied_from_the_tool(monkeypatch):
+    use_model(monkeypatch)
+    reply, _ = ask("Je cherche un terrain de 5000 m2 à Kasserine", language="fr")
+    assert reply.route == "find_land"
+    assert reply.step in ("zone", "ranked")
+    assert reply.grounding_problems == [] and reply.simulated is False
+    if reply.ranked:
+        with using(free_world()):
+            expected = tools.rank_lots(zone_code=reply.ranked[0].zone_code, governorate_id=11, requested_area=5000,
+                                       top=RANKED_TOP)
+        assert [view.lot_id for view in reply.ranked] == [r.lot.lot_id for r in expected.ranked]
+
+
+def _knowledge(monkeypatch, lead):
+    monkeypatch.setattr(answers.semantic, "search_knowledge",
+                        lambda q, *, k=5: semantic.KnowledgeResult(status="ok", passages=[passage()], reasons=[]))
+    from modules.dalila_conversation import service
+
+    def generate(request):
+        return GenerateResult(task=request.task, text=lead,
+                              usage=CallUsage(provider="fake", model="fake", latency_ms=1, trace_id="t"))
+
+    monkeypatch.setattr(service, "_generate_port", lambda: generate)
+
+
+@pytest.mark.parametrize("question, language, lead", [
+    ("quels documents faut-il pour un lot ?", "fr", "Voici ce que disent les textes de l'AFI."),
+    ("ما هي الوثائق المطلوبة للحصول على قسط ؟", "ar", "هذا ما تقوله نصوص الوكالة."),
+])
+def test_a_knowledge_question_is_answered_with_citations_and_the_gate_passes(monkeypatch, question, language, lead):
+    _knowledge(monkeypatch, lead)
+    reply, _ = ask(question, state=STEPS["zone"], language=language)
+    assert (reply.route, reply.outcome) == ("knowledge", "answered")
+    assert reply.model_written is True and reply.grounding_problems == []
+    assert reply.text.startswith(lead) and reply.citations
+    assert reply.citations[0].document == "Guide de l'investisseur"
+
+
+def test_an_arabizi_question_no_rule_places_goes_through_the_closed_choice_then_the_gate(monkeypatch):
+    from modules.dalila_conversation.tests.free_text_helpers import scripted_router
+
+    _knowledge(monkeypatch, "Voici ce que disent les textes de l'AFI.")
+    seen = scripted_router(monkeypatch, "knowledge : " + __import__("modules.dalila_conversation.route_free_text",
+                           fromlist=["x"])._ROUTE_DESCRIPTIONS["knowledge"])
+    reply, _ = ask("chnowa el wthayeq el matloubin bech nekhou lot ?", state=STEPS["zone"])
+    assert seen and (reply.route, reply.outcome) == ("knowledge", "answered")
+    assert reply.model_written is True and reply.grounding_problems == [] and reply.citations
