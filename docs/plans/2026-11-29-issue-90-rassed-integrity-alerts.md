@@ -120,7 +120,7 @@ Consumers of the alert contract that must not change behaviour:
 - No alert field for inputs, threshold or family; no alert that is not tied to a lot.
 - No offers store on `main`. Open PR #223 (issue #68) adds `bids` with an opaque `bidder_ref` and `list_bids(lot_id)`;
   open PR #231 (issue #56) adds a different bid entry. Neither has an offer count or an estimate, and both add a
-  migration numbered `proc_contracts_0006`.
+  migration numbered `proc_contracts_0008`.
 - No decree text in the repository; no article number for split purchases, single offers or abnormally low offers
   is held anywhere. The integrity rules therefore cite no article of their own.
 - No `NotImplementedError` stub on this path.
@@ -203,7 +203,7 @@ sub-page of the alerts screen.**
 
 3. **Alert model and store** (`proc_contracts`). `Alert` and `StoredAlert` gain `family: Literal["deadline",
    "integrity"] = "deadline"` and `evidence: IntegrityEvidence | None = None` (imported from the `proc_rules`
-   contract). Both go into `_ALERT_FIELDS`. Migration `proc_contracts_0006_integrity_alerts` adds `family
+   contract). Both go into `_ALERT_FIELDS`. Migration `proc_contracts_0008_integrity_alerts` adds `family
    String(16) NOT NULL server_default 'deadline'` and `evidence JSONB NULL` to `alerts`, and widens `alerts.lot_id`
    to `String(32)` (a plan-line id such as `consultation-123` fits 16, a four-digit one does not). An integrity alert
    uses: `milestone` = `integrity_split_min` | `integrity_split_max` | `integrity_single_offer` |
@@ -411,7 +411,7 @@ Rejected alternatives, one line each:
 - **Depends on:** U1b (imports `IntegrityEvidence` from the `proc_rules` contract)
 - **Files:** `platform/modules/proc_contracts/contract.py`, `platform/modules/proc_contracts/service.py`,
   `platform/modules/proc_contracts/adapters/sql.py`,
-  `platform/modules/proc_contracts/migrations/proc_contracts_0006_integrity_alerts.py` (new),
+  `platform/modules/proc_contracts/migrations/proc_contracts_0008_integrity_alerts.py` (new),
   `platform/modules/proc_contracts/tests/test_integrity_store.py` (new),
   `platform/modules/proc_contracts/tests/test_integrity_store_sql.py` (new).
 - **Change:**
@@ -434,8 +434,8 @@ Rejected alternatives, one line each:
     `alert_family(alert_id, repo=None) -> AlertFamily` (raises `AlertNotFound`).
   - `adapters/sql.py:80-100`: columns `family` and `evidence`, `lot_id` String(32); read and write them
     (`evidence` through `IntegrityEvidence.model_validate` / `model_dump(mode="json")`).
-  - Migration `proc_contracts_0006_integrity_alerts.py`: `revision = "proc_contracts_0006"`,
-    `down_revision = "proc_contracts_0005"`; add the two columns, alter `lot_id` to String(32); downgrade reverses.
+  - Migration `proc_contracts_0008_integrity_alerts.py`: `revision = "proc_contracts_0008"`,
+    `down_revision = "proc_contracts_0007"`; add the two columns, alter `lot_id` to String(32); downgrade reverses.
     No new table, so `kernel/tests/test_migrations_all.py` is unchanged.
 - **Tests:**
   - `test_integrity_store.py` (memory repo): an integrity `Alert` passed through `sync_alerts(extra=[...])` is stored
@@ -681,8 +681,8 @@ Rejected alternatives, one line each:
 - **Events.** `proc_contracts.alert_raised`, `alert_resolved`, `alert_acknowledged` payloads for deadline rows gain
   `family: "deadline"` and `evidence: null` in `model_dump`; `insights/projection.py:48-70` is allowlist based and
   ignores them. Integrity rows publish nothing (G3).
-- **Schema.** `proc_contracts.alerts`: two columns and a widened `lot_id`, migration `proc_contracts_0006`. Open PRs
-  #223 and #231 each add their own `proc_contracts_0006`; whichever merges after another renumbers its file and
+- **Schema.** `proc_contracts.alerts`: two columns and a widened `lot_id`, migration `proc_contracts_0008`. Open PRs
+  #223 and #231 each add their own `proc_contracts_0008`; whichever merges after another renumbers its file and
   `down_revision` (a one-line change), and `ship-work` rebases before merge.
 - **Roles.** `GET /alerts/integrity`: `procurement_officer`, `director_general`; other signed-in roles get 403,
   anonymous 401. `GET /alerts/{alert_id}/history` stays `READ_TENDERS` by policy (`access.py:77`) but its handler
@@ -720,7 +720,7 @@ Rejected alternatives, one line each:
   and the per-offer abnormally-low rule run on real data. Until then the single-offer rule runs on the labelled
   samples only and the screen says "nombre d'offres non fourni" for every lot.
 - Open blocker issues: none listed under `## Blocked by`; related #47 is closed.
-- Risk: three open lines of work add `proc_contracts_0006` (this plan, #223, #231). Renumbering is mechanical but
+- Risk: three open lines of work add `proc_contracts_0008` (this plan, #223, #231). Renumbering is mechanical but
   must not be forgotten; `kernel/tests/test_migrations_all.py` catches a double head.
 - Risk: `alerts.lot_id` widening is an `ALTER COLUMN TYPE` on a small table; harmless at this size.
 
@@ -811,3 +811,10 @@ Round 2 (final), Codex `gpt-6.1-sol` at effort `max`, on commit `9182000`.
     them. Each piece would then be untestable alone, which costs more than one extra file in a context window.
 - **Could not be checked:** the same as round 1. The implementation is unbuilt, and grouping quality on AFI's real
   plan needs the confidential data.
+
+### Decision-maker ruling before the build (2026-11-29)
+
+- Main moved after the plan: PR #223 merged `proc_contracts_0006_bids_sessions` and `proc_contracts_0007_contract_record`.
+  The branch now includes main (merge 538dc47). This plan's migration is renumbered `proc_contracts_0008_integrity_alerts`
+  with `down_revision = "proc_contracts_0007"`. Line numbers cited for existing proc_contracts files may have drifted
+  with that merge: implementers locate the cited code by name, not by line.
