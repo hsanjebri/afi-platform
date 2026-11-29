@@ -20,7 +20,7 @@ const round = (v: number) => Math.round(v * 100) / 100;
 
 /**
  * One bar per sample contract: the filled bar is the penalty due, the dashed ghost is what it would be without
- * the cap, and the mark is THIS contract's cap. The cap is read from the payload, never recomputed here.
+ * the cap, and the mark is THIS contract's cap, all as a share of the contract value. The cap is read from the payload, never recomputed here.
  */
 export function PenaltyChart({ chart, locale, t }: { chart: PenaltyExposure; locale: AppLocale; t: Translate }) {
   const dir: Dir = locale === "ar" ? "rtl" : "ltr";
@@ -40,7 +40,7 @@ export function PenaltyChart({ chart, locale, t }: { chart: PenaltyExposure; loc
       </figure>
     );
 
-  const top = niceMax(Math.max(1, ...bars.flatMap((b) => [b.penalty, b.uncapped, b.cap])));
+  const top = niceMax(Math.max(0, ...bars.flatMap((b) => [b.penalty_pct, b.uncapped_pct, b.cap_pct])));
   const band = (WIDTH - 2 * MARGIN_X) / bars.length;
   const x0 = linearScale(0, bars.length, MARGIN_X, WIDTH - MARGIN_X, dir);
   const y = linearScale(0, top, BOTTOM, TOP, "ltr");
@@ -52,9 +52,9 @@ export function PenaltyChart({ chart, locale, t }: { chart: PenaltyExposure; loc
       b.ref,
       t(`charts.phaseTwo.penalties.states.${b.state}`),
       formatNumber(b.days_late, locale),
-      formatNumber(b.penalty, locale),
-      formatNumber(b.uncapped, locale),
-      formatNumber(b.cap, locale),
+      formatNumber(b.penalty_pct, locale),
+      formatNumber(b.uncapped_pct, locale),
+      formatNumber(b.cap_pct, locale),
       t(b.capped ? "charts.phaseTwo.yes" : "charts.phaseTwo.no"),
     ],
   }));
@@ -68,6 +68,9 @@ export function PenaltyChart({ chart, locale, t }: { chart: PenaltyExposure; loc
         <li>{t("charts.phaseTwo.penalties.cap")}</li>
       </ul>
       <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} role="img" aria-label={t("charts.phaseTwo.penalties.title")} data-dir={dir}>
+        <text className="tick" x={yAxisX} y={TOP - 10} textAnchor={textAnchor(dir, "end")}>
+          {t("charts.phaseTwo.penalties.axis")}
+        </text>
         {[0, top / 2, top].map((v) => (
           <g key={v}>
             <line className={v === 0 ? "axis" : "grid"} x1={MARGIN_X - 8} x2={WIDTH - MARGIN_X + 8} y1={y(v)} y2={y(v)} />
@@ -83,31 +86,31 @@ export function PenaltyChart({ chart, locale, t }: { chart: PenaltyExposure; loc
             <g key={b.ref} data-contract={b.ref}>
               <rect
                 className="bar-ghost"
-                data-uncapped={b.uncapped}
+                data-uncapped-pct={b.uncapped_pct}
                 x={round(left)}
-                y={round(y(b.uncapped))}
+                y={round(y(b.uncapped_pct))}
                 width={round(barWidth)}
-                height={round(BOTTOM - y(b.uncapped))}
+                height={round(BOTTOM - y(b.uncapped_pct))}
               />
               <rect
                 className={`bar-penalty${b.capped ? " capped" : ""}`}
-                data-penalty={b.penalty}
+                data-penalty-pct={b.penalty_pct}
                 data-capped={b.capped ? "true" : "false"}
                 x={round(left)}
-                y={round(y(b.penalty))}
+                y={round(y(b.penalty_pct))}
                 width={round(barWidth)}
-                height={round(BOTTOM - y(b.penalty))}
+                height={round(BOTTOM - y(b.penalty_pct))}
               />
               <line
                 className="cap-mark"
-                data-cap={b.cap}
+                data-cap-pct={b.cap_pct}
                 x1={round(left - 4)}
                 x2={round(left + barWidth + 4)}
-                y1={round(y(b.cap))}
-                y2={round(y(b.cap))}
+                y1={round(y(b.cap_pct))}
+                y2={round(y(b.cap_pct))}
               />
-              <text className="datum" data-row={b.ref} x={round(centre)} y={round(Math.min(y(b.penalty), y(b.cap)) - 6)} textAnchor="middle">
-                {formatNumber(b.penalty, locale)}
+              <text className="datum" data-row={b.ref} x={round(centre)} y={round(Math.min(y(b.penalty_pct), y(b.cap_pct)) - 6)} textAnchor="middle">
+                {formatNumber(b.penalty_pct, locale)}
               </text>
               <text className="tick" x={round(centre)} y={BOTTOM + 18} textAnchor="middle">
                 {b.ref}
@@ -116,7 +119,13 @@ export function PenaltyChart({ chart, locale, t }: { chart: PenaltyExposure; loc
           );
         })}
       </svg>
-      <p className="chart-notes">{t("charts.phaseTwo.penalties.total", { total: formatNumber(chart.total, locale) })}</p>
+      <p className="chart-notes">
+        {t("charts.phaseTwo.penalties.counts", {
+          late: chart.late_contracts,
+          contracts: chart.contracts,
+          notComputable: chart.not_computable,
+        })}
+      </p>
       <p className="unit-note">{t("charts.phaseTwo.penalties.unitNote")}</p>
       <DataTable
         id="penalties-data"

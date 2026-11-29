@@ -700,8 +700,9 @@
         "penalty": "pénalité due (plafonnée)",
         "uncapped": "pénalité avant plafond",
         "cap": "plafond de ce contrat",
-        "total": "Total des pénalités dues : {total} TND",
-        "unitNote": "Une barre par contrat ; le repère marque le plafond propre à chaque contrat, calculé par la plateforme.",
+        "counts": "{late} en retard sur {contracts} contrats d’exemple ; {notComputable} non calculables",
+        "axis": "% de la valeur du contrat",
+        "unitNote": "Une barre par contrat, en % de sa valeur ; le repère marque le plafond propre à chaque contrat, calculé par la plateforme.",
         "states": {
           "on_time": "à temps",
           "in_progress": "en cours, dans les délais",
@@ -712,9 +713,9 @@
           "contract": "Contrat",
           "state": "État",
           "daysLate": "Jours de retard",
-          "penalty": "Pénalité due",
-          "uncapped": "Avant plafond",
-          "cap": "Plafond",
+          "penalty": "Pénalité due (%)",
+          "uncapped": "Avant plafond (%)",
+          "cap": "Plafond (%)",
           "capped": "Plafonnée"
         }
       },
