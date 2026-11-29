@@ -307,7 +307,7 @@ def _schedule(ctx: Context, lot_ids: list[str] | None = None) -> ScheduleResult:
 
 
 def schedule(req: ScheduleRequest, ctx: Context | None = None) -> ScheduleResult:
-    return _schedule(ctx or build_context(req.settings), req.lot_ids)
+    return _schedule(ctx or build_context(req.settings, as_of=req.as_of), req.lot_ids)
 
 
 # ---- what-if ------------------------------------------------------------------

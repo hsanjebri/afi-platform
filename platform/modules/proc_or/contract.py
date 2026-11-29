@@ -194,6 +194,7 @@ class TenderRisk(BaseModel):
 class ScheduleRequest(BaseModel):
     settings: ORSettings = ORSettings()
     lot_ids: list[str] | None = None   # None = every lot still waiting for commission or board
+    as_of: date | None = None          # None = the settings' today
 
 
 class Assignment(BaseModel):
@@ -234,6 +235,9 @@ class CurrentPractice(BaseModel):
     saved_by_optimisation: list[str]   # expired with the current practice, on time in the optimised plan
     lost_by_optimisation: list[str]    # the reverse (a heavier lot saved instead); usually empty
     label: str = SIMULATED
+
+
+SOLVED_STATUSES: frozenset[str] = frozenset({"OPTIMAL", "FEASIBLE"})
 
 
 class ScheduleResult(BaseModel):

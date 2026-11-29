@@ -4,7 +4,14 @@ import pytest
 
 from modules.proc_contracts.contract import PlanItem
 from modules.proc_or import service
-from modules.proc_or.contract import ORSettings, ORSettingsChanges, ScheduleRequest, Session, WhatIfRequest
+from modules.proc_or.contract import (
+    SOLVED_STATUSES,
+    ORSettings,
+    ORSettingsChanges,
+    ScheduleRequest,
+    Session,
+    WhatIfRequest,
+)
 from modules.proc_or.tests.helpers import AS_OF, lot
 
 
@@ -120,3 +127,40 @@ def test_what_if_extra_board_and_capped_evaluation_saves_118():
     assert by_id["118"].saved and "118" in res.saved_by_risk
     assert "118" in res.saved_by_schedule
     assert res.expected_expirations_new < res.expected_expirations_old
+
+
+# ---- the schedule date and the solved statuses ---------------------------------
+def _spy_build_context(monkeypatch):
+    """Wrap build_context so the schedule runs on an empty portfolio and the calls are recorded."""
+    real = service.build_context
+    calls = []
+
+    def spy(s, lots=None, plan=None, as_of=None):
+        calls.append(as_of)
+        return real(s, lots=[], plan=[], as_of=as_of)
+
+    monkeypatch.setattr(service, "build_context", spy)
+    return calls
+
+
+def test_schedule_uses_the_request_date(monkeypatch):
+    other_today = date(2030, 1, 15)
+    monkeypatch.setattr(service, "get_settings", lambda: type("S", (), {"today": lambda self: other_today})())
+    request_day = date(2026, 12, 3)
+    calls = _spy_build_context(monkeypatch)
+    res = service.schedule(ScheduleRequest(as_of=request_day))
+    assert calls == [request_day]
+    assert res.run.as_of == request_day != other_today
+
+
+def test_schedule_without_date_keeps_settings_today(monkeypatch):
+    calls = _spy_build_context(monkeypatch)
+    monkeypatch.setattr(service, "get_settings", lambda: type("S", (), {"today": lambda self: date(2031, 2, 1)})())
+    res = service.schedule(ScheduleRequest())
+    assert calls == [None]
+    assert res.run.as_of == date(2031, 2, 1)
+
+
+def test_solved_statuses_are_optimal_and_feasible():
+    assert SOLVED_STATUSES == frozenset({"OPTIMAL", "FEASIBLE"})
+    assert isinstance(SOLVED_STATUSES, frozenset)
