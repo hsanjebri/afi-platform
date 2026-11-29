@@ -204,10 +204,11 @@ def match(item: Concept) -> ConceptMatch:
 
 
 def hit(iri: str, *, collection: str = "dalila_concepts", document_id: str | None = None, score: float = 1.0,
-        title: str = "", excerpt: str = "excerpt", source: str = "fake-source") -> Hit:
+        title: str = "", excerpt: str = "excerpt", source: str = "fake-source",
+        level: str = "internal") -> Hit:
     return Hit(
         collection=collection, document_id=document_id or iri, chunk_index=0, source=source, title=title,
-        excerpt=excerpt, score=score, level="internal", citation={}, model=_MODEL,
+        excerpt=excerpt, score=score, level=level, citation={}, model=_MODEL,
     )
 
 

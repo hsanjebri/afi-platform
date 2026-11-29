@@ -10,6 +10,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from kernel.data_levels import DataLevel
 from kernel.health import ModuleHealth
 from modules.dalila_sources import contract as dalila_sources
 from modules.language.contract import VarietyCode
@@ -87,6 +88,7 @@ class KnowledgePassage(_Model):
     title: str
     excerpt: str  # untrusted data: wrap before any model sees it
     citation: dict
+    level: DataLevel  # the document's effective level: a confidential passage goes to a local model only
 
 
 class KnowledgeResult(_Model):

@@ -43,6 +43,13 @@ def test_passages_keep_source_and_citation():
     assert retrieval.searches[0][1] == SOURCES and retrieval.searches[0][4] == "confidential"
 
 
+def test_passage_carries_level():
+    public = hit("p", collection=SOURCES, level="public")
+    secret = hit("c", collection=SOURCES, level="confidential")
+    result, _ = _run(retrieval=FakeRetrieval({SOURCES: [public, secret]}))
+    assert [(p.document_id, p.level) for p in result.passages] == [("p", "public"), ("c", "confidential")]
+
+
 def test_k_boundaries():
     for good in (1, 10):
         _run(k=good)

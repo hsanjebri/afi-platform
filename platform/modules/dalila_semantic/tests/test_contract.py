@@ -21,7 +21,7 @@ def test_models_reject_extra_fields_and_are_frozen():
         (contract.ConceptMapping, dict(status="ok", version=None, matched=[], suggestions=[], reasons=[])),
         (contract.ZoneSelection, dict(version="v", features=[], zone_codes=[], truncated=False)),
         (contract.KnowledgePassage, dict(collection="c", document_id="d", source="s", title="t", excerpt="e",
-                                         citation={})),
+                                         citation={}, level="public")),
         (contract.KnowledgeResult, dict(status="empty", passages=[], reasons=[])),
         (contract.SyncReport, dict(status="indexed", version=None, concepts=0, documents=0, skipped=0, deleted=0,
                                    reason=None)),
