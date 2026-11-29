@@ -3,7 +3,7 @@ corpus, to that article in a version that is not fictitious (fail closed on any 
 import logging
 import threading
 import time
-from datetime import date
+from datetime import date, datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel
@@ -11,7 +11,7 @@ from pydantic import BaseModel
 from kernel.config import get_settings
 from kernel.results import RuleKind, RuleStatus
 from modules.proc_legal import contract as legal
-from modules.proc_rules import confirmations
+from modules.proc_rules import confirmations, decisions
 from modules.proc_rules.adapters.yaml_catalogue import (
     Catalogue,
     citation,
@@ -22,6 +22,8 @@ from modules.proc_rules.adapters.yaml_catalogue import (
     pending_fields,
 )
 from modules.proc_rules.confirmations import RuleConfirmation
+from modules.proc_rules.decisions import RuleDecision
+from modules.proc_rules.fingerprint_internal import read_snapshot
 
 log = logging.getLogger(__name__)
 
@@ -53,6 +55,10 @@ class CitationState(BaseModel):
     version: str | None = None
     effective_date: date | None = None
     missing: list[Missing] = []
+    review_needed: bool = False          # internal rule: a decision exists but the reviewed snapshot changed
+    decision: RuleDecision | None = None  # internal rule: the decision the state reads from
+    note: str | None = None              # internal rule: the internal note it cites (id), never a decree article
+    flags: list[str] = []
 
 
 def _caching() -> bool:
@@ -105,14 +111,54 @@ def _reading(entry: dict[str, Any]) -> str | None:
     return value if isinstance(value, str) and value in ("period", "ceiling") else None
 
 
-def citation_state(rule_id: str, cat: Catalogue | None = None) -> CitationState:
-    """Effective status of one rule. KeyError for an unknown rule id; every other failure reads to_confirm."""
+def _internal_state(rule_id: str, entry: dict[str, Any], catalogue_status: RuleStatus, at: datetime | None
+                    ) -> CitationState:
+    """State of an internal rule: only the decision log decides (never the catalogue's status, never a relabel).
+
+    Active iff the last effective decision is a validate whose pinned kind and fingerprint still match the current
+    snapshot; any change, any unreadable input, reads inactive with review_needed (fail closed)."""
+    kind_raw = entry.get("kind")
+    kind = kind_raw if kind_raw in _KINDS else "internal"
+    note_id = entry.get("internal_note") if isinstance(entry.get("internal_note"), str) else None
+    flags: list[str] = []
+    if catalogue_status == "active":
+        flags.append("yaml_status_ignored")
+    state = CitationState(rule_id=rule_id, kind=kind, catalogue_status=catalogue_status, status="inactive",
+                          fingerprint="0" * 64, note=note_id)
+    try:
+        snap = read_snapshot(rule_id, entry)
+        state.fingerprint = snap.fingerprint
+        rows = decisions.store().list(rule_id)
+        outcome, decision, fold_flags = decisions.fold(rows, "internal" if kind_raw == "internal" else str(kind_raw),
+                                                       snap.fingerprint, at)
+        state.decision = decision
+        flags += fold_flags
+        if kind_raw != "internal":  # relabelled: fails closed and is flagged until a person decides
+            outcome = "review_needed"
+            flags += ["review_needed", "kind_changed"] if "kind_changed" not in flags else []
+        state.review_needed = outcome == "review_needed"
+        state.status = "active" if outcome == "active" else "inactive"
+        state.version = None
+    except Exception as exc:  # noqa: BLE001 - fail closed on any store, note or corpus error
+        log.warning("internal rule %s unreadable: %s", rule_id, type(exc).__name__)
+        state.status, state.review_needed, state.decision = "inactive", True, None
+        flags += ["review_needed", "snapshot_unreadable"]
+    state.flags = list(dict.fromkeys(flags))
+    return state
+
+
+def citation_state(rule_id: str, cat: Catalogue | None = None, at: datetime | None = None) -> CitationState:
+    """Effective status of one rule. KeyError for an unknown rule id; every other failure reads to_confirm.
+
+    `at` reads an internal rule's decision log as it stood at that instant (a past read never changes)."""
     cat = cat or get_catalogue()
     entry = cat.rule(rule_id)
     fp = fingerprint(entry)
     raw_status = entry.get("status")
     catalogue_status = normalize_status(raw_status if isinstance(raw_status, str) else None)
     kind = entry.get("kind") if entry.get("kind") in _KINDS else "contractual"
+    if decisions.is_gated(rule_id, entry):
+        return _internal_state(rule_id, entry, catalogue_status, at)
     is_legal = rule_id in cat.legal_rules()
     if is_legal:
         kind = "legal"

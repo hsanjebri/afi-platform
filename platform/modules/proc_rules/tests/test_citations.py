@@ -202,12 +202,14 @@ def test_inactive_catalogue_status_wins():
 
 
 def test_non_legal_rules_keep_catalogue_status():
-    for kind, raw, expected in (("internal", "active", "active"), ("contractual", "to_confirm", "to_confirm"),
+    # an internal rule never reads the catalogue's status: `active` in the YAML is ignored (#62)
+    for kind, raw, expected in (("internal", "active", "inactive"), ("contractual", "to_confirm", "to_confirm"),
                                 ("internal", "inactive_until_x", "inactive"), ("recommendation", "active", "active")):
         cat = own_catalogue(kind=kind, status=raw)
         del cat.deadline(RID)["citation"]  # a rule that carries a citation is read as a legal rule, whatever its kind
         state = citation_state(RID, cat)
         assert (state.status, state.kind, state.missing, state.version) == (expected, kind, [], None)
+        assert ("yaml_status_ignored" in state.flags) == (kind == "internal" and raw == "active")
     real = real_catalogue()
     assert effective_status("evaluation_target", real) == "inactive"
     assert effective_status("late_penalty", real) == "active"
