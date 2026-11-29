@@ -42,15 +42,17 @@ _CHAT: frozenset[Operation] = frozenset({"generate", "stream", "decide"})
 # what each provider's adapter can serve: a model that lists anything else is refused at load, so no call
 # can be routed to a capability the provider does not have (Anthropic has no embeddings and no audio)
 PROVIDER_OPERATIONS: dict[Provider, frozenset[Operation]] = {
-    "lunaroute": _CHAT | {"embed"},
-    "ollama": _CHAT | {"embed"},
-    "fake": _CHAT | {"embed"},
+    "lunaroute": _CHAT | {"embed", "read_image"},
+    "ollama": _CHAT | {"embed", "read_image"},
+    "fake": _CHAT | {"embed", "read_image"},
     "anthropic": _CHAT,
     "openai": _CHAT | {"embed", "transcribe", "speak"},
     "azure": frozenset({"transcribe", "speak"}),
     "cohere": frozenset({"transcribe"}),
     "tapra": frozenset({"speak"}),
 }
+# providers that may read an image: derived from the map above so the two can never disagree
+VISION_PROVIDERS: frozenset[str] = frozenset(p for p, ops in PROVIDER_OPERATIONS.items() if "read_image" in ops)
 REGISTRY_FILE = Path(__file__).with_name("registry.yaml")  # the shipped registry
 _TOP_KEYS = {"version", "models", "tasks"}
 _EGRESS_MODEL = re.compile(EGRESS_MODEL_PATTERN)
@@ -92,6 +94,14 @@ class ModelEntry(BaseModel, extra="forbid"):
     def clearance(self):
         return self.spec.clearance
 
+    @property
+    def max_concurrent(self) -> int | None:
+        return self.spec.max_concurrent
+
+    @property
+    def live_reserve(self) -> int:
+        return self.spec.live_reserve
+
 
 class _RawModel(BaseModel, extra="forbid"):
     """A model line of the file: the contract's fields and the registry's extras side by side."""
@@ -107,6 +117,8 @@ class _RawModel(BaseModel, extra="forbid"):
     price_in_per_mtok: float = Field(0.0, ge=0.0)
     price_out_per_mtok: float = Field(0.0, ge=0.0)
     to_confirm: bool = True
+    max_concurrent: int | None = Field(None, ge=1)
+    live_reserve: int = Field(1, ge=0)
     request_options: dict[str, StrictStr | StrictInt | StrictFloat | StrictBool] = Field(default_factory=dict)
 
     @field_validator("request_options")
@@ -153,6 +165,9 @@ class Registry:
         """The primary model then the fallbacks, in order (disabled ones included: the gate filters)."""
         spec = self.task(name)
         return [self._models[m] for m in (spec.model, *spec.fallbacks)]
+
+    def model(self, model_id: str) -> ModelEntry | None:
+        return self._models.get(model_id)
 
     def fingerprint(self, name: str) -> str:
         """Changes whenever the task or any model of its chain changes (cache keys depend on it)."""
@@ -209,7 +224,8 @@ def load_registry(
             m = _RawModel.model_validate(item)
             spec = ModelSpec(id=m.id, provider=m.provider, name=m.name, clearance=m.clearance,
                              operations=m.operations, enabled=m.enabled,
-                             request_options=m.request_options)
+                             request_options=m.request_options, max_concurrent=m.max_concurrent,
+                             live_reserve=m.live_reserve)
             entry = ModelEntry(spec=spec, decide_mode=m.decide_mode, dimensions=m.dimensions,
                                price_in_per_mtok=m.price_in_per_mtok,
                                price_out_per_mtok=m.price_out_per_mtok, to_confirm=m.to_confirm)
@@ -217,6 +233,11 @@ def load_registry(
             raise RegistryError(f"model {ident!r}: {_describe(exc)}") from None
         if entry.id in models:
             raise RegistryError(f"duplicate model id {entry.id!r}")
+        if "read_image" in entry.spec.operations:
+            if entry.clearance != "public":
+                raise RegistryError(f"model {entry.id!r}: a read_image model must be cleared 'public'")
+            if entry.provider not in VISION_PROVIDERS:
+                raise RegistryError(f"model {entry.id!r}: provider {entry.provider!r} cannot serve read_image")
         if entry.provider == "fake" and not allow_fake:
             raise RegistryError(f"model {entry.id!r}: provider 'fake' is not allowed (allow_fake is off)")
         for operation in entry.spec.operations:
@@ -246,6 +267,8 @@ def load_registry(
             if t.operation not in models[model_id].spec.operations:
                 raise RegistryError(f"task {t.task!r}: model {model_id!r} does not support {t.operation!r}")
         chain = [models[m] for m in (t.model, *t.fallbacks)]
+        if t.operation == "read_image" and t.pseudonymise:
+            raise RegistryError(f"task {t.task!r}: a read_image task cannot set pseudonymise")
         if t.operation == "decide":
             for m in chain:
                 if m.decide_mode is None:

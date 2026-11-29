@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 from kernel.events import Event
 from kernel.health import ModuleHealth
 from modules.audit.contract import ActorKind
-from modules.dalila_conversation.contract import INSIGHT_EVENTS
+from modules.dalila_conversation.contract import INSIGHT_EVENTS, Step
 from modules.identity.contract import Role
 
 SCHEMA = 'insights'  # PostgreSQL schema owned by this module
@@ -368,6 +368,98 @@ class PhaseTwoCharts(BaseModel):
     zones: ZoneMap
 
 
+MetricId = Literal["late_tenders", "open_tenders", "near_j120_lots", "avg_evaluation_days",
+                   "completion_forecast"]
+FilterName = Literal["governorate", "zone", "procedure", "step", "period"]
+StageStep = Literal["published", "opened", "under_evaluation", "evaluated", "at_commission",
+                    "approved_waiting_signature"]
+AskStatus = Literal["answered", "no_data", "out_of_scope", "not_understood", "unknown_place", "ambiguous",
+                    "unsupported_filter", "restricted"]
+ASK_MAX = 500
+
+
+class GovernorateRef(BaseModel):
+    code: int
+    fr: str
+    ar: str
+
+
+class MetricInfo(BaseModel):
+    id: MetricId
+    name_fr: str
+    name_ar: str
+    definition_fr: str
+    definition_ar: str
+    unit_fr: str
+    unit_ar: str
+    filters: list[FilterName]
+    risk: bool
+
+
+class ZoneRef(BaseModel):
+    zone: str
+    governorate: GovernorateRef | None          # when the lots' governorate text resolves
+    governorate_text: str | None                # raw text otherwise (None: lots carry no governorate)
+
+
+class AskFilters(BaseModel):
+    governorate: GovernorateRef | None = None
+    zone: ZoneRef | None = None
+    procedure: str | None = None
+    step: StageStep | None = None
+    start: str | None = None                    # YYYY-MM
+    end: str | None = None
+
+
+class ForecastRange(BaseModel):
+    lots: int
+    forecast_lots: int
+    not_forecast: dict[str, int]
+    p10: date | None
+    p50: date | None
+    p90: date | None
+    simulated: bool
+    label: str | None
+    thin_steps: list[str]
+
+
+class AskRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=ASK_MAX)
+
+
+class AskAnswer(BaseModel):
+    status: AskStatus
+    as_of: date
+    metric: MetricInfo | None = None
+    filters: AskFilters = AskFilters()
+    value: int | float | None = None
+    lots: int | None = None
+    forecast: ForecastRange | None = None
+    label: str | None = None
+    unknown_terms: list[str] = []               # leftover tokens, as written
+    candidates: list[str] = []
+    available_metrics: list[MetricInfo]         # always, filtered to the reader
+    governorates: list[GovernorateRef] = []     # filled on unknown_place and not_understood
+
+
+class ZoneForecast(BaseModel):
+    governorate: str | None                     # the lot text, like ZoneProgress
+    zone: str                                   # a value or UNSET
+    lots: int                                   # selected lots in the zone, any status
+    open_lots: int                              # status in TIMELINE_STATUSES
+    forecast: ForecastRange
+
+
+class ZoneForecasts(BaseModel):
+    as_of: date
+    risk_access: RiskAccess
+    zones: list[ZoneForecast]                   # [] when restricted
+    applied: AppliedFilters
+    n_runs: int | None
+    seed: int | None
+    thin_threshold: int | None                  # None when restricted
+
+
 MIN_SESSIONS = 5                # a breakdown is released only with at least this many distinct sessions
 SUMMARY_TZ = "Africa/Tunis"     # a summary day is a calendar day in this zone
 CAPTURED_EVENTS: tuple[str, ...] = (
@@ -485,6 +577,60 @@ class DalilaDashboard(BaseModel):
     unanswered: Unanswered
 
 
+# ---- Dalila phase 2 (#40): journey, language, channel, incentives --------------------------------------------
+ViewStatus = Literal["ok", "not_collected"]
+# closed set of arrival channels; the emitter owns it (`dalila_conversation.contract.Channel`), kept equal by a test
+ChannelCode = Literal["web", "widget", "mobile", "unknown"]
+
+
+class DalilaJourneyStep(BaseModel):
+    """One released funnel cell of one day: sessions that reached `step` that day, never added across days.
+
+    `continuation` is the share that went on from the previous step the same day, `n_sessions[step] /
+    n_sessions[previous]`; None for the first step and whenever one of the two cells is not released.
+    """
+    step: Step
+    day: date
+    n_events: int = Field(ge=1)
+    n_sessions: int = Field(ge=MIN_SESSIONS)
+    continuation: float | None = None
+
+
+class DalilaLanguageCell(BaseModel):
+    language: Literal["fr", "ar"]
+    day: date
+    n_events: int = Field(ge=1)
+    n_sessions: int = Field(ge=MIN_SESSIONS)
+
+
+class DalilaChannelCell(BaseModel):
+    channel: ChannelCode
+    day: date
+    n_events: int = Field(ge=1)
+    n_sessions: int = Field(ge=MIN_SESSIONS)
+
+
+class DalilaChannelView(BaseModel):
+    status: ViewStatus                 # "not_collected": no event of the window carries the dimension yet
+    cells: list[DalilaChannelCell] = Field(default_factory=list)
+
+
+class DalilaIncentiveView(BaseModel):
+    """Incentive awareness is not collected: an empty list, never zeros, until an `incentive_seen` code exists."""
+    status: ViewStatus
+    cells: list[DalilaCell] = Field(default_factory=list)
+
+
+class DalilaPhaseTwoPayload(BaseModel):
+    day_from: date
+    day_to: date
+    min_sessions: int = MIN_SESSIONS
+    journey: list[DalilaJourneyStep]
+    language: list[DalilaLanguageCell]
+    channel: DalilaChannelView
+    incentives: DalilaIncentiveView
+
+
 def rassed_dashboard(filters: DashboardFilters, include_risk: bool) -> RassedDashboard:
     """Every series of the Rassed dashboard, from one load of the portfolio (risk simulated at most once)."""
     from modules.insights import service
@@ -497,6 +643,18 @@ def rassed_phase_two(filters: DashboardFilters, include_risk: bool,
     (same rules as rassed_dashboard)."""
     from modules.insights import dashboard_phase2
     return dashboard_phase2.rassed_phase_two(filters, include_risk, as_of)
+
+
+def rassed_forecast(filters: DashboardFilters, include_risk: bool, as_of: date | None = None) -> ZoneForecasts:
+    """Per-zone P10/P50/P90 finish dates of the open lots; restricted readers get no simulation."""
+    from modules.insights import dashboard_forecast
+    return dashboard_forecast.rassed_forecast(filters, include_risk, as_of)
+
+
+def ask_data(question: str, include_risk: bool, as_of: date | None = None) -> AskAnswer:
+    """Answer a French or Arabic question from the fixed metric list; a number only when fully understood."""
+    from modules.insights import ask
+    return ask.answer(question, include_risk, as_of)
 
 
 def portfolio_status(filters: DashboardFilters, include_risk: bool = False) -> Summary:
@@ -539,6 +697,12 @@ def dalila_dashboard(day_from: date, day_to: date) -> DalilaDashboard:
     """The four Dalila views from the released nightly summaries; a window is at most 366 days (ValueError)."""
     from modules.insights import service
     return service.dalila_dashboard(day_from, day_to)
+
+
+def dalila_phase_two(day_from: date, day_to: date) -> DalilaPhaseTwoPayload:
+    """Journey, language, channel and incentive views from released cells only; a window is at most 366 days."""
+    from modules.insights import service
+    return service.dalila_phase_two(day_from, day_to)
 
 
 def resolve_dalila_window(start: date | None, end: date | None, now: datetime | None = None) -> tuple[date, date]:

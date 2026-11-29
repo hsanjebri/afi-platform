@@ -37,6 +37,11 @@ DALILA_MAP_READERS: frozenset[Role] = frozenset({"dalila_admin", "afi_agent"})
 VOICE_USERS: frozenset[Role] = frozenset({"director_general"})
 # who reads the Dalila insights dashboard (#36): what visitors ask for; never PUBLIC, though the conversation is
 DALILA_INSIGHT_READERS: frozenset[Role] = frozenset({"dalila_admin", "afi_agent"})
+# who reads the Dalila Monday brief in the drafts queue (#40): the same readers; proc_drafts filters by kind
+DALILA_BRIEF_READERS: frozenset[Role] = DALILA_INSIGHT_READERS
+
+# who reads the inference cost view (#23): the platform admin and the Director General; never PUBLIC
+COST_READERS: frozenset[Role] = frozenset({"super_admin", "director_general"})
 
 # the modules of app.api.MODULES (kept in step by a test): each has a public GET /health/{module}
 _HEALTH_MODULES = (
@@ -45,7 +50,7 @@ _HEALTH_MODULES = (
     "proc_execution", "proc_assistant", "dalila_data", "proc_watch",
     "dalila_sources",
     "dalila_activities", "dalila_ontology", "dalila_semantic", "dalila_conversation",
-    "dalila_widget",
+    "dalila_widget", "admin_console",
 )
 
 POLICY: dict[tuple[str, str], Rule] = {
@@ -67,9 +72,17 @@ POLICY: dict[tuple[str, str], Rule] = {
     ("GET", "/dalila/lots/{lot_id}"): DALILA_MAP_READERS,
     ("POST", "/auth/login"): PUBLIC,
     ("POST", "/auth/invitations/accept"): PUBLIC,
+    ("POST", "/auth/login/code"): PUBLIC,
+    ("GET", "/auth/enrolment"): PUBLIC,
+    ("POST", "/auth/enrolment"): PUBLIC,
     ("GET", "/auth/me"): ANY_SESSION,
     ("POST", "/auth/logout"): ANY_SESSION,
     ("POST", "/admin/invitations"): frozenset({"super_admin"}),
+    ("GET", "/admin/modules"): frozenset({"super_admin"}),  # #22: no business data, only call metrics
+    ("GET", "/admin/modules/{module}"): frozenset({"super_admin"}),
+    ("PUT", "/admin/modules/{module}/log-level"): frozenset({"super_admin"}),
+    ("GET", "/inference/costs"): COST_READERS,
+    ("GET", "/admin/sign-ins"): frozenset({"super_admin"}),
     ("GET", "/tenders"): READ_TENDERS,
     ("PUT", "/tenders/{n}/location"): frozenset({"procurement_officer"}),
     ("GET", "/tenders/{n}/location/history"): READ_TENDERS,
@@ -79,6 +92,7 @@ POLICY: dict[tuple[str, str], Rule] = {
     ("GET", "/alerts"): READ_TENDERS,
     ("GET", "/tenders/{n}/alerts"): READ_TENDERS,
     ("GET", "/alerts/stored"): READ_TENDERS,
+    ("GET", "/alerts/integrity"): frozenset({"procurement_officer", "director_general"}),
     ("GET", "/alerts/{alert_id}/history"): READ_TENDERS,
     ("GET", "/lots/{lot_id}/events"): READ_TENDERS,
     ("POST", "/lots/{lot_id}/events"): frozenset({"procurement_officer", "committee_secretariat"}),
@@ -90,15 +104,18 @@ POLICY: dict[tuple[str, str], Rule] = {
     ("GET", "/tenders/{n}/risk"): PLANNING,
     ("POST", "/or/schedule"): PLANNING,
     ("POST", "/or/what-if"): PLANNING,
+    ("POST", "/or/plan-schedule"): PLANNING,
+    ("POST", "/or/assignments"): PLANNING,
+    ("POST", "/or/payment-schedule"): PLANNING,
     ("GET", "/or/backtest"): PLANNING,
     ("GET", "/tenders/{n}/save"): PLANNING,
     ("GET", "/or/save"): PLANNING,
     ("GET", "/rules/penalty"): READ_TENDERS | {"legal_admin"},
     ("GET", "/audit/events"): frozenset({"director_general"}),
     ("GET", "/audit/events/{event_id}"): frozenset({"director_general"}),
-    ("GET", "/drafts"): READ_TENDERS,
-    ("GET", "/drafts/{draft_id}"): READ_TENDERS,
-    ("GET", "/drafts/{draft_id}/document"): READ_TENDERS,
+    ("GET", "/drafts"): READ_TENDERS | DALILA_BRIEF_READERS,
+    ("GET", "/drafts/{draft_id}"): READ_TENDERS | DALILA_BRIEF_READERS,
+    ("GET", "/drafts/{draft_id}/document"): READ_TENDERS | DALILA_BRIEF_READERS,
     ("POST", "/drafts/reminders"): DRAFT_EDITORS,
     ("POST", "/drafts/opening-checklists"): DRAFT_EDITORS,
     ("POST", "/drafts/opening-minutes"): DRAFT_EDITORS,
@@ -119,7 +136,10 @@ POLICY: dict[tuple[str, str], Rule] = {
     ("GET", "/legal/search"): READ_TENDERS | {"legal_admin"},
     ("GET", "/dashboard/rassed"): READ_TENDERS,
     ("GET", "/dashboard/dalila"): DALILA_INSIGHT_READERS,
+    ("GET", "/dashboard/dalila/phase-two"): DALILA_INSIGHT_READERS,
     ("GET", "/dashboard/rassed/phase-two"): READ_TENDERS,
+    ("GET", "/dashboard/rassed/forecast"): READ_TENDERS,
+    ("POST", "/dashboard/rassed/ask"): READ_TENDERS,
     # the briefing: reading roles; a reminder draft is decided inside the contract from the roles
     ("POST", "/assistant/briefing"): READ_TENDERS,
     # push to talk (#61): the Director General's voice commands and the dictation mic of the assistants

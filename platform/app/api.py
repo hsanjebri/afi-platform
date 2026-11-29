@@ -23,6 +23,8 @@ from modules.dalila_widget.adapters.http import router as widget_router
 from modules.identity import contract as identity
 from modules.identity.adapters.http import redacted_validation_error
 from modules.identity.adapters.http import router as identity_router
+from modules.admin_console.adapters.http import router as admin_console_router
+from modules.inference.adapters.http import router as inference_router
 from modules.insights.adapters.http import router as insights_router
 from modules.proc_assistant.adapters.http import router as assistant_router
 from modules.proc_conversation.adapters.http import router as conversation_router
@@ -59,6 +61,8 @@ MODULES = [
     "dalila_conversation",
     # Dalila (widget)
     "dalila_widget",
+    # admin console (runtime view of the other modules)
+    "admin_console",
 ]
 
 log = logging.getLogger(__name__)
@@ -78,11 +82,11 @@ app = FastAPI(title="AFI platform API", version="0.1.0", lifespan=lifespan,
 app.add_middleware(TelemetryMiddleware, service="api")
 app.add_exception_handler(RequestValidationError, redacted_validation_error)
 # the guard is attached again on each router: it runs once per request whatever FastAPI does with app-level dependencies
-for _router in (identity_router, contracts_router, or_router, rules_router, audit_router, drafts_router,
+for _router in (identity_router, admin_console_router, contracts_router, or_router, rules_router, audit_router, drafts_router,
                 execution_router, legal_router, assistant_router, insights_router, watch_router,
                 dalila_sources_router, legal_assistant_router, study_router, preparation_router,
                 activities_router, conversation_router, dalila_conversation_router,
-                dalila_map_router, widget_router, voice_router):
+                dalila_map_router, widget_router, voice_router, inference_router):
     app.include_router(_router, dependencies=[Depends(enforce_access)])
 
 

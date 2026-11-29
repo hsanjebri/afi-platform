@@ -36,10 +36,13 @@ from kernel.telemetry import (
     record_measure,
     restored,
 )
+from modules.dalila_learning.contract import night_schedule
 from modules.insights.contract import CAPTURED_EVENTS
 from modules.proc_watch.settings import get_watch_settings
 
 log = get_logger("app.worker")
+
+_learning_hour, _learning_minute = night_schedule()
 
 celery = Celery("afi_platform", broker=get_settings().redis_url, backend=get_settings().redis_url)
 celery.conf.timezone = "Africa/Tunis"
@@ -48,10 +51,17 @@ celery.conf.beat_schedule = {
     "rassed-daily-alerts": {"task": "proc_contracts.daily_alerts", "schedule": crontab(hour=7, minute=0)},
     "insights-nightly-summaries": {"task": "insights.nightly_summaries", "schedule": crontab(hour=2, minute=30)},
     "rassed-daily-watch": {"task": "proc_watch.daily_run", "schedule": crontab(hour=6, minute=30)},
+    "inference-recordings-purge": {"task": "inference.purge_recordings", "schedule": crontab(hour=3, minute=15)},
     "dalila-sources-daily": {"task": "dalila_sources.read_sources", "schedule": crontab(hour=5, minute=0)},
     # after the 07:00 alerts, so the brief counts the alerts of the day
     "rassed-weekly-brief": {"task": "proc_drafts.weekly_brief",
                             "schedule": crontab(day_of_week="mon", hour=7, minute=30)},
+    "dalila-learning-nightly": {
+        "task": "dalila_learning.night_run", "schedule": crontab(hour=_learning_hour, minute=_learning_minute),
+    },
+    # after the 02:30 nightly summaries (which rebuild the last 7 days) and offset from the Rassed brief at 07:30
+    "dalila-weekly-brief": {"task": "proc_drafts.dalila_weekly_brief",
+                            "schedule": crontab(day_of_week="mon", hour=7, minute=45)},
 }
 
 _consumer: RedisStreamConsumer | None = None
@@ -257,11 +267,35 @@ def weekly_brief() -> dict:
     return {"status": "created", "draft_id": draft.id, "target": draft.target}
 
 
+@celery.task(name="proc_drafts.dalila_weekly_brief")
+def dalila_weekly_brief() -> dict:
+    """Prepare the Dalila Monday brief as a pending « projet à valider » draft (proc_drafts.dalila_weekly_brief) from
+    the released cells of the previous Monday..Sunday. The same week and the same figures give the same draft, so a
+    redelivered or repeated run creates nothing new; a week with no publishable cell still gives a brief that says
+    so. Nothing is sent or notified: a person reads and validates it (BF18). Unavailable data is a status, not a
+    failure; only the exception class is logged."""
+    from modules.proc_drafts.contract import DraftRejected, dalila_weekly_brief as prepare
+    try:
+        draft = prepare()
+    except DraftRejected as e:
+        log.warning("dalila weekly brief not prepared: %s", type(e).__name__)
+        return {"status": "unavailable"}
+    return {"status": "created", "draft_id": draft.id, "target": draft.target}
+
+
 @celery.task(name="insights.nightly_summaries")
 def nightly_summaries() -> dict:
     """Rebuild the daily summaries of the last complete days (Tunis wall clock, never AS_OF), idempotently."""
     from modules.insights.contract import rebuild_recent_summaries
     return rebuild_recent_summaries().model_dump(mode="json")
+
+
+@celery.task(name="inference.purge_recordings")
+def purge_recordings() -> dict:
+    """Delete recorded calls older than the retention window (#21). It runs whatever `recording_enabled`
+    says: turning recording off must never leave old recordings behind. Returns the count only."""
+    from modules.inference.contract import purge_recordings as purge
+    return {"deleted": purge()}
 
 
 _watch = get_watch_settings()
@@ -284,3 +318,12 @@ def read_sources() -> dict:
     identifiers, never page text. A flagged page waits for a person (BF18)."""
     from modules.dalila_sources.contract import run_sources
     return run_sources("schedule").model_dump(mode="json")
+
+
+@celery.task(name="dalila_learning.night_run")
+def night_run() -> dict:
+    """The nightly learning run (app.dalila_learning_night.run): stage, evaluate, promote learned synonyms, on the
+    Africa/Tunis clock. Safe to run twice; it defers, publishing nothing, when the evaluation cannot run. The report
+    carries counts only. No autoretry: the next night, or a manual run, retries."""
+    from app.dalila_learning_night import run
+    return run().model_dump(mode="json")

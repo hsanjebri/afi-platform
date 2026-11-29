@@ -5,13 +5,14 @@ thin data carry label "simulé".
 """
 from collections.abc import Sequence
 from datetime import date
+from decimal import Decimal
 from typing import Literal
 
 from pydantic import BaseModel, Field, computed_field, model_validator
 
 from kernel.health import ModuleHealth
-from kernel.results import SIMULATED
-from modules.proc_contracts.contract import TenderLot
+from kernel.results import SIMULATED, RuleKind, RuleStatus
+from modules.proc_contracts.contract import PlanItem, TenderLot
 from modules.proc_or import critical as critical_rule
 from modules.proc_or.display import format_risk, result_label
 
@@ -148,6 +149,34 @@ class ObservedStepDurations(BaseModel):
     steps: list[StepDurationSamples]   # one per transition, in step order, empty lists kept
     anomalies: list[DataAnomaly]       # negative durations, excluded from the samples
     thin_threshold: int                # fewer samples than this: the step is thin
+
+
+ForecastSkip = Literal["not_open", "expired", "missing_dates", "out_of_order", "inconsistent",
+                       "simulation_error"]
+MAX_FORECAST_LOTS = 1000   # most distinct lot ids one completion_forecast call accepts
+
+
+class GroupForecast(BaseModel):
+    key: str
+    lots: int                                   # ids received for the group
+    forecast_lots: int
+    not_forecast: dict[ForecastSkip, int]       # zero counts omitted
+    p10: date | None
+    p50: date | None
+    p90: date | None                            # all None when forecast_lots == 0
+    thin_steps: list[str]                       # STEPS order
+    simulated: bool                             # == bool(thin_steps)
+    label: str | None                           # SIMULATED when simulated, else None
+    flags: list[str]                            # sorted union of SimResult.flags
+
+
+class CompletionForecast(BaseModel):
+    as_of: date
+    n_runs: int
+    seed: int
+    thin_threshold: int
+    observed_samples: dict[str, int]            # step -> sample count
+    groups: list[GroupForecast]                 # input order
 
 
 class LotRiskFailure(BaseModel):
@@ -383,6 +412,168 @@ class SaveResult(BaseModel):
         return format_risk(self.current_risk, self.current_simulated)
 
 
+class ProposalReason(BaseModel):
+    """One explained line of a proposal: template text filled with solver figures, never by a model."""
+    item_id: str | None = None
+    code: str                      # stable code: "capacity_saturated", "rule_to_confirm", ...
+    text: str
+
+
+class ProposalMeta(BaseModel):
+    """Shared base of the proposals: labelled simulé, explained, decided by a person (BF18)."""
+    label: str = SIMULATED
+    proposal_rule: str             # decision rule applied, in French
+    explanation: list[ProposalReason]
+    assumptions: list[str]
+    flags: list[str] = []
+    requires_human_decision: bool = True
+
+
+class MonthCapacity(BaseModel):
+    month: str = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")   # "YYYY-MM"
+    seats: int = Field(ge=0)
+
+
+class PlanScheduleRequest(BaseModel):
+    as_of: date
+    capacity: list[MonthCapacity] = Field(min_length=1)   # mandatory: AFI provided no capacity
+    max_delay_months: int = Field(6, ge=0, le=24)
+    item_ids: list[str] | None = None                     # None = the whole plan
+    seed: int = 42
+    solver_time_limit_s: float = Field(10.0, gt=0)
+
+    @model_validator(mode="after")
+    def _unique_months(self) -> "PlanScheduleRequest":
+        months = [c.month for c in self.capacity]
+        if len(set(months)) != len(months):
+            raise ValueError("capacity months must be unique")
+        return self
+
+
+class PlanSlot(BaseModel):
+    item_id: str
+    n: int
+    kind: Literal["tender", "consultation"]
+    planned_month: str | None
+    scheduled_month: str | None
+    delay_months: int | None       # calendar months after the planned month
+    cost_kdt: float | None
+    flags: list[str] = []
+
+
+class MonthLoad(BaseModel):
+    month: str
+    capacity: int
+    used: int
+
+
+class PlanScheduleResult(ProposalMeta):
+    solver_status: str
+    slots: list[PlanSlot]          # in plan order
+    unscheduled: list[str]
+    month_load: list[MonthLoad]
+    delayed_count: int
+    total_delay_months: int
+
+
+class WorkItem(BaseModel):
+    id: str = Field(min_length=1, max_length=64)
+    effort_days: int = Field(ge=1)
+    due: date | None = None
+
+
+class Person(BaseModel):
+    id: str = Field(min_length=1, max_length=64)
+    capacity_days: int = Field(ge=0)
+
+
+class AssignmentRequest(BaseModel):
+    items: list[WorkItem] = Field(min_length=1)
+    people: list[Person] = Field(min_length=1)
+    seed: int = 42
+    solver_time_limit_s: float = Field(10.0, gt=0)
+
+    @model_validator(mode="after")
+    def _unique_ids(self) -> "AssignmentRequest":
+        if len({i.id for i in self.items}) != len(self.items):
+            raise ValueError("item ids must be unique")
+        if len({p.id for p in self.people}) != len(self.people):
+            raise ValueError("person ids must be unique")
+        return self
+
+
+class WorkAssignment(BaseModel):
+    item_id: str
+    person_id: str | None
+    effort_days: int
+    flags: list[str] = []
+
+
+class PersonLoad(BaseModel):
+    person_id: str
+    capacity_days: int
+    load_days: int
+    utilisation: float             # load / capacity, 0.0 when capacity is 0
+
+
+class AssignmentResult(ProposalMeta):
+    solver_status: str
+    assignments: list[WorkAssignment]
+    loads: list[PersonLoad]
+    unassigned: list[str]
+    makespan_days: int | None
+
+
+class PaymentToSchedule(BaseModel):
+    statement_id: str
+    amount_tnd: Decimal = Field(gt=0, max_digits=14, decimal_places=3)
+    submitted_on: date             # reception / regularisation date of the file
+    special_case: bool = False     # special case of article 103 (45 days)
+
+
+class PaymentScheduleRequest(BaseModel):
+    as_of: date
+    statements: list[PaymentToSchedule] | None = None
+    contract_ref: str | None = None    # when statements is None: the unpaid statements of this contract
+
+    @model_validator(mode="after")
+    def _one_source(self) -> "PaymentScheduleRequest":
+        if (self.statements is None) == (self.contract_ref is None):
+            raise ValueError("give either statements or contract_ref, not both and not neither")
+        return self
+
+
+class PaymentStep(BaseModel):
+    rule_id: str                   # "payment_order" / "payment_by_accountant"
+    source: str                    # "Art. 103"
+    kind: RuleKind
+    status: RuleStatus             # to_confirm is passed on as the catalogue gives it
+    trigger: date
+    days: int | None
+    due: date | None
+    formula: str
+    flags: list[str] = []
+
+
+class ScheduledPayment(BaseModel):
+    statement_id: str
+    amount_tnd: Decimal
+    submitted_on: date
+    order_due: date | None
+    payment_due: date | None
+    proposed_payment_on: date | None   # = payment_due: the last legal day
+    days_left: int | None              # payment_due - as_of, negative when late
+    steps: list[PaymentStep]
+    flags: list[str] = []
+
+
+class PaymentScheduleResult(ProposalMeta):
+    as_of: date
+    payments: list[ScheduledPayment]
+    total_tnd: Decimal
+    overdue_count: int
+
+
 def _check_threshold(threshold: float) -> None:
     if not 0 < threshold <= 1:
         raise ValueError("threshold must be in (0, 1]")
@@ -424,6 +615,15 @@ def open_lot_risks(settings: ORSettings | None = None) -> tuple[list[LotRisk], R
 def observed_step_durations(lots: list[TenderLot], as_of: date | None = None) -> ObservedStepDurations:
     from modules.proc_or import service
     return service.observed_step_durations(lots, as_of)
+
+
+def completion_forecast(groups: dict[str, list[str]], lots: list[TenderLot], as_of: date | None = None,
+                        settings: ORSettings | None = None) -> CompletionForecast:
+    """Per group, P10/P50/P90 of the day its last open lot is signed (latest signature per run).
+    Lots that cannot be forecast are counted by reason, never guessed. Unknown or repeated ids, or more
+    than MAX_FORECAST_LOTS distinct ids: ValueError."""
+    from modules.proc_or import forecast
+    return forecast.completion_forecast(groups, lots, as_of, settings)
 
 
 def lot_risks_for(lot_ids: list[str], settings: ORSettings | None = None, lots: list[TenderLot] | None = None,
@@ -478,6 +678,22 @@ def blocking_step_of(entry: LotRiskStep) -> str | None:
 def schedule(request: ScheduleRequest) -> ScheduleResult:
     from modules.proc_or import service
     return service.schedule(request)
+
+
+def plan_schedule(request: PlanScheduleRequest, items: list[PlanItem] | None = None) -> PlanScheduleResult:
+    from modules.proc_or import service
+    return service.plan_schedule(request, items)
+
+
+def assign_work(request: AssignmentRequest) -> AssignmentResult:
+    from modules.proc_or import service
+    return service.assign_work(request)
+
+
+def payment_schedule(request: PaymentScheduleRequest) -> PaymentScheduleResult:
+    """Raises ValueError when `contract_ref` is unknown."""
+    from modules.proc_or import payment_schedule as impl
+    return impl.schedule_payments(request)
 
 
 def what_if(request: WhatIfRequest) -> WhatIfResult:

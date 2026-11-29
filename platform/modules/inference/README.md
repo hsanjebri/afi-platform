@@ -30,6 +30,7 @@ n'est jamais mis en cache.
 
 Éditer `registry.yaml` (modèle, repli, habilitation, activation) puis **redémarrer** le processus : le
 registre est lu une fois. Aucun changement de code. `INFERENCE_REGISTRY_FILE` désigne un autre fichier.
+Avant tout changement du registre, produire un rapport de rejeu (`python -m app.replay`, voir plus bas) : la CI l'exige.
 Chaque modèle livré est marqué `to_confirm` (noms et prix à confirmer avec le détenteur de la clé).
 
 ### Fournisseurs de secours Anthropic et OpenAI (#16)
@@ -67,6 +68,33 @@ est inchangé. Pour accepter une nouvelle clé, l'ajouter à `ALLOWED_REQUEST_OP
 `</think>` comme premier jeton même sans raisonnement, donc les logprobs du premier jeton noteraient le
 mauvais jeton. Une réponse verbalisée qui commence par `</think>` est lue après ce marqueur. Le prix par
 jeton de `lunaroute.chat` reste à confirmer (`to_confirm`).
+
+## Enregistrement, rejeu et comparaison (#21)
+
+**Enregistrement.** Actif par défaut (`INFERENCE_RECORDING_ENABLED`), dans la base d'AFI uniquement
+(table `inference.recordings`, 30 jours). Chaque `generate`, `decide` et `stream` réussi et non servi par le
+cache est capté **avant** `protection.restore` (la réponse brute de l'adaptateur) puis rédigé dans un thread
+dédié : `guards.redact` avec toutes les valeurs connues de l'appel, puis `guards.scan`. L'enregistreur échoue
+fermé : il jette la capture et compte la raison (`known_value_too_short`, `personal_data_found`, `scan_failed`,
+`redact_refused`, `queue_full`, `error`) ; aucune exception ne remonte à l'appel. Le niveau stocké ne fait
+que monter. `embed`, `transcribe` et `speak` ne sont pas enregistrés. La purge quotidienne
+(`inference.purge_recordings`, 03 h 15) tourne même si l'enregistrement est coupé.
+
+**Rejeu.** `python -m app.replay [--ids ...] [--limit N] [--registry fichier] [--json] [--no-save]` rejoue
+des enregistrements contre un registre candidat par la porte ordinaire (gate, guards, localité) : un
+enregistrement confidentiel n'atteint jamais un modèle externe. Le cache et l'enregistrement sont coupés
+et le compteur du rejeu ne jette aucune ligne ; une tentative échouée qui a pu être facturée compte dans
+`spend_unknown`. Le rejeu est pour la ligne de commande : il installe le runtime candidat pour tout le processus.
+
+**Comparaison.** Calculée par le code, jamais par un modèle : accord de décision, similarité de mots,
+nombres conservés, coût, jetons, latence. Un prix nul est signalé `cost_known = false`, jamais « vert ».
+Le rapport ne contient que des nombres, des empreintes et des codes (aucune réponse, option ou invite).
+
+**Porte.** Les rapports forment une chaîne numérotée sans trou (`platform/reports/replay/`). La CI
+(`platform/scripts/check_registry_reports.py`) échoue si `registry.yaml` change sans que le dernier rapport
+porte sur l'empreinte du registre de la révision de base. Le rapport de référence `0001` a `recordings: 0` :
+aucune qualité n'est mesurée tant qu'aucun appel réel n'est enregistré. Changer le registre reste un geste
+humain, seulement précédé d'un rapport.
 
 ## Configuration (variables d'environnement, dans `.env`, jamais dans le dépôt)
 
@@ -272,6 +300,26 @@ contient de texte.
 tourne en CI. `test_guarantees_sql.py` et `test_guards_wiring_sql.py` (vraie base de guards, un processus fils par scénario) sont marqués `integration` ; `test_guards_wiring_redis.py` a besoin de Redis (marqueur `redis`). La suite complète :
 `cd platform && pytest modules/inference -rs`.
 
+## Lecture d'image (`read_image`)
+
+`read_image` lit le texte d'une page numérisée (PNG ou JPEG) par un modèle de vision. Règles :
+
+- **Public seulement.** Une image n'est jamais analysée par la garde de sortie (elle ne lit que du texte) :
+  elle n'est admise que si son niveau déclaré est `public`. Tout autre niveau (sans étiquette, interne,
+  confidentiel, personnel) est refusé par la barrière avant tout modèle, et de nouveau par la tentative
+  elle-même (`scan_refused`) avant l'envoi. Le registre n'accepte qu'un modèle de vision habilité `public`.
+- **Empreinte, jamais les octets.** La clé de cache est construite sur l'empreinte SHA-256 de l'image (et
+  la langue, le type, `max_tokens`), jamais sur ses octets ; l'enregistrement de sortie d'un envoi non local
+  ne contient que le condensé à clé de la description canonique (type, taille, empreinte), écrit avant
+  l'envoi ; une destination locale n'écrit aucun enregistrement. L'image n'apparaît dans aucun journal,
+  ligne du compteur, erreur ni `repr`.
+- **Désactivé par défaut.** La tâche `ocr.read_page` existe dans `registry.yaml`, mais ses modèles
+  (`lunaroute.vision`, `ollama.vision`) sont `enabled: false` avec un nom provisoire : sans changement,
+  un appel lève `NoModelAvailable` et rien n'est envoyé. L'activer est un changement de registre par une
+  personne : un vrai nom de modèle, `enabled: true`, consigné dans la demande de fusion qui le fait.
+- Le seul texte envoyé avec l'image est une consigne fixe écrite dans le code (`vision.py`) ; le texte
+  lu est une sortie de modèle, donnée non fiable, jamais une instruction.
+
 ## Limites connues
 
 - **Format LunaRoute non vérifié.** Aucune documentation ni clé n'était disponible à l'écriture.
@@ -298,6 +346,8 @@ tourne en CI. `test_guarantees_sql.py` et `test_guards_wiring_sql.py` (vraie bas
 - Pas de prise en charge d'un proxy ; HTTP/1.1 seulement, une connexion par requête.
 - Les budgets de temps sont des estimations, réglables par les variables `INFERENCE_LIVE_*` et
   `INFERENCE_BACKGROUND_*`.
+  Une requête `generate` ou `decide` peut aussi fixer `deadline_s` (0 à 600 s), un plafond sur l'appel entier
+  qui ne dépasse jamais le budget de la classe et n'entre pas dans la clé du cache.
 - Les textes générés et les probabilités d'une décision sont des sorties de modèle : jamais une
   échéance, une pénalité, un montant, un seuil ni un score de risque, et un choix ne remplace jamais la
   confirmation d'une personne.

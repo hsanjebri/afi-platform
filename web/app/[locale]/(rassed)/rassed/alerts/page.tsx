@@ -75,6 +75,9 @@ export default async function AlertRegister({ searchParams }: PageProps<"/[local
       <section className="register-head" aria-label={t("alerts.summary")}>
         <h2 className="register-title">{t("alerts.title")}</h2>
         <p className="register-lede">
+          <Link href="/rassed/alerts/integrite">{t("alerts.integrityLink")}</Link>
+        </p>
+        <p className="register-lede">
           {counts.toAcknowledge === 0
             ? t("alerts.ledeNone", { open: counts.open })
             : t("alerts.lede", { pending: counts.toAcknowledge, open: counts.open })}
