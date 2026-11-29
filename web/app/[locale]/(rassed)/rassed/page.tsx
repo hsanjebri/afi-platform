@@ -2,6 +2,7 @@ import { getLocale, getTranslations } from "next-intl/server";
 import { Suspense } from "react";
 import { DurationsChart } from "@/components/rassed/durations-chart";
 import { FilterBar } from "@/components/rassed/filter-bar";
+import { ForecastSection } from "@/components/rassed/forecast-section";
 import { Ledger } from "@/components/rassed/ledger";
 import { OfferTimeline } from "@/components/rassed/offer-timeline";
 import { PhaseTwoSection } from "@/components/rassed/phase-two-section";
@@ -12,6 +13,8 @@ import { Link } from "@/i18n/navigation";
 import type { AppLocale } from "@/i18n/routing";
 import { ApiUnavailable, apiGet } from "@/lib/api";
 import { parseDashboardQuery, type RassedDashboard as RassedDashboardData } from "@/lib/rassed-dashboard";
+
+import { AskDataForm } from "./ask-data-form";
 
 type Translate = (key: string, values?: Record<string, string | number>) => string;
 
@@ -44,6 +47,7 @@ export default async function RassedDashboard({ searchParams }: PageProps<"/[loc
     <div className="dashboard" data-testid="rassed-dashboard">
       <FilterBar filters={data.filters} options={data.options} step={step} invalid={invalid} locale={locale} t={tCharts} />
       <Ledger summary={data.summary} locale={locale} t={tCharts} tDashboard={tDashboard} ariaLabel={t("areaHints.rassed")} />
+      <AskDataForm locale={locale} />
       <div className="dash-grid">
         <div className="tile tile-wide">
           <OfferTimeline
@@ -75,6 +79,9 @@ export default async function RassedDashboard({ searchParams }: PageProps<"/[loc
           {t("rescue.link")}
         </Link>
       )}
+      <Suspense fallback={<p role="status">{tCharts("forecast.loading")}</p>}>
+        <ForecastSection query={query} raw={raw} />
+      </Suspense>
       <p className="dashboard-foot">{tDashboard("computed")}</p>
     </div>
   );
