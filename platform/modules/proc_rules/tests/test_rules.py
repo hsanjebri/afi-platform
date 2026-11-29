@@ -182,13 +182,25 @@ def test_parse_rate_forms():
 
 
 # --- inactive internal rule ------------------------------------------------
-def test_evaluation_target_is_inactive_but_computed():
+def test_evaluation_target_is_inactive_gives_no_value():
     r = evaluation_target(datetime(2026, 8, 19), AS_OF)  # tender 11
     assert r.status == "inactive" and r.flags == ["inactive"] and r.kind == "internal"
-    assert r.value == date(2026, 9, 3)
-    assert r.details == {"evaluation_days": 100, "over_target": True}
+    assert r.value is None
+    assert r.details == {"evaluation_days": 100, "over_target": None}  # the elapsed days are a fact; no verdict
 
 
-def test_evaluation_target_boundary_15_days():
-    assert evaluation_target(date(2026, 1, 1), AS_OF, date(2026, 1, 16)).details["over_target"] is False
-    assert evaluation_target(date(2026, 1, 1), AS_OF, date(2026, 1, 17)).details["over_target"] is True
+def test_evaluation_target_boundary_15_days_once_validated():
+    from modules.proc_rules.tests.internal_helpers import note_received, validate
+    note_received()
+    validate()
+    on_time = evaluation_target(date(2026, 1, 1), AS_OF, date(2026, 1, 16))
+    late = evaluation_target(date(2026, 1, 1), AS_OF, date(2026, 1, 17))
+    assert on_time.status == "active" and on_time.flags == [] and on_time.value == date(2026, 1, 16)
+    assert (on_time.details["evaluation_days"], on_time.details["over_target"]) == (15, False)
+    assert (late.details["evaluation_days"], late.details["over_target"]) == (16, True)
+
+
+def test_evaluation_target_boundary_gives_no_verdict_while_inactive():
+    for end in (date(2026, 1, 16), date(2026, 1, 17)):
+        r = evaluation_target(date(2026, 1, 1), AS_OF, end)
+        assert r.value is None and r.details["over_target"] is None and r.status == "inactive"

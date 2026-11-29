@@ -119,6 +119,8 @@ def test_every_catalogue_deadline_can_be_computed():
             assert r.value is None and "legal_reading_pending" in r.flags, rule_id
         elif raw.get("days") is None:
             assert r.value is None and "no_uniform_period" in r.flags, rule_id
+        elif raw.get("kind") == "internal":  # no value until a person validates the rule (#62)
+            assert r.value is None and "internal_rule_inactive" in r.flags, rule_id
         else:
             assert isinstance(r.value, date), rule_id
             assert r.details["days"] == raw["days"] and r.rule_id == rule_id
