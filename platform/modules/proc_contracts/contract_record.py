@@ -274,7 +274,7 @@ def stage_of(lot: TenderLot, current: list[RecordedEntry], plan_line: PlanLine, 
         return "signed"
     if _known(lot.board_date, as_of):
         return "awarded"
-    if lot.opening is not None or any(k[0] in ("bid", "committee_session") for k in kinds):
+    if _known(lot.opening, as_of) is not None or any(k[0] in ("bid", "committee_session") for k in kinds):
         return "tendering"
     if plan_line.status != "unmatched":
         return "planned"
@@ -317,12 +317,12 @@ def build_record(lot: TenderLot, all_entries: list[RecordedEntry], lifecycle: li
     flags: list[str] = []
     if amount_now is not None and paid > amount_now:
         flags.append("paid_exceeds_contract")
-    if original is None and (by_phase.get("payment_statements") or by_phase.get("amendments")):
+    if original is None:
         flags.append("contract_amount_unknown")
     moved = [str(r.id) for r in current if (r.n, r.lot_label) != (lot.n, lot.lot)]
     if moved:
         flags.append("lot_changed_since_recording:" + ",".join(moved))
-    if any(r.entry.label == "simulé" for r in current):
+    if any(r.entry.label == "simulé" for r in entries):
         flags.append("simulated_entries")
     return ContractRecord(
         lot_id=lot.id, n=lot.n, plan_line=plan_line, stage=stage, phases=phases, missing_phases=missing,

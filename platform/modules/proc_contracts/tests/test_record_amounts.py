@@ -96,8 +96,8 @@ def test_unknown_contract_amount_skips_the_check_and_flags():
     assert rec.total_paid == Decimal("999999.999")
 
 
-def test_no_flag_on_an_unknown_amount_before_any_amount_check_applies():
-    assert rec_of(repo_with(signed_lot(amount_tnd=None))).flags == []
+def test_unknown_amount_is_flagged_before_any_amount_check_applies():
+    assert "contract_amount_unknown" in rec_of(repo_with(signed_lot(amount_tnd=None))).flags
 
 
 def test_outstanding_guarantees_excludes_released():

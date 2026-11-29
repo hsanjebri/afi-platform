@@ -81,6 +81,24 @@ def test_simulated_entry_marks_the_record():
     assert service.contract_record(LOT, AS_OF, repo_with(signed_lot())).simulated is False
 
 
+def test_corrected_simulated_entry_still_marks_the_record():
+    repo = repo_with(signed_lot())
+    original = record(repo, order(on=-90, label="simulé"))
+    record(repo, order(on=-90, correction=True, corrects=original.id, note="Correction"))
+    rec = service.contract_record(LOT, AS_OF, repo)
+    assert rec.simulated is True and "simulated_entries" in rec.flags
+
+
+def test_unknown_amount_is_flagged_without_entries():
+    repo = repo_with(lot(11, "opened", opening=-10))
+    assert "contract_amount_unknown" in service.contract_record(LOT, AS_OF, repo).flags
+
+
+def test_future_opening_does_not_advance_stage():
+    repo = repo_with(lot(11, "opened", opening=1))
+    assert service.contract_record(LOT, AS_OF, repo).stage == "not_planned"
+
+
 def test_record_as_known_on_an_earlier_day_hides_later_facts():
     repo = settled_repo()
     rec = service.contract_record(LOT, day(-55), repo)
