@@ -18,6 +18,8 @@ import { DalilaMascot } from "@/components/dalila/dalila-mascot";
 import { RankedLots } from "@/components/dalila/ranked-lots";
 import { resumeKept } from "@/components/dalila/resume";
 import { TagChips } from "@/components/dalila/tag-chip";
+import "@/components/dalila/dalila-chat.css";
+import "@/components/dalila/dalila-conversation.css";
 import { ConsoleIcon } from "@/components/console-icons";
 import { VoiceMic, type MicPhase } from "@/components/voice-mic";
 import type { AppLocale } from "@/i18n/routing";
@@ -27,15 +29,16 @@ import {
   conversationLanguage,
   deviceId,
   INITIAL,
+  INITIAL_TURN,
   keptConversation,
   rememberConversation,
   TEXT_MAX,
   type ConversationState,
   type Lang,
+  type RankedLot,
   type Reply,
 } from "@/lib/dalila-conversation";
 import { converse, converseSpoken, resume } from "@/app/[locale]/(dalila)/dalila/actions";
-import { INITIAL_TURN } from "@/lib/dalila-turn";
 import { createVoiceTransport, VISITOR_VOICE_ROUTE } from "@/lib/voice-transport";
 
 type Translate = (key: string, values?: Record<string, string | number>) => string;
@@ -82,7 +85,14 @@ function DalilaMessage({
           {reply.text}
         </p>
         <TagChips tags={reply.tags} t={t} />
-        {showsLots(reply) && <RankedLots ranked={reply.ranked} candidates={reply.candidates} t={t} locale={locale} />}
+        {Number.isInteger(reply.requested_area) && (reply.requested_area as number) > 0 && (
+          <p className="dalila-requested-area" data-testid="dalila-requested-area">
+            {t("requestedArea", { area: String(reply.requested_area) })}
+          </p>
+        )}
+        {showsLots(reply) && (
+          <RankedLots ranked={reply.ranked} candidates={reply.candidates} outcome={reply.outcome} t={t} locale={locale} />
+        )}
         {latest && reply.step === "area" && <p className="dmsg-note">{t("areaNote")}</p>}
         {children}
         <p className="reply-caption">{reply.model_written ? t("modelWritten") : t("codeWritten")}</p>
@@ -98,13 +108,18 @@ function DalilaMessage({
 export function Conversation({
   locale,
   initialReply = null,
+  onRankedChange,
 }: {
   locale: AppLocale;
   /** Only a test sets it; the page leaves it out. */
   initialReply?: Reply | null;
+  /** Called with the ranked lots of the current reply (empty without one), as the reply changes. */
+  onRankedChange?: (ranked: RankedLot[]) => void;
 }) {
   const t = useTranslations("dalila.conversation") as unknown as Translate;
-  const [state, action, pending] = useActionState(converse, INITIAL_TURN);
+  const [turn, action, pending] = useActionState(converse, INITIAL_TURN);
+  // a constant exported from a "use server" file reaches the browser as a server reference, not as this object
+  const state = turn !== null && typeof turn === "object" ? turn : INITIAL_TURN;
   const [screen, setScreen] = useState<ConversationState>({ ...INITIAL, reply: initialReply });
   const [thread, setThread] = useState<ChatEntry[]>(() => (initialReply ? addReply([], initialReply) : []));
   const [device, setDevice] = useState("");
@@ -170,12 +185,17 @@ export function Conversation({
         return next;
       });
       setThread((current) => addReply(current, reply));
-    } else if (state.error !== null) {
+    } else if (state.error != null) {
       const error = state.error;
       setThread((current) => addError(current, error));
       if (state.text) setDraft(state.text);
     }
   }, [state]);
+
+  // The map beside the chat draws the lots of the reply on screen
+  useEffect(() => {
+    onRankedChange?.(screen.reply?.ranked ?? []);
+  }, [screen.reply, onRankedChange]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
@@ -263,7 +283,7 @@ export function Conversation({
           : t("statusReady");
 
   return (
-    <div className={`dchat${started ? "" : " is-empty"}`} aria-busy={waiting} data-mood={mood}>
+    <div className={`dchat dalila-conversation${started ? "" : " is-empty"}`} aria-busy={waiting} data-mood={mood}>
       <header className="dchat-head">
         <DalilaMascot mood={mood} size={started ? 64 : 132} label={t("mascotLabel")} />
         <div className="dchat-id">
@@ -354,8 +374,7 @@ export function Conversation({
             rows={1}
             value={draft}
             maxLength={TEXT_MAX}
-            inputMode={reply?.step === "area" ? "numeric" : undefined}
-            placeholder={reply?.step === "area" ? t("placeholderArea") : t("placeholder")}
+            placeholder={reply?.step === "area" ? t("areaPlaceholder") : t("placeholder")}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={onKeyDown}
             disabled={!device}

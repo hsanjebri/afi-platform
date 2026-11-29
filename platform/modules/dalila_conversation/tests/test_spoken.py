@@ -150,7 +150,7 @@ def test_request_bounds(field, value):
 
 ZONES = [choice("zone:12", "Sidi Salem", "Sidi Salem", 12), choice("zone:13", "El Bustan", "El Bustan", 13),
          choice("zone:any", "Toutes les zones", "كل المناطق", None)]
-LOTS = [choice("lot:12", "Lot 12", "القسط 12", 12), choice("lot:13", "Lot 13", "القسط 13", 13)]
+LOTS = [choice("lot:12", "Lot 12", "القطعة 12", 12), choice("lot:13", "Lot 13", "القطعة 13", 13)]
 
 
 @pytest.mark.parametrize("said,key", [
@@ -163,7 +163,7 @@ def test_near_misses_of_recognition_still_match(said, key):
     assert spoken.match_choice(said, ZONES) == key
 
 
-@pytest.mark.parametrize("said,key", [("le lot 12", "lot:12"), ("القسط 13", "lot:13"), ("lot 14", None),
+@pytest.mark.parametrize("said,key", [("le lot 12", "lot:12"), ("القطعة 13", "lot:13"), ("lot 14", None),
                                       ("le lot douze", None)])
 def test_digits_of_a_label_must_be_said_exactly(said, key):
     assert spoken.match_choice(said, LOTS) == key

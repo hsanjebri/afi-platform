@@ -8,10 +8,12 @@ from datetime import datetime
 
 from kernel.health import ModuleHealth
 from modules.dalila_widget.models import (
+    CONVERSATION_ID_PATTERN,
     MAX_QUESTION_CHARS,
     AccessRefused,
     AggregateSource,
     AnswerSource,
+    CitationLabel,
     ConversationAnswer,
     ConversationPort,
     ConversationRequest,
@@ -26,14 +28,20 @@ from modules.dalila_widget.models import (
     RowSource,
     SiteAccess,
     SiteKey,
+    SpokenConversationAnswer,
+    SpokenConversationPort,
+    SpokenConversationRequest,
+    WidgetCitation,
     WidgetRequest,
 )
 
 __all__ = [
-    "SCHEMA", "MAX_QUESTION_CHARS", "AccessRefused", "AggregateSource", "AnswerSource", "ConversationAnswer",
-    "ConversationPort", "ConversationRequest", "FollowUp", "IssuedKey", "KeyRefused", "Language", "LegacyChatRefusal",
-    "LegacyChatRequest", "LegacyChatResponse", "PageContext", "RowSource", "SiteAccess", "SiteKey", "WidgetRequest",
-    "allowed_preflight_origin", "answer_legacy", "ask", "authorize", "health", "issue_site_key", "list_site_keys",
+    "SCHEMA", "CONVERSATION_ID_PATTERN", "MAX_QUESTION_CHARS", "AccessRefused", "AggregateSource", "AnswerSource",
+    "CitationLabel", "ConversationAnswer", "ConversationPort", "ConversationRequest", "FollowUp", "IssuedKey",
+    "KeyRefused", "Language", "LegacyChatRefusal", "LegacyChatRequest", "LegacyChatResponse", "PageContext",
+    "RowSource", "SiteAccess", "SiteKey", "SpokenConversationAnswer", "SpokenConversationPort",
+    "SpokenConversationRequest", "WidgetCitation", "WidgetRequest",
+    "allowed_preflight_origin", "answer_legacy", "ask", "ask_spoken", "authorize", "health", "issue_site_key", "list_site_keys",
     "revoke_site_key", "set_legacy_origin_only", "use_conversation_port",
 ]
 
@@ -43,6 +51,12 @@ SCHEMA = "dalila_widget"  # PostgreSQL schema owned by this module
 def ask(request: ConversationRequest) -> ConversationAnswer:
     from modules.dalila_widget import service
     return service.ask(request)
+
+
+def ask_spoken(request: SpokenConversationRequest) -> SpokenConversationAnswer | None:
+    """A spoken widget turn on the installed port; None when that port cannot answer a spoken turn."""
+    from modules.dalila_widget import service
+    return service.ask_spoken(request)
 
 
 def answer_legacy(request: LegacyChatRequest) -> LegacyChatResponse:

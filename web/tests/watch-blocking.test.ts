@@ -4,16 +4,17 @@ import { resolve } from "node:path";
 import { createTranslator } from "next-intl";
 import { describe, expect, it } from "vitest";
 
-import type { AppLocale } from "@/i18n/routing";
 import { intlLocale } from "@/lib/format";
 import type { RiskAccess, RiskStatus } from "@/lib/rassed-dashboard";
 import { BLOCKING_STEPS, blockingText } from "@/lib/watch-blocking";
 import ar from "@/messages/ar.json";
 import fr from "@/messages/fr.json";
 
+type TestLocale = "fr" | "ar";
+
 const catalogues = { fr, ar } as const;
 
-function translator(locale: AppLocale) {
+function translator(locale: TestLocale) {
   return createTranslator({
     locale: intlLocale(locale),
     messages: catalogues[locale] as never,

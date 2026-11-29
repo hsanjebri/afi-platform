@@ -93,6 +93,16 @@ describe("drafts screen helpers", () => {
     expect(valueLines([{ id: "11.1", opening: "2026-03-01" }, "a"])).toEqual(["id: 11.1 · opening: 2026-03-01", "a"]);
   });
 
+  it("shows an alert by its message, not its raw fields", () => {
+    const alert = { due: "2026-03-17", lot: "AO 1", level: "escalation", message: " AO 1 : validité des offres expirée ", days_left: -72 };
+    expect(valueLines([alert])).toEqual(["AO 1 : validité des offres expirée"]);
+    expect(valueLines({ lot: "AO 1", text: "offres expirées", label: "recommandation" })).toEqual(["AO 1 : offres expirées"]);
+    expect(valueLines({ lot: "AO 2", j120: "2026-09-19", risk_display: "100 % (constaté)", step: "signature" })).toEqual([
+      "AO 2 · 100 % (constaté) · J120 19/09/2026",
+    ]);
+    expect(valueLines({ message: "  ", kind: "legal" })).toEqual(["message:    · kind: legal"]);
+  });
+
   it("sends only the wording that changed, and refuses too long or no change", () => {
     const draft = { kind: "reminder_letter" as const, fields: { recipient: "M. X", subject: "Relance", extra_paragraph: null } };
     expect(changedFields(draft, form({ "field:recipient": " M. X ", "field:subject": "Relance AO 11", "field:extra_paragraph": "" }))).toEqual({

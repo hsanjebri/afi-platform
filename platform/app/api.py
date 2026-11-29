@@ -16,9 +16,12 @@ from kernel.telemetry import configure_telemetry
 from kernel.telemetry.asgi import TelemetryMiddleware, fastapi_kwargs
 from modules.audit.adapters.http import router as audit_router
 from modules.dalila_activities.adapters.http import router as activities_router
+from modules.dalila_assistant import contract as dalila_assistant
+from modules.dalila_assistant.adapters.http import router as dalila_assistant_router
 from modules.dalila_conversation.adapters.http import router as dalila_conversation_router
 from modules.dalila_sources.adapters.http import router as dalila_sources_router
 from modules.dalila_tools.adapters.http import router as dalila_map_router
+from modules.dalila_widget import contract as dalila_widget
 from modules.dalila_widget.adapters.http import router as widget_router
 from modules.identity import contract as identity
 from modules.identity.adapters.http import redacted_validation_error
@@ -72,6 +75,7 @@ log = logging.getLogger(__name__)
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     configure_telemetry("api")  # after the server built its own logging config
     log.info("Super administrateur: %s", identity.ensure_super_admin())  # SeedRefused stops the start
+    dalila_widget.use_conversation_port(dalila_assistant.widget_port())  # the widget answers through the assistant
     with connected("api", consume=True):
         yield
 
@@ -86,7 +90,7 @@ for _router in (identity_router, admin_console_router, contracts_router, or_rout
                 execution_router, legal_router, assistant_router, insights_router, watch_router,
                 dalila_sources_router, legal_assistant_router, study_router, preparation_router,
                 activities_router, conversation_router, dalila_conversation_router,
-                dalila_map_router, widget_router, voice_router, inference_router):
+                dalila_map_router, dalila_assistant_router, widget_router, voice_router, inference_router):
     app.include_router(_router, dependencies=[Depends(enforce_access)])
 
 

@@ -3,7 +3,7 @@
  * waiting; everything else stays quiet. Logical properties throughout, so the Arabic page mirrors by itself.
  */
 
-.dchat-page {
+.dchat {
   --d-navy: var(--afi-navy, #17598b);
   --d-navy-deep: var(--afi-navy-deep, #0f4268);
   --d-blue: var(--afi-blue, #0a6fa9);
@@ -14,10 +14,6 @@
   --d-ink: var(--text, #1d2a36);
   --d-muted: var(--text-muted, #566573);
   --d-col: 46rem;
-  margin: calc(-1 * var(--space-6, 1.5rem)) calc(-1 * var(--space-8, 2rem)) calc(-1 * var(--space-12, 3rem));
-}
-
-.dchat {
   position: relative;
   display: grid;
   grid-template-rows: auto 1fr auto;
@@ -604,9 +600,6 @@
 }
 
 @media (max-width: 640px) {
-  .dchat-page {
-    margin-inline: calc(-1 * var(--space-4, 1rem));
-  }
   .dchat-thread {
     padding-inline: 0.75rem;
   }

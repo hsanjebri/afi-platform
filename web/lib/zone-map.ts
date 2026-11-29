@@ -1,45 +1,28 @@
-import type { Dir } from "@/lib/chart-scale";
 import type { GovernorateProgress } from "@/lib/rassed-phase-two";
+import { GOVERNORATE_SHAPES, MAP_HEIGHT, MAP_WIDTH, type GovernorateShape } from "@/lib/tunisia-map";
 
 /**
- * The zone progress map: a tile grid of the 24 governorates of Tunisia (#77, decision D7). The layout is a fixed
- * sketch of the country, north at the top and west on the left: a cheap, testable view with no map asset and no
- * external dependency. Exact geography (GeoJSON) is a follow-up.
+ * The zone progress map: the 24 governorates of Tunisia drawn from their real boundaries (#77, decision D7; the
+ * tile grid it replaces was the cheap first step). The shapes are a committed, generated file
+ * (scripts/build-tunisia-map.py): no map library and no network call. Geography is never mirrored in a
+ * right-to-left page, only the text around it.
  */
 
-export type Tile = { row: number; col: number };
-
-export const GOVERNORATE_TILES: Record<string, Tile> = {
-  بنزرت: { row: 0, col: 3 },
-  جندوبة: { row: 1, col: 1 },
-  باجة: { row: 1, col: 2 },
-  منوبة: { row: 1, col: 3 },
-  أريانة: { row: 1, col: 4 },
-  الكاف: { row: 2, col: 1 },
-  سليانة: { row: 2, col: 2 },
-  تونس: { row: 2, col: 4 },
-  نابل: { row: 2, col: 5 },
-  القصرين: { row: 3, col: 1 },
-  زغوان: { row: 3, col: 3 },
-  "بن عروس": { row: 3, col: 4 },
-  "سيدي بوزيد": { row: 4, col: 2 },
-  القيروان: { row: 4, col: 3 },
-  سوسة: { row: 4, col: 4 },
-  المنستير: { row: 4, col: 5 },
-  قفصة: { row: 5, col: 1 },
-  المهدية: { row: 5, col: 5 },
-  توزر: { row: 6, col: 0 },
-  صفاقس: { row: 6, col: 5 },
-  قبلي: { row: 7, col: 2 },
-  قابس: { row: 7, col: 4 },
-  مدنين: { row: 8, col: 5 },
-  تطاوين: { row: 9, col: 4 },
+/** Governorates too small to hold their label: the label sits in the sea to the east, with a leader line. */
+export const CALLOUTS: Record<string, { x: number; y: number }> = {
+  منوبة: { x: 292, y: 16 },
+  أريانة: { x: 292, y: 34 },
+  تونس: { x: 292, y: 52 },
+  "بن عروس": { x: 292, y: 100 },
+  المنستير: { x: 292, y: 168 },
 };
-export const GRID_ROWS = 10;
-export const GRID_COLS = 6;
+
+/** The map's view box: the country plus a margin on the east for the callout labels. */
+export const VIEW_WIDTH = MAP_WIDTH + 80;
+export const VIEW_HEIGHT = MAP_HEIGHT;
 
 const TATWEEL = /ـ/g;
-const DIACRITICS = /[ً-ٰٟ]/g;
+const DIACRITICS = /[ً-ٰٟ]/g;
 const GOVERNORATE_WORD = /^ولاية\s+/;
 
 /** The spelling a governorate is looked up by: no tatweel or vowel marks, one alef, one teh marbuta, one yeh. */
@@ -55,14 +38,14 @@ export function normaliseGovernorate(name: string): string {
     .replace(/ى/g, "ي");
 }
 
-const BY_NORMAL = new Map(Object.entries(GOVERNORATE_TILES).map(([name, tile]) => [normaliseGovernorate(name), { name, tile }]));
+const BY_NORMAL = new Map(GOVERNORATE_SHAPES.map((shape) => [normaliseGovernorate(shape.name), shape]));
 
-export type PlacedGovernorate = { name: string; tile: Tile; entry: GovernorateProgress };
+export type PlacedGovernorate = { name: string; shape: GovernorateShape; entry: GovernorateProgress };
 
 /**
- * Puts each governorate on its tile. One that is unknown, empty or spelt in a way the normaliser does not reach goes
- * to `unplaced`, so it is still shown. When two entries land on one tile the first keeps it and the other goes to
- * `unplaced` with its own counts: nothing is added together here.
+ * Puts each governorate on its shape. One that is unknown, empty or spelt in a way the normaliser does not reach
+ * goes to `unplaced`, so it is still shown. When two entries land on one shape the first keeps it and the other goes
+ * to `unplaced` with its own counts: nothing is added together here.
  */
 export function placeGovernorates(list: GovernorateProgress[]): { placed: PlacedGovernorate[]; unplaced: GovernorateProgress[] } {
   const placed: PlacedGovernorate[] = [];
@@ -75,17 +58,13 @@ export function placeGovernorates(list: GovernorateProgress[]): { placed: Placed
       continue;
     }
     taken.add(found.name);
-    placed.push({ name: found.name, tile: found.tile, entry });
+    placed.push({ name: found.name, shape: found, entry });
   }
   return { placed, unplaced };
 }
 
-/** The grid column (1-based, for CSS) of a tile: the columns are mirrored in a right-to-left page. */
-export function tileColumn(tile: Tile, dir: Dir): number {
-  return (dir === "rtl" ? GRID_COLS - 1 - tile.col : tile.col) + 1;
-}
-
-/** The grid row (1-based, for CSS). */
-export function tileRow(tile: Tile): number {
-  return tile.row + 1;
+/** Fill strength of a governorate, 0 (no lot) to 1 (the most lots): a share of the busiest one, rounded to 0.01. */
+export function lotShare(lots: number, maxLots: number): number {
+  if (lots <= 0 || maxLots <= 0) return 0;
+  return Math.round((lots / maxLots) * 100) / 100;
 }
