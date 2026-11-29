@@ -108,3 +108,14 @@ Elle est couverte par le test de forme, le test de l'ensemble connu et le test a
 2. Prononcer une phrase française puis une phrase arabe ; vérifier que l'audio revient et que les
    journaux `speak_cost` nomment `openai.tts` sans ligne `azure.tts`.
 3. Remettre le `.env` et le registre d'origine.
+
+## Plan de recette (QA)
+Préalable : une personne confirme les voix OpenAI (placeholders : fr=`coral`, ar=`sage`, en=`alloy`).
+Rien n'est changé dans `registry.yaml` : l'essai se fait avec une surcharge locale, jamais commitée.
+1. Dans un `.env` de dev (clé OpenAI de dev uniquement, jamais dans le dépôt), pointer `voice.speak` vers
+   `openai.tts` avec `fallbacks: [azure.tts, tapra.tts]` (copie locale du registre).
+2. Rassed, réponse en français : l'audio est servi par OpenAI avec la voix `coral` ; `fallback_used=false`.
+3. Rassed et Dalila, réponse en arabe : voix `sage` ; aucune tentative Azure dans les journaux ni les métriques.
+4. Derja (aeb) : OpenAI refuse (pas de voix), Azure puis Tapra répondent ; aucun appel HTTP vers OpenAI.
+5. Un texte confidentiel reste bloqué par la porte de garde avant tout appel OpenAI.
+6. Remettre la surcharge à zéro ; vérifier `git diff` : `registry.yaml` inchangé.
