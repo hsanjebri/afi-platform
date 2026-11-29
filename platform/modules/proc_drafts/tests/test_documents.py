@@ -110,7 +110,9 @@ def weekly(**over) -> Draft:
               "alerts_total": 3, "alerts_urgent": 1,
               "sessions_this_week": [{"kind": "commission", "date": "2026-11-24", "used": 5, "capacity": 5,
                                       "full": True}],
-              "committee_load_status": "computed", "penalty_total": "9000.000", "penalty_capped_contracts": 1,
+              "committee_load_status": "computed", "uncomputed_total": 0, "uncomputed": [],
+              "penalty_contracts": 7, "penalty_late_contracts": 3, "penalty_capped_contracts": 1,
+              "penalty_not_computable": 2,
               "committed_total": "5085000", "paid_total": "3332000", "budget_undated": 0,
               "sample_label": "simulé", "simulated_label": "simulé", "observations": ""}
     fields.update(over)
@@ -127,15 +129,55 @@ def test_weekly_brief_renders_every_section_and_blanks():
     assert "AO 5, lot 1" in text and "25/11/2026" in text and "+ 11 autres" in text     # 12 expiring, 1 shown
     assert "Aucune offre n'a expiré la semaine passée." in text
     assert "commission le 24/11/2026 : 5 dossier(s) pour une capacité de 5 — complète" in text
-    assert all(documents._money(value) in text for value in ("9000.000", "5085000", "3332000"))
-    blank = text_of(weekly(penalty_total=None, committed_total=None, paid_total=None, budget_undated=None,
+    assert all(documents._money(value) in text for value in ("5085000", "3332000"))
+    blank = text_of(weekly(committed_total=None, paid_total=None, budget_undated=None,
                            committee_load_status="unavailable", sessions_this_week=[], expiring_this_week=[],
                            expiring_total=0, critical=[], critical_total=None))
-    assert "Pénalités de retard : —" in blank and "Engagé : —" in blank
+    assert "Engagé : —" in blank
     assert "Charge des séances non calculée." in blank and "Aucune offre n'expire cette semaine." in blank
-    assert "Aucun lot critique." in blank
+    assert "Aucun lot critique." not in blank
 
 
 def test_weekly_brief_document_is_deterministic_and_shows_observations():
     assert documents.build_docx(weekly()) == documents.build_docx(weekly())
     assert "À suivre lundi." in text_of(weekly(observations="À suivre lundi."))
+
+
+NO_CRITICAL = "Aucun lot critique."
+UNCOMPUTED = "Risque non calculable (données manquantes)"
+
+
+def test_no_critical_lot_only_when_all_risks_computed():
+    def case(critical_total, uncomputed_total):
+        return text_of(weekly(critical=[], critical_total=critical_total, uncomputed_total=uncomputed_total,
+                              uncomputed=["AO 1, lot 1"] * (uncomputed_total or 0)))
+    assert NO_CRITICAL in case(0, 0)
+    assert NO_CRITICAL not in case(0, 1)
+    assert NO_CRITICAL not in case(0, 3)
+    assert NO_CRITICAL not in case(None, 0)
+
+
+def test_uncomputed_count_is_written():
+    text = text_of(weekly(critical=[], critical_total=0, uncomputed_total=3,
+                          uncomputed=["AO 4, lot 1", "AO 4, lot 2"]))
+    assert f"{UNCOMPUTED} : AO 4, lot 1, AO 4, lot 2 + 1 autre" in text
+    assert UNCOMPUTED not in text_of(weekly())
+
+
+def test_missing_uncomputed_key_writes_dash():
+    fields = weekly(critical=[], critical_total=0).fields
+    del fields["uncomputed_total"], fields["uncomputed"]
+    text = text_of(Draft(id=11, kind="weekly_brief", target="weekly:2026-11-23:abc", title="Note du lundi",
+                         fields=fields, created_by="system", created_at=NOW))
+    assert f"{UNCOMPUTED} : —" in text
+    assert NO_CRITICAL not in text
+
+
+def test_penalty_line_has_counts_and_no_money():
+    text = text_of(weekly(penalty_total="9000.000"))
+    line = ("Pénalités de retard (contrats d'exemple, simulé) : 3 contrat(s) en retard sur 7, dont 1 au plafond ; "
+            "2 non calculable(s).")
+    assert line in text
+    assert "TND" not in line and "9000" not in text and documents._money("9000.000") not in text
+    assert "Pénalités de retard (contrats d'exemple, simulé) : — contrat(s)" in text_of(
+        weekly(penalty_late_contracts=None))
