@@ -11,6 +11,7 @@ from typing import Any, get_args
 
 from kernel.events import Event
 from modules.audit.contract import ActorKind
+from modules.dalila_conversation import contract as dalila
 from modules.insights.contract import MIN_SESSIONS, BreakdownRow, CapturedEvent
 from modules.proc_contracts.contract import AlertLevel, AlertStatus, Step, TenderStatus
 
@@ -33,9 +34,25 @@ CHANGES = frozenset({"raised", "level_changed", "seen_again"})
 KINDS = frozenset({"legal", "contractual", "internal", "recommendation"})
 RULE_STATUSES = frozenset({"active", "to_confirm", "inactive"})
 ACTOR_KINDS = frozenset(get_args(ActorKind))
+DALILA_STEPS = frozenset(get_args(dalila.Step))
+DALILA_OUTCOMES = frozenset(get_args(dalila.Outcome))
+DALILA_LANGUAGES = frozenset(dalila.LANGUAGES)
+DALILA_CHANNELS = frozenset(get_args(dalila.Channel))
+DALILA_AREA_BANDS = frozenset(dalila.AREA_BANDS)
 
-# event name -> (target field, target kind, {attr name: (source field, kind)})
-ALLOWLIST: dict[str, tuple[str, Kind, dict[str, tuple[str, Kind]]]] = {
+# a Dalila search event: where the visitor looked (catalogue codes), a coded band of the surface, and what came back
+_DALILA_SEARCH: dict[str, tuple[str, Kind]] = {
+    "governorate_id": ("governorate_id", "int"),
+    "zone_code": ("zone_code", "int"),
+    "area_band": ("area_band", DALILA_AREA_BANDS),
+    "outcome": ("outcome", DALILA_OUTCOMES),
+    "candidates": ("candidates", "int"),
+    "sector": ("sector", "open_code"),
+}
+
+# event name -> (target field, target kind, {attr name: (source field, kind)}); target None: the event has no target
+# (a visitor conversation has no identifier worth keeping: its keyed session reference is the only link)
+ALLOWLIST: dict[str, tuple[str | None, Kind | None, dict[str, tuple[str, Kind]]]] = {
     "proc_contracts.step_recorded": ("lot_id", "id", {
         "step": ("step", STEPS),
         "on": ("on", "date"),
@@ -77,6 +94,14 @@ ALLOWLIST: dict[str, tuple[str, Kind, dict[str, tuple[str, Kind]]]] = {
         "conflicts": ("conflicts", "int"),
         "orphan_events": ("orphan_events", "int"),
     }),
+    "dalila_conversation.turn_completed": (None, None, {
+        "step": ("step", DALILA_STEPS),
+        "outcome": ("outcome", DALILA_OUTCOMES),
+        "language": ("language", DALILA_LANGUAGES),
+        "channel": ("channel", DALILA_CHANNELS),
+    }),
+    "dalila_conversation.search_completed": (None, None, dict(_DALILA_SEARCH)),
+    "dalila_conversation.search_unmet": (None, None, dict(_DALILA_SEARCH)),
 }
 
 # event name -> the attr names a summary breaks down by (besides the total group)
@@ -86,7 +111,16 @@ DIMENSIONS: dict[str, tuple[str, ...]] = {
     "proc_contracts.alert_acknowledged": ("milestone", "level"),
     "proc_contracts.alert_resolved": ("milestone",),
     "proc_importers.import_completed": (),
+    "dalila_conversation.turn_completed": ("step", "outcome", "language", "channel"),
+    "dalila_conversation.search_completed": ("governorate_id", "zone_code", "area_band", "outcome", "sector"),
+    "dalila_conversation.search_unmet": ("governorate_id", "zone_code", "area_band", "outcome"),
 }
+
+# the one summary dimension that never leaves through `visible`; only `release_sector` lets it out
+SECTOR_BREAKDOWN = ("dalila_conversation.search_completed", "sector")
+# the events whose summary rows feed every other Dalila Insights view
+SECTOR_GATE_EVENTS = ("dalila_conversation.search_completed", "dalila_conversation.search_unmet",
+                      "dalila_conversation.turn_completed")
 
 _DROP: Any = object()
 
@@ -129,7 +163,9 @@ def project(event: Event) -> CapturedEvent | None:
     target_field, target_kind, attr_specs = spec
     payload = event.payload if isinstance(event.payload, dict) else {}
 
-    target: Any = _clean(payload.get(target_field), target_kind)
+    target: Any = _DROP
+    if target_field is not None and target_kind is not None:
+        target = _clean(payload.get(target_field), target_kind)
     target_id = None if target is _DROP else str(target)
 
     attrs: dict[str, str | int | bool] = {}
@@ -157,5 +193,47 @@ def project(event: Event) -> CapturedEvent | None:
 
 
 def visible(rows: Iterable[BreakdownRow], min_sessions: int = MIN_SESSIONS) -> list[BreakdownRow]:
-    """Rows that hold at least `min_sessions` distinct sessions; each row is judged on its own."""
-    return [r for r in rows if r.n_sessions >= min_sessions and r.n_sessions > 0]
+    """Rows that hold at least `min_sessions` distinct sessions; each row is judged on its own.
+
+    Sector rows are never returned, whatever their counts: they leave only through `release_sector`.
+    """
+    return [r for r in rows if r.n_sessions >= min_sessions and r.n_sessions > 0
+            and (r.event_name, r.dimension) != SECTOR_BREAKDOWN]
+
+
+def release_sector(rows: Iterable[BreakdownRow], min_sessions: int = MIN_SESSIONS) -> list[BreakdownRow]:
+    """The sector rows of each day whose whole breakdown may be shown, sorted by (day, value).
+
+    Takes raw summary rows (any events, any days). A day's sector rows are released only if, on that day:
+    (a) the `all` row of search_completed exists and the sector cells' n_events add up to its n_events (every
+        search carries a code, `not_asked` included, so the partition is complete);
+    (b) every sector cell has at least `min_sessions` distinct sessions;
+    (c) every other summary row of search_completed, search_unmet and turn_completed, in every dimension including
+        `all`, has at least `min_sessions` sessions: nothing of the day is withheld in any other view.
+    Otherwise every sector row of that day is dropped; a missing `all` row fails closed.
+
+    Why not release part of a breakdown: any partial release can be attacked through a known total and the order
+    of suppression, and released sector cells (events against sessions) bound any hidden cell of the same searches.
+    Whole, on a day where nothing is hidden anywhere, leaves nothing to recover. Each day is judged alone: a held
+    cell on another day does not withhold this one.
+    """
+    sector_event, sector_dim = SECTOR_BREAKDOWN
+    by_day: dict[Any, list[BreakdownRow]] = {}
+    for row in rows:
+        if row.event_name in SECTOR_GATE_EVENTS:
+            by_day.setdefault(row.day, []).append(row)
+    released: list[BreakdownRow] = []
+    for day_rows in by_day.values():
+        cells = [r for r in day_rows if (r.event_name, r.dimension) == SECTOR_BREAKDOWN]
+        if not cells:
+            continue
+        totals = [r for r in day_rows if r.event_name == sector_event and r.dimension == "all"]
+        if len(totals) != 1 or sum(c.n_events for c in cells) != totals[0].n_events:
+            continue
+        if any(c.n_sessions < min_sessions or c.n_sessions <= 0 for c in cells):
+            continue
+        others = [r for r in day_rows if (r.event_name, r.dimension) != SECTOR_BREAKDOWN]
+        if any(r.n_sessions < min_sessions or r.n_sessions <= 0 for r in others):
+            continue
+        released.extend(cells)
+    return sorted(released, key=lambda r: (r.day, r.value))

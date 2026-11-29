@@ -1,6 +1,8 @@
 # Draft rule catalogue for proc_rules.
 # Every value below comes from AFI's use case 2 spec (CC_AFI_assistant AI vérifiée, 13 Nov 2026),
 # AFI's own tracking-sheet formulas, or AFI's late-penalty note. Nothing is invented.
+# The one exception is the `integrity` section: its values are proposals of the Rassed team, labelled
+# `recommendation` and `to_confirm`, to be validated by AFI. They carry no citation and are never a legal rule.
 # status: active | to_confirm (legal text to check against the consolidated decree) | inactive (waiting for AFI's internal document)
 #
 # A legal rule is active only through a recorded confirmation, never through this file. To activate one:
@@ -191,3 +193,51 @@ committee_routing: []   # no committee competence threshold is held yet; each fu
                         # A null min_ttc or max_ttc means no bound on that side; `categories: null` means the
                         # route holds for every category, including a case with no category; a list holds only
                         # for the categories it names. A route matches when the category and both bounds hold.
+
+# Integrity signals (split purchases, single offer, abnormally low offer): a signal for a person to review, never an
+# accusation. Proposal of the Rassed team, to be validated by AFI; no article is cited for any of them.
+# Allowed kinds: internal | recommendation. A `citation` key is refused here (see `integrity_entry_problems`).
+integrity:
+  - id: integrity_split_purchase
+    kind: recommendation
+    source: "Rassed team proposal, to be validated by AFI"
+    status: to_confirm
+    uses: article_50_thresholds
+    min_members: 2
+    same_nature_min_similarity: 0.4
+    category_by_purchase_kind:     # purchase kind deduced from the title -> article 50 category; null = not evaluated
+      works: works
+      study: other_studies
+      supplies_services: other_supplies_and_services
+      supervision: null
+  - id: integrity_single_offer
+    kind: recommendation
+    source: "Rassed team proposal, to be validated by AFI"
+    status: to_confirm
+    competitive_natures: [ordinary, simplified, framework]
+    max_offers: 1
+  - id: integrity_abnormally_low_offer
+    kind: recommendation
+    source: "Rassed team proposal, to be validated by AFI"
+    status: to_confirm
+    min_ratio_to_estimate: 0.80    # an offer below 80 % of the estimate is flagged
+
+# Documents to prepare before launching a tender, per nature (guided preparation, #161). AFI practice, not a
+# recorded legal rule: every article is null and every status to_confirm until a person has read the decree
+# and filled `citation.article` and `citation.version` for the document (then `status: active`).
+# Optional per document: `kind` (legal | contractual | internal | recommendation; defaults to the section's) and
+# `status`. A document with `kind: legal` must carry an article.
+preparation_documents:
+  id: preparation_documents
+  kind: recommendation
+  source: "AFI spec / practice: list to confirm with AFI (article per document)"
+  status: to_confirm
+  documents:
+    - {doc: avis_appel_offres, natures: [works, supplies, services, studies], citation: {text: decree, article: null}}
+    - {doc: cahier_clauses_administratives, natures: [works, supplies, services, studies], citation: {text: decree, article: null}}
+    - {doc: cahier_clauses_techniques, natures: [works, supplies, services, studies], citation: {text: decree, article: null}}
+    - {doc: bordereau_prix_detail_estimatif, natures: [works, supplies, services], citation: {text: decree, article: null}}
+    - {doc: termes_de_reference, natures: [studies], citation: {text: decree, article: null}}
+    - {doc: estimation_confidentielle, natures: [works, supplies, services, studies], citation: {text: decree, article: null}}
+    - {doc: inscription_plan_previsionnel, natures: [works, supplies, services, studies], citation: {text: decree, article: null}}
+    - {doc: engagement_credit_ligne_budgetaire, natures: [works, supplies, services, studies], citation: {text: decree, article: null}}

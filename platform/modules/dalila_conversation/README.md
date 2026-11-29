@@ -11,7 +11,7 @@ contrôlée avant l'envoi. Une conversation gardée se reprend sans appel de mod
 | Élément | Rôle |
 |---|---|
 | `contract.py` | surface publique : `converse`, `resume`, `forget`, `health`, l'état typé `DialogueState` et la réponse `ConverseReply` |
-| `flow.py` | table de transitions explicite (pure) : `governorate → zone → area → ranked → done`, plus `restart` et l'élargissement de zone depuis `ranked` |
+| `flow.py` | table de transitions explicite (pure) : `governorate → [sector] → zone → area → ranked → done` (l'étape `sector` n'existe que si le catalogue liste des secteurs ; `flow.settle` ramène à `zone` un état resté à `sector` quand la liste est vide), plus `restart` et l'élargissement de zone depuis `ranked` |
 | `parse.py` | `read_area` : un seul entier, espaces de milliers, repère facultatif ; jamais `str.isdigit` |
 | `choices.py` | boutons construits par `dalila_tools.group_lots` : seuls les codes qui ont des lots |
 | `tags.py` | étiquettes `ZONE`, `LOT`, `PDF`, `CHOIX`, toutes écrites par le code |
@@ -34,7 +34,7 @@ Aucun import d'un autre module hors de son `contract.py` (`lint-imports`, aussi 
    autre étape, donne `restate` sans toucher l'état.
 4. Surface : `parse.read_area` ; `"unclear"` donne `restate` sans toucher l'état. Aucun nombre saisi ne devient
    un paramètre d'outil : la surface va dans `state.requested_area`.
-5. Transition : `flow.next_state`.
+5. Transition : `flow.next_state` (après `flow.settle`, appliqué aussi à `resume`).
 6. À l'étape `ranked`, le code appelle `rank_lots` **d'abord** : les cartes, le compte et l'issue viennent de
    cette sortie. Sous `RANKED_TOP` candidats, aucun appel de modèle : le texte est écrit par le code. À partir de
    trois, `agent.run` reçoit une question **écrite par le code** (le texte du visiteur n'est pas envoyé au
@@ -45,6 +45,31 @@ Aucun import d'un autre module hors de son `contract.py` (`lint-imports`, aussi 
 8. Porte : `gate.gate_problems` sur le texte final (après réécriture). Tout problème force le texte du code et
    `model_written=false` ; les cartes restent celles du code.
 9. Étiquettes, boutons, sauvegarde de l'état.
+
+## Phrase libre aux étapes gouvernorat et zone
+
+À ces deux étapes, une phrase tapée est lue par `match.read_slots` (code pur, aucun modèle, aucune similarité) puis
+appliquée par `flow.fill` : gouvernorat, puis zone de ce gouvernorat, puis surface. Seul ce qui manque est demandé.
+
+- Un nom ne correspond que par égalité de formes normales, sur n'importe quelle suite de mots consécutifs
+  (chiffres Arabizi 3/7/9 dans un mot latin, article et proclitiques arabes). Un nom partiel ne correspond pas.
+- Plusieurs boutons possibles : jamais de choix au hasard. Le texte `ambiguous` s'affiche avec exactement ces
+  boutons (plus « Recommencer » à l'étape zone), l'issue reste `restate`, les autres réponses sont gardées.
+- Surface dans la phrase : les mots de lieu sont retirés avant la lecture (un chiffre de zone n'est jamais une
+  surface) ; une unité autre que m² (hectares, ares, km...) rend la surface incertaine ; un nombre sans unité
+  n'est lu que s'il côtoie un lieu (« Kairwan 2026 » reste un échec, « 5000 » seul aussi) ; « 5000 m2 » seul est
+  une surface en attente.
+- Surface en attente : gardée dans `requested_area` à travers les boutons, effacée par « Recommencer ». Une
+  surface incertaine efface toujours l'ancienne : on ne classe jamais sur une valeur périmée.
+- `ConverseReply.requested_area` vient de l'état sauvegardé, posé au même endroit par `converse` et `resume`
+  (aussi après une réinitialisation sur erreur).
+- Une phrase qui ne nomme rien reste l'échec d'avant : terme en attente (capture d'apprentissage inchangée) puis
+  `restate`. Une phrase qui trouve quelque chose efface le terme en attente. Les tours vocaux ne gardent aucun
+  terme ; une transcription qui nomme un seul bouton reste ce bouton, une phrase entière dite est lue comme du
+  texte (surface en attente) : la lecture complète de la voix relève de #297.
+- Numéro de lot : le visiteur lit le numéro AFI (boutons, étiquettes `LOT`/`PDF`/`CHOIX`), jamais l'identifiant,
+  sauf si le lot n'a pas de numéro. L'état garde `shown_lot_numbers`, parallèle à `shown_lot_ids`, pour l'étape
+  `done` et la reprise.
 
 `resume` relit l'état, applique la langue de l'écran, redessine l'étape courante **sans appel de modèle**
 (`_advance`, `_done`, `_ranked_by_code` qui rafraîchit les lots affichés) puis sauvegarde (expiration glissante).
@@ -99,6 +124,30 @@ candidats, le modèle n'est pas appelé du tout.
   produit restent un sujet de suivi, même si la sémantique (#29) est close.
 - **L'étiquette `PDF`** pointe sur la fiche du lot ; le fichier PDF n'est pas construit. L'écran l'affiche
   désactivée, avec « bientôt ».
+
+## Événements insights
+
+Chaque tour de `converse()` publie des événements sur le bus, **en codes uniquement** (`insight_events.py`). `resume()`
+et `forget()` ne publient rien.
+
+| Événement | Quand | Charge utile |
+|---|---|---|
+| `dalila_conversation.turn_completed` | chaque tour | `step`, `outcome`, `language` |
+| `dalila_conversation.search_completed` | le tour qui **entre** dans `ranked` avec une issue `ranked`, `fewer_than_three` ou `none_found` | `governorate_id`, `zone_code`, `area_band`, `outcome`, `candidates` |
+| `dalila_conversation.search_unmet` | idem, quand l'issue est `none_found` ou `fewer_than_three` | idem |
+
+Toutes portent `session_ref`, `session_key_fp` et `actor_kind="user"`. La session est
+`HMAC(SESSION_REF_KEY, "dalila:" + conversation_id)` (`identity.visitor_session_ref`) : stable pour une conversation,
+non liable entre conversations, jamais l'identifiant lui-même.
+
+- **Jamais publiés** : le texte tapé, la surface brute (seulement sa tranche `area_band`), `device_id`,
+  `conversation_id`. Les tranches (1 000 / 5 000 / 20 000 / 100 000 m²) sont un choix d'équipe, étiquette
+  `recommendation`.
+- Choisir un lot au pas `ranked` n'est pas une nouvelle recherche. Une recherche dont l'introduction est refusée par la
+  garde (`outcome="fallback"`) ou dont le classement est indisponible n'émet que `turn_completed`.
+- `SESSION_REF_KEY` absent ou trop court : l'événement part sans référence (il sera retenu par la règle des 5 sessions)
+  et un avertissement sans valeur est journalisé. Tout échec de publication est avalé : `converse()` ne lève jamais.
+- La capture et la règle de confidentialité sont dans `insights` ; le tableau de bord lit les résumés nocturnes.
 
 ## Réglages
 

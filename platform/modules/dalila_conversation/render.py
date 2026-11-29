@@ -14,6 +14,7 @@ def ranked_views(result: RankingResult) -> list[RankedLotView]:
         RankedLotView(
             rank=ranked.rank,
             lot_id=ranked.lot.lot_id,
+            lot_number=ranked.lot.lot_number,
             zone_code=ranked.lot.zone_code,
             zone_name_fr=ranked.lot.zone_name_fr,
             zone_name_ar=ranked.lot.zone_name_ar,
@@ -27,5 +28,5 @@ def ranked_views(result: RankingResult) -> list[RankedLotView]:
 
 def code_text(language: str, key: str, count: int | None = None) -> str:
     """A fixed text in `language`; `{n}` is filled with the count the tool returned."""
-    text = TEXTS[key][language]
+    text = TEXTS.get(f"{key}_{count}", TEXTS[key])[language]
     return text if count is None else text.format(n=count)

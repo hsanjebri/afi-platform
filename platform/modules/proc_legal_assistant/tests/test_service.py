@@ -131,3 +131,32 @@ def test_conflict_carries_a_caption_in_the_request_language_naming_both_sources(
     [conflict_ar] = ar.conflicts
     assert any("؀" <= c <= "ۿ" for c in conflict_ar.caption) and "120" in conflict_ar.caption
     assert not any("؀" <= c <= "ۿ" for c in conflict.caption)
+
+
+JURY_FR = "L'AFI souhaite acquérir 50 ordinateurs. Aide-moi à préparer ce marché."
+JURY_AR = "تريد الوكالة شراء 50 حاسوبا. ساعدني على إعداد هذه الصفقة."
+
+
+def test_jury_sentence_needs_no_amount_and_suggests_preparation():
+    from modules.proc_legal_assistant.parsing import parse
+    for question, lang in ((JURY_FR, "fr"), (JURY_AR, "ar")):
+        assert parse(question, make_ports()[0].normalize_article_key).amount is None  # 50 is a quantity
+        answer = go(question, runner=ForbiddenRunner(), language=lang)
+        assert answer.outcome == "needs_input" and answer.reason == "amount_missing"
+        assert answer.suggest == "preparation" and answer.prompt and not answer.sentences
+
+
+def test_preparation_without_nature_asks_the_nature():
+    answer = go("Aide-moi à préparer ce marché", runner=ForbiddenRunner())
+    assert (answer.outcome, answer.reason, answer.suggest) == ("needs_input", "nature_unknown", "preparation")
+
+
+def test_preparation_with_an_amount_still_answers_and_suggests():
+    answer = go("Aide-moi à préparer ce marché de fournitures informatiques de 150 000 DT")
+    assert answer.outcome == "answered" and "procedure" in answer.sections and answer.suggest == "preparation"
+
+
+def test_amount_question_has_no_suggest():
+    answer = go("Quelle procédure pour des fournitures informatiques de 150 000 DT ?")
+    assert answer.outcome == "answered" and answer.suggest is None
+    assert go("Quelle procédure pour 350 000 DT TTC ?", runner=ForbiddenRunner()).suggest is None

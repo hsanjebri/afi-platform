@@ -28,3 +28,12 @@ def test_busy_not_retryable():
 def test_budget_abort_default_none():
     from modules.inference.adapters.base import Budget
     assert Budget(1.0, 1.0, 2.0).abort is None
+
+
+def test_unsupported_is_not_retryable():
+    # a capability a provider will never have: retrying or falling back would only burn the budget
+    assert "unsupported" in ErrorKind.__args__
+    assert "unsupported" not in RETRYABLE
+    error = ProviderError("unsupported")
+    assert error.retryable is False
+    assert "unsupported" in str(error)

@@ -69,6 +69,11 @@ Toutes sont facultatives ; les valeurs par défaut sont celles de `.env.example`
 | `DALILA_ONTOLOGY_HEALTH_TIMEOUT_S` | `2` | délai du contrôle de santé du magasin, en secondes |
 | `DALILA_ONTOLOGY_REASONER_TIMEOUT_S` | `120` | délai du raisonneur HermiT, en secondes ; au-delà, son processus est tué |
 | `DALILA_ONTOLOGY_REASONER_MEMORY_MB` | `1024` | mémoire accordée au raisonneur, en Mo |
+| `AFI_LOG_LEVEL` | `INFO` | niveau des journaux JSON de la plateforme |
+| `AFI_TELEMETRY_TRACES` | `none` | exportateur des traces : `none` (aucun), `console` (sortie standard) ou `otlp` |
+| `AFI_TELEMETRY_METRICS` | `none` | exportateur des métriques : `none`, `console` ou `otlp` |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://jaeger:4318` | point de terminaison OTLP, utilisé seulement avec `otlp` |
+| `JAEGER_UI_HOST_PORT` | `16686` | port hôte de l'interface Jaeger (profil `observability`) |
 
 Les variables `DALILA_ONTOLOGY_*` sont commentées dans `.env.example` ; sans elles, les défauts de la colonne s'appliquent.
 
@@ -250,6 +255,20 @@ Ce que vérifie chaque service :
 | `web` | `/api/health` répond 200 seulement si `/ready` de l'API répond 200 |
 
 `migrate` et `load` n'ont pas de contrôle de santé : ce sont des commandes qui se terminent.
+
+## Observabilité
+
+Aucun exportateur n'est actif par défaut : sans réglage, rien ne quitte les conteneurs, et les journaux JSON
+vont sur la sortie d'erreur. Le service `jaeger` appartient au profil `observability` : `docker compose up`
+ne le démarre pas, rien ne dépend de lui et il n'a pas de volume (les traces sont perdues à l'arrêt). Son image
+est figée par condensat. Pour l'utiliser :
+
+```bash
+AFI_TELEMETRY_TRACES=otlp docker compose --profile observability up -d
+```
+
+puis ouvrir http://localhost:16686 (port `JAEGER_UI_HOST_PORT`, lié à `AFI_BIND_ADDRESS`). Détails, règles de
+confidentialité et limites : `docs/observability.md`.
 
 ## Fuseki
 

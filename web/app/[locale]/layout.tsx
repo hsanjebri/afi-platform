@@ -12,7 +12,10 @@ import "../console-screens.css";
 import "../console-pages.css";
 import "../console-chat.css";
 import "../console-extra.css";
+import "../console-tools.css";
 import "../console-voice.css";
+import "../console-records.css";
+import "../console-files.css";
 
 // Latin text: Manrope (console refresh, team choice over the brand guide's Arial, which stays the
 // fallback). Arabic titles use Monotype Koufi Bold, a paid font; Noto Kufi Arabic stands in for it on

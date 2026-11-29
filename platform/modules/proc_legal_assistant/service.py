@@ -1,5 +1,6 @@
 """The ask flow: the question is parsed by code, sections and facts are written by code, the model only picks notes."""
 from datetime import date, datetime
+from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from kernel.health import ModuleHealth, stub_health
@@ -7,9 +8,12 @@ from modules.agent.contract import run
 from modules.proc_legal_assistant import facts as facts_module
 from modules.proc_legal_assistant import memory
 from modules.proc_legal_assistant import notes as notes_module
+from modules.proc_legal_assistant.intent import is_preparation_request
 from modules.proc_legal_assistant.languages import confident_language, reply_language
-from modules.proc_legal_assistant.models import AnswerConflict, AskRequest, AssistantAnswer, Section, SelectedNote
-from modules.proc_legal_assistant.nature import NatureResult, resolve
+from modules.proc_legal_assistant.models import (
+    AnswerConflict, AskRequest, AssistantAnswer, Nature, ProcedureAnswer, Section, SelectedNote,
+)
+from modules.proc_legal_assistant.nature import NatureResult, category_of, resolve
 from modules.proc_legal_assistant.parsing import Parsed, TargetRef, parse
 from modules.proc_legal_assistant.ports import Ports, default_ports
 from modules.proc_legal_assistant.targets import Target, TargetProblem, resolve_target
@@ -45,15 +49,23 @@ def ask(request: AskRequest, *, can_read_risk: bool, as_of: date | None = None, 
                    amounts_unsure=detected not in ("en", "fr", "ar", "aeb"))
     turn = memory.open_turn(request, parsed, owner_id, english)
     lang = reply_language(turn.language, detected, request.language)
+    preparing = is_preparation_request(request.question)
     if turn.ask_reason:
-        return turn.close(_needs(lang, turn.ask_reason))
+        return _hinted(turn.close(_needs(lang, turn.ask_reason)), preparing)
     answer = _answer(request, lang, turn.parsed, turn.remembered_nature, turn.required_procedure,
-                     can_read_risk=can_read_risk, as_of=as_of, ports=ports, runner=runner, english=english)
-    return turn.close(answer)
+                     can_read_risk=can_read_risk, as_of=as_of, ports=ports, runner=runner, english=english,
+                     preparing=preparing)
+    return _hinted(turn.close(answer), preparing)
+
+
+def _hinted(answer: AssistantAnswer, preparing: bool) -> AssistantAnswer:
+    """The read-only hint that the guided preparation exists; nothing else about the answer changes."""
+    return answer.model_copy(update={"suggest": "preparation"}) if preparing else answer
 
 
 def _answer(request: AskRequest, lang: str, parsed: Parsed, remembered_nature: NatureResult | None, required_procedure: bool, *,
-            can_read_risk: bool, as_of: date | None, ports: Ports, runner, english: bool) -> AssistantAnswer:
+            can_read_risk: bool, as_of: date | None, ports: Ports, runner, english: bool,
+            preparing: bool = False) -> AssistantAnswer:
     today = as_of or _today()
     if parsed.amount_problem:
         return _needs(lang, parsed.amount_problem)
@@ -66,6 +78,9 @@ def _answer(request: AskRequest, lang: str, parsed: Parsed, remembered_nature: N
 
     if required_procedure and parsed.amount is None:
         return _needs(lang, "amount_missing")
+    if preparing and parsed.amount is None and tender_target is None and not parsed.articles:
+        # a purchase to prepare: the nature, then the estimate, are asked before anything is searched
+        return _needs(lang, "amount_missing" if resolve(request.question, english=english).nature else "nature_unknown")
 
     nature = resolve(request.question, tender_target.lot.kind if tender_target else None, english=english)
     if remembered_nature is not None and tender_target is None and nature.nature is None:
@@ -119,3 +134,26 @@ def _answer(request: AskRequest, lang: str, parsed: Parsed, remembered_nature: N
         outcome="answered", language=lang, sections=sections, sentences=facts.sentences, citations=facts.citations,
         conflicts=[AnswerConflict(**c.model_dump(), caption=facts_module.caption(c, lang)) for c in facts.conflicts], notes=selected, notes_status=status, remarks=remarks,
         fictitious_corpus=facts.fictitious_corpus)
+
+
+def procedure_answer(amount: Decimal, nature: Nature, it: bool | None, *, lang: str, as_of: date,
+                     ports: Ports | None = None) -> ProcedureAnswer:
+    """Procedure and committee for an amount including tax: the sentences of `ask`, plus the catalogue's outcome.
+
+    Raises ValueError when the category is unknown (supplies and studies need the IT marker)."""
+    ports = ports or default_ports()
+    category = category_of(nature, it)
+    if category is None:
+        raise ValueError("the category must be known before the procedure is asked")
+    facts = facts_module.procedure_facts(amount, NatureResult(nature=nature, category=category, source="question"),
+                                         lang=lang, as_of=as_of, ports=ports)
+    result = ports.select_procedure(category, amount)
+    outcome = result.details.get("outcome")
+    committee = None
+    if not facts.committee_undetermined:
+        committee = str(ports.route_committee(ports.committee_case(facts_module.COMMITTEE_STAGE, category, amount)).value)
+    return ProcedureAnswer(
+        sentences=facts.sentences, citations=facts.citations,
+        procedure_outcome=outcome if outcome in ("procedure", "to_confirm_by_person") else "undetermined",
+        procedure=str(result.value) if outcome == "procedure" else None, committee=committee,
+        committee_undetermined=facts.committee_undetermined, boundary=facts.boundary)

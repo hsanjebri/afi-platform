@@ -139,7 +139,11 @@ def default_set() -> SyntheticSet:
         "chatbot_connaissances": [{
             "id": "1", "question": _t("question"), "reponse": _t("réponse"), "mots_cles": _t("mots"), "lang": "fr",
             "reponse_directe": "1", "actif": "1", "nb_utilisations": "2", "source_log_id": "1", "created_by": "9",
-            "created_at": _TS, "updated_at": _TS}],
+            "created_at": _TS, "updated_at": _TS}, {
+            "id": "2", "question": _t("question inactive"), "reponse": _t("réponse inactive"),
+            "mots_cles": _t("mots inactifs"), "lang": "fr", "reponse_directe": "0", "actif": "0",
+            "nb_utilisations": "0", "source_log_id": "1", "created_by": "9", "created_at": _TS,
+            "updated_at": _TS}],
         "chatbot_sources": [{
             "id": "1", "source": _t("source"), "url": _t("https://example.invalid/page"), "titre": _t("titre"),
             "contenu": _t("contenu"), "created_at": _TS, "updated_at": _TS}],

@@ -1,5 +1,5 @@
 """dalila_widget models: the conversation port, site keys, the legacy format, exceptions and the internal ports."""
-from typing import Annotated, Literal, Protocol
+from typing import Annotated, Literal, Protocol, runtime_checkable
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
@@ -10,6 +10,9 @@ _LANGUAGES = ("fr", "ar", "en")
 
 Question = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_QUESTION_CHARS)]
 PositiveId = Annotated[int, Field(strict=True, gt=0)]
+CONVERSATION_ID_PATTERN = r"^[0-9a-f]{32}$"  # the id the conversation agent returns; kept by the script in memory
+ConversationId = Annotated[str, StringConstraints(pattern=CONVERSATION_ID_PATTERN)]
+CitationLabel = Literal["legal", "contractual", "internal", "recommendation"]
 
 
 class _Frozen(BaseModel):
@@ -18,6 +21,7 @@ class _Frozen(BaseModel):
 
 class PageContext(_Frozen):
     zone_code: PositiveId | None = None
+    zone_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)] | None = None
     lot_id: PositiveId | None = None
     language: Language = "fr"
 
@@ -26,12 +30,14 @@ class ConversationRequest(_Frozen):
     question: Question
     context: PageContext
     channel: Literal["widget", "legacy"]
+    conversation_id: ConversationId | None = None
 
 
 class WidgetRequest(_Frozen):
-    """Body of POST /dalila/widget/ask (unknown fields refused)."""
+    """Body of POST /dalila/widget/ask (unknown fields refused; an old script sends no conversation id)."""
     question: Question
     context: PageContext = PageContext()
+    conversation_id: ConversationId | None = None
 
 
 class RowSource(_Frozen):
@@ -58,6 +64,14 @@ class FollowUp(_Frozen):
     question: str
 
 
+class WidgetCitation(_Frozen):
+    """A source shown under an answer; the excerpt is verbatim and is rendered as text, never as HTML."""
+    title: str
+    url: str | None = None
+    excerpt: str
+    label: CitationLabel
+
+
 class ConversationAnswer(_Frozen):
     text: str
     language: Language
@@ -65,6 +79,22 @@ class ConversationAnswer(_Frozen):
     follow_ups: list[FollowUp] = Field(default_factory=list)
     provisional: bool
     answerer: str
+    conversation_id: ConversationId | None = None
+    citations: list[WidgetCitation] = Field(default_factory=list)
+
+
+class SpokenConversationRequest(_Frozen):
+    """A spoken widget turn: the transcript the voice module heard, after the route checked consent."""
+    transcript: Question
+    context: PageContext = PageContext()
+    conversation_id: ConversationId | None = None
+    consent_version: str = Field(min_length=1)
+
+
+class SpokenConversationAnswer(_Frozen):
+    answer: ConversationAnswer
+    audio_b64: str | None = None
+    audio_mime: str | None = None
 
 
 class SiteKey(_Frozen):
@@ -154,6 +184,12 @@ class RateDecision(_Frozen):
 
 class ConversationPort(Protocol):
     def answer(self, request: ConversationRequest) -> ConversationAnswer: ...
+
+
+@runtime_checkable
+class SpokenConversationPort(Protocol):
+    """A conversation port that also answers a spoken turn (with the reply audio when it can be synthesized)."""
+    def answer_spoken(self, request: SpokenConversationRequest) -> SpokenConversationAnswer: ...
 
 
 class KeyStore(Protocol):

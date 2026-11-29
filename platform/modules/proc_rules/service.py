@@ -7,11 +7,13 @@ from kernel.config import get_settings
 from kernel.health import ModuleHealth
 from kernel.results import RuleResult
 from modules.proc_rules.adapters.yaml_catalogue import (
-    Catalogue, get_catalogue, normalize_status, status_flags,
+    Catalogue, citation, get_catalogue, normalize_status, status_flags,
 )
 from modules.proc_rules.citations import CitationState, citation_state
 from modules.proc_rules.adapters.holidays import HolidayCalendar, get_holidays
-from modules.proc_rules.models import AlertPolicy, DayType, DeadlineRule, DeadlineType, Suspension
+from modules.proc_rules.models import (
+    PREPARATION_NATURES, AlertPolicy, DayType, DeadlineRule, DeadlineType, PreparationDocument, Suspension,
+)
 
 PENALTY_CAP = Fraction(5, 100)  # "5% of the final contract amount excluding VAT" (AFI note)
 MILLIME = Decimal("0.001")
@@ -180,6 +182,14 @@ def get_deadline(rule_id: str, cat: Catalogue | None = None) -> DeadlineRule:
                         rule=raw.get("rule"), **cited)
 
 
+def rules_for_trigger(trigger: str, cat: Catalogue | None = None) -> list[DeadlineRule]:
+    """Every catalogue deadline started by this trigger name, in catalogue order; [] when none matches."""
+    cat = cat or get_catalogue()
+    if not trigger:
+        return []
+    return [get_deadline(rule_id, cat) for rule_id, raw in cat.deadlines.items() if raw.get("trigger") == trigger]
+
+
 # ---- deadline counting: calendar and working days, holidays, suspensions (#46, #79) ----
 def is_working_day(d: date | datetime, holidays: HolidayCalendar | None = None) -> bool:
     """Monday to Friday, except Tunisian public holidays (holidays_tn.yaml, to_confirm)."""
@@ -303,6 +313,31 @@ def alert_level(due: date | datetime, as_of: date, done: bool = False,
         source=p.source, kind=p.kind, status=p.status,
         flags=["to_confirm", "escalation_after_days_assumed"], details={"days_left": d},
     )
+
+
+def preparation_documents(nature: str, cat: Catalogue | None = None) -> list[PreparationDocument]:
+    """The documents to prepare for a tender of this nature, in catalogue order; ValueError for an unknown nature.
+
+    A document carries its article and version only when both are filled and the catalogue declares it active;
+    otherwise its flags hold "to_confirm" (nothing is invented)."""
+    if nature not in PREPARATION_NATURES:
+        raise ValueError(f"unknown nature: {nature!r}")
+    cat = cat or get_catalogue()
+    section = cat.preparation_documents
+    documents: list[PreparationDocument] = []
+    for item in section.get("documents") or []:
+        if nature not in item["natures"]:
+            continue
+        _, article = citation(item)
+        version = item.get("citation", {}).get("version")
+        version = str(version).strip() or None if isinstance(version, (str, int)) else None
+        status = normalize_status(item.get("status", section.get("status")))
+        confirmed = status == "active" and article is not None and version is not None
+        documents.append(PreparationDocument(
+            doc=item["doc"], natures=list(item["natures"]), article=article, version=version,
+            kind=item.get("kind", section.get("kind", "recommendation")), status=status,
+            flags=[] if confirmed else ["to_confirm"]))
+    return documents
 
 
 def health(db_schema: str) -> ModuleHealth:

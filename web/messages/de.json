@@ -1,0 +1,416 @@
+{
+  "app": {
+    "name": "AFI-Plattform",
+    "tagline": "Agence Foncière Industrielle"
+  },
+  "areas": {
+    "rassed": "Rassed",
+    "dalila": "Dalila",
+    "admin": "Verwaltung"
+  },
+  "roles": {
+    "super_admin": "Superadministrator",
+    "dalila_admin": "Dalila-Administrator",
+    "afi_agent": "AFI-Mitarbeiter",
+    "procurement_officer": "Beschaffungssachbearbeiter",
+    "committee_secretariat": "Sekretariat der Kommission",
+    "evaluation_member": "Mitglied der Bewertung",
+    "technical": "Technik",
+    "finance": "Finanzen",
+    "director_general": "Generaldirektor",
+    "legal_admin": "Recht"
+  },
+  "signIn": {
+    "title": "Anmeldung",
+    "intro": "Zugang nur für AFI-Personal, auf Einladung.",
+    "email": "E-Mail-Adresse",
+    "password": "Passwort",
+    "submit": "Anmelden",
+    "pending": "Anmeldung…",
+    "invalid": "E-Mail-Adresse oder Passwort falsch, oder das Konto ist vorübergehend gesperrt.",
+    "unavailable": "Der Anmeldedienst antwortet nicht. Versuchen Sie es in einem Moment erneut.",
+    "devTitle": "Entwicklungsmodus: Testkonten",
+    "devBody": "Passwort „dev“ für alle. Dieser Modus wird in der Produktion abgelehnt.",
+    "pitch": "Die Verfolgung der Ausschreibungen der AFI: Gültigkeit der Angebote, Kommissionssitzungen, Warnungen vor dem Ablauf.",
+    "invited": "Ihr Konto ist bereit. Melden Sie sich mit dem soeben gewählten Passwort an.",
+    "codeTitle": "Bestätigungscode",
+    "codeIntro": "Geben Sie den 6-stelligen Code ein, den Ihre Authenticator-App anzeigt.",
+    "code": "6-stelliger Code",
+    "codeSubmit": "Bestätigen",
+    "codeInvalid": "Falscher Code. Prüfen Sie die Uhrzeit Ihres Telefons und versuchen Sie es erneut.",
+    "challengeExpired": "Die Überprüfung ist abgelaufen. Beginnen Sie die Anmeldung von vorn.",
+    "enrolTitle": "Zwei-Faktor-Bestätigung aktivieren",
+    "enrolIntro": "Fügen Sie dieses Konto mit dem folgenden Schlüssel zu Ihrer Authenticator-App hinzu und geben Sie dann den angezeigten Code ein.",
+    "enrolKey": "Einrichtungsschlüssel",
+    "enrolOpenApp": "Authenticator-App öffnen",
+    "authenticatorUnavailable": "Die Code-Überprüfung ist vorübergehend nicht verfügbar. Versuchen Sie es gleich noch einmal."
+  },
+  "shell": {
+    "nav": "Bereiche",
+    "signOut": "Abmelden",
+    "language": "Sprache",
+    "refusedTitle": "Zugriff verweigert",
+    "refusedBody": "Ihre Rolle gibt keinen Zugang zu diesem Bereich.",
+    "noAreaTitle": "Kein Bereich verfügbar",
+    "noAreaBody": "Ihr Konto hat derzeit keinen Zugang zu einem Bereich. Wenden Sie sich an den Administrator.",
+    "unavailableTitle": "Dienst nicht verfügbar",
+    "unavailableBody": "Der Anmeldedienst antwortet nicht. Versuchen Sie es in einem Moment erneut.",
+    "greetingMorning": "Guten Tag,",
+    "greetingEvening": "Guten Abend,",
+    "today": "Heute",
+    "otherAreas": "Weitere Bereiche",
+    "screens": "Ansichten",
+    "brandTagline": "Co-Pilot für öffentliche Aufträge",
+    "brandBy": "Agence Foncière Industrielle",
+    "collapse": "Menü einklappen",
+    "expand": "Menü ausklappen"
+  },
+  "areaHints": {
+    "rassed": "Ausschreibungen, Fristen und Sitzungen",
+    "dalila": "Dalila-Bereich",
+    "admin": "Konten, Einladungen und Rollen"
+  },
+  "dalilaNav": {
+    "label": "Dalila-Ansichten",
+    "conversation": "Gespräch",
+    "insights": "Insights"
+  },
+  "dalila": {
+    "assistant": {
+      "title": "Dalila-Assistentin",
+      "placeholder": "Stellen Sie Ihre Frage zu den Grundstücken…",
+      "send": "Senden",
+      "counter": "Zeichen",
+      "input": "Ihre Frage",
+      "you": "Sie",
+      "assistant": "Dalila",
+      "thinking": "Dalila denkt nach…",
+      "welcome": "Guten Tag, ich bin Dalila. Fragen Sie mich zu den Losen der AFI oder zum Kaufverfahren.",
+      "suggestion1": "Welche Lose sind in Sfax verfügbar?",
+      "suggestion2": "Wie kaufe ich ein AFI-Grundstück?",
+      "suggestion3": "Welche Fläche braucht ein Industrieprojekt?",
+      "caption": {
+        "model": "Antwort vom Modell formuliert, Fakten vom Code berechnet",
+        "code": "Antwort vom Code erstellt"
+      },
+      "ranked": {
+        "rank": "Rang",
+        "lot": "Los",
+        "zone": "Zone",
+        "area": "Fläche",
+        "score": "Punktzahl"
+      },
+      "citations": {
+        "title": "Quellen",
+        "label": {
+          "legal": "Rechtstext",
+          "contractual": "Vertraglich",
+          "internal": "Interne Regel",
+          "recommendation": "Empfehlung"
+        },
+        "page": "S."
+      },
+      "study": "Studienblatt (PDF)",
+      "heard": "Sie sagten:",
+      "humansDecide": "Es wird nichts reserviert: Eine Person der AFI entscheidet.",
+      "choices": "Ihre Auswahl",
+      "simulated": "simuliert",
+      "errors": {
+        "invalid": "Die Anfrage wurde nicht verstanden. Formulieren Sie Ihre Frage um.",
+        "unavailable": "Der Dienst antwortet im Moment nicht. Versuchen Sie es gleich noch einmal.",
+        "rate_limited": "Zu viele Anfragen. Warten Sie einen Moment.",
+        "consent": "Das Mikrofon braucht Ihre Zustimmung: Stimmen Sie der Sprachnutzung zu und versuchen Sie es erneut.",
+        "voice": "Die Sprache konnte nicht verarbeitet werden. Schreiben Sie Ihre Frage.",
+        "length": "Text zu lang: höchstens 500 Zeichen. Bitte kürzen Sie Ihre Frage.",
+        "mic_unavailable": "Mikrofon nicht verfügbar: bitte tippen Sie Ihre Frage.",
+        "voice_unavailable": "Sprache nicht verfügbar: bitte tippen Sie Ihre Frage."
+      },
+      "modeLabel": "Gesprächsmodus",
+      "modeAssistant": "Freie Assistentin",
+      "modeGuided": "Geführter Ablauf",
+      "newConversation": "Neues Gespräch",
+      "intro": "Fragen Sie frei: Dalila antwortet mit den Grundstücken, Zonen und Texten der AFI. Jeder Wert wird vom Code berechnet.",
+      "lengthLimit": "Grenze von 500 Zeichen erreicht."
+    },
+    "conversation": {
+      "title": "Ein Grundstück finden",
+      "lede": "Wählen Sie ein Gouvernorat, eine Zone und eine Fläche: Dalila reiht die bei der AFI erfassten Lose. Jeder Wert wird vom Code berechnet.",
+      "start": "Beginnen",
+      "resuming": "Gespräch wird fortgesetzt…",
+      "choicesLabel": "Ihre Auswahl",
+      "areaLabel": "Gewünschte Fläche",
+      "areaPlaceholder": "z. B. 5000 oder „n7eb 5000 m2“",
+      "areaNote": "Die Flächeneinheit ist von der AFI nicht dokumentiert: Die Rangfolge vergleicht die Flächen so, wie sie erfasst wurden.",
+      "send": "Senden",
+      "errors": {
+        "invalid": "Die Anfrage wurde nicht verstanden. Prüfen Sie die Fläche oder wählen Sie eine Schaltfläche.",
+        "unavailable": "Der Dienst antwortet derzeit nicht. Versuchen Sie es in einem Moment erneut."
+      },
+      "modelWritten": "Einleitung vom Modell verfasst, Karten vom Code berechnet",
+      "codeWritten": "Antwort vom Code erstellt",
+      "rankedTitle": "Gereihte Lose",
+      "candidates": "{n} Lose entsprechen Ihrer Anfrage.",
+      "candidatesTop": "{n} Lose entsprechen Ihrer Anfrage; die ersten {shown} sind unten gereiht.",
+      "none": "Kein Los entspricht dieser Zone und dieser Fläche.",
+      "rankLabel": "Rang {rank}",
+      "lotLabel": "Los {id}",
+      "areaValue": "Fläche {area}",
+      "requestedArea": "Gewünschte Fläche: {area}",
+      "freeTextLabel": "Oder schreiben Sie Ihre Anfrage",
+      "freeTextPlaceholder": "z. B. „ich suche 5000 m2 in …“",
+      "freeTextNote": "Gouvernorat, Zone und Fläche passen in einen Satz.",
+      "areaUnknown": "Fläche nicht erfasst",
+      "scoreValue": "Punktzahl {score} von {max}",
+      "tagsLabel": "Anhaltspunkte",
+      "pdfSoon": "demnächst",
+      "tags": {
+        "ZONE": "Zone",
+        "LOT": "Los",
+        "CHOIX": "Ihre Auswahl",
+        "PDF": "PDF-Datenblatt"
+      },
+      "humansDecide": "Es wird nichts reserviert: Eine Person bei der AFI entscheidet.",
+      "voiceHeard": "Sie haben gesagt: „{text}“",
+      "welcomeTitle": "Hallo, ich bin Dalila. Ich helfe Ihnen, ein Industriegrundstück zu finden.",
+      "statusReady": "Bereit zu helfen",
+      "statusListening": "Ich höre zu…",
+      "statusThinking": "Ich suche…",
+      "statusSpeaking": "Ich antworte…",
+      "mascotLabel": "Dalila, die Assistentin der AFI",
+      "composerLabel": "Ihre Nachricht an Dalila",
+      "placeholder": "Schreiben Sie Dalila, oder halten Sie das Mikrofon gedrückt, um zu sprechen",
+      "spoken": "Laut gesagt",
+      "name": "Dalila"
+    },
+    "map": {
+      "title": "Karte der Zonen und Lose",
+      "label": "Interaktive Karte der Zonen und Lose",
+      "unavailable": "Die Karte kann derzeit nicht angezeigt werden. Das Gespräch und die Listen bleiben nutzbar.",
+      "zonesTitle": "Zonen",
+      "zonesUnavailable": "Die Liste der Zonen ist derzeit nicht verfügbar.",
+      "zoneName": "Zone {code}",
+      "showZoneLots": "Lose von {zone} anzeigen",
+      "zonesNotPlaced": "{count, plural, one {# Zone ohne von der AFI erfasste Position} other {# Zonen ohne von der AFI erfasste Position}}",
+      "loadingLots": "Lose von {zone} werden geladen…",
+      "zoneLotsUnavailable": "Die Lose von {zone} sind nicht verfügbar.",
+      "legendTitle": "Legende",
+      "legendNote": "Der Statuscode ist der von der AFI erfasste; seine Bedeutung ist nicht dokumentiert.",
+      "stateCode": "Statuscode {code}",
+      "stateOther": "Andere Statuscodes",
+      "stateNone": "Ohne Statuscode",
+      "legendCount": "{count, plural, one {# Los} other {# Lose}}",
+      "legendZone": "Zone (von der AFI erfasste Position)",
+      "legendRanked": "Von Dalila gereihtes Los: Die Nummer ist sein Rang",
+      "legendApproximate": "Ungefähre Position: für die Zone erfasster Punkt",
+      "rankedTitle": "Gereihte Lose auf der Karte",
+      "rankedEmpty": "Die im Gespräch gereihten Lose erscheinen hier und auf der Karte.",
+      "rankedItem": "Rang {rank}: Los {lot}",
+      "rankMarker": "Los auf Rang {rank}: Los {lot}",
+      "approximate": "ungefähre Position: für die Zone erfasster Punkt",
+      "notOnMap": {
+        "no_zone": "Zone nicht angegeben: nicht auf der Karte",
+        "zone_unavailable": "Zone nicht verfügbar: nicht auf der Karte",
+        "not_in_zone": "nicht unter den Losen der Zone: nicht auf der Karte",
+        "no_position": "keine Position erfasst: nicht auf der Karte",
+        "loading": "wird geladen…"
+      },
+      "footprintStatus": {
+        "ok": "Umriss verfügbar",
+        "invalid": "Umriss ungültig",
+        "missing": "Umriss fehlt",
+        "unparsable": "Umriss nicht lesbar",
+        "out_of_range": "Koordinaten außerhalb des Bereichs"
+      },
+      "notDrawnTitle": "{count, plural, one {# Los ohne Umriss auf der Karte} other {# Lose ohne Umriss auf der Karte}}",
+      "dataTitle": "Lose als Tabelle anzeigen",
+      "columns": {
+        "zone": "Zone",
+        "lot": "Los",
+        "state": "Statuscode",
+        "footprint": "Umriss",
+        "rank": "Rang"
+      },
+      "notRanked": "—",
+      "controls": {
+        "zoomIn": "Vergrößern",
+        "zoomOut": "Verkleinern",
+        "resetBearing": "Nach Norden ausrichten",
+        "toggleAttribution": "Kartennachweise anzeigen"
+      }
+    }
+  },
+  "dalilaInsights": {
+    "title": "Was die Besucher fragen",
+    "lede": "Vier Ansichten, vom Code aus den nächtlichen Zusammenfassungen der Dalila-Gespräche erstellt. Keine Zahl, keine Quote und keine Schwelle stammt von einem Modell.",
+    "window": "Vom {from} bis {to}",
+    "minSessions": "Eine Zelle wird nur angezeigt, wenn mindestens {min} verschiedene Sitzungen dazu beitragen.",
+    "notShown": "nicht angezeigt",
+    "notShownHint": "Eine zurückgehaltene und eine leere Zelle sehen gleich aus: Der Bildschirm zeigt an ihrer Stelle nie 0 an.",
+    "unavailableTitle": "Die Zusammenfassungen sind nicht verfügbar",
+    "unavailableBody": "Das Dashboard konnte nicht erstellt werden. Versuchen Sie es nach dem nächtlichen Neuaufbau erneut.",
+    "zoneFallback": "Zone {code}",
+    "governorateLabel": "Gouvernorat {id}",
+    "dayColumn": "Tag",
+    "eventsUnit": "Suchen",
+    "bands": {
+      "lt_1000": "Weniger als 1.000",
+      "1000_4999": "1.000 bis 4.999",
+      "5000_19999": "5.000 bis 19.999",
+      "20000_99999": "20.000 bis 99.999",
+      "ge_100000": "100.000 und mehr",
+      "unknown": "Fläche nicht angegeben"
+    },
+    "bandsNote": "Flächenklassen: Wahl des Teams (Empfehlung), ohne Quelle. Die Einheit ist von der AFI nicht dokumentiert.",
+    "outcomes": {
+      "none_found": "Kein Los gefunden",
+      "fewer_than_three": "Weniger als drei Lose",
+      "restate": "Frage neu formulieren",
+      "fallback": "Ersatzantwort"
+    },
+    "demandSupply": {
+      "title": "Nachfrage und Angebot je Zone",
+      "lede": "Veröffentlichte Suchen je Zone, den in der Zone erfassten Losen gegenübergestellt. Die Reihenfolge stellt die größte Lücke an den Anfang.",
+      "supplyBasis": "Das Angebot zählt alle erfassten Lose; der Status des Loses wird nicht gedeutet. Es sagt nicht, was noch verfügbar ist.",
+      "zone": "Zone",
+      "demand": "Suchen",
+      "lots": "Lose",
+      "area": "Erfasste Fläche",
+      "areaMissing": "{count, plural, =0 {} one {davon # Los ohne Fläche} other {davon # Lose ohne Fläche}}",
+      "areaNote": "Summe der Flächen wie erfasst, Einheit nicht dokumentiert.",
+      "empty": "Es ist keine Zone erfasst."
+    },
+    "unmet": {
+      "title": "Unerfüllte Nachfrage",
+      "lede": "Suchen, die nichts oder weniger als drei Lose gefunden haben, nach Tag, Zone, Gouvernorat, Flächenklasse und Ergebnis.",
+      "daily": "Summe je Tag",
+      "byZone": "Nach Zone",
+      "byGovernorate": "Nach Gouvernorat",
+      "byBand": "Nach Flächenklasse",
+      "byOutcome": "Nach Ergebnis",
+      "empty": "In diesem Zeitraum wird keine Zelle angezeigt."
+    },
+    "trends": {
+      "title": "Trends nach Gouvernorat",
+      "lede": "Veröffentlichte Suchen nach Gouvernorat und Tag.",
+      "empty": "In diesem Zeitraum wird keine Zelle angezeigt."
+    },
+    "sectorTrends": {
+      "title": "Trends nach Branche",
+      "lede": "Veröffentlichte Suchen nach Branche und Tag. Ein Tag wird nur angezeigt, wenn an diesem Tag in den anderen Ansichten nichts ausgeblendet ist.",
+      "notCaptured": "Die Branche wird Besuchern noch nicht abgefragt.",
+      "empty": "Für diesen Zeitraum wird kein Tag angezeigt.",
+      "codes": {
+        "other": "Andere Branche",
+        "not_asked": "Branche nicht abgefragt"
+      }
+    },
+    "unanswered": {
+      "title": "Unbeantwortete Fragen",
+      "lede": "Runden, in denen der Guide nicht antworten konnte (Frage neu formulieren oder Ersatzantwort), im Verhältnis zu allen Runden des Tages.",
+      "unanswered": "Unbeantwortet",
+      "turns": "Runden",
+      "rate": "Quote",
+      "byOutcome": "Nach Ergebnis",
+      "partial": "Eine Tagessumme kann nur die angezeigten Zellen abdecken.",
+      "empty": "In diesem Zeitraum wird kein Tag angezeigt."
+    },
+    "phaseTwo": {
+      "title": "Verlauf, Sprache, Kanal und Förderungen",
+      "lede": "Vier weitere Ansichten, vom Code aus denselben nächtlichen Zusammenfassungen erstellt. Keine Zahl und keine Quote stammt von einem Modell.",
+      "notPublished": "nicht veröffentlicht",
+      "notCollected": "nicht erhoben",
+      "unavailableTitle": "Die Ansichten der Phase 2 sind nicht verfügbar",
+      "unavailableBody": "Sie konnten nicht erstellt werden. Die ersten vier Ansichten bleiben gültig.",
+      "journey": {
+        "title": "Verlauf der Besucher",
+        "lede": "Sitzungen, die jeden Schritt des Gesprächs erreicht haben, Tag für Tag. In Klammern: der Anteil, der am selben Tag vom vorherigen Schritt aus weitergemacht hat.",
+        "step": "Schritt",
+        "empty": "Für diesen Zeitraum ist kein Schritt veröffentlicht.",
+        "note": "Sitzungen eines Tages werden nie mit denen eines anderen Tages addiert. Die Fortsetzung wird nur angezeigt, wenn beide Schritte veröffentlicht sind.",
+        "steps": {
+          "governorate": "Gouvernorat",
+          "sector": "Branche",
+          "zone": "Zone",
+          "area": "Fläche",
+          "ranked": "Ergebnisse",
+          "done": "Abgeschlossen"
+        }
+      },
+      "language": {
+        "title": "Sprache des Gesprächs",
+        "lede": "Sitzungen nach Bildschirmsprache, Tag für Tag.",
+        "language": "Sprache",
+        "empty": "Für diesen Zeitraum ist keine Sprache veröffentlicht.",
+        "note": "Die geografische Herkunft der Besucher wird nicht erhoben: Diese Ansicht betrifft nur die Sprache.",
+        "codes": {
+          "fr": "Französisch",
+          "ar": "Arabisch"
+        }
+      },
+      "channel": {
+        "title": "Zugangskanal",
+        "lede": "Sitzungen nach Zugangskanal (Website, Widget, Mobil), Tag für Tag.",
+        "channel": "Kanal",
+        "empty": "Für diesen Zeitraum ist kein Kanal veröffentlicht.",
+        "codes": {
+          "web": "Website",
+          "widget": "Widget",
+          "mobile": "Mobil",
+          "unknown": "Unbekannter Kanal"
+        }
+      },
+      "incentives": {
+        "title": "Bekanntheit der Förderungen",
+        "lede": "Anteil der Besucher, die die Investitionsförderungen gesehen haben.",
+        "pending": "Für diesen Zeitraum ist keine Zelle veröffentlicht."
+      }
+    }
+  },
+  "voice": {
+    "open": "Sprachbefehl",
+    "close": "Schließen",
+    "title": "Sprachassistent",
+    "subtitle": "Sprechen Sie mit Rassed: Der Befehl öffnet die gewünschte Ansicht.",
+    "status": "Sprachdienst in Vorbereitung",
+    "statusBody": "Das Mikrofon wird an das Sprachmodul der Plattform angeschlossen. Tippen Sie in der Zwischenzeit unten auf einen Befehl.",
+    "consentTitle": "Bevor Sie sprechen",
+    "consentBody": "Das Mikrofon hört nur zu, solange Sie die Taste gedrückt halten. Das Audio bleibt auf der Plattform der AFI und wird an keinen externen Dienst gesendet. Auf allgemeine Fragen beschränkt, solange der Sprachanbieter nicht freigegeben ist.",
+    "consentAccept": "Verstanden, aktivieren",
+    "hold": "Zum Sprechen gedrückt halten",
+    "listening": "Ich höre zu…",
+    "thinking": "Ich suche…",
+    "speaking": "Antwort läuft",
+    "notWired": "Der Sprachdienst ist noch nicht angeschlossen: Tippen Sie unten auf einen Befehl.",
+    "youSaid": "Sie haben gesagt",
+    "noMatch": "Ich habe keinen Befehl erkannt. Versuchen Sie einen dieser Befehle.",
+    "commandsTitle": "Was Sie sagen können",
+    "toConfirm": "Formulierungen anhand des Architekturdokuments zu bestätigen.",
+    "opening": "Ansicht wird geöffnet…",
+    "commands": {
+      "at_risk": "„Welche Aufträge sind gefährdet?“",
+      "alerts": "„Lies mir die Warnungen vor“",
+      "briefing": "„Bereite das Briefing vor“",
+      "sessions": "„Gehe zu den Sitzungen“",
+      "projects": "„Zeige die Projekte“",
+      "execution": "„Öffne die Ausführung“",
+      "legal": "„Der Rechtsassistent“"
+    },
+    "commandHints": {
+      "at_risk": "Dashboard und J120-Liste",
+      "alerts": "Warnungsregister",
+      "briefing": "DG-Briefing und Zusammenfassung",
+      "sessions": "Kommissionssitzungen",
+      "projects": "Projekte und Akten",
+      "execution": "Ausführung und Vertragsstrafen",
+      "legal": "Fragen zum Dekret"
+    },
+    "holdQuestion": "Zum Diktieren Ihrer Frage gedrückt halten",
+    "notWiredQuestion": "Diktat demnächst verfügbar: Der Sprachdienst der Plattform ist noch nicht angeschlossen. Schreiben Sie Ihre Frage.",
+    "emptyTurn": "Ich habe nichts gehört: Versuchen Sie es erneut oder schreiben Sie Ihre Frage.",
+    "unavailable": "Der Sprachdienst ist im Moment nicht verfügbar: Tippen Sie unten auf einen Befehl.",
+    "asking": "Ich frage Rassed…",
+    "answerTitle": "Antwort von Rassed",
+    "openScreen": "Bildschirm öffnen",
+    "askHint": "Oder stellen Sie eine Frage: „Wie viele Lose sind kritisch?“, „Welche Warnungen sind aktiv?“"
+  }
+}

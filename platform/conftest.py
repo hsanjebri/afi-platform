@@ -12,7 +12,15 @@ import tempfile
 from datetime import date
 from pathlib import Path
 
-import pytest
+# nothing may import a module before this: every contract is traced as it loads, as in production
+from kernel.telemetry import install_contract_tracing
+
+install_contract_tracing()
+
+import pytest  # noqa: E402
+
+from kernel.telemetry import tracing as _tracing  # noqa: E402
+from kernel.telemetry.testing import preserved_logging  # noqa: E402
 
 pytest_plugins = ["kernel.pytest_skip_gate"]
 
@@ -44,13 +52,21 @@ os.environ["DALILA_ACTIVITIES_STORE"] = "memory"
 # the suite never sends a real Telegram message, whatever a developer .env holds
 os.environ["TELEGRAM_BOT_TOKEN"] = ""
 os.environ["TELEGRAM_CHAT_IDS"] = ""
+# nor a real e-mail over SMTP, whatever a developer .env holds
+os.environ["SMTP_HOST"] = ""
+os.environ["SMTP_USER"] = ""
 # the suite never writes to a shared Fuseki
 os.environ["DALILA_ONTOLOGY_STORE"] = "memory"
 # nor conversation memory
 os.environ["CONVERSATION_STORE"] = "memory"
+# nor recorded calls (#21): the recorder keeps them in memory in the suite
+os.environ["INFERENCE_RECORDING_STORE"] = "memory"
 # nor Dalila's dialogue memory
 os.environ["DALILA_CONVERSATION_STORE"] = "memory"
+# nor Dalila's learning store
+os.environ["DALILA_LEARNING_STORE"] = "memory"
 
+_DEFAULT_TELEMETRY = _tracing.get_state()
 _REAL_SETTINGS = pytest.StashKey[object]()
 _SYNTHETIC_DIR = pytest.StashKey[Path]()
 
@@ -140,3 +156,11 @@ def _fresh_conversation_store():
     from modules.proc_conversation import service
     service._reset_memory_store()
     yield
+
+
+@pytest.fixture(autouse=True)
+def _preserved_telemetry():
+    """Logging handlers and the kernel providers are put back after each test: the default has no exporter."""
+    with preserved_logging():
+        yield
+    _tracing._install(_DEFAULT_TELEMETRY, shut_previous=False)

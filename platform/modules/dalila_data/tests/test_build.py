@@ -21,7 +21,7 @@ pytestmark = needs_db
 EXPECTED_ROWS = {
     "zones": 8, "zone_outlines": 3, "lots": 12, "lot_holders": 12, "lot_footprints": 9, "zone_services": 4,
     "zone_amenities": 3, "zone_documents": 3, "zone_indicators": 3, "chatbot_logs": 1, "chatbot_needs": 1,
-    "chatbot_reports": 1, "chatbot_knowledge": 1, "chatbot_sources": 1,
+    "chatbot_reports": 1, "chatbot_knowledge": 2, "chatbot_sources": 1,
 }
 # Worked out by hand from the synthetic set, not from the build.
 EXPECTED_ISSUES = {

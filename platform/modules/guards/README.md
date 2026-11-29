@@ -25,6 +25,7 @@ Python, aucune dépendance ajoutée).
 | Fonction | Rôle |
 | --- | --- |
 | `label_document`, `label_field`, `label_fields` | niveau par règle; inconnu = `confidential` |
+| `known_fields(record_type)` | champs au niveau explicite d'un type d'enregistrement (vide si le type est inconnu) |
 | `redact_personal_data(text, known_names)` | remplace les données personnelles par `[CIN]`, `[RNE]`, `[PHONE]`, `[EMAIL]`, `[NAME]` |
 | `pseudonymise(request)` | marqueurs stables par portée (`scope`); renvoie `mapping_id` et `issue_id` |
 | `restore(text, issued)` | remet les formes écrites remplacées par CET appel, et seulement ses marqueurs |

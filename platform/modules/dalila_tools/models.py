@@ -57,6 +57,15 @@ class _Model(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
 
+class SectorOption(BaseModel):
+    """One sector of the closed vocabulary: its slug and its two labels, all from the catalogue file."""
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    slug: str
+    label_fr: str
+    label_ar: str
+
+
 def _at_most_four_places(value: Decimal) -> Decimal:
     if not value.is_finite():
         raise ValueError("weight must be finite")
@@ -121,6 +130,20 @@ class Citation(_Model):
     text: str
     article: str
     version: str
+    text_id: str | None = None
+    quote: str | None = None
+
+
+CitationProblemReason = Literal[
+    "text_not_found", "version_not_found", "article_not_found", "quote_not_in_article", "label_mismatch",
+    "fictitious_source", "no_repo_format_for_label",
+]
+
+
+class CitationProblem(_Model):
+    """Why an entry's citation does not resolve against the source files; a diagnostic, never a tool output."""
+    entry_id: str
+    reason: CitationProblemReason
 
 
 class CatalogueRef(_Model):
@@ -553,9 +576,11 @@ class LotSheetInput(_Input):
 
 class ProjectProfileInput(_Input):
     sector: str | None = None
-    investment_amount: Decimal | None = None
-    direct_jobs: int | None = None
-    area_needed: int | None = None
+    investment_amount: Decimal | None = Field(
+        None, ge=0, description="Montant total de l'investissement en dinars tunisiens (TND), "
+                                "pas en milliers ni en millions")
+    direct_jobs: int | None = Field(None, ge=0)
+    area_needed: int | None = Field(None, ge=0)
     zone_code: int | None = None
 
 
