@@ -7,8 +7,8 @@ vi.mock("@/lib/api", () => ({
   apiDelete: (...args: unknown[]) => apiDelete(...args),
 }));
 
+import { INITIAL_ASSISTANT_TURN } from "@/lib/dalila-assistant";
 import {
-  INITIAL_ASSISTANT_TURN,
   askAssistant,
   askAssistantSpoken,
   forgetAssistant,

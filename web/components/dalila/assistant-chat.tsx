@@ -5,11 +5,11 @@ import { ChatComposer, type ChatComposerHandle } from "@/components/chat/chat-co
 import { ChatThread } from "@/components/chat/chat-thread";
 import { ChoiceButtons } from "@/components/dalila/choice-buttons";
 import { ReplyBlocks, ReplyCitations } from "@/components/reply-blocks";
+import { INITIAL_ASSISTANT_TURN } from "@/lib/dalila-assistant";
 import { VoiceMic } from "@/components/voice-mic";
 import {
   askAssistant,
   askAssistantSpoken,
-  INITIAL_ASSISTANT_TURN,
 } from "@/app/[locale]/(dalila)/dalila/assistant-actions";
 import { appendTurn, type ChatTurn } from "@/lib/chat";
 import {
@@ -46,7 +46,7 @@ export interface DalilaAssistantLabels {
   suggestions: string[];
   caption: { model: string; code: string };
   ranked: RankedTableLabels;
-  citations: { title: string; label: Record<CitationLabel, string> };
+  citations: { title: string; label: Record<CitationLabel, string>; page?: string };
   /** The study PDF link text. */
   study: string;
   /** Shown before the words the platform heard, in the visitor's bubble. */
@@ -134,7 +134,7 @@ export function AssistantAnswer({
       {reply.citations.length > 0 ? (
         <div className="dalila-chat-sources">
           <p className="dalila-chat-sources-title">{labels.citations.title}</p>
-          <ReplyCitations citations={reply.citations} labels={labels.citations.label} />
+          <ReplyCitations citations={reply.citations} labels={labels.citations.label} pageLabel={labels.citations.page} />
         </div>
       ) : null}
       {reply.study !== null ? (

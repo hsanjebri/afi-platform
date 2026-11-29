@@ -20,7 +20,6 @@ export type AssistantTurnState = {
   text: string;
 };
 
-export const INITIAL_ASSISTANT_TURN: AssistantTurnState = { reply: null, error: null, text: "" };
 
 function failure(status: number): "invalid" | "unavailable" | "rate_limited" {
   if (status === 422) return "invalid";
