@@ -2095,5 +2095,62 @@
       "authenticator_reset": "Double vérification réinitialisée",
       "signed_out": "Déconnexion"
     }
+  },
+  "evaluation": {
+    "title": "Évaluation des offres : AO {n}",
+    "back": "Retour à l'appel d'offres",
+    "link": "Tableau comparatif des offres",
+    "notice": "Rassed prépare ce tableau. Aucune offre n'est classée ni proposée : la décision appartient à la commission.",
+    "lotTitle": "Lot {lot}",
+    "caption": "Offres reçues, dans l'ordre de réception",
+    "simulated": "simulé",
+    "j120": "J120 : {date}",
+    "j120None": "J120 : date inconnue",
+    "daysLeft": "{days} jours restants",
+    "pastBy": "dépassé de {days} jours",
+    "empty": "Aucune offre enregistrée",
+    "unavailable": "Tableau indisponible pour le lot {lot}.",
+    "refusedTitle": "Accès refusé",
+    "refusedBody": "Ce tableau est réservé à la commission d'évaluation et à son secrétariat.",
+    "statistics": "{count} offres : minimum {minimum}, maximum {maximum}, médiane {median}, écart {spread} % de la médiane (HT)",
+    "sessionsTitle": "Séances de la commission",
+    "sessionsNone": "Aucune séance enregistrée",
+    "col": {
+      "position": "Ordre de réception",
+      "bidder": "Soumissionnaire",
+      "receivedOn": "Date de dépôt",
+      "amount": "Montant HT",
+      "deviation": "Écart à la médiane des autres offres",
+      "flags": "Signalements"
+    },
+    "flag": {
+      "abnormally_low_screen": "Montant très inférieur aux autres offres : à examiner",
+      "far_above_screen": "Montant très supérieur aux autres offres : à examiner",
+      "identical_amount": "Même montant qu'une autre offre : à examiner",
+      "duplicate_bidder": "Soumissionnaire enregistré plusieurs fois : à examiner",
+      "bid_after_opening": "Offre reçue après l'ouverture : à examiner",
+      "no_offers": "Aucune offre enregistrée",
+      "single_offer": "Une seule offre enregistrée",
+      "screening_not_run": "Trop peu d'offres pour le dépistage des écarts",
+      "evaluation_over_target": "Évaluation au-delà de l'objectif interne",
+      "simulated_entries": "Des entrées sont simulées"
+    },
+    "basis": {
+      "to_confirm": "seuil à confirmer",
+      "inactive": "règle interne inactive",
+      "cited": "article {article}, version {version}"
+    },
+    "body": {
+      "opening": "Ouverture",
+      "evaluation": "Évaluation",
+      "purchasing_commission": "Commission d'achats",
+      "markets_commission": "Commission des marchés",
+      "board": "Conseil"
+    },
+    "opinion": {
+      "favourable": "favorable",
+      "unfavourable": "défavorable",
+      "reserved": "réservé"
+    }
   }
 }

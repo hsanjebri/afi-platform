@@ -17,6 +17,7 @@ import {
   type FileLot,
   type RecordedEvent,
 } from "@/lib/tender-file";
+import { canReadEvaluation, evaluationPath } from "@/lib/evaluation";
 import { canReadRecord, canRecordEntry, type ContractRecord, type RecordedEntry } from "@/lib/contract-record";
 import { canEditLocation, knownValues, type PlanLinkDecision, type TenderLocation } from "@/lib/rassed-tools";
 import { ContractRecordPanel } from "./contract-record";
@@ -129,6 +130,7 @@ export default async function TenderFile({ params, searchParams }: PageProps<"/[
         <nav className="tfile-links" aria-label={t("tender.linksLabel")}>
           <Link href={`/rassed/sauver/${n}`}>{t("save.link")}</Link>
           <Link href="/rassed/alerts">{t("tender.allAlerts")}</Link>
+          {canReadEvaluation(roles) && <Link href={evaluationPath(n)}>{t("evaluation.link")}</Link>}
         </nav>
       </header>
 

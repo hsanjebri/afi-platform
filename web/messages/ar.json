@@ -2095,5 +2095,62 @@
       "authenticator_reset": "أُعيد ضبط التحقق بخطوتين",
       "signed_out": "تسجيل الخروج"
     }
+  },
+  "evaluation": {
+    "title": "تقييم العروض: طلب العروض {n}",
+    "back": "العودة إلى طلب العروض",
+    "link": "جدول مقارنة العروض",
+    "notice": "تُعدّ راصد هذا الجدول. لا يُرتَّب أي عرض ولا يُقترح: القرار من اختصاص اللجنة.",
+    "lotTitle": "الحصة {lot}",
+    "caption": "العروض الواردة بترتيب الاستلام",
+    "simulated": "محاكاة",
+    "j120": "اليوم 120: {date}",
+    "j120None": "اليوم 120: التاريخ غير معروف",
+    "daysLeft": "بقي {days} يومًا",
+    "pastBy": "تجاوز بـ {days} يومًا",
+    "empty": "لا يوجد أي عرض مسجّل",
+    "unavailable": "الجدول غير متاح للحصة {lot}.",
+    "refusedTitle": "الدخول مرفوض",
+    "refusedBody": "هذا الجدول مخصص للجنة التقييم وكتابتها.",
+    "statistics": "{count} عروض: الأدنى {minimum}، الأقصى {maximum}، الوسيط {median}، الفرق {spread} % من الوسيط (دون احتساب الأداء)",
+    "sessionsTitle": "جلسات اللجنة",
+    "sessionsNone": "لا توجد جلسة مسجّلة",
+    "col": {
+      "position": "ترتيب الاستلام",
+      "bidder": "المتنافس",
+      "receivedOn": "تاريخ الإيداع",
+      "amount": "المبلغ دون احتساب الأداء",
+      "deviation": "الفرق عن وسيط العروض الأخرى",
+      "flags": "التنبيهات"
+    },
+    "flag": {
+      "abnormally_low_screen": "مبلغ أدنى بكثير من العروض الأخرى: يستوجب الفحص",
+      "far_above_screen": "مبلغ أعلى بكثير من العروض الأخرى: يستوجب الفحص",
+      "identical_amount": "نفس مبلغ عرض آخر: يستوجب الفحص",
+      "duplicate_bidder": "متنافس مسجّل أكثر من مرة: يستوجب الفحص",
+      "bid_after_opening": "عرض وارد بعد الفتح: يستوجب الفحص",
+      "no_offers": "لا يوجد أي عرض مسجّل",
+      "single_offer": "عرض واحد فقط مسجّل",
+      "screening_not_run": "عدد العروض غير كافٍ لفحص الفوارق",
+      "evaluation_over_target": "التقييم تجاوز الهدف الداخلي",
+      "simulated_entries": "بعض المدخلات محاكاة"
+    },
+    "basis": {
+      "to_confirm": "عتبة تنتظر التأكيد",
+      "inactive": "قاعدة داخلية غير مفعّلة",
+      "cited": "الفصل {article}، النسخة {version}"
+    },
+    "body": {
+      "opening": "الفتح",
+      "evaluation": "التقييم",
+      "purchasing_commission": "لجنة الشراءات",
+      "markets_commission": "لجنة الصفقات",
+      "board": "المجلس"
+    },
+    "opinion": {
+      "favourable": "موافق",
+      "unfavourable": "غير موافق",
+      "reserved": "متحفظ"
+    }
   }
 }
