@@ -129,6 +129,20 @@ def detect(text: str, *, level: DataLevel | None = None, use_model: bool = True)
     return service.detect(text, level=level, use_model=use_model)
 
 
+def build_decide_request(text: str, options: list[str], *, level: DataLevel | None = None,
+                         deadline_s: float | None = None):
+    """The exact `language.detect` request production sends to `inference.decide` (the benchmark builds its
+    requests with this, so it measures what production sends). Returns an inference `DecideRequest`."""
+    from modules.language import detection
+    return detection.build_decide_request(text, options, level=level, deadline_s=deadline_s)
+
+
+def probe_decide_request():
+    """`build_decide_request` on the module's fixed probe: its fingerprint ties a threshold to this prompt."""
+    from modules.language import detection
+    return detection.probe_decide_request()
+
+
 def normalize_arabic(text: str) -> str:
     """Strip diacritics and unify letter variants for search."""
     from modules.language import service

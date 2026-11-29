@@ -170,7 +170,17 @@
         "PDF": "PDF sheet"
       },
       "humansDecide": "No reservation is made: a person at AFI decides.",
-      "voiceHeard": "You said: “{text}”"
+      "voiceHeard": "You said: “{text}”",
+      "welcomeTitle": "Hello, I am Dalila. I help you find industrial land.",
+      "statusReady": "Ready to help",
+      "statusListening": "Listening…",
+      "statusThinking": "Looking…",
+      "statusSpeaking": "Answering you…",
+      "mascotLabel": "Dalila, the AFI assistant",
+      "composerLabel": "Your message to Dalila",
+      "placeholder": "Write to Dalila, or hold the mic to speak",
+      "spoken": "Said out loud",
+      "name": "Dalila"
     },
     "map": {
       "title": "Map of zones and lots",

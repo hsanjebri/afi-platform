@@ -22,7 +22,7 @@ def test_unmet_split_by_band_and_outcome(monkeypatch):
         row(D1, UNMET, "governorate_id", "10", events=13),
     ])
     un = dash.unmet_demand
-    assert [(c.value, c.n_events) for c in un.by_area_band] == [("1000_4999", 6)]       # "unknown" has 4 sessions
+    assert un.by_area_band == []       # "unknown" has 4 sessions: the whole band breakdown is withheld
     assert [(c.value, c.n_events) for c in un.by_outcome] == [("fewer_than_three", 9), ("none_found", 4)]
     assert [(c.value, c.n_events) for c in un.by_governorate] == [("10", 13)]
 

@@ -176,11 +176,14 @@ async function mountWorkspace(locale: AppLocale) {
 }
 
 async function submitArea(text: string) {
-  const input = container.querySelector<HTMLInputElement>('input[name="text"]')!;
-  const send = input.closest("p")!.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+  const box = container.querySelector<HTMLTextAreaElement>('.dalila-conversation textarea[name="text"]')!;
+  const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
   await act(async () => {
-    input.value = text;
-    send.click();
+    setValue.call(box, text);
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => {
+    box.closest("form")!.querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
   });
 }
 
@@ -192,7 +195,9 @@ async function clickChoice() {
 
 const liveMarkers = () => fake.markers.filter((m) => !m.removed);
 const markerLabel = (m: (typeof fake.markers)[number]) => m.options.element as HTMLElement;
-const cards = () => [...container.querySelectorAll(".ranked-card")].map((li) => li.getAttribute("data-lot"));
+// the cards of the current reply: the thread keeps the ones of the earlier turns above it
+const cards = () =>
+  [...container.querySelectorAll('.dmsg-dalila[data-latest] .ranked-card')].map((li) => li.getAttribute("data-lot"));
 const listRows = () => [...container.querySelectorAll(".dalila-map-ranked li")];
 const lotsData = () =>
   (fake.maps[0].getSource("dalila-lots")!.data as { features: { properties: { lot_id: number; rank: number } }[] })

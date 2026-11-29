@@ -12,10 +12,12 @@ def chan(day, value, events=10, sessions=5):
     return row(day, TURN, "channel", value, events=events, sessions=sessions)
 
 
-def test_five_sessions_released_four_withheld(monkeypatch):
+def test_five_sessions_released_four_withholds_the_whole_day(monkeypatch):
     view = channel(monkeypatch, [chan(D1, "web", sessions=5), chan(D1, "widget", sessions=4)])
-    assert view.status == "ok"
-    assert [(c.channel, c.n_sessions) for c in view.cells] == [("web", 5)]
+    assert view.cells == []                      # one cell of 4 withholds the whole breakdown of the day
+    released = channel(monkeypatch, [chan(D1, "web", sessions=5), chan(D1, "widget", sessions=5)])
+    assert released.status == "ok"
+    assert [(c.channel, c.n_sessions) for c in released.cells] == [("web", 5), ("widget", 5)]
 
 
 def test_no_cross_day_sum(monkeypatch):

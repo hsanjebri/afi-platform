@@ -231,10 +231,26 @@ describe("notices", () => {
     expect(html).toContain(fr.dalilaInsights.demandSupply.supplyBasis);
   });
 
+  it.each(["fr", "ar"] as const)("withheld_breakdown_is_an_empty_note_not_an_error_nor_zero (%s)", (locale) => {
+    const catalogue = locale === "fr" ? fr : ar;
+    const html = renderToStaticMarkup(
+      <InsightsTrends data={{ basis: "x", sector_captured: false, cells: [] } as never} days={windowDays("2026-11-01", "2026-11-03")} locale={locale} t={translator(locale)} />,
+    );
+    expect(html).toContain(catalogue.dalilaInsights.trends.empty);
+    expect(html).not.toContain('data-testid="insights-count"');          // no invented figure, never a 0
+    expect(html).not.toMatch(/>0</);
+    expect(html).not.toContain("error");
+  });
+
+  it.each([fr, ar])("min_sessions_notice_says_the_whole_breakdown_is_masked", (catalogue) => {
+    const text = catalogue.dalilaInsights.minSessions;
+    expect(text.split("{min}").length - 1).toBe(2);                    // the rule and the masked-breakdown note
+  });
+
   it("min_sessions_notice_shows_5", async () => {
     const html = await renderPage("fr");
     const notice = /data-testid="min-sessions-notice"[^>]*>([^<]*)</.exec(html);
-    expect(notice?.[1]).toBe(fr.dalilaInsights.minSessions.replace("{min}", "5"));
+    expect(notice?.[1]).toBe(fr.dalilaInsights.minSessions.replaceAll("{min}", "5"));
     expect(notice?.[1]).toContain("5");
   });
 });

@@ -160,6 +160,16 @@
         "PDF": "Fiche PDF"
       },
       "humansDecide": "Aucune réservation n’est faite : une personne de l’AFI décide.",
+      "welcomeTitle": "Bonjour, je suis Dalila. Je vous aide à trouver un terrain industriel.",
+      "statusReady": "Prête à vous aider",
+      "statusListening": "Je vous écoute…",
+      "statusThinking": "Je cherche…",
+      "statusSpeaking": "Je vous réponds…",
+      "mascotLabel": "Dalila, l’assistante de l’AFI",
+      "composerLabel": "Votre message à Dalila",
+      "placeholder": "Écrivez à Dalila, ou maintenez le micro pour parler",
+      "spoken": "Dit à voix haute",
+      "name": "Dalila",
       "voiceHeard": "Vous avez dit : « {text} »"
     },
     "map": {
@@ -481,7 +491,10 @@
     "sessions": "Séances",
     "execution": "Exécution",
     "drafts": "Projets",
-    "briefing": "Briefing DG"
+    "briefing": "Briefing DG",
+    "plan": "Plan annuel",
+    "watch": "Veille réglementaire",
+    "preparation": "Préparer un marché"
   },
   "dalilaNav": {
     "label": "Écrans Dalila",
@@ -492,7 +505,7 @@
     "title": "Ce que demandent les visiteurs",
     "lede": "Quatre vues construites par le code à partir des résumés nocturnes des conversations Dalila. Aucun chiffre, taux ou seuil n’est produit par un modèle.",
     "window": "Du {from} au {to}",
-    "minSessions": "Une cellule n’est affichée que si au moins {min} sessions distinctes y contribuent.",
+    "minSessions": "Une ventilation n’est affichée que si chacune de ses catégories compte au moins {min} sessions distinctes ; sinon elle est masquée en entier pour ce jour (ventilation masquée : au moins une catégorie a moins de {min} sessions).",
     "notShown": "non affiché",
     "notShownHint": "Une cellule retenue et une cellule vide se ressemblent : l’écran n’affiche jamais 0 à leur place.",
     "unavailableTitle": "Les résumés ne sont pas disponibles",
@@ -1458,7 +1471,61 @@
     "hintFinancial": "Facultatif : part du marché déjà payée",
     "examplesTitle": "Essayer un exemple",
     "example": "{p} % réalisé, {t} % du délai",
-    "exampleFin": "{p} % réalisé, {t} % du délai, {f} % payé"
+    "exampleFin": "{p} % réalisé, {t} % du délai, {f} % payé",
+    "records": {
+      "title": "Paiements et livraison : {ref}",
+      "lede": "Ce qui a été payé au titulaire, ce qui reste à payer, et la date de livraison réelle. Les montants sont calculés par la plateforme.",
+      "done": "Livraison enregistrée. La pénalité a été recalculée.",
+      "paymentsTitle": "Paiements",
+      "amount": "Montant du marché (HT)",
+      "paid": "Déjà payé",
+      "remaining": "Reste à payer",
+      "penalty": "Pénalité calculée",
+      "remainingKpi": "Reste à payer",
+      "uncoveredKpi": "Pénalités non couvertes",
+      "uncoveredShort": "dont {amount} non couverts",
+      "uncoveredLong": "{amount} de pénalité dépassent ce qui reste à payer : ce montant ne peut pas être retenu sur les paiements. La suite est à décider par l'AFI.",
+      "noPayments": "Aucun paiement enregistré pour ce marché.",
+      "paidOn": "Date",
+      "paymentAmount": "Montant (HT)",
+      "deliveryTitle": "Livraison",
+      "due": "Fin contractuelle",
+      "delivered": "Livraison réelle",
+      "notDelivered": "pas encore livrée",
+      "source": {
+        "sample": "donnée d'exemple",
+        "recorded": "saisie"
+      },
+      "recordDelivery": "Enregistrer la date de livraison",
+      "deliveredLabel": "Date de livraison réelle",
+      "noteLabel": "Note (facultative)",
+      "notePlaceholder": "Par exemple : procès-verbal de réception du …",
+      "review": "Vérifier",
+      "cancel": "Annuler",
+      "confirmTitle": "Confirmer la livraison",
+      "confirmText": "Enregistrer la livraison du marché {ref} le {date} ?",
+      "confirmExplain": "La plateforme recalcule la pénalité à partir de cette date. L'enregistrement est conservé avec votre nom ; rien n'est envoyé.",
+      "confirm": "Confirmer et enregistrer",
+      "saving": "Enregistrement…",
+      "back": "Modifier",
+      "cannotRecord": "Le service des marchés ou le service technique enregistre la date de livraison.",
+      "history": "Historique des saisies ({n})",
+      "letterTitle": "Courrier de pénalités",
+      "prepareLetter": "Préparer le courrier de pénalités",
+      "preparing": "Préparation…",
+      "letterExplain": "Un projet à valider est créé dans Projets. Rien n'est envoyé ni retenu.",
+      "noPenalty": "Pas de pénalité à ce jour : pas de courrier à préparer.",
+      "cannotLetter": "Le service des marchés, le secrétariat des commissions ou la Direction générale prépare ce courrier.",
+      "errors": {
+        "contract": "Marché introuvable dans les données d'exemple.",
+        "date": "La date n'est pas valide.",
+        "future": "La date de livraison ne peut pas être dans le futur.",
+        "rejected": "La plateforme a refusé cette saisie. Vérifiez la date.",
+        "forbidden": "Votre profil ne permet pas cette action.",
+        "notFound": "Ce marché n'existe pas.",
+        "unavailable": "La plateforme ne répond pas. Réessayez dans un instant."
+      }
+    }
   },
   "drafts": {
     "title": "Projets à valider",
@@ -1596,7 +1663,10 @@
       "critical_total": "Lots critiques au total",
       "recommendations": "Pistes (recommandation)",
       "uncomputed_total": "Lots sans calcul au total",
-      "recommendations_note": "Note sur les pistes"
+      "recommendations_note": "Note sur les pistes",
+      "paid": "Déjà payé",
+      "remaining_to_pay": "Reste à payer",
+      "beyond_remaining": "Non couvert par les paiements"
     }
   },
   "briefing": {
@@ -2256,6 +2326,16 @@
       "signed_out": "Déconnexion"
     }
   },
+  "rassed": {
+    "name": "Rassed, votre co-pilote",
+    "idle": "Marhba ! Déposez votre dossier, je vérifie sa conformité au cahier des charges.",
+    "thinking": "J’analyse votre dossier…",
+    "success": "Dossier conforme ✅ Vous pouvez le soumettre sur TUNEPS.",
+    "warning": "{count} pièce(s) manquante(s) ou non conforme(s) ⚠️ Voir le détail.",
+    "explaining": "Voici le texte qui s’applique 📖",
+    "minimize": "Réduire Rassed",
+    "open": "Ouvrir Rassed"
+  },
   "morning": {
     "title": "Point du matin",
     "subtitle": "Les alertes du jour, les lots devenus critiques et le lot le plus exposé, en une minute.",
@@ -2271,5 +2351,152 @@
     "turned": "Devenus critiques",
     "simulated": "Risques simulés, écrits par le code. Aucune décision n'est prise.",
     "empty": "Le point du matin n'a pas pu être préparé. Réessayez plus tard."
+  },
+  "watch": {
+    "title": "Veille réglementaire",
+    "lede": "Les avis relevés sur le portail officiel, en attente de l'administrateur juridique. Rien n'est appliqué au corpus ni aux règles sans décision d'une personne.",
+    "digest": "Dernier passage le {date} : {n, plural, =0 {aucun nouvel avis} one {# nouvel avis} other {# nouveaux avis}}",
+    "doneAccepted": "Avis retenu. Le corpus et les règles ne changent pas tant qu'une personne ne les met pas à jour.",
+    "doneRejected": "Avis écarté.",
+    "filterLabel": "Filtrer les avis",
+    "filter": {
+      "pending": "À valider",
+      "accepted": "Retenus",
+      "rejected": "Écartés",
+      "all": "Tous"
+    },
+    "status": {
+      "pending": "à valider",
+      "accepted": "retenu",
+      "rejected": "écarté"
+    },
+    "emptyPending": "Aucun avis en attente",
+    "empty": "Aucun avis dans cette liste",
+    "emptyBody": "La veille lit le portail officiel à intervalles réguliers. Elle est désactivée par défaut : l'administrateur de la plateforme l'active. Les avis relevés apparaîtront ici.",
+    "noDate": "date non lue",
+    "summaryLabel": "Résumé rédigé par un modèle, à valider",
+    "changes": "Changements relevés ({n})",
+    "changeField": {
+      "reference": "Référence",
+      "published_on_text": "Date",
+      "title": "Titre"
+    },
+    "seen": "Relevé le {date}",
+    "source": "Voir la source",
+    "waitsForLegal": "En attente de l'administrateur juridique.",
+    "decided": "Décidé par {who} le {date}.",
+    "accept": "Retenir",
+    "reject": "Écarter",
+    "confirmAccept": "Retenir l'avis « {title} » ?",
+    "confirmReject": "Écarter l'avis « {title} » ?",
+    "acceptExplain": "Retenir note que l'avis concerne l'AFI. Le corpus juridique et les règles ne changent pas tout seuls.",
+    "rejectExplain": "L'avis reste dans l'historique avec votre décision.",
+    "noteLabel": "Note (facultative)",
+    "confirmAcceptButton": "Confirmer : retenir",
+    "confirmRejectButton": "Confirmer : écarter",
+    "saving": "Enregistrement…",
+    "cancel": "Annuler",
+    "foot": "La veille relève, une personne décide. Accepter un avis n'applique rien au corpus ni aux règles.",
+    "forbiddenTitle": "Accès réservé",
+    "forbiddenBody": "La veille réglementaire est lue par l'administrateur juridique, la Direction générale et le service des marchés.",
+    "unavailableTitle": "Veille indisponible",
+    "unavailableBody": "La plateforme ne répond pas. Réessayez dans un instant.",
+    "errors": {
+      "invalid": "Décision non valide.",
+      "forbidden": "Seul l'administrateur juridique peut décider d'un avis.",
+      "notFound": "Cet avis n'existe plus.",
+      "conflict": "Cet avis a déjà été décidé.",
+      "tooLong": "La note est trop longue.",
+      "notAudited": "Décision enregistrée mais journal indisponible : renvoyez la même décision.",
+      "unavailable": "La plateforme ne répond pas. Réessayez dans un instant."
+    }
+  },
+  "plan": {
+    "title": "Plan annuel et suivi",
+    "lede": "Chaque appel d'offres suivi et la ligne du plan annuel qu'il réalise. La plateforme propose un lien à partir du type, de la zone, du titre et du montant ; une personne le confirme. Le mois prévu est comparé au mois réel pour chaque étape.",
+    "kpi": {
+      "tracked": "AO suivis",
+      "confirmed": "Liens confirmés",
+      "toDecide": "À décider",
+      "orphanLines": "Lignes du plan sans AO"
+    },
+    "done": "Décision enregistrée pour l'AO {n}.",
+    "filterLabel": "Filtrer les appels d'offres",
+    "filter": {
+      "to_decide": "À décider",
+      "confirmed": "Décidés",
+      "all": "Tous"
+    },
+    "emptyToDecide": "Tous les liens ont été décidés par une personne.",
+    "empty": "Aucun appel d'offres dans cette liste.",
+    "tender": "AO {n}",
+    "line": "Ligne {plan} du plan",
+    "noLineShort": "pas de ligne du plan",
+    "score": "titre proche à {v} %",
+    "status": {
+      "proposed": "proposé",
+      "unmatched": "sans ligne trouvée",
+      "confirmed": "confirmé",
+      "none": "sans ligne (confirmé)"
+    },
+    "delay": "jusqu'à {n} mois de retard",
+    "kind": {
+      "works": "Travaux",
+      "study": "Étude",
+      "supervision": "Suivi et contrôle",
+      "supplies_services": "Fournitures et services"
+    },
+    "reason": {
+      "no_plan_line_of_this_kind": "le plan n'a pas de ligne de ce type",
+      "no_plan_line_in_this_zone": "pas de ligne du plan dans cette zone",
+      "titles_too_different": "titres trop différents",
+      "plan_line_taken": "les lignes proches portent déjà d'autres AO",
+      "no_plan_line_confirmed": "une personne a confirmé qu'il n'y a pas de ligne"
+    },
+    "stepsTitle": "Prévu et réel, étape par étape",
+    "step": "Étape",
+    "planned": "Prévu",
+    "actual": "Réel",
+    "gap": "Écart",
+    "notTracked": "non suivi",
+    "monthsLate": "{n} mois",
+    "onTime": "à temps",
+    "stepName": {
+      "prepare_specifications": "Préparation du cahier des charges",
+      "publish": "Publication",
+      "open_offers": "Ouverture des plis",
+      "purchasing_commission": "Commission d'achat",
+      "send_to_markets_commission": "Envoi à la commission des marchés",
+      "markets_commission_answer": "Avis de la commission des marchés",
+      "notify": "Notification",
+      "publish_results": "Publication des résultats",
+      "start_works": "Démarrage"
+    },
+    "confirmProposal": "Confirmer la ligne {plan}",
+    "otherLine": "Autre ligne",
+    "useLine": "Choisir",
+    "noLine": "Cet AO n'a pas de ligne du plan",
+    "confirmLink": "L'AO {n} réalise la ligne {plan} du plan annuel ?",
+    "confirmNone": "L'AO {n} n'a pas de ligne dans le plan annuel ?",
+    "confirmExplain": "La décision est enregistrée avec votre nom. Les décisions précédentes restent dans l'historique.",
+    "noteLabel": "Note (facultative)",
+    "confirm": "Confirmer",
+    "saving": "Enregistrement…",
+    "cancel": "Annuler",
+    "waitsForOfficer": "En attente du service des marchés.",
+    "orphansTitle": "Lignes du plan sans appel d'offres",
+    "orphansLede": "Ces achats sont au plan annuel, mais aucun appel d'offres suivi ne les réalise encore.",
+    "foot": "Les {n} consultations du plan ne sont pas dans le tableau de suivi et ne sont pas comparées. La proposition vient du code ; la décision appartient au service des marchés.",
+    "forbiddenTitle": "Accès réservé",
+    "forbiddenBody": "Votre profil ne permet pas de lire le plan annuel.",
+    "unavailableTitle": "Plan indisponible",
+    "unavailableBody": "La plateforme ne répond pas. Réessayez dans un instant.",
+    "errors": {
+      "invalid": "Numéro de ligne non valide.",
+      "forbidden": "Seul le service des marchés décide des liens avec le plan.",
+      "rejected": "La plateforme a refusé ce lien (ligne inconnue ou déjà prise).",
+      "readOnly": "Les données sont en lecture seule pour le moment.",
+      "unavailable": "La plateforme ne répond pas. Réessayez dans un instant."
+    }
   }
 }
