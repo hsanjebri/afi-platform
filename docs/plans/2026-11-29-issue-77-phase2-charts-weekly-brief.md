@@ -1,12 +1,14 @@
 # Rassed: phase 2 charts on sample data and weekly brief
 
 - **Issue:** #77
-- **Status:** Draft
+- **Status:** Draft (audit round 1 reconciled)
 - **Kind / product:** features · rassed
-- **Modules touched:** `platform/modules/insights`, `platform/modules/proc_rules` (one export), `platform/app`
+- **Modules touched:** `platform/modules/insights`, `platform/modules/proc_rules` (one export),
+  `platform/modules/proc_or` (an optional `as_of` on the schedule request), `platform/app`
   (worker, access, tests), `web/`, `scripts/docker/` (smoke)
 - **Plan item:** R2-07 (phase 2, wave 3)
-- **Base:** `origin/main` at `03bf735`; branch `issue-77-phase2-charts-weekly-brief`
+- **Base:** `origin/main` (written at `03bf735`, rebased onto `e432699` after audit round 1); branch
+  `issue-77-phase2-charts-weekly-brief`
 - **Date:** 2026-11-29
 
 ## Context
@@ -128,6 +130,33 @@ All paths are relative to the worktree root. Line numbers are from `03bf735`.
   (`NESTED`, `AT_LEAST`, `KNOWN`) check the dashboard HTML.
 - `charts.simulated` reads "simulé" in French and "محاكاة" in Arabic.
 
+**Found by audit round 1** (line numbers at `e432699`)
+- `platform/modules/proc_rules/service.py:127`: `capped = raw > cap`. A penalty exactly equal to the cap is
+  **not** capped.
+- `platform/modules/proc_or/scheduler.py:90-97`: when the solver ends in a status other than `OPTIMAL` or
+  `FEASIBLE`, it returns that status name with zero loads and no assignments. It does not raise.
+- `platform/modules/proc_or/contract.py:194-196`: `ScheduleRequest` has no `as_of`.
+  `proc_or/service.py:309-310` calls `build_context(req.settings)`. `build_context` (lines 68-80) already takes
+  `as_of` and otherwise falls back to `get_settings().today()`.
+- `platform/modules/proc_assistant/morning_briefing.py:247`: `uncomputed_total` counts lots whose risk could not
+  be computed. When `critical_total == 0`, `worst is None` and `risks_available` is true, the facts do **not**
+  mean that no lot is critical.
+- `platform/modules/proc_execution/service.py:84`: the sample parser accepts a contract with a zero value.
+- `platform/app/tests/test_api_rassed_dashboard.py:19`: `CONFIDENTIAL_KEYS = {"amount_tnd", "awardee",
+  "object", "estimated_cost_kdt", "amount"}` is checked recursively on the dashboard body. The ruling keeps it
+  unchanged.
+- `.env.example:55` pins `AS_OF`.
+- Tests that count the heading keys or the insights tables:
+  - `platform/modules/insights/tests/test_contract.py:22-23` asserts exactly 19 heading keys.
+  - `web/tests/rassed-dashboard.test.ts:92-94` asserts exactly 19 heading keys.
+  - `platform/kernel/tests/test_migrations_all.py:54` lists the insights relations; lines 95-104 reject any
+    relation that is not listed.
+- `platform/modules/insights/tests/test_dashboard_context.py:435,457` replace `load_context` with
+  `lambda filters, include_risk: ctx`.
+- After the rebase, `platform/app/access.py:111` holds the dashboard route. `platform/app/tests/test_access.py:262`
+  holds its matrix entry, and line 291 the count (`... + 1`). `scripts/docker/smoke.sh:291-306` holds `TITLES` and
+  `rassed_texts`.
+
 **Other consumers of the aggregate**
 - `platform/app/tests/test_dg_synthesis_parity.py:12,109,124` calls `rassed_dashboard(DashboardFilters(),
   include_risk=True)`.
@@ -205,27 +234,24 @@ class CommitteeLoad(BaseModel):
 PenaltyState = Literal["late_ongoing", "late_delivered"]
 
 class PenaltyBar(BaseModel):
+    # no amount of any kind per contract (ruling 1): shares of the contract value only
     ref: str
     state: PenaltyState
     days_late: int
-    amount: Decimal                 # contract amount excl. VAT, TND
-    penalty: Decimal                # capped, as proc_rules returns it
-    uncapped: Decimal
-    cap: Decimal
-    capped: bool                    # copied from the PenaltyLine, never recomputed
-    penalty_percent: Decimal        # penalty / amount * 100, quantized 0.01 ROUND_HALF_UP
-    uncapped_percent: Decimal       # uncapped / amount * 100, same quantization
+    capped: bool                    # copied from the PenaltyLine (proc_rules: uncapped > cap, strictly)
+    penalty_percent: Decimal        # line.penalty / contract value * 100, quantized 0.01 ROUND_HALF_UP
+    uncapped_percent: Decimal       # line.uncapped / contract value * 100, same quantization
     rule_id: str
 
 class PenaltyExposure(BaseModel):
     heading: Heading
     as_of: date
     cap_percent: Decimal            # PENALTY_CAP * 100 from proc_rules.contract, no literal 5 in insights
-    bars: list[PenaltyBar]          # late contracts only; uncapped_percent desc, then ref
+    bars: list[PenaltyBar]          # late, computable contracts; uncapped_percent desc, then ref
     contracts: int                  # every sample contract
-    late: int
-    capped_count: int
-    total_penalty: Decimal          # sum of bars' penalty
+    late: int                       # late contracts, computable or not
+    capped_count: int               # bars with capped == True, exactly proc_rules' flag
+    not_computable: int             # late contracts with a contract value <= 0: no share, no division
     rule_id: str = "late_penalty"
     kind: Literal["contractual"] = "contractual"
     basis: DataBasis = "sample"
@@ -240,10 +266,11 @@ class BudgetSeries(BaseModel):
     heading: Heading
     as_of: date
     points: list[BudgetPoint]       # January of as_of.year .. month of as_of; [] when empty
-    committed_total: Decimal
+    committed_total: Decimal        # portfolio total over the counted contracts (no per-contract figure)
     paid_total: Decimal
-    paid_percent: int               # floor(paid_total * 100 / committed_total); 0 when committed_total == 0
-    contracts: int                  # contracts counted (start <= as_of)
+    paid_percent: int | None        # floor(paid_total * 100 / committed_total); None when committed_total == 0
+    contracts: int                  # contracts counted (start <= as_of and value > 0)
+    not_computable: int             # contracts with a value <= 0, left out
     basis: DataBasis = "sample"
     label: Literal["simulé"] = "simulé"
 
@@ -269,7 +296,8 @@ class ZoneProgress(BaseModel):
     basis: DataBasis = "observed"
 
 # RassedDashboard gains, after `simulation`:
-#   committee_load: CommitteeLoad | None = None     # None: restricted reader, or proc_or failed
+#   committee_load: CommitteeLoad | None = None     # None: restricted reader, proc_or raised, or the solver
+#                                                   #   status is not OPTIMAL/FEASIBLE (never shown as zero load)
 #   penalty_exposure: PenaltyExposure | None = None # None: proc_execution failed
 #   budget: BudgetSeries | None = None              # None: proc_execution failed
 #   zones: ZoneProgress | None = None               # None only if the builder raised
@@ -297,8 +325,8 @@ class BriefSection(BaseModel):
     lines: list[BriefLine]
 
 class WeeklyBrief(BaseModel):
-    week_start: date                # a Monday
-    as_of: date
+    week_start: date                # the Monday of the real Africa/Tunis date of the run, never AS_OF
+    as_of: date                     # the facts' date: AS_OF when pinned, else the Tunis date; stated in the title
     generated_at: datetime          # aware, UTC
     template_version: int = 1
     title_fr: str
@@ -325,9 +353,10 @@ class BriefStore(Protocol):
 def generate_weekly_brief(now: datetime | None = None) -> WeeklyBriefRun: ...   # lazy: insights.weekly_brief_job
 def read_weekly_brief(week_start: date | None, *, include_risk: bool) -> BriefResponse: ...
 def brief_store(store: BriefStore) -> ContextManager[None]: ...     # test seam, like capture_store
-def brief_week(now: datetime, as_of_override: date | None = None) -> tuple[date, date]: ...
-    # (as_of, week_start): as_of = override or the Africa/Tunis date of `now` (aware, else ValueError);
-    # week_start = as_of - as_of.weekday()
+def brief_week(now: datetime) -> date: ...
+    # the Monday of the Africa/Tunis calendar date of `now` (aware, else ValueError); AS_OF plays no part
+def facts_as_of(now: datetime, as_of_override: date | None) -> date: ...
+    # as_of_override when set (AS_OF), else the Africa/Tunis date of `now`
 ```
 
 Every public function imports its implementation lazily, as the existing functions do. Python serializes
@@ -344,17 +373,26 @@ display.
      contains a digit other than inside the literal "J120".
    - Test: `test_dashboard_penalty.py::test_cap_percent_comes_from_proc_rules`. It monkeypatches the exported
      constant and sees the change.
-2. **The 5% cap is proc_rules', copied, never recomputed.**
-   - `PenaltyBar.capped`, `penalty`, `uncapped` and `cap` are copied from the `PenaltyLine`.
+2. **The 5% cap is proc_rules', copied, never recomputed.** This follows ruling 4.
+   - `PenaltyBar.capped` is copied from the `PenaltyLine`. `capped_count` counts that flag and nothing else.
+   - The flag means "the computed penalty exceeded the cap and was brought back to it". At equality it is
+     false. Every wording follows that meaning:
+     - the heading `penalty.late {late, capped}` reads "dont {capped} au-delà du plafond";
+     - the brief line `penalties.capped` reads "dépasse le plafond ... et y est ramenée";
+     - the chart legend for `data-capped="true"` reads "Pénalité ramenée au plafond".
+   - No wording says "at the cap" for a count.
    - The overflow drawn past the cap line is `uncapped_percent - cap_percent` when `capped`, and nothing
      otherwise.
    - Tests in `test_dashboard_penalty.py`:
-     - `test_exactly_at_cap`: uncapped == cap gives `uncapped_percent == cap_percent == Decimal("5.00")`, and
-       `capped` is whatever the line says (false from `proc_rules` today).
-     - `test_one_millime_over_cap`: `capped` is true, and `penalty == cap`.
-     - `test_just_under_cap`.
-     - `test_end_to_end_with_proc_rules`: real `late_penalty` lines at days_late chosen to land exactly on the
-       cap and one day past it.
+     - `test_exactly_at_cap`: uncapped == cap gives `uncapped_percent == cap_percent == Decimal("5.00")`,
+       `capped is False`, and `capped_count == 0`.
+     - `test_one_millime_over_cap`: `capped` is true, `penalty_percent == cap_percent`, and `capped_count == 1`.
+     - `test_one_millime_under_cap`: `capped is False` and `capped_count == 0`.
+     - `test_end_to_end_with_proc_rules`: real `late_penalty` lines at days_late chosen to land just below,
+       exactly on, and just above the cap. The counts are 0, 0 and 1.
+   - Test in `test_weekly_brief.py`: `test_capped_line_counts_strictly_above_cap`. With one contract exactly at
+     the cap and one above it, the line says 1.
+   - W4 tests: `test_no_overflow_exactly_at_cap` and `test_overflow_just_above_cap`.
 3. **The capacity line.** A session's `state` is `below` when `used < capacity`, `full` when `used ==
    capacity`, and `over` when `used > capacity`. The heading is `committee.full` with params `{full, sessions}`
    when at least one session is `full` or `over`, `committee.withinCapacity` with `{sessions}` otherwise, and
@@ -378,16 +416,40 @@ display.
      - `test_restricted_reader_gets_no_committee_load`, which also asserts that `proc_or.schedule` was not
        called.
      - `test_restricted_reader_gets_penalties_and_budget`.
+     - The existing confidentiality assertion (`CONFIDENTIAL_KEYS`, line 19) stays **unchanged** and must keep
+       passing on a body that now carries the four series. No series has an `amount` key (ruling 1).
    - Tests in `app/tests/test_api_weekly_brief.py`:
      - `test_restricted_reader_sees_no_risk_or_committee_section`: no `risk_display` value and no section key
        `risk` or `committee` in the body.
      - `test_planning_reader_sees_all_sections`.
-5. **Failure isolation.** A failure of `proc_or.schedule`, `proc_execution` or `gather_briefing_facts` leaves
-   that series `None` (or that brief section `status="unavailable"` with its `*.unavailable` line). It leaves
-   every other series and the phase 1 dashboard unchanged. Only the exception class name is logged.
-   - Test: `test_dashboard_phase2_wiring.py::test_execution_failure_leaves_other_series`.
-   - Test: `test_dashboard_phase2_wiring.py::test_schedule_failure_leaves_other_series`.
-   - Test: `test_weekly_brief.py::test_facts_failure_marks_risk_section_unavailable`.
+5. **Failure is never a reassuring value** (ruling 2). Failure isolation follows from it.
+   - A failure of `proc_or.schedule`, `proc_execution` or `gather_briefing_facts`, or of a builder, leaves that
+     series `None`, or that brief section `status="unavailable"` with its `*.unavailable` line. It leaves every
+     other series and the phase 1 dashboard unchanged. Only the exception class name is logged.
+   - **A schedule whose `solver_status` is not `OPTIMAL` or `FEASIBLE` is unavailable.** `load_schedule`
+     returns `None` for it, so the chart shows "unavailable" and the brief shows `committee.unavailable`. The
+     solver's zero loads are never drawn or counted.
+   - **Risks that cannot be computed are unknown.**
+     - When `facts.uncomputed_total > 0`, the brief writes `risk.criticalAmongComputed {count}` and
+       `risk.uncomputed {count}`. It never writes `risk.none` or a bare `risk.critical`.
+     - `risk.none` is written only when `critical_total == 0`, `uncomputed_total == 0` and `risks_available`.
+   - **A contract with a value of 0 or less is not computable.** It is left out of the penalty shares and the
+     budget totals and counted in `not_computable`. No division by it ever happens, and the builders guard the
+     division themselves rather than relying on the loader's catch.
+   - Tests:
+     - `test_dashboard_phase2_wiring.py::test_execution_failure_leaves_other_series`.
+     - `test_dashboard_phase2_wiring.py::test_schedule_failure_leaves_other_series`.
+     - `test_dashboard_phase2_wiring.py::test_unsolved_schedule_is_unavailable`: status `UNKNOWN` with zero
+       loads gives `committee_load is None`.
+     - `test_dashboard_phase2_wiring.py::test_builder_failure_leaves_other_series`.
+     - `test_dashboard_penalty.py::test_zero_value_contract_not_computable`: a late contract with value 0 adds
+       no bar, makes `not_computable == 1`, and raises nothing.
+     - `test_dashboard_budget.py::test_zero_value_contract_not_computable`.
+     - `test_dashboard_budget.py::test_paid_percent_none_when_nothing_committed`.
+     - `test_weekly_brief.py::test_facts_failure_marks_risk_section_unavailable`.
+     - `test_weekly_brief.py::test_uncomputed_risks_never_say_none`: `uncomputed_total=1`, `critical_total=0`,
+       `worst=None`. The section has no `risk.none` line and has `risk.uncomputed`.
+     - `test_weekly_brief.py::test_unsolved_committee_section_unavailable`.
 6. **Zone delay class.**
    - `no_activity` when `in_progress == 0`.
    - `on_track` when `expired == 0`.
@@ -401,8 +463,11 @@ display.
      - `test_lot_without_zone_is_counted_not_placed`.
      - `test_zone_filter_keeps_one_tile`.
 7. **Budget.**
-   - A contract is committed in the month of `start` when `start <= as_of`. A contract with `start` after
-     `as_of`, or with no `start`, is left out, and so are its payments.
+   - A contract is committed in the month of `start` when `start <= as_of` and its value is greater than 0. A
+     contract with `start` after `as_of`, with no `start`, or with a value of 0 or less is left out, and so are
+     its payments.
+   - The series carries portfolio totals only, under the keys `committed` and `paid`, never per-contract
+     figures (ruling 1).
    - A payment counts in the month of `paid_on` when `paid_on <= as_of`.
    - Amounts before January of `as_of.year` are carried into the first point.
    - Tests in `test_dashboard_budget.py`:
@@ -412,10 +477,17 @@ display.
      - `test_paid_never_exceeds_committed_in_sample`.
      - `test_empty_contracts_gives_budget_empty`.
      - `test_carry_before_january`.
-8. **The week is the Tunis week.** `brief_week(now)` takes the Africa/Tunis calendar date of `now`, through
-   `zoneinfo`, as `proc_legal/service.py:7,101` already does. It returns the Monday of that date.
-   - A naive `now` raises `ValueError`. A pinned `settings.as_of` overrides `now`, as the dashboard does.
+8. **The week follows the real Tunis clock** (ruling 3). `brief_week(now)` takes the Africa/Tunis calendar
+   date of `now`, through `zoneinfo` as `proc_legal/service.py:7,101` already does, and returns the Monday of
+   that date.
+   - A naive `now` raises `ValueError`.
+   - A pinned `AS_OF` (`settings.as_of`, set in `.env.example:55`) **never** changes the week. It only sets
+     `facts_as_of`, the date the facts are computed for. The brief states that date in its title ("faits arrêtés
+     au {asOf}").
    - Tests in `test_weekly_brief.py`:
+     - `test_pinned_as_of_does_not_freeze_week`: two runs on consecutive Mondays with `AS_OF` pinned give two
+       stored briefs, with `week_start` one week apart and the same `as_of`.
+     - `test_title_states_as_of`.
      - `test_monday_tunis_midnight`: `2026-11-29T23:00:00+00:00` is Monday 00:00 in Tunis, so the week starts
        2026-11-30.
      - `test_one_second_before_tunis_midnight`: `2026-11-29T22:59:59+00:00` gives a week starting 2026-11-23.
@@ -433,12 +505,16 @@ display.
      - `test_brief_store_sql.py::test_insert_twice_keeps_one_row` (integration).
 10. **Generated, never sent.** The brief task stores and returns only. It calls no notifier, `send_briefing` or
     `run_morning_briefing`.
-    - Test: `app/tests/test_weekly_brief_job.py::test_job_sends_nothing`. It monkeypatches
-      `proc_contracts.contract.send_briefing`, `proc_contracts.contract.notify_alerts` and
-      `proc_assistant.contract.run_morning_briefing` to raise, and the job still succeeds.
+    - Test, through real generation: `test_weekly_brief.py::test_generation_sends_nothing` (U7b). It runs the
+      real `generate`, with only the data contracts faked, while these are monkeypatched to raise:
+      `proc_contracts.contract.send_briefing`, `proc_contracts.contract.notify_alerts`,
+      `proc_assistant.contract.run_morning_briefing` and `proc_assistant.contract.speak_morning_briefing`. The
+      brief is still created.
+    - Test, through the worker: `app/tests/test_weekly_brief_job.py::test_job_end_to_end_sends_nothing` (U10).
+      `worker.weekly_brief.run()` is run on the real generator under the same raising monkeypatches.
 11. **No confidential or free text in the brief.**
-    - Brief params are integers, ISO dates, formatted amounts of sample contracts, `lot_id`, `risk_display` and
-      the zone counts.
+    - Brief params are integers, dates, the two portfolio budget totals, `lot_id`, `risk_display` and the zone
+      counts. There is no per-contract amount.
     - No tender object, bidder name, offer amount, estimate, or zone name.
     - Test: `test_weekly_brief.py::test_brief_carries_no_object_or_bidder`. It plants marker strings in a lot's
       `object` and bidder fields and checks they are absent from the brief JSON.
@@ -459,11 +535,14 @@ These are the new `insights` files.
 - **`dashboard_execution.py`**
   - `build_penalty_exposure(contracts, lines, as_of, cap: Fraction) -> PenaltyExposure`.
   - `build_budget(contracts, as_of) -> BudgetSeries`.
-  - Both are pure.
+  - Both are pure. Each guards its own division: a contract with a value of 0 or less is counted in
+    `not_computable` before any division (rule 5).
+  - The contract value is read from `ExecutionContract.amount_excl_vat`, joined by `ref`. It is used only
+    inside the builder and never serialized (ruling 1).
   - The penalty headings:
     - `penalty.empty {}` when there are no contracts.
-    - `penalty.noneLate {contracts}` when there are no late bars.
-    - `penalty.late {late, capped}` otherwise.
+    - `penalty.noneLate {contracts}` when `late == 0`.
+    - `penalty.late {late, capped}` otherwise, with `capped = capped_count`.
   - The budget headings:
     - `budget.empty {}` when `committed_total == 0`.
     - `budget.progress {paidPercent}` otherwise.
@@ -480,14 +559,18 @@ These are the new `insights` files.
 - **`dashboard_sources.py`**
   - `load_execution(as_of) -> tuple[list[ExecutionContract], list[PenaltyLine]] | None` reads
     `proc_execution.contract`.
-  - `load_schedule(settings: ORSettings) -> ScheduleResult | None` calls `proc_or.contract.schedule` with
-    `settings.model_copy(update={"solver_time_limit_s": min(settings.solver_time_limit_s,
-    COMMITTEE_TIME_LIMIT_S)})`.
-  - Each catches `Exception`, logs the class name, and returns `None`.
+  - `load_schedule(settings: ORSettings, as_of: date) -> ScheduleResult | None` calls
+    `proc_or.contract.schedule(ScheduleRequest(settings=settings.model_copy(update={"solver_time_limit_s":
+    min(settings.solver_time_limit_s, COMMITTEE_TIME_LIMIT_S)}), as_of=as_of))`. The `as_of` field is added
+    by U1b, so the schedule is computed for the same date as the rest of the dashboard and the brief.
+  - `load_schedule` returns `None` when `result.solver_status not in {"OPTIMAL", "FEASIBLE"}` (rule 5).
+  - Each loader catches `Exception`, logs the class name, and returns `None`.
+  - `dashboard.py` also wraps each new builder call so that a builder exception leaves only that series
+    `None`.
 - **`dashboard.py`**
   - It adds `build(filters, include_risk, as_of=None) -> RassedDashboard`, which the contract function calls
     with `as_of=None`. The brief job passes its `as_of`.
-  - It wires the four series, calling `load_schedule` only when `include_risk`.
+  - It wires the four series, calling `load_schedule(ctx.settings, ctx.as_of)` only when `include_risk`.
 - **`brief_store.py`**
   - `MemoryBriefStore`.
   - `SqlBriefStore`, which delegates to new functions in `store.py`.
@@ -496,12 +579,14 @@ These are the new `insights` files.
   - `TITLES`, `LINES`, `BRIEF_TITLE`, `FOOTER`: dictionaries of `(fr, ar)` templates with `{name}`
     placeholders.
   - `render(key, params) -> (fr, ar)`.
-  - `fmt_amount(Decimal) -> str`: whole dinars, ROUND_HALF_UP, groups of three separated by U+202F.
+  - `fmt_amount(Decimal) -> str`: whole dinars, ROUND_HALF_UP, groups of three separated by U+202F. It is used
+    only for the two portfolio budget totals.
   - `fmt_date(date) -> str`: `dd/mm/yyyy`.
   - Numbers are formatted only here.
 - **`weekly_brief.py`**
   - `compose(dashboard: RassedDashboard, facts: MorningBriefingFacts | None, as_of, week_start, now) ->
     WeeklyBrief`, which is pure.
+  - `brief_week(now) -> date` and `facts_as_of(now, as_of_override) -> date`, per rule 8.
   - `filter_for(brief, include_risk) -> WeeklyBrief`.
 - **`weekly_brief_job.py`**
   - `generate(now=None) -> WeeklyBriefRun`.
@@ -520,7 +605,8 @@ Section titles:
 | budget | all | sample | Budget engagé et payé (données d'exemple) | الميزانية الملتزم بها والمدفوعة (بيانات تجريبية) |
 | zones | all | observed | Avancement par zone | التقدم حسب المنطقة |
 
-Brief title: fr `Note hebdomadaire du {weekStart}`, ar `المذكرة الأسبوعية ليوم {weekStart}`.
+Brief title: fr `Note hebdomadaire du {weekStart}, faits arrêtés au {asOf}`, ar
+`المذكرة الأسبوعية ليوم {weekStart}، الوقائع محسوبة إلى غاية {asOf}`.
 
 Footer: fr `Note générée automatiquement et non envoyée. Chiffres calculés par le code.`, ar
 `مذكرة مولدة آليا وغير مرسلة. الأرقام محسوبة بالبرمجة.`
@@ -534,6 +620,8 @@ Lines. Each template is "label: value", so it needs no plural grammar.
 | portfolio.alerts | count, urgent | Alertes ouvertes : {count}, dont urgentes : {urgent} | التنبيهات المفتوحة: {count}، منها العاجلة: {urgent} |
 | portfolio.j120Expired | count | J120 dépassé sans signature : {count} | J120 منقضٍ دون إمضاء: {count} |
 | risk.critical | count | Lots à risque critique : {count} | أقساط ذات خطر حرج: {count} |
+| risk.criticalAmongComputed | count | Lots à risque critique parmi les risques calculés : {count} | أقساط ذات خطر حرج من بين المخاطر المحتسبة: {count} |
+| risk.uncomputed | count | Lots dont le risque n'a pas pu être calculé (inconnu) : {count} | أقساط تعذّر احتساب خطرها (غير معروف): {count} |
 | risk.worst | lot, risk, daysLeft | Lot le plus exposé : {lot}, risque {risk}, jours restants avant J120 : {daysLeft} | القسط الأكثر عرضة: {lot}، الخطر {risk}، الأيام المتبقية قبل J120: {daysLeft} |
 | risk.worstExpired | lot | Lot le plus exposé : {lot}, J120 déjà dépassé | القسط الأكثر عرضة: {lot}، تجاوز J120 |
 | risk.none | | Aucun lot à risque critique | لا يوجد قسط ذو خطر حرج |
@@ -543,11 +631,11 @@ Lines. Each template is "label: value", so it needs no plural grammar.
 | committee.none | | Aucune séance dans l'horizon | لا جلسة في الأفق |
 | committee.unavailable | | Charge non calculée cette semaine | لم يُحتسب العبء هذا الأسبوع |
 | penalties.late | late, contracts | Marchés en retard : {late} sur {contracts} | الصفقات المتأخرة: {late} من {contracts} |
-| penalties.total | amount | Pénalités cumulées : {amount} TND HT | مجموع الغرامات: {amount} دينار دون اعتبار الأداءات |
-| penalties.capped | count, cap | Marchés au plafond de {cap} % : {count} | صفقات بلغت سقف {cap}٪: {count} |
+| penalties.capped | count, cap | Marchés dont la pénalité dépasse le plafond de {cap} % et y est ramenée : {count} | صفقات تجاوزت غرامتها سقف {cap}٪ فأُرجعت إليه: {count} |
+| penalties.notComputable | count | Marchés en retard sans valeur exploitable (non calculables) : {count} | صفقات متأخرة دون قيمة قابلة للاحتساب: {count} |
 | penalties.unavailable | | Pénalités non calculées cette semaine | لم تُحتسب الغرامات هذا الأسبوع |
-| budget.committed | amount | Montant engagé : {amount} TND HT | المبلغ الملتزم به: {amount} دينار دون اعتبار الأداءات |
-| budget.paid | amount, percent | Montant payé : {amount} TND HT, soit {percent} % de l'engagé | المبلغ المدفوع: {amount} دينار دون اعتبار الأداءات، أي {percent}٪ من الملتزم به |
+| budget.committed | total | Total engagé du portefeuille : {total} TND HT | مجموع الالتزامات في المحفظة: {total} دينار دون اعتبار الأداءات |
+| budget.paid | total, percent | Total payé du portefeuille : {total} TND HT, soit {percent} % de l'engagé | مجموع المدفوعات في المحفظة: {total} دينار دون اعتبار الأداءات، أي {percent}٪ من الملتزم به |
 | budget.empty | | Aucun marché engagé | لا توجد صفقة ملتزم بها |
 | budget.unavailable | | Budget non calculé cette semaine | لم تُحتسب الميزانية هذا الأسبوع |
 | zones.late | late, zones | Zones en retard : {late} sur {zones} | المناطق المتأخرة: {late} من {zones} |
@@ -560,16 +648,19 @@ Lines. Each template is "label: value", so it needs no plural grammar.
 Section composition, from the dashboard built with `include_risk=True` and filters left empty:
 - **portfolio**: `summary.in_progress`, `summary.under_evaluation`, `summary.alerts` and `summary.urgent`,
   `summary.j120_expired`.
-- **risk**:
-  - From `facts`: `risk.critical` with `critical_total`.
-  - Then `risk.worst` or `risk.worstExpired` when `worst` is set, otherwise `risk.none`.
-  - `facts is None` or `not facts.risks_available` gives `unavailable`.
+- **risk** (rule 5):
+  - `facts is None` or `not facts.risks_available` gives `unavailable`, with the line `risk.unavailable`.
+  - Otherwise, when `uncomputed_total > 0`: `risk.criticalAmongComputed {critical_total}`, then
+    `risk.uncomputed {uncomputed_total}`, then `risk.worst` or `risk.worstExpired` when `worst` is set.
+  - Otherwise, when `critical_total == 0` and `worst is None`: `risk.none` alone.
+  - Otherwise: `risk.critical {critical_total}`, then `risk.worst` or `risk.worstExpired` when `worst` is set.
 - **committee**:
   - `committee.next` for the first session.
   - `committee.full` when it applies, and `committee.none` when there is no session.
-  - `committee_load is None` gives `unavailable`.
-- **penalties**: `late`, `total`, and `capped` when `capped_count > 0`.
-- **budget**: `committed` and `paid`, or `budget.empty`.
+  - `committee_load is None` gives `unavailable`. That covers a raised error and an unsolved schedule.
+- **penalties**: `late`, then `capped` when `capped_count > 0`, then `notComputable` when `not_computable > 0`.
+  There is no penalty total, because one late contract would expose its own amount (ruling 1).
+- **budget**: `committed` and `paid` (portfolio totals), or `budget.empty` when `committed_total == 0`.
 - **zones**: `zones.late` with `late` = the number of tiles of class late or critical, plus `zones.critical`
   when at least one tile is critical, or `zones.none`.
 
@@ -610,6 +701,24 @@ All Python paths are under `platform/`, and the `insights` module is `platform/m
   `contract.PENALTY_CAP == Fraction(5, 100)` and that it is the same object as the service constant.
 - **Done when:** `pytest modules/proc_rules -rs` is green and `lint-imports` passes.
 
+### U1b: an optional date on the schedule request
+
+- **Module:** `platform/modules/proc_or`
+- **Depends on:** none
+- **Files:**
+  - `modules/proc_or/contract.py`: `ScheduleRequest`, lines 194-196.
+  - `modules/proc_or/service.py`: `schedule`, lines 309-310.
+  - `modules/proc_or/tests/test_schedule_as_of.py` (new).
+- **Change:**
+  - Add `as_of: date | None = None  # None = settings' today, as before` to `ScheduleRequest`.
+  - In `service.schedule`, call `build_context(req.settings, as_of=req.as_of)` when no `ctx` is given.
+  - Behaviour without `as_of` is unchanged.
+- **Tests:** `test_schedule_as_of.py`:
+  - `test_sessions_start_from_request_as_of`: the first commission session is `as_of + 7` days for an
+    explicit `as_of` that differs from `get_settings().today()`.
+  - `test_default_unchanged`: without `as_of`, the sessions match today's behaviour.
+- **Done when:** `pytest modules/proc_or -rs` is green.
+
 ### U2: insights contract additions
 
 - **Module:** `insights`
@@ -619,6 +728,7 @@ All Python paths are under `platform/`, and the `insights` module is `platform/m
     (around line 235), `RassedDashboard` at lines 244-255, and the new functions appended before `health()`
     (around line 381).
   - `insights/tests/test_contract_phase2.py` (new).
+  - `insights/tests/test_contract.py`: lines 22-23. The count of 19 becomes 30.
 - **Change:**
   - Add every name in "Contract additions" verbatim: `DataBasis`, the 11 heading keys in the given order, all
     the models, `BRIEF_TZ`, `COMMITTEE_TIME_LIMIT_S`, `BriefStore` (a `typing.Protocol`), and the four
@@ -626,7 +736,7 @@ All Python paths are under `platform/`, and the `insights` module is `platform/m
     - `generate_weekly_brief` delegates to `insights.weekly_brief_job.generate`.
     - `read_weekly_brief` delegates to `weekly_brief_job.read`.
     - `brief_store` delegates to `brief_store.override`.
-    - `brief_week` delegates to `weekly_brief.brief_week`.
+    - `brief_week` and `facts_as_of` delegate to `weekly_brief`.
   - Add the four `RassedDashboard` fields as optional with default `None`, so that the existing builders and
     tests stay green.
 - **Tests:** `test_contract_phase2.py`:
@@ -646,8 +756,9 @@ All Python paths are under `platform/`, and the `insights` module is `platform/m
   - `insights/tests/test_dashboard_penalty.py` (new).
   - `insights/tests/test_dashboard_budget.py` (new).
 - **Change:** implement `build_penalty_exposure` and `build_budget` per rules 2 and 7 and the headings above.
-  - Bars are the lines with `state in {"late_ongoing", "late_delivered"}` and `days_late > 0`, joined to the
-    contracts by `ref` for `amount`.
+  - Late contracts are the lines with `state in {"late_ongoing", "late_delivered"}` and `days_late > 0`. They
+    are joined to the contracts by `ref` for the contract value, which stays internal.
+  - A late contract with a value of 0 or less becomes `not_computable`, not a bar.
   - `cap_percent = Decimal(cap.numerator * 100) / Decimal(cap.denominator)`.
   - Construct `ExecutionContract` and `PenaltyLine` from `proc_execution.contract` in the tests. Do not read the
     YAML.
@@ -659,6 +770,7 @@ All Python paths are under `platform/`, and the `insights` module is `platform/m
     for U1.
   - `test_bars_sorted_and_filtered`.
   - `test_headings`, covering every key.
+  - `test_no_amount_key_serialized`: the JSON of both series has no key containing `amount`.
 - **Done when:** `pytest modules/insights/tests/test_dashboard_penalty.py
   modules/insights/tests/test_dashboard_budget.py -rs` is green.
 
@@ -688,17 +800,19 @@ All Python paths are under `platform/`, and the `insights` module is `platform/m
 ### U5: wire the four series into the aggregate
 
 - **Module:** `insights`
-- **Depends on:** U1, U2, U3, U4
+- **Depends on:** U1, U1b, U2, U3, U4
 - **Files:**
   - `insights/dashboard.py`: the whole of it, lines 1-29.
   - `insights/dashboard_sources.py` (new).
   - `insights/tests/test_dashboard_phase2_wiring.py` (new).
+  - `insights/tests/test_dashboard_context.py`: lines 435 and 457. The two `load_context` doubles become
+    `lambda filters, include_risk, as_of=None: ctx`.
 - **Change:**
   - Implement `dashboard_sources.py` as described in "Builders and loaders".
   - In `dashboard.py`, add `build(filters, include_risk, as_of=None)`. It passes `as_of` to
     `load_context(filters, include_risk=include_risk, as_of=as_of)`, whose `as_of` parameter already exists.
   - Keep `rassed_dashboard(filters, include_risk)` as `build(filters, include_risk)`.
-  - Fill `committee_load` only when `include_risk`, from `load_schedule(ctx.settings)`.
+  - Fill `committee_load` only when `include_risk`, from `load_schedule(ctx.settings, ctx.as_of)`.
   - Fill `penalty_exposure` and `budget` from `load_execution(ctx.as_of)`, with
     `rules_contract.PENALTY_CAP`.
   - Fill `zones` from `build_zone_progress(ctx)`.
@@ -709,7 +823,10 @@ All Python paths are under `platform/`, and the `insights` module is `platform/m
   - `test_schedule_failure_leaves_other_series`.
   - `test_execution_failure_leaves_other_series`.
   - `test_schedule_time_limit_bounded`: the settings passed carry `solver_time_limit_s <= 3.0`.
-  - `test_as_of_passed_through`.
+  - `test_as_of_passed_through`: the `ScheduleRequest` carries `as_of == ctx.as_of`, and
+    `penalty_lines` receives the same date.
+  - `test_unsolved_schedule_is_unavailable`.
+  - `test_builder_failure_leaves_other_series`.
 - **Done when:** `pytest modules/insights -rs` is green, including the existing dashboard tests and
   `app/tests/test_dg_synthesis_parity.py`.
 
@@ -723,6 +840,7 @@ All Python paths are under `platform/`, and the `insights` module is `platform/m
   - `insights/brief_store.py` (new).
   - `insights/tests/test_brief_store.py` (new).
   - `insights/tests/test_brief_store_sql.py` (new, integration).
+  - `platform/kernel/tests/test_migrations_all.py`: line 54. Add `"weekly_brief"` to the insights relation set.
 - **Change:**
   - Table `insights.weekly_brief` has the columns:
     - `week_start date PRIMARY KEY`
@@ -772,7 +890,7 @@ All Python paths are under `platform/`, and the `insights` module is `platform/m
   - Copy the templates from "Brief templates" verbatim.
   - Implement:
     - `render`, `fmt_amount` and `fmt_date`.
-    - `brief_week(now, as_of_override=None)` per rule 8, using `zoneinfo.ZoneInfo(BRIEF_TZ)`.
+    - `brief_week(now)` and `facts_as_of(now, as_of_override)` per rule 8, using `zoneinfo.ZoneInfo(BRIEF_TZ)`.
     - `compose(...)` per "Section composition".
     - `filter_for(brief, include_risk)`, which drops sections whose audience is `risk_readers` when
       `include_risk` is false.
@@ -785,10 +903,16 @@ All Python paths are under `platform/`, and the `insights` module is `platform/m
     - `test_sample_sections_titled_sample`.
     - `test_fmt_amount_rounding_and_grouping`, with 0, 999, 1000, and .5 rounding up.
   - `test_weekly_brief.py`:
-    - The four week tests of rule 8.
+    - The week tests of rule 8, except `test_pinned_as_of_does_not_freeze_week`, which belongs to U7b.
+    - `test_title_states_as_of`.
     - `test_compose_sections_in_order`.
     - `test_facts_failure_marks_risk_section_unavailable`.
+    - `test_uncomputed_risks_never_say_none`.
+    - `test_capped_line_counts_strictly_above_cap`.
     - `test_committee_none_marks_unavailable`.
+    - `test_unsolved_committee_section_unavailable`. The composer receives `committee_load=None`, as
+      `load_schedule` returns for an unsolved status.
+    - `test_brief_has_no_per_contract_amount`.
     - `test_brief_carries_no_object_or_bidder`.
     - `test_filter_for_restricted_drops_risk_and_committee`.
 - **Done when:** both files are green.
@@ -803,7 +927,8 @@ All Python paths are under `platform/`, and the `insights` module is `platform/m
 - **Change:**
   - `generate(now=None)`:
     1. `now = now or datetime.now(UTC)`.
-    2. Compute `(as_of, week_start) = brief_week(now, get_settings().as_of)`.
+    2. Compute `week_start = brief_week(now)` and `as_of = facts_as_of(now, get_settings().as_of)`. AS_OF never
+       changes the week (rule 8).
     3. Return `exists` if the store already has the week.
     4. Build the dashboard with `dashboard.build(DashboardFilters(), include_risk=True, as_of=as_of)`.
     5. Get the facts from `proc_assistant.contract.gather_briefing_facts(as_of)`. On an exception, use `None`
@@ -818,6 +943,8 @@ All Python paths are under `platform/`, and the `insights` module is `platform/m
   - `test_second_run_returns_exists_and_keeps_first`.
   - `test_concurrent_insert_one_wins`.
   - `test_generate_uses_tunis_week`.
+  - `test_pinned_as_of_does_not_freeze_week`.
+  - `test_generation_sends_nothing` (rule 10, through real generation).
   - `test_read_latest_none`.
   - `test_read_missing_week_lookup_error`.
   - `test_read_non_monday_value_error`.
@@ -830,9 +957,9 @@ All Python paths are under `platform/`, and the `insights` module is `platform/m
 - **Depends on:** U5, U7b
 - **Files:**
   - `insights/adapters/http.py`: lines 1-34. Add the route below the existing one.
-  - `app/access.py`: line 110. Add `("GET", "/dashboard/rassed/brief"): READ_TENDERS` after it.
-  - `app/tests/test_access.py`: add the same literal after line 261 as `_READ`, and add 1 to the sum on line
-    290. Use whatever the sum is on main at build time, plus 1.
+  - `app/access.py`: line 111. Add `("GET", "/dashboard/rassed/brief"): READ_TENDERS` after it.
+  - `app/tests/test_access.py`: add the same literal after line 262 as `_READ`, and add 1 to the sum on line
+    291. Use whatever the sum is on main at build time, plus 1.
   - `app/tests/test_api_weekly_brief.py` (new).
   - `app/tests/test_api_rassed_dashboard.py`: append the tests.
 - **Change:**
@@ -855,7 +982,8 @@ All Python paths are under `platform/`, and the `insights` module is `platform/m
   - `test_api_rassed_dashboard.py`:
     - `test_restricted_reader_gets_no_committee_load`.
     - `test_restricted_reader_gets_penalties_and_budget`.
-    - `test_new_series_carry_no_confidential_key`, which reuses the file's confidential key list.
+    - `test_full_body_with_four_series_passes_confidentiality`: a planning reader's body, with all four series
+      present, passes the **unchanged** `CONFIDENTIAL_KEYS` check (line 19). That list is not edited.
 - **Done when:** `pytest app/tests/test_access.py app/tests/test_api_weekly_brief.py
   app/tests/test_api_rassed_dashboard.py -rs` is green.
 
@@ -877,11 +1005,25 @@ All Python paths are under `platform/`, and the `insights` module is `platform/m
 - **Tests:** `test_weekly_brief_job.py`:
   - `test_beat_entry_monday_0730_tunis`: `day_of_week == {1}`, `hour == {7}`, `minute == {30}`,
     `celery.conf.timezone == "Africa/Tunis"`, and the task is registered.
-  - `test_task_calls_contract`.
-  - `test_job_sends_nothing` (rule 10).
+  - `test_task_calls_contract`: the contract function is monkeypatched. This test checks the wiring only;
+    the never-sent rule is tested through real generation in U7b and U10.
   - `test_runs_after_daily_alerts`: the hour and minute come after `rassed-daily-alerts`.
 - **Done when:** `pytest app/tests/test_weekly_brief_job.py app/tests/test_morning_briefing_job.py
   app/tests/test_insights_wiring.py -rs` is green.
+
+### U10: the Monday job end to end, sending nothing
+
+- **Module:** `platform/app`
+- **Depends on:** U7b, U9
+- **Files:** `app/tests/test_weekly_brief_job.py`: append only, after U9's tests.
+- **Change:** add `test_job_end_to_end_sends_nothing`, with no production code.
+  - Fake the data contracts at their boundary: `proc_contracts` through the in-memory repository, and
+    `proc_execution`, `proc_or.schedule` and `gather_briefing_facts` by monkeypatch.
+  - Monkeypatch `proc_contracts.contract.send_briefing`, `notify_alerts`,
+    `proc_assistant.contract.run_morning_briefing` and `speak_morning_briefing` to raise.
+  - Use a memory brief store through `brief_store`.
+  - Run `worker.weekly_brief.run()` twice. Assert `created`, then `exists`, and exactly one stored brief.
+- **Done when:** `pytest app/tests/test_weekly_brief_job.py -rs` is green.
 
 ### W1: web types and catalogues
 
@@ -893,6 +1035,8 @@ All Python paths are under `platform/`, and the `insights` module is `platform/m
   - `web/messages/fr.json`.
   - `web/messages/ar.json`.
   - `web/tests/dashboard-messages.test.ts`: `PARAMS` from line 18, and the length on line 76, which becomes 30.
+  - `web/tests/rassed-dashboard.test.ts`: lines 92-94. The test title and the two counts of 19 become 30.
+    This is the sixth file, a three-line edit, kept here because it moves with `HEADING_KEYS`.
 - **Change:**
   - Mirror the contract's types. Decimals are `string`.
   - Add the 11 heading keys to `HEADING_KEYS` in the Python order.
@@ -903,9 +1047,15 @@ All Python paths are under `platform/`, and the `insights` module is `platform/m
     - `charts.basis.observed`: "Données du suivi AFI" / "بيانات متابعة الوكالة".
     - `charts.committee.{title,capacity,used,currentPractice,assumption,restricted,unavailable}`.
       `assumption` reads "Capacité et calendrier des séances : hypothèses à confirmer avec l'AFI".
-    - `charts.penalty.{title,cap,overflow,days,amount,unavailable,contractual}`. `cap` reads "Plafond {cap} %"
-      / "السقف {cap}٪", with the number passed in.
-    - `charts.budget.{title,committed,paid,unavailable}`.
+    - `charts.penalty.{title,cap,overflow,cappedLegend,share,days,notComputable,unavailable,contractual}`.
+      - `cap` reads "Plafond {cap} %" / "السقف {cap}٪", with the number passed in.
+      - `cappedLegend` reads "Pénalité ramenée au plafond" / "غرامة أُرجعت إلى السقف".
+      - `share` reads "Part de la valeur du marché (%)" / "النسبة من قيمة الصفقة (٪)".
+      - There is no per-contract amount key.
+    - The heading `charts.headings.penalty.late` reads "{late} marchés en retard, dont {capped} au-delà du
+      plafond", with the Arabic plural forms. It never says "au plafond".
+    - `charts.budget.{title,committed,paid,portfolioNote,unavailable}`. `portfolioNote` reads "Totaux du
+      portefeuille d'exemple" / "مجاميع المحفظة التجريبية".
     - `charts.zones.{title,schematic,classes.{no_activity,on_track,late,critical},thresholdNote,unsetZone}`.
       `thresholdNote` reads "Seuil interne recommandé : la moitié des lots en cours".
     - `brief.{title,none,unavailable,generatedOn,notSent,restrictedNote}`.
@@ -972,13 +1122,16 @@ All Python paths are under `platform/`, and the `insights` module is `platform/m
   - Draw one vertical cap line (`line[data-series="cap"]`) at `cap_percent`, labelled with `charts.penalty.cap`
     and the `contractual` kind.
   - The x domain is `0..niceMax(max(cap_percent * 1.2, max uncapped_percent))`.
-  - Add the `DataTable` with the TND amounts as strings, the `BasisBadge`, and the `unavailable` note for
-    `null`.
+  - Bars with `capped` carry `data-capped="true"` and the `cappedLegend` legend.
+  - Add the `DataTable` (ref, days late, share, uncapped share, capped yes or no; no amounts), a note for
+    `not_computable` when it is greater than 0, the `BasisBadge`, and the `unavailable` note for `null`.
 - **Tests:**
   - `test_cap_line_x_equals_bar_end_at_cap`: a bar with `penalty_percent == cap_percent` ends exactly on the
     line.
   - `test_overflow_only_when_capped`.
-  - `test_no_overflow_exactly_at_cap`.
+  - `test_no_overflow_exactly_at_cap`: `uncapped_percent == cap_percent` and `capped=false` give no overflow.
+  - `test_overflow_just_above_cap`.
+  - `test_not_computable_note`.
   - `test_has_sample_badge_fr_and_ar`.
   - `test_empty_and_none_late_headings`.
   - `test_rtl`.
@@ -1057,7 +1210,7 @@ All Python paths are under `platform/`, and the `insights` module is `platform/m
 - **Files:**
   - `web/app/[locale]/(rassed)/rassed/page.tsx`: lines 1-70.
   - `web/tests/rassed-page.test.ts`.
-  - `scripts/docker/smoke.sh`: lines 285-300.
+  - `scripts/docker/smoke.sh`: lines 291-306 after the rebase.
   - `scripts/docker/smoke_pages.py`: lines 190-193.
 - **Change:**
   - In the page, add a second fetch, `apiGet<BriefResponse>("/dashboard/rassed/brief")`, in its own try/catch.
@@ -1081,15 +1234,18 @@ All Python paths are under `platform/`, and the `insights` module is `platform/m
 
 | Wave | Units | Why these can run together |
 | --- | --- | --- |
-| 1 | U1, U2 | No dependency. Different modules, no shared file. |
-| 2 | U3, U4, U6, U7a, U9, W1 | Each needs only U2. Their files are disjoint: separate new insights files, `store.py` and the migration in U6 only, `worker.py` in U9 only, and the web files in W1 only. |
-| 3 | U5, W2 | U5 needs U1, U3 and U4. W2 needs W1. Disjoint files. |
+| 1 | U1, U1b, U2 | No dependency. Three modules (`proc_rules`, `proc_or`, `insights`), no shared file. |
+| 2 | U3, U4, U6, U7a, U9, W1 | Each needs only U2. Their files are disjoint. `store.py`, the migration and `test_migrations_all.py` belong to U6 only, `worker.py` to U9 only, and the web files to W1 only. |
+| 3 | U5, W2 | U5 needs U1, U1b, U3 and U4. W2 needs W1. Disjoint files: `test_dashboard_context.py` belongs to U5 only. |
 | 4 | U7b, W3, W4, W5, W6, W7 | U7b needs U5, U6 and U7a. Each web unit needs W1 and W2 and owns its own three files. |
-| 5 | U8, W8 | U8 needs U7b. W8 needs W3 to W7 and the route path of U8 only as a string. Disjoint files. |
+| 5 | U8, U10 | U8 needs U5 and U7b. U10 needs U7b and U9, and appends to `test_weekly_brief_job.py`, which no other unit of this wave touches. |
+| 6 | W8 | W8 needs W3 to W7 and U8, which is in wave 5 (audit round 1). |
 
 Shared files and their single owner: `insights/contract.py` belongs to U2, `app/access.py` and
-`app/tests/test_access.py` to U8, and `app/worker.py` to U9. `insights/migrations/` and `insights/store.py`
-belong to U6. `web/messages/*.json`, `web/lib/rassed-dashboard.ts` and `web/tests/dashboard-messages.test.ts`
+`app/tests/test_access.py` to U8, and `app/worker.py` to U9. `app/tests/test_weekly_brief_job.py` belongs to
+U9, then U10 appends to it in a later wave. `insights/migrations/`, `insights/store.py` and
+`kernel/tests/test_migrations_all.py` belong to U6. `proc_or/contract.py` belongs to U1b, and
+`insights/tests/test_weekly_brief.py` to U7a, then U7b appends to it in a later wave. `web/messages/*.json`, `web/lib/rassed-dashboard.ts` and `web/tests/dashboard-messages.test.ts`
 belong to W1, and `page.tsx` to W8. No unit touches `pyproject.toml`, `app/api.py` or `web/package.json`: the
 insights router is already mounted at `app/api.py:76-85`, and no dependency is added.
 
@@ -1098,9 +1254,15 @@ insights router is already mounted at `app/api.py:76-85`, and no dependency is a
 - **Spec, tests, code.**
   - The rules in Approach are numbered, and each names the tests that fail if it breaks.
   - The boundary tests asked for are these:
-    - The 5% cap exactly: U3 `test_exactly_at_cap`, `test_one_millime_over_cap` and
-      `test_end_to_end_with_proc_rules`, and W4 `test_no_overflow_exactly_at_cap` and
-      `test_cap_line_x_equals_bar_end_at_cap`.
+    - The 5% cap at, just below and just above (ruling 4):
+      - U3: `test_exactly_at_cap`, `test_one_millime_under_cap`, `test_one_millime_over_cap` and
+        `test_end_to_end_with_proc_rules`.
+      - U7a: `test_capped_line_counts_strictly_above_cap`.
+      - W4: `test_no_overflow_exactly_at_cap`, `test_overflow_just_above_cap` and
+        `test_cap_line_x_equals_bar_end_at_cap`.
+    - Failure is never reassuring (ruling 2): `test_unsolved_schedule_is_unavailable`,
+      `test_uncomputed_risks_never_say_none` and both `test_zero_value_contract_not_computable` tests.
+    - The real Tunis week under a pinned AS_OF (ruling 3): `test_pinned_as_of_does_not_freeze_week`.
     - The capacity line: U4 `test_used_equal_capacity_is_full` and W3
       `test_capacity_line_at_capacity_height`.
     - Empty data: the `*.empty` heading tests in U3, U4 and W3 to W6, plus U7b `test_read_latest_none`.
@@ -1123,6 +1285,12 @@ insights router is already mounted at `app/api.py:76-85`, and no dependency is a
 - **A sample payment dated after `as_of`.** It is not counted. The sample file has one such payment.
 - **A payment on `as_of` itself.** It is counted.
 - **A contract that starts after `as_of`.** It is left out with its payments.
+- **A contract with a value of 0.** It gives no share and no division, is counted as not computable, and the
+  note says so.
+- **A schedule that ends `UNKNOWN`, `INFEASIBLE` or `MODEL_INVALID`, or times out without a solution.** It is
+  unavailable: the chart says so, and the brief writes `committee.unavailable`. It is never shown as zero load.
+- **Open lots whose risk cannot be computed.** The brief says how many are unknown and never writes
+  "Aucun lot à risque critique".
 - **A penalty exactly at the cap, one millime over, and far over.** Rule 2 covers these.
 - **Committee sessions.**
   - With `used == capacity`, the session is full.
@@ -1138,7 +1306,8 @@ insights router is already mounted at `app/api.py:76-85`, and no dependency is a
 - **Brief timing.**
   - A run on Sunday 23:59:59 in Tunis falls in the previous week. Monday 00:00:00 in Tunis is the new week.
   - A second run, and two concurrent runs, leave one stored brief.
-  - A pinned `settings.as_of` keeps the same week on every run, which returns `exists`.
+  - A pinned `AS_OF` does not change the week: each real Monday creates its own brief, whose title states the
+    pinned facts date.
 - **Brief reading.**
   - With no brief stored, the response has `status="none"` and the panel shows the "none" state.
   - When the store is unreachable, the route returns 503, the panel shows "unavailable", and the charts still
@@ -1186,6 +1355,9 @@ insights router is already mounted at `app/api.py:76-85`, and no dependency is a
 - **`proc_assistant.contract.gather_briefing_facts`.** It is read only. It is also used by the morning briefing
   (`app/worker.py`, the `proc_assistant.morning_briefing` task).
 - **`proc_rules.contract`.** It gains one export, and no behaviour changes.
+- **`proc_or.contract.ScheduleRequest`.** It gains an optional `as_of` with default `None`. Existing callers are
+  unchanged: `POST /or/schedule`, `proc_or`'s what-if and backtest, and the seances screen. The proc_or tests
+  stay green.
 - **Schema.** There is one new table, `insights.weekly_brief`, created by migration `insights_0003`. Readiness
   (`app/readiness.py`) requires the migration head, so a deploy must run `python -m kernel.migrations upgrade`
   as it does today.
@@ -1233,7 +1405,8 @@ insights router is already mounted at `app/api.py:76-85`, and no dependency is a
 2. Real path, with `docker compose up` and migrations applied:
    1. Sign in as `director_general` and open `/fr/rassed`. Four new tiles show, three with "Données d'exemple"
       and the zone map with "Données du suivi AFI". The cap line reads "Plafond 5 %".
-   2. Run `celery -A app.worker call insights.weekly_brief` twice. The first returns `created`, the second
+   2. From `platform/`, run `python -c "from app.worker import weekly_brief; print(weekly_brief.run())"` twice.
+      (`celery ... call` prints only a task id.) The first returns `created`, the second
       `exists`.
    3. `GET /dashboard/rassed/brief` returns the brief, and the panel shows it in French and, under `/ar/rassed`,
       in Arabic right to left.
@@ -1255,11 +1428,70 @@ insights router is already mounted at `app/api.py:76-85`, and no dependency is a
 
 ## Design review
 
-Left for the Codex audit and red team (`gpt-6.1-sol`, effort `max`). The planner fills this in after
-reconciliation.
+### Round 1 (Codex `gpt-6.1-sol`, effort `max`; decision-maker's ruling posted on #77)
 
-- **Audit verdict:** pending
-- **Red team verdict:** pending
-- **Raised and fixed:**
-- **Raised and rejected:**
-- **Could not be checked:**
+- **Audit verdict:** SOUND WITH FIXES.
+- **Red team verdict:** SOUND WITH FIXES.
+- **No blocker.** The plan was rebased onto `origin/main` (`e432699`), and the moved line anchors were
+  re-derived: `access.py:111`, `test_access.py:262` and `291`, `smoke.sh:291-306`.
+
+**Raised and fixed**
+
+1. **A sample amount per contract conflicts with the confidentiality test** (audit). The test is
+   `test_api_rassed_dashboard.py:19`, which forbids `amount` keys.
+   - Ruling 1 applies: `PenaltyBar` now carries only shares (`penalty_percent`, `uncapped_percent`), `capped`,
+     `days_late`, `state`, `ref` and `rule_id`.
+   - The penalty total was removed from the series and from the brief.
+   - The budget keeps portfolio totals under `committed`, `paid`, `committed_total` and `paid_total`.
+   - `CONFIDENTIAL_KEYS` stays unchanged. U8's `test_full_body_with_four_series_passes_confidentiality` and U3's
+     `test_no_amount_key_serialized` enforce it.
+2. **The exact-cap wording miscounted equality** (audit and red team). The cause is `proc_rules/service.py:127`,
+   where `capped = raw > cap`.
+   - Ruling 4 applies: `capped_count` is exactly proc_rules' flag.
+   - The wording became "au-delà du plafond ... ramenée au plafond" in the heading, the brief line and the
+     legend. No count says "au plafond".
+   - The tests cover at, just below and just above the cap in U3, U7a and W4 (rule 2).
+3. **An unsolved schedule became zero load** (red team). The cause is `scheduler.py:90-97`. Ruling 2 applies:
+   `load_schedule` returns `None` unless the status is `OPTIMAL` or `FEASIBLE`. Tests:
+   `test_unsolved_schedule_is_unavailable` and `test_unsolved_committee_section_unavailable`.
+4. **Unknown risks became "no critical lot"** (red team). The cause is `morning_briefing.py:247`.
+   - Ruling 2 applies: the composer uses `uncomputed_total`.
+   - The new lines `risk.criticalAmongComputed` and `risk.uncomputed` were added, and `risk.none` is written
+     only when nothing is unknown.
+   - Test: `test_uncomputed_risks_never_say_none`.
+5. **A zero-value contract divided by zero** (red team). The cause is `proc_execution/service.py:84`.
+   - Ruling 2 applies: such a contract is counted in `not_computable` in both series, and the builders guard the
+     division themselves.
+   - `dashboard.py` also isolates a builder failure.
+   - Tests: both `test_zero_value_contract_not_computable` tests and `test_builder_failure_leaves_other_series`.
+6. **A pinned `AS_OF` froze the weekly key** (red team). The cause is `.env.example:55`.
+   - Ruling 3 applies: `brief_week(now)` uses only the real Tunis date, and `facts_as_of` carries AS_OF.
+   - The title states the facts' date.
+   - Tests: `test_pinned_as_of_does_not_freeze_week` and `test_title_states_as_of`.
+7. **The committee schedule lost the brief's date** (audit). The cause is `ScheduleRequest` having no `as_of`
+   (`proc_or/contract.py:194-196`).
+   - The new unit U1b adds an optional `as_of` and passes it to the existing `build_context(..., as_of=)`.
+   - U5 passes `ctx.as_of`.
+   - Tests: `test_sessions_start_from_request_as_of` and `test_as_of_passed_through`.
+8. **The heading-count tests were omitted** (audit). `insights/tests/test_contract.py:22-23` was added to U2,
+   and `web/tests/rassed-dashboard.test.ts:92-94` to W1. W1 now touches six files, one of them a three-line
+   edit.
+9. **The migration inventory was omitted** (audit). `kernel/tests/test_migrations_all.py:54` was added to U6,
+   which now touches six files.
+10. **Existing `load_context` doubles would raise `TypeError`** (audit). The doubles are at
+    `test_dashboard_context.py:435,457`, and that file was added to U5.
+11. **The never-sent test bypassed generation** (audit).
+    - The U9 test is now wiring only.
+    - U7b's `test_generation_sends_nothing` runs the real generator.
+    - The new unit U10 runs `worker.weekly_brief.run()` end to end under raising notifier monkeypatches.
+12. **W8 shared a wave with its dependency U8** (audit and red team). W8 moved to wave 6, and U10 sits in wave
+    5 with U8.
+13. **The verification command returned a task id** (audit). It is now `weekly_brief.run()` through
+    `python -c`.
+
+**Raised and rejected:** none. Every finding was confirmed against the code and fixed.
+
+**Could not be checked** (by either run, and not by the planner either): the behaviour of the unbuilt code.
+That covers SQL concurrency of `insert_if_absent`, the real CP-SAT duration under the 3 s bound, and the
+Docker, smoke and browser rendering. These are covered by the named tests, the image smoke (W8) and the
+`/implement-plan` browser check.
