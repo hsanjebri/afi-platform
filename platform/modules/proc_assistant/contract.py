@@ -99,6 +99,7 @@ class BriefingAlert(_AssistantModel):
     due: date
     days_left: int
     kind: Literal["legal", "contractual", "internal", "recommendation"]
+    rule_status: Literal["active", "to_confirm", "inactive"] = "active"
 
 
 class BriefingLot(_AssistantModel):

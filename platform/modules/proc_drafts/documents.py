@@ -502,6 +502,71 @@ def _weekly_brief(doc, f: dict) -> None:
     doc.add_paragraph(WEEKLY_SCOPE_NOTE)
 
 
+DALILA_SCOPE_NOTE = ("Note préparée par code chaque lundi à partir des cellules publiées des résumés nocturnes : un "
+                     "groupe de moins de {k} sessions n'est pas publié et n'est jamais affiché comme zéro. Aucun mot "
+                     "de visiteur n'y figure. Rien n'est envoyé sans validation par une personne.")
+CHANNEL_FR = {"web": "site web", "widget": "widget", "mobile": "mobile", "unknown": "canal inconnu"}
+DALILA_STEP_FR = {"governorate": "gouvernorat", "zone": "zone", "area": "surface", "ranked": "résultats", "done": "terminé"}
+LANGUAGE_FR = {"fr": "français", "ar": "arabe"}
+
+
+def _rate_pct(value) -> str:
+    return "—" if value is None else f"{value * 100:.0f} %"
+
+
+def _dalila_weekly_brief(doc, f: dict) -> None:
+    doc.add_paragraph(f"Semaine {_dash(f.get('iso_week'))} : données du {_date_fr(f.get('window_from'))} au "
+                      f"{_date_fr(f.get('window_to'))} (situation au {_date_fr(f.get('as_of'))}).")
+    if f.get("no_data"):
+        doc.add_paragraph("Aucune donnée publiable cette semaine : aucun groupe n'atteint le seuil de "
+                          f"{_dash(f.get('min_sessions'))} sessions.")
+    doc.add_paragraph("Parcours du visiteur (sessions par étape et par jour)")
+    journey = f.get("journey") or []
+    if journey:
+        table = doc.add_table(rows=1, cols=4)
+        for cell, name in zip(table.rows[0].cells, ("Jour", "Étape", "Sessions", "Poursuite")):
+            cell.text = name
+        for row in journey:
+            values = (_date_fr(row.get("day")), DALILA_STEP_FR.get(row.get("step"), _dash(row.get("step"))),
+                      _dash(row.get("n_sessions")), _rate_pct(row.get("continuation")))
+            for cell, value in zip(table.add_row().cells, values):
+                cell.text = value
+    else:
+        doc.add_paragraph("Non publié.")
+    doc.add_paragraph("Langue")
+    for row in f.get("language") or []:
+        doc.add_paragraph(f"{_date_fr(row.get('day'))} : {LANGUAGE_FR.get(row.get('language'), _dash(row.get('language')))}"
+                          f", {_dash(row.get('n_sessions'))} sessions")
+    if not f.get("language"):
+        doc.add_paragraph("Non publié.")
+    doc.add_paragraph("Canal d'arrivée")
+    if f.get("channel_status") == "not_collected":
+        doc.add_paragraph("Non collecté.")
+    for row in f.get("channel") or []:
+        doc.add_paragraph(f"{_date_fr(row.get('day'))} : {CHANNEL_FR.get(row.get('channel'), _dash(row.get('channel')))}"
+                          f", {_dash(row.get('n_sessions'))} sessions")
+    if f.get("channel_status") != "not_collected" and not f.get("channel"):
+        doc.add_paragraph("Non publié.")
+    doc.add_paragraph("Connaissance des aides")
+    doc.add_paragraph("Non collecté." if f.get("incentives_status") == "not_collected" else "Voir le tableau de bord.")
+    doc.add_paragraph("Demande par zone (recherches publiées)")
+    zones = f.get("demand_zones") or []
+    for zone in zones:
+        doc.add_paragraph(f"Zone {_dash(zone.get('zone_code'))} {_dash(zone.get('zone_name_fr'))} : "
+                          f"{_dash(zone.get('demand_searches'))} recherches, {_dash(zone.get('supply_lots'))} lots")
+    if not zones:
+        doc.add_paragraph("Non publié.")
+    doc.add_paragraph("Questions sans réponse")
+    for day in f.get("unanswered_days") or []:
+        doc.add_paragraph(f"{_date_fr(day.get('day'))} : {_dash(day.get('unanswered'))} sur {_dash(day.get('turns'))} "
+                          f"tours ({_rate_pct(day.get('rate'))})")
+    if not f.get("unanswered_days"):
+        doc.add_paragraph("Non publié.")
+    doc.add_paragraph("Observations")
+    doc.add_paragraph(f.get("observations") or "—")
+    doc.add_paragraph(DALILA_SCOPE_NOTE.format(k=_dash(f.get("min_sessions"))))
+
+
 def build_docx(draft: Draft) -> bytes:
     doc = Document()
     doc.core_properties.author = "Rassed"
@@ -514,7 +579,7 @@ def build_docx(draft: Draft) -> bytes:
     {"reminder_letter": _reminder, "penalty_letter": _penalty, "opening_checklist": _opening_checklist,
      "opening_minutes": _opening_minutes, "dg_synthesis": _dg_synthesis,
      "preparation_checklist": _preparation_checklist, "weekly_brief": _weekly_brief,
-     "formal_notice": _formal_notice}[draft.kind](doc, draft.fields)
+     "formal_notice": _formal_notice, "dalila_weekly_brief": _dalila_weekly_brief}[draft.kind](doc, draft.fields)
     _banner(doc, draft)
     out = io.BytesIO()
     doc.save(out)

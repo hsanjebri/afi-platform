@@ -52,6 +52,9 @@ celery.conf.beat_schedule = {
     # after the 07:00 alerts, so the brief counts the alerts of the day
     "rassed-weekly-brief": {"task": "proc_drafts.weekly_brief",
                             "schedule": crontab(day_of_week="mon", hour=7, minute=30)},
+    # after the 02:30 nightly summaries (which rebuild the last 7 days) and offset from the Rassed brief at 07:30
+    "dalila-weekly-brief": {"task": "proc_drafts.dalila_weekly_brief",
+                            "schedule": crontab(day_of_week="mon", hour=7, minute=45)},
 }
 
 _consumer: RedisStreamConsumer | None = None
@@ -253,6 +256,22 @@ def weekly_brief() -> dict:
         draft = prepare()
     except DraftRejected as e:
         log.warning("weekly brief not prepared: %s", type(e).__name__)
+        return {"status": "unavailable"}
+    return {"status": "created", "draft_id": draft.id, "target": draft.target}
+
+
+@celery.task(name="proc_drafts.dalila_weekly_brief")
+def dalila_weekly_brief() -> dict:
+    """Prepare the Dalila Monday brief as a pending « projet à valider » draft (proc_drafts.dalila_weekly_brief) from
+    the released cells of the previous Monday..Sunday. The same week and the same figures give the same draft, so a
+    redelivered or repeated run creates nothing new; a week with no publishable cell still gives a brief that says
+    so. Nothing is sent or notified: a person reads and validates it (BF18). Unavailable data is a status, not a
+    failure; only the exception class is logged."""
+    from modules.proc_drafts.contract import DraftRejected, dalila_weekly_brief as prepare
+    try:
+        draft = prepare()
+    except DraftRejected as e:
+        log.warning("dalila weekly brief not prepared: %s", type(e).__name__)
         return {"status": "unavailable"}
     return {"status": "created", "draft_id": draft.id, "target": draft.target}
 

@@ -22,7 +22,7 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function SignInPage({ searchParams }: PageProps<"/[locale]/sign-in">) {
   const current = await getLocale();
   const locale = hasLocale(routing.locales, current) ? current : routing.defaultLocale;
-  const { next } = await searchParams;
+  const { next, invited } = await searchParams;
   const wanted = typeof next === "string" ? next : "";
 
   const user = await currentUser().catch((error: unknown) => {
@@ -59,6 +59,7 @@ export default async function SignInPage({ searchParams }: PageProps<"/[locale]/
         </div>
         <h1>{t("signIn.title")}</h1>
         <p className="muted">{t("signIn.intro")}</p>
+        {invited === "1" && <p role="status">{t("signIn.invited")}</p>}
         <SignInForm locale={locale} next={wanted} />
         {dev && (
           <aside className="dev-accounts">
