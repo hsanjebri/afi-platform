@@ -156,6 +156,18 @@ def test_the_stream_reply_matches_the_rest_reply(repo):
     assert streamed == rest
 
 
+def test_a_model_failure_is_503_and_never_500(repo, monkeypatch):
+    issued = issue(repo)
+
+    def boom(client, request):
+        raise RuntimeError("the model is down")
+
+    monkeypatch.setattr("modules.dalila_api.contract.converse", boom)
+    response = client().post(PATH, json=BODY, headers=headers(issued))
+    assert response.status_code == 503
+    assert response.json() == {"error": "answer_unavailable"}
+
+
 def test_staff_routes_stay_guarded():
     assert client().get("/tenders").status_code == 401
 

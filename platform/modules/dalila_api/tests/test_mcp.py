@@ -87,6 +87,15 @@ def _refuse_all(key, *, repo=None):
     raise NotAuthenticated("Clé d'intégrateur invalide.")
 
 
+def test_a_wrong_origin_is_refused(monkeypatch):
+    client = api_client(domains=("afi.tn",))
+    install_identity(monkeypatch, client)
+    server = mcp.build_server(api_key=api_key(client), origin="https://evil.example")
+    with pytest.raises(ToolError) as caught:
+        run(server, "dalila_converse", {"device_id": DEVICE, "text": "bonjour"})
+    assert "wrong_domain" in str(caught.value)
+
+
 def test_the_rate_bucket_is_shared_with_rest(monkeypatch):
     client = api_client(rate_per_minute=1)
     install_identity(monkeypatch, client)

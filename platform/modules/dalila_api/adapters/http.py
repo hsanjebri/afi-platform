@@ -63,7 +63,7 @@ def _authorize(request: Request, credentials: HTTPAuthorizationCredentials | Non
 
 
 def _unavailable(error: str = "answer_unavailable") -> JSONResponse:
-    return JSONResponse(ErrorBody(error=error).model_dump(), status_code=503)
+    return JSONResponse(ErrorBody(error=error).model_dump(exclude_none=True), status_code=503)
 
 
 @router.post("", response_model=ConverseReply, responses=_REFUSALS)
