@@ -82,8 +82,8 @@ def test_errors_carry_only_their_reason():
 
 
 def test_knowledge_collections_read_through_sources_contract():
-    assert contract.KNOWLEDGE_COLLECTIONS == ("dalila_sources",)
-    assert contract.KNOWLEDGE_COLLECTIONS == (sources_contract.COLLECTION,)
+    assert contract.KNOWLEDGE_COLLECTIONS == ("dalila_sources", "dalila_knowledge")
+    assert contract.KNOWLEDGE_COLLECTIONS == (sources_contract.COLLECTION, contract.DUMP_KNOWLEDGE_COLLECTION)
     assert contract.KNOWLEDGE_DOCUMENT_PREFIX == "knowledge/"
 
 

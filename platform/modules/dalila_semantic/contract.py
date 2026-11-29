@@ -18,7 +18,7 @@ from modules.language.contract import VarietyCode
 SCHEMA = "dalila_semantic"  # PostgreSQL schema owned by this module
 CONCEPT_COLLECTION = "dalila_concepts"  # retrieval collection holding the concept documents
 DUMP_KNOWLEDGE_COLLECTION = "dalila_knowledge"  # the dump's reviewed knowledge rows, indexed `confidential` (#177)
-KNOWLEDGE_COLLECTIONS: tuple[str, ...] = (dalila_sources.COLLECTION,)
+KNOWLEDGE_COLLECTIONS: tuple[str, ...] = (dalila_sources.COLLECTION, DUMP_KNOWLEDGE_COLLECTION)
 KNOWLEDGE_DOCUMENT_PREFIX = "knowledge/"  # document id = f"knowledge/{entry.id}"
 DECIDE_TASK = "dalila.concept_decide"
 MAX_TEXT_CHARS = 2000

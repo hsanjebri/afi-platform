@@ -134,10 +134,21 @@ def test_round_robin_merge(monkeypatch):
     assert [p.document_id for p in result.passages] == ["a0", "b0", "a1", "a2"]
 
 
-def test_only_dalila_sources_by_default():
-    assert contract.KNOWLEDGE_COLLECTIONS == ("dalila_sources",)
+def test_searches_sources_then_dump_knowledge():
+    assert contract.KNOWLEDGE_COLLECTIONS == ("dalila_sources", "dalila_knowledge")
     _, retrieval = _run()
-    assert [search[1] for search in retrieval.searches] == ["dalila_sources"]
+    assert [search[1] for search in retrieval.searches] == ["dalila_sources", "dalila_knowledge"]
+    assert [search[4] for search in retrieval.searches] == ["confidential", "confidential"]
+
+
+def test_dump_knowledge_passage_is_returned_with_its_citation_and_level():
+    own = hit("knowledge/1", collection="dalila_knowledge", level="confidential", source="dalila_data.chatbot_knowledge#1")
+    own = own.model_copy(update={"citation": {"table": "chatbot_knowledge", "id": 1, "kind": "internal"}})
+    web = hit("d1", collection=SOURCES, level="public")
+    result, _ = _run(retrieval=FakeRetrieval({SOURCES: [web], "dalila_knowledge": [own]}))
+    assert [(p.collection, p.level) for p in result.passages] == [(SOURCES, "public"),
+                                                                  ("dalila_knowledge", "confidential")]
+    assert result.passages[1].citation == {"table": "chatbot_knowledge", "id": 1, "kind": "internal"}
 
 
 def test_logs_hold_no_text(caplog):
