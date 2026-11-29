@@ -1046,6 +1046,10 @@
       "zones": {
         "title": "التقدم حسب المنطقة",
         "badge": "بيانات متابعة الوكالة · مناطق مقترحة : {proposed} / مصادق عليها : {validated}",
+        "legendFewer": "حصص أقل",
+        "legendMore": "حصص أكثر",
+        "legendNone": "لا حصص متابعة",
+        "mapSource": "الحدود : © مساهمو OpenStreetMap (geoBoundaries)، ODbL.",
         "mapLabel": "خريطة الولايات",
         "lots": "حصص",
         "signed": "موقّعة",

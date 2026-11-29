@@ -1046,6 +1046,10 @@
       "zones": {
         "title": "Avancement par zone",
         "badge": "données de suivi AFI · zones proposées : {proposed} / validées : {validated}",
+        "legendFewer": "moins de lots",
+        "legendMore": "plus de lots",
+        "legendNone": "aucun lot suivi",
+        "mapSource": "Limites : © contributeurs OpenStreetMap (geoBoundaries), ODbL.",
         "mapLabel": "Carte des gouvernorats",
         "lots": "lots",
         "signed": "signés",
