@@ -85,7 +85,8 @@
         "CHOIX": "Votre choix",
         "PDF": "Fiche PDF"
       },
-      "humansDecide": "Aucune réservation n’est faite : une personne de l’AFI décide."
+      "humansDecide": "Aucune réservation n’est faite : une personne de l’AFI décide.",
+      "voiceHeard": "Vous avez dit : « {text} »"
     }
   },
   "pages": {

@@ -4,6 +4,7 @@ import { useActionState, useEffect, useId, useRef, useState, type KeyboardEvent 
 import { useTranslations } from "next-intl";
 import { ConsoleIcon, type ConsoleIconName } from "@/components/console-icons";
 import { VoiceMic } from "@/components/voice-mic";
+import { useVoiceTransport } from "@/components/voice-wired";
 import {
   basisKey,
   flagKey,
@@ -162,6 +163,7 @@ function Answer({ answer, id }: { answer: AssistantAnswer; id: string }) {
  */
 export function AskForm({ locale }: { locale: string }) {
   const t = useTranslations("assistant");
+  const voiceTransport = useVoiceTransport();
   const [state, action, pending] = useActionState<AskState, FormData>(ask, INITIAL);
   const [turns, setTurns] = useState<Turn[]>([]);
   const [asking, setAsking] = useState("");
@@ -336,6 +338,7 @@ export function AskForm({ locale }: { locale: string }) {
               <input name="lot" aria-label={t("lot")} inputMode="numeric" pattern="[0-9]*" dir="ltr" placeholder="—" />
             </label>
             <VoiceMic
+              transport={voiceTransport}
               disabled={pending}
               onTranscript={(said) => {
                 if (!questionRef.current) return;

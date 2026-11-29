@@ -111,6 +111,8 @@ POLICY: dict[tuple[str, str], Rule] = {
     ("GET", "/dashboard/rassed"): READ_TENDERS,
     # the briefing: reading roles; a reminder draft is decided inside the contract from the roles
     ("POST", "/assistant/briefing"): READ_TENDERS,
+    # push to talk (#61): the Director General's voice commands and the dictation mic of the assistants
+    ("POST", "/voice/transcribe"): READ_TENDERS,
     ("GET", "/watch/items"): WATCH_READERS,
     ("POST", "/watch/items/{item_id}/decision"): WATCH_VALIDATORS,
     ("GET", "/dalila/sources"): SOURCE_REVIEWERS,
@@ -124,6 +126,9 @@ POLICY: dict[tuple[str, str], Rule] = {
     # Dalila's guided conversation: the visitor is not signed in, so both routes are public
     ("POST", "/dalila/conversation"): PUBLIC,
     ("POST", "/dalila/conversation/resume"): PUBLIC,
+    # Dalila by voice (#34): a visitor has no session; the device id keys the consent and a per-minute limit
+    ("POST", "/dalila/conversation/spoken"): PUBLIC,
+    ("POST", "/voice/visitor/transcribe"): PUBLIC,
     ("DELETE", "/dalila/conversation/{conversation_id}"): PUBLIC,
     # the public widget and its legacy route: the key and the origin are checked inside the module
     ("POST", "/dalila/widget/ask"): PUBLIC,

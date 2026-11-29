@@ -292,6 +292,21 @@ def test_data_not_imported_has_no_sources():
         assert answer.sources == [] and answer.provisional
 
 
+def test_unmigrated_schema_answers_not_imported():
+    answerer, reads = _answerer()
+    reads.raises = RuntimeError("schema dalila_data is not migrated: run python -m kernel.migrations upgrade")
+    answer = answerer.answer(_req("zone", "en", zone=1))
+    assert answer.text == phrases.TEMPLATES["en"]["not_imported"]
+    assert answer.sources == [] and answer.provisional
+
+
+def test_other_runtime_errors_still_propagate():
+    answerer, reads = _answerer()
+    reads.raises = RuntimeError("connection reset")
+    with pytest.raises(RuntimeError):
+        answerer.answer(_req("zone", "en", zone=1))
+
+
 def test_answer_never_contains_the_question_text():
     sentinel = "ZQXSENTINEL-7781"
     answerer, _ = _answerer()

@@ -5,7 +5,9 @@ import {
   buildRequest,
   buildResume,
   isReply,
+  isSpokenReply,
   type Reply,
+  type SpokenReply,
 } from "@/lib/dalila-conversation";
 
 export type TurnState = {
@@ -67,4 +69,28 @@ export async function resume(_previous: TurnState, form: FormData): Promise<Turn
   } catch {
     return { reply: null, error: "unavailable", text: "" };
   }
+}
+
+export type SpokenState = { spoken: SpokenReply | null; error: "invalid" | "unavailable" | null };
+
+/**
+ * A spoken turn (#34): the words the platform heard, already shown to the visitor, go to the conversation; the
+ * API matches them to a button or reads them as typed text, and speaks the reply.
+ */
+export async function converseSpoken(input: {
+  deviceId: string;
+  conversationId: string | null;
+  language: "fr" | "ar";
+  transcript: string;
+}): Promise<SpokenState> {
+  const transcript = input.transcript.trim();
+  if (!transcript || [...transcript].length > 500) return { spoken: null, error: "invalid" };
+  const result = await apiPost<unknown>("/dalila/conversation/spoken", {
+    device_id: input.deviceId,
+    conversation_id: input.conversationId,
+    language: input.language,
+    transcript,
+  });
+  if (!result.ok) return { spoken: null, error: result.status === 422 ? "invalid" : "unavailable" };
+  return isSpokenReply(result.data) ? { spoken: result.data, error: null } : { spoken: null, error: "unavailable" };
 }

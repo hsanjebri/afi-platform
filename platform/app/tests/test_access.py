@@ -40,7 +40,7 @@ EXECUTION_ROUTES = [
 LEGAL_ROUTES = [
     ("GET", "/legal/texts"), ("GET", "/legal/texts/{text_id}/articles/{article}"), ("GET", "/legal/search"),
 ]
-ASSISTANT_ROUTES = [("POST", "/assistant/briefing")]
+ASSISTANT_ROUTES = [("POST", "/assistant/briefing"), ("POST", "/voice/transcribe")]
 WATCH_ROUTES = [("GET", "/watch/items"), ("POST", "/watch/items/{item_id}/decision")]
 DALILA_SOURCES_ROUTES = [
     ("GET", "/dalila/sources"), ("GET", "/dalila/sources/runs"), ("GET", "/dalila/sources/documents"),
@@ -261,6 +261,7 @@ LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("GET", "/legal/search"): _READ | {"legal_admin"},
     ("GET", "/dashboard/rassed"): _READ,
     ("POST", "/assistant/briefing"): _READ,
+    ("POST", "/voice/transcribe"): _READ,
     ("GET", "/watch/items"): frozenset({"legal_admin", "director_general", "procurement_officer"}),
     ("POST", "/watch/items/{item_id}/decision"): frozenset({"legal_admin"}),
     ("GET", "/dalila/sources"): frozenset({"dalila_admin"}),
@@ -272,6 +273,8 @@ LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("POST", "/assistant/conversations/reset"): _READ,
     ("POST", "/dalila/conversation"): "public",
     ("POST", "/dalila/conversation/resume"): "public",
+    ("POST", "/dalila/conversation/spoken"): "public",
+    ("POST", "/voice/visitor/transcribe"): "public",
     ("DELETE", "/dalila/conversation/{conversation_id}"): "public",
     ("POST", "/dalila/widget/ask"): "public",
     ("OPTIONS", "/dalila/widget/ask"): "public",
@@ -285,7 +288,7 @@ LITERAL_ROLE_ROUTES = [
 
 def test_literal_matrix_equals_policy():
     assert set(ROLES) == _ALL_BUSINESS | {"super_admin"}
-    assert len(LITERAL_MATRIX) == len(POLICY) == 99 + 5 + 1  # main (#30 conversation) + dalila map (#198) routes; dalila widget: its public health route and 4 public routes (POST and OPTIONS on 2 paths); dalila study: 1 public route
+    assert len(LITERAL_MATRIX) == len(POLICY) == 99 + 5 + 1 + 2 + 1  # main (#30, #198) + dalila widget (5) + voice push to talk (#61) + Dalila by voice (#34): 2 + dalila study (#42): 1 public route
     assert set(LITERAL_MATRIX) == set(POLICY)
     for key, expected in LITERAL_MATRIX.items():
         assert POLICY[key] == expected, key
