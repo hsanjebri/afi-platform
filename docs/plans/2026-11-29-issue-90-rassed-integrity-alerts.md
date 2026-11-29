@@ -141,8 +141,13 @@ sub-page of the alerts screen.**
    - `integrity_single_offer`: `competitive_natures: [ordinary, simplified, framework]`, `max_offers: 1`.
    - `integrity_abnormally_low_offer`: `min_ratio_to_estimate: 0.80` (an offer below 80 % of the estimate).
    The header comment is amended: the `integrity` section is the one place whose values are team recommendations,
-   labelled as such. `VALID_KINDS` gains `recommendation`; `_entries()` and `_rule_ids()` include the section so
-   `rule(id)`, `citation_state`, `catalogue_problems` and `rassed rules-status` see the three rules.
+   labelled as such. `VALID_KINDS` stays `("legal", "contractual", "internal")`: existing tests
+   (`proc_rules/tests/test_catalogue_shape.py:211-214`, `test_citations.py:275-281`, `test_confirm.py:358-362`)
+   deliberately treat `recommendation` on a deadline or a cited rule as a misspelling that fails closed, and that
+   stays true. Instead the `integrity` section has its own validation: `INTEGRITY_KINDS = ("internal",
+   "recommendation")`, no `citation` key allowed (an integrity entry with one is a problem, never a legal rule), and
+   every parameter present and numeric where the rule needs a number. `_entries()` and `_rule_ids()` include the
+   section so `rule(id)`, `citation_state`, `catalogue_problems` and `rassed rules-status` see the three rules.
 
 2. **Detectors** (`proc_rules/integrity.py`, exported by `proc_rules/contract.py`). Inputs are anonymous by
    construction: every input model has `model_config = ConfigDict(extra="forbid")` and no field for a bidder, an
@@ -156,8 +161,9 @@ sub-page of the alerts screen.**
      `abnormally_low_offer`), `threshold_name` (`article_50_min` | `article_50_max` | `max_offers` |
      `min_ratio_to_estimate`), `threshold_value: str`, `compared_value: str`, `category: str | None`,
      `members: list[IntegrityMember(ref, ref_kind, n, amount: str | None)]`, `estimate: str | None`,
-     `offer_source: str | None`, `article: str | None`, `version: str | None` (only when the threshold's legal rule
-     is active), `formula: str` (French sentence of the comparison). Amounts are decimal strings, never floats.
+     `offer_source: str | None`, `threshold_rule_id: str | None` (`"article_50_thresholds"` for split, None
+     otherwise), `article: str | None`, `version: str | None` (only when that legal rule is active), `formula: str`
+     (French sentence of the comparison). Amounts are decimal strings, never floats.
    - `IntegritySignal(rule_id, kind, status, source, flags, subject_id, n, ref_kind, due_hint: date | None,
      evidence: IntegrityEvidence)`.
    - `NotEvaluated(rule_id, subject_id, reason)` with reasons `rule_inactive`, `category_unknown`,
@@ -205,7 +211,8 @@ sub-page of the alerts screen.**
 4. **Integrity run** (`proc_contracts/integrity.py`). `integrity_run(as_of, repo) -> IntegrityRun(alerts:
    list[Alert], coverage: list[IntegrityCoverage])` builds the inputs from what the store holds and calls the three
    checks:
-   - split: every `PlanItem` with an estimate becomes an `IntegrityPurchase`; `estimate_ttc =
+   - split: every `PlanItem` becomes an `IntegrityPurchase` (a line with no estimate is passed with
+     `estimate_ttc = None` so the detector reports it `no_estimate`; none disappears from coverage); `estimate_ttc =
      Decimal(str(estimated_cost_kdt)) * 1000` with flag `estimate_basis_to_confirm` (the plan does not say TTC);
      `category` from `category_by_purchase_kind[purchase_kind(object)]` with `category_from_title = True` and flag
      `category_from_title`; `nature_key` = the connected component of `similarity(object_a, object_b) >=
@@ -228,6 +235,15 @@ sub-page of the alerts screen.**
    updated, resolved and seen again exactly like deadline rows, with their history and acknowledgement.
    `_resolution_note` gains an integrity branch ("Signal d'intégrité plus constaté : clos."). `AlertSyncReport` gains
    `integrity_active: int = 0` and `integrity_error: str | None = None`.
+   One addition the deadline path never needed: an integrity row whose level stays `reminder` can still change in
+   substance (a member joins a split group, the compared value moves, article 50 becomes cited). The sync compares
+   the stored `evidence` with the new one; when they differ it writes a system history row `evidence_changed`
+   (16 characters, fits `alert_history.action`), puts an `acknowledged` row back to `new`, and `notify_alerts`
+   treats `evidence_changed` as a trigger like `raised` (G7).
+6. **Read-time citation check.** `_current_view` (`service.py:649`) re-reads, for an integrity row whose evidence
+   names a `threshold_rule_id`, `rules.effective_status(threshold_rule_id)`; when it is not `active` (or the lookup
+   raises), the returned view drops `evidence.article` / `evidence.version`, sets `rule_status = "to_confirm"` and
+   adds the `to_confirm` flag, exactly as it already does for `legal_reference` (G8).
 
 Guarantees, each stated as a rule with the test that breaks if it is violated:
 
@@ -254,21 +270,38 @@ Guarantees, each stated as a rule with the test that breaks if it is violated:
   awardee or a title; adding one is rejected by `extra="forbid"`.
   Test: `test_integrity_rules.py::test_inputs_reject_bidder_and_title_fields`.
 - **G6, no model in the path.** No integrity code calls `inference`, an agent or the network; the integrity
-  route is read only. Test: `test_integrity_rules.py::test_integrity_module_imports_no_model` (static scan of
-  `proc_rules/integrity.py` and `proc_contracts/integrity.py` for `inference`, `agent`, `httpx`, `requests`).
+  route is read only. Tests: `proc_rules/tests/test_integrity_rules.py::test_integrity_module_imports_no_model`
+  (static scan of `proc_rules/integrity.py`) and `proc_contracts/tests/test_integrity_run.py::
+  test_integrity_builder_imports_no_model` (the same scan of `proc_contracts/integrity.py`, in the unit that creates
+  it), each for `inference`, `agent`, `httpx`, `requests`.
+- **G7, a changed signal is reviewed again.** When a stored integrity row's evidence changes, the sync writes one
+  `evidence_changed` history row, an acknowledged row returns to `new`, and the director general gets one new
+  Telegram message (G4 text, "mis à jour"); unchanged evidence writes nothing. Test:
+  `test_integrity_store.py::test_changed_evidence_reopens_and_renotifies`.
+- **G8, no stale citation.** A stored integrity row never shows an article or version that is not cited at read
+  time. Test: `test_integrity_store.py::test_article_dropped_when_article_50_confirmation_is_void`.
+- **G9, the two-role restriction holds on every route.** The integrity rows, their evidence and their history
+  (including acknowledgement notes) are readable only by `procurement_officer` and `director_general`:
+  `GET /alerts/integrity` by policy, and `GET /alerts/{alert_id}/history` by a check in the handler that answers
+  404 (not 403, so the row's existence is not confirmed) when the alert is of family `integrity` and the user holds
+  neither role. `/alerts/stored` and `/alerts` expose no `family` parameter. Test:
+  `app/tests/test_api_integrity.py::test_history_of_integrity_alert_hidden_from_other_roles`.
 
 Exposure: a new read-only route `GET /alerts/integrity` returns `IntegrityView(alerts: list[StoredAlert],
 coverage: list[IntegrityCoverage], as_of)` (stored integrity rows, unresolved first, plus the coverage computed now).
-Policy: `{"procurement_officer", "director_general"}`, the roles that may acknowledge; the wider `READ_TENDERS` set
-(which includes evaluation members) does not see estimates compared with amounts. Acknowledgement and history reuse
-the existing routes.
+Policy: `{"procurement_officer", "director_general"}` (`INTEGRITY_READERS`, defined in the `proc_contracts`
+contract so the handler can check it without importing `app`), the roles that may acknowledge; the wider
+`READ_TENDERS` set (which includes evaluation members) does not see estimates compared with amounts.
+Acknowledgement reuses the existing route (same two roles); history reuses the existing route with the G9 check.
 
 Screen: a sub-page `/[locale]/rassed/alerts/integrite` (it stays under the "Alertes" tab because
 `web/components/rassed-tabs.tsx` treats sub-paths as current), linked from the alerts page header. Each signal shows
 the rule name, its label (`ruleKind.recommendation`), "à confirmer" when flagged, the threshold and its value, the
 compared value, the members (plan line or lot number, amount), the basis flags, the sentence "Signal à examiner, pas
 une accusation ; aucune action automatique", and the acknowledge form. A coverage block lists, per rule, how many
-subjects were evaluated and why the others were not ("nombre d'offres non fourni", ...).
+subjects were evaluated and why the others were not ("nombre d'offres non fourni", ...). Acknowledging from this
+page returns to this page: the form posts a `register` field (`alerts` | `integrity`, any other value read as
+`alerts`, so no open redirect), and the action redirects accordingly.
 
 Rejected alternatives, one line each:
 - A separate integrity table and notifier: the issue and the dispatcher ask to reuse the alert store; a second store
@@ -280,31 +313,51 @@ Rejected alternatives, one line each:
 
 ## Work units
 
-### U1: integrity rules in the catalogue and in proc_rules
+### U1a: integrity section of the catalogue
 
 - **Module:** `platform/modules/proc_rules`, plus the catalogue
 - **Depends on:** none
 - **Files:** `data/rassed/rules/rules_draft.yaml`, `platform/modules/proc_rules/adapters/yaml_catalogue.py`,
-  `platform/modules/proc_rules/confirm.py`, `platform/modules/proc_rules/integrity.py` (new),
-  `platform/modules/proc_rules/contract.py`, `platform/modules/proc_rules/README.md`,
-  `platform/modules/proc_rules/tests/test_integrity_rules.py` (new),
-  `platform/modules/proc_rules/tests/test_integrity_catalogue.py` (new),
-  `platform/modules/proc_rules/tests/fixtures/integrity_flagged.yaml` (new),
-  `platform/modules/proc_rules/tests/fixtures/integrity_clean.yaml` (new).
+  `platform/modules/proc_rules/confirm.py`, `platform/modules/proc_rules/tests/test_integrity_catalogue.py` (new).
 - **Change:**
   - YAML: add the `integrity:` list as in Approach 1, after `committee_routing`. Amend the header comment (lines 1-3)
     to say the `integrity` section holds team recommendations, labelled `recommendation`, to be validated by AFI.
-  - `yaml_catalogue.py:31`: add `"recommendation"` to `VALID_KINDS`. `_entries()` (`:187`) also yields each entry of
-    `integrity` (non-legal). Add a property `integrity` returning `{id: entry}`.
+  - `yaml_catalogue.py`: leave `VALID_KINDS` (`:31`) unchanged. Add `INTEGRITY_KINDS = ("internal",
+    "recommendation")` and a property `integrity -> dict[str, dict]` (id to entry). `_entries()` (`:187`) also
+    yields each `integrity` entry as non-legal. `catalogue_problems` (`:230`) checks `integrity` entries against
+    `INTEGRITY_KINDS` instead of `VALID_KINDS` (message `"<id>: kind = ... is not one of internal,
+    recommendation"`), reports `"<id>: an integrity rule carries no citation"` when one has a `citation` key, and
+    reports a missing or non-numeric parameter (`min_members`, `same_nature_min_similarity`, `max_offers`,
+    `min_ratio_to_estimate`; ratio and similarity must be in (0, 1]).
   - `confirm.py:73` `_rule_ids`: append the integrity ids.
+- **Tests** (`test_integrity_catalogue.py`): the shipped catalogue has the three rules, each `kind ==
+  "recommendation"`, no `citation`, status `to_confirm`; `catalogue_problems(shipped) == []`;
+  `citation_state(id).status == "to_confirm"` for each; `list_rule_states()` lists the three ids; an integrity entry
+  with `kind: legal`, with a `citation`, with `min_ratio_to_estimate: 0` or `1.5`, or with `max_offers` missing is
+  each reported by `catalogue_problems`; a deadline with `kind: recommendation` is still reported exactly as
+  `test_catalogue_shape.py:214` expects (regression guard).
+- **Done when:** from `platform/`: `pytest modules/proc_rules app/tests/test_cli_rules.py
+  app/evaluation/tests/test_eval_committed_sets.py -rs` and `lint-imports` are green, with
+  `test_catalogue_shape.py`, `test_citations.py` and `test_confirm.py` unchanged.
+
+### U1b: integrity detectors in proc_rules
+
+- **Module:** `platform/modules/proc_rules`
+- **Depends on:** U1a (reads `cat.integrity`; statuses through `citation_state`)
+- **Files:** `platform/modules/proc_rules/integrity.py` (new), `platform/modules/proc_rules/contract.py`,
+  `platform/modules/proc_rules/README.md`, `platform/modules/proc_rules/tests/test_integrity_rules.py` (new),
+  `platform/modules/proc_rules/tests/fixtures/integrity_flagged.yaml` (new),
+  `platform/modules/proc_rules/tests/fixtures/integrity_clean.yaml` (new).
+- **Change:**
   - `integrity.py`: the models and the three checks of Approach 2, plus `integrity_parameters(cat)`. Use
     `procedure.article_50_check` for the sum, `procedure._amount` for Decimal validation, `citations.citation_state`
     for statuses. All formulas and French sentences are code. No I/O besides the catalogue.
   - `contract.py`: export `IntegrityPurchase`, `OfferCount`, `OfferAmounts`, `IntegrityMember`,
     `IntegrityEvidence`, `IntegritySignal`, `NotEvaluated`, `IntegrityCheck`, `split_purchase_check`,
     `single_offer_check`, `abnormally_low_offer_check`, `integrity_parameters`.
-  - README (French): a short "Signaux d'intégrité" section: what each rule compares, its label, that it is a
-    recommendation and never an accusation, and what degrades when data is missing.
+  - README (French): a "Signaux d'intégrité" section: what each rule compares, its label, that it is a
+    recommendation and never an accusation, what degrades when data is missing, and that a split signal moves to a
+    new row when its earliest member changes.
   - Fixtures: two YAML files headed "Données d'exemple (simulé), inventées : aucune donnée AFI", with
     `label: simulé` on every row. `integrity_flagged.yaml` holds one split group, one single-offer lot, one
     abnormally-low tender; `integrity_clean.yaml` holds the near misses (sum one unit below a threshold, two offers,
@@ -314,88 +367,112 @@ Rejected alternatives, one line each:
   - `test_flagged_sample_raises_one_signal_per_rule` and `test_clean_sample_raises_none` (the Done-when, from the
     fixtures), each asserting `evidence.threshold_name`, `threshold_value`, `compared_value` and the members.
   - Split boundaries with an invented `min`: two members whose sum is `min − 1` gives nothing; sum `min + 1` gives
-    a signal with `threshold_name == "article_50_min"`; sum exactly `min` with `bounds_inclusive: to_confirm` gives a signal flagged
-    `at_boundary_inclusivity_to_confirm`; with `bounds_inclusive.lower: false` confirmed in a test catalogue
-    (`invented_corpus` + confirmation), sum exactly `min` gives nothing; a purchase exactly at `min` is not a
-    member; one member alone (`min_members` 2) gives nothing; the same for `max`; a group crossing both gives one max
-    signal and no min signal when the members are the same.
+    a signal with `threshold_name == "article_50_min"`; sum exactly `min` with `bounds_inclusive: to_confirm` gives
+    a signal flagged `at_boundary_inclusivity_to_confirm`; with `bounds_inclusive.lower: false` confirmed in a test
+    catalogue (`invented_corpus` + confirmation), sum exactly `min` gives nothing; a purchase exactly at `min` is not
+    a member; one member alone (`min_members` 2) gives nothing; the same for `max`; a group crossing both gives one
+    max signal and no min signal when the members are the same.
   - Split grouping: different categories never group; different `nature_key` never group; `category` None gives
     `category_unknown`, `estimate_ttc` None gives `no_estimate`.
-  - Split status: with `article_50_thresholds` to_confirm the signal is `to_confirm` and `article` is None; with it
-    confirmed through the test corpus, `article == "50"` and the version is filled.
+  - Split status: with `article_50_thresholds` to_confirm the signal is `to_confirm`, `threshold_rule_id ==
+    "article_50_thresholds"` and `article` is None; with it confirmed through the test corpus, `article == "50"` and
+    the version is filled.
   - Single offer: 1 offer on `ordinary` gives a signal; 0 and 2 give nothing; None gives `offer_count_unknown`;
     nature `"other"` gives `not_competitive`; nature None gives `procedure_unknown`.
   - Abnormally low with ratio 0.80 and estimate 1000: offer 799.999 gives a signal, 800 gives nothing, 801 gives
     nothing; two offers below give one signal with the lowest as compared value and the count as input; no estimate
     gives `no_confirmed_estimate`; empty offers gives `no_offer_amount`.
   - `test_inactive_rule_evaluates_nothing` (each rule, status `inactive_until_afi_note` in a test catalogue).
-  - `test_inputs_reject_bidder_and_title_fields` (G5), `test_integrity_module_imports_no_model` (G6).
-  - `test_integrity_catalogue.py`: the shipped catalogue has the three rules, each `kind == "recommendation"`, no
-    `citation`, status `to_confirm`; `catalogue_problems(shipped) == []`; `rules.citation_state(id).status ==
-    "to_confirm"`; `list_rule_states()` lists the three ids.
-- **Done when:** from `platform/`: `pytest modules/proc_rules app/tests/test_cli_rules.py
-  app/evaluation/tests/test_eval_committed_sets.py -rs` and `lint-imports` are green.
+  - `test_inputs_reject_bidder_and_title_fields` (G5), `test_integrity_module_imports_no_model` (G6, scans
+    `proc_rules/integrity.py` only).
+- **Done when:** `pytest modules/proc_rules -rs` and `lint-imports` are green.
 
-### U2: integrity family in the alert model, store and Telegram text
+### U2a: integrity family in the alert model and store
 
 - **Module:** `platform/modules/proc_contracts`
-- **Depends on:** U1 (imports `IntegrityEvidence` from the `proc_rules` contract)
+- **Depends on:** U1b (imports `IntegrityEvidence` from the `proc_rules` contract)
 - **Files:** `platform/modules/proc_contracts/contract.py`, `platform/modules/proc_contracts/service.py`,
-  `platform/modules/proc_contracts/notify.py`, `platform/modules/proc_contracts/adapters/sql.py`,
+  `platform/modules/proc_contracts/adapters/sql.py`,
   `platform/modules/proc_contracts/migrations/proc_contracts_0006_integrity_alerts.py` (new),
   `platform/modules/proc_contracts/tests/test_integrity_store.py` (new),
-  `platform/modules/proc_contracts/tests/test_integrity_store_sql.py` (new),
-  `platform/modules/proc_contracts/tests/test_integrity_notify.py` (new).
+  `platform/modules/proc_contracts/tests/test_integrity_store_sql.py` (new).
 - **Change:**
   - `contract.py`: `AlertFamily = Literal["deadline", "integrity"]`; `family` and `evidence` on `Alert` and
-    `StoredAlert` (defaults keep every existing constructor valid); `IntegrityCoverage`, `IntegrityRun`,
-    `IntegrityView` models as in Approach 4 and Exposure; `AlertSyncReport.integrity_active`, `.integrity_error`;
-    `list_stored_alerts(..., family: AlertFamily = "deadline")`, `alerts_changed_on(as_of, family="deadline")`,
-    `list_alerts` unchanged (it only ever computes deadlines). Update the "One row per (lot, milestone)" docstring.
+    `StoredAlert` (defaults keep every existing constructor valid); `AlertAction` gains `"evidence_changed"`;
+    `AlertChange.action` gains `"evidence_changed"`; `INTEGRITY_READERS = frozenset({"procurement_officer",
+    "director_general"})`; `IntegrityCoverage`, `IntegrityRun`, `IntegrityView` models as in Approach 4 and
+    Exposure; `AlertSyncReport.integrity_active`, `.integrity_error`; `list_stored_alerts(..., family: AlertFamily =
+    "deadline")`, `alerts_changed_on(as_of, family="deadline")`; `list_alerts` unchanged (it only ever computes
+    deadlines). Update the "One row per (lot, milestone)" docstring.
   - `service.py`: add `"family", "evidence"` to `_ALERT_FIELDS` (`:534`); filter by family in
-    `list_stored_alerts` (`:675`) and `alerts_changed_on` (`:691`); in `sync_alerts` and `acknowledge_alert` skip
-    `bus.publish` for family `integrity` (G3) and count `published` for deadlines only; `_resolution_note` (`:548`)
-    integrity branch. `sync_alerts` takes an optional `extra: list[Alert] = ()` merged into the active set (U4 feeds
-    it); with `extra` empty, behaviour is unchanged.
+    `list_stored_alerts` (`:675`) and `alerts_changed_on` (`:691`); in `sync_alerts` (`:566`) and
+    `acknowledge_alert` skip `bus.publish` for family `integrity` (G3) and count `published` for deadlines only;
+    in `sync_alerts`, for a stored integrity row whose new `evidence` differs from the stored one, write a system
+    `evidence_changed` history row and set an `acknowledged` row back to `new` (G7); `_resolution_note` (`:548`)
+    integrity branch; `_current_view` (`:649`) integrity branch (G8, fail closed on exception); `sync_alerts` takes
+    an optional `extra: Sequence[Alert] = ()` merged into the active set and an optional
+    `keep_integrity: bool = False` that, when true, excludes every stored integrity row from update and resolution
+    (U4a uses it for G1). With both left at their defaults, deadline behaviour is unchanged. Add
+    `alert_family(alert_id, repo=None) -> AlertFamily` (raises `AlertNotFound`).
   - `adapters/sql.py:80-100`: columns `family` and `evidence`, `lot_id` String(32); read and write them
     (`evidence` through `IntegrityEvidence.model_validate` / `model_dump(mode="json")`).
   - Migration `proc_contracts_0006_integrity_alerts.py`: `revision = "proc_contracts_0006"`,
     `down_revision = "proc_contracts_0005"`; add the two columns, alter `lot_id` to String(32); downgrade reverses.
     No new table, so `kernel/tests/test_migrations_all.py` is unchanged.
-  - `notify.py:77`: when `alert.family == "integrity"`, build the G4 text instead (rule names in a French map
-    `INTEGRITY_FR`), never reading `evidence` or `message`.
 - **Tests:**
   - `test_integrity_store.py` (memory repo): an integrity `Alert` passed through `sync_alerts(extra=[...])` is stored
     with family and evidence; re-sync the next day with it gone resolves it with the integrity note; it comes back as
     `seen_again`; acknowledgement works; `test_default_reads_exclude_integrity` for `list_stored_alerts` and
     `alerts_changed_on`, and `family="integrity"` returns it; `test_integrity_rows_publish_no_event` (G3, with a
-    recording bus for raised, resolved, seen again and acknowledged); a sync with no `extra` writes exactly what it
-    wrote before (compare against a deadline-only run).
+    recording bus for raised, resolved, seen again and acknowledged);
+    `test_changed_evidence_reopens_and_renotifies` (G7: acknowledge, re-sync with one more member: one
+    `evidence_changed` row, status `new`, `alerts_changed_on(as_of, family="integrity")` returns it with action
+    `evidence_changed`; re-sync with identical evidence writes nothing);
+    `test_article_dropped_when_article_50_confirmation_is_void` (G8: a stored row with `article == "50"` reads back
+    without article and with `to_confirm` once `effective_status` is not active, and also when it raises);
+    `keep_integrity=True` leaves integrity rows byte-identical; a sync with no `extra` writes exactly what it wrote
+    before (compare against a deadline-only run).
   - `test_integrity_store_sql.py` (integration marker, `temporary_database` + `migrations.upgrade` as in
-    `test_stored_alerts_sql.py`): the round trip keeps `family`, `evidence` (decimal strings intact) and a 20-char
-    `lot_id`; a row written before the migration (inserted without `family`) reads as `deadline`.
-  - `test_integrity_notify.py` with `adapters/fake_notifier.py`: G4 (no amount, ratio, estimate, title, name;
-    contains "pas une accusation"; sent to `director_general` only); a deadline alert's text is byte-identical to
-    before.
+    `test_stored_alerts_sql.py`): the round trip keeps `family`, `evidence` (decimal strings intact), a 20-char
+    `lot_id` and an `evidence_changed` history row; a row written before the migration (inserted without `family`)
+    reads as `deadline`.
 - **Done when:** `pytest modules/proc_contracts app/tests/test_api.py app/tests/test_entry_points.py -rs` and
   `lint-imports` are green, with the database reachable.
+
+### U2b: Telegram text for integrity alerts
+
+- **Module:** `platform/modules/proc_contracts`
+- **Depends on:** U2a (`family`, `evidence_changed`)
+- **Files:** `platform/modules/proc_contracts/notify.py`,
+  `platform/modules/proc_contracts/tests/test_integrity_notify.py` (new).
+- **Change:** `notify.py:25` `TRIGGERS` gains `"evidence_changed"` (no deadline row ever has it). `alert_text`
+  (`:77`): when `alert.family == "integrity"`, build the G4 text instead (French map `INTEGRITY_FR` of the four
+  milestones; "mis à jour" in the title when the trigger is `evidence_changed`), never reading `evidence` or
+  `message`.
+- **Tests** (`test_integrity_notify.py`, with `adapters/fake_notifier.py` and the memory repo): G4 (the text holds
+  no amount, ratio, estimate, title or name of the fixture; contains "pas une accusation"; sent to
+  `director_general` only); one message on `raised`, one more on `evidence_changed`, none on a same-day rerun; a
+  deadline alert's text is byte-identical to before.
+- **Done when:** `pytest modules/proc_contracts/tests/test_integrity_notify.py modules/proc_contracts/tests/test_notify.py
+  -rs` and `lint-imports` are green.
 
 ### U3: build the integrity inputs from the store
 
 - **Module:** `platform/modules/proc_contracts`
-- **Depends on:** U1 (checks and models), U2 (`Alert.family`, `evidence`, `IntegrityRun`, `IntegrityCoverage`)
+- **Depends on:** U1b (checks and models), U2a (`Alert.family`, `evidence`, `IntegrityRun`, `IntegrityCoverage`)
 - **Files:** `platform/modules/proc_contracts/integrity.py` (new),
   `platform/modules/proc_contracts/tests/test_integrity_run.py` (new).
 - **Change:** `integrity_run(as_of: date, repo: Repository) -> IntegrityRun` as in Approach 4, turning each
   `IntegritySignal` into an `Alert` as in Approach 3. Reads only `repo.list_lots()`, `repo.list_plan()`,
-  `service.match_plan(repo)` and `plan_matching.purchase_kind` / `similarity`. Writes nothing. Sorted output
-  (milestone, n, subject id) so two runs give the same list.
+  `service.match_plan(repo)` (imported inside the function) and `plan_matching.purchase_kind` / `similarity`.
+  Writes nothing. Sorted output (milestone, n, subject id) so two runs give the same list. Every plan line is passed
+  to the split check, with or without an estimate.
 - **Tests** (memory repo, invented lots and plan lines built with `tests/helpers.lot` and `PlanItem(...)`):
   - three consultations of one kind with similar titles under an invented `min`, summing above it, give one
     `integrity_split_min` alert anchored on the earliest planned line, `lot_label == "Plan, ligne n"`,
     `flags` containing `category_from_title` and `estimate_basis_to_confirm`;
   - dissimilar titles (similarity below the floor) give none;
-  - a `supervision` line is counted `category_unknown`;
+  - a `supervision` line is counted `category_unknown`; a line with no estimate is counted `no_estimate`;
   - every opened lot is counted `offer_count_unknown` and no single-offer alert is raised;
   - a tender whose plan link is confirmed and whose signed lots sum below 80 % of the plan estimate gives one
     `integrity_low_offer` alert with `offer_source == "contract_amount"`; exactly 80 % gives none; a proposed (not
@@ -403,91 +480,121 @@ Rejected alternatives, one line each:
     gives `lot_unsuccessful`; a plan line linked to two tenders gives `estimate_shared`;
   - `test_alerts_never_carry_object_or_awardee`: no alert field or evidence value equals any lot `object`,
     `awardee` or plan `object` of the fixture;
-  - coverage counts match the reasons above; two runs return equal lists.
+  - `test_integrity_builder_imports_no_model` (G6 for this file);
+  - coverage counts match the reasons above (the sum of evaluated and not evaluated equals the number of subjects
+    passed in); two runs return equal lists.
 - **Done when:** `pytest modules/proc_contracts/tests/test_integrity_run.py -rs` and `lint-imports` are green.
 
-### U4: sync wiring, contract function and route
+### U4a: sync wiring and contract function
+
+- **Module:** `platform/modules/proc_contracts`
+- **Depends on:** U2a, U3
+- **Files:** `platform/modules/proc_contracts/service.py`, `platform/modules/proc_contracts/contract.py`,
+  `platform/modules/proc_contracts/tests/test_integrity_sync.py` (new).
+- **Change:**
+  - `service.sync_alerts`: import `integrity` inside the function body (it calls `service.match_plan`), call
+    `integrity.integrity_run(as_of, repo)` inside `try`; on success pass its alerts as `extra` and set
+    `integrity_active`; on exception set `integrity_error = type(e).__name__`, log it, and call with
+    `keep_integrity=True` (G1).
+  - `service.integrity_view(as_of, repo=None) -> IntegrityView`: stored integrity rows through `_current_view`
+    (unresolved first, then those resolved in the last 30 days) and the coverage from a fresh `integrity_run`.
+  - `contract.py`: `integrity_alerts(as_of: date | None = None) -> IntegrityView` and `alert_family(alert_id) ->
+    AlertFamily`, docstrings: read only, decides nothing, never sent to a model.
+- **Tests** (`test_integrity_sync.py`, memory repo): a full `sync_alerts` on invented data stores deadline and
+  integrity rows; `test_integrity_failure_leaves_deadlines_and_integrity_rows_untouched` (G1, monkeypatch
+  `integrity_run` to raise on day 2: day-2 deadline changes are applied, the day-1 integrity row is still `new` and
+  unchanged, `integrity_error == "RuntimeError"`); `test_morning_briefing_inputs_unchanged_by_integrity_rows` (G2:
+  `alerts_changed_on(as_of)` equals the deadline-only result); `integrity_alerts` returns the rows and a coverage
+  entry per rule.
+- **Done when:** `pytest modules/proc_contracts -rs` and `lint-imports` are green.
+
+### U4b: route and permission checks
 
 - **Module:** `platform/modules/proc_contracts`, `platform/app`
-- **Depends on:** U2, U3
-- **Files:** `platform/modules/proc_contracts/service.py`, `platform/modules/proc_contracts/contract.py`,
-  `platform/modules/proc_contracts/adapters/http.py`, `platform/modules/proc_contracts/README.md`,
-  `platform/app/access.py`, `platform/app/tests/test_access.py`,
-  `platform/modules/proc_contracts/tests/test_integrity_sync.py` (new),
-  `platform/app/tests/test_api_integrity.py` (new).
+- **Depends on:** U4a
+- **Files:** `platform/modules/proc_contracts/adapters/http.py`, `platform/app/access.py`,
+  `platform/app/tests/test_access.py`, `platform/app/tests/test_api_integrity.py` (new).
 - **Change:**
-  - `service.sync_alerts`: call `integrity.integrity_run(as_of, repo)` inside `try`; on success pass its alerts as
-    `extra` and set `integrity_active`; on exception set `integrity_error = type(e).__name__`, log it, and exclude
-    every stored integrity row from both update and resolution for that run (G1). `integrity.py` calls
-    `service.match_plan`, so import `integrity` inside the function body, not at the top of `service.py`.
-  - `service.integrity_view(as_of, repo=None) -> IntegrityView`: stored integrity rows (unresolved first, then
-    resolved of the last 30 days) and the coverage from a fresh `integrity_run`.
-  - `contract.py`: `integrity_alerts(as_of: date | None = None) -> IntegrityView`, docstring: read only, decides
-    nothing, never sent to a model.
   - `adapters/http.py`: `GET /alerts/integrity` with optional `as_of`, `response_model=IntegrityView`, declared
-    before any `/alerts/{alert_id}` GET route.
+    before any `/alerts/{alert_id}` GET route. `GET /alerts/{alert_id}/history` (`:145`) gains
+    `user: User = Depends(identity.current_user)` and answers 404 when `alert_family(alert_id) == "integrity"` and
+    the user holds no role of `INTEGRITY_READERS` (G9). No `family` query parameter on `/alerts/stored`.
   - `app/access.py`: `("GET", "/alerts/integrity"): frozenset({"procurement_officer", "director_general"})`.
   - `app/tests/test_access.py`: add the same entry to `LITERAL_MATRIX`, add the route to `BUSINESS_ROUTES`, and
-    change the count line (`:290`) by deriving it from the current file: append `+ 1  # integrity alerts` to the
-    sum as it reads in the worktree at that time (it reads `99 + 5 + 1 + 2` today; another merged PR may have moved
-    it).
-  - README (French): the integrity family, the route, G1 to G4.
-- **Tests:**
-  - `test_integrity_sync.py` (memory repo): a full `sync_alerts` on invented data stores deadline and integrity
-    rows; `test_integrity_failure_leaves_deadlines_and_integrity_rows_untouched` (G1, monkeypatch `integrity_run`
-    to raise on day 2: day-2 deadline changes are applied, the day-1 integrity row is still `new` and unchanged,
-    `integrity_error == "RuntimeError"`); `test_morning_briefing_inputs_unchanged_by_integrity_rows` (G2:
-    `alerts_changed_on(as_of)` equals the deadline-only result); `notify_alerts` after the sync sends the integrity
-    message once, and not again on a rerun the same day.
-  - `test_api_integrity.py`: `GET /alerts/integrity` as `director_general` returns alerts with evidence and
-    coverage; as `evaluation_member` it is 403; anonymous is 401; `GET /alerts/stored` still returns no integrity
-    row.
-- **Done when:** `pytest modules/proc_contracts app/tests/test_access.py app/tests/test_api_integrity.py
-  app/tests/test_api.py -rs` and `lint-imports` are green.
+    change the count line (`:290`) by deriving it from the current file: append `+ 1  # integrity alerts` to the sum
+    as it reads in the worktree at that time (it reads `99 + 5 + 1 + 2` today; another merged PR may have moved it).
+- **Tests** (`test_api_integrity.py`): `GET /alerts/integrity` as `director_general` returns alerts with evidence
+  and coverage; as `evaluation_member` it is 403; anonymous is 401;
+  `test_history_of_integrity_alert_hidden_from_other_roles` (G9: `evaluation_member` gets 404 on an integrity
+  alert's history and 200 on a deadline alert's history; `director_general` gets 200 on both); `GET /alerts/stored`
+  still returns no integrity row and ignores a `family=integrity` query string.
+- **Done when:** `pytest app/tests/test_access.py app/tests/test_api_integrity.py app/tests/test_api.py -rs` and
+  `lint-imports` are green.
 
-### U5: integrity screen in French and Arabic
+### U5a: web types, helpers and messages
 
 - **Module:** `web/`
-- **Depends on:** U2 (the JSON shape of `StoredAlert.family` / `evidence`, `IntegrityView`, `IntegrityCoverage`,
-  fixed in this plan); not on U4, because its tests use fixtures of that shape and do not call the API.
-- **Files:** `web/app/[locale]/(rassed)/rassed/alerts/integrite/page.tsx` (new), `web/lib/integrity.ts` (new),
-  `web/lib/alerts.ts`, `web/app/[locale]/(rassed)/rassed/alerts/page.tsx`,
-  `web/app/[locale]/(rassed)/rassed/alerts/actions.ts`, `web/messages/fr.json`, `web/messages/ar.json`,
+- **Depends on:** U2a (the JSON shape of `StoredAlert.family` / `evidence`, `IntegrityView`, `IntegrityCoverage`,
+  and `evidence_changed`, all fixed in this plan); its tests use fixtures of that shape and do not call the API.
+- **Files:** `web/lib/integrity.ts` (new), `web/lib/alerts.ts`, `web/messages/fr.json`, `web/messages/ar.json`,
   `web/tests/integrity.test.ts` (new).
 - **Change:**
-  - `lib/alerts.ts`: add `family: "deadline" | "integrity"` and `evidence: IntegrityEvidence | null` to
-    `StoredAlert`.
+  - `lib/alerts.ts`: add optional `family?: "deadline" | "integrity"` and `evidence?: IntegrityEvidence | null` to
+    `StoredAlert` (optional, so the existing typed fixture at `web/tests/alerts.test.ts:29` stays valid and an
+    absent field reads as a deadline); add `"evidence_changed"` to `ALERT_ACTIONS` (`:11`).
   - `lib/integrity.ts`: the `IntegrityEvidence`, `IntegrityMember`, `IntegrityCoverage`, `IntegrityView` types; pure
-    helpers `signalName(milestone)`, `thresholdLabel(name)`, `reasonLabel(reason)` returning message keys, and
-    `formatAmount(decimalString, locale)` that never goes through `Number` for the comparison text.
-  - `integrite/page.tsx`: server page fetching `apiGet<IntegrityView>("/alerts/integrity")`, rendering the rows and
-    the coverage block described in Approach "Screen", `ApiUnavailable` handled as the alerts page does, a 403
-    rendered as "réservé à la direction générale et aux agents des marchés". Reuse
-    `../acknowledge-form` unchanged.
-  - `alerts/page.tsx`: one link in the header to the integrity page.
-  - `alerts/actions.ts`: also revalidate the integrity page after an acknowledgement.
+    helpers `signalName(milestone)`, `thresholdLabel(name)`, `reasonLabel(reason)` returning message keys,
+    `formatAmount(decimalString, locale)` that never goes through `Number`, and `ackReturnHref(register, view,
+    level)` returning `/rassed/alerts/integrite` for `"integrity"` and `registerHref(view, level)` for anything
+    else.
   - Messages: a new `integrity` namespace in both files (title, lede, the "pas une accusation" sentence, the four
     signal names, the four threshold names, compared value, members, plan line / lot, every `NotEvaluated` reason,
-    every flag shown, coverage labels, the 403 text) and `alerts.integrityLink`. Arabic strings written in Arabic
+    every flag shown, coverage labels, the 404/403 text "réservé à la direction générale et aux agents des
+    marchés"), `alerts.integrityLink`, and `alerts.action.evidence_changed`. Arabic strings written in Arabic
     script.
-- **Tests** (`web/tests/integrity.test.ts`): every signal, threshold name, reason and flag the back end can emit
-  has a key in both `fr` and `ar` (lists copied from this plan's Approach); `formatAmount` keeps every digit of a
-  decimal string; a fixture view with one split and one low-offer signal renders their thresholds and members; no
-  rendered string contains a field named `awardee` or `object`. The existing `i18n.test.ts` parity tests stay green.
+- **Tests** (`web/tests/integrity.test.ts`): every signal, threshold name, reason and flag the back end can emit has
+  a key in both `fr` and `ar` (lists copied from this plan's Approach); `formatAmount` keeps every digit of a decimal
+  string; `ackReturnHref("integrity", ...)` is the integrity page and any other value (including `"//evil"`) is the
+  register. The existing `alerts.test.ts:238` loop now also requires `alerts.action.evidence_changed` in both
+  languages, and `i18n.test.ts` parity stays green.
+- **Done when:** in `web/`: `npm run typecheck` and `npm test` are green.
+
+### U5b: integrity page and acknowledgement flow
+
+- **Module:** `web/`
+- **Depends on:** U5a
+- **Files:** `web/app/[locale]/(rassed)/rassed/alerts/integrite/page.tsx` (new),
+  `web/app/[locale]/(rassed)/rassed/alerts/page.tsx`, `web/app/[locale]/(rassed)/rassed/alerts/actions.ts`,
+  `web/app/[locale]/(rassed)/rassed/alerts/acknowledge-form.tsx`, `web/tests/integrity-page.test.tsx` (new).
+- **Change:**
+  - `integrite/page.tsx`: server page fetching `apiGet<IntegrityView>("/alerts/integrity")`, rendering the rows and
+    the coverage block described in Approach "Screen", `ApiUnavailable` handled as the alerts page does, a 403
+    rendered with the `integrity` restricted text. Uses `AcknowledgeForm` with `register="integrity"`.
+  - `acknowledge-form.tsx`: optional prop `register?: "alerts" | "integrity"` (default `"alerts"`) posted as a
+    hidden field.
+  - `actions.ts` (`:23`): redirect to `ackReturnHref(form.get("register"), view, level)` plus `done=<id>`; the
+    deadline register's redirect is unchanged.
+  - `alerts/page.tsx`: one link in the header to the integrity page.
+- **Tests** (`integrity-page.test.tsx`): a fixture view with one split and one low-offer signal renders their
+  thresholds, compared values and members, the "pas une accusation" sentence and the coverage reasons, in `fr` and
+  in `ar` (`dir="rtl"` inherited); no rendered text contains a fixture `object` or `awardee` value; the
+  acknowledge form on this page posts `register=integrity`.
 - **Done when:** in `web/`: `npm run typecheck`, `npm test`, `npm run build` are green.
 
 ## Dispatch waves
 
 | Wave | Units | Why these can run together |
 | --- | --- | --- |
-| 1 | U1 | The contract every other unit imports |
-| 2 | U2 | Needs U1's `IntegrityEvidence`; owns `proc_contracts` contract, service, sql and notify |
-| 3 | U3, U5 | U3 needs U1 and U2 and only adds two new files; U5 needs only the JSON shape U2 fixed and touches only `web/` |
-| 4 | U4 | Needs U2 and U3; edits `service.py` and `contract.py` after U2 is done |
+| 1 | U1a, U5a | U1a is the catalogue; U5a needs only the shapes fixed in this plan; `data/`+`proc_rules` vs `web/` |
+| 2 | U1b, U5b | U1b needs U1a; U5b needs U5a; `proc_rules` vs `web/`, no shared file |
+| 3 | U2a | Needs U1b's `IntegrityEvidence`; owns `proc_contracts` contract, service and sql |
+| 4 | U2b, U3 | Both need U2a; `notify.py` + its test vs two new files; no shared file |
+| 5 | U4a | Needs U2a and U3; edits `service.py` and `contract.py` after U2a |
+| 6 | U4b | Needs U4a's `integrity_alerts` and `alert_family`; `http.py` and `app/` only |
 
 ## Test strategy
 
-- The spec (this plan's rule sentences and G1 to G6), the tests and the code are kept independent: every boundary
+- The spec (this plan's rule sentences and G1 to G9), the tests and the code are kept independent: every boundary
   test uses invented thresholds injected into a copy of the catalogue, so a change of a shipped value cannot make a
   boundary test pass by accident, and the Done-when tests read two labelled sample files rather than the code's own
   constants.
@@ -514,7 +621,10 @@ Rejected alternatives, one line each:
 - The integrity rule set to `inactive_until_afi_note` later: its stored rows resolve at the next sync with the
   integrity note, and coverage says `rule_inactive`.
 - The earliest member of a split group changes (a new earlier line): the old row resolves and a new row is raised
-  on the new anchor. Accepted and documented in the README.
+  on the new anchor. Accepted and documented in the `proc_rules` README.
+- A member joins an existing group without changing the anchor: `evidence_changed`, back to `new`, one new message
+  (G7).
+- The article 50 confirmation is voided between two syncs: the screen stops showing the article at once (G8).
 - A rename of a plan line's title: its group may change; the evidence shows the members, a person judges.
 
 ## Project rules
@@ -534,7 +644,7 @@ Rejected alternatives, one line each:
 - **Simulé.** The sample files are labelled "simulé"; real-data signals are not simulations and are not labelled
   so; they carry their basis flags instead (`category_from_title`, `estimate_basis_to_confirm`,
   `amount_basis_to_confirm`).
-- **Languages.** Every label on the new screen exists in `fr` and `ar` (U5 tests plus `i18n.test.ts`); the
+- **Languages.** Every label on the new screen exists in `fr` and `ar` (U5a and U5b tests plus `i18n.test.ts`); the
   Telegram text is French like the existing alert texts.
 - **Module boundaries.** `proc_contracts` reaches `proc_rules` only through `modules.proc_rules.contract`;
   `proc_rules` imports nothing from `proc_contracts`. `lint-imports` is in every unit's Done-when.
@@ -553,7 +663,12 @@ Rejected alternatives, one line each:
   #223 and #231 each add their own `proc_contracts_0006`; whichever merges after another renumbers its file and
   `down_revision` (a one-line change), and `ship-work` rebases before merge.
 - **Roles.** `GET /alerts/integrity`: `procurement_officer`, `director_general`; other signed-in roles get 403,
-  anonymous 401. Acknowledge keeps its policy (`access.py:80`).
+  anonymous 401. `GET /alerts/{alert_id}/history` stays `READ_TENDERS` by policy (`access.py:77`) but its handler
+  answers 404 on an integrity alert for any other role (G9). Acknowledge keeps its policy (`access.py:80`), which is
+  already the same two roles.
+- **History actions.** `AlertAction` gains `evidence_changed`; `notify.TRIGGERS` (`notify.py:25`, read by
+  `service.trigger_row` at `service.py:683-687`) gains it; the web `ALERT_ACTIONS` list (`web/lib/alerts.ts:11`) and
+  its message keys gain it. No deadline row ever carries it, and `insights` never sees it (no event, G3).
 - **Jobs.** The 07:00 `proc_contracts.daily_alerts` task (`worker.py:89-120`) now also computes integrity signals
   inside `sync_alerts`; `notify_alerts` sends their texts to `director_general` once per raise. No new job.
 - **CLI.** `rassed alerts --stored` stays deadline-only (G2); `rassed rules-status` lists the three new rules
@@ -589,7 +704,7 @@ Rejected alternatives, one line each:
 
 ## Verification
 
-1. Quality gates, from `platform/`: `lint-imports`; the pytest lines of U1 to U4. From `web/`:
+1. Quality gates, from `platform/`: `lint-imports`; the pytest lines of U1a to U4b. From `web/`:
    `npm run typecheck && npm test && npm run build`.
 2. Real path, with the local stack and AFI's data outside git: run the daily task (or `sync_alerts` from a shell),
    then open `/fr/rassed/alerts/integrite` as the director general: split signals on plan lines, abnormally-low
@@ -610,11 +725,42 @@ Rejected alternatives, one line each:
 
 ## Design review
 
-Filled in by the planner after the Codex audit and red team (`gpt-6.1-sol`, effort `max`), before anything is
-built.
+Round 1, Codex `gpt-6.1-sol` at effort `max`, on commit `d712003`.
 
-- **Audit verdict:**
-- **Red team verdict:**
+- **Audit verdict:** SOUND WITH FIXES (missing regression edits and a forward test dependency).
+- **Red team verdict:** SOUND WITH FIXES (the reused alert path missed changes of evidence and the permission check
+  on history).
 - **Raised and fixed:**
-- **Raised and rejected:**
-- **Could not be checked:**
+  - Audit, major: adding `recommendation` to `VALID_KINDS` breaks `test_catalogue_shape.py:211-224`,
+    `test_citations.py:275`, `test_confirm.py:358`. Fixed differently from editing those tests. They encode a real
+    rule: `recommendation` on a deadline or a cited rule is a misspelling that fails closed. `VALID_KINDS` now stays
+    as it is, and the `integrity` section gets its own `INTEGRITY_KINDS` plus a no-citation check (U1a), with a
+    regression test that the existing message is unchanged.
+  - Audit, major: U1's static scan covered `proc_contracts/integrity.py`, which U3 creates two waves later. The scan
+    is split, and each half lives in the unit that creates its file (U1b, U3).
+  - Audit, major: making `family` / `evidence` required in TypeScript breaks the typed fixture at
+    `web/tests/alerts.test.ts:29`. They are now optional fields; an absent field reads as a deadline (U5a).
+  - Audit, major: acknowledging from the integrity page redirected to the deadline register
+    (`alerts/actions.ts:23`). There is now a `register` hidden field and a whitelisted `ackReturnHref`, with tests
+    (U5a, U5b).
+  - Audit, major: four units exceeded the size limit. They are split into U1a/U1b, U2a/U2b, U4a/U4b and U5a/U5b, and
+    the waves are re-derived (six waves, no shared file inside a wave).
+  - Audit, minor: `proc_contracts/README.md` does not exist. It is dropped from the plan, so U4 has no README. The
+    documentation lives in the `proc_rules` README (U1b) and the contract docstrings, which avoids a clash with
+    PR #223, which creates that README.
+  - Red team, major: a changed split group kept its acknowledgement silently. Changed evidence now writes
+    `evidence_changed`, reopens the row and triggers one new message (G7, U2a and U2b).
+  - Red team, major: `GET /alerts/{alert_id}/history` exposed integrity history and notes to every `READ_TENDERS`
+    role. The handler now answers 404 for an integrity alert unless the user holds a role of `INTEGRITY_READERS`
+    (G9, U4b).
+  - Red team, major: the article and version inside stored evidence escaped the read-time citation check.
+    `_current_view` now re-checks `evidence.threshold_rule_id` and fails closed (G8, U2a).
+  - Red team, minor: plan lines without an estimate were dropped before the detector. Every line is now passed, and
+    a missing estimate is counted `no_estimate` (U3, with a coverage-sum test).
+- **Raised and rejected:** none.
+- **Could not be checked:** migration round trips, future test results, real AFI behaviour (grouping quality on the
+  real plan), live Telegram and screen behaviour. No unmerged PR content was relied on.
+- **Second round:** recommended, but narrow. The approach is unchanged. Three mechanisms are new since round 1 and
+  were never audited: the `evidence_changed` history action and trigger (G7), the per-handler 404 on history (G9),
+  and the separate kind validation for the `integrity` section. Each touches shared code (`AlertAction`,
+  `notify.TRIGGERS`, `catalogue_problems`, an existing route).
