@@ -1,4 +1,4 @@
-"""insights HTTP adapter: the Rassed dashboard, its phase 2 charts and the Dalila dashboard, one typed route each.
+"""insights HTTP adapter: the Rassed dashboard, its phase 2 charts, its forecast, ask the data and the Dalila dashboard.
 
 Roles are enforced by the API's permission table (app.access); the route reads the signed-in user from
 request.state.user only to decide whether risk figures may be served (RISK_READERS).
@@ -11,7 +11,8 @@ from modules.dalila_tools.contract import DataChanged, DataNotImported
 from modules.identity.contract import has_any_role
 from modules.insights import contract
 from modules.insights.contract import (
-    RISK_READERS, DalilaDashboard, DalilaPhaseTwoPayload, DashboardFilters, InsightsUnavailable, PhaseTwoCharts, RassedDashboard,
+    RISK_READERS, AskAnswer, AskRequest, DalilaDashboard, DalilaPhaseTwoPayload, DashboardFilters,
+    InsightsUnavailable, PhaseTwoCharts, RassedDashboard, ZoneForecasts,
 )
 
 router = APIRouter(tags=["insights"])
@@ -87,3 +88,35 @@ def get_dalila_phase_two(
         raise HTTPException(422, str(exc)) from None
     except InsightsUnavailable:
         raise HTTPException(503, {"reason": "summaries_unavailable"}) from None
+
+
+@router.get("/dashboard/rassed/forecast", response_model=ZoneForecasts)
+def get_rassed_forecast(
+    request: Request,
+    start: str | None = Query(None, max_length=_MAX),
+    end: str | None = Query(None, max_length=_MAX),
+    zone: str | None = Query(None, max_length=_MAX),
+    procedure: str | None = Query(None, max_length=_MAX),
+    directorate: str | None = Query(None, max_length=_MAX),
+) -> ZoneForecasts:
+    """Per-zone finish dates of the open lots, simulated; restricted readers get the status and no date."""
+    user = getattr(request.state, "user", None)
+    if user is None:
+        raise HTTPException(401, "Session requise.")
+    filters = DashboardFilters(start=start, end=end, zone=zone, procedure=procedure, directorate=directorate)
+    try:
+        return contract.rassed_forecast(filters, include_risk=has_any_role(user, RISK_READERS))
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+
+
+@router.post("/dashboard/rassed/ask", response_model=AskAnswer)
+def post_rassed_ask(request: Request, body: AskRequest) -> AskAnswer:
+    """Ask the data: a French or Arabic question, answered from a fixed metric list. The text is never logged."""
+    user = getattr(request.state, "user", None)
+    if user is None:
+        raise HTTPException(401, "Session requise.")
+    try:
+        return contract.ask_data(body.question, include_risk=has_any_role(user, RISK_READERS))
+    except ValueError:
+        raise HTTPException(422, "Question refusée.") from None

@@ -147,8 +147,10 @@ def _scan(segment: str, problems: set[str]) -> str:
     return "".join(ch for ch in segment if not _is_invisible(ch))
 
 
-def grounding_problems(text: str, facts: Sequence[Fact]) -> list[str]:
-    """Sorted unique problem kinds of a reply, `[]` when it is grounded."""
+def grounding_problems(text: str, facts: Sequence[Fact], language: str | None = None) -> list[str]:
+    """Sorted unique problem kinds of a reply, `[]` when it is grounded.
+
+    `language` is the reply language: German and Turkish number words are read for `de`/`tr` only."""
     text = unicodedata.normalize("NFC", text)
     displays: dict[str, Fact] = {}
     for fact in facts:
@@ -176,7 +178,7 @@ def grounding_problems(text: str, facts: Sequence[Fact]) -> list[str]:
     segments = [text[cuts[k]:cuts[k + 1]] for k in range(0, len(cuts), 2)]
     segments = [_scan(segment, problems) for segment in segments]
     for segment in segments:
-        problems.update(numerals.word_problems(segment))
+        problems.update(numerals.word_problems(segment, language))
 
     for k, (start, end, _) in enumerate(spans):
         after = _word_after(segments[k + 1])

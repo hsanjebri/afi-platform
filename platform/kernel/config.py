@@ -110,6 +110,14 @@ class InferenceSettings(BaseSettings):
     meter_flush_interval_s: float = Field(1.0, gt=0)
     meter_statement_timeout_ms: int = Field(2000, ge=1)
 
+    # Call recording (#21): on by default, in AFI's own database, redacted before storage.
+    recording_enabled: bool = True
+    recording_store: Literal["sql", "memory"] = "sql"
+    recording_queue_max: int = Field(10_000, ge=1)
+    recording_statement_timeout_ms: int = Field(2000, ge=1)
+    recording_retention_days: int = Field(30, ge=1)
+    replay_reports_dir: Path | None = None  # None = platform/reports/replay
+
     live_connect_s: float = Field(3, gt=0)
     live_read_s: float = Field(20, gt=0)
     live_attempt_s: float = Field(25, gt=0)

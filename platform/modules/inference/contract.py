@@ -20,9 +20,10 @@ import hashlib
 from collections.abc import Iterator
 from datetime import datetime
 from decimal import Decimal
+from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError, model_validator
 from pydantic_core import InitErrorDetails, PydanticCustomError
 
 from kernel.data_levels import (  # noqa: F401  (re-exported for callers)
@@ -300,6 +301,69 @@ class Speech(_PrivateModel):
     usage: CallUsage
 
 
+RecordingOperation = Literal["generate", "decide", "stream"]
+
+
+class Recording(_PrivateModel):
+    """One recorded, already-redacted call. Its texts never reach a repr, a log or a validation error."""
+
+    id: int
+    seq: int = Field(ge=1)  # == id, monotone
+    recorded_at: AwareDatetime
+    trace_id: str
+    task: TaskName
+    operation: RecordingOperation
+    level: DataLevel
+    model: str
+    request: list[Message] = Field(repr=False)  # already redacted
+    options: list[str] = Field(default_factory=list, repr=False)
+    max_tokens: int = Field(1024, ge=1)
+    temperature: float = Field(0.0, ge=0.0, le=2.0)
+    reply: str = Field(repr=False)  # pre-restoration, already redacted
+    usage: CallUsage
+
+
+class RecordingStats(BaseModel):
+    queued: int = Field(0, ge=0)
+    stored: int = Field(0, ge=0)
+    dropped: int = Field(0, ge=0)
+    reasons: dict[str, int] = Field(default_factory=dict)
+
+
+class ReplayOutcome(_PrivateModel):
+    """What one replay attempt produced; internal to the module, exposed for the tests."""
+
+    recording_id: int
+    chosen: str | None = None
+    reply: str = Field(default="", repr=False)
+    usage: CallUsage | None = None
+    error_kind: str | None = None
+
+
+class Comparison(BaseModel):
+    """Numbers only: no reply, no option, no prompt. Computed by code, never by a model."""
+
+    agreement: float = Field(ge=0.0, le=1.0)
+    similarity: float = Field(ge=0.0, le=1.0)
+    numbers_preserved: int = Field(ge=0)
+    numbers_expected: int = Field(ge=0)
+    cost_usd: float = Field(ge=0.0)
+    tokens: int = Field(ge=0)
+    latency_ms: int = Field(ge=0)
+    cost_known: bool
+    spend_unknown: int = Field(ge=0)
+    error_kind: str | None = None
+
+
+class ReplayReport(BaseModel):
+    seq: int = Field(ge=1)
+    recorded_at: AwareDatetime
+    registry_fingerprint: str  # sha256 of the registry in force before the change
+    candidate_registry_sha256: str  # sha256 of the file actually replayed
+    recordings: int = Field(ge=0)
+    rows: list[Comparison]
+
+
 class TaskSpec(BaseModel):
     """`pseudonymise` is off by default; when on, the text is pseudonymised before it leaves and
     the stream operation is refused."""
@@ -494,3 +558,47 @@ def health() -> ModuleHealth:
     """`ok` with counts and flags (never a URL or a key), or `down` with the failure's class name."""
     from modules.inference import service
     return service.health()
+
+
+def recordings(since: AwareDatetime | None = None, limit: int = 1000) -> list[Recording]:
+    """Recorded calls, newest first, already redacted. Never returns an unredacted text."""
+    from modules.inference import service
+    return service.recordings(since, limit)
+
+
+def purge_recordings(now: AwareDatetime | None = None) -> int:
+    """Delete recordings older than the retention window; returns how many rows went. Runs whatever
+    the recording setting, so retention never depends on capture being on."""
+    from modules.inference import service
+    return service.purge_recordings(now)
+
+
+def recording_stats() -> RecordingStats:
+    """Queue, stored and dropped counts, with the drop reason of every capture that never landed."""
+    from modules.inference import service
+    return service.recording_stats()
+
+
+def replay(ids: list[int] | None = None, registry_path: Path | None = None,
+           limit: int = 100) -> ReplayReport:
+    """Replay recordings against a candidate registry through the ordinary gate. Comparison is code."""
+    from modules.inference import service
+    return service.replay(ids, registry_path, limit)
+
+
+def save_report(report: ReplayReport) -> ReplayReport:
+    """Append a report to the sequence chain; a `seq` other than the next one is refused."""
+    from modules.inference import reports
+    return reports.save_report(report)
+
+
+def reports() -> list[ReplayReport]:
+    """The report chain, in sequence order."""
+    from modules.inference import reports
+    return reports.read_reports()
+
+
+def last_report_for(sha256: str) -> ReplayReport | None:
+    """The highest-sequence report whose candidate registry digest is `sha256`."""
+    from modules.inference import reports
+    return reports.last_report_for(sha256)

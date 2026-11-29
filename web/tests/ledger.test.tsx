@@ -5,7 +5,6 @@ import { createTranslator } from "next-intl";
 import { describe, expect, it } from "vitest";
 
 import { Ledger } from "@/components/rassed/ledger";
-import type { AppLocale } from "@/i18n/routing";
 import { formatNumber } from "@/lib/format";
 import type { Summary } from "@/lib/rassed-dashboard";
 
@@ -20,7 +19,7 @@ const summary: Summary = {
   risk_not_computed: null,
 };
 
-function render(locale: AppLocale, value: Summary) {
+function render(locale: "fr" | "ar", value: Summary) {
   const messages = JSON.parse(readFileSync(join(__dirname, "..", "messages", `${locale}.json`), "utf8"));
   const t = createTranslator({ locale, messages, namespace: "charts" });
   const tDashboard = createTranslator({ locale, messages, namespace: "dashboard" });

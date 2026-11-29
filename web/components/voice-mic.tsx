@@ -3,10 +3,12 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { ConsoleIcon } from "./console-icons";
-import type { VoiceTransport } from "./voice-dock";
+import type { VoiceTransport } from "@/lib/voice-transport";
+import { VOICE_CONSENT_KEY, grantVoiceConsent, hasVoiceConsent } from "@/lib/voice-consent";
 
-export const VOICE_CONSENT_KEY = "afi_voice_consent";
+export { VOICE_CONSENT_KEY };
 
+export type MicPhase = Phase;
 type Phase = "idle" | "consent" | "listening" | "thinking" | "not_wired" | "empty";
 
 /**
@@ -18,10 +20,13 @@ export function VoiceMic({
   onTranscript,
   transport = null,
   disabled = false,
+  onPhase,
 }: {
   onTranscript: (text: string) => void;
   transport?: VoiceTransport | null;
   disabled?: boolean;
+  /** Told each time the mic changes phase (listening, thinking…), for a screen that reacts to it. */
+  onPhase?: (phase: MicPhase) => void;
 }) {
   const t = useTranslations("voice");
   const [phase, setPhase] = useState<Phase>("idle");
@@ -29,8 +34,12 @@ export function VoiceMic({
   const holding = useRef(false);
 
   useEffect(() => {
-    setConsent(sessionStorage.getItem(VOICE_CONSENT_KEY) === "granted");
+    setConsent(hasVoiceConsent(sessionStorage));
   }, []);
+
+  useEffect(() => {
+    onPhase?.(phase);
+  }, [phase, onPhase]);
 
   useEffect(() => {
     if (phase !== "not_wired" && phase !== "empty") return;
@@ -39,7 +48,7 @@ export function VoiceMic({
   }, [phase]);
 
   function accept() {
-    sessionStorage.setItem(VOICE_CONSENT_KEY, "granted");
+    grantVoiceConsent(sessionStorage);
     setConsent(true);
     setPhase("idle");
   }

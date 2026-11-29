@@ -4,6 +4,7 @@ import {
   applyReply,
   buildRequest,
   buildResume,
+  conversationLanguage,
   CONVERSATION_ID_PATTERN,
   DEVICE_ID_PATTERN,
   DEVICE_STORAGE_KEY,
@@ -11,10 +12,12 @@ import {
   forgotten,
   isReply,
   keptConversation,
+  LANGUAGES,
   labelOf,
   newDeviceId,
   rememberConversation,
   TEXT_MAX,
+  type ChoiceOption,
   type Reply,
 } from "@/lib/dalila-conversation";
 
@@ -31,8 +34,9 @@ const REPLY: Reply = {
   conversation_id: "0123456789abcdef0123456789abcdef",
   step: "ranked",
   text: "Voici les lots.",
+  language: "fr",
   tags: [{ kind: "ZONE", ref: 1 }],
-  choices: [{ key: "lot:1001", labels: { fr: "Lot 1001", ar: "القسط 1001" }, value: 1001 }],
+  choices: [{ key: "lot:1001", labels: { fr: "Lot 1001", ar: "القسط 1001", en: "Lot 1001", de: "Grundstück 1001", tr: "Parsel 1001" }, value: 1001 }],
   ranked: [
     {
       rank: 1,
@@ -165,6 +169,15 @@ describe("the screen reducer", () => {
     expect(next.reply).toEqual(REPLY);
   });
 
+  it("applyReply_accepts_sector_step", () => {
+    const next = applyReply(
+      { conversationId: null, step: "zone", reply: null },
+      { ...REPLY, step: "sector", outcome: "question" },
+    );
+    expect(next.step).toBe("sector");
+    expect(next.conversationId).toBe(REPLY.conversation_id);
+  });
+
   it("resets on a forgotten conversation", () => {
     const next = forgotten();
     expect(next.conversationId).toBeNull();
@@ -185,6 +198,34 @@ describe("the reply shape", () => {
     const [option] = REPLY.choices;
     expect(labelOf(option, "fr")).toBe("Lot 1001");
     expect(labelOf(option, "ar")).toBe("القسط 1001");
+    expect(labelOf(option, "en")).toBe("Lot 1001");
+    expect(labelOf(option, "de")).toBe("Grundstück 1001");
+    expect(labelOf(option, "tr")).toBe("Parsel 1001");
+  });
+
+  it("falls back from the language to French, then Arabic, then the first label", () => {
+    const partial = (labels: Record<string, string>) => ({ key: "zone:1", labels, value: 1 }) as unknown as ChoiceOption;
+    expect(labelOf(partial({ fr: "Zone du port", ar: "منطقة" }), "de")).toBe("Zone du port");
+    expect(labelOf(partial({ fr: " ", ar: "منطقة" }), "tr")).toBe("منطقة");
+    expect(labelOf(partial({ en: "Port zone" }), "tr")).toBe("Port zone");
+    expect(labelOf(partial({ de: " ", fr: "" }), "de")).toBe("");
+  });
+
+  it("maps every screen locale to a conversation language, French when unknown", () => {
+    for (const locale of ["fr", "ar", "en", "de", "tr"]) expect(conversationLanguage(locale)).toBe(locale);
+    for (const locale of ["ja", "", "FR", "en-US", "constructor"]) expect(conversationLanguage(locale)).toBe("fr");
+    expect([...LANGUAGES]).toEqual(["fr", "ar", "en", "de", "tr"]);
+  });
+
+  it("builds a request in en, de and tr", () => {
+    for (const language of ["en", "de", "tr"] as const) {
+      expect(buildRequest({ deviceId: "d".repeat(16), conversationId: null, language, text: "5000" })?.language).toBe(
+        language,
+      );
+      expect(buildResume({ deviceId: "d".repeat(16), conversationId: REPLY.conversation_id, language })?.language).toBe(
+        language,
+      );
+    }
   });
 
   it("names the conversation pattern the API uses", () => {

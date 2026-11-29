@@ -387,7 +387,7 @@ def test_language_argument_of_is_number_word():
     assert not is_number_word("ثلاثة", "fr")
     assert is_number_word("wahed", "arabizi") and not is_number_word("wahed", "fr")
     with pytest.raises(ValueError):
-        is_number_word("trois", "de")
+        is_number_word("trois", "ja")
 
 
 # ------------------------------------------------------------ rulings of the spec audit

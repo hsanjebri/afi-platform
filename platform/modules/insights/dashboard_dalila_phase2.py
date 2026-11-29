@@ -8,7 +8,7 @@ from collections.abc import Sequence
 from datetime import date
 from typing import get_args
 
-from modules.dalila_conversation.contract import LANGUAGES, Step
+from modules.dalila_conversation.contract import Step
 from modules.insights.contract import (
     BreakdownRow, ChannelCode, DalilaChannelCell, DalilaChannelView, DalilaIncentiveView, DalilaJourneyStep,
     DalilaLanguageCell, DalilaPhaseTwoPayload,
@@ -16,7 +16,11 @@ from modules.insights.contract import (
 
 TURN_COMPLETED = "dalila_conversation.turn_completed"
 STEP_ORDER: tuple[str, ...] = get_args(Step)
+OPTIONAL_STEPS: tuple[str, ...] = ("sector",)
 CHANNELS: tuple[str, ...] = get_args(ChannelCode)
+# the languages this view publishes (`DalilaLanguageCell.language`); the conversation speaks more (en/de/tr, #268),
+# those cells are dropped here rather than failing the cell model, until the view and its labels are widened
+VIEW_LANGUAGES: tuple[str, ...] = get_args(DalilaLanguageCell.model_fields["language"].annotation)
 
 
 def _turns(rows: Sequence[BreakdownRow], dimension: str) -> list[BreakdownRow]:
@@ -25,12 +29,13 @@ def _turns(rows: Sequence[BreakdownRow], dimension: str) -> list[BreakdownRow]:
 
 def build_journey(rows: Sequence[BreakdownRow]) -> list[DalilaJourneyStep]:
     """Sessions that reached each step, per day. Continuation = this step / the previous step of the same day,
-    None for the first step or when either cell is not released."""
+    None for the first step or when either cell is not released. R7: an optional step (OPTIONAL_STEPS) is never the
+    previous step of another, so the zone continuation stays against the governorate with or without a sector."""
     cells = {(r.day, r.value): r for r in _turns(rows, "step") if r.value in STEP_ORDER}
     out: list[DalilaJourneyStep] = []
     for (day, step), r in sorted(cells.items(), key=lambda kv: (kv[0][0], STEP_ORDER.index(kv[0][1]))):
-        index = STEP_ORDER.index(step)
-        previous = cells.get((day, STEP_ORDER[index - 1])) if index > 0 else None
+        earlier = [s for s in STEP_ORDER[:STEP_ORDER.index(step)] if s not in OPTIONAL_STEPS]
+        previous = cells.get((day, earlier[-1])) if earlier else None
         rate = r.n_sessions / previous.n_sessions if previous is not None else None
         out.append(DalilaJourneyStep(step=step, day=day, n_events=r.n_events, n_sessions=r.n_sessions,  # type: ignore[arg-type]
                                      continuation=rate))
@@ -40,7 +45,7 @@ def build_journey(rows: Sequence[BreakdownRow]) -> list[DalilaJourneyStep]:
 def build_language(rows: Sequence[BreakdownRow]) -> list[DalilaLanguageCell]:
     return [
         DalilaLanguageCell(language=r.value, day=r.day, n_events=r.n_events, n_sessions=r.n_sessions)  # type: ignore[arg-type]
-        for r in sorted(_turns(rows, "language"), key=lambda r: (r.day, r.value)) if r.value in LANGUAGES
+        for r in sorted(_turns(rows, "language"), key=lambda r: (r.day, r.value)) if r.value in VIEW_LANGUAGES
     ]
 
 

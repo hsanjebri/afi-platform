@@ -4,10 +4,12 @@ reply is spoken in Dalila's voice.
 Everything here is code. The transcript is matched against the labels of the buttons offered at the current step
 (`match_choice`): speech recognition misspells names ("Sidi Salehem" for Sidi Salem), so a window of words as
 long as the label is compared with it (similarity at least `MATCH_THRESHOLD`; the digits of a label must be said
-exactly). One clear best button is that button; none, or two within `MATCH_MARGIN`, and the words go in as the typed surface, which the
+exactly; a lot button is also met by its bare number, « A1 » for « Lot A1 »). One clear best button is that button; none, or two within `MATCH_MARGIN`, and the words go in as the typed surface, which the
 turn reads as it reads typed text (`parse.read_area` at the area step, `restate` elsewhere). The reply is the
 turn's own reply, spoken through the voice module at level `public` (the screen shows it to anyone) with the
-`dalila` voices; a refused or failed synthesis leaves the reply as text, never an error.
+`dalila` voices in the language of the reply (`ConverseReply.language`); a language with no configured voice (German,
+Turkish) gives no audio, never a voice of another language; a refused or failed synthesis leaves the reply as text,
+never an error.
 """
 import base64
 import logging
@@ -65,16 +67,24 @@ def _score(said_words: list[str], form: str) -> float:
     return best
 
 
+def _option_forms(choice: ChoiceOption) -> set[str]:
+    """Every form a button answers to: its labels, and for a lot button the last word of each label (its number)."""
+    forms = {form for label in choice.labels.values() for form in _forms(label)}
+    if choice.key.startswith("lot:"):
+        forms |= {form for label in choice.labels.values() for form in _forms(label.split()[-1])}
+    return forms
+
+
 def match_choice(transcript: str, choices: list[ChoiceOption]) -> str | None:
     """The key of the one offered button whose label (French or Arabic) the transcript says; None when no button
     reaches `MATCH_THRESHOLD`, or when the runner-up is within `MATCH_MARGIN` of the best. The restart button is
-    never chosen by voice."""
+    never chosen by voice. A lot button is also met by its bare number (« A1 » or « 05 » for « Lot A1 »)."""
     said_words = normalise(transcript).split()
     if not said_words:
         return None
     scores = sorted(
-        ((max((_score(said_words, form) for label in c.labels.values() for form in _forms(label)), default=0.0),
-          c.key) for c in choices if c.key != RESTART_KEY),
+        ((max((_score(said_words, form) for form in _option_forms(c)), default=0.0), c.key)
+         for c in choices if c.key != RESTART_KEY),
         reverse=True)
     if not scores or scores[0][0] < MATCH_THRESHOLD:
         return None
@@ -83,17 +93,12 @@ def match_choice(transcript: str, choices: list[ChoiceOption]) -> str | None:
     return scores[0][1]
 
 
-def reply_language(text: str) -> str:
-    """`ar` when the reply is written in Arabic script, else `fr` (Dalila writes only these two)."""
-    return "ar" if _ARABIC.search(text) else "fr"
-
-
 def _speak(reply: ConverseReply) -> tuple[str | None, str | None]:
     text = reply.text.strip()
     if not text or len(text) > voice.get_voice_settings().max_reply_chars:
         return None, None
     try:
-        audio = voice.synthesize(text, reply_language(text), level="public", product="dalila")  # type: ignore[arg-type]
+        audio = voice.synthesize(text, reply.language, level="public", product="dalila")
     except Exception as error:  # a refused or failed synthesis keeps the text reply
         log.warning("spoken reply not synthesised error=%s", type(error).__name__)
         return None, None

@@ -3,12 +3,13 @@
  * labelling only: levels, due dates and statuses come from the API, never from here.
  */
 import { LEVELS, RULE_KINDS, type AlertLevel } from "./dashboard";
+import type { IntegrityEvidence } from "./integrity";
 import type { Role } from "./roles";
 
 export const ALERT_STATUSES = ["new", "acknowledged", "resolved"] as const;
 export type AlertStatus = (typeof ALERT_STATUSES)[number];
 
-export const ALERT_ACTIONS = ["raised", "level_changed", "seen_again", "acknowledged", "resolved"] as const;
+export const ALERT_ACTIONS = ["raised", "level_changed", "seen_again", "acknowledged", "resolved", "evidence_changed"] as const;
 export type AlertAction = (typeof ALERT_ACTIONS)[number];
 
 /** The two views of the register: alerts still open (new or acknowledged) and closed ones. */
@@ -46,6 +47,9 @@ export interface StoredAlert {
   audience: string[];
   flags: string[];
   legal_reference: LegalReference | null;
+  /** Absent reads as a deadline. */
+  family?: "deadline" | "integrity";
+  evidence?: IntegrityEvidence | null;
   status: AlertStatus;
   first_raised_at: string;
   last_seen_at: string;

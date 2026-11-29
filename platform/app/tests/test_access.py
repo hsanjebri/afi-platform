@@ -24,9 +24,10 @@ from modules.identity.testing import (
 
 BUSINESS_ROUTES = [
     ("GET", "/tenders"), ("GET", "/alerts"), ("GET", "/tenders/{n}/alerts"), ("GET", "/alerts/stored"),
-    ("GET", "/alerts/{alert_id}/history"), ("POST", "/lots/{lot_id}/events"), ("GET", "/lots/{lot_id}/events"),
+    ("GET", "/alerts/integrity"), ("GET", "/alerts/{alert_id}/history"), ("POST", "/lots/{lot_id}/events"), ("GET", "/lots/{lot_id}/events"),
     ("POST", "/alerts/{alert_id}/acknowledge"), ("GET", "/tenders/{n}/risk"), ("POST", "/or/schedule"),
-    ("POST", "/or/what-if"), ("GET", "/or/backtest"), ("GET", "/tenders/{n}/save"), ("GET", "/or/save"),
+    ("POST", "/or/what-if"), ("POST", "/or/plan-schedule"), ("POST", "/or/assignments"), ("POST", "/or/payment-schedule"),
+    ("GET", "/or/backtest"), ("GET", "/tenders/{n}/save"), ("GET", "/or/save"),
     ("GET", "/rules/penalty"), ("PUT", "/tenders/{n}/location"), ("GET", "/tenders/{n}/location/history"),
     ("GET", "/plan/matching"), ("PUT", "/tenders/{n}/plan-link"), ("GET", "/tenders/{n}/plan-link/history"),
     ("POST", "/lots/{lot_id}/record/entries"), ("GET", "/lots/{lot_id}/record/entries"), ("GET", "/lots/{lot_id}/record"),
@@ -51,7 +52,8 @@ EXECUTION_ROUTES = [
 LEGAL_ROUTES = [
     ("GET", "/legal/texts"), ("GET", "/legal/texts/{text_id}/articles/{article}"), ("GET", "/legal/search"),
 ]
-ASSISTANT_ROUTES = [("POST", "/assistant/briefing"), ("POST", "/voice/transcribe")]
+ASSISTANT_ROUTES = [("POST", "/assistant/briefing"), ("POST", "/voice/transcribe"),
+                    ("GET", "/assistant/morning-briefing"), ("GET", "/assistant/morning-briefing/audio")]
 WATCH_ROUTES = [("GET", "/watch/items"), ("POST", "/watch/items/{item_id}/decision")]
 DALILA_SOURCES_ROUTES = [
     ("GET", "/dalila/sources"), ("GET", "/dalila/sources/runs"), ("GET", "/dalila/sources/documents"),
@@ -69,7 +71,8 @@ DALILA_MAP_ROUTES = [
 ]
 DALILA_INSIGHT_ROUTES = [("GET", "/dashboard/dalila"), ("GET", "/dashboard/dalila/phase-two")]
 SAMPLE_PARAMS = {"n": "1", "lot_id": "1.1", "alert_id": "abc", "event_id": "abc", "draft_id": "999", "ref": "S-404",
-                 "text_id": "fictif-x", "article": "1", "item_id": "999", "document_id": "999", "zone_code": "999"}
+                 "text_id": "fictif-x", "article": "1", "item_id": "999", "document_id": "999", "zone_code": "999",
+                 "module": "proc_or"}
 GUARDED = sorted(key for key, rule in POLICY.items() if rule != PUBLIC)
 NON_PUBLIC_NON_ADMIN = [key for key in GUARDED if key[1] not in ("/auth/me", "/auth/logout")]
 
@@ -246,7 +249,7 @@ _HEALTH = ("inference", "language", "voice", "retrieval", "guards", "identity", 
            "proc_importers", "proc_rules", "proc_legal", "proc_contracts", "proc_or", "proc_drafts",
            "proc_execution", "proc_assistant", "dalila_data", "proc_watch", "dalila_sources",
            "dalila_activities", "dalila_ontology", "dalila_semantic", "dalila_conversation",
-           "dalila_widget")
+           "dalila_widget", "admin_console")
 LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("GET", "/"): "public",
     ("GET", "/health"): "public",
@@ -273,6 +276,9 @@ LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("GET", "/auth/me"): "any_session",
     ("POST", "/auth/logout"): "any_session",
     ("POST", "/admin/invitations"): frozenset({"super_admin"}),
+    ("GET", "/admin/modules"): frozenset({"super_admin"}),
+    ("GET", "/admin/modules/{module}"): frozenset({"super_admin"}),
+    ("PUT", "/admin/modules/{module}/log-level"): frozenset({"super_admin"}),
     ("GET", "/inference/costs"): frozenset({"super_admin", "director_general"}),
     ("GET", "/admin/sign-ins"): frozenset({"super_admin"}),
     ("GET", "/tenders"): _READ,
@@ -284,6 +290,7 @@ LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("GET", "/alerts"): _READ,
     ("GET", "/tenders/{n}/alerts"): _READ,
     ("GET", "/alerts/stored"): _READ,
+    ("GET", "/alerts/integrity"): frozenset({"procurement_officer", "director_general"}),
     ("GET", "/alerts/{alert_id}/history"): _READ,
     ("GET", "/lots/{lot_id}/events"): _READ,
     ("POST", "/lots/{lot_id}/events"): frozenset({"procurement_officer", "committee_secretariat"}),
@@ -294,6 +301,9 @@ LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("GET", "/tenders/{n}/risk"): _PLAN,
     ("POST", "/or/schedule"): _PLAN,
     ("POST", "/or/what-if"): _PLAN,
+    ("POST", "/or/plan-schedule"): _PLAN,
+    ("POST", "/or/assignments"): _PLAN,
+    ("POST", "/or/payment-schedule"): _PLAN,
     ("GET", "/or/backtest"): _PLAN,
     ("GET", "/tenders/{n}/save"): _PLAN,
     ("GET", "/or/save"): _PLAN,
@@ -325,8 +335,12 @@ LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("GET", "/dashboard/dalila"): frozenset({"dalila_admin", "afi_agent"}),
     ("GET", "/dashboard/dalila/phase-two"): frozenset({"dalila_admin", "afi_agent"}),
     ("GET", "/dashboard/rassed/phase-two"): _READ,
+    ("GET", "/dashboard/rassed/forecast"): _READ,
+    ("POST", "/dashboard/rassed/ask"): _READ,
     ("POST", "/assistant/briefing"): _READ,
     ("POST", "/voice/transcribe"): _READ,
+    ("GET", "/assistant/morning-briefing"): {"director_general"},
+    ("GET", "/assistant/morning-briefing/audio"): {"director_general"},
     ("GET", "/watch/items"): frozenset({"legal_admin", "director_general", "procurement_officer"}),
     ("POST", "/watch/items/{item_id}/decision"): frozenset({"legal_admin"}),
     ("GET", "/dalila/sources"): frozenset({"dalila_admin"}),
@@ -341,8 +355,13 @@ LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("POST", "/dalila/conversation/spoken"): "public",
     ("POST", "/voice/visitor/transcribe"): "public",
     ("DELETE", "/dalila/conversation/{conversation_id}"): "public",
+    ("POST", "/dalila/assistant"): "public",
+    ("POST", "/dalila/assistant/spoken"): "public",
+    ("DELETE", "/dalila/assistant/{conversation_id}"): "public",
     ("POST", "/dalila/widget/ask"): "public",
     ("OPTIONS", "/dalila/widget/ask"): "public",
+    ("POST", "/dalila/widget/spoken"): "public",
+    ("OPTIONS", "/dalila/widget/spoken"): "public",
     ("POST", "/carte/chatbot"): "public",
     ("OPTIONS", "/carte/chatbot"): "public",
     ("POST", "/voice/turns"): frozenset({"director_general"}),

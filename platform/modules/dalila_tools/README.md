@@ -83,6 +83,11 @@ dans l'issue #132 (« Dalila : catalogue des incitations et qualifications à pa
   condition hors vocabulaire est refusée au chargement. Le secteur du profil est ramené en NFC, sans espaces de
   bord, en minuscules ; hors vocabulaire il vaut « inconnu » et l'entrée est `undetermined`, jamais
   `does_not_apply`, pour tous les opérateurs (y compris `ne` et `not_in`).
+  Chaque slug porte ses deux libellés (`sector_labels:`, `fr` et `ar`, 1 à 60 caractères après suppression des
+  espaces de bord) et fait au plus 32 caractères ; `other` et `not_asked` sont réservés. Le catalogue refuse un slug
+  sans libellés et un libellé sans slug. La conversation propose ces libellés en boutons
+  (`contract.incentive_sector_options()`) dès que la liste est écrite (#287) ; tant qu'elle est vide, aucune
+  question de secteur n'est posée.
 - **Les montants sont en dinars tunisiens** : `amount_unit: TND` est obligatoire dès qu'une condition porte sur
   `project.investment_amount`, et le profil refuse tout montant, nombre d'emplois ou surface négatif. Un seuil écrit en
   milliers ou en millions dans le texte se convertit en dinars dans le catalogue, la citation restant celle du texte.
