@@ -426,8 +426,7 @@ Rejected alternatives, one line each:
     `alerts_changed_on`, and `family="integrity"` returns it; `test_integrity_rows_publish_no_event` (G3, with a
     recording bus for raised, resolved, seen again and acknowledged);
     `test_changed_evidence_reopens_and_renotifies` (G7: acknowledge, re-sync with one more member: one
-    `evidence_changed` row, status `new`, `alerts_changed_on(as_of, family="integrity")` returns it with action
-    `evidence_changed`; re-sync with identical evidence writes nothing);
+    `evidence_changed` row, status `new`; re-sync with identical evidence writes nothing);
     `test_article_dropped_when_article_50_confirmation_is_void` (G8: a stored row with `article == "50"` reads back
     without article and with `to_confirm` once `effective_status` is not active, and also when it raises);
     `keep_integrity=True` leaves integrity rows byte-identical; a sync with no `extra` writes exactly what it wrote
@@ -451,8 +450,9 @@ Rejected alternatives, one line each:
   `message`.
 - **Tests** (`test_integrity_notify.py`, with `adapters/fake_notifier.py` and the memory repo): G4 (the text holds
   no amount, ratio, estimate, title or name of the fixture; contains "pas une accusation"; sent to
-  `director_general` only); one message on `raised`, one more on `evidence_changed`, none on a same-day rerun; a
-  deadline alert's text is byte-identical to before.
+  `director_general` only); one message on `raised`, one more on `evidence_changed`, none on a same-day rerun;
+  `alerts_changed_on(as_of, family="integrity")` returns the row with action `evidence_changed` (it reads
+  `TRIGGERS` through `service.trigger_row`); a deadline alert's text is byte-identical to before.
 - **Done when:** `pytest modules/proc_contracts/tests/test_integrity_notify.py modules/proc_contracts/tests/test_notify.py
   -rs` and `lint-imports` are green.
 
