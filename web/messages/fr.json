@@ -505,7 +505,7 @@
     "title": "Ce que demandent les visiteurs",
     "lede": "Quatre vues construites par le code à partir des résumés nocturnes des conversations Dalila. Aucun chiffre, taux ou seuil n’est produit par un modèle.",
     "window": "Du {from} au {to}",
-    "minSessions": "Une cellule n’est affichée que si au moins {min} sessions distinctes y contribuent.",
+    "minSessions": "Une ventilation n’est affichée que si chacune de ses catégories compte au moins {min} sessions distinctes ; sinon elle est masquée en entier pour ce jour (ventilation masquée : au moins une catégorie a moins de {min} sessions).",
     "notShown": "non affiché",
     "notShownHint": "Une cellule retenue et une cellule vide se ressemblent : l’écran n’affiche jamais 0 à leur place.",
     "unavailableTitle": "Les résumés ne sont pas disponibles",
@@ -551,10 +551,19 @@
       "byOutcome": "Par issue",
       "empty": "Aucune cellule n’est affichée sur cette période."
     },
+    "sectorTrends": {
+      "title": "Tendances par secteur",
+      "lede": "Recherches publiées par secteur et par jour. Une journée n'est montrée que si rien n'est masqué ce jour-là dans les autres vues.",
+      "notCaptured": "Secteur non encore demandé aux visiteurs.",
+      "empty": "Aucune journée n'est affichée sur cette période.",
+      "codes": {
+        "other": "Autre secteur",
+        "not_asked": "Secteur non demandé"
+      }
+    },
     "trends": {
       "title": "Tendances par gouvernorat",
       "lede": "Recherches publiées par gouvernorat et par jour.",
-      "sectorNotCaptured": "Secteur non encore demandé aux visiteurs : la tendance est donnée par gouvernorat.",
       "empty": "Aucune cellule n’est affichée sur cette période."
     },
     "unanswered": {
@@ -582,11 +591,11 @@
         "note": "Les sessions d’un jour ne sont jamais additionnées à celles d’un autre jour. La poursuite n’est affichée que si les deux étapes sont publiées.",
         "steps": {
           "governorate": "Gouvernorat",
+          "sector": "Secteur",
           "zone": "Zone",
           "area": "Surface",
           "ranked": "Résultats",
-          "done": "Terminé",
-          "sector": "Secteur"
+          "done": "Terminé"
         }
       },
       "language": {
@@ -616,16 +625,6 @@
         "title": "Connaissance des aides",
         "lede": "Part des visiteurs qui ont vu les aides à l’investissement.",
         "pending": "Aucune cellule n’est publiée sur cette période."
-      }
-    },
-    "sectorTrends": {
-      "title": "Tendances par secteur",
-      "lede": "Recherches publiées par secteur et par jour. Une journée n'est montrée que si rien n'est masqué ce jour-là dans les autres vues.",
-      "notCaptured": "Secteur non encore demandé aux visiteurs.",
-      "empty": "Aucune journée n'est affichée sur cette période.",
-      "codes": {
-        "other": "Autre secteur",
-        "not_asked": "Secteur non demandé"
       }
     }
   },
@@ -1025,7 +1024,8 @@
         "penalty": "pénalité due (plafonnée)",
         "uncapped": "pénalité avant plafond",
         "cap": "plafond de ce contrat",
-        "total": "Total des pénalités dues : {total} TND",
+        "counts": "{late} en retard sur {contracts} contrats d’exemple ; {notComputable} non calculables",
+        "axis": "% de la valeur du contrat",
         "unitNote": "Une barre par contrat, en % de sa valeur ; le repère marque le plafond propre à chaque contrat, calculé par la plateforme.",
         "states": {
           "on_time": "à temps",
@@ -1041,9 +1041,7 @@
           "uncapped": "Avant plafond (%)",
           "cap": "Plafond (%)",
           "capped": "Plafonnée"
-        },
-        "counts": "{late} en retard sur {contracts} contrats d’exemple ; {notComputable} non calculables",
-        "axis": "% de la valeur du contrat"
+        }
       },
       "budget": {
         "title": "Engagé et payé",
@@ -1791,6 +1789,63 @@
     "edit": "Modifier",
     "pastBy": "passé depuis {days} j"
   },
+  "evaluation": {
+    "title": "Évaluation des offres : AO {n}",
+    "back": "Retour à l'appel d'offres",
+    "link": "Tableau comparatif des offres",
+    "notice": "Rassed prépare ce tableau. Aucune offre n'est classée ni proposée : la décision appartient à la commission.",
+    "lotTitle": "Lot {lot}",
+    "caption": "Offres reçues, dans l'ordre de réception",
+    "simulated": "simulé",
+    "j120": "J120 : {date}",
+    "j120None": "J120 : date inconnue",
+    "daysLeft": "{days} jours restants",
+    "pastBy": "dépassé de {days} jours",
+    "empty": "Aucune offre enregistrée",
+    "unavailable": "Tableau indisponible pour le lot {lot}.",
+    "refusedTitle": "Accès refusé",
+    "refusedBody": "Ce tableau est réservé à la commission d'évaluation et à son secrétariat.",
+    "statistics": "{count} offres : minimum {minimum}, maximum {maximum}, médiane {median}, écart {spread} % de la médiane (HT)",
+    "sessionsTitle": "Séances de la commission",
+    "sessionsNone": "Aucune séance enregistrée",
+    "col": {
+      "position": "Ordre de réception",
+      "bidder": "Soumissionnaire",
+      "receivedOn": "Date de dépôt",
+      "amount": "Montant HT",
+      "deviation": "Écart à la médiane des autres offres",
+      "flags": "Signalements"
+    },
+    "flag": {
+      "abnormally_low_screen": "Montant très inférieur aux autres offres : à examiner",
+      "far_above_screen": "Montant très supérieur aux autres offres : à examiner",
+      "identical_amount": "Même montant qu'une autre offre : à examiner",
+      "duplicate_bidder": "Soumissionnaire enregistré plusieurs fois : à examiner",
+      "bid_after_opening": "Offre reçue après l'ouverture : à examiner",
+      "no_offers": "Aucune offre enregistrée",
+      "single_offer": "Une seule offre enregistrée",
+      "screening_not_run": "Trop peu d'offres pour le dépistage des écarts",
+      "evaluation_over_target": "Évaluation au-delà de l'objectif interne",
+      "simulated_entries": "Des entrées sont simulées"
+    },
+    "basis": {
+      "to_confirm": "seuil à confirmer",
+      "inactive": "règle interne inactive",
+      "cited": "article {article}, version {version}"
+    },
+    "body": {
+      "opening": "Ouverture",
+      "evaluation": "Évaluation",
+      "purchasing_commission": "Commission d'achats",
+      "markets_commission": "Commission des marchés",
+      "board": "Conseil"
+    },
+    "opinion": {
+      "favourable": "favorable",
+      "unfavourable": "défavorable",
+      "reserved": "réservé"
+    }
+  },
   "voice": {
     "open": "Commande vocale",
     "close": "Fermer",
@@ -2328,62 +2383,15 @@
       "signed_out": "Déconnexion"
     }
   },
-  "evaluation": {
-    "title": "Évaluation des offres : AO {n}",
-    "back": "Retour à l'appel d'offres",
-    "link": "Tableau comparatif des offres",
-    "notice": "Rassed prépare ce tableau. Aucune offre n'est classée ni proposée : la décision appartient à la commission.",
-    "lotTitle": "Lot {lot}",
-    "caption": "Offres reçues, dans l'ordre de réception",
-    "simulated": "simulé",
-    "j120": "J120 : {date}",
-    "j120None": "J120 : date inconnue",
-    "daysLeft": "{days} jours restants",
-    "pastBy": "dépassé de {days} jours",
-    "empty": "Aucune offre enregistrée",
-    "unavailable": "Tableau indisponible pour le lot {lot}.",
-    "refusedTitle": "Accès refusé",
-    "refusedBody": "Ce tableau est réservé à la commission d'évaluation et à son secrétariat.",
-    "statistics": "{count} offres : minimum {minimum}, maximum {maximum}, médiane {median}, écart {spread} % de la médiane (HT)",
-    "sessionsTitle": "Séances de la commission",
-    "sessionsNone": "Aucune séance enregistrée",
-    "col": {
-      "position": "Ordre de réception",
-      "bidder": "Soumissionnaire",
-      "receivedOn": "Date de dépôt",
-      "amount": "Montant HT",
-      "deviation": "Écart à la médiane des autres offres",
-      "flags": "Signalements"
-    },
-    "flag": {
-      "abnormally_low_screen": "Montant très inférieur aux autres offres : à examiner",
-      "far_above_screen": "Montant très supérieur aux autres offres : à examiner",
-      "identical_amount": "Même montant qu'une autre offre : à examiner",
-      "duplicate_bidder": "Soumissionnaire enregistré plusieurs fois : à examiner",
-      "bid_after_opening": "Offre reçue après l'ouverture : à examiner",
-      "no_offers": "Aucune offre enregistrée",
-      "single_offer": "Une seule offre enregistrée",
-      "screening_not_run": "Trop peu d'offres pour le dépistage des écarts",
-      "evaluation_over_target": "Évaluation au-delà de l'objectif interne",
-      "simulated_entries": "Des entrées sont simulées"
-    },
-    "basis": {
-      "to_confirm": "seuil à confirmer",
-      "inactive": "règle interne inactive",
-      "cited": "article {article}, version {version}"
-    },
-    "body": {
-      "opening": "Ouverture",
-      "evaluation": "Évaluation",
-      "purchasing_commission": "Commission d'achats",
-      "markets_commission": "Commission des marchés",
-      "board": "Conseil"
-    },
-    "opinion": {
-      "favourable": "favorable",
-      "unfavourable": "défavorable",
-      "reserved": "réservé"
-    }
+  "rassed": {
+    "name": "Rassed, votre co-pilote",
+    "idle": "Marhba ! Déposez votre dossier, je vérifie sa conformité au cahier des charges.",
+    "thinking": "J’analyse votre dossier…",
+    "success": "Dossier conforme ✅ Vous pouvez le soumettre sur TUNEPS.",
+    "warning": "{count} pièce(s) manquante(s) ou non conforme(s) ⚠️ Voir le détail.",
+    "explaining": "Voici le texte qui s’applique 📖",
+    "minimize": "Réduire Rassed",
+    "open": "Ouvrir Rassed"
   },
   "morning": {
     "title": "Point du matin",
