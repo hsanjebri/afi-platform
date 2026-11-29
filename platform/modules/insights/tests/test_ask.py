@@ -152,6 +152,19 @@ def test_same_zone_name_two_governorates_is_ambiguous():
     assert named.filters.zone.governorate.code == 20
 
 
+@pytest.mark.parametrize("question", [
+    "combien d'appels d'offres en retard à Zone Nord à Tunis ?",
+    "كم عدد طلبات العروض المتأخرة في حي النور في تونس ؟",
+])
+def test_zone_in_another_governorate_than_named_gets_no_number(question):
+    lots = LOTS + [lot(11, "published", opening=-130, governorate="Sfax", zone="Zone Nord"),
+                   lot(12, "published", opening=-130, governorate="Sfax", zone="حي النور")]
+    a = ask_(question, lots=lots)
+    assert a.status == "ambiguous"
+    assert {"Sfax", "Tunis"} <= set(a.candidates) and len(a.candidates) == 3
+    no_number(a)
+
+
 def test_forecast_answer_matches_oracle():
     settings = ORSettings(n_runs=20_000, seed=42, use_session_calendars=False, signature_delay_days=(3, 3))
     history = []

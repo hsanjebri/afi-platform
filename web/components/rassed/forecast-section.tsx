@@ -20,7 +20,9 @@ export async function ForecastSection({ query }: { query: URLSearchParams; raw: 
   try {
     data = parseForecast(await apiGet<unknown>(`/dashboard/rassed/forecast?${query.toString()}`));
   } catch (error) {
-    if (!(error instanceof ApiUnavailable)) throw error;
+    // Resilience, not silence: any failure (unreachable, malformed payload) leaves the section unavailable.
+    // Only the error type is logged, never the payload.
+    if (!(error instanceof ApiUnavailable)) console.error("forecast section failed", (error as Error)?.name ?? typeof error);
   }
   return <ForecastView data={data} locale={locale} t={t} />;
 }

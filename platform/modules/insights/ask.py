@@ -111,6 +111,9 @@ def answer(question: str, include_risk: bool, as_of: date | None = None, setting
         return refuse("not_understood", list(parsed.negations), with_places=True)
     zone, zone_candidates = _resolve_zone(parsed)
     many = list(parsed.ambiguous) + _too_many(parsed) + zone_candidates
+    if zone is not None and zone.governorate is not None and parsed.governorates \
+            and zone.governorate.code not in parsed.governorates:
+        many += [zone.zone, zone.governorate.fr] + [_gov_name(c) for c in sorted(parsed.governorates)]
     if many:
         return refuse("ambiguous", candidates=many)
     if parsed.leftovers:
