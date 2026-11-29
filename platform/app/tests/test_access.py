@@ -333,6 +333,8 @@ LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("GET", "/dashboard/dalila"): frozenset({"dalila_admin", "afi_agent"}),
     ("GET", "/dashboard/dalila/phase-two"): frozenset({"dalila_admin", "afi_agent"}),
     ("GET", "/dashboard/rassed/phase-two"): _READ,
+    ("GET", "/dashboard/rassed/forecast"): _READ,
+    ("POST", "/dashboard/rassed/ask"): _READ,
     ("POST", "/assistant/briefing"): _READ,
     ("POST", "/voice/transcribe"): _READ,
     ("GET", "/watch/items"): frozenset({"legal_admin", "director_general", "procurement_officer"}),
