@@ -1,6 +1,6 @@
 format: afi-eval/1
 set_id: dalila.no_answer.aeb-latn
-version: 1.1.0
+version: 1.2.0
 product: dalila
 task: no_answer
 status: active
@@ -41,3 +41,15 @@ items:
   context_ref: zone_beta
   reason: Le coût du raccordement à l'eau ne figure pas dans le contexte.
   absent_topic: cout_raccordement_eau
+- id: aeb-latn.none.06
+  language: aeb-Latn
+  question: kifech bech tkoun el jaw ghodwa fi Tounes ?
+  context_ref: zone_alpha
+  reason: 'Question hors sujet : la météo ne figure pas dans le contexte.'
+  absent_topic: meteo_demain
+- id: aeb-latn.none.07
+  language: aeb-Latn
+  question: famma minha malia bech nssaken fi zone Beta ?
+  context_ref: zone_beta
+  reason: Aucune source écrite sur les incitations dans le contexte.
+  absent_topic: incitation_installation

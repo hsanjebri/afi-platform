@@ -1,7 +1,15 @@
 "use client";
 
-import type { VoiceTransport } from "@/components/voice-dock";
 import { VOICE_NOTICE_VERSION, clipFromChunks } from "./voice-wav";
+
+/**
+ * Where the platform's voice module plugs in (#61, then hands-free in #91): `start` opens the microphone turn,
+ * `stop` ends it and returns the transcript written by the platform (never by a browser recogniser), or null.
+ */
+export interface VoiceTransport {
+  start(): Promise<void>;
+  stop(): Promise<string | null>;
+}
 
 /** Where the browser sends a clip: the web server, which forwards it to the platform with the session. */
 export const VOICE_ROUTE = "/api/voice/transcribe";

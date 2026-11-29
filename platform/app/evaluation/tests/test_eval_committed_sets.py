@@ -34,7 +34,7 @@ def test_counts_per_language_and_task():
     variants = [e for e in corpus.languages if e.kind == "script_variant"]
     assert [(e.code, e.variant_of) for e in variants] == [("aeb-Latn", "aeb")]
 
-    for task, expected in (("fact_exact", 8), ("no_answer", 5)):
+    for task, expected in (("fact_exact", 13), ("no_answer", 7)):
         found = sets_of(corpus, "dalila", task)
         assert len(found) == 9
         per_code = {s.items[0].language: len(s.items) for s in found}
@@ -42,8 +42,8 @@ def test_counts_per_language_and_task():
         assert all(s.status == "active" for s in found)
         for s in found:
             assert {i.language for i in s.items} == {s.items[0].language}
-    assert sum(len(s.items) for s in sets_of(corpus, "dalila", "fact_exact")) == 72
-    assert sum(len(s.items) for s in sets_of(corpus, "dalila", "no_answer")) == 45
+    assert sum(len(s.items) for s in sets_of(corpus, "dalila", "fact_exact")) == 117
+    assert sum(len(s.items) for s in sets_of(corpus, "dalila", "no_answer")) == 63
 
     legal = sets_of(corpus, "rassed", "legal_citation")
     assert sorted((s.items[0].language, len(s.items)) for s in legal) == [("ar", 12), ("en", 12), ("fr", 12)]
@@ -53,7 +53,7 @@ def test_counts_per_language_and_task():
     assert [(s.status, len(s.items)) for s in speech] == [("pending", 0)]
 
     assert len(corpus.sets) == 23
-    assert sum(len(s.items) for s in corpus.sets) == 198
+    assert sum(len(s.items) for s in corpus.sets) == 261
     assert len(list((EVAL / "dalila").rglob("*.yaml")) + list((EVAL / "rassed").rglob("*.yaml"))) == 23
 
 
@@ -149,7 +149,7 @@ def test_no_required_fact_is_given_away_by_its_question():
                 if not is_numeric_fact(fact):
                     continue
                 assert not fact_present(fact, item.question), f"{item.id}: {fact!r} figure dans la question"
-    assert checked == 72
+    assert checked == 117
 
 
 # Templates of the no-answer sets: context and declared absent topic, the same in every variety.
@@ -159,6 +159,8 @@ NO_ANSWER_TEMPLATES = {
     3: ("zone_epsilon", "acheteur_lot"),
     4: ("dossier_test", "date_prochaine_seance_commission"),
     5: ("zone_beta", "cout_raccordement_eau"),
+    6: ("zone_alpha", "meteo_demain"),
+    7: ("zone_beta", "incitation_installation"),
 }
 ARABIC_VARIETIES = {"ar", "aeb", "arq", "ayl"}
 LATIN_VARIETIES = {"fr", "en", "de", "tr", "aeb-Latn"}
@@ -175,7 +177,7 @@ def test_no_answer_templates_are_pinned_and_their_topic_is_absent_from_the_world
     found = sets_of(corpus, "dalila", "no_answer")
     assert len(found) == 9
     for s in found:
-        assert [_number(i) for i in s.items] == [1, 2, 3, 4, 5], s.set_id
+        assert [_number(i) for i in s.items] == [1, 2, 3, 4, 5, 6, 7], s.set_id
         for item in s.items:
             context_ref, topic = NO_ANSWER_TEMPLATES[_number(item)]
             assert (item.context_ref, item.absent_topic) == (context_ref, topic), item.id
