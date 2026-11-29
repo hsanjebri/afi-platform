@@ -54,6 +54,20 @@ def duration_ms(pcm: bytes, sample_rate: int) -> int:
     return (len(pcm) // SAMPLE_WIDTH) * 1000 // sample_rate
 
 
+def utterance_refusal(pcm: bytes, sample_rate: int, max_utterance_s: float) -> str | None:
+    """Why one utterance cannot be sent to speech to text, or None. The checks and their order are the engine's:
+    a rate outside SPEECH_RATES or an odd length is `unsupported_audio`; more than `max_utterance_s` is `too_long`;
+    zero whole milliseconds is `empty_audio`."""
+    if sample_rate not in SPEECH_RATES or len(pcm) % SAMPLE_WIDTH:
+        return "unsupported_audio"
+    length_ms = duration_ms(pcm, sample_rate)
+    if length_ms > max_utterance_s * 1000:
+        return "too_long"
+    if length_ms <= 0:
+        return "empty_audio"
+    return None
+
+
 def split_frames(pcm: bytes, sample_rate: int, frame_ms: int = 20) -> list[bytes]:
     """Cut PCM into frame_ms frames; the last frame may be shorter."""
     if sample_rate <= 0 or frame_ms <= 0:

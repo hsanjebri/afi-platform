@@ -57,6 +57,36 @@ export async function apiPost<T>(path: string, body: unknown): Promise<PostResul
   return { ok: true, data: (await res.json()) as T };
 }
 
+/**
+ * POST raw bytes (a push-to-talk WAV) to the platform API on the server, with the session forwarded and optional extra
+ * headers. Same result shape as `apiPost`: a refusal comes back as its status, 0 when the API could not be reached.
+ */
+export async function apiPostBinary<T>(
+  path: string,
+  body: ArrayBuffer,
+  contentType: string,
+  headers: Record<string, string> = {},
+): Promise<PostResult<T>> {
+  const dest = await target(path);
+  let res: Response;
+  try {
+    res = await fetch(dest.url, {
+      method: "POST",
+      cache: "no-store",
+      headers: { ...dest.headers, ...headers, "content-type": contentType },
+      body,
+    });
+  } catch {
+    return { ok: false, status: 0 };
+  }
+  if (!res.ok) return { ok: false, status: res.status };
+  try {
+    return { ok: true, data: (await res.json()) as T };
+  } catch {
+    return { ok: false, status: 502 };
+  }
+}
+
 export type BinaryResult =
   | { ok: true; body: ArrayBuffer; contentType: string; disposition: string | null }
   | { ok: false; status: number };

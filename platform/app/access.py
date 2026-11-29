@@ -35,6 +35,8 @@ ACTIVITY_READERS: frozenset[Role] = frozenset({"dalila_admin", "afi_agent"})
 EXPORT_TRACKING: frozenset[Role] = frozenset({"procurement_officer", "director_general"})
 # who reads the Dalila map (#198): internal data (prices in a zone sheet); never PUBLIC
 DALILA_MAP_READERS: frozenset[Role] = frozenset({"dalila_admin", "afi_agent"})
+# who may speak to the Rassed dock (#61): the Director General only
+VOICE_USERS: frozenset[Role] = frozenset({"director_general"})
 
 # the modules of app.api.MODULES (kept in step by a test): each has a public GET /health/{module}
 _HEALTH_MODULES = (
@@ -138,6 +140,8 @@ POLICY: dict[tuple[str, str], Rule] = {
     ("OPTIONS", "/dalila/widget/ask"): PUBLIC,
     ("POST", "/carte/chatbot"): PUBLIC,
     ("OPTIONS", "/carte/chatbot"): PUBLIC,
+    # the push-to-talk turn of the Director General's dock: audio in, a transcript out, nothing kept
+    ("POST", "/voice/turns"): VOICE_USERS,
 }
 
 

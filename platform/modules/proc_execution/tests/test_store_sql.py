@@ -11,7 +11,7 @@ from kernel.testing import guarded_engine, temporary_database
 from modules.proc_execution import service
 from modules.proc_execution.adapters import sql
 from modules.proc_execution.adapters.sql import SqlDeliveryStore
-from modules.proc_execution.contract import SCHEMA
+from modules.proc_execution.contract import POST_AWARD_PHASES, SCHEMA
 
 pytestmark = [pytest.mark.integration,
               pytest.mark.skipif(not db_available(), reason="PostgreSQL not reachable")]
@@ -49,7 +49,8 @@ def test_migration_matches_adapter_table(engine):
         assert reflected[name]["nullable"] == col.nullable, name
     assert insp.get_pk_constraint(table.name, schema=SCHEMA)["constrained_columns"] == ["id"]
     assert {tuple(i["column_names"]) for i in insp.get_indexes(table.name, schema=SCHEMA)} == {("contract_ref", "id")}
-    assert set(insp.get_table_names(schema=SCHEMA)) == {"alembic_version", "deliveries"}
+    assert set(insp.get_table_names(schema=SCHEMA)) == {
+        "alembic_version", "deliveries", *POST_AWARD_PHASES.values()}
 
 
 def test_latest_recording_counts(engine):

@@ -9,6 +9,7 @@ A session has one consent attempt and ends for good on revocation, disconnect or
 Importing this contract never imports the LiveKit SDK.
 """
 from collections.abc import Callable
+from datetime import datetime
 from typing import TYPE_CHECKING, Literal, Protocol
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
@@ -34,6 +35,7 @@ __all__ = [
     "revoke_consent", "phase", "has_consent", "handle_utterance", "transcribe", "synthesize",
     "voice_for", "placeholder_responder", "notice_text", "run_room", "livekit_entrypoint", "health",
     "wav_duration_ms", "push_to_talk", "UnsupportedAudio", "UtteranceTooLong", "PushToTalkReply",
+    "PUSH_TO_TALK_CEILING", "PushToTalkResult", "clip_from_wav", "max_turn_bytes", "transcribe_turn",
 ]
 
 SCHEMA = None  # owns no tables
@@ -42,7 +44,12 @@ FUNCTIONS = [
     "open_session", "record_consent", "end_session", "record_revocation", "revoke_consent", "phase",
     "has_consent", "handle_utterance", "transcribe", "synthesize", "voice_for", "placeholder_responder",
     "notice_text", "run_room", "livekit_entrypoint", "wav_duration_ms", "push_to_talk",
+    "clip_from_wav", "max_turn_bytes", "transcribe_turn",
 ]
+
+# the most sensitive level a push-to-talk turn may run at (#61, D1): raising it is a reviewed one-line change,
+# made once a speech provider is formally cleared for internal data
+PUSH_TO_TALK_CEILING: DataLevel = "public"
 
 Phase = Literal["awaiting", "recording", "granted", "ended"]
 EndReason = Literal["revoked", "participant_left", "consent_failed", "send_unconfirmed", "fatal"]
@@ -51,7 +58,7 @@ TurnOutcome = Literal[
     "empty_audio", "too_long", "unsupported_audio",
     "voice_not_allowed", "stt_unavailable", "nothing_heard",
     "publish_failed", "cancelled", "responder_failed", "responder_timeout",
-    "spoken", "text_only",
+    "spoken", "text_only", "heard",
 ]
 NoticeCode = Literal[
     "consent_required", "session_ended",
@@ -79,6 +86,17 @@ class AudioClip(_PrivateModel):
     @property
     def duration_ms(self) -> int:
         return (len(self.pcm) // 2) * 1000 // self.sample_rate
+
+
+class PushToTalkResult(_PrivateModel):
+    """One push-to-talk turn: the transcript only when heard, otherwise the refusal and its plain notice."""
+
+    outcome: Literal["heard", "consent_required", "empty_audio", "too_long", "unsupported_audio",
+                     "voice_not_allowed", "stt_unavailable", "nothing_heard"]
+    text: str | None = Field(None, repr=False)  # set only when outcome == "heard"
+    language: LanguageCode | None = None
+    notice: NoticeCode | None = None
+    notice_text: str | None = Field(None, repr=False)
 
 
 class SessionConfig(_PrivateModel):
@@ -340,6 +358,28 @@ def placeholder_responder(request: ResponderInput) -> ResponderReply:
     """A fixed sentence in French or Arabic at level `public`, with no digit; for wiring checks only."""
     from modules.voice import service
     return service.placeholder_responder(request)
+
+
+def clip_from_wav(data: bytes) -> AudioClip:
+    """Mono 16-bit WAV to an AudioClip. Raises ValueError (the caller maps it to `unsupported_audio`)."""
+    from modules.voice import push_to_talk
+    return push_to_talk.clip_from_wav(data)
+
+
+def max_turn_bytes(settings: VoiceSettings | None = None) -> int:
+    """The largest WAV body a push-to-talk turn may send: a 44-byte header plus `max_utterance_s` of 16 kHz mono
+    16-bit audio, rounded down."""
+    from modules.voice import push_to_talk
+    return push_to_talk.max_turn_bytes(settings)
+
+
+def transcribe_turn(clip: AudioClip, *, actor: str, notice_version: str, settings: VoiceSettings | None = None,
+                    now: Callable[[], datetime] | None = None) -> PushToTalkResult:
+    """One stateless push-to-talk turn: the notice version checked, the consent recorded (once per actor, notice and
+    Tunis day), the configured level held under PUSH_TO_TALK_CEILING, then speech to text. Never raises for a refusal;
+    keeps neither audio nor text."""
+    from modules.voice import push_to_talk
+    return push_to_talk.transcribe_turn(clip, actor=actor, notice_version=notice_version, settings=settings, now=now)
 
 
 def notice_text(code: NoticeCode, language: LanguageCode | Literal["fr", "ar"] | None) -> str:
