@@ -8,6 +8,7 @@ from modules.dalila_conversation import spoken
 from modules.dalila_conversation.contract import (
     RESTART_KEY, ChoiceOption, ConverseReply, SpokenRequest,
 )
+from modules.dalila_conversation.tests.conversation_helpers import labels
 from modules.voice import contract as voice
 
 DEVICE = "device-abcdefghijklmnop"
@@ -15,16 +16,18 @@ CID = "0123456789abcdef0123456789abcdef"
 
 
 def choice(key, fr, ar, value=1):
-    return ChoiceOption(key=key, labels={"fr": fr, "ar": ar}, value=value)
+    return ChoiceOption(key=key, labels=labels(fr, ar), value=value)
 
 
 GOVERNORATES = [choice("governorate:34", "Sfax", "صفاقس", 34), choice("governorate:51", "Sousse", "سوسة", 51),
                 choice("governorate:61", "Sidi Bouzid", "سيدي بوزيد", 61), choice(RESTART_KEY, "Recommencer", "من جديد", None)]
 
 
-def reply(step="governorate", text="Dans quel gouvernorat ?", choices=GOVERNORATES, outcome="question"):
-    return ConverseReply(conversation_id=CID, step=step, text=text, choices=list(choices), outcome=outcome,
-                         model_written=False)
+def reply(step="governorate", text="Dans quel gouvernorat ?", choices=GOVERNORATES, outcome="question",
+          language=None):
+    language = language or ("ar" if spoken.reply_language(text) == "ar" else "fr")
+    return ConverseReply(conversation_id=CID, step=step, text=text, language=language, choices=list(choices),
+                         outcome=outcome, model_written=False)
 
 
 class Flow:
@@ -145,7 +148,7 @@ def test_reply_longer_than_the_voice_limit_is_not_spoken(speech, monkeypatch):
 
 
 @pytest.mark.parametrize("field,value", [("device_id", "short"), ("conversation_id", "nope"),
-                                         ("transcript", ""), ("transcript", "x" * 501), ("language", "en")])
+                                         ("transcript", ""), ("transcript", "x" * 501), ("language", "ja")])
 def test_request_bounds(field, value):
     good = {"device_id": DEVICE, "conversation_id": CID, "transcript": "صفاقس", "language": "ar"}
     with pytest.raises(ValidationError):
