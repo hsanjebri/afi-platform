@@ -412,6 +412,20 @@ class ModelSpec(BaseModel):
         return self
 
 
+class EngineStatus(BaseModel):
+    """One task and the model that serves it, as the admin console shows it (read only).
+
+    `configured` is a flag computed by code from the settings: whether the model's provider has what it needs to be
+    called. It never carries a key, a URL or a host."""
+
+    task: str
+    operation: Operation
+    model: str
+    provider: Provider
+    configured: bool
+    local_only: bool
+
+
 class CostLine(BaseModel):
     """What one task spent on one model. Computed by code from the meter rows, never by a model.
 
@@ -552,6 +566,13 @@ def list_models() -> list[ModelSpec]:
     """The model registry: provider, clearance and operations per model."""
     from modules.inference import service
     return service.list_models()
+
+
+def list_engines() -> list[EngineStatus]:
+    """Per task: its primary model, that model's provider and whether the provider is configured. Read only; no
+    key, no URL, no host, no call to a provider."""
+    from modules.inference import service
+    return service.list_engines()
 
 
 def health() -> ModuleHealth:

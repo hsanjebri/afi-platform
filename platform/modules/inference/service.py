@@ -815,6 +815,18 @@ def list_models() -> list[ModelSpec]:
     return runtime().registry.list_models()
 
 
+def list_engines():
+    from modules.inference.contract import EngineStatus
+    rt = runtime()
+    configured = describe(rt)["providers_configured"]
+    models = {m.id: m for m in rt.registry.list_models()}
+    return [
+        EngineStatus(task=t.task, operation=t.operation, model=t.model, provider=models[t.model].provider,
+                     configured=bool(configured.get(models[t.model].provider, False)), local_only=t.local_only)
+        for t in rt.registry.list_tasks() if t.model in models
+    ]
+
+
 def health() -> ModuleHealth:
     """`ok` with counts and flags, or `down` with the class name of the failure. Never `stub`."""
     try:
