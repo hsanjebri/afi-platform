@@ -7,7 +7,9 @@ long as the label is compared with it (similarity at least `MATCH_THRESHOLD`; th
 exactly). One clear best button is that button; none, or two within `MATCH_MARGIN`, and the words go in as the typed surface, which the
 turn reads as it reads typed text (`parse.read_area` at the area step, `restate` elsewhere). The reply is the
 turn's own reply, spoken through the voice module at level `public` (the screen shows it to anyone) with the
-`dalila` voices; a refused or failed synthesis leaves the reply as text, never an error.
+`dalila` voices in the language of the reply (`ConverseReply.language`); a language with no configured voice (German,
+Turkish) gives no audio, never a voice of another language; a refused or failed synthesis leaves the reply as text,
+never an error.
 """
 import base64
 import logging
@@ -83,17 +85,12 @@ def match_choice(transcript: str, choices: list[ChoiceOption]) -> str | None:
     return scores[0][1]
 
 
-def reply_language(text: str) -> str:
-    """`ar` when the reply is written in Arabic script, else `fr` (Dalila writes only these two)."""
-    return "ar" if _ARABIC.search(text) else "fr"
-
-
 def _speak(reply: ConverseReply) -> tuple[str | None, str | None]:
     text = reply.text.strip()
     if not text or len(text) > voice.get_voice_settings().max_reply_chars:
         return None, None
     try:
-        audio = voice.synthesize(text, reply_language(text), level="public", product="dalila")  # type: ignore[arg-type]
+        audio = voice.synthesize(text, reply.language, level="public", product="dalila")
     except Exception as error:  # a refused or failed synthesis keeps the text reply
         log.warning("spoken reply not synthesised error=%s", type(error).__name__)
         return None, None

@@ -24,8 +24,7 @@ GOVERNORATES = [choice("governorate:34", "Sfax", "صفاقس", 34), choice("gove
 
 
 def reply(step="governorate", text="Dans quel gouvernorat ?", choices=GOVERNORATES, outcome="question",
-          language=None):
-    language = language or ("ar" if spoken.reply_language(text) == "ar" else "fr")
+          language="fr"):
     return ConverseReply(conversation_id=CID, step=step, text=text, language=language, choices=list(choices),
                          outcome=outcome, model_written=False)
 
@@ -89,12 +88,6 @@ def test_normalise_folds_arabic_and_accents():
     assert spoken.normalise("إِلَى «القيروان»، Mètres!") == "الي القيروان metres"
 
 
-@pytest.mark.parametrize("text,language", [("Dans quel gouvernorat ?", "fr"), ("في أي ولاية؟", "ar"),
-                                           ("Lot 12 : ٣ lots", "ar")])
-def test_reply_language_from_its_script(text, language):
-    assert spoken.reply_language(text) == language
-
-
 # ---- the turn ----
 
 def test_matched_words_send_the_button_and_the_reply_is_spoken(speech):
@@ -123,7 +116,7 @@ def test_no_conversation_starts_one_then_uses_the_words(speech):
 
 
 def test_arabic_reply_is_spoken_as_arabic(speech):
-    turn(Flow(after=reply(step="zone", text="أي منطقة؟", choices=[])), "صفاقس")
+    turn(Flow(after=reply(step="zone", text="أي منطقة؟", choices=[], language="ar")), "صفاقس")
     assert speech[0]["language"] == "ar" and speech[0]["product"] == "dalila"
 
 
