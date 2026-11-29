@@ -48,6 +48,10 @@ jobs:
           done
           echo "PostgreSQL or Redis still unreachable after 60 s"
           exit 1
+      # Every shard starts from a migrated database: tests must not depend on an earlier
+      # test of the same shard having run the migrations
+      - name: Apply migrations
+        run: python -m kernel.migrations upgrade
       # The synthetic set runs everywhere; only the afi_data real-data checks may skip,
       # AFI_TESTS_FORBID_SKIPS fails the job on any other skip
       - name: Tests of shard ${{ matrix.shard }}/4
