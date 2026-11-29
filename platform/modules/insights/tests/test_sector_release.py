@@ -161,6 +161,19 @@ def test_held_search_area_band_or_outcome_withholds():
     assert projection.release_sector(replace(clean_day(D1), SEARCH, "outcome", "ranked", sessions=4)) == []
 
 
+def test_duplicated_all_row_withholds():
+    rows = clean_day(D1) + [row(D1, SEARCH, "all", "", 20, 12)]
+    assert len([r for r in rows if (r.event_name, r.dimension) == (SEARCH, "all")]) == 2
+    assert projection.release_sector(rows) == []
+
+
+def test_search_all_row_at_4_withholds():
+    # the sector cells still partition the `all` row (20 events); only its 4 sessions are held
+    rows = replace(clean_day(D1), SEARCH, "all", "", events=20, sessions=4)
+    assert sum(r.n_events for r in sector_rows(rows)) == 20
+    assert projection.release_sector(rows) == []
+
+
 def test_incomplete_partition_withholds():
     # events without a sector, as before the deploy: the sector cells add up to less than the `all` row
     rows = replace(clean_day(D1), SEARCH, "all", "", events=25)
