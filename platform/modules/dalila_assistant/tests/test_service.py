@@ -11,7 +11,7 @@ from modules.dalila_assistant.references import NEEDS_INPUT_TEXT
 from modules.dalila_assistant.routes import places
 from modules.dalila_assistant.scope import REFUSAL
 from modules.dalila_assistant.tests.assistant_helpers import (  # noqa: F401 - `world` is a fixture
-    ACTIVITY_ZONE, DEVICE, GUIDED_ID, INJECTION, LISTED, NUMBERS, feature_concept, passage, world)
+    ACTIVITY_ZONE, DEVICE, GUIDED_ID, INJECTION, LISTED, NUMBERS, feature_concept, passage, ranked_reply, world)
 from modules.dalila_conversation.contract import RESTART_KEY
 from modules.dalila_semantic.contract import KnowledgeResult
 from modules.guards import contract as guards
@@ -426,3 +426,55 @@ def test_the_synthetic_zones_are_found_by_name_not_asked_for(world, text, langua
     reply = ask(text, language=language)
     assert reply.route == "zone_facts" and reply.choices == []
     assert "De quelle zone" not in reply.text and reply.focus.zone_code == code
+
+
+# --- a guided step is answered by what is typed; the shortcut labels; the activity citation by zone name ---------
+
+def guided_step_reply(step):
+    reply = ranked_reply().model_copy(update={"step": step, "ranked": [], "outcome": "question",
+                                              "text": f"Question de l'étape {step}."})
+    return reply
+
+
+@pytest.mark.parametrize("answer", ["1000", "Kasserine"])
+def test_a_typed_answer_reaches_the_pending_guided_step(world, answer):
+    world.conversation.reply = guided_step_reply("area")
+    first = ask("Je cherche un terrain")
+    reply = ask(answer, conversation_id=first.conversation_id)
+    assert reply.conversation_id == first.conversation_id and reply.route == "find_land"
+    request = world.conversation.requests[-1]
+    assert request.text == answer and request.conversation_id == GUIDED_ID and request.choice is None
+    assert reply.text == "Question de l'étape area."
+
+
+def test_an_activity_question_mid_step_is_not_sent_to_the_guided_flow(world):
+    world.conversation.reply = guided_step_reply("area")
+    first = ask("Je cherche un terrain")
+    sent = len(world.conversation.requests)
+    reply = ask("est-ce que je peux installer une activité de textile dans la zone A ?",
+                conversation_id=first.conversation_id)
+    assert reply.route == "activity" and len(world.conversation.requests) == sent
+
+
+def test_the_zone_shortcut_text_starts_the_guided_search(world):
+    world.conversation.reply = guided_step_reply("governorate")
+    reply = ask(service.ZONE_LABELS["fr"])
+    request = world.conversation.requests[-1]
+    assert reply.route == "find_land" and request.text == service.FIND_LAND_LABELS["fr"]
+    assert "De quelle zone" not in reply.text
+
+
+def test_the_zone_shortcut_text_restarts_a_pending_step(world):
+    world.conversation.reply = guided_step_reply("area")
+    first = ask("Je cherche un terrain")
+    ask(service.ZONE_LABELS["fr"], conversation_id=first.conversation_id)
+    assert world.conversation.requests[-1].choice == RESTART_KEY
+
+
+def test_an_activity_question_naming_a_zone_by_name_cites_its_document(world):
+    world.semantic.mapping = []   # the ontology names no zone: only the zone name found by code answers
+    text = "Puis-je installer une activité de textile dans la Zone synthétique A ?"
+    reply = ask(text)
+    assert world.activity.calls == [(1, text)]
+    assert reply.route == "activity" and reply.outcome == "code_answer"
+    assert [c.kind for c in reply.citations] == ["zone_document"]

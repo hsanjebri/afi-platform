@@ -18,6 +18,7 @@ Parameters:
 - `features_text` (the redacted text) for `equipment`.
 """
 import re
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from functools import cache
 from typing import Literal
 
@@ -27,6 +28,7 @@ from modules.dalila_assistant import place_names
 from modules.dalila_assistant.models import MAX_FOCUS_LOTS, RouteName
 from modules.dalila_assistant.place_names import WORD as _WORD
 from modules.dalila_assistant.place_names import normalize, variants as _variants  # noqa: F401 - re-exported
+from modules.dalila_assistant.routes import find_land
 from modules.dalila_assistant.routes.base import AssistantState, RouteCall
 from modules.dalila_assistant.routes.place_fields import lot_number_key
 from modules.dalila_conversation.contract import Lang
@@ -320,10 +322,19 @@ def lots_for(numbers: tuple[str, ...], named_zone: int | None, state: AssistantS
     return tuple(ids[:MAX_FOCUS_LOTS])
 
 
+# the ontology mapping may call a decision model: a visitor never waits longer than this for it
+MAP_TIMEOUT_S = 3.0
+_mapper = ThreadPoolExecutor(max_workers=4, thread_name_prefix="dalila-map")
+
+
 def named_zone(text: str) -> int | None:
-    """The first mapped concept carrying a zone code (one `map_concepts` call), or None."""
+    """The first mapped concept carrying a zone code (one `map_concepts` call, at most `MAP_TIMEOUT_S`), or None.
+
+    A mapping that is slow, unavailable or failing names no zone: the turn goes on with the zone found by code."""
     try:
-        mapping = dalila_semantic.map_concepts(text)
+        mapping = _mapper.submit(dalila_semantic.map_concepts, text).result(timeout=MAP_TIMEOUT_S)
+    except FutureTimeout:
+        return None
     except dalila_semantic.SemanticError:
         return None
     if mapping.status in ("ok", "degraded"):
@@ -400,6 +411,10 @@ def classify(text: str, arabic_text: str | None, state: AssistantState,
     if not text or not text.strip():
         return "uncertain"
     route = family_of(text, arabic_text)
+    if state.guided_step is not None and state.guided_step not in find_land.FINISHED_STEPS \
+            and route in (None, "find_land"):
+        # a guided step is waiting: what was typed answers it (« 1000 », « Kasserine », a button's own text)
+        return RouteCall(route="find_land", query=text, zone_code=state.focus_zone_code)
     if route is None:
         return "uncertain"
     numbers = lot_numbers(text) or (lot_numbers(arabic_text) if arabic_text else ())

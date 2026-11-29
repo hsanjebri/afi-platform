@@ -34,9 +34,26 @@ def device_id(conversation_id: str) -> str:
     return DEVICE_PREFIX + hashlib.sha256(conversation_id.encode()).hexdigest()[:24]
 
 
+def context_zone(context: PageContext) -> int | None:
+    """The page's zone as a code the assistant knows: an int code through `zone_by_code`, a name through
+    `place_names.find` (a zone, or a governorate with exactly one zone). Unknown, ambiguous or unreadable: None, so
+    the page context never makes a turn fail or wait."""
+    try:
+        if context.zone_code is not None:
+            zone = place_names.zone_by_code(context.zone_code)
+            return zone.code if zone is not None else None
+        if context.zone_name is not None:
+            place = place_names.find(context.zone_name)
+            if place is not None and (place.kind == "zone" or len(place.zones) == 1):
+                return place.zones[0].code
+    except Exception as exc:  # noqa: BLE001 - a lookup failure drops the focus, never the turn
+        logger.info("dalila assistant widget context zone unavailable: %s", type(exc).__name__)
+    return None
+
+
 def _seeded_state(context: PageContext) -> AssistantState:
     lot_ids = (context.lot_id,) if context.lot_id is not None else ()
-    return AssistantState(focus_zone_code=context.zone_code, focus_lot_ids=lot_ids, language=context.language)
+    return AssistantState(focus_zone_code=context_zone(context), focus_lot_ids=lot_ids, language=context.language)
 
 
 def start(conversation_id: str | None, context: PageContext) -> tuple[str, str]:
