@@ -420,6 +420,16 @@
       "byOutcome": "Par issue",
       "empty": "Aucune cellule n’est affichée sur cette période."
     },
+    "sectorTrends": {
+      "title": "Tendances par secteur",
+      "lede": "Recherches publiées par secteur et par jour. Une journée n'est montrée que si rien n'est masqué ce jour-là dans les autres vues.",
+      "notCaptured": "Secteur non encore demandé aux visiteurs.",
+      "empty": "Aucune journée n'est affichée sur cette période.",
+      "codes": {
+        "other": "Autre secteur",
+        "not_asked": "Secteur non demandé"
+      }
+    },
     "trends": {
       "title": "Tendances par gouvernorat",
       "lede": "Recherches publiées par gouvernorat et par jour.",
@@ -451,6 +461,7 @@
         "note": "Les sessions d’un jour ne sont jamais additionnées à celles d’un autre jour. La poursuite n’est affichée que si les deux étapes sont publiées.",
         "steps": {
           "governorate": "Gouvernorat",
+          "sector": "Secteur",
           "zone": "Zone",
           "area": "Surface",
           "ranked": "Résultats",
