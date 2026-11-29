@@ -3,6 +3,12 @@
 Staff accounts are created by invitation only. Integrators authenticate with an API key carrying its own
 domain, scope and rate policy, and have no account and no role. The super admin manages accounts only and
 sees no business data. Keys are issued by CLI only, never by a route.
+
+The super admin signs in in two steps: the password gives a challenge, never a session, and a 6-digit
+authenticator code (or the enrolment of the authenticator) gives the session. Every account is locked for
+a while after MAX_FAILED_SIGN_INS consecutive failures, wrong passwords and wrong codes alike. Each
+sign-in attempt leaves one event in a sign-in log that only the super admin can read; it never holds
+what was typed.
 """
 import re
 from datetime import datetime
@@ -31,6 +37,14 @@ MAX_PASSWORD_LENGTH = 256  # inclusive
 MAX_EMAIL_LENGTH = 254
 MAX_DISPLAY_NAME_LENGTH = 120
 SESSION_COOKIE = "afi_session"
+CHALLENGE_COOKIE = "afi_challenge"
+MAX_FAILED_SIGN_INS = 5  # the fifth consecutive failure locks the account
+TOTP_DIGITS = 6
+TOTP_PERIOD_SECONDS = 30
+TOTP_DRIFT_STEPS = 1  # a code is accepted one step either side of the current one
+TOTP_ISSUER = "AFI"
+MAX_SIGN_IN_LOG_LIMIT = 500
+MAX_CODE_INPUT_LENGTH = 256  # inclusive, counted in characters
 
 
 # "director_general" and "procurement_officer" are used as strings by the alert audiences in proc_contracts.
@@ -171,6 +185,10 @@ class AuditUnavailable(IdentityError):
     """The audit trail could not be written, so the key action is refused."""
 
 
+class AuthenticatorUnavailable(IdentityError):
+    """TOTP key missing or secret unreadable."""
+
+
 class IssuedApiKey(BaseModel):
     """Returned once by issue_api_key: the full key is never available again and never in a repr."""
     model_config = ConfigDict(frozen=True)
@@ -185,19 +203,90 @@ class SessionGrant(BaseModel):
     expires_at: AwareDatetime
 
 
+ChallengeStep = Literal["code", "enrol"]
+
+
+class ChallengeGrant(BaseModel):
+    token: str
+    step: ChallengeStep
+    user_id: str
+    expires_at: AwareDatetime
+
+
+class Enrolment(BaseModel):
+    secret: str
+    otpauth_uri: str
+    account: str
+    issuer: str
+
+
+SignInOutcome = Literal[
+    "signed_in", "code_requested", "password_failed", "code_failed", "unknown_account", "inactive_account",
+    "refused_locked", "enrolled", "authenticator_unavailable", "authenticator_reset", "signed_out",
+]
+
+
+class SignInEvent(BaseModel):
+    id: str
+    at: AwareDatetime
+    user_id: str | None
+    email: str | None
+    outcome: SignInOutcome
+    account_locked: bool = False
+
+
+InvitationDelivery = Literal["sent", "not_configured", "failed"]
+
+
 class IssuedInvitation(BaseModel):
     invitation: Invitation
     token: str
     link: str
+    delivery: InvitationDelivery = "not_configured"
 
 
 SeedOutcome = Literal["created", "exists", "not_configured"]
+ResetOutcome = Literal["reset", "not_enrolled"]
 
 
-def login(email: str, password: str, *, now: datetime | None = None) -> SessionGrant:
-    """Check the credentials and open a session."""
+def login(email: str, password: str, *, now: datetime | None = None) -> SessionGrant | ChallengeGrant:
+    """Check the credentials.
+
+    A business role gets a session. An account holding super_admin never gets a session from the password
+    alone: it gets a ChallengeGrant, to be completed by verify_code or confirm_enrolment.
+    """
     from modules.identity import service
     return service.login(email, password, now=now)
+
+
+def verify_code(challenge_token: str, code: str, *, now: datetime | None = None) -> SessionGrant:
+    """Complete a "code" challenge with the current authenticator code and open the session."""
+    from modules.identity import service
+    return service.verify_code(challenge_token, code, now=now)
+
+
+def enrolment(challenge_token: str, *, now: datetime | None = None) -> Enrolment:
+    """The authenticator key to enrol for an "enrol" challenge."""
+    from modules.identity import service
+    return service.enrolment(challenge_token, now=now)
+
+
+def confirm_enrolment(challenge_token: str, code: str, *, now: datetime | None = None) -> SessionGrant:
+    """Check the first code, record the authenticator and open the session."""
+    from modules.identity import service
+    return service.confirm_enrolment(challenge_token, code, now=now)
+
+
+def reset_authenticator(email: str, *, now: datetime | None = None) -> ResetOutcome:
+    """Operator action: clear the account's authenticator, lock and sessions; the next sign-in enrols again."""
+    from modules.identity import service
+    return service.reset_authenticator(email, now=now)
+
+
+def list_sign_ins(requested_by: str, *, user_id: str | None = None, limit: int = 100) -> list[SignInEvent]:
+    """The sign-in log, newest first; only an active super admin may read it."""
+    from modules.identity import service
+    return service.list_sign_ins(requested_by, user_id=user_id, limit=limit)
 
 
 def authenticate(token: str, *, now: datetime | None = None) -> User:
@@ -282,6 +371,18 @@ class SessionRef(BaseModel):
 
 class SessionRefKeyMissing(RuntimeError):
     """SESSION_REF_KEY is missing or too short: no session reference can be issued."""
+
+
+VISITOR_REF_DOMAIN = "dalila:"  # domain separation: a visitor reference never equals a signed-in one
+
+
+def visitor_session_ref(conversation_id: str) -> SessionRef:
+    """HMAC-SHA256(SESSION_REF_KEY, "dalila:" + conversation_id) with the key fingerprint, for an anonymous visitor.
+
+    Raises ValueError for an id that is not 32 lowercase hexadecimal characters, SessionRefKeyMissing without a key.
+    """
+    from modules.identity import session_refs
+    return session_refs.visitor_session_ref(conversation_id)
 
 
 def session_ref(request: Request) -> SessionRef | None:

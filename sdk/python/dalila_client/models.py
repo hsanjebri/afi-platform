@@ -18,6 +18,14 @@ class ChoiceOption(BaseModel):
     value: int | None = Field(..., title='Value')
 
 
+class Language(StrEnum):
+    fr = 'fr'
+    ar = 'ar'
+    en = 'en'
+    de = 'de'
+    tr = 'tr'
+
+
 class Outcome(StrEnum):
     question = 'question'
     ranked = 'ranked'
@@ -30,21 +38,25 @@ class Outcome(StrEnum):
 
 class Step(StrEnum):
     governorate = 'governorate'
+    sector = 'sector'
     zone = 'zone'
     area = 'area'
     ranked = 'ranked'
     done = 'done'
 
 
-class Language(StrEnum):
-    fr = 'fr'
-    ar = 'ar'
+class Channel(StrEnum):
+    web = 'web'
+    widget = 'widget'
+    mobile = 'mobile'
+    unknown = 'unknown'
 
 
 class ConverseRequest(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
+    channel: Channel | None = Field('unknown', title='Channel')
     choice: constr(pattern=r'^[a-z_]{1,32}:[0-9a-z_]{1,32}$') | None = Field(
         None, title='Choice'
     )
@@ -70,6 +82,7 @@ class RankedLotView(BaseModel):
     )
     area: int | None = Field(..., title='Area')
     lot_id: conint(ge=1) = Field(..., title='Lot Id')
+    lot_number: str | None = Field(None, title='Lot Number')
     max_score: str = Field(..., title='Max Score')
     rank: conint(ge=1) = Field(..., title='Rank')
     score: str = Field(..., title='Score')
@@ -101,6 +114,7 @@ class Tag(BaseModel):
         extra='forbid',
     )
     kind: Kind = Field(..., title='Kind')
+    label: constr(max_length=32) | None = Field(None, title='Label')
     ref: int | str = Field(..., title='Ref')
 
 
@@ -122,9 +136,13 @@ class ConverseReply(BaseModel):
         ..., title='Conversation Id'
     )
     grounding_problems: list[str] | None = Field(None, title='Grounding Problems')
+    language: Language = Field(..., title='Language')
     model_written: bool = Field(..., title='Model Written')
     outcome: Outcome = Field(..., title='Outcome')
     ranked: list[RankedLotView] | None = Field(None, title='Ranked')
+    requested_area: conint(ge=1, le=10000000) | None = Field(
+        None, title='Requested Area'
+    )
     simulated: bool | None = Field(False, title='Simulated')
     step: Step = Field(..., title='Step')
     tags: list[Tag] | None = Field(None, title='Tags')

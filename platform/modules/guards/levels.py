@@ -9,7 +9,7 @@ from types import MappingProxyType
 
 from kernel.data_levels import DataLevel, highest_level
 
-__all__ = ["DOCUMENT_LEVELS", "FIELD_LEVELS", "label_document", "label_field", "label_fields"]
+__all__ = ["DOCUMENT_LEVELS", "FIELD_LEVELS", "label_document", "label_field", "label_fields", "known_fields"]
 
 DOCUMENT_LEVELS: Mapping[str, DataLevel] = MappingProxyType({
     "legal_text": "public",  # law: published decree and guides
@@ -60,6 +60,36 @@ FIELD_LEVELS: Mapping[str, Mapping[str, DataLevel]] = MappingProxyType({
         "recorded_by": "personal",  # law: a person's name
         "note": "confidential",  # free text, may hold anything
     }),
+    # one entry of the nine-phase contract record (#56): bids, sessions, orders, statements, amendments,
+    # acceptances, guarantees. Wrapper fields (id, phase, trigger...) come with the entry.
+    "record_entry": MappingProxyType({
+        **{name: "internal" for name in (
+            "id", "lot_id", "n", "lot_label", "kind", "on", "confirmed", "correction", "corrects", "label",
+            "number", "body", "order", "statement", "acceptance", "with_reserves", "guarantee", "days_delta",
+            "of_entry", "phase", "trigger", "recorded_at", "superseded_by", "flags", "event",
+        )},  # to_confirm: dates, numbers and kinds of the contract's life
+        "bidder": "confidential",  # law: bidder name
+        "amount_excl_vat": "confidential",  # law: amount of a bid or a statement
+        "amount": "confidential",  # law: guarantee amount
+        "amount_delta": "confidential",  # law: amendment amount
+        "opinion": "confidential",  # law, like commission_opinion
+        "reference": "confidential",  # to_confirm: bank reference of a guarantee, conservative
+        "note": "confidential",  # free text, may hold anything
+        "recorded_by": "personal",  # law: a person's name
+    }),
+    # the read model of one contract (#56): amounts are confidential, the timeline holds whole entries
+    "contract_record": MappingProxyType({
+        **{name: "internal" for name in (
+            "lot_id", "n", "stage", "phases", "missing_phases", "flags", "simulated", "contract_days",
+            "current_days", "plan_line", "deadlines",
+        )},
+        "original_amount": "confidential",  # law: amount
+        "current_amount": "confidential",  # law: amount
+        "total_paid": "confidential",  # law: amount
+        "outstanding_guarantees": "confidential",  # law: amount
+        "timeline": "personal",  # holds entries: bidders, amounts and the name of who recorded
+        "lifecycle": "personal",  # holds recorded steps: the name of who confirmed, free notes
+    }),
 })
 
 
@@ -79,3 +109,9 @@ def label_field(record_type: str, field: str) -> DataLevel:
 def label_fields(record_type: str, fields: list[str]) -> DataLevel:
     """Highest level among the fields; an empty list is confidential."""
     return highest_level([label_field(record_type, field) for field in fields])
+
+
+def known_fields(record_type: str) -> frozenset[str]:
+    """Fields that have an explicit level for a record type; empty for an unknown record type.
+    `label_field` cannot tell an explicit level from the fail-closed default: this can."""
+    return frozenset(FIELD_LEVELS.get(record_type, ()))

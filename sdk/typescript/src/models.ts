@@ -90,7 +90,7 @@ export interface components {
     schemas: {
         /**
          * ChoiceOption
-         * @description A button: its key is what comes back, its label is written by code in both languages.
+         * @description A button: its key is what comes back, its label is written by code in every language.
          */
         ChoiceOption: {
             /** Key */
@@ -115,6 +115,11 @@ export interface components {
             conversation_id: string;
             /** Grounding Problems */
             grounding_problems?: string[];
+            /**
+             * Language
+             * @enum {string}
+             */
+            language: "fr" | "ar" | "en" | "de" | "tr";
             /** Model Written */
             model_written: boolean;
             /**
@@ -124,6 +129,8 @@ export interface components {
             outcome: "question" | "ranked" | "fewer_than_three" | "none_found" | "restate" | "fallback" | "forgotten";
             /** Ranked */
             ranked?: components["schemas"]["RankedLotView"][];
+            /** Requested Area */
+            requested_area?: number | null;
             /**
              * Simulated
              * @default false
@@ -133,7 +140,7 @@ export interface components {
              * Step
              * @enum {string}
              */
-            step: "governorate" | "zone" | "area" | "ranked" | "done";
+            step: "governorate" | "sector" | "zone" | "area" | "ranked" | "done";
             /** Tags */
             tags?: components["schemas"]["Tag"][];
             /** Text */
@@ -144,6 +151,12 @@ export interface components {
          * @description One turn: either typed text or the key of a button, never both and never neither.
          */
         ConverseRequest: {
+            /**
+             * Channel
+             * @default unknown
+             * @enum {string}
+             */
+            channel: "web" | "widget" | "mobile" | "unknown";
             /** Choice */
             choice?: string | null;
             /** Conversation Id */
@@ -151,7 +164,7 @@ export interface components {
             /** Device Id */
             device_id: string;
             /** Language */
-            language?: ("fr" | "ar") | null;
+            language?: ("fr" | "ar" | "en" | "de" | "tr") | null;
             /** Text */
             text?: string | null;
         };
@@ -179,6 +192,8 @@ export interface components {
             area: number | null;
             /** Lot Id */
             lot_id: number;
+            /** Lot Number */
+            lot_number?: string | null;
             /** Max Score */
             max_score: string;
             /** Rank */
@@ -202,7 +217,7 @@ export interface components {
             /** Device Id */
             device_id: string;
             /** Language */
-            language?: ("fr" | "ar") | null;
+            language?: ("fr" | "ar" | "en" | "de" | "tr") | null;
         };
         /**
          * Tag
@@ -214,6 +229,8 @@ export interface components {
              * @enum {string}
              */
             kind: "ZONE" | "LOT" | "CHOIX" | "PDF";
+            /** Label */
+            label?: string | null;
             /** Ref */
             ref: number | string;
         };

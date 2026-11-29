@@ -148,3 +148,33 @@ def test_superadmin_configured_needs_both_values():
     assert not _settings(superadmin_password="not-a-real-password").superadmin_configured
     assert not _settings(superadmin_email="  ", superadmin_password="not-a-real-password").superadmin_configured
     assert not _settings(superadmin_email="r@example.test", superadmin_password="   ").superadmin_configured
+
+
+def test_sign_in_models():
+    event = SignInEvent(id="e", at=FUTURE, user_id=None, email=None, outcome="unknown_account")  # noqa: F405
+    assert event.account_locked is False
+    with pytest.raises(ValidationError):
+        SignInEvent(id="e", at=FUTURE, user_id=None, email=None, outcome="bogus")  # noqa: F405
+    with pytest.raises(ValidationError):
+        SignInEvent(id="e", at=datetime(2030, 1, 1), user_id=None, email=None, outcome="signed_in")  # noqa: F405
+    assert ChallengeGrant(token="t", step="enrol", user_id="u", expires_at=FUTURE).step == "enrol"  # noqa: F405
+    with pytest.raises(ValidationError):
+        ChallengeGrant(token="t", step="sms", user_id="u", expires_at=FUTURE)  # noqa: F405
+    issued = IssuedInvitation(invitation=_invitation(["finance"]), token="t", link="http://x.test/i#t")  # noqa: F405
+    assert issued.delivery == "not_configured"
+    with pytest.raises(ValidationError):
+        IssuedInvitation(invitation=_invitation(["finance"]), token="t", link="l", delivery="queued")  # noqa: F405
+    assert Enrolment(secret="S", otpauth_uri="otpauth://totp/x", account="a", issuer="AFI").issuer == "AFI"  # noqa: F405
+
+
+def test_new_functions_are_exposed():
+    for fn in ("verify_code", "enrolment", "confirm_enrolment", "reset_authenticator", "list_sign_ins"):
+        assert callable(getattr(contract, fn))
+    assert issubclass(AuthenticatorUnavailable, IdentityError)  # noqa: F405
+    assert (CHALLENGE_COOKIE, TOTP_DIGITS, TOTP_PERIOD_SECONDS) == ("afi_challenge", 6, 30)  # noqa: F405
+    assert (TOTP_DRIFT_STEPS, TOTP_ISSUER) == (1, "AFI")  # noqa: F405
+    assert (MAX_SIGN_IN_LOG_LIMIT, MAX_CODE_INPUT_LENGTH) == (500, 256)  # noqa: F405
+
+
+def test_lockout_constant_is_five():
+    assert MAX_FAILED_SIGN_INS == 5  # noqa: F405

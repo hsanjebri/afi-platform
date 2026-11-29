@@ -14,6 +14,10 @@ x-platform: &platform
     RASSED_TENDER_SOURCE: db
     RASSED_DATA_DIR: data/rassed
     RASSED_RULES_FILE: data/rassed/rules/rules_draft.yaml
+    AFI_LOG_LEVEL: ${AFI_LOG_LEVEL:-INFO}
+    AFI_TELEMETRY_TRACES: ${AFI_TELEMETRY_TRACES:-none}
+    AFI_TELEMETRY_METRICS: ${AFI_TELEMETRY_METRICS:-none}
+    OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://jaeger:4318}
 
 services:
   postgres:
@@ -139,6 +143,9 @@ services:
     image: afi-web:${AFI_IMAGE_TAG:-dev}
     environment:
       API_URL: http://api:8000
+      # the zone map basemap (neutral names on purpose, see test_stage_a_files)
+      MAP_BASEMAP_URL: ${MAP_BASEMAP_URL:-}
+      MAP_BASEMAP_ATTRIBUTION: ${MAP_BASEMAP_ATTRIBUTION:-}
       AUTH_MODE: api
       API_SESSION_COOKIE: ${API_SESSION_COOKIE:-afi_session}
       HOSTNAME: 0.0.0.0
@@ -174,6 +181,14 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
+
+  # Opt-in trace viewer: docker compose --profile observability up jaeger (no volume, nothing depends on it)
+  jaeger:
+    image: docker.io/jaegertracing/jaeger:2.1.0@sha256:778b0f45d1cb4f94abcfdb86e5ad83155e16c0bce86d5fc2b6bb1cbd5b7386bc
+    profiles: [observability]
+    ports:
+      - "${AFI_BIND_ADDRESS:-127.0.0.1}:${JAEGER_UI_HOST_PORT:-16686}:16686"
+    restart: "no"
 
 volumes:
   pgdata: {}

@@ -55,6 +55,13 @@ MILESTONE: dict[str, dict[str, str]] = {
     "j90": {"fr": "J90", "ar": "اليوم 90", "en": "J90"},
     "j120": {"fr": "J120", "ar": "اليوم 120", "en": "J120"},
     "control_commission_opinion": {"fr": "avis de la commission de contrôle", "ar": "رأي لجنة الرقابة", "en": "opinion of the control committee"},
+    "works_statement_acceptance": {"fr": "acceptation du décompte provisoire (art. 101)", "ar": "قبول الكشف الوقتي (الفصل 101)", "en": "acceptance of the interim statement (art. 101)"},
+    "supplies_services_acceptance": {"fr": "réception des fournitures ou services livrés (art. 101)", "ar": "استلام المواد أو الخدمات المسلّمة (الفصل 101)", "en": "acceptance of delivered supplies or services (art. 101)"},
+    "payment_refusal_notice": {"fr": "notification d'un refus de paiement (art. 102)", "ar": "الإعلام برفض الخلاص (الفصل 102)", "en": "notice of a payment refusal (art. 102)"},
+    "payment_order": {"fr": "ordonnancement du paiement (art. 103)", "ar": "الإذن بالدفع (الفصل 103)", "en": "payment order (art. 103)"},
+    "payment_by_accountant": {"fr": "paiement par le comptable public (art. 103)", "ar": "الخلاص من قبل المحاسب العمومي (الفصل 103)", "en": "payment by the public accountant (art. 103)"},
+    "final_settlement_submission": {"fr": "établissement du décompte définitif (art. 104)", "ar": "إعداد الكشف النهائي (الفصل 104)", "en": "drawing up the final settlement (art. 104)"},
+    "final_settlement_review": {"fr": "examen du décompte définitif par la commission (art. 104)", "ar": "دراسة الكشف النهائي من قبل اللجنة (الفصل 104)", "en": "review of the final settlement by the commission (art. 104)"},
 }
 
 ALERT_LEVEL: dict[str, dict[str, str]] = {

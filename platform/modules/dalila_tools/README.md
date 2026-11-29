@@ -63,9 +63,34 @@ Les codes d'état, de nature, d'étape et de validité des lots sont restitués 
 
 Le catalogue (`config/catalogue.yaml`) est **vide** tant qu'aucun texte cité n'est fourni : les deux outils
 répondent `empty_reason = "no_written_source"` et n'inventent aucune règle. Les entrées viendront de textes cités
-dans l'issue #132 (« Dalila : catalogue des incitations et qualifications à partir de textes cités »). Une entrée
-active sans citation (texte, article, version) est refusée au chargement ; une entrée sans source n'est jamais
-présentée comme une règle.
+dans l'issue #132 (« Dalila : catalogue des incitations et qualifications à partir de textes cités »).
+
+- **Une entrée sans source n'est jamais présentée comme une règle.** Seule une entrée `active` dont la citation
+  résout vers un texte du dépôt (`config/texts/`) est présentée comme règle citée (`presented_as: "cited_rule"`).
+- **`no_written_source`** signifie : aucune entrée **active** de ce type. Des entrées `to_confirm` ou `inactive`
+  ne suffisent pas à répondre qu'il existe une règle écrite ; elles peuvent être listées à part, pour revue.
+- **`to_confirm` n'est pas une règle** : l'entrée est évaluée pour un relecteur, mais son texte d'avantage est
+  retenu (`benefit_fr` / `benefit_ar` à `null`) ; seule la règle citée porte son avantage.
+- **Une entrée non `inactive` sans condition est refusée au chargement** : une règle inconditionnelle dirait que
+  l'avantage s'applique à tout projet.
+- **Une entrée `to_confirm` n'expose pas sa citation** à l'agent : une citation que personne n'a confirmée se
+  lirait comme une source.
+- **Les codes `zone.regional_development` et `zone.zone_type` sont interdits dans une condition** (entrée non
+  `inactive`) : l'AFI n'a pas écrit ce que leurs valeurs signifient. Un texte cité de l'AFI qui les décrit permettra
+  de lever ce garde-fou, par une issue à part.
+- **Les secteurs forment un vocabulaire fermé** (`sectors:` en tête du catalogue, des slugs `[a-z][a-z0-9_]*` écrits
+  par une personne depuis la liste du texte cité ; `contract.incentive_sectors()` les restitue). Une valeur de
+  condition hors vocabulaire est refusée au chargement. Le secteur du profil est ramené en NFC, sans espaces de
+  bord, en minuscules ; hors vocabulaire il vaut « inconnu » et l'entrée est `undetermined`, jamais
+  `does_not_apply`, pour tous les opérateurs (y compris `ne` et `not_in`).
+  Chaque slug porte ses deux libellés (`sector_labels:`, `fr` et `ar`, 1 à 60 caractères après suppression des
+  espaces de bord) et fait au plus 32 caractères ; `other` et `not_asked` sont réservés. Le catalogue refuse un slug
+  sans libellés et un libellé sans slug. La conversation propose ces libellés en boutons
+  (`contract.incentive_sector_options()`) dès que la liste est écrite (#287) ; tant qu'elle est vide, aucune
+  question de secteur n'est posée.
+- **Les montants sont en dinars tunisiens** : `amount_unit: TND` est obligatoire dès qu'une condition porte sur
+  `project.investment_amount`, et le profil refuse tout montant, nombre d'emplois ou surface négatif. Un seuil écrit en
+  milliers ou en millions dans le texte se convertit en dinars dans le catalogue, la citation restant celle du texte.
 
 ## Lecture carte (#198)
 

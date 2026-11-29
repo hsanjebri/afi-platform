@@ -13,10 +13,10 @@ def test_shipped_voices_load_and_are_to_confirm(tmp_path):
     assert raw["version"] == 1 and raw["to_confirm"] is True
     voices = load_voices()
     assert voices == {
-        "fr": VoiceChoice(locale="fr-FR", voice="fr-FR-DeniseNeural"),
-        "ar": VoiceChoice(locale="ar-SA", voice="ar-SA-ZariyahNeural"),
+        "fr": VoiceChoice(locale="fr-FR", voice="fr-FR-DeniseNeural", provider_voices={"openai": "coral"}),
+        "ar": VoiceChoice(locale="ar-SA", voice="ar-SA-ZariyahNeural", provider_voices={"openai": "sage"}),
         "aeb": VoiceChoice(locale="ar-TN", voice="ar-TN-ReemNeural", provider_voices={"tapra": "zeineb"}),
-        "en": VoiceChoice(locale="en-US", voice="en-US-JennyNeural"),
+        "en": VoiceChoice(locale="en-US", voice="en-US-JennyNeural", provider_voices={"openai": "alloy"}),
     }
     assert voice_for("aeb", voices).voice == "ar-TN-ReemNeural"
 
@@ -53,9 +53,9 @@ def test_bad_voice_pattern_rejected(tmp_path, locale, voice):
 # ---- per-product voices (#195) ----
 
 SHARED = {
-    "fr": VoiceChoice(locale="fr-FR", voice="fr-FR-DeniseNeural"),
-    "ar": VoiceChoice(locale="ar-SA", voice="ar-SA-ZariyahNeural"),
-    "en": VoiceChoice(locale="en-US", voice="en-US-JennyNeural"),
+    "fr": VoiceChoice(locale="fr-FR", voice="fr-FR-DeniseNeural", provider_voices={"openai": "coral"}),
+    "ar": VoiceChoice(locale="ar-SA", voice="ar-SA-ZariyahNeural", provider_voices={"openai": "sage"}),
+    "en": VoiceChoice(locale="en-US", voice="en-US-JennyNeural", provider_voices={"openai": "alloy"}),
 }
 
 
@@ -63,7 +63,9 @@ SHARED = {
                                                     ("dalila", "ar-TN-ReemNeural", "zeineb")])
 def test_shipped_tunisian_voice_per_product(product, tunisian, tapra):
     voices = load_voices(product=product)
-    assert voices == {**SHARED,
+    dalila_arabic = ({"ar": VoiceChoice(locale="ar-TN", voice="ar-TN-ReemNeural", provider_voices={"openai": "sage"})}
+                     if product == "dalila" else {})
+    assert voices == {**SHARED, **dalila_arabic,
                       "aeb": VoiceChoice(locale="ar-TN", voice=tunisian, provider_voices={"tapra": tapra})}
     assert voice_for("aeb", voices).voice == tunisian
     for language in ("de", "tr", "arq", "ayl", None):
@@ -132,7 +134,7 @@ def test_tapra_voice_per_product(product, tapra):
 @pytest.mark.parametrize("language", ["fr", "ar", "en"])
 def test_no_tapra_voice_for_fr_ar_en(language):
     for product in ("rassed", "dalila", None):
-        assert voice_for(language, load_voices(product=product)).provider_voices == {}
+        assert "tapra" not in voice_for(language, load_voices(product=product)).provider_voices
 
 
 def test_bad_provider_voice_pattern_rejected(tmp_path):
@@ -147,3 +149,10 @@ def test_unknown_provider_key_rejected(tmp_path):
             "    provider_voices: {google: youssef}\n")
     with pytest.raises(ValidationError):
         load_voices(_file(tmp_path, body))
+
+
+def test_dalila_reads_arabic_replies_with_the_tunisian_voice():
+    voices = load_voices(product="dalila")
+    assert voice_for("ar", voices).voice == "ar-TN-ReemNeural" and voice_for("aeb", voices).voice == "ar-TN-ReemNeural"
+    assert voice_for("ar", load_voices()).voice == "ar-SA-ZariyahNeural"
+    assert voice_for("ar", load_voices(product="rassed")).voice == "ar-SA-ZariyahNeural"

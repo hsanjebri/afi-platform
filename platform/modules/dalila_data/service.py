@@ -8,7 +8,9 @@ from kernel.health import ModuleHealth
 from modules.dalila_data.settings import get_dalila_settings
 
 if TYPE_CHECKING:
-    from modules.dalila_data.contract import DalilaSource
+    from modules.dalila_data.contract import DalilaSource, KnowledgeExport
+    from modules.dalila_data.knowledge import Classification, Redactor
+    from modules.dalila_data.knowledge_review import KnowledgeReview
 
 SCHEMA = "dalila_data"
 
@@ -23,6 +25,36 @@ def source() -> "DalilaSource":
         from modules.dalila_data.adapters.imported import ImportedSchemaSource
         return ImportedSchemaSource()
     raise RuntimeError(f"unknown DALILA_SOURCE value {name!r}; only 'imported' is built")
+
+
+def classify_knowledge(*, adapter=None, review: "KnowledgeReview | None" = None,
+                       redact: "Redactor | None" = None, scheme: str | None = None) -> "Classification":
+    """Wire the SQL reads, the committed review file and the guards redactor; one pass gives entries and pending rows."""
+    from modules.dalila_data import knowledge
+    from modules.dalila_data.adapters.knowledge import KnowledgeSchemaSource
+    from modules.dalila_data.contract import KNOWLEDGE_REDACTION_SCHEME
+    from modules.dalila_data.knowledge_review import load_review
+    from modules.guards import contract as guards
+
+    source_ = adapter or KnowledgeSchemaSource()
+    return knowledge.classify(
+        source_.rows(), known_names=source_.known_names(),
+        review=review if review is not None else load_review(),
+        redact=redact or guards.redact_personal_data,
+        scheme=scheme or KNOWLEDGE_REDACTION_SCHEME,
+    )
+
+
+def list_knowledge_redacted(*, adapter=None, review: "KnowledgeReview | None" = None,
+                            redact: "Redactor | None" = None,
+                            scheme: str | None = None) -> "KnowledgeExport":
+    """The reviewed rows, redacted; an empty review file exports nothing."""
+    from modules.dalila_data.adapters.knowledge import KnowledgeSchemaSource
+    from modules.dalila_data.contract import KnowledgeExport
+
+    source_ = adapter or KnowledgeSchemaSource()
+    result = classify_knowledge(adapter=source_, review=review, redact=redact, scheme=scheme)
+    return KnowledgeExport(import_run_id=source_.last_import_run_id(), entries=result.entries, held=result.held)
 
 
 def health() -> ModuleHealth:

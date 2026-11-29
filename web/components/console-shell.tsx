@@ -13,7 +13,7 @@ import { LocaleSwitcher } from "./locale-switcher";
 import { Notice } from "./notice";
 import { SIDEBAR_COOKIE } from "@/lib/sidebar";
 import { SidebarToggle } from "./sidebar-toggle";
-import { VoiceDock } from "./voice-dock";
+import { WiredVoiceDock } from "./voice-wired";
 
 const TIME_ZONE = "Africa/Tunis";
 
@@ -140,7 +140,7 @@ export async function ConsoleShell({
           )}
         </main>
       </div>
-      {area === "rassed" && allowed && canUseVoice(user.roles) && <VoiceDock />}
+      {area === "rassed" && allowed && canUseVoice(user.roles) && <WiredVoiceDock />}
     </div>
   );
 }

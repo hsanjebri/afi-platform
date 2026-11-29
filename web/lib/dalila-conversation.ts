@@ -4,8 +4,18 @@
  * reducer. Facts come from the API and are never parsed, sorted or computed here.
  */
 
-export type Lang = "fr" | "ar";
-export type Step = "governorate" | "zone" | "area" | "ranked" | "done";
+export type Lang = "fr" | "ar" | "en" | "de" | "tr";
+/** The languages the API writes a reply in, as `LANGUAGES` of dalila_conversation/contract.py. */
+export const LANGUAGES: readonly Lang[] = ["fr", "ar", "en", "de", "tr"];
+
+/**
+ * The conversation language of a screen locale: the locale when the API knows it, French otherwise. Total on
+ * purpose: a locale added to the site later (#32) reaches the API without any change here.
+ */
+export function conversationLanguage(locale: string): Lang {
+  return (LANGUAGES as readonly string[]).includes(locale) ? (locale as Lang) : "fr";
+}
+export type Step = "governorate" | "sector" | "zone" | "area" | "ranked" | "done";
 export type Outcome =
   | "question"
   | "ranked"
@@ -16,7 +26,7 @@ export type Outcome =
   | "forgotten";
 export type TagKind = "ZONE" | "LOT" | "CHOIX" | "PDF";
 
-/** As `ChoiceOption`: the key comes back, the label is written by the API in both languages. */
+/** As `ChoiceOption`: the key comes back, the label is written by the API in every language. */
 export interface ChoiceOption {
   key: string;
   labels: Record<Lang, string>;
@@ -27,12 +37,15 @@ export interface ChoiceOption {
 export interface Tag {
   kind: TagKind;
   ref: number | string;
+  /** The visitor-facing name of the marker (a lot number); absent on old replies. */
+  label?: string | null;
 }
 
 /** As `RankedLotView`: a Decimal arrives as a JSON string, kept as written. */
 export interface RankedLot {
   rank: number;
   lot_id: number;
+  lot_number?: string | null;
   zone_code: number | null;
   zone_name_fr: string | null;
   zone_name_ar: string | null;
@@ -46,6 +59,7 @@ export interface Reply {
   conversation_id: string;
   step: Step;
   text: string;
+  language: Lang;
   tags: Tag[];
   choices: ChoiceOption[];
   ranked: RankedLot[];
@@ -54,6 +68,8 @@ export interface Reply {
   model_written: boolean;
   grounding_problems: string[];
   simulated: boolean;
+  /** The area read from the visitor's words (m2), when one is kept. */
+  requested_area?: number | null;
 }
 
 export interface ConversationState {
@@ -68,6 +84,8 @@ export interface RequestBody {
   text?: string;
   choice?: string;
   language: Lang;
+  /** Closed arrival code (`Channel` in the API); this screen is the web channel. */
+  channel: "web";
 }
 
 /** As `ResumeRequest`: opening a kept conversation, no text and no button. */
@@ -124,7 +142,7 @@ export function buildRequest(input: {
   const text = (input.text ?? "").trim();
   const choice = (input.choice ?? "").trim();
   if ((text === "") === (choice === "")) return null;
-  const body: RequestBody = { device_id: input.deviceId, language: input.language };
+  const body: RequestBody = { device_id: input.deviceId, language: input.language, channel: "web" };
   if (input.conversationId !== null) body.conversation_id = input.conversationId;
   if (text !== "") {
     if (text.length > TEXT_MAX) return null;
@@ -171,7 +189,43 @@ export function isReply(value: unknown): value is Reply {
   );
 }
 
-/** The button to show in a language: the API writes both, the screen never translates a choice itself. */
+/**
+ * The button to show in a language: the API writes every language, the screen never translates a choice itself.
+ * A missing or blank label falls back to French, then Arabic, then the first label there is.
+ */
 export function labelOf(option: ChoiceOption, language: Lang): string {
-  return option.labels[language] ?? option.labels.fr;
+  const labels: Partial<Record<Lang, string>> = option.labels;
+  const chain = [labels[language], labels.fr, labels.ar, ...Object.values(labels)];
+  return chain.find((label) => typeof label === "string" && label.trim() !== "") ?? "";
 }
+
+/** The spoken turn's answer (#34): the turn's reply, and the reply spoken in Dalila's voice when it could be. */
+export type SpokenReply = {
+  reply: Reply;
+  matched_choice: string | null;
+  audio_b64: string | null;
+  audio_mime: string | null;
+  spoken: boolean;
+};
+
+export function isSpokenReply(value: unknown): value is SpokenReply {
+  if (typeof value !== "object" || value === null) return false;
+  const candidate = value as Partial<SpokenReply>;
+  return (
+    isReply(candidate.reply) &&
+    typeof candidate.spoken === "boolean" &&
+    (candidate.audio_b64 === null || typeof candidate.audio_b64 === "string") &&
+    (candidate.audio_mime === null || candidate.audio_mime === "audio/wav")
+  );
+}
+
+export type TurnState = {
+  /** The reply the API gave, or null before the first turn and after a forget. */
+  reply: Reply | null;
+  /** A failure the screen tells apart: a refused body or an unreachable API. */
+  error: "invalid" | "unavailable" | null;
+  /** The text the visitor typed, kept so a refusal does not empty the field. */
+  text: string;
+};
+
+export const INITIAL_TURN: TurnState = { reply: null, error: null, text: "" };

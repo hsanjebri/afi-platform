@@ -16,7 +16,7 @@ class FakeConversation:
 
     @staticmethod
     def _reply(conversation_id: str) -> ConverseReply:
-        return ConverseReply(conversation_id=conversation_id, step="governorate", text="Question.",
+        return ConverseReply(conversation_id=conversation_id, step="governorate", text="Question.", language="fr",
                              outcome="question", model_written=False)
 
     def converse(self, request: ConverseRequest) -> ConverseReply:

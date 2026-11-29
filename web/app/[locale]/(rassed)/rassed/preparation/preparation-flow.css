@@ -1,0 +1,10 @@
+.prep-flow { display: grid; gap: 1rem; max-width: 52rem; }
+.prep-start, .prep-question { display: grid; gap: 0.75rem; }
+.prep-start input, .prep-question input { padding: 0.5rem 0.75rem; font: inherit; }
+.prep-choices, .prep-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.prep-given ul { display: grid; gap: 0.25rem; padding: 0; list-style: none; }
+.prep-given li { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: baseline; }
+.prep-steps { display: grid; gap: 0.5rem; padding-inline-start: 1.25rem; }
+.prep-steps li { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: baseline; }
+.prep-step-name { font-weight: 600; min-width: 11rem; }
+.prep-foot { display: flex; flex-wrap: wrap; gap: 1rem; align-items: baseline; color: var(--muted, inherit); }

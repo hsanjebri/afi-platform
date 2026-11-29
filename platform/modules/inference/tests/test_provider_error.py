@@ -16,3 +16,12 @@ def test_retry_after_not_in_str():
     assert "12.5" not in str(exc) and "12.5" not in repr(exc)
     assert exc.args == ("rate_limited", 429)
     assert ProviderError("timeout").retry_after_s is None
+
+
+def test_unsupported_is_not_retryable():
+    # a capability a provider will never have: retrying or falling back would only burn the budget
+    assert "unsupported" in ErrorKind.__args__
+    assert "unsupported" not in RETRYABLE
+    error = ProviderError("unsupported")
+    assert error.retryable is False
+    assert "unsupported" in str(error)

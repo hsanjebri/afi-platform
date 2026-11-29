@@ -3,7 +3,7 @@
     "schemas": {
       "ChoiceOption": {
         "additionalProperties": false,
-        "description": "A button: its key is what comes back, its label is written by code in both languages.",
+        "description": "A button: its key is what comes back, its label is written by code in every language.",
         "properties": {
           "key": {
             "pattern": "^[a-z_]{1,32}:[0-9a-z_]{1,32}$",
@@ -72,6 +72,17 @@
             "title": "Grounding Problems",
             "type": "array"
           },
+          "language": {
+            "enum": [
+              "fr",
+              "ar",
+              "en",
+              "de",
+              "tr"
+            ],
+            "title": "Language",
+            "type": "string"
+          },
           "model_written": {
             "title": "Model Written",
             "type": "boolean"
@@ -96,6 +107,19 @@
             "title": "Ranked",
             "type": "array"
           },
+          "requested_area": {
+            "anyOf": [
+              {
+                "maximum": 10000000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested Area"
+          },
           "simulated": {
             "default": false,
             "title": "Simulated",
@@ -104,6 +128,7 @@
           "step": {
             "enum": [
               "governorate",
+              "sector",
               "zone",
               "area",
               "ranked",
@@ -128,6 +153,7 @@
           "conversation_id",
           "step",
           "text",
+          "language",
           "outcome",
           "model_written"
         ],
@@ -138,6 +164,17 @@
         "additionalProperties": false,
         "description": "One turn: either typed text or the key of a button, never both and never neither.",
         "properties": {
+          "channel": {
+            "default": "unknown",
+            "enum": [
+              "web",
+              "widget",
+              "mobile",
+              "unknown"
+            ],
+            "title": "Channel",
+            "type": "string"
+          },
           "choice": {
             "anyOf": [
               {
@@ -172,7 +209,10 @@
               {
                 "enum": [
                   "fr",
-                  "ar"
+                  "ar",
+                  "en",
+                  "de",
+                  "tr"
                 ],
                 "type": "string"
               },
@@ -261,6 +301,17 @@
             "title": "Lot Id",
             "type": "integer"
           },
+          "lot_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lot Number"
+          },
           "max_score": {
             "title": "Max Score",
             "type": "string"
@@ -340,7 +391,10 @@
               {
                 "enum": [
                   "fr",
-                  "ar"
+                  "ar",
+                  "en",
+                  "de",
+                  "tr"
                 ],
                 "type": "string"
               },
@@ -371,6 +425,18 @@
             ],
             "title": "Kind",
             "type": "string"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
           },
           "ref": {
             "anyOf": [

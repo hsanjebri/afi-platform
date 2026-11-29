@@ -153,3 +153,82 @@ def test_no_text_in_logs(monkeypatch, caplog):
     assert caplog.records
     assert SECRET not in caplog.text
     assert all(SECRET not in str(r.args) for r in caplog.records)
+
+
+def test_call_decide_passes_budget_plus_grace_as_deadline(monkeypatch):
+    seen = []
+    monkeypatch.setattr(inference, "decide", lambda request: seen.append(request) or _decision())
+    _decide(budget=2.0)
+    assert seen[0].deadline_s == pytest.approx(2.0 + port.DEADLINE_GRACE_S)
+
+
+def test_call_generate_passes_budget_plus_grace_as_deadline(monkeypatch):
+    seen = []
+    monkeypatch.setattr(inference, "generate", lambda request: seen.append(request) or _generated())
+    port.call_generate("language.rewrite_reply", "Rewrite.", "hello", "public", 4.0)
+    assert seen[0].deadline_s == pytest.approx(4.0 + port.DEADLINE_GRACE_S)
+
+
+def test_grace_is_positive():
+    assert port.DEADLINE_GRACE_S > 0
+
+
+def _scripted_clock(monkeypatch, started, finished):
+    """The caller thread reads `started`; the pool thread (which records the finish time) reads `finished`."""
+    main = threading.current_thread()
+
+    def clock():
+        return started if threading.current_thread() is main else finished
+
+    monkeypatch.setattr(port, "_now", clock)
+
+
+def _down(request):
+    raise inference.NoModelAvailable("none")
+
+
+def test_failure_finished_after_budget_is_timeout(monkeypatch):
+    monkeypatch.setattr(inference, "decide", _down)
+    _scripted_clock(monkeypatch, 100.0, 102.0)
+    assert _decide(budget=2.0) == (None, "timeout")
+
+
+def test_failure_finished_before_budget_stays_unavailable(monkeypatch):
+    monkeypatch.setattr(inference, "decide", _down)
+    _scripted_clock(monkeypatch, 100.0, 102.0 - 0.001)
+    assert _decide(budget=2.0) == (None, "unavailable")
+
+
+def test_answer_finished_after_budget_is_timeout_not_used(monkeypatch):
+    monkeypatch.setattr(inference, "decide", lambda request: _decision())
+    _scripted_clock(monkeypatch, 100.0, 102.0)
+    assert _decide(budget=2.0) == (None, "timeout")
+
+
+def test_answer_finished_before_budget_is_used(monkeypatch):
+    monkeypatch.setattr(inference, "decide", lambda request: _decision("aeb"))
+    _scripted_clock(monkeypatch, 100.0, 102.0 - 0.001)
+    decision, status = _decide(budget=2.0)
+    assert status == "used" and decision.choice == "aeb"
+
+
+def test_blocked_finished_before_budget_stays_blocked(monkeypatch):
+    def refuse(request):
+        raise inference.PolicyBlocked(TASK, "confidential", "internal")
+
+    monkeypatch.setattr(inference, "decide", refuse)
+    _scripted_clock(monkeypatch, 100.0, 102.0 - 0.001)
+    assert _decide(budget=2.0) == (None, "blocked")
+
+
+def test_slow_call_then_no_model_available_is_timeout(monkeypatch):
+    release = threading.Event()
+
+    def slow_then_down(request):
+        release.wait(5)
+        raise inference.NoModelAvailable("deadline")
+
+    monkeypatch.setattr(inference, "decide", slow_then_down)
+    result = _decide(budget=0.1)
+    release.set()
+    assert result == (None, "timeout")

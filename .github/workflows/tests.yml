@@ -24,6 +24,8 @@ jobs:
         working-directory: platform
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # the registry gate reads the base revision's registry.yaml (git show)
       - name: Start PostgreSQL and Redis
         working-directory: .
         run: docker compose up -d --wait postgres redis
@@ -38,6 +40,11 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: lint-imports
         if: matrix.shard == 1
+      # A registry change must be preceded by a replay report (#21)
+      - name: Registry gate
+        if: matrix.shard == 1 && github.event_name == 'pull_request'
+        working-directory: .
+        run: python platform/scripts/check_registry_reports.py --base-ref origin/${{ github.base_ref }}
       - name: Wait for PostgreSQL and Redis
         run: |
           for i in $(seq 1 30); do
@@ -48,6 +55,10 @@ jobs:
           done
           echo "PostgreSQL or Redis still unreachable after 60 s"
           exit 1
+      # Every shard starts from a migrated database: tests must not depend on an earlier
+      # test of the same shard having run the migrations
+      - name: Apply migrations
+        run: python -m kernel.migrations upgrade
       # The synthetic set runs everywhere; only the afi_data real-data checks may skip,
       # AFI_TESTS_FORBID_SKIPS fails the job on any other skip
       - name: Tests of shard ${{ matrix.shard }}/4
@@ -73,6 +84,23 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+
+  mobile:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      # no EAS build here: the Apple and Expo accounts are the owner's and no token is in the repository
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
 
   images:
     runs-on: ubuntu-latest

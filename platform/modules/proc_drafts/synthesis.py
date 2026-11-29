@@ -48,6 +48,13 @@ MILESTONE_FR = {
     "j90": "J90",
     "j120": "J120",
     "control_commission_opinion": "avis de la commission de contrôle",
+    "works_statement_acceptance": "acceptation du décompte provisoire (art. 101)",
+    "supplies_services_acceptance": "réception des fournitures ou services livrés (art. 101)",
+    "payment_refusal_notice": "notification d'un refus de paiement (art. 102)",
+    "payment_order": "ordonnancement du paiement (art. 103)",
+    "payment_by_accountant": "paiement par le comptable public (art. 103)",
+    "final_settlement_submission": "établissement du décompte définitif (art. 104)",
+    "final_settlement_review": "examen du décompte définitif par la commission (art. 104)",
 }
 RULE_KIND_FR = {"legal": "légal", "contractual": "contractuel", "internal": "interne",
                 "recommendation": "recommandation"}
@@ -88,7 +95,12 @@ def _iso(value: date | None) -> str | None:
     return None if value is None else value.isoformat()
 
 
-def _open_lots(or_contract, tenders) -> list[tuple[str, int, Any, str | None]]:
+def _lot_sort_key(lot_id: str) -> tuple[int, int]:
+    head, _, tail = lot_id.partition(".")
+    return (int(head) if head.isdigit() else 0, int(tail) if tail.isdigit() else 0)
+
+
+def _open_lots(or_contract, tenders, as_of: date) -> list[tuple[str, int, Any, str | None]]:
     """(lot id, tender n, LotRisk or None, blocking step) for every open lot, from one `proc_or` call per chunk of
     at most MAX_LOTS_PER_CALL lots, in the briefing's order. A None risk marks a lot whose risk cannot be computed:
     a failing lot, or a failing chunk, affects only the lots it holds. All chunks share one portfolio and one date."""
@@ -98,15 +110,12 @@ def _open_lots(or_contract, tenders) -> list[tuple[str, int, Any, str | None]]:
             tender_of.setdefault(lot.id, lot.n)
     ids = sorted(tender_of, key=or_contract.lot_sort_key)
     opened: list[tuple[str, int, Any, str | None]] = []
-    as_of: date | None = None
     for start in range(0, len(ids), or_contract.MAX_LOTS_PER_CALL):
         chunk = ids[start:start + or_contract.MAX_LOTS_PER_CALL]
         answered: dict[str, Any] = {}
         try:
             batch = or_contract.lot_risks_and_steps(chunk, OR_SETTINGS, lots=tenders, as_of=as_of)
             answered = {x.lot_id: x for x in batch.lots}
-            if as_of is None:
-                as_of = batch.run_info.as_of
         except Exception:
             pass                       # the chunk's lots are non-computable; no retry
         for lot_id in chunk:
@@ -181,7 +190,7 @@ def build_fields(as_of: date) -> dict[str, Any]:
         tenders = contracts.list_tenders()
     except Exception:
         raise DraftRejected(UNAVAILABLE) from None
-    opened = _open_lots(or_contract, tenders)
+    opened = _open_lots(or_contract, tenders, as_of)
     open_total = len(opened)
     step_of = {lot_id: step for lot_id, _, risk, step in opened if risk is not None}
     computed = [risk for _, _, risk, _ in opened if risk is not None]
@@ -200,7 +209,7 @@ def build_fields(as_of: date) -> dict[str, Any]:
     note = ""
     if shown:
         try:
-            saved = {s.lot_id: s for s in or_contract.save_all(CRITICAL_THRESHOLD, OR_SETTINGS)}
+            saved = {s.lot_id: s for s in or_contract.save_all(CRITICAL_THRESHOLD, OR_SETTINGS, as_of=as_of)}
             recommendations = [_recommendation(saved[r.lot_id], _label(r.n, r.lot_id))
                                for r in shown if r.lot_id in saved]
         except Exception:

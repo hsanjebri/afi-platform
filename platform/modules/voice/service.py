@@ -17,8 +17,12 @@ from modules.inference import contract as inference
 from modules.language import contract as language_module
 from modules.language.contract import LanguageCode
 from modules.voice import notices
-from modules.voice.audio import SPEECH_RATES, pcm_to_wav
+from modules.voice.audio import SPEECH_RATES, duration_ms, pcm_to_wav, utterance_refusal, wav_to_pcm
 from modules.voice.contract import (
+    PushToTalkReply,
+    UnsupportedAudio,
+    UnsupportedLocale,
+    UtteranceTooLong,
     AudioClip,
     Consent,
     ConsentNotRecorded,
@@ -342,12 +346,13 @@ def _turn(session: VoiceSession, clip: AudioClip, timings: _Timings) -> tuple[La
             _send_notice(session, code, language, still_open)
         return _Stop(outcome, language)
 
-    if clip.sample_rate not in SPEECH_RATES or len(clip.pcm) % 2:
-        raise refuse("unsupported_audio", "unsupported_audio")
-    if clip.duration_ms > settings.max_utterance_s * 1000:
-        raise refuse("too_long", "too_long")
-    if clip.duration_ms <= 0:
+    refusal = utterance_refusal(clip.pcm, clip.sample_rate, settings.max_utterance_s)
+    if refusal == "empty_audio":
         raise refuse(None, "empty_audio")
+    if refusal == "too_long":
+        raise refuse("too_long", "too_long")
+    if refusal == "unsupported_audio":
+        raise refuse("unsupported_audio", "unsupported_audio")
 
     began = time.monotonic()
     try:
@@ -410,3 +415,46 @@ def _turn(session: VoiceSession, clip: AudioClip, timings: _Timings) -> tuple[La
     if audio is not None:
         _delivery(session, language, lambda: session.publisher.play(audio.audio, audio.mime_type, still_open=still_open))
     return language, audio is not None
+
+
+# ---- push to talk (#61): one clip over HTTP, consent first ----
+
+PUSH_TO_TALK_TARGET = "voice_push_to_talk"
+
+
+def _push_to_talk_consent(actor: str, notice_version: str, at: datetime) -> None:
+    """Write (or find) today's consent entry for this person; any failure keeps the gate closed."""
+    day = at.strftime("%Y-%m-%d")
+    event = audit.AuditEvent(
+        dedupe_key=f"voice.consent:push_to_talk:{actor}:{day}", at=at, actor=actor, actor_kind="user",
+        module="voice", action="voice.consent_granted", target=PUSH_TO_TALK_TARGET,
+        details={"notice_version": notice_version, "channel": "push_to_talk"})
+    try:
+        audit.record(event)
+    except Exception as error:
+        logger.warning("push-to-talk consent not recorded error=%s", type(error).__name__)
+        raise ConsentNotRecorded("consent record not written") from None
+
+
+def push_to_talk(wav: bytes, *, actor: str, notice_version: str | None, locale: str | None = None,
+                 settings: VoiceSettings | None = None) -> PushToTalkReply:
+    settings = settings or get_voice_settings()
+    if not actor or notice_version != settings.consent_notice_version:
+        raise ConsentNotRecorded("consent required")
+    if locale is not None and locale != settings.recognition_locale and locale not in settings.alternate_locales:
+        raise UnsupportedLocale("recognition language not accepted")
+    try:
+        pcm, rate = wav_to_pcm(wav)
+    except ValueError:
+        raise UnsupportedAudio("not a mono 16-bit wav") from None
+    if rate not in SPEECH_RATES or not pcm:
+        raise UnsupportedAudio("sample rate not accepted")
+    ms = duration_ms(pcm, rate)
+    if ms > settings.max_utterance_s * 1000:
+        raise UtteranceTooLong("clip too long")
+    _push_to_talk_consent(actor, notice_version, _now())
+    transcript = transcribe(AudioClip(pcm=pcm, sample_rate=rate), level=settings.data_level,
+                            locale=locale or settings.recognition_locale, settings=settings)
+    logger.info("push_to_talk audio_ms=%d locale=%s language=%s heard=%s", ms, locale or settings.recognition_locale,
+                transcript.language, bool(transcript.text.strip()))
+    return PushToTalkReply(text=transcript.text.strip(), language=transcript.language, audio_ms=ms)

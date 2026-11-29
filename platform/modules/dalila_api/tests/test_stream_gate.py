@@ -85,7 +85,7 @@ def test_the_streamed_reply_equals_the_rest_reply(monkeypatch, dalila_world):
 
 
 def test_a_mid_stream_failure_ends_with_a_typed_error(monkeypatch):
-    expected = ConverseReply(conversation_id="c" * 32, step="ranked", text="Voici les lots.",
+    expected = ConverseReply(conversation_id="c" * 32, step="ranked", text="Voici les lots.", language="fr",
                              outcome="ranked", model_written=False)
     monkeypatch.setattr(service.conversation, "converse", lambda request: expected)
 

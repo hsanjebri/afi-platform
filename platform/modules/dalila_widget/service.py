@@ -25,6 +25,9 @@ from modules.dalila_widget.models import (
     RateLimiter,
     SiteAccess,
     SiteKey,
+    SpokenConversationAnswer,
+    SpokenConversationPort,
+    SpokenConversationRequest,
 )
 from modules.dalila_widget.origins import normalize_origin
 from modules.dalila_widget.phrases import PROVISIONAL_PREFIX
@@ -148,10 +151,25 @@ def allowed_preflight_origin(origin: str | None) -> str | None:
 
 
 def ask(request: ConversationRequest) -> ConversationAnswer:
-    """Rule P1: the port only ever sees the redacted question."""
+    """Rule P1: the port only ever sees the redacted question. The widget channel goes to the installed port; the
+    legacy channel always goes to the deterministic answerer, so `/carte/chatbot` never changes behaviour."""
     redacted = guards.redact_personal_data(request.question).text
-    safe = ConversationRequest(question=redacted, context=request.context, channel=request.channel)
-    return conversation_port().answer(safe)
+    safe = ConversationRequest(question=redacted, context=request.context, channel=request.channel,
+                               conversation_id=request.conversation_id)
+    port = _default_port() if request.channel == "legacy" else conversation_port()
+    return port.answer(safe)
+
+
+def ask_spoken(request: SpokenConversationRequest) -> SpokenConversationAnswer | None:
+    """Rule P1 for a spoken turn too: the port sees the redacted transcript. None when the installed port has no
+    spoken path (the deterministic answerer has none)."""
+    port = conversation_port()
+    if not isinstance(port, SpokenConversationPort):
+        return None
+    redacted = guards.redact_personal_data(request.transcript).text
+    safe = SpokenConversationRequest(transcript=redacted, context=request.context,
+                                     conversation_id=request.conversation_id, consent_version=request.consent_version)
+    return port.answer_spoken(safe)
 
 
 def answer_legacy(request: LegacyChatRequest) -> LegacyChatResponse:

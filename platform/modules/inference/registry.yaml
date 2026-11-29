@@ -1,4 +1,8 @@
 version: 1
+# Concurrency caps (#23): `max_concurrent` is per model and shared by every task that reaches it;
+# `live_reserve` of those places are kept for `live` calls, a `background` (night) call gets the rest.
+# The numbers are starting points to confirm with the key holder. Prices are still unconfirmed (0.0),
+# so the cost view labels them « prix non confirmé ».
 models:
   - id: lunaroute.chat
     provider: lunaroute
@@ -12,6 +16,8 @@ models:
     price_in_per_mtok: 0.0        # USD per million tokens: the price per token is still to confirm
     price_out_per_mtok: 0.0
     to_confirm: true
+    max_concurrent: 4
+    live_reserve: 1
   - id: lunaroute.embed
     provider: lunaroute
     name: to-confirm-embed
@@ -19,6 +25,8 @@ models:
     operations: [embed]
     dimensions: 1024
     to_confirm: true
+    max_concurrent: 4
+    live_reserve: 1
   - id: ollama.chat
     provider: ollama
     name: to-confirm-local-chat
@@ -26,6 +34,8 @@ models:
     operations: [generate, stream, decide]
     decide_mode: verbalized
     to_confirm: true
+    max_concurrent: 2
+    live_reserve: 1
   - id: ollama.bge-m3
     provider: ollama
     name: bge-m3
@@ -33,6 +43,8 @@ models:
     operations: [embed]
     dimensions: 1024
     to_confirm: true
+    max_concurrent: 2
+    live_reserve: 1
   - id: cohere.transcribe_ar
     provider: cohere
     name: cohere-transcribe-arabic-07-2026   # trial key: evaluation only, 5 requests a minute
@@ -60,12 +72,68 @@ models:
     clearance: internal         # same clearance as Azure; retention and training use to confirm
     operations: [speak]
     enabled: true
+  - id: lunaroute.vision
+    provider: lunaroute
+    name: to-confirm-vision       # placeholder: disabled until a person configures a real model
+    clearance: public             # an image is never scanned, so only public scans may be sent
+    operations: [read_image]
+    enabled: false
+    to_confirm: true
+  - id: ollama.vision
+    provider: ollama
+    name: to-confirm-vision
+    clearance: public
+    operations: [read_image]
+    enabled: false
+    to_confirm: true
+  # Fallback providers (#16): adapters exist, every line is off and no task names one. To use one, set
+  # `enabled: true` here and change the `model:` of a task, then restart. Names, prices and dimensions
+  # are to confirm with the key holder (no real model name is invented here).
+  - id: anthropic.chat
+    provider: anthropic
+    name: to-confirm-anthropic-chat   # model name and price to confirm
+    clearance: internal               # external provider: never above internal
+    operations: [generate, stream, decide]
+    decide_mode: verbalized           # the Messages API has no log probabilities
+    enabled: false
+    to_confirm: true
+  - id: openai.chat
+    provider: openai
+    name: to-confirm-openai-chat      # model name and price to confirm
+    clearance: internal
+    operations: [generate, stream, decide]
+    decide_mode: logprobs
+    enabled: false
+    to_confirm: true
+  - id: openai.embed
+    provider: openai
+    name: to-confirm-openai-embed     # model name and price to confirm
+    clearance: internal
+    operations: [embed]
+    dimensions: 1536                  # the default size of text-embedding-3-small, to confirm
+    enabled: false
+    to_confirm: true
+  - id: openai.stt
+    provider: openai
+    name: to-confirm-openai-stt       # model name and price to confirm
+    clearance: internal
+    operations: [transcribe]
+    enabled: false
+    to_confirm: true
+  - id: openai.tts
+    provider: openai
+    name: to-confirm-openai-tts       # model name and price to confirm
+    clearance: internal
+    operations: [speak]
+    enabled: false
     to_confirm: true
 tasks:
   - {task: proc.legal_qa, operation: generate, priority: live, model: lunaroute.chat, fallbacks: [ollama.chat]}
   - {task: proc.summarise, operation: generate, priority: background, model: lunaroute.chat, fallbacks: [ollama.chat]}
   - {task: dalila.route, operation: decide, priority: live, model: lunaroute.chat, fallbacks: [ollama.chat]}
   - {task: dalila.draft, operation: generate, priority: live, model: lunaroute.chat, fallbacks: [ollama.chat]}
+  - {task: dalila.assistant_route, operation: decide, priority: live, model: lunaroute.chat, fallbacks: [ollama.chat]}
+  - {task: dalila.assistant_draft, operation: generate, priority: live, model: lunaroute.chat, fallbacks: [ollama.chat]}
   - {task: proc.embed, operation: embed, priority: background, model: lunaroute.embed}
   - {task: retrieval.embed, operation: embed, priority: background, model: ollama.bge-m3}
   - {task: language.detect, operation: decide, priority: live, model: lunaroute.chat, fallbacks: [ollama.chat]}
@@ -81,3 +149,5 @@ tasks:
   - {task: proc.legal_assistant_draft, operation: generate, priority: live, model: ollama.chat, fallbacks: []}
   - {task: proc.watch_summary, operation: generate, priority: background, model: ollama.chat, fallbacks: [], local_only: true, max_attempts: 1}
   - {task: dalila.concept_decide, operation: decide, priority: live, model: ollama.chat, fallbacks: []}
+  # off until a person enables a vision model above (every model of the chain is disabled)
+  - {task: ocr.read_page, operation: read_image, priority: background, model: lunaroute.vision, fallbacks: [ollama.vision], max_attempts: 1}

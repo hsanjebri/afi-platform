@@ -4,16 +4,17 @@ import { describe, expect, it } from "vitest";
 
 import { datumTexts, rowCellsFromHtml } from "@/components/rassed/data-table";
 import { Watchlist } from "@/components/rassed/watchlist";
-import type { AppLocale } from "@/i18n/routing";
 import ar from "@/messages/ar.json";
 import fr from "@/messages/fr.json";
 import { dialArc } from "@/lib/chart-scale";
 import { formatNumber, intlLocale } from "@/lib/format";
 import type { DialMark, RiskAccess, RiskStatus, WatchBand, WatchRow, Watchlist as WatchlistData } from "@/lib/rassed-dashboard";
 
+type TestLocale = "fr" | "ar";
+
 const catalogues = { fr, ar } as const;
 
-function translator(locale: AppLocale) {
+function translator(locale: TestLocale) {
   return createTranslator({
     locale: intlLocale(locale),
     messages: catalogues[locale] as never,
@@ -67,7 +68,7 @@ function data(rows: WatchRow[], over: Partial<WatchlistData> = {}): WatchlistDat
   };
 }
 
-function render(list: WatchlistData, locale: AppLocale = "fr", riskAccess: RiskAccess = "full"): string {
+function render(list: WatchlistData, locale: TestLocale = "fr", riskAccess: RiskAccess = "full"): string {
   return renderToStaticMarkup(
     <Watchlist watchlist={list} locale={locale} t={translator(locale)} riskAccess={riskAccess} />,
   );

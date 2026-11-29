@@ -1,23 +1,26 @@
 """PostgreSQL storage for identity (schema identity): users, invitations, sessions. Only hashes of tokens."""
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime
 
 import psycopg.errors
 from sqlalchemy import (
-    JSON, Boolean, Column, DateTime, Engine, ForeignKey, Index, Integer, MetaData, String, Table, Text, delete,
-    false, insert, select, text, true, update,
+    JSON, BigInteger, Boolean, Column, DateTime, Engine, ForeignKey, Index, Integer, MetaData, String, Table, Text,
+    delete, false, insert, select, text, true, update,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.exc import IntegrityError, ProgrammingError
 
 from kernel.db import get_engine
 from modules.identity.contract import (
-    SCHEMA, AccountConflict, ApiClient, IntegratorPolicy, Invitation, InvitationRejected, UnknownApiKey, User,
+    SCHEMA, AccountConflict, ApiClient, IntegratorPolicy, Invitation, InvitationRejected, SignInEvent,
+    UnknownApiKey, User,
 )
-from modules.identity.repository import ApiKeyRecord, InvitationRecord, SessionRecord, UserRecord
+from modules.identity.repository import (
+    ApiKeyRecord, ChallengeRecord, FailureResult, InvitationRecord, SessionRecord, SignInEventRecord, UserRecord,
+)
 
 metadata = MetaData(schema=SCHEMA)
 
@@ -32,6 +35,11 @@ users = Table(
     Column("password_hash", Text, nullable=False),
     Column("active", Boolean, nullable=False, server_default=true()),
     Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("totp_secret", Text),
+    Column("totp_enrolled_at", DateTime(timezone=True)),
+    Column("totp_last_step", BigInteger),
+    Column("failed_sign_ins", Integer, nullable=False, server_default="0"),
+    Column("locked_until", DateTime(timezone=True)),
     Index("ix_identity_users_email", "email", unique=True),
 )
 
@@ -73,6 +81,28 @@ api_keys = Table(
     Column("revoked_by", String(120)),
 )
 
+sign_in_challenges = Table(
+    "sign_in_challenges", metadata,
+    Column("token_hash", String(64), primary_key=True),
+    Column("user_id", String(32), ForeignKey(f"{SCHEMA}.users.id", ondelete="CASCADE"), nullable=False),
+    Column("step", String(8), nullable=False),
+    Column("totp_secret", Text),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("expires_at", DateTime(timezone=True), nullable=False),
+    Index("ix_identity_sign_in_challenges_user_id", "user_id"),
+)
+
+sign_in_events = Table(
+    "sign_in_events", metadata,
+    Column("id", String(32), primary_key=True),
+    Column("at", DateTime(timezone=True), nullable=False),
+    Column("user_id", String(32), ForeignKey(f"{SCHEMA}.users.id")),
+    Column("outcome", String(32), nullable=False),
+    Column("account_locked", Boolean, nullable=False, server_default=false()),
+    Index("ix_identity_sign_in_events_at", "at"),
+    Index("ix_identity_sign_in_events_user_id", "user_id"),
+)
+
 _EMAIL_INDEX = "ix_identity_users_email"
 _TAKEN = "Un compte existe déjà pour cet e-mail."
 
@@ -100,13 +130,19 @@ def _email_taken(exc: IntegrityError) -> bool:
 def _user_values(rec: UserRecord) -> dict:
     u = rec.user
     return {"id": u.id, "email": u.email, "display_name": u.display_name, "roles": list(u.roles),
-            "password_hash": rec.password_hash, "active": u.active, "created_at": rec.created_at}
+            "password_hash": rec.password_hash, "active": u.active, "created_at": rec.created_at,
+            "totp_secret": rec.totp_secret, "totp_enrolled_at": rec.totp_enrolled_at,
+            "totp_last_step": rec.totp_last_step, "failed_sign_ins": rec.failed_sign_ins,
+            "locked_until": rec.locked_until}
 
 
 def _to_user_record(row) -> UserRecord:
     user = User(id=row.id, display_name=row.display_name, email=row.email, roles=list(row.roles),
                 active=row.active)
-    return UserRecord(user=user, password_hash=row.password_hash, created_at=row.created_at)
+    return UserRecord(
+        user=user, password_hash=row.password_hash, created_at=row.created_at, totp_secret=row.totp_secret,
+        totp_enrolled_at=row.totp_enrolled_at, totp_last_step=row.totp_last_step,
+        failed_sign_ins=row.failed_sign_ins, locked_until=row.locked_until)
 
 
 def _to_api_key_record(row) -> ApiKeyRecord:
@@ -127,9 +163,25 @@ def _insert_user(conn, rec: UserRecord) -> None:
         raise
 
 
+def _super_admin_exists(conn) -> bool:
+    return any("super_admin" in roles for roles in conn.execute(select(users.c.roles)).scalars())
+
+
 class SqlRepository:
-    def __init__(self, engine: Engine | None = None):
+    def __init__(self, engine: Engine | None = None, *, after_lock: Callable[[str], None] | None = None):
         self.engine = engine or get_engine()
+        self._after_lock = after_lock  # test seam: called with the operation name once the user row is locked
+
+    def _lock_user(self, conn, user_id: str, operation: str):
+        """The user row, locked FOR UPDATE until the transaction ends; None when there is no such user."""
+        row = conn.execute(select(users).where(users.c.id == user_id).with_for_update()).first()
+        if row is not None and self._after_lock is not None:
+            self._after_lock(operation)
+        return row
+
+    @staticmethod
+    def _unlocked(row, now: datetime) -> bool:
+        return row.active and not (row.locked_until is not None and row.locked_until > now)
 
     def get_user(self, user_id: str) -> UserRecord | None:
         with _migrated(), self.engine.connect() as conn:
@@ -152,12 +204,16 @@ class SqlRepository:
     def seed_super_admin(self, record: UserRecord) -> bool:
         with _migrated(), self.engine.begin() as conn:
             conn.execute(text("SELECT pg_advisory_xact_lock(hashtext('identity.seed_super_admin'))"))
-            if any("super_admin" in roles for roles in conn.execute(select(users.c.roles)).scalars()):
+            if _super_admin_exists(conn):
                 return False
             if conn.execute(select(users.c.id).where(users.c.email == record.user.email)).first():
                 raise AccountConflict(_TAKEN)
             _insert_user(conn, record)
             return True
+
+    def has_super_admin(self) -> bool:
+        with _migrated(), self.engine.connect() as conn:
+            return _super_admin_exists(conn)
 
     def add_invitation(self, record: InvitationRecord) -> None:
         inv = record.invitation
@@ -201,6 +257,109 @@ class SqlRepository:
     def delete_expired_sessions(self, now: datetime) -> int:
         with _migrated(), self.engine.begin() as conn:
             return conn.execute(delete(sessions).where(sessions.c.expires_at <= now)).rowcount
+
+    def record_failed_sign_in(
+        self, user_id: str, *, now: datetime, threshold: int, lock_until: datetime,
+    ) -> FailureResult:
+        with _migrated(), self.engine.begin() as conn:
+            row = self._lock_user(conn, user_id, "record_failed_sign_in")
+            if row is None:
+                return "counted"  # nothing to count on an unknown account
+            if row.locked_until is not None and row.locked_until > now:
+                return "already_locked"
+            count = row.failed_sign_ins + 1
+            if count >= threshold:
+                conn.execute(update(users).where(users.c.id == user_id).values(
+                    failed_sign_ins=0, locked_until=lock_until))
+                conn.execute(delete(sign_in_challenges).where(sign_in_challenges.c.user_id == user_id))
+                return "locked_now"
+            conn.execute(update(users).where(users.c.id == user_id).values(failed_sign_ins=count))
+            return "counted"
+
+    def open_password_session(self, session: SessionRecord, *, now: datetime) -> bool:
+        with _migrated(), self.engine.begin() as conn:
+            row = self._lock_user(conn, session.user_id, "open_password_session")
+            if row is None or not self._unlocked(row, now):
+                return False
+            conn.execute(update(users).where(users.c.id == session.user_id).values(failed_sign_ins=0))
+            conn.execute(insert(sessions), session.model_dump())
+            return True
+
+    def open_challenge(self, record: ChallengeRecord, *, now: datetime) -> bool:
+        with _migrated(), self.engine.begin() as conn:
+            row = self._lock_user(conn, record.user_id, "open_challenge")
+            if row is None or not self._unlocked(row, now):
+                return False
+            conn.execute(delete(sign_in_challenges).where(sign_in_challenges.c.user_id == record.user_id))
+            conn.execute(insert(sign_in_challenges), record.model_dump())
+            return True
+
+    def get_challenge(self, token_hash: str) -> ChallengeRecord | None:
+        with _migrated(), self.engine.connect() as conn:
+            row = conn.execute(
+                select(sign_in_challenges).where(sign_in_challenges.c.token_hash == token_hash)).first()
+            return ChallengeRecord(**row._mapping) if row else None
+
+    def _open_step_session(
+        self, operation: str, token_hash: str, user_id: str, step: int, now: datetime, session: SessionRecord,
+        kind: str, enrolling: bool,
+    ) -> bool:
+        if session.user_id != user_id:
+            return False
+        with _migrated(), self.engine.begin() as conn:
+            row = self._lock_user(conn, user_id, operation)
+            if row is None or not self._unlocked(row, now):
+                return False
+            chal = conn.execute(
+                select(sign_in_challenges).where(sign_in_challenges.c.token_hash == token_hash)).first()
+            if chal is None or chal.user_id != user_id or chal.step != kind or chal.expires_at <= now:
+                return False
+            if (row.totp_enrolled_at is not None) == enrolling:
+                return False
+            if row.totp_last_step is not None and row.totp_last_step >= step:
+                return False
+            values: dict = {"totp_last_step": step, "failed_sign_ins": 0}
+            if enrolling:
+                values.update(totp_secret=chal.totp_secret, totp_enrolled_at=now)
+            conn.execute(delete(sign_in_challenges).where(sign_in_challenges.c.token_hash == token_hash))
+            conn.execute(update(users).where(users.c.id == user_id).values(**values))
+            conn.execute(insert(sessions), session.model_dump())
+            return True
+
+    def open_code_session(
+        self, token_hash: str, *, user_id: str, step: int, now: datetime, session: SessionRecord,
+    ) -> bool:
+        return self._open_step_session(
+            "open_code_session", token_hash, user_id, step, now, session, "code", enrolling=False)
+
+    def open_enrolment_session(
+        self, token_hash: str, *, user_id: str, step: int, now: datetime, session: SessionRecord,
+    ) -> bool:
+        return self._open_step_session(
+            "open_enrolment_session", token_hash, user_id, step, now, session, "enrol", enrolling=True)
+
+    def reset_authenticator(self, user_id: str) -> None:
+        with _migrated(), self.engine.begin() as conn:
+            if self._lock_user(conn, user_id, "reset_authenticator") is None:
+                return
+            conn.execute(update(users).where(users.c.id == user_id).values(
+                totp_secret=None, totp_enrolled_at=None, totp_last_step=None, failed_sign_ins=0,
+                locked_until=None))
+            conn.execute(delete(sessions).where(sessions.c.user_id == user_id))
+            conn.execute(delete(sign_in_challenges).where(sign_in_challenges.c.user_id == user_id))
+
+    def add_sign_in_event(self, record: SignInEventRecord) -> None:
+        with _migrated(), self.engine.begin() as conn:
+            conn.execute(insert(sign_in_events), record.model_dump())
+
+    def list_sign_in_events(self, *, user_id: str | None, limit: int) -> list[SignInEvent]:
+        query = (select(sign_in_events, users.c.email)
+                 .select_from(sign_in_events.outerjoin(users, users.c.id == sign_in_events.c.user_id))
+                 .order_by(sign_in_events.c.at.desc(), sign_in_events.c.id.asc()).limit(limit))
+        if user_id is not None:
+            query = query.where(sign_in_events.c.user_id == user_id)
+        with _migrated(), self.engine.connect() as conn:
+            return [SignInEvent(**row._mapping) for row in conn.execute(query)]
 
     # integrator API keys
 

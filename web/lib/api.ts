@@ -40,14 +40,32 @@ export type PostResult<T> = { ok: true; data: T } | { ok: false; status: number 
  * POST JSON to the platform API on the server. A refusal comes back as its status so the screen
  * can say what happened; status 0 means the API could not be reached.
  */
-export async function apiPost<T>(path: string, body: unknown): Promise<PostResult<T>> {
+export async function apiPost<T>(
+  path: string,
+  body: unknown,
+  extraHeaders?: Record<string, string>,
+): Promise<PostResult<T>> {
+  return sendJson<T>("POST", path, body, extraHeaders);
+}
+
+/** PUT JSON to the platform API on the server (a decision that replaces the current one), like apiPost. */
+export async function apiPut<T>(path: string, body: unknown): Promise<PostResult<T>> {
+  return sendJson<T>("PUT", path, body);
+}
+
+async function sendJson<T>(
+  method: "POST" | "PUT",
+  path: string,
+  body: unknown,
+  extraHeaders: Record<string, string> = {},
+): Promise<PostResult<T>> {
   const { url, headers } = await target(path);
   let res: Response;
   try {
     res = await fetch(url, {
-      method: "POST",
+      method,
       cache: "no-store",
-      headers: { ...headers, "content-type": "application/json" },
+      headers: { ...extraHeaders, ...headers, "content-type": "application/json" },
       body: JSON.stringify(body),
     });
   } catch {
@@ -55,6 +73,36 @@ export async function apiPost<T>(path: string, body: unknown): Promise<PostResul
   }
   if (!res.ok) return { ok: false, status: res.status };
   return { ok: true, data: (await res.json()) as T };
+}
+
+/**
+ * POST raw bytes (a push-to-talk WAV) to the platform API on the server, with the session forwarded and optional extra
+ * headers. Same result shape as `apiPost`: a refusal comes back as its status, 0 when the API could not be reached.
+ */
+export async function apiPostBinary<T>(
+  path: string,
+  body: ArrayBuffer,
+  contentType: string,
+  headers: Record<string, string> = {},
+): Promise<PostResult<T>> {
+  const dest = await target(path);
+  let res: Response;
+  try {
+    res = await fetch(dest.url, {
+      method: "POST",
+      cache: "no-store",
+      headers: { ...dest.headers, ...headers, "content-type": contentType },
+      body,
+    });
+  } catch {
+    return { ok: false, status: 0 };
+  }
+  if (!res.ok) return { ok: false, status: res.status };
+  try {
+    return { ok: true, data: (await res.json()) as T };
+  } catch {
+    return { ok: false, status: 502 };
+  }
 }
 
 export type BinaryResult =
@@ -78,6 +126,17 @@ export async function apiGetBinary(path: string): Promise<BinaryResult> {
       contentType: res.headers.get("content-type") ?? "application/octet-stream",
       disposition: res.headers.get("content-disposition"),
     };
+  } catch {
+    return { ok: false, status: 0 };
+  }
+}
+
+/** DELETE on the platform API on the server, with the session forwarded and optional extra headers; the body is never read. */
+export async function apiDelete(path: string, extraHeaders: Record<string, string> = {}): Promise<PostNoContentResult> {
+  const { url, headers } = await target(path);
+  try {
+    const res = await fetch(url, { method: "DELETE", cache: "no-store", headers: { ...extraHeaders, ...headers } });
+    return res.ok ? { ok: true } : { ok: false, status: res.status };
   } catch {
     return { ok: false, status: 0 };
   }
@@ -117,4 +176,31 @@ export async function apiDownload(path: string): Promise<Response | null> {
   } catch {
     return null;
   }
+}
+
+
+/**
+ * POST raw bytes (a voice clip) to the platform API on the server, with extra headers, and read a JSON answer.
+ * A refusal comes back as its status; status 0 means the API could not be reached.
+ */
+export async function apiPostBytes<T>(
+  path: string,
+  body: ArrayBuffer,
+  contentType: string,
+  extra: Record<string, string> = {},
+): Promise<PostResult<T>> {
+  const { url, headers } = await target(path);
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: "POST",
+      cache: "no-store",
+      headers: { ...extra, ...headers, "content-type": contentType },
+      body,
+    });
+  } catch {
+    return { ok: false, status: 0 };
+  }
+  if (!res.ok) return { ok: false, status: res.status };
+  return { ok: true, data: (await res.json()) as T };
 }
