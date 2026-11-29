@@ -79,11 +79,14 @@ function mount(initialReply: Reply | null, onRankedChange?: (ranked: RankedLot[]
 }
 
 async function submitArea(text: string) {
-  const input = container.querySelector<HTMLInputElement>('input[name="text"]')!;
-  const send = input.closest("p")!.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+  const box = container.querySelector<HTMLTextAreaElement>('.dalila-conversation textarea[name="text"]')!;
+  const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
   await act(async () => {
-    input.value = text;
-    send.click();
+    setValue.call(box, text);
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => {
+    box.closest("form")!.querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
   });
 }
 

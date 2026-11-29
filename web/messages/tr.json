@@ -170,7 +170,17 @@
         "PDF": "PDF fişi"
       },
       "humansDecide": "Hiçbir rezervasyon yapılmaz: AFI'den bir kişi karar verir.",
-      "voiceHeard": "Şunu dediniz: « {text} »"
+      "voiceHeard": "Şunu dediniz: « {text} »",
+      "welcomeTitle": "Merhaba, ben Dalila. Endüstriyel arazi bulmanıza yardım ediyorum.",
+      "statusReady": "Yardıma hazır",
+      "statusListening": "Dinliyorum…",
+      "statusThinking": "Araştırıyorum…",
+      "statusSpeaking": "Yanıtlıyorum…",
+      "mascotLabel": "Dalila, AFI asistanı",
+      "composerLabel": "Dalila'ya mesajınız",
+      "placeholder": "Dalila'ya yazın veya konuşmak için mikrofonu basılı tutun",
+      "spoken": "Sesli söylendi",
+      "name": "Dalila"
     },
     "map": {
       "title": "Bölge ve parsel haritası",
@@ -282,8 +292,17 @@
     "trends": {
       "title": "Vilayete göre eğilimler",
       "lede": "Vilayet ve güne göre yayımlanan aramalar.",
-      "sectorNotCaptured": "Sektör henüz ziyaretçilere sorulmuyor: eğilim vilayete göre verilir.",
       "empty": "Bu dönemde gösterilen hücre yok."
+    },
+    "sectorTrends": {
+      "title": "Sektöre göre eğilimler",
+      "lede": "Sektöre ve güne göre yayımlanan aramalar. Bir gün yalnızca diğer görünümlerde o gün hiçbir şey gizlenmemişse gösterilir.",
+      "notCaptured": "Sektör henüz ziyaretçilere sorulmuyor.",
+      "empty": "Bu dönem için gösterilen gün yok.",
+      "codes": {
+        "other": "Diğer sektör",
+        "not_asked": "Sektör sorulmadı"
+      }
     },
     "unanswered": {
       "title": "Yanıtsız sorular",
@@ -310,6 +329,7 @@
         "note": "Bir güne ait oturumlar hiçbir zaman başka bir günün oturumlarıyla toplanmaz. Devam oranı yalnızca iki adım da yayımlanmışsa gösterilir.",
         "steps": {
           "governorate": "Vilayet",
+          "sector": "Sektör",
           "zone": "Bölge",
           "area": "Alan",
           "ranked": "Sonuçlar",
