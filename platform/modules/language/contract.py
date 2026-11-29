@@ -9,7 +9,7 @@ Models are reached through `modules.inference.contract` only.
 """
 from typing import Literal
 
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, Field, model_validator
 
 from kernel.data_levels import DataLevel
 from kernel.health import ModuleHealth
@@ -25,7 +25,17 @@ ALLOWED_SCRIPTS: dict[LanguageCode, tuple[Script, ...]] = {
     "fr": ("Latn",), "en": ("Latn",), "de": ("Latn",), "tr": ("Latn",),
     "ar": ("Arab",), "arq": ("Arab",), "ayl": ("Arab",), "aeb": ("Arab", "Latn")}
 ModelStatus = Literal["not_needed", "not_allowed", "used", "rejected", "overruled",
-                      "unavailable", "blocked", "timeout", "busy"]
+                      "unavailable", "blocked", "timeout", "busy", "not_trusted"]
+# How a model's answer is adopted when the code is not confident:
+#   record_only: the choice is recorded in model_choice and never adopted.
+#   unguarded:   adopted whenever the basic checks pass (the measured baseline; can add confident errors).
+#   keep_low:    adopted, but the confidence stays below the confident line.
+#   top_two:     adopted only when the choice is among the code's two best candidates.
+#   no_arq_ayl:  never adopted into or out of Algerian (arq) or Libyan (ayl).
+#   guarded:     top_two, no_arq_ayl and keep_low together (the default).
+AdoptionPolicy = Literal["record_only", "unguarded", "keep_low", "top_two", "no_arq_ayl", "guarded"]
+ADOPTION_POLICIES: tuple[AdoptionPolicy, ...] = (
+    "record_only", "guarded", "top_two", "no_arq_ayl", "keep_low", "unguarded")  # tie-break order: adopts least first
 RewriteReason = Literal["rewritten", "same_language", "too_long", "empty_reply", "unavailable", "blocked",
                         "timeout", "busy", "empty_output", "unchanged_output", "facts_changed",
                         "wrong_script", "length_out_of_bounds", "wrong_language"]
@@ -101,6 +111,16 @@ class DetectionReport(BaseModel):
     per_variety: dict[str, VarietyScore]  # VarietyCode keys, plus "none"
     per_kind: dict[str, VarietyScore]  # one group per item kind (plain, short, mixed_fr_matrix, ...)
     overall: VarietyScore
+    policy: AdoptionPolicy | None = None  # None on the code path
+    model_status_counts: dict[str, int] = Field(default_factory=dict)  # one count per ModelStatus seen
+
+
+class PolicyComparison(BaseModel):
+    kind: Literal["self_test"] = "self_test"  # never a product result
+    level: DataLevel | None
+    model_calls: dict[str, int]  # one status per item that needed a consult
+    code_only: DetectionReport
+    reports: dict[str, DetectionReport]  # one per ADOPTION_POLICIES member
 
 
 def detect(text: str, *, level: DataLevel | None = None, use_model: bool = True) -> Detection:
@@ -143,10 +163,32 @@ def rewrite_reply(reply: str, language: LanguageCode, script: Script, *,
                                  source_script=source_script, level=level)
 
 
-def evaluate_detection(items: list[LabelledText], *, use_model: bool = False) -> DetectionReport:
-    """Self-test accuracy of detection on labelled sentences; never a product result."""
+def evaluate_detection(items: list[LabelledText], *, use_model: bool = False,
+                       level: DataLevel | None = None) -> DetectionReport:
+    """Self-test accuracy of detection on labelled sentences; never a product result.
+
+    `level` is the data level of the items: only synthetic or public text may be labelled `public`.
+    """
     from modules.language import service
-    return service.evaluate_detection(items, use_model=use_model)
+    return service.evaluate_detection(items, use_model=use_model, level=level)
+
+
+def compare_adoption_policies(items: list[LabelledText], *, level: DataLevel | None = None) -> PolicyComparison:
+    """Every adoption policy on the same model answers (one consult per item); never a product result.
+
+    `level` is the data level of the items: only synthetic or public text may be labelled `public`.
+    """
+    from modules.language import service
+    return service.compare_adoption_policies(items, level=level)
+
+
+def select_adoption_policy(comparison: PolicyComparison) -> AdoptionPolicy:
+    """The written decision rule: most correct among policies adding no confident error and losing no variety.
+
+    `level` of the comparison is the level of its items: only synthetic or public text may be labelled `public`.
+    """
+    from modules.language import service
+    return service.select_adoption_policy(comparison)
 
 
 def health() -> ModuleHealth:
