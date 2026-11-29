@@ -37,6 +37,8 @@ def entry(entry_id="e1", **over) -> dict:
 
 def write_catalogue(tmp_path: Path, entries: list[dict], status="to_confirm", **top) -> Path:
     path = tmp_path / "catalogue.yaml"
+    if top.get("sectors") and "sector_labels" not in top:
+        top["sector_labels"] = {slug: {"fr": slug, "ar": slug} for slug in top["sectors"]}
     path.write_text(yaml.safe_dump({"status": status, **top, "entries": entries}, allow_unicode=True),
                     encoding="utf-8")
     return path

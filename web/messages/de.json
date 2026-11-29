@@ -226,8 +226,17 @@
     "trends": {
       "title": "Trends nach Gouvernorat",
       "lede": "Veröffentlichte Suchen nach Gouvernorat und Tag.",
-      "sectorNotCaptured": "Der Sektor wird von den Besuchern noch nicht abgefragt: Der Trend wird nach Gouvernorat angegeben.",
       "empty": "In diesem Zeitraum wird keine Zelle angezeigt."
+    },
+    "sectorTrends": {
+      "title": "Trends nach Branche",
+      "lede": "Veröffentlichte Suchen nach Branche und Tag. Ein Tag wird nur angezeigt, wenn an diesem Tag in den anderen Ansichten nichts ausgeblendet ist.",
+      "notCaptured": "Die Branche wird Besuchern noch nicht abgefragt.",
+      "empty": "Für diesen Zeitraum wird kein Tag angezeigt.",
+      "codes": {
+        "other": "Andere Branche",
+        "not_asked": "Branche nicht abgefragt"
+      }
     },
     "unanswered": {
       "title": "Unbeantwortete Fragen",
@@ -254,6 +263,7 @@
         "note": "Sitzungen eines Tages werden nie mit denen eines anderen Tages addiert. Die Fortsetzung wird nur angezeigt, wenn beide Schritte veröffentlicht sind.",
         "steps": {
           "governorate": "Gouvernorat",
+          "sector": "Branche",
           "zone": "Zone",
           "area": "Fläche",
           "ranked": "Ergebnisse",

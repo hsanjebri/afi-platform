@@ -7,9 +7,10 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 
 from modules.agent.contract import AgentReply
-from modules.dalila_conversation import service
+from modules.dalila_conversation import choices, service
 from modules.dalila_data.contract import ImportReport, Lot, LotSearch, Zone
 from modules.dalila_tools import contract as tools_service
+from modules.dalila_tools.contract import SectorOption
 
 FINISHED = datetime(2026, 1, 1, tzinfo=timezone.utc)
 DEVICE = "device-0123456789ab"
@@ -80,6 +81,13 @@ def world() -> FakeReads:
         lot(3003, 3, lot_number="C", area=5500),
     ]
     return FakeReads(lots, zones)
+
+
+def with_sectors(monkeypatch, *slugs: str) -> tuple[SectorOption, ...]:
+    """Offer these invented sectors (labels `Secteur <slug>` / `قطاع <slug>`); other tests keep the empty catalogue."""
+    options = tuple(SectorOption(slug=slug, label_fr=f"Secteur {slug}", label_ar=f"قطاع {slug}") for slug in slugs)
+    monkeypatch.setattr(choices.tools, "incentive_sector_options", lambda: options)
+    return options
 
 
 @contextmanager

@@ -114,7 +114,8 @@ def test_health_lists_contract_functions_only():
 
     defined = {name for name, value in vars(contract).items()
                if inspect.isfunction(value) and value.__module__ == contract.__name__} - {"health"}
-    assert defined == {"converse", "resume", "forget", "converse_spoken", "area_band"}
+    assert defined == {"converse", "resume", "forget", "converse_spoken", "area_band",
+                       "sector_step_active"}
     assert set(contract.health().details["functions"]) == defined
 
 

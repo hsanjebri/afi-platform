@@ -15,7 +15,7 @@ export const LANGUAGES: readonly Lang[] = ["fr", "ar", "en", "de", "tr"];
 export function conversationLanguage(locale: string): Lang {
   return (LANGUAGES as readonly string[]).includes(locale) ? (locale as Lang) : "fr";
 }
-export type Step = "governorate" | "zone" | "area" | "ranked" | "done";
+export type Step = "governorate" | "sector" | "zone" | "area" | "ranked" | "done";
 export type Outcome =
   | "question"
   | "ranked"

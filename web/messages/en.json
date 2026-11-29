@@ -226,8 +226,17 @@
     "trends": {
       "title": "Trends by governorate",
       "lede": "Searches published by governorate and by day.",
-      "sectorNotCaptured": "Sector not yet asked of visitors: the trend is given by governorate.",
       "empty": "No cell is shown for this period."
+    },
+    "sectorTrends": {
+      "title": "Trends by sector",
+      "lede": "Published searches by sector and by day. A day is shown only if nothing is hidden that day in the other views.",
+      "notCaptured": "Sector not yet asked of visitors.",
+      "empty": "No day is shown for this period.",
+      "codes": {
+        "other": "Other sector",
+        "not_asked": "Sector not asked"
+      }
     },
     "unanswered": {
       "title": "Unanswered questions",
@@ -254,6 +263,7 @@
         "note": "Sessions from one day are never added to those of another day. The continuation rate is shown only if both steps are published.",
         "steps": {
           "governorate": "Governorate",
+          "sector": "Sector",
           "zone": "Zone",
           "area": "Area",
           "ranked": "Results",

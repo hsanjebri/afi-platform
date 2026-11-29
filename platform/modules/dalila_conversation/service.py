@@ -32,6 +32,7 @@ _DETECTED: dict[str, tuple[str, str]] = {
 }
 _QUESTIONS = {
     "governorate": "question_governorate",
+    "sector": "question_sector",
     "zone": "question_zone",
     "area": "question_area",
 }
@@ -300,6 +301,7 @@ def _turn(request: ConverseRequest, state: DialogueState, conversation_id: str,
     if source == "speech":
         state = _cleared(state)
     state = _with_language(state, request.language)
+    state = flow.settle(state, sectors_offered=choices.sectors_offered())
     if request.text is not None:
         reply_language, script, text = _language_of(request.text)
         if request.language is None and reply_language is not None and script is not None:
@@ -314,7 +316,8 @@ def _turn(request: ConverseRequest, state: DialogueState, conversation_id: str,
                 return state, _question(state, conversation_id, "restate")
             try:
                 moved = flow.fill(_cleared(state), governorate=reading.governorate, zone=reading.zone,
-                                  area=reading.area, area_unclear=reading.area_unclear)
+                                  area=reading.area, area_unclear=reading.area_unclear,
+                                  sectors_offered=choices.sectors_offered())
             except flow.TransitionRefused:
                 return _cleared(state), _question(state, conversation_id, "restate")
             if reading.ambiguous:
@@ -331,12 +334,13 @@ def _turn(request: ConverseRequest, state: DialogueState, conversation_id: str,
     if picked is None:
         return state, _question(state, conversation_id, "restate")
     try:
+        offered_sectors = choices.sectors_offered()
         if picked.key == RESTART_KEY or state.step not in ("governorate", "zone"):
-            moved = flow.next_state(state, choice=picked)
+            moved = flow.next_state(state, choice=picked, sectors_offered=offered_sectors)
         elif state.step == "governorate":
-            moved = flow.fill(state, governorate=picked)
+            moved = flow.fill(state, governorate=picked, sectors_offered=offered_sectors)
         else:
-            moved = flow.fill(state, zone=picked)
+            moved = flow.fill(state, zone=picked, sectors_offered=offered_sectors)
     except flow.TransitionRefused:
         return state, _question(state, conversation_id, "restate")
     if source == "typed":
@@ -348,6 +352,7 @@ def resume(request: ResumeRequest) -> ConverseReply:
     """The current step of a kept conversation, redrawn by code; never calls the model, never raises."""
     state, conversation_id = memory.begin(request.device_id, request.conversation_id)
     state = _with_language(state, request.language)
+    state = flow.settle(state, sectors_offered=choices.sectors_offered())
     try:
         if state.step == "ranked":
             state, reply = _ranked_by_code(state, conversation_id)

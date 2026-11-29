@@ -57,6 +57,15 @@ class _Model(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
 
+class SectorOption(BaseModel):
+    """One sector of the closed vocabulary: its slug and its two labels, all from the catalogue file."""
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    slug: str
+    label_fr: str
+    label_ar: str
+
+
 def _at_most_four_places(value: Decimal) -> Decimal:
     if not value.is_finite():
         raise ValueError("weight must be finite")
