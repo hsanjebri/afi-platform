@@ -192,6 +192,8 @@ export class FakeAudioContext {
 export type MediaOptions = {
   /** Make getUserMedia reject, as when the visitor blocks the microphone. */
   deny?: boolean;
+  /** The DOMException name the rejection carries (NotFoundError, NotAllowedError, ...). */
+  denyName?: string;
   /** The AudioContext's input rate. */
   sampleRate?: number;
 };
@@ -309,7 +311,7 @@ export function loadWidget(options: LoadOptions = {}): Loaded {
           mediaDevices: {
             getUserMedia: async () => {
               micRequests += 1;
-              if (media.deny) throw new Error("denied");
+              if (media.deny) throw Object.assign(new Error("denied"), media.denyName ? { name: media.denyName } : {});
               return {
                 getTracks: () => [
                   {
