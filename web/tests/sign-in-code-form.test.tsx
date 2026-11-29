@@ -15,14 +15,13 @@ vi.mock("@/app/[locale]/sign-in/actions", () => ({
 }));
 
 import { CodeForm } from "@/app/[locale]/sign-in/code-form";
-import type { AppLocale } from "@/i18n/routing";
 import { intlLocale } from "@/lib/format";
 import ar from "@/messages/ar.json";
 import fr from "@/messages/fr.json";
 
 const catalogues = { fr, ar } as const;
 
-function render(locale: AppLocale, next = "/fr/rassed"): string {
+function render(locale: "fr" | "ar", next = "/fr/rassed"): string {
   return renderToStaticMarkup(
     <NextIntlClientProvider locale={intlLocale(locale)} messages={catalogues[locale] as never}>
       <CodeForm locale={locale} next={next} action={vi.fn()} submitLabel={catalogues[locale].signIn.codeSubmit} />

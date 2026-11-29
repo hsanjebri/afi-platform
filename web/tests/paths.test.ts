@@ -7,9 +7,10 @@ describe("splitLocale", () => {
   it("separates a known locale", () => {
     expect(splitLocale("/ar/rassed/x")).toEqual({ locale: "ar", rest: "/rassed/x" });
     expect(splitLocale("/fr")).toEqual({ locale: "fr", rest: "/" });
+    expect(splitLocale("/en/rassed/x")).toEqual({ locale: "en", rest: "/rassed/x" });
   });
   it("leaves an unknown or missing locale", () => {
-    expect(splitLocale("/en/rassed")).toEqual({ locale: null, rest: "/en/rassed" });
+    expect(splitLocale("/xx/rassed")).toEqual({ locale: null, rest: "/xx/rassed" });
     expect(splitLocale("/rassed")).toEqual({ locale: null, rest: "/rassed" });
   });
 });
@@ -32,7 +33,7 @@ describe("safeNext", () => {
     "/fr/sign-in",
     "/fr",
     "/rassed",
-    "/en/rassed",
+    "/xx/rassed",
     "/fr/rassed\n",
     "/fr/rassed\u0000",
   ])("refuses %j", (v) => expect(safeNext(v)).toBeNull());

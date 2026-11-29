@@ -50,7 +50,7 @@ _HEALTH_MODULES = (
     "proc_execution", "proc_assistant", "dalila_data", "proc_watch",
     "dalila_sources",
     "dalila_activities", "dalila_ontology", "dalila_semantic", "dalila_conversation",
-    "dalila_widget",
+    "dalila_widget", "admin_console",
 )
 
 POLICY: dict[tuple[str, str], Rule] = {
@@ -78,6 +78,9 @@ POLICY: dict[tuple[str, str], Rule] = {
     ("GET", "/auth/me"): ANY_SESSION,
     ("POST", "/auth/logout"): ANY_SESSION,
     ("POST", "/admin/invitations"): frozenset({"super_admin"}),
+    ("GET", "/admin/modules"): frozenset({"super_admin"}),  # #22: no business data, only call metrics
+    ("GET", "/admin/modules/{module}"): frozenset({"super_admin"}),
+    ("PUT", "/admin/modules/{module}/log-level"): frozenset({"super_admin"}),
     ("GET", "/inference/costs"): COST_READERS,
     ("GET", "/admin/sign-ins"): frozenset({"super_admin"}),
     ("GET", "/tenders"): READ_TENDERS,
@@ -89,6 +92,7 @@ POLICY: dict[tuple[str, str], Rule] = {
     ("GET", "/alerts"): READ_TENDERS,
     ("GET", "/tenders/{n}/alerts"): READ_TENDERS,
     ("GET", "/alerts/stored"): READ_TENDERS,
+    ("GET", "/alerts/integrity"): frozenset({"procurement_officer", "director_general"}),
     ("GET", "/alerts/{alert_id}/history"): READ_TENDERS,
     ("GET", "/lots/{lot_id}/events"): READ_TENDERS,
     ("POST", "/lots/{lot_id}/events"): frozenset({"procurement_officer", "committee_secretariat"}),
@@ -134,8 +138,13 @@ POLICY: dict[tuple[str, str], Rule] = {
     ("GET", "/dashboard/dalila"): DALILA_INSIGHT_READERS,
     ("GET", "/dashboard/dalila/phase-two"): DALILA_INSIGHT_READERS,
     ("GET", "/dashboard/rassed/phase-two"): READ_TENDERS,
+    ("GET", "/dashboard/rassed/forecast"): READ_TENDERS,
+    ("POST", "/dashboard/rassed/ask"): READ_TENDERS,
     # the briefing: reading roles; a reminder draft is decided inside the contract from the roles
     ("POST", "/assistant/briefing"): READ_TENDERS,
+    # the morning briefing (#88): delivered to the Director General, so read by that role only
+    ("GET", "/assistant/morning-briefing"): frozenset({"director_general"}),
+    ("GET", "/assistant/morning-briefing/audio"): frozenset({"director_general"}),
     # push to talk (#61): the Director General's voice commands and the dictation mic of the assistants
     ("POST", "/voice/transcribe"): READ_TENDERS,
     ("GET", "/watch/items"): WATCH_READERS,
@@ -157,9 +166,16 @@ POLICY: dict[tuple[str, str], Rule] = {
     ("POST", "/dalila/conversation/spoken"): PUBLIC,
     ("POST", "/voice/visitor/transcribe"): PUBLIC,
     ("DELETE", "/dalila/conversation/{conversation_id}"): PUBLIC,
+    # Dalila's free-text assistant: the visitor has no session; the device id keys the memory and a per-minute limit,
+    # the spoken turn also needs the voice notice version in its header
+    ("POST", "/dalila/assistant"): PUBLIC,
+    ("POST", "/dalila/assistant/spoken"): PUBLIC,
+    ("DELETE", "/dalila/assistant/{conversation_id}"): PUBLIC,
     # the public widget and its legacy route: the key and the origin are checked inside the module
     ("POST", "/dalila/widget/ask"): PUBLIC,
     ("OPTIONS", "/dalila/widget/ask"): PUBLIC,
+    ("POST", "/dalila/widget/spoken"): PUBLIC,
+    ("OPTIONS", "/dalila/widget/spoken"): PUBLIC,
     ("POST", "/carte/chatbot"): PUBLIC,
     ("OPTIONS", "/carte/chatbot"): PUBLIC,
     # the push-to-talk turn of the Director General's dock: audio in, a transcript out, nothing kept

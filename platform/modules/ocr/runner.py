@@ -6,7 +6,6 @@ Errors are raised outside any `except` block (a flag is set inside it) so none c
 from __future__ import annotations
 
 import os
-import resource
 import shutil
 import signal
 import subprocess
@@ -141,7 +140,10 @@ def read_capped(path: Path, cap: int) -> bytes:
 
 
 def apply_limits(limits: OcrLimits) -> None:
-    """Kernel limits on the calling process, inherited by every process it starts."""
+    """Kernel limits on the calling process, inherited by every process it starts. `resource` is imported here, not
+    at module level, so the API loads on a developer's Windows machine; on a system without it this raises, so the OCR
+    worker never runs without its limits."""
+    import resource
     resource.setrlimit(resource.RLIMIT_AS, (limits.worker_memory_bytes, limits.worker_memory_bytes))
     resource.setrlimit(resource.RLIMIT_FSIZE, (limits.worker_file_bytes, limits.worker_file_bytes))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))

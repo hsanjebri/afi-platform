@@ -151,6 +151,34 @@ class ObservedStepDurations(BaseModel):
     thin_threshold: int                # fewer samples than this: the step is thin
 
 
+ForecastSkip = Literal["not_open", "expired", "missing_dates", "out_of_order", "inconsistent",
+                       "simulation_error"]
+MAX_FORECAST_LOTS = 1000   # most distinct lot ids one completion_forecast call accepts
+
+
+class GroupForecast(BaseModel):
+    key: str
+    lots: int                                   # ids received for the group
+    forecast_lots: int
+    not_forecast: dict[ForecastSkip, int]       # zero counts omitted
+    p10: date | None
+    p50: date | None
+    p90: date | None                            # all None when forecast_lots == 0
+    thin_steps: list[str]                       # STEPS order
+    simulated: bool                             # == bool(thin_steps)
+    label: str | None                           # SIMULATED when simulated, else None
+    flags: list[str]                            # sorted union of SimResult.flags
+
+
+class CompletionForecast(BaseModel):
+    as_of: date
+    n_runs: int
+    seed: int
+    thin_threshold: int
+    observed_samples: dict[str, int]            # step -> sample count
+    groups: list[GroupForecast]                 # input order
+
+
 class LotRiskFailure(BaseModel):
     lot_id: str
     error: str                         # exception class name only ("not_found" for an unknown id)
@@ -195,6 +223,7 @@ class TenderRisk(BaseModel):
 class ScheduleRequest(BaseModel):
     settings: ORSettings = ORSettings()
     lot_ids: list[str] | None = None   # None = every lot still waiting for commission or board
+    as_of: date | None = None          # None = the settings' today
 
 
 class Assignment(BaseModel):
@@ -235,6 +264,9 @@ class CurrentPractice(BaseModel):
     saved_by_optimisation: list[str]   # expired with the current practice, on time in the optimised plan
     lost_by_optimisation: list[str]    # the reverse (a heavier lot saved instead); usually empty
     label: str = SIMULATED
+
+
+SOLVED_STATUSES: frozenset[str] = frozenset({"OPTIMAL", "FEASIBLE"})
 
 
 class ScheduleResult(BaseModel):
@@ -559,11 +591,12 @@ def save_tender(n: int, threshold: float = 0.5, settings: ORSettings | None = No
     return service.save_tender(n, threshold, settings or ORSettings())
 
 
-def save_all(threshold: float = 0.5, settings: ORSettings | None = None) -> list[SaveResult]:
+def save_all(threshold: float = 0.5, settings: ORSettings | None = None,
+             as_of: date | None = None) -> list[SaveResult]:
     """Every open lot whose risk is at or above the threshold (expired lots included)."""
     _check_threshold(threshold)
     from modules.proc_or import service
-    return service.save_all(threshold, settings or ORSettings())
+    return service.save_all(threshold, settings or ORSettings(), as_of=as_of)
 
 
 def backtest(ns: list[int], as_of: date, truth_date: date | None = None,
@@ -587,6 +620,15 @@ def open_lot_risks(settings: ORSettings | None = None) -> tuple[list[LotRisk], R
 def observed_step_durations(lots: list[TenderLot], as_of: date | None = None) -> ObservedStepDurations:
     from modules.proc_or import service
     return service.observed_step_durations(lots, as_of)
+
+
+def completion_forecast(groups: dict[str, list[str]], lots: list[TenderLot], as_of: date | None = None,
+                        settings: ORSettings | None = None) -> CompletionForecast:
+    """Per group, P10/P50/P90 of the day its last open lot is signed (latest signature per run).
+    Lots that cannot be forecast are counted by reason, never guessed. Unknown or repeated ids, or more
+    than MAX_FORECAST_LOTS distinct ids: ValueError."""
+    from modules.proc_or import forecast
+    return forecast.completion_forecast(groups, lots, as_of, settings)
 
 
 def lot_risks_for(lot_ids: list[str], settings: ORSettings | None = None, lots: list[TenderLot] | None = None,

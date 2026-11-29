@@ -23,14 +23,15 @@ function leaves(tree: Tree, prefix = ""): Map<string, string> {
 const catalogues = { fr: leaves(fr), ar: leaves(ar) };
 
 describe("locales", () => {
-  it("French is the default, Arabic the other locale", () => {
+  it("French is the default, with Arabic, English, German and Turkish", () => {
     expect(routing.defaultLocale).toBe("fr");
-    expect([...routing.locales]).toEqual(["fr", "ar"]);
+    expect([...routing.locales]).toEqual(["fr", "ar", "en", "de", "tr"]);
   });
 
   it("Arabic is right-to-left, French left-to-right", () => {
     expect(direction("ar")).toBe("rtl");
     expect(direction("fr")).toBe("ltr");
+    for (const locale of ["en", "de", "tr"] as const) expect(direction(locale)).toBe("ltr");
   });
 });
 

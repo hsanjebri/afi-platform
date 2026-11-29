@@ -32,18 +32,21 @@ export type PenaltyBar = {
   ref: string;
   state: string;
   days_late: number;
-  penalty: number;
-  uncapped: number;
-  /** The cap of THIS contract, computed by the platform. */
-  cap: number;
+  /** Shares of the contract value, in percent, computed by the platform. */
+  penalty_pct: number;
+  uncapped_pct: number;
+  /** The cap of THIS contract, as a share of its value. */
+  cap_pct: number;
   capped: boolean;
   flags: string[];
 };
 export type PenaltyExposure = {
   as_of: string;
   bars: PenaltyBar[];
-  total: number;
+  contracts: number;
+  late_contracts: number;
   capped_contracts: number;
+  not_computable: number;
   basis: "sample";
   label: "simulé";
   filters_apply: false;
@@ -170,15 +173,17 @@ function penalties(value: unknown): PenaltyExposure {
         ref: str(b.ref, "bar.ref"),
         state: str(b.state, "bar.state"),
         days_late: int(b.days_late, "bar.days_late"),
-        penalty: decimal(b.penalty, "bar.penalty"),
-        uncapped: decimal(b.uncapped, "bar.uncapped"),
-        cap: decimal(b.cap, "bar.cap"),
+        penalty_pct: decimal(b.penalty_pct, "bar.penalty_pct"),
+        uncapped_pct: decimal(b.uncapped_pct, "bar.uncapped_pct"),
+        cap_pct: decimal(b.cap_pct, "bar.cap_pct"),
         capped: bool(b.capped, "bar.capped"),
         flags: list(b.flags ?? [], "bar.flags").map((f) => str(f, "bar.flag")),
       };
     }),
-    total: decimal(p.total, "penalties.total"),
+    contracts: int(p.contracts, "penalties.contracts"),
+    late_contracts: int(p.late_contracts, "penalties.late_contracts"),
     capped_contracts: int(p.capped_contracts, "capped_contracts"),
+    not_computable: int(p.not_computable, "penalties.not_computable"),
     basis: "sample",
     label: "simulé",
     filters_apply: false,

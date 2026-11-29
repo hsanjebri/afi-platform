@@ -39,7 +39,9 @@ export type UnmetDemand = {
   by_area_band: DalilaCell[];
   by_outcome: DalilaCell[];
 };
-export type SectorTrends = { basis: "governorate"; sector_captured: false; cells: DalilaCell[] };
+export type SectorLabel = { code: string; label_fr: string; label_ar: string };
+export type SectorTrends = { basis: "sector"; sector_captured: boolean; labels: SectorLabel[]; cells: DalilaCell[] };
+export type GovernorateTrends = { basis: "governorate"; cells: DalilaCell[] };
 export type UnansweredDay = { day: string; unanswered: number | null; turns: number | null; rate: number | null };
 export type Unanswered = { by_outcome: DalilaCell[]; days: UnansweredDay[] };
 export type DalilaDashboard = {
@@ -49,6 +51,7 @@ export type DalilaDashboard = {
   demand_supply: DemandSupply;
   unmet_demand: UnmetDemand;
   sector_trends: SectorTrends;
+  governorate_trends: GovernorateTrends;
   unanswered: Unanswered;
 };
 

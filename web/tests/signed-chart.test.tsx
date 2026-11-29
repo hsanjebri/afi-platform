@@ -4,14 +4,13 @@ import { describe, expect, it } from "vitest";
 
 import { datumTexts, rowCellsFromHtml } from "@/components/rassed/data-table";
 import { SignedChart } from "@/components/rassed/signed-chart";
-import type { AppLocale } from "@/i18n/routing";
 import ar from "@/messages/ar.json";
 import fr from "@/messages/fr.json";
 import type { MonthPoint, SignedSeries } from "@/lib/rassed-dashboard";
 
 const messages = { fr, ar } as const;
 
-function render(series: SignedSeries, locale: AppLocale): string {
+function render(series: SignedSeries, locale: "fr" | "ar"): string {
   const translator = createTranslator({ locale, messages: messages[locale] as never }) as unknown as (
     key: string,
     values?: Record<string, string | number>,

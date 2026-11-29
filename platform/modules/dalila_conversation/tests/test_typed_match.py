@@ -3,6 +3,7 @@ import pytest
 
 from modules.dalila_conversation import memory, service
 from modules.dalila_conversation.contract import ConverseRequest, DialogueState
+from modules.dalila_conversation.texts import TEXTS
 from modules.dalila_conversation.tests.conversation_helpers import (
     DEVICE, FakeReads, lot, stub_agent, using, world, zone,
 )
@@ -52,6 +53,8 @@ def test_word_equal_to_two_offered_zones_restates():
     reply, state = ask("medina", ZONE, fake)
     assert (reply.outcome, reply.step) == ("restate", "zone")
     assert state.step == "zone" and state.zone_code is None
+    assert reply.text == TEXTS["ambiguous"]["fr"]
+    assert [option.key for option in reply.choices] == ["zone:1", "zone:2", "flow:restart"]
 
 
 @pytest.mark.parametrize("text", ["Toutes les zones", "كل المناطق", "Recommencer", "البدء من جديد"])
@@ -68,15 +71,15 @@ def test_a_label_of_another_step_is_not_matched():
 
 def test_published_synonym_of_an_offered_governorate_moves_to_zone(monkeypatch):
     monkeypatch.setattr(service.learning, "published_synonyms",
-                        lambda: {"el kairouan": ConceptRef(kind="governorate", code=10)})
-    reply, state = ask("El-Kairouan", GOVERNORATE)
+                        lambda: {"qayrawan": ConceptRef(kind="governorate", code=10)})
+    reply, state = ask("qayrawan", GOVERNORATE)
     assert (reply.step, state.governorate_id) == ("zone", 10)
 
 
 def test_synonym_of_a_governorate_not_offered_restates(monkeypatch):
     monkeypatch.setattr(service.learning, "published_synonyms",
-                        lambda: {"el kairouan": ConceptRef(kind="governorate", code=99)})
-    reply, state = ask("El Kairouan", GOVERNORATE)
+                        lambda: {"qayrawan": ConceptRef(kind="governorate", code=99)})
+    reply, state = ask("qayrawan", GOVERNORATE)
     assert (reply.outcome, reply.step) == ("restate", "governorate")
     assert state.governorate_id is None
 

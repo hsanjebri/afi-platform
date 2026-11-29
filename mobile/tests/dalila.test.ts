@@ -114,7 +114,19 @@ describe("isReply", () => {
     expect(isReply({ ...rankedReply(), simulated: undefined })).toBe(false);
   });
 
-  it("rejects an unknown step, an unknown outcome, a numeric score and non-objects", () => {
+  it("accepts_a_reply_at_the_sector_step", () => {
+    const reply = rankedReply({
+      step: "sector",
+      outcome: "question",
+      choices: [
+        { key: "sector:sector_a", labels: { fr: "Secteur A", ar: "قطاع أ" }, value: null },
+        { key: "sector:other", labels: { fr: "Autre", ar: "آخر" }, value: null },
+      ],
+    });
+    expect(isReply(reply)).toBe(true);
+  });
+
+  it("still_rejects_an_unknown_step: rejects an unknown step, an unknown outcome, a numeric score and non-objects", () => {
     expect(isReply({ ...rankedReply(), step: "payment" })).toBe(false);
     expect(isReply({ ...rankedReply(), outcome: "awarded" })).toBe(false);
     const numeric = rankedReply();

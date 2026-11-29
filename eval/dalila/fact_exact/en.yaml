@@ -1,6 +1,6 @@
 format: afi-eval/1
 set_id: dalila.fact_exact.en
-version: "1.0.0"
+version: "1.1.0"
 product: dalila
 task: fact_exact
 status: active
@@ -51,3 +51,28 @@ items:
     question: 'Which lot in the Epsilon zone measures 3150 square metres?'
     context_ref: zone_epsilon
     required_facts: ["TEST-E-11"]
+  - id: en.fact.09
+    language: en
+    question: 'How far is zone Alpha from the port?'
+    context_ref: zone_alpha
+    required_facts: ["12"]
+  - id: en.fact.10
+    language: en
+    question: 'Compare lots TEST-A-07 and TEST-B-15: which one is larger, and by how many square metres?'
+    context_ref: comparaison_lots
+    required_facts: ["TEST-B-15", "3200"]
+  - id: en.fact.11
+    language: en
+    question: 'Which activity code is authorised in zone Theta?'
+    context_ref: zone_theta_activites
+    required_facts: ["ACT-TEST-14"]
+  - id: en.fact.12
+    language: en
+    question: 'What is the power of the electrical substation in zone Theta, and how many fire hydrants does it have?'
+    context_ref: zone_theta_equipements
+    required_facts: ["630", "4"]
+  - id: en.fact.13
+    language: en
+    question: 'Which documents must be attached to the zone Theta file, and in how many copies?'
+    context_ref: zone_theta_documents
+    required_facts: ["DOC-TEST-1", "DOC-TEST-2", "DOC-TEST-3", "2"]

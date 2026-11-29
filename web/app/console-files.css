@@ -1,0 +1,271 @@
+/*
+ * Tender file (/rassed/ao/[n], #53) and drafts to validate (/rassed/projets, #50) in the console style: full width,
+ * white cards, the console's ink and navy. These pages arrived after the console refresh; their own stylesheets
+ * (globals.css, projets/drafts.css) still give the structure, this file only aligns the look. Loaded last, and each
+ * rule starts with `.console .workspace` so it wins over drafts.css, which the page imports after the layout.
+ */
+
+/* ---------- Shared: full width, page head ---------- */
+.console .workspace :is(.tfile, .drafts) {
+  max-width: none;
+  gap: 1.5rem;
+}
+
+.console .workspace :is(.tfile-head, .draft-pagehead, .draft-head) {
+  display: grid;
+  gap: 0.35rem;
+  padding: 1.4rem 1.5rem;
+  border: 1px solid #e3e7ec;
+  border-radius: 14px;
+  background: var(--white);
+}
+
+.console .workspace :is(.tfile-head h2, .draft-pagehead h2, .draft-head h2) {
+  margin: 0;
+  color: var(--ink);
+  font-size: 1.35rem;
+  font-weight: 800;
+}
+
+.console .workspace :is(.tfile-object, .tfile-meta, .draft-pagehead .save-lede) {
+  margin: 0;
+  max-width: 80ch;
+  color: var(--ink-soft);
+  font-size: 0.88rem;
+}
+
+.console .workspace .tfile-meta {
+  color: var(--ink-faint);
+  font-size: 0.8rem;
+}
+
+.console .workspace .tfile-links {
+  gap: 0.6rem;
+  margin-block-start: 0.5rem;
+}
+
+.console .workspace .tfile-links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.25rem;
+  padding: 0 0.9rem;
+  border: 1px solid #e3e7ec;
+  border-radius: 6px;
+  background: var(--white);
+  color: var(--afi-navy);
+  font-size: 0.82rem;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+@media (hover: hover) {
+  .console .workspace .tfile-links a:hover {
+    border-color: var(--afi-navy);
+    background: var(--badge-navy-bg);
+  }
+}
+
+.console .workspace :is(.tfile, .drafts) .panel {
+  padding: 1.4rem 1.5rem;
+  border: 1px solid #e3e7ec;
+  border-radius: 14px;
+  background: var(--white);
+  box-shadow: none;
+}
+
+.console .workspace :is(.tfile, .drafts) :is(h3, .drafts-h3) {
+  color: var(--ink);
+  font-weight: 800;
+}
+
+/* ---------- Tender file ---------- */
+.console .workspace .tfile-lot-head {
+  padding-block-end: 0.9rem;
+  border-block-end: 1px solid #edf0f3;
+}
+
+.console .workspace .tfile-lot-head h3 {
+  font-size: 1.1rem;
+}
+
+.console .workspace .tfile-lot-label {
+  color: var(--ink-soft);
+  font-weight: 600;
+}
+
+.console .workspace .tfile-grid {
+  gap: 2rem;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+}
+
+@media (max-width: 60rem) {
+  .console .workspace .tfile-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.console .workspace .tfile-side h3,
+.console .workspace .tfile-left h3 {
+  margin: 0 0 0.75rem;
+  color: var(--afi-navy);
+  font-size: 0.92rem;
+}
+
+.console .workspace .tfile-side {
+  padding: 1.1rem 1.2rem;
+  border: 0;
+  border-radius: 12px;
+  background: var(--canvas);
+}
+
+.console .workspace .tfile-steps li {
+  font-size: 0.88rem;
+}
+
+.console .workspace .tfile-step-date {
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.console .workspace .tfile-deadlines > * {
+  padding-block: 0.6rem;
+  border-block-end: 1px solid #e3e7ec;
+}
+
+.console .workspace .tfile-deadlines > *:last-child {
+  border-block-end: 0;
+}
+
+.console .workspace .tfile-computed,
+.console .workspace .tfile-readonly {
+  color: var(--ink-faint);
+  font-size: 0.78rem;
+}
+
+.console .workspace .tfile-alerts {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.console .workspace .tfile-alerts li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.7rem 0.9rem;
+  border: 1px solid #edf0f3;
+  border-radius: 10px;
+}
+
+.console .workspace .tfile-alert-level {
+  padding: 0.2rem 0.6rem;
+  border-radius: 999px;
+  background: var(--badge-orange-bg);
+  color: var(--badge-orange-fg);
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+/* ---------- Drafts to validate ---------- */
+.console .workspace .drafts-filter {
+  gap: 0.4rem;
+  padding: 0.3rem;
+  border: 1px solid #e3e7ec;
+  border-radius: 10px;
+  background: var(--white);
+  justify-self: start;
+}
+
+.console .workspace .drafts-filter a {
+  padding: 0.45rem 0.95rem;
+  border: 0;
+  border-radius: 7px;
+  color: var(--ink-soft);
+  font-size: 0.84rem;
+}
+
+.console .workspace .drafts-filter a[aria-current="page"] {
+  border: 0;
+  background: var(--afi-navy);
+  color: var(--white);
+}
+
+.console .workspace .drafts-list {
+  overflow: hidden;
+  border: 1px solid #e3e7ec;
+  border-radius: 14px;
+}
+
+.console .workspace .drafts-row {
+  padding: 1rem 1.3rem;
+  border-block-end-color: #edf0f3;
+}
+
+@media (hover: hover) {
+  .console .workspace .drafts-row:hover {
+    background: #f7fafd;
+  }
+}
+
+.console .workspace .drafts-title {
+  color: var(--afi-navy);
+  text-decoration: none;
+}
+
+.console .workspace .drafts-meta {
+  color: var(--ink-faint);
+  font-size: 0.78rem;
+}
+
+.console .workspace .draft-stamp {
+  justify-self: start;
+  border-radius: 999px;
+  font-size: 0.72rem;
+}
+
+.console .workspace .drafts :is(select, input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]), textarea) {
+  min-height: 2.6rem;
+  min-width: 16rem;
+  padding: 0 0.8rem;
+  color: var(--ink);
+  border: 1px solid #dfe3e8;
+  border-radius: 6px;
+  background: var(--white);
+  font: inherit;
+  font-size: 0.88rem;
+}
+
+.console .workspace .drafts textarea {
+  padding-block: 0.6rem;
+}
+
+.console .workspace .drafts :is(select, input, textarea):focus-visible {
+  outline: 2px solid var(--afi-light-blue);
+  outline-offset: 1px;
+  border-color: var(--afi-navy);
+}
+
+.console .workspace .draft-btn {
+  min-height: 2.6rem;
+  padding: 0 1.1rem;
+  border: 1px solid #dfe3e8;
+  border-radius: 6px;
+  background: var(--white);
+  color: var(--ink);
+  font-weight: 700;
+}
+
+/* a form's own submit (prepare, save edits) is the main action: navy like the console's other forms */
+.console .workspace .draft-btn[type="submit"],
+.console .workspace .draft-primary {
+  min-height: 2.6rem;
+  padding: 0 1.2rem;
+  border: 0;
+  border-radius: 6px;
+  background: var(--afi-navy);
+  color: var(--white);
+  font-weight: 700;
+}
