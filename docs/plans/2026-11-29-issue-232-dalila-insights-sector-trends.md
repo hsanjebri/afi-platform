@@ -28,8 +28,8 @@ catalogue holds `status: to_confirm` and `entries: []` with no `sectors:` key
 with no label field (`platform/modules/dalila_tools/catalogue.py:100`). The README says slugs are "écrits par une
 personne depuis la liste du texte cité" (`platform/modules/dalila_tools/README.md:81-82`), and no cited text is in
 the repository yet (`platform/modules/dalila_tools/config/texts/README.md`). So this plan builds the whole mechanism,
-tested with a fixture vocabulary, and the step stays silent until a person writes the list. See the BLOCKING
-question.
+tested with a fixture vocabulary, and the step stays silent until a person writes the list. See the scope ruling
+under Risks and open questions.
 
 ## Current state
 
@@ -183,7 +183,7 @@ question.
 - **Files:** `platform/modules/dalila_tools/catalogue.py`, `platform/modules/dalila_tools/models.py`,
   `platform/modules/dalila_tools/contract.py`, `platform/modules/dalila_tools/README.md`,
   `platform/modules/dalila_tools/tests/test_catalogue_sectors.py` (new). `config/catalogue.yaml` is **not** edited
-  (see BLOCKING).
+  (scope ruling: the vocabulary moves to #287).
 - **Change:**
   - `catalogue.py`: tighten `_SECTOR_SLUG_RE` to `[a-z][a-z0-9_]{0,31}`; add `SectorLabels(_Model)` with
     `fr: str` and `ar: str`, each stripped, 1 to 60 characters; add `Catalogue.sector_labels: dict[str, SectorLabels]
@@ -465,15 +465,14 @@ question.
 
 ## Risks and open questions
 
-- **BLOCKING (product decision, requester):** the sector vocabulary is empty on `main`
-  (`dalila_tools/config/catalogue.yaml:1-2`) and slugs carry no labels, so after this plan the step and the sector
-  view are built and tested but stay silent in the running app until a person writes `sectors:` and
-  `sector_labels:` from a cited text. Choose one:
-  (a) **recommended**: build the mechanism as planned; writing the vocabulary (slugs, French and Arabic labels, the
-  cited source) moves to a new issue linked to #132's U3, and this issue's "Done when" is met with a fixture
-  vocabulary in tests;
-  (b) supply the sector list and its source now, and a unit U8 adds it to `catalogue.yaml` before merge.
-  The plan does not invent slugs: the catalogue's own rule requires them to come from a cited text.
+- **Resolved, scope ruling (was BLOCKING):** the sector vocabulary is empty on `main`
+  (`dalila_tools/config/catalogue.yaml:1-2`) and slugs carry no labels. The dispatching session ruled for
+  **option (a)** on 2026-11-29
+  (https://github.com/hsanjebri/afi-platform/issues/232#issuecomment-7252308602): the sector step and the sector
+  view are built and tested with an invented fixture list in tests only, and stay silent in the app while the
+  vocabulary is empty. No slug is written into the shipped catalogue. Writing the vocabulary (slugs, French and
+  Arabic labels, cited source) moves to #287, linked to #132. This issue's "Done when" is met on the fixture-backed
+  tests; `test_catalogue_sectors.py::test_real_catalogue_has_no_sector_options` and R3 pin the silent state.
 - Non-blocking: the existing governorate, zone and unanswered views can already be cross-subtracted (a released
   day total minus released subgroups, `test_dashboard_dalila_threshold.py::test_total_released_while_subgroup_of_4_hidden`).
   R5 closes this for the new sector dimension only. Assumption: extending complementary suppression to the other
@@ -494,7 +493,8 @@ question.
 
 ## Out of scope
 
-- Writing the sector vocabulary itself (BLOCKING, option a).
+- Writing the sector vocabulary itself (slugs, French and Arabic labels, cited source): #287, linked to #132, per
+  the scope ruling.
 - Complementary suppression for the governorate, zone, area and unanswered views.
 - Using the sector in the ranking, the incentive qualification, or the weekly brief.
 - Sector labels in English, German and Turkish (#278's languages).
