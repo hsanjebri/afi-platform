@@ -75,3 +75,41 @@ def test_statement_timeout_is_applied(migrated):
             assert conn.execute(text("SHOW statement_timeout")).scalar_one() == "1234ms"
     finally:
         sink.engine.dispose()
+
+
+def test_busy_rows_are_counted_apart_and_add_nothing(migrated):
+    _, engine = migrated
+    sink = SqlSink(engine)
+    sink.write([row(input_tokens=10, output_tokens=5, cost_usd=0.5, latency_ms=100),
+                row(outcome="busy", error_kind="busy", attempt=0, latency_ms=7),
+                row(outcome="busy", error_kind="busy", attempt=0, latency_ms=9)])
+    t = {(t.task, t.model): t for t in sink.totals()}[("proc.legal_qa", "m1")]
+    assert (t.calls, t.busy, t.failures, t.cost_usd, t.mean_latency_ms) == (1, 2, 0, 0.5, 100.0)
+
+
+def test_a_model_with_only_busy_rows_has_no_calls_and_no_latency(migrated):
+    _, engine = migrated
+    sink = SqlSink(engine)
+    sink.write([row(outcome="busy", error_kind="busy", attempt=0, latency_ms=7)])
+    t = sink.totals()[0]
+    assert (t.calls, t.busy, t.mean_latency_ms) == (0, 1, 0.0)
+
+
+def test_since_includes_the_row_at_the_boundary_and_excludes_one_microsecond_before(migrated):
+    from datetime import UTC, datetime, timedelta
+
+    import sqlalchemy as sa
+
+    _, engine = migrated
+    sink = SqlSink(engine)
+    since = datetime(2026, 11, 29, 12, 0, 0, tzinfo=UTC)
+    base = row().model_dump()
+    with engine.begin() as conn:
+        conn.execute(sa.insert(calls), [
+            {**base, "trace_id": "1" * 32, "recorded_at": since - timedelta(microseconds=1), "cost_usd": 1.0},
+            {**base, "trace_id": "2" * 32, "recorded_at": since, "cost_usd": 2.0},
+            {**base, "trace_id": "3" * 32, "recorded_at": since + timedelta(seconds=1), "cost_usd": 4.0},
+        ])
+    assert sink.totals(since)[0].cost_usd == 6.0 and sink.totals(since)[0].calls == 2
+    assert sink.totals()[0].cost_usd == 7.0
+    assert sink.totals(since + timedelta(seconds=2)) == []
