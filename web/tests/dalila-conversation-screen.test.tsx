@@ -48,10 +48,10 @@ function storage(initial: Record<string, string> = {}) {
   };
 }
 
-function render(locale: AppLocale): string {
+function render(locale: AppLocale, initialReply: Reply | null = null): string {
   return renderToStaticMarkup(
     <NextIntlClientProvider locale={intlLocale(locale)} messages={catalogues[locale] as never}>
-      <Conversation locale={locale} />
+      <Conversation locale={locale} initialReply={initialReply} />
     </NextIntlClientProvider>,
   );
 }
@@ -71,6 +71,26 @@ describe("the Dalila conversation screen", () => {
     expect(form.get("device_id")).toBe(DEVICE);
     expect(form.get("choice")).toBeNull();      // no flow:restart, the Start path is not taken
     expect(reply).toEqual(REPLY);
+  });
+
+  it("offers a free-text box at every step, not only at the area step", () => {
+    for (const step of ["governorate", "zone", "ranked"] as const) {
+      const html = render("fr", { ...REPLY, step });
+      expect(html).toContain('name="text"');
+      expect(html).toContain(fr.dalila.conversation.askLabel);
+    }
+    expect(render("fr", REPLY)).toContain(fr.dalila.conversation.areaLabel);
+  });
+
+  it("shows the citations of the reply and keeps the voice button", () => {
+    const reply: Reply = {
+      ...REPLY, step: "zone", outcome: "answered", route: "knowledge",
+      citations: [{ document: "Guide", page: 4, quote: "Le dossier comprend la demande.", rule_kind: "internal", version: "2026-01", stale: false }],
+    };
+    const html = render("fr", reply);
+    expect(html).toContain("Le dossier comprend la demande.");
+    expect(html).toContain(fr.dalila.conversation.ruleKinds.internal);
+    expect(html).toContain("dalila-voice");
   });
 
   it("an /ar screen posts language=ar", async () => {

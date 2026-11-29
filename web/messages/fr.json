@@ -98,7 +98,19 @@
         "PDF": "Fiche PDF"
       },
       "humansDecide": "Aucune réservation n’est faite : une personne de l’AFI décide.",
-      "voiceHeard": "Vous avez dit : « {text} »"
+      "voiceHeard": "Vous avez dit : « {text} »",
+      "askLabel": "Posez votre question",
+      "askNote": "Écrivez une phrase ou parlez : Dalila cherche dans les données de l’AFI et cite ses sources.",
+      "citationsLabel": "Sources",
+      "citationPage": "page {page}",
+      "citationVersion": "version {version}",
+      "citationStale": "source à vérifier",
+      "ruleKinds": {
+        "legal": "Règle légale",
+        "contractual": "Règle contractuelle",
+        "internal": "Règle interne",
+        "recommendation": "Recommandation"
+      }
     }
   },
   "pages": {

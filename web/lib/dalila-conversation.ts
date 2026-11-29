@@ -23,7 +23,13 @@ export type Outcome =
   | "none_found"
   | "restate"
   | "fallback"
-  | "forgotten";
+  | "forgotten"
+  | "answered"
+  | "no_source"
+  | "out_of_scope"
+  | "refused";
+export type Route = "find_land" | "facts" | "activities" | "equipment" | "knowledge" | "incentives" | "study";
+export type RuleKind = "legal" | "contractual" | "internal" | "recommendation";
 export type TagKind = "ZONE" | "LOT" | "CHOIX" | "PDF";
 
 /** As `ChoiceOption`: the key comes back, the label is written by the API in every language. */
@@ -51,6 +57,16 @@ export interface RankedLot {
   max_score: string;
 }
 
+/** As `AnswerCitation`: copied by the API from a tool, never written by a model. */
+export interface Citation {
+  document: string;
+  page: number | null;
+  quote: string;
+  rule_kind: RuleKind;
+  version: string | null;
+  stale: boolean;
+}
+
 /** As `ConverseReply`: no price, no date. */
 export interface Reply {
   conversation_id: string;
@@ -65,6 +81,8 @@ export interface Reply {
   model_written: boolean;
   grounding_problems: string[];
   simulated: boolean;
+  citations?: Citation[];
+  route?: Route | null;
 }
 
 export interface ConversationState {

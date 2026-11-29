@@ -98,7 +98,19 @@
         "PDF": "بطاقة PDF"
       },
       "humansDecide": "لا يتم أي حجز : شخص من الوكالة يقرّر.",
-      "voiceHeard": "قلت: «{text}»"
+      "voiceHeard": "قلت: «{text}»",
+      "askLabel": "اطرح سؤالك",
+      "askNote": "اكتب جملة أو تحدّث : تبحث دليلة في بيانات الوكالة وتذكر مصادرها.",
+      "citationsLabel": "المصادر",
+      "citationPage": "الصفحة {page}",
+      "citationVersion": "النسخة {version}",
+      "citationStale": "المصدر يحتاج إلى تحقق",
+      "ruleKinds": {
+        "legal": "قاعدة قانونية",
+        "contractual": "قاعدة تعاقدية",
+        "internal": "قاعدة داخلية",
+        "recommendation": "توصية"
+      }
     }
   },
   "pages": {

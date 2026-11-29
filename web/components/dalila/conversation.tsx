@@ -2,6 +2,7 @@
 
 import { useActionState, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
+import { Citations } from "@/components/dalila/citations";
 import { ChoiceButtons } from "@/components/dalila/choice-buttons";
 import { RankedLots } from "@/components/dalila/ranked-lots";
 import { resumeKept } from "@/components/dalila/resume";
@@ -150,16 +151,21 @@ export function Conversation({
             <p className="reply-caption">{reply.model_written ? t("modelWritten") : t("codeWritten")}</p>
             <TagChips tags={reply.tags} t={t} />
             <RankedLots ranked={reply.ranked} candidates={reply.candidates} t={t} locale={locale} />
-            {reply.step === "area" && (
-              <p className="field">
-                <label htmlFor={areaId}>{t("areaLabel")}</label>
-                <input id={areaId} name="text" inputMode="numeric" maxLength={TEXT_MAX} defaultValue={state.text} />
-                <span className="field-note">{t("areaNote")}</span>
-                <button type="submit" className="ack-submit" disabled={pending}>
-                  {t("send")}
-                </button>
-              </p>
-            )}
+            <Citations citations={reply.citations ?? []} t={t} />
+            <p className="field">
+              <label htmlFor={areaId}>{reply.step === "area" ? t("areaLabel") : t("askLabel")}</label>
+              <input
+                id={areaId}
+                name="text"
+                inputMode={reply.step === "area" ? "numeric" : "text"}
+                maxLength={TEXT_MAX}
+                defaultValue={state.text}
+              />
+              <span className="field-note">{reply.step === "area" ? t("areaNote") : t("askNote")}</span>
+              <button type="submit" className="ack-submit" disabled={pending}>
+                {t("send")}
+              </button>
+            </p>
             <ChoiceButtons choices={reply.choices} language={language} t={t} disabled={pending} />
           </>
         )}
