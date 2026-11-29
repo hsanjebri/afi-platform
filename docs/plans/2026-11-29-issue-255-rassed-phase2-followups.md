@@ -734,3 +734,8 @@ Rejected: none.
 
 Not re-audited: the new units U7, U8, U9 and U10 come from the fixes above. Their files are disjoint within each
 wave (see Dispatch waves).
+
+### Decision-maker ruling after round 1 (2026-11-29)
+
+- U10 moves to wave 3, next to U6: a unit never shares a wave with a unit it depends on (U10 needs U3). U6 and U10
+  share no file. Waves are now: 1 = U1, U2, U7, U8, U9; 2 = U3, U4, U5; 3 = U10, U6.
