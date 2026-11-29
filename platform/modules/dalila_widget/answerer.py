@@ -57,6 +57,11 @@ class DeterministicAnswerer:
             return self._resolve(request, language)
         except DataNotImported:
             return self._build(language, phrases.TEMPLATES[language]["not_imported"], [], [])
+        except RuntimeError as exc:
+            # dalila_data raises a plain RuntimeError when its schema was never migrated: no import either
+            if "is not migrated" not in str(exc):
+                raise
+            return self._build(language, phrases.TEMPLATES[language]["not_imported"], [], [])
         except SubjectNotFound:  # the text never depends on the reason: hidden and unknown look the same
             return self._neutral(language, [])
 
