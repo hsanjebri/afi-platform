@@ -30,6 +30,7 @@ n'est jamais mis en cache.
 
 Éditer `registry.yaml` (modèle, repli, habilitation, activation) puis **redémarrer** le processus : le
 registre est lu une fois. Aucun changement de code. `INFERENCE_REGISTRY_FILE` désigne un autre fichier.
+Avant tout changement du registre, produire un rapport de rejeu (`python -m app.replay`, voir plus bas) : la CI l'exige.
 Chaque modèle livré est marqué `to_confirm` (noms et prix à confirmer avec le détenteur de la clé).
 
 ### Fournisseurs de secours Anthropic et OpenAI (#16)
