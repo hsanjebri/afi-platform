@@ -94,6 +94,7 @@ modules = [
     "modules.ocr",
     "modules.dalila_conversation",
     "modules.dalila_widget",
+    "modules.dalila_api",
 ]
 ignore_imports = ["modules.** -> modules.*.contract"]  # the one allowed door between modules
 
