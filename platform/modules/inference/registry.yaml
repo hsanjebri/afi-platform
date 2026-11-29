@@ -52,15 +52,6 @@ models:
     operations: [transcribe]
     enabled: true
     to_confirm: true
-  # Hands-free voice (#91): a local speech-to-text engine. Off until a person deploys one: until then the
-  # `voice.transcribe_local` task has no model and a spoken question falls back to text.
-  - id: ollama.stt
-    provider: ollama
-    name: to-confirm-local-stt
-    clearance: confidential       # granted only for a local destination
-    operations: [transcribe]
-    enabled: false
-    to_confirm: true
   - id: azure.stt
     provider: azure
     name: short-audio-v1          # provider-side name, to confirm with the key holder
@@ -147,7 +138,11 @@ tasks:
   - {task: language.rewrite_reply, operation: generate, priority: live, model: lunaroute.chat, fallbacks: [ollama.chat]}
   - {task: language.arabizi_refine, operation: generate, priority: live, model: lunaroute.chat, fallbacks: [ollama.chat]}
   - {task: voice.transcribe, operation: transcribe, priority: live, model: cohere.transcribe_ar, fallbacks: [azure.stt]}
-  - {task: voice.transcribe_local, operation: transcribe, priority: live, model: ollama.stt, fallbacks: [], local_only: true, max_attempts: 1}
+  # hands-free voice (#91): audio that listens all the time never leaves this machine. No provider can transcribe
+  # locally yet, and the Cohere destination has no configurable address, so `local_only` drops it on every call:
+  # NoModelAvailable, and the session falls back to text. A local engine is added here by a person (a provider
+  # whose adapter transcribes, a destination on this machine, clearance confidential); no key or model is invented.
+  - {task: voice.transcribe_local, operation: transcribe, priority: live, model: cohere.transcribe_ar, fallbacks: [], local_only: true, max_attempts: 1}
   - {task: voice.speak, operation: speak, priority: live, model: azure.tts, fallbacks: [tapra.tts]}
   - {task: proc.briefing_route, operation: decide, priority: live, model: ollama.chat}
   - {task: proc.briefing_bind, operation: decide, priority: live, model: ollama.chat}

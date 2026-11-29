@@ -201,11 +201,11 @@ def _shipped_rt(**settings):
 
 
 def test_transcribe_local_refuses_non_local_destination(tmp_path):
-    """Even with a model enabled, a remote destination is never eligible: the audio stays on this machine."""
-    model = http_model("o", provider="ollama", clearance="confidential", operations=["transcribe"])
-    local_task = {**task("voice.transcribe_local", "o", operation="transcribe"), "local_only": True}
+    """An enabled external engine is never eligible for a local-only task, at any level: the audio stays here."""
+    model = {"id": "ext", "provider": "cohere", "name": "ext", "clearance": "internal", "operations": ["transcribe"]}
+    local_task = {**task("voice.transcribe_local", "ext", operation="transcribe"), "local_only": True}
     for level in ("public", "internal", "confidential"):
-        rt = make_rt(tmp_path, [model], [local_task], ollama_url="https://models.example.org")
+        rt = make_rt(tmp_path, [model], [local_task])
         with pytest.raises(NoModelAvailable) as info:
             gate(rt, _transcribe("voice.transcribe_local", level), "transcribe")
         assert "local-only" in str(info.value)
@@ -213,8 +213,8 @@ def test_transcribe_local_refuses_non_local_destination(tmp_path):
 
 
 def test_transcribe_local_raises_no_model_available_when_none_enabled():
-    """The shipped registry enables no local engine, even with a loopback Ollama: the spoken turn must fall back."""
-    rt = _shipped_rt(ollama_base_url="http://127.0.0.1:11434")
+    """The shipped registry has no local engine, even with every configurable provider on a loopback address."""
+    rt = _shipped_rt(ollama_base_url="http://127.0.0.1:11434", openai_base_url="http://127.0.0.1:8000/v1")
     with pytest.raises(NoModelAvailable):
         gate(rt, _transcribe("voice.transcribe_local"), "transcribe")
     shutdown(rt)
