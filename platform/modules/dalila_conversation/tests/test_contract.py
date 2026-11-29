@@ -1,9 +1,13 @@
 """The contract of `dalila_conversation`: closed models, the request shape and the constants with their bounds."""
+from typing import get_args
+
 import pytest
 from pydantic import ValidationError
 
 from modules.dalila_conversation.contract import (
-    MAX_REQUESTED_AREA, MAX_TEXT_CHARS, RANKED_TOP, ChoiceOption, ConverseRequest, DialogueState, RankedLotView,
+    ANSWERED_OUTCOMES, MAX_QUOTE_CHARS, MAX_REQUESTED_AREA, MAX_TEXT_CHARS, RANKED_TOP, SEARCH_OUTCOMES,
+    UNANSWERED_OUTCOMES, UNMET_OUTCOMES, AnswerCitation, ChoiceOption, ConverseReply, ConverseRequest, DialogueState,
+    Outcome, RankedLotView, Route,
 )
 from modules.dalila_conversation.tests.conversation_helpers import using, world
 from modules.dalila_tools import contract as tools
@@ -114,3 +118,72 @@ def test_health_lists_contract_functions_only():
     assert defined == {"converse", "resume", "forget", "converse_spoken", "area_band",
                        "sector_step_active"}
     assert set(contract.health().details["functions"]) == defined
+
+
+def test_outcome_set_of_the_free_text_assistant():
+    assert set(get_args(Outcome)) == {
+        "question", "ranked", "fewer_than_three", "none_found", "restate", "fallback", "forgotten",
+        "answered", "no_source", "out_of_scope", "refused",
+    }
+
+
+def test_outcome_groups_are_disjoint_and_closed():
+    assert ANSWERED_OUTCOMES == ("answered",)
+    assert set(UNANSWERED_OUTCOMES) == {"restate", "fallback", "no_source", "out_of_scope", "refused"}
+    assert not set(ANSWERED_OUTCOMES) & set(UNANSWERED_OUTCOMES)
+    assert not set(SEARCH_OUTCOMES + UNMET_OUTCOMES) & set(ANSWERED_OUTCOMES)
+    assert set(ANSWERED_OUTCOMES + UNANSWERED_OUTCOMES) <= set(get_args(Outcome))
+
+
+def test_routes_are_one_per_read_only_tool():
+    assert set(get_args(Route)) == {"find_land", "facts", "activities", "equipment", "knowledge", "incentives",
+                                    "study"}
+
+
+def _citation(**kw) -> AnswerCitation:
+    args = {"document": "cahier_zone_a.pdf", "page": 3, "quote": "textile", "rule_kind": "contractual"}
+    args.update(kw)
+    return AnswerCitation(**args)
+
+
+def test_citation_has_no_free_field_and_refuses_unknown_ones():
+    assert set(AnswerCitation.model_fields) == {"document", "page", "quote", "rule_kind", "version", "stale"}
+    with pytest.raises(ValidationError):
+        _citation(note="written by a model")
+
+
+@pytest.mark.parametrize("size, accepted", [(MAX_QUOTE_CHARS, True), (MAX_QUOTE_CHARS + 1, False)])
+def test_citation_quote_bound(size, accepted):
+    if accepted:
+        assert len(_citation(quote="q" * size).quote) == MAX_QUOTE_CHARS
+    else:
+        with pytest.raises(ValidationError):
+            _citation(quote="q" * size)
+
+
+@pytest.mark.parametrize("page, accepted", [(None, True), (0, False), (1, True)])
+def test_citation_page_bound(page, accepted):
+    if accepted:
+        assert _citation(page=page).page == page
+    else:
+        with pytest.raises(ValidationError):
+            _citation(page=page)
+
+
+def test_citation_rule_kind_is_one_of_the_four_labels():
+    for kind in ("legal", "contractual", "internal", "recommendation"):
+        assert _citation(rule_kind=kind).rule_kind == kind
+    with pytest.raises(ValidationError):
+        _citation(rule_kind="opinion")
+
+
+def test_reply_carries_citations_and_route_and_stays_closed():
+    reply = ConverseReply(conversation_id="a" * 32, step="governorate", text="x", language="fr",
+                          outcome="answered", model_written=False, citations=[_citation()], route="activities")
+    assert reply.citations[0].rule_kind == "contractual" and reply.route == "activities"
+    default = ConverseReply(conversation_id="a" * 32, step="governorate", text="x", language="fr",
+                            outcome="question", model_written=False)
+    assert default.citations == [] and default.route is None
+    with pytest.raises(ValidationError):
+        ConverseReply(conversation_id="a" * 32, step="governorate", text="x", language="fr", outcome="answered",
+                      model_written=False, free_text="no")

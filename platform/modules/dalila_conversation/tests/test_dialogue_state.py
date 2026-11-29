@@ -119,3 +119,46 @@ def test_lot_choice_must_be_a_shown_lot():
 def test_the_state_refuses_more_shown_lots_than_the_ranking_shows():
     with pytest.raises(ValidationError):
         DialogueState(step="ranked", shown_lot_ids=(1, 2, 3, 4))
+
+
+def test_state_new_fields_are_codes_only():
+    assert {"last_route", "focus_lot_id"} <= set(DialogueState.model_fields)
+    assert DialogueState().last_route is None and DialogueState().focus_lot_id is None
+    with pytest.raises(ValidationError):
+        DialogueState(last_route="chitchat")
+    with pytest.raises(ValidationError):
+        DialogueState(focus_lot_id=0)
+    assert DialogueState(last_route="knowledge", focus_lot_id=1).focus_lot_id == 1
+
+
+def test_restart_clears_the_route_and_the_focus():
+    from modules.dalila_conversation.flow import restart
+
+    state = DialogueState(step="done", last_route="facts", focus_lot_id=1002, language="ar", script="arabic")
+    fresh = restart(state)
+    assert (fresh.last_route, fresh.focus_lot_id, fresh.language) == (None, None, "ar")
+
+
+def test_forget_erases_the_route_and_the_focus():
+    from modules.dalila_conversation import memory
+
+    memory.reset()
+    device = "device-0123456789ab"
+    conversation = "c" * 32
+    memory.save(device, conversation, DialogueState(last_route="facts", focus_lot_id=7))
+    assert memory.begin(device, conversation)[0].focus_lot_id == 7
+    memory.forget(device, conversation)
+    state, new_id = memory.begin(device, conversation)
+    assert new_id != conversation and (state.last_route, state.focus_lot_id) == (None, None)
+
+
+@pytest.mark.parametrize("size, accepted", [(0, False), (500, True), (501, False)])
+def test_typed_text_bounds_of_a_free_turn(size, accepted):
+    from modules.dalila_conversation.contract import MAX_TEXT_CHARS, ConverseRequest
+
+    assert MAX_TEXT_CHARS == 500
+    if accepted:
+        assert ConverseRequest(device_id="device-0123456789ab", text="a" * size).text == "a" * size
+    else:
+        with pytest.raises(ValidationError):
+            ConverseRequest(device_id="device-0123456789ab", text="a" * size)

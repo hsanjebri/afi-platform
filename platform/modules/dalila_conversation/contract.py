@@ -20,7 +20,13 @@ Lang = Literal["fr", "ar", "en", "de", "tr"]
 Step = Literal["governorate", "sector", "zone", "area", "ranked", "done"]
 Channel = Literal["web", "widget", "mobile", "unknown"]   # closed set of arrival channels; never a raw string
 TagKind = Literal["ZONE", "LOT", "CHOIX", "PDF"]
-Outcome = Literal["question", "ranked", "fewer_than_three", "none_found", "restate", "fallback", "forgotten"]
+Outcome = Literal[
+    "question", "ranked", "fewer_than_three", "none_found", "restate", "fallback", "forgotten",
+    "answered", "no_source", "out_of_scope", "refused",
+]
+# One route per read-only tool of the free-text assistant (#297); never a raw string from the model.
+Route = Literal["find_land", "facts", "activities", "equipment", "knowledge", "incentives", "study"]
+RuleKind = Literal["legal", "contractual", "internal", "recommendation"]
 
 DEVICE_ID_PATTERN = r"^[A-Za-z0-9_-]{16,64}$"
 CONVERSATION_ID_PATTERN = r"^[0-9a-f]{32}$"
@@ -41,7 +47,10 @@ AreaBand = Literal["lt_1000", "1000_4999", "5000_19999", "20000_99999", "ge_1000
 AREA_BAND_EDGES: tuple[int, ...] = (1_000, 5_000, 20_000, 100_000)   # m2; team choice, `recommendation`: no source
 AREA_BANDS: tuple[str, ...] = get_args(AreaBand)
 UNMET_OUTCOMES: tuple[Outcome, ...] = ("none_found", "fewer_than_three")      # a search that left the visitor short
-UNANSWERED_OUTCOMES: tuple[Outcome, ...] = ("restate", "fallback")            # a turn the guide could not answer
+UNANSWERED_OUTCOMES: tuple[Outcome, ...] = (
+    "restate", "fallback", "no_source", "out_of_scope", "refused",
+)                                                                             # a turn the guide could not answer
+ANSWERED_OUTCOMES: tuple[Outcome, ...] = ("answered",)                        # a tool answered in words
 SEARCH_OUTCOMES: tuple[Outcome, ...] = ("ranked", "fewer_than_three", "none_found")
 INSIGHT_EVENTS: tuple[str, ...] = (
     "dalila_conversation.turn_completed",
@@ -71,6 +80,8 @@ class DialogueState(BaseModel):
     script: Literal["latin", "arabic"] = "latin"
     pending_term: str | None = Field(default=None, max_length=MAX_TERM_CHARS)
     pending_step: Literal["governorate", "zone"] | None = None
+    last_route: Route | None = None          # the route of the last free-text answer (#297), a code only
+    focus_lot_id: int | None = Field(default=None, ge=1)   # the lot the conversation is about, a code only
 
 
 class ChoiceOption(BaseModel):
@@ -110,6 +121,24 @@ class RankedLotView(BaseModel):
     area: int | None
     score: Decimal
     max_score: Decimal
+
+
+MAX_QUOTE_CHARS = 300
+
+
+class AnswerCitation(BaseModel):
+    """A source of an answer, copied by code from a tool output (an activity citation or a knowledge passage).
+
+    No field is free text written by a model: the quote is the tool's own quote, cut to `MAX_QUOTE_CHARS`.
+    """
+    model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
+
+    document: str = Field(min_length=1, max_length=200)
+    page: int | None = Field(default=None, ge=1)
+    quote: str = Field(default="", max_length=MAX_QUOTE_CHARS)
+    rule_kind: RuleKind
+    version: str | None = Field(default=None, max_length=100)
+    stale: bool = False
 
 
 class ConverseRequest(BaseModel):
@@ -155,6 +184,8 @@ class ConverseReply(BaseModel):
     model_written: bool
     grounding_problems: list[str] = Field(default_factory=list)
     simulated: bool = False
+    citations: list[AnswerCitation] = Field(default_factory=list)   # copied from a tool, never written by a model
+    route: Route | None = None                                        # the free-text route of the answer (#297)
 
 
 class SpokenRequest(BaseModel):
