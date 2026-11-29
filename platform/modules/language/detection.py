@@ -41,6 +41,24 @@ _INSTRUCTION = (
 )
 
 
+DECIDE_TASK = "language.detect"
+# a fixed probe: the request it builds is fingerprinted, so a threshold measured on one prompt is ignored
+# once the prompt, the options or their levels change (#24)
+PROBE_TEXT = "merci besoin hello der"
+PROBE_OPTIONS = ("de", "en", "fr")
+
+
+def build_decide_request(text: str, options, *, level: DataLevel | None = None, deadline_s: float | None = None):
+    """The `decide` request this module sends when the code is not confident (text cut as in production)."""
+    return inference_port.build_decide_request(DECIDE_TASK, _INSTRUCTION, text[:MODEL_TEXT_CHARS], list(options),
+                                               level, deadline_s)
+
+
+def probe_decide_request():
+    """The production request on the fixed probe, at a declared `public` level."""
+    return build_decide_request(PROBE_TEXT, PROBE_OPTIONS, level="public")
+
+
 def _fold_table(table: dict[str, dict[str, int]], arabic: bool) -> dict[str, dict[str, int]]:
     out: dict[str, dict[str, int]] = {}
     for lang, words in table.items():
@@ -229,7 +247,7 @@ def _consult(a: _Analysis, text: str, level: DataLevel | None, use_model: bool =
     if not use_model:
         return None, "not_allowed"
     return inference_port.call_decide(
-        "language.detect", _INSTRUCTION, text[:MODEL_TEXT_CHARS], list(a.options), level,
+        DECIDE_TASK, _INSTRUCTION, text[:MODEL_TEXT_CHARS], list(a.options), level,
         inference_port.DETECT_BUDGET_S)
 
 

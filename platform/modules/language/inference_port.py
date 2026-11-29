@@ -81,19 +81,25 @@ def _run(task: str, budget_s: float, build_and_call):
         return None, "unavailable"
 
 
+def build_decide_request(task: str, instruction: str, text: str, options: list[str],
+                         level: "DataLevel | None", deadline_s: float | None = None) -> "inference.DecideRequest":
+    """The one place a `decide` request of this module is made: production and the benchmark both call it."""
+    return inference.DecideRequest(
+        task=task,
+        messages=[inference.Message(role="system", content=instruction, level="public"),
+                  inference.Message(role="user", content=text, level=level)],
+        options=options,
+        options_level="public",
+        deadline_s=deadline_s,
+    )
+
+
 def call_decide(task: str, instruction: str, text: str, options: list[str],
                 level: "DataLevel | None", budget_s: float):
     """Ask `decide` to pick one of the options. Returns (Decision | None, status)."""
     def build_and_call():
-        request = inference.DecideRequest(
-            task=task,
-            messages=[inference.Message(role="system", content=instruction, level="public"),
-                      inference.Message(role="user", content=text, level=level)],
-            options=options,
-            options_level="public",
-            deadline_s=budget_s + DEADLINE_GRACE_S,
-        )
-        return inference.decide(request)
+        return inference.decide(build_decide_request(task, instruction, text, options, level,
+                                                     budget_s + DEADLINE_GRACE_S))
 
     return _run(task, budget_s, build_and_call)
 
