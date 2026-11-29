@@ -1002,7 +1002,19 @@
       "subject": "Objet du courrier",
       "extra_paragraph": "Paragraphe ajouté",
       "supplier": "Fournisseur",
-      "observations": "Observations"
+      "observations": "Observations",
+      "as_of": "Situation au",
+      "alerts": "Alertes",
+      "critical": "Lots critiques",
+      "open_lots": "Lots ouverts",
+      "not_listed": "Lots non détaillés",
+      "uncomputed": "Lots sans calcul",
+      "alerts_total": "Alertes au total",
+      "alerts_urgent": "Alertes urgentes",
+      "critical_total": "Lots critiques au total",
+      "recommendations": "Pistes (recommandation)",
+      "uncomputed_total": "Lots sans calcul au total",
+      "recommendations_note": "Note sur les pistes"
     }
   },
   "briefing": {

@@ -1002,7 +1002,19 @@
       "subject": "موضوع المراسلة",
       "extra_paragraph": "فقرة مضافة",
       "supplier": "المزوّد",
-      "observations": "ملاحظات"
+      "observations": "ملاحظات",
+      "as_of": "الوضعية بتاريخ",
+      "alerts": "التنبيهات",
+      "critical": "الصفقات الحرجة",
+      "open_lots": "الصفقات المفتوحة",
+      "not_listed": "صفقات غير مفصّلة",
+      "uncomputed": "صفقات دون حساب",
+      "alerts_total": "مجموع التنبيهات",
+      "alerts_urgent": "تنبيهات عاجلة",
+      "critical_total": "مجموع الصفقات الحرجة",
+      "recommendations": "مقترحات (توصية)",
+      "uncomputed_total": "مجموع الصفقات دون حساب",
+      "recommendations_note": "ملاحظة حول المقترحات"
     }
   },
   "briefing": {
