@@ -32,12 +32,13 @@ def next_state(state: DialogueState, *, choice: ChoiceOption | None = None,
         if choice is None or choice.value is None or not choice.key.startswith("governorate:"):
             raise TransitionRefused("this step takes a governorate button")
         return state.model_copy(update={"step": "zone", "governorate_id": choice.value, "zone_code": None,
-                                        "requested_area": None, "shown_lot_ids": (), "chosen_lot_ids": ()})
+                                        "requested_area": None, "shown_lot_ids": (), "shown_lot_numbers": (),
+                                        "chosen_lot_ids": ()})
     if state.step == "zone":
         if choice is None or not choice.key.startswith("zone:"):
             raise TransitionRefused("this step takes a zone button")
         return state.model_copy(update={"step": "area", "zone_code": choice.value, "requested_area": None,
-                                        "shown_lot_ids": (), "chosen_lot_ids": ()})
+                                        "shown_lot_ids": (), "shown_lot_numbers": (), "chosen_lot_ids": ()})
     if state.step == "area":
         if area is None or not 1 <= area <= MAX_REQUESTED_AREA:
             raise TransitionRefused("this step takes a surface between 1 and MAX_REQUESTED_AREA")
@@ -45,7 +46,7 @@ def next_state(state: DialogueState, *, choice: ChoiceOption | None = None,
     if state.step == "ranked":
         if choice is not None and choice.key.startswith("zone:"):
             return state.model_copy(update={"step": "area", "zone_code": choice.value, "requested_area": None,
-                                            "shown_lot_ids": ()})
+                                            "shown_lot_ids": (), "shown_lot_numbers": ()})
         if choice is None or choice.value is None or not choice.key.startswith("lot:"):
             raise TransitionRefused("this step takes a lot button or another zone")
         if choice.value not in state.shown_lot_ids:
@@ -65,3 +66,25 @@ def next_state(state: DialogueState, *, choice: ChoiceOption | None = None,
             raise TransitionRefused("at most MAX_CHOSEN_LOTS lots are chosen")
         return state.model_copy(update={"chosen_lot_ids": (*state.chosen_lot_ids, choice.value)})
     raise TransitionRefused("the request flow is finished; restart to begin again")
+
+
+def fill(state: DialogueState, *, governorate: ChoiceOption | None = None, zone: ChoiceOption | None = None,
+         area: int | None = None, area_unclear: bool = False) -> DialogueState:
+    """Apply the answers of one typed sentence through `next_state`, in flow order (governorate, zone, area).
+
+    An area met before the area step is kept in `requested_area` (the pending area); an unclear area drops a stored
+    one. `pending_term` is not touched: the service clears it. Only the governorate and zone steps take a sentence.
+    """
+    if state.step not in ("governorate", "zone") or (governorate is not None and governorate.key == RESTART_KEY) \
+            or (zone is not None and zone.key == RESTART_KEY):
+        raise TransitionRefused("a sentence is read at the governorate and zone steps only, and never restarts")
+    pending = None if area_unclear else (area if area is not None else state.requested_area)
+    if state.step == "governorate" and governorate is not None:
+        state = next_state(state, choice=governorate)
+    if state.step == "zone" and zone is not None:
+        state = next_state(state, choice=zone)
+    if pending is None:
+        return state.model_copy(update={"requested_area": None})
+    if state.step == "area":
+        return next_state(state, area=pending)
+    return state.model_copy(update={"requested_area": pending})

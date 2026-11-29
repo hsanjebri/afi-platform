@@ -155,6 +155,10 @@
       "rankLabel": "Rang {rank}",
       "lotLabel": "Los {id}",
       "areaValue": "Fläche {area}",
+      "requestedArea": "Gewünschte Fläche: {area}",
+      "freeTextLabel": "Oder schreiben Sie Ihre Anfrage",
+      "freeTextPlaceholder": "z. B. „ich suche 5000 m2 in …“",
+      "freeTextNote": "Gouvernorat, Zone und Fläche passen in einen Satz.",
       "areaUnknown": "Fläche nicht erfasst",
       "scoreValue": "Punktzahl {score} von {max}",
       "tagsLabel": "Anhaltspunkte",
@@ -365,15 +369,28 @@
     "commands": {
       "at_risk": "„Welche Aufträge sind gefährdet?“",
       "alerts": "„Lies mir die Warnungen vor“",
-      "briefing": "„Bereite das Briefing vor“"
+      "briefing": "„Bereite das Briefing vor“",
+      "sessions": "„Gehe zu den Sitzungen“",
+      "projects": "„Zeige die Projekte“",
+      "execution": "„Öffne die Ausführung“",
+      "legal": "„Der Rechtsassistent“"
     },
     "commandHints": {
       "at_risk": "Dashboard und J120-Liste",
       "alerts": "Warnungsregister",
-      "briefing": "DG-Briefing und Zusammenfassung"
+      "briefing": "DG-Briefing und Zusammenfassung",
+      "sessions": "Kommissionssitzungen",
+      "projects": "Projekte und Akten",
+      "execution": "Ausführung und Vertragsstrafen",
+      "legal": "Fragen zum Dekret"
     },
     "holdQuestion": "Zum Diktieren Ihrer Frage gedrückt halten",
     "notWiredQuestion": "Diktat demnächst verfügbar: Der Sprachdienst der Plattform ist noch nicht angeschlossen. Schreiben Sie Ihre Frage.",
-    "emptyTurn": "Ich habe nichts gehört: Versuchen Sie es erneut oder schreiben Sie Ihre Frage."
+    "emptyTurn": "Ich habe nichts gehört: Versuchen Sie es erneut oder schreiben Sie Ihre Frage.",
+    "unavailable": "Der Sprachdienst ist im Moment nicht verfügbar: Tippen Sie unten auf einen Befehl.",
+    "asking": "Ich frage Rassed…",
+    "answerTitle": "Antwort von Rassed",
+    "openScreen": "Bildschirm öffnen",
+    "askHint": "Oder stellen Sie eine Frage: „Wie viele Lose sind kritisch?“, „Welche Warnungen sind aktiv?“"
   }
 }

@@ -155,6 +155,10 @@
       "rankLabel": "Rank {rank}",
       "lotLabel": "Lot {id}",
       "areaValue": "Area {area}",
+      "requestedArea": "Requested area: {area}",
+      "freeTextLabel": "Or type your request",
+      "freeTextPlaceholder": "e.g. \"I need 5000 m2 in …\"",
+      "freeTextNote": "Governorate, zone and area can go in one sentence.",
       "areaUnknown": "Area not recorded",
       "scoreValue": "Score {score} out of {max}",
       "tagsLabel": "Markers",
@@ -365,15 +369,28 @@
     "commands": {
       "at_risk": "“Which tenders are at risk?”",
       "alerts": "“Read me the alerts”",
-      "briefing": "“Prepare the briefing”"
+      "briefing": "“Prepare the briefing”",
+      "sessions": "“Go to the sessions”",
+      "projects": "“Show the projects”",
+      "execution": "“Open execution”",
+      "legal": "“The legal assistant”"
     },
     "commandHints": {
       "at_risk": "Dashboard and J120 list",
       "alerts": "Alerts register",
-      "briefing": "DG briefing and summary"
+      "briefing": "DG briefing and summary",
+      "sessions": "Commission sessions",
+      "projects": "Projects and files",
+      "execution": "Execution and penalties",
+      "legal": "Questions about the decree"
     },
     "holdQuestion": "Hold to dictate your question",
     "notWiredQuestion": "Dictation coming soon: the platform's voice service is not connected yet. Write your question.",
-    "emptyTurn": "I heard nothing: try again or write your question."
+    "emptyTurn": "I heard nothing: try again or write your question.",
+    "unavailable": "The voice service is unavailable right now: tap a command below.",
+    "asking": "Consulting Rassed…",
+    "answerTitle": "Rassed’s answer",
+    "openScreen": "Open the screen",
+    "askHint": "Or ask a question: “How many lots are critical?”, “Which alerts are active?”"
   }
 }

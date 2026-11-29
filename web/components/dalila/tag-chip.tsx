@@ -7,9 +7,10 @@ type Translate = (key: string, values?: Record<string, string | number>) => stri
 /** One chip per code-owned tag; the PDF tag points at a sheet that is not built yet, so it is disabled. */
 export function TagChip({ tag, t }: { tag: Tag; t: Translate }) {
   const soon = tag.kind === "PDF";
+  const label = tag.label?.trim() ? tag.label : String(tag.ref);
   return (
     <span className="tag-chip pv-chip" data-kind={tag.kind} aria-disabled={soon ? true : undefined}>
-      {t(`tags.${tag.kind}`)} · {String(tag.ref)}
+      {t(`tags.${tag.kind}`)} · {label}
       {soon && <span className="tag-note"> · {t("pdfSoon")}</span>}
     </span>
   );

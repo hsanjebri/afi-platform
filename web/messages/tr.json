@@ -155,6 +155,10 @@
       "rankLabel": "Sıra {rank}",
       "lotLabel": "Parsel {id}",
       "areaValue": "Yüzölçümü {area}",
+      "requestedArea": "İstenen alan: {area}",
+      "freeTextLabel": "Veya talebinizi yazın",
+      "freeTextPlaceholder": "örn. \"… içinde 5000 m2 arıyorum\"",
+      "freeTextNote": "Vilayet, bölge ve alan tek cümlede yazılabilir.",
       "areaUnknown": "Yüzölçümü kayıtlı değil",
       "scoreValue": "Puan {score} / {max}",
       "tagsLabel": "Etiketler",
@@ -365,15 +369,28 @@
     "commands": {
       "at_risk": "« Hangi ihaleler risk altında? »",
       "alerts": "« Uyarıları oku »",
-      "briefing": "« Brifingi hazırla »"
+      "briefing": "« Brifingi hazırla »",
+      "sessions": "“Oturumlara git”",
+      "projects": "“Projeleri göster”",
+      "execution": "“Uygulamayı aç”",
+      "legal": "“Hukuk asistanı”"
     },
     "commandHints": {
       "at_risk": "Pano ve J120 listesi",
       "alerts": "Uyarı kaydı",
-      "briefing": "Genel müdür brifingi ve özet"
+      "briefing": "Genel müdür brifingi ve özet",
+      "sessions": "Komisyon oturumları",
+      "projects": "Projeler ve dosyalar",
+      "execution": "Uygulama ve cezalar",
+      "legal": "Kararname hakkında sorular"
     },
     "holdQuestion": "Sorunuzu yazdırmak için basılı tutun",
     "notWiredQuestion": "Sesle yazdırma yakında geliyor: platformun ses hizmeti henüz bağlı değil. Sorunuzu yazın.",
-    "emptyTurn": "Hiçbir şey duymadım: yeniden deneyin veya sorunuzu yazın."
+    "emptyTurn": "Hiçbir şey duymadım: yeniden deneyin veya sorunuzu yazın.",
+    "unavailable": "Sesli hizmet şu anda kullanılamıyor: aşağıdaki bir komuta dokunun.",
+    "asking": "Rassed’e danışıyorum…",
+    "answerTitle": "Rassed’in yanıtı",
+    "openScreen": "Ekranı aç",
+    "askHint": "Ya da bir soru sorun: “Kaç lot kritik?”, “Hangi uyarılar etkin?”"
   }
 }
