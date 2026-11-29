@@ -40,7 +40,7 @@ EXPECTED_RELATIONS: dict[str, set[str]] = {
     "dalila_activities": {"alembic_version", "zone_locks", "documents", "pages", "activity_rows", "confirmations",
                           "confirmed_rows"},
     "identity": {"alembic_version", "users", "invitations", "sessions"},
-    "inference": {"alembic_version", "calls"},
+    "inference": {"alembic_version", "calls", "recordings"},
     "retrieval": {"alembic_version", "chunks"},
     "proc_legal": {"alembic_version", "texts", "versions", "version_languages", "articles"},
     "proc_contracts": {"alembic_version", "tender_lots", "plan_items", "lifecycle_events", "alerts",
