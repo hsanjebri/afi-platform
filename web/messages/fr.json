@@ -433,7 +433,6 @@
     "trends": {
       "title": "Tendances par gouvernorat",
       "lede": "Recherches publiées par gouvernorat et par jour.",
-      "sectorNotCaptured": "Secteur non encore demandé aux visiteurs : la tendance est donnée par gouvernorat.",
       "empty": "Aucune cellule n’est affichée sur cette période."
     },
     "unanswered": {
