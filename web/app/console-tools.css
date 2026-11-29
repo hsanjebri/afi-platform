@@ -1,0 +1,663 @@
+/*
+ * Screens for backends already on main: the contract record and location on the tender file, the legal
+ * texts, the penalty calculator, the portfolio rescue plan with its backtest, and the draft buttons.
+ * Same tokens as the console (AFI palette); the one distinctive piece is the nine-phase rail.
+ */
+
+/* ---- small links to a calc, under a page heading ---- */
+.exec-tool-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-block-start: var(--space-2);
+  color: var(--afi-blue);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.exec-tool-link:hover {
+  color: var(--afi-navy-deep);
+}
+.dash-rescue-link {
+  margin-block: var(--space-4) 0;
+}
+.legal-bar .legal-texts-link {
+  margin-inline-start: auto;
+  align-self: center;
+}
+
+.crec-muted {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--step--1);
+}
+
+/* ---- contract record (#56) ---- */
+.crec {
+  margin-block-start: var(--space-6);
+  padding-block-start: var(--space-6);
+  border-block-start: 1px solid var(--plot-line);
+  display: grid;
+  gap: var(--space-4);
+}
+.crec h4 {
+  margin: 0;
+  color: var(--fir);
+  font-size: var(--step-1);
+}
+.crec h5 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--step-0);
+  color: var(--text);
+}
+.crec-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.crec-head p {
+  max-width: 62ch;
+}
+.crec-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+.crec-stage {
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--fir);
+  color: var(--fir);
+  font-size: var(--step--1);
+  font-weight: 600;
+}
+
+/* The rail: nine phases in order, one segment each. Colour says the state, the number says the order. */
+.crec-rail {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(9, minmax(0, 1fr));
+  gap: 3px;
+  counter-reset: none;
+}
+.crec-phase {
+  position: relative;
+  display: grid;
+  align-content: start;
+  gap: var(--space-1);
+  padding: var(--space-3) var(--space-2) var(--space-2);
+  background: var(--paper);
+  border-block-start: 5px solid var(--afi-grey-2);
+  min-height: 5.5rem;
+}
+.crec-phase-n {
+  font-size: var(--step-1);
+  font-weight: 700;
+  line-height: 1;
+  color: var(--afi-grey-2);
+}
+.crec-phase-name {
+  font-weight: 600;
+  font-size: var(--step--1);
+  line-height: 1.25;
+  color: var(--text);
+}
+.crec-phase-state {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+.crec-phase.is-covered {
+  border-block-start-color: var(--afi-green);
+  background: var(--afi-green-1);
+}
+.crec-phase.is-covered .crec-phase-n {
+  color: var(--afi-green);
+}
+.crec-phase.is-missing {
+  border-block-start-color: var(--afi-orange);
+  background: #fbefe6;
+}
+.crec-phase.is-missing .crec-phase-n,
+.crec-phase.is-missing .crec-phase-state {
+  color: var(--afi-orange);
+  font-weight: 600;
+}
+.crec-phase.is-optional {
+  border-block-start-style: dashed;
+}
+.crec-phase.is-ahead .crec-phase-name {
+  color: var(--text-muted);
+}
+
+.crec-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--space-6);
+}
+.crec-missing {
+  margin: 0 0 var(--space-3);
+  padding-inline-start: 1.1rem;
+  color: var(--afi-orange);
+  font-weight: 600;
+}
+.crec-plan {
+  margin: var(--space-2) 0 0;
+  font-size: var(--step--1);
+  color: var(--text-muted);
+}
+.crec-amounts {
+  margin: 0;
+  display: grid;
+  gap: var(--space-1);
+}
+.crec-amounts div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding-block: var(--space-1);
+  border-block-end: 1px dotted var(--plot-line);
+}
+.crec-amounts dt {
+  color: var(--text-muted);
+}
+.crec-amounts dd {
+  margin: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+.crec-form .crec-fields,
+.crec-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr));
+  gap: var(--space-3);
+}
+.crec-field {
+  display: grid;
+  gap: var(--space-1);
+  align-content: start;
+}
+.crec-field label {
+  font-weight: 600;
+  font-size: var(--step--1);
+}
+.crec-field input,
+.crec-field select,
+.crec-field textarea {
+  font: inherit;
+  padding: var(--space-2);
+  border: 1px solid var(--plot-line);
+  background: var(--white);
+}
+.crec-check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-block: var(--space-2);
+  font-size: var(--step--1);
+}
+.crec-confirm-list {
+  margin: 0;
+  padding-inline-start: 1.1rem;
+  font-size: var(--step--1);
+}
+
+.crec-timeline summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--fir);
+}
+.crec-timeline ol {
+  list-style: none;
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-2);
+}
+.crec-timeline li {
+  display: grid;
+  gap: 2px;
+  padding: var(--space-2) var(--space-3);
+  border-inline-start: 3px solid var(--afi-teal);
+  background: var(--paper);
+}
+.crec-timeline li.is-superseded {
+  border-inline-start-color: var(--afi-grey-2);
+  opacity: 0.7;
+}
+.crec-timeline li.is-superseded .crec-entry-what {
+  text-decoration: line-through;
+}
+.crec-entry-id {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.crec-entry-what {
+  font-weight: 600;
+}
+.crec-entry-detail,
+.crec-entry-meta {
+  font-size: var(--step--1);
+  color: var(--text-muted);
+}
+
+/* ---- location (#51) ---- */
+.loc-current,
+.loc-proposed {
+  margin: 0 0 var(--space-2);
+}
+.loc-proposed {
+  color: var(--afi-orange);
+}
+
+/* ---- drafts prepared from an alert or a contract ---- */
+.prep-open {
+  margin-block-start: var(--space-2);
+}
+.prep-confirm {
+  margin-block-start: var(--space-2);
+}
+.exec-badges .prep-open,
+.exec-badges .prep-confirm {
+  margin-block-start: 0;
+}
+
+/* ---- calc pages: penalty calculator, rescue plan ---- */
+.calc,
+.rescue,
+.law {
+  display: grid;
+  gap: var(--space-6);
+}
+.calc-head h2 {
+  margin: 0 0 var(--space-2);
+  color: var(--fir);
+  font-size: var(--step-2);
+}
+.calc-head p {
+  margin: 0;
+  max-width: 70ch;
+}
+.calc-grid {
+  display: grid;
+  grid-template-columns: minmax(16rem, 22rem) minmax(0, 1fr);
+  gap: var(--space-6);
+  align-items: start;
+}
+.calc-form {
+  display: grid;
+  gap: var(--space-4);
+}
+.calc-field {
+  display: grid;
+  gap: var(--space-1);
+}
+.calc-label {
+  font-weight: 600;
+}
+.calc-field input {
+  font: inherit;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--plot-line);
+  font-variant-numeric: tabular-nums;
+}
+.calc-field.has-error input {
+  border-color: var(--afi-red);
+  outline: 1px solid var(--afi-red);
+}
+.calc-hint {
+  font-size: var(--step--1);
+  color: var(--text-muted);
+}
+.calc-submit {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  justify-self: start;
+}
+.calc-result {
+  display: grid;
+  gap: var(--space-3);
+  align-content: start;
+}
+.calc-result-label {
+  margin: 0;
+  color: var(--text-muted);
+}
+.calc-figure {
+  margin: 0;
+  font-size: var(--step-3);
+  font-weight: 700;
+  color: var(--fir);
+  font-variant-numeric: tabular-nums;
+}
+.calc-cap {
+  margin: 0;
+  font-weight: 600;
+}
+.calc-cap.is-capped {
+  color: var(--afi-red);
+}
+.calc-cap.is-under {
+  color: var(--afi-green);
+}
+.calc-gauge {
+  margin: 0;
+  display: grid;
+  gap: var(--space-2);
+}
+.calc-gauge-track {
+  height: 12px;
+  background: var(--afi-grey-1);
+  position: relative;
+}
+.calc-gauge-fill {
+  height: 100%;
+  width: var(--fill);
+  background: var(--afi-blue);
+  transition: width 400ms var(--ease-out, ease-out);
+}
+.calc-gauge-fill.is-capped {
+  background: var(--afi-red);
+}
+.calc-gauge figcaption {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  font-size: var(--step--1);
+  color: var(--text-muted);
+}
+.calc-facts {
+  margin: 0;
+  display: grid;
+  gap: var(--space-2);
+}
+.calc-facts dt {
+  font-size: var(--step--1);
+  color: var(--text-muted);
+}
+.calc-facts dd {
+  margin: 0;
+  font-size: var(--step--1);
+}
+.calc-notes {
+  margin: 0;
+  padding-inline-start: 1.1rem;
+  font-size: var(--step--1);
+}
+.calc-note-strong {
+  font-weight: 600;
+}
+
+/* ---- rescue plan and backtest ---- */
+.rescue-kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-3);
+  margin: 0 0 var(--space-4);
+}
+.rescue-kpis div {
+  padding: var(--space-3);
+  background: var(--paper);
+  border-block-start: 3px solid var(--fir);
+}
+.rescue-kpis dt {
+  font-size: var(--step--1);
+  color: var(--text-muted);
+}
+.rescue-kpis dd {
+  margin: 0;
+  font-size: var(--step-2);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.rescue-kpis .is-saved {
+  border-block-start-color: var(--afi-green);
+}
+.rescue-kpis .is-cannot {
+  border-block-start-color: var(--afi-red);
+}
+.rescue-kpis .is-expired {
+  border-block-start-color: var(--afi-orange);
+}
+.rescue-status {
+  font-size: var(--step--1);
+  font-weight: 600;
+}
+.rescue-status.status-saved {
+  color: var(--afi-green);
+}
+.rescue-status.status-cannot_save {
+  color: var(--afi-red);
+}
+.rescue-status.status-expired {
+  color: var(--afi-orange);
+}
+.rescue-levers {
+  margin: 0;
+  padding-inline-start: 1rem;
+  font-size: var(--step--1);
+}
+.rescue-backtest-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-4);
+  align-items: flex-end;
+  margin-block-end: var(--space-3);
+}
+.rescue-backtest-head h3 {
+  margin: 0 0 var(--space-1);
+  color: var(--fir);
+}
+.rescue-asof {
+  display: flex;
+  gap: var(--space-2);
+  align-items: flex-end;
+}
+.rescue-asof label {
+  display: grid;
+  gap: var(--space-1);
+  font-size: var(--step--1);
+  font-weight: 600;
+}
+.rescue-asof input {
+  font: inherit;
+  padding: var(--space-2);
+  border: 1px solid var(--plot-line);
+}
+/* The confusion table as a 2×2: warned / not warned against expired / on time. */
+.rescue-confusion {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 12rem));
+  gap: 3px;
+  margin-block: var(--space-3);
+}
+.rescue-confusion .cell {
+  display: grid;
+  gap: 2px;
+  padding: var(--space-3);
+  background: var(--paper);
+  border-inline-start: 4px solid var(--afi-grey-2);
+}
+.rescue-confusion .cell strong {
+  font-size: var(--step-2);
+  font-variant-numeric: tabular-nums;
+}
+.rescue-confusion .cell span {
+  font-size: var(--step--1);
+  color: var(--text-muted);
+}
+.rescue-confusion .is-good {
+  border-inline-start-color: var(--afi-green);
+}
+.rescue-confusion .is-bad {
+  border-inline-start-color: var(--afi-orange);
+}
+.rescue-rates {
+  margin: 0 0 var(--space-3);
+  padding-inline-start: 1.1rem;
+}
+
+/* ---- legal texts ---- */
+.law-search {
+  display: grid;
+  gap: var(--space-2);
+}
+.law-search > label {
+  font-weight: 600;
+}
+.law-search-row {
+  display: flex;
+  gap: var(--space-2);
+}
+.law-search-row input {
+  flex: 1;
+  font: inherit;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--plot-line);
+}
+.law-search-row .button {
+  margin: 0;
+}
+.law-search-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  font-size: var(--step--1);
+}
+.law-search-options label {
+  display: inline-flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+.law-article-head h3,
+.law-hits h3,
+.law-texts h3 {
+  margin: 0 0 var(--space-2);
+  color: var(--fir);
+}
+.law-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--space-6);
+  margin-block-start: var(--space-4);
+}
+.law-lang {
+  margin: 0 0 var(--space-2);
+  font-size: var(--step--1);
+  color: var(--text-muted);
+}
+.law-columns h4 {
+  margin: 0 0 var(--space-2);
+}
+.law-text {
+  max-width: 68ch;
+  line-height: 1.6;
+}
+.law-text[dir="rtl"] {
+  font-family: var(--font-ar);
+  line-height: 1.9;
+}
+.law-text p {
+  margin: 0 0 var(--space-3);
+}
+.law-source {
+  font-size: var(--step--1);
+  color: var(--afi-blue);
+}
+.law-hit-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-4);
+}
+.law-hit-list li {
+  padding-inline-start: var(--space-3);
+  border-inline-start: 3px solid var(--afi-blue);
+}
+.law-hit-title {
+  font-weight: 600;
+  color: var(--fir);
+}
+.law-hit-excerpt {
+  margin: var(--space-1) 0;
+  max-width: 75ch;
+}
+.law-text-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-4);
+}
+.law-text-list li {
+  padding-block-end: var(--space-4);
+  border-block-end: 1px solid var(--plot-line);
+}
+.law-text-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: baseline;
+}
+.law-rank {
+  padding: 0 var(--space-2);
+  border: 1px solid var(--afi-teal);
+  color: var(--afi-teal);
+  font-size: var(--step--1);
+}
+.law-open {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: flex-end;
+  margin-block-start: var(--space-2);
+}
+.law-open label {
+  display: grid;
+  gap: var(--space-1);
+  font-size: var(--step--1);
+  font-weight: 600;
+}
+.law-open input {
+  font: inherit;
+  padding: var(--space-2);
+  border: 1px solid var(--plot-line);
+  width: 10rem;
+}
+.law-empty {
+  display: grid;
+  gap: var(--space-2);
+}
+.law-empty p {
+  margin: 0;
+}
+
+/* ---- narrow screens ---- */
+@media (max-width: 900px) {
+  .crec-rail {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .crec-grid,
+  .calc-grid,
+  .law-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rescue-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .calc-gauge-fill {
+    transition: none;
+  }
+}
