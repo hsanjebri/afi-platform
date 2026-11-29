@@ -5,7 +5,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("@/app/[locale]/(dalila)/dalila/actions", () => ({
   converse: vi.fn(),
   resume: vi.fn(),
-  INITIAL_TURN: { reply: null, error: null, text: "" },
 }));
 
 import { Conversation } from "@/components/dalila/conversation";

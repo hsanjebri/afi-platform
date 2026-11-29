@@ -29,7 +29,6 @@ vi.mock("@/app/[locale]/(dalila)/dalila/actions", () => ({
   converse: vi.fn(),
   converseSpoken: vi.fn(),
   resume: vi.fn(),
-  INITIAL_TURN: { reply: null, error: null, text: "" },
 }));
 vi.mock("@/app/[locale]/(dalila)/dalila/map-actions", () => ({ loadZoneLots: vi.fn() }));
 vi.mock("maplibre-gl", () => ({

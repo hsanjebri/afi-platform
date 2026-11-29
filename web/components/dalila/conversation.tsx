@@ -18,8 +18,9 @@ import {
   type ConversationState,
   type RankedLot,
   type Reply,
+  INITIAL_TURN,
 } from "@/lib/dalila-conversation";
-import { converse, converseSpoken, INITIAL_TURN, resume } from "@/app/[locale]/(dalila)/dalila/actions";
+import { converse, converseSpoken, resume } from "@/app/[locale]/(dalila)/dalila/actions";
 import { createVoiceTransport, VISITOR_VOICE_ROUTE } from "@/lib/voice-transport";
 
 type Translate = (key: string, values?: Record<string, string | number>) => string;
@@ -40,7 +41,8 @@ export function Conversation({
   onRankedChange?: (ranked: RankedLot[]) => void;
 }) {
   const t = useTranslations("dalila.conversation") as unknown as Translate;
-  const [state, action, pending] = useActionState(converse, INITIAL_TURN);
+  const [turn, action, pending] = useActionState(converse, INITIAL_TURN);
+  const state = turn !== null && typeof turn === "object" ? turn : INITIAL_TURN;
   const [screen, setScreen] = useState<ConversationState>({ ...INITIAL, reply: initialReply });
   const [device, setDevice] = useState("");
   const [resuming, setResuming] = useState(false);
@@ -183,7 +185,7 @@ export function Conversation({
             {t(`errors.${spokenError}`)}
           </p>
         )}
-        {state.error !== null && (
+        {state.error != null && (
           <p className="ack-error" role="alert">
             {t(`errors.${state.error}`)}
           </p>

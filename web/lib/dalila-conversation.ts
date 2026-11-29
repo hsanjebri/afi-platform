@@ -197,3 +197,14 @@ export function isSpokenReply(value: unknown): value is SpokenReply {
     (candidate.audio_mime === null || candidate.audio_mime === "audio/wav")
   );
 }
+
+export type TurnState = {
+  /** The reply the API gave, or null before the first turn and after a forget. */
+  reply: Reply | null;
+  /** A failure the screen tells apart: a refused body or an unreachable API. */
+  error: "invalid" | "unavailable" | null;
+  /** The text the visitor typed, kept so a refusal does not empty the field. */
+  text: string;
+};
+
+export const INITIAL_TURN: TurnState = { reply: null, error: null, text: "" };

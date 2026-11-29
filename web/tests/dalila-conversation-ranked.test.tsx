@@ -8,7 +8,6 @@ vi.mock("@/app/[locale]/(dalila)/dalila/actions", () => ({
   converse: vi.fn(),
   converseSpoken: vi.fn(),
   resume: vi.fn(),
-  INITIAL_TURN: { reply: null, error: null, text: "" },
 }));
 
 import { converse } from "@/app/[locale]/(dalila)/dalila/actions";
