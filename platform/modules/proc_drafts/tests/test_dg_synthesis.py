@@ -58,6 +58,7 @@ class World:
         self.batches: list[list[str]] = []
         self.save_raises = False
         self.calls: list[str] = []
+        self.save_dates: list = []
         monkeypatch.setattr(kernel.config, "get_settings", lambda: SimpleNamespace(today=lambda: AS_OF))
         monkeypatch.setattr(or_contract, "lot_risks_and_steps", self.lot_risks_and_steps)
         monkeypatch.setattr(or_contract, "save_all", self.save_all)
@@ -77,7 +78,8 @@ class World:
             failed=[SimpleNamespace(lot_id=x, error="RuntimeError") for x in lot_ids if x not in found],
             run_info=SimpleNamespace(as_of=AS_OF))
 
-    def save_all(self, threshold=0.5, settings=None):
+    def save_all(self, threshold=0.5, settings=None, as_of=None):
+        self.save_dates.append(as_of)
         if self.save_raises:
             raise RuntimeError("save failed")
         return self.saves
@@ -120,6 +122,38 @@ def text(draft):
 
 def ids(draft):
     return [x["lot_id"] for x in draft.fields["critical"]]
+
+
+def test_build_fields_dates_the_risk_batch(world, monkeypatch):
+    monkeypatch.setattr(or_contract, "MAX_LOTS_PER_CALL", 2)
+    world.risks = [lot_risk(f"{i}.1", 0.9) for i in (1, 2, 3, 4, 5)]
+    real = world.lot_risks_and_steps
+    seen: list = []
+
+    def spy(lot_ids, settings=None, lots=None, as_of=None):
+        seen.append(as_of)
+        return real(lot_ids, settings, lots, as_of)
+
+    monkeypatch.setattr(or_contract, "lot_risks_and_steps", spy)
+    given = date(2031, 1, 15)
+    synthesis.build_fields(given)
+    assert seen == [given, given, given]
+
+
+def test_risk_date_is_not_the_server_date(world, monkeypatch):
+    world.risks = [lot_risk("1.1", 0.9)]
+    seen: list = []
+    real = world.lot_risks_and_steps
+
+    def spy(lot_ids, settings=None, lots=None, as_of=None):
+        seen.append(as_of)
+        return real(lot_ids, settings, lots, as_of)
+
+    monkeypatch.setattr(or_contract, "lot_risks_and_steps", spy)
+    given = date(2031, 1, 15)
+    assert kernel.config.get_settings().today() != given
+    synthesis.build_fields(given)
+    assert seen == [given]
 
 
 # ---- selection and order ---------------------------------------------------------------------------
@@ -358,6 +392,14 @@ def test_recommendations_only_for_listed_lots(s, world):
     draft = make(s)
     assert len(draft.fields["recommendations"]) == 10
     assert "AO 11, lot 1" not in [r["lot"] for r in draft.fields["recommendations"]]
+
+
+def test_build_fields_passes_its_date_to_save_all(s, world):
+    day = date(2031, 3, 4)                                      # not the date the settings return
+    assert day != AS_OF
+    world.risks = [lot_risk("1.1", 0.9)]
+    synthesis.build_fields(day)
+    assert world.save_dates == [day]
 
 
 def test_recommendations_note_when_save_all_raises(s, world):

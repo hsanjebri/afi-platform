@@ -43,13 +43,15 @@ def test_reader_gets_four_charts_with_numbers(monkeypatch):
         ("commission", 5, 5, True), ("board", 1, 3, False)]
     assert load["full_sessions"] == 1 and load["label"] == "simulé" and load["filters_apply"] is False
     bars = {bar["ref"]: bar for bar in body["penalties"]["bars"]}
-    # S-03: 66 days late at 180 000 x 1/400 = 29 700 uncapped, held at its own cap of 9 000
-    assert (Decimal(bars["S-03"]["penalty"]), Decimal(bars["S-03"]["uncapped"]), Decimal(bars["S-03"]["cap"]),
-            bars["S-03"]["capped"]) == (Decimal("9000"), Decimal("29700"), Decimal("9000"), True)
-    # S-04: 27 days late at 2 500 a day, under its cap of 125 000
-    assert (Decimal(bars["S-04"]["penalty"]), Decimal(bars["S-04"]["cap"]), bars["S-04"]["capped"]) == (
-        Decimal("67500"), Decimal("125000"), False)
-    assert body["penalties"]["label"] == "simulé" and body["penalties"]["basis"] == "sample"
+    # S-03: 66 days late at 1/400 a day is 16.5 % of the contract, held at its own cap of 5 %
+    assert (Decimal(bars["S-03"]["penalty_pct"]), Decimal(bars["S-03"]["uncapped_pct"]), Decimal(bars["S-03"]["cap_pct"]),
+            bars["S-03"]["capped"]) == (Decimal("5"), Decimal("16.5"), Decimal("5"), True)
+    # S-04: 27 days late stays under the cap of 5 %
+    assert (Decimal(bars["S-04"]["penalty_pct"]), Decimal(bars["S-04"]["cap_pct"]), bars["S-04"]["capped"]) == (
+        Decimal("2.7"), Decimal("5"), False)
+    penalties = body["penalties"]
+    assert penalties["label"] == "simulé" and penalties["basis"] == "sample"
+    assert (penalties["contracts"], penalties["late_contracts"], penalties["not_computable"]) == (6, 4, 0)
     budget = body["budget"]
     assert (Decimal(budget["committed_total"]), Decimal(budget["paid_total"])) == (Decimal("5085000"), Decimal("3332000"))
     assert (Decimal(budget["points"][-1]["committed_cum"]), Decimal(budget["points"][-1]["paid_cum"])) == (
@@ -79,6 +81,14 @@ def test_zone_filter_changes_only_the_zone_map(monkeypatch):
     assert filtered["penalties"] == plain["penalties"] and filtered["budget"] == plain["budget"]
     assert filtered["committee_load"] == plain["committee_load"]
     assert filtered["zones"]["applied"]["lots_selected"] == 1 and plain["zones"]["applied"]["lots_selected"] == 3
+
+
+def test_unsolved_schedule_is_unavailable_through_the_route(monkeypatch):
+    _setup(monkeypatch)
+    monkeypatch.setattr(proc_or, "schedule", lambda request: result(
+        [session_load("commission", 7, 5, 0)], status="UNKNOWN"))
+    body = _client(monkeypatch, ["director_general"]).get(ROUTE).json()
+    assert body["committee_load"] is None and body["committee_load_status"] == "unavailable"
 
 
 def test_unauthenticated_is_401():

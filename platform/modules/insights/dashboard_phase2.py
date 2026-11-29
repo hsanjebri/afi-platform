@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 from datetime import date
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from kernel.config import get_settings
 from modules.insights.contract import (
@@ -67,25 +67,41 @@ def committee_load_from(result: ScheduleResult, settings: ORSettings) -> Committ
                          assumption=_assumption(settings), heading=heading)
 
 
-def load_committee(include_risk: bool) -> tuple[CommitteeLoad | None, str]:
+def load_committee(include_risk: bool, as_of: date) -> tuple[CommitteeLoad | None, str]:
     """The committee chart, or None with its status. A restricted reader never runs the solver."""
     if not include_risk:
         return None, "restricted"
     from modules.proc_or import contract as proc_or
     settings = OR_SETTINGS or ORSettings()
     try:
-        result = proc_or.schedule(ScheduleRequest(settings=settings))
+        result = proc_or.schedule(ScheduleRequest(settings=settings, as_of=as_of))
     except Exception as exc:  # class name only: messages can carry solver internals
         log.warning("committee load not computed: %s", type(exc).__name__)
+        return None, "unavailable"
+    if result.solver_status not in proc_or.SOLVED_STATUSES:
+        log.warning("committee load not computed: solver status %s", result.solver_status)
         return None, "unavailable"
     return committee_load_from(result, settings), "computed"
 
 
+def _pct(part: Decimal, whole: Decimal) -> Decimal:
+    return (part * 100 / whole).quantize(Decimal("0.01"), ROUND_HALF_UP)
+
+
 def penalties_from(lines: list[PenaltyLine], exposure: Exposure) -> PenaltyExposureChart:
-    """One bar per contract, in the order of `penalty_lines`; totals copied from `exposure`."""
-    bars = [PenaltyBar(ref=line.contract.ref, state=line.state, days_late=line.days_late,
-                       penalty=line.penalty, uncapped=line.uncapped, cap=line.cap, capped=line.capped,
-                       flags=list(line.flags)) for line in lines]
+    """One bar per contract, in the order of `penalty_lines`; counts copied from `exposure`.
+
+    A contract whose value is not above zero has no share: it gets no bar and is counted apart."""
+    bars: list[PenaltyBar] = []
+    not_computable = 0
+    for line in lines:
+        value = line.contract.amount_excl_vat
+        if value <= 0:
+            not_computable += 1
+            continue
+        bars.append(PenaltyBar(ref=line.contract.ref, state=line.state, days_late=line.days_late,
+                               penalty_pct=_pct(line.penalty, value), uncapped_pct=_pct(line.uncapped, value),
+                               cap_pct=_pct(line.cap, value), capped=line.capped, flags=list(line.flags)))
     if exposure.contracts == 0:
         heading = Heading(key="penalties.empty")
     elif exposure.capped_contracts:
@@ -93,8 +109,10 @@ def penalties_from(lines: list[PenaltyLine], exposure: Exposure) -> PenaltyExpos
                                                           "contracts": exposure.contracts})
     else:
         heading = Heading(key="penalties.uncapped", params={"contracts": exposure.contracts})
-    return PenaltyExposureChart(as_of=exposure.as_of, bars=bars, total=exposure.total,
-                                capped_contracts=exposure.capped_contracts, heading=heading)
+    return PenaltyExposureChart(as_of=exposure.as_of, bars=bars,
+                                contracts=exposure.contracts, late_contracts=exposure.late_contracts,
+                                capped_contracts=exposure.capped_contracts, not_computable=not_computable,
+                                heading=heading)
 
 
 def budget_from(contracts: list[ExecutionContract], as_of: date) -> BudgetSeries:
@@ -221,7 +239,7 @@ def rassed_phase_two(filters: DashboardFilters, include_risk: bool,
     lines = execution.penalty_lines(day)
     exposure = execution.exposure(day)
     shelves = execution.list_contracts()
-    committee, status = load_committee(include_risk)
+    committee, status = load_committee(include_risk, day)
     return PhaseTwoCharts(
         as_of=day,
         committee_load=committee,

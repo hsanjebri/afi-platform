@@ -145,6 +145,9 @@ POLICY: dict[tuple[str, str], Rule] = {
     ("POST", "/dashboard/rassed/ask"): READ_TENDERS,
     # the briefing: reading roles; a reminder draft is decided inside the contract from the roles
     ("POST", "/assistant/briefing"): READ_TENDERS,
+    # the morning briefing (#88): delivered to the Director General, so read by that role only
+    ("GET", "/assistant/morning-briefing"): frozenset({"director_general"}),
+    ("GET", "/assistant/morning-briefing/audio"): frozenset({"director_general"}),
     # push to talk (#61): the Director General's voice commands and the dictation mic of the assistants
     ("POST", "/voice/transcribe"): READ_TENDERS,
     ("GET", "/watch/items"): WATCH_READERS,
