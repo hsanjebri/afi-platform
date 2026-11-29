@@ -294,8 +294,22 @@ class GuaranteeReleased(_EntryBase):
     of_entry: int                            # id of the GuaranteeLodged entry
 
 
+ExecutionEventName = Literal[
+    "delivery", "statement_accepted", "payment_refused", "file_regularized", "payment_ordered",
+    "payment_order_received", "payment_made", "settlement_received", "settlement_reviewed"]
+
+
+class ExecutionEvent(_EntryBase):
+    """A step of the payment chain or of the final settlement, recorded after it happened. It states a fact
+    (delivery made, statement accepted, payment ordered or made...) and orders, pays and notifies nothing."""
+    kind: Literal["execution_event"] = "execution_event"
+    event: ExecutionEventName
+    of_entry: int | None = None              # the statement (or acceptance) the event concerns, when it has one
+
+
 RecordEntry = Annotated[Union[BidReceived, CommitteeSessionEntry, ServiceOrder, PaymentStatement, Amendment,
-                              Acceptance, GuaranteeLodged, GuaranteeReleased], Field(discriminator="kind")]
+                              Acceptance, GuaranteeLodged, GuaranteeReleased, ExecutionEvent],
+                        Field(discriminator="kind")]
 
 
 class RecordedEntry(BaseModel):
@@ -342,12 +356,17 @@ class ContractRecord(BaseModel):
     simulated: bool                         # True as soon as one entry is « simulé »
 
 
-# rules_draft.yaml trigger each entry starts (#76 plugs the deadlines in; nothing is activated here)
+# rules_draft.yaml trigger each entry starts. The final statement starts none: it is the final settlement that
+# art. 104 asks for after the final acceptance, so it closes a deadline instead of opening one.
 ENTRY_TRIGGERS: dict[tuple[str, str | None], str] = {
     ("payment_statement", "interim"): "provisional_statement_received",
-    ("payment_statement", "final"): "provisional_statement_received",   # to_confirm
     ("acceptance", "provisional"): "acceptance",
     ("acceptance", "final"): "final_acceptance",
+    ("execution_event", "delivery"): "delivery",
+    ("execution_event", "statement_accepted"): "rights_established_or_file_regularized",
+    ("execution_event", "file_regularized"): "rights_established_or_file_regularized",
+    ("execution_event", "payment_order_received"): "payment_order_received",
+    ("execution_event", "settlement_received"): "all_documents_received_by_commission",
 }
 
 

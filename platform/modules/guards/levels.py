@@ -66,7 +66,7 @@ FIELD_LEVELS: Mapping[str, Mapping[str, DataLevel]] = MappingProxyType({
         **{name: "internal" for name in (
             "id", "lot_id", "n", "lot_label", "kind", "on", "confirmed", "correction", "corrects", "label",
             "number", "body", "order", "statement", "acceptance", "with_reserves", "guarantee", "days_delta",
-            "of_entry", "phase", "trigger", "recorded_at", "superseded_by", "flags",
+            "of_entry", "phase", "trigger", "recorded_at", "superseded_by", "flags", "event",
         )},  # to_confirm: dates, numbers and kinds of the contract's life
         "bidder": "confidential",  # law: bidder name
         "amount_excl_vat": "confidential",  # law: amount of a bid or a statement
