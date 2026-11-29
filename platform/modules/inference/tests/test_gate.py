@@ -4,9 +4,10 @@ from kernel.config import InferenceSettings, Settings
 from kernel.data_levels import DATA_LEVELS, clearance_allows
 from modules.inference.contract import (
     DecideRequest, EmbedRequest, GenerateRequest, Message, NoModelAvailable, OperationMismatch,
-    PolicyBlocked, UnknownTask,
+    PolicyBlocked, TranscribeRequest, UnknownTask,
 )
 from modules.inference.gate import gate
+from modules.inference.registry import REGISTRY_FILE
 from modules.inference.runtime import build_runtime, shutdown
 from modules.inference.tests.helpers import fake_model, http_model, write_registry
 from modules.inference.tests.netaudit import NetworkAudit
@@ -185,3 +186,46 @@ def test_stream_on_pseudonymising_task_is_refused(tmp_path):
     assert gate(plain, gen("public"), "stream").task == "proc.t"
     shutdown(rt)
     shutdown(plain)
+
+
+# ---- hands-free voice (#91): the local-only transcription task ----
+
+def _transcribe(task_name, level="confidential"):
+    return TranscribeRequest(task=task_name, audio=b"\x00\x00", mime_type="audio/wav", level=level)
+
+
+def _shipped_rt(**settings):
+    inf = InferenceSettings(_env_file=None, registry_file=REGISTRY_FILE, allow_fake=False, cache_enabled=False,
+                            meter="off", **settings)
+    return build_runtime(Settings(_env_file=None, inference=inf))
+
+
+def test_transcribe_local_refuses_non_local_destination(tmp_path):
+    """Even with a model enabled, a remote destination is never eligible: the audio stays on this machine."""
+    model = http_model("o", provider="ollama", clearance="confidential", operations=["transcribe"])
+    local_task = {**task("voice.transcribe_local", "o", operation="transcribe"), "local_only": True}
+    for level in ("public", "internal", "confidential"):
+        rt = make_rt(tmp_path, [model], [local_task], ollama_url="https://models.example.org")
+        with pytest.raises(NoModelAvailable) as info:
+            gate(rt, _transcribe("voice.transcribe_local", level), "transcribe")
+        assert "local-only" in str(info.value)
+        shutdown(rt)
+
+
+def test_transcribe_local_raises_no_model_available_when_none_enabled():
+    """The shipped registry enables no local engine, even with a loopback Ollama: the spoken turn must fall back."""
+    rt = _shipped_rt(ollama_base_url="http://127.0.0.1:11434")
+    with pytest.raises(NoModelAvailable):
+        gate(rt, _transcribe("voice.transcribe_local"), "transcribe")
+    shutdown(rt)
+
+
+def test_voice_transcribe_unchanged():
+    """Dalila and push-to-talk (#61) still use the external engines at their own level."""
+    rt = _shipped_rt()
+    result = gate(rt, _transcribe("voice.transcribe", "internal"), "transcribe")
+    assert [m.id for m in result.eligible] == ["cohere.transcribe_ar", "azure.stt"]
+    assert result.require_local is False
+    with pytest.raises(PolicyBlocked):
+        gate(rt, _transcribe("voice.transcribe", "confidential"), "transcribe")
+    shutdown(rt)

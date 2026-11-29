@@ -43,7 +43,9 @@ _CHAT: frozenset[Operation] = frozenset({"generate", "stream", "decide"})
 # can be routed to a capability the provider does not have (Anthropic has no embeddings and no audio)
 PROVIDER_OPERATIONS: dict[Provider, frozenset[Operation]] = {
     "lunaroute": _CHAT | {"embed", "read_image"},
-    "ollama": _CHAT | {"embed", "read_image"},
+    # "transcribe" is declared for the local speech-to-text slot of hands-free voice (#91): the shipped model is off and
+    # its adapter method does not exist yet, so a call before a person adds one fails closed (the voice turn falls back)
+    "ollama": _CHAT | {"embed", "read_image", "transcribe"},
     "fake": _CHAT | {"embed", "read_image"},
     "anthropic": _CHAT,
     "openai": _CHAT | {"embed", "transcribe", "speak"},

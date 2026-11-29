@@ -16,7 +16,7 @@ def test_shipped_registry_loads_and_every_model_is_to_confirm():
     reg = load_registry(REGISTRY_FILE, allow_fake=False)
     assert [m.id for m in reg.list_models()] == [
         "anthropic.chat", "azure.stt", "azure.tts", "cohere.transcribe_ar", "lunaroute.chat", "lunaroute.embed",
-        "lunaroute.vision", "ollama.bge-m3", "ollama.chat", "ollama.vision", "openai.chat", "openai.embed",
+        "lunaroute.vision", "ollama.bge-m3", "ollama.chat", "ollama.stt", "ollama.vision", "openai.chat", "openai.embed",
         "openai.stt", "openai.tts", "tapra.tts"]
     assert {"proc.legal_qa", "proc.summarise", "dalila.route", "proc.embed", "retrieval.embed",
             "voice.transcribe", "voice.speak"} <= {
@@ -202,6 +202,16 @@ def test_shipped_speech_models_are_external_internal_and_to_confirm():
         assert entry.spec.operations == [op] and entry.spec.enabled and entry.to_confirm is True
     assert [m.name for m in reg.chain("voice.transcribe")] == ["cohere-transcribe-arabic-07-2026", "short-audio-v1"]
     assert [m.name for m in reg.chain("voice.speak")] == ["neural-tts-v1", "tapra-speak-v1"]
+
+
+def test_voice_transcribe_local_is_local_only():
+    reg = load_registry(REGISTRY_FILE, allow_fake=False)
+    spec = reg.task("voice.transcribe_local")
+    assert (spec.operation, spec.model, spec.fallbacks, spec.local_only) == ("transcribe", "ollama.stt", [], True)
+    (entry,) = reg.chain("voice.transcribe_local")
+    assert (entry.provider, entry.clearance, entry.spec.enabled) == ("ollama", "confidential", False)
+    # nothing outside the machine can ever be in its chain
+    assert all(m.provider == "ollama" for m in reg.chain("voice.transcribe_local"))
 
 
 def test_shipped_lunaroute_chat_is_verbalized_with_reasoning_off():
