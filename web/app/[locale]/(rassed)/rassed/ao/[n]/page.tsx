@@ -298,6 +298,7 @@ export default async function TenderFile({ params, searchParams }: PageProps<"/[
                   {lotNumber(a.lot_id) === null ? t("dashboard.tender", { n: a.n }) : t("dashboard.tenderLot", { n: a.n, lot: lotNumber(a.lot_id) ?? 0 })}
                   {" · "}
                   {t(`milestone.${a.milestone}`)} · {date(a.due)}
+                  {a.rule_status === "to_confirm" && <span className="entry-flag">{t("alerts.toConfirm")}</span>}
                 </span>
               </li>
             ))}
