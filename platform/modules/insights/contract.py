@@ -289,9 +289,9 @@ class PenaltyBar(BaseModel):
     ref: str
     state: str                                   # PenaltyState
     days_late: int
-    penalty: Decimal                             # capped (what is due)
-    uncapped: Decimal
-    cap: Decimal                                 # the 5 % mark of THIS contract, from proc_execution
+    penalty_pct: Decimal                         # penalty / contract value x 100, 0.01
+    uncapped_pct: Decimal
+    cap_pct: Decimal                             # the cap's share, from proc_rules through proc_execution
     capped: bool
     flags: list[str] = []                        # e.g. final_amount_assumed_equal_to_amount
 
@@ -299,8 +299,10 @@ class PenaltyBar(BaseModel):
 class PenaltyExposureChart(BaseModel):
     as_of: date
     bars: list[PenaltyBar]                       # order of proc_execution.penalty_lines (most exposed first)
-    total: Decimal                               # == proc_execution.exposure(as_of).total
+    contracts: int                               # == exposure.contracts (every sample contract)
+    late_contracts: int                          # == exposure.late_contracts (days_late > 0)
     capped_contracts: int                        # == exposure.capped_contracts
+    not_computable: int                          # contracts with a value <= 0: no bar, no division
     basis: ChartBasis = "sample"
     label: Literal["simulé"] = "simulé"
     filters_apply: Literal[False] = False
@@ -548,10 +550,25 @@ class UnmetDemand(BaseModel):
     by_outcome: list[DalilaCell]
 
 
+class SectorLabel(BaseModel):
+    code: str
+    label_fr: str
+    label_ar: str
+
+
 class SectorTrends(BaseModel):
-    """The sector is not collected from visitors: the trend is by governorate until a product decision adds it."""
+    """Searches per sector code and day. R4: every cell has at least MIN_SESSIONS distinct sessions. R5: a day's cells
+    are the whole partition of that day's searches and appear only on a day where nothing is withheld in any other
+    Dalila view; otherwise the day has no sector cell. No total and no `all` cell; `n_sessions` is never summed.
+    `other` and `not_asked` are reserved codes labelled by the screen; `labels` are the current catalogue's."""
+    basis: Literal["sector"] = "sector"
+    sector_captured: bool = False
+    labels: list[SectorLabel] = []
+    cells: list[DalilaCell]
+
+
+class GovernorateTrends(BaseModel):
     basis: Literal["governorate"] = "governorate"
-    sector_captured: Literal[False] = False
     cells: list[DalilaCell]
 
 
@@ -574,6 +591,7 @@ class DalilaDashboard(BaseModel):
     demand_supply: DemandSupply
     unmet_demand: UnmetDemand
     sector_trends: SectorTrends
+    governorate_trends: GovernorateTrends = Field(default_factory=lambda: GovernorateTrends(cells=[]))
     unanswered: Unanswered
 
 

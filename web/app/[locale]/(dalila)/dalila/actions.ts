@@ -4,24 +4,15 @@ import { apiPost } from "@/lib/api";
 import {
   buildRequest,
   buildResume,
+  INITIAL_TURN,
   conversationLanguage,
   isReply,
   isSpokenReply,
   type Lang,
   type Reply,
   type SpokenReply,
+  type TurnState,
 } from "@/lib/dalila-conversation";
-
-export type TurnState = {
-  /** The reply the API gave, or null before the first turn and after a forget. */
-  reply: Reply | null;
-  /** A failure the screen tells apart: a refused body or an unreachable API. */
-  error: "invalid" | "unavailable" | null;
-  /** The text the visitor typed, kept so a refusal does not empty the field. */
-  text: string;
-};
-
-export const INITIAL_TURN: TurnState = { reply: null, error: null, text: "" };
 
 /**
  * One turn of the guided conversation. The screen sends a button key or a typed surface, never both;
@@ -31,11 +22,13 @@ export async function converse(_previous: TurnState, form: FormData): Promise<Tu
   const text = form.get("text");
   const choice = form.get("choice");
   const conversationId = form.get("conversation_id");
+  // a pressed button wins over text typed in the field beside it
+  const pressed = typeof choice === "string" && choice.trim() !== "";
   const body = buildRequest({
     deviceId: String(form.get("device_id") ?? ""),
     conversationId: typeof conversationId === "string" && conversationId !== "" ? conversationId : null,
     language: conversationLanguage(String(form.get("language") ?? "")),
-    text: typeof text === "string" ? text : null,
+    text: !pressed && typeof text === "string" ? text : null,
     choice: typeof choice === "string" ? choice : null,
   });
   if (body === null) return { reply: null, error: "invalid", text: typeof text === "string" ? text : "" };

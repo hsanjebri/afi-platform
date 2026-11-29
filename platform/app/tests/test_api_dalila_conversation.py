@@ -9,8 +9,8 @@ from modules.dalila_conversation.tests.conversation_helpers import DEVICE, stub_
 
 URL = "/dalila/conversation"
 KEYS = {"conversation_id", "step", "text", "language", "tags", "choices", "ranked", "candidates", "outcome", "model_written",
-        "grounding_problems", "simulated"}
-VIEW_KEYS = {"rank", "lot_id", "zone_code", "zone_name_fr", "zone_name_ar", "area", "score", "max_score"}
+        "grounding_problems", "simulated", "requested_area"}
+VIEW_KEYS = {"rank", "lot_id", "lot_number", "zone_code", "zone_name_fr", "zone_name_ar", "area", "score", "max_score"}
 AREA_STATE = DialogueState(step="area", governorate_id=10, zone_code=1)
 
 

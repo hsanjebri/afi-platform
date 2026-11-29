@@ -91,7 +91,7 @@ def test_five_real_conversations_release_a_zone(engine):
         search_to_the_ranking(i)
     dash = nightly(engine)
     assert zone_row(dash).demand_searches == 5 and zone_row(dash).released_days >= 1
-    (cell,) = dash.sector_trends.cells
+    (cell,) = dash.governorate_trends.cells
     assert (cell.value, cell.n_events, cell.n_sessions) == (str(GOVERNORATE), 5, 5)
     assert dash.min_sessions == 5
     # the same five conversations released the turn total: 15 turns, but still 5 sessions
@@ -105,7 +105,7 @@ def test_four_real_conversations_release_nothing(engine):
         search_to_the_ranking(i)
     dash = nightly(engine)
     assert zone_row(dash).demand_searches is None and zone_row(dash).released_days == 0
-    assert dash.sector_trends.cells == [] and dash.unanswered.days == []
+    assert dash.governorate_trends.cells == [] and dash.unanswered.days == []
     assert dash.unmet_demand.daily_total == []
 
 
@@ -159,7 +159,11 @@ def test_stored_event_rows_hold_no_text(engine):
         stored = [dict(r._mapping) for r in conn.execute(text("SELECT * FROM insights.events"))]
         summary = [tuple(r) for r in conn.execute(text("SELECT * FROM insights.daily_summary"))]
     assert len(stored) == 5 * (4 + 1)          # per visitor: four turns and one search
-    dump = json.dumps([stored, summary], default=str)
+    # no datetime values and no hex fingerprints in the dump: a microsecond or a hash could contain "4321" by chance
+    hexed = {"session_ref", "session_key_fp"}
+    plain = [{k: v for k, v in row.items() if k not in hexed and not isinstance(v, datetime)} for row in stored]
+    summary = [tuple(v for v in row if not isinstance(v, (datetime, date))) for row in summary]
+    dump = json.dumps([plain, summary], default=str)
     for forbidden in [SENTINEL, "4321", *[device(i) for i in range(5)], *cids]:
         assert forbidden not in dump
     assert all(row["session_ref"] and row["session_key_fp"] for row in stored)

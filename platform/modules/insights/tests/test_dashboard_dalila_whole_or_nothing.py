@@ -47,7 +47,7 @@ def test_by_outcome(monkeypatch):
 
 
 def test_sector_trends(monkeypatch):
-    withheld_and_released(monkeypatch, SEARCH, "governorate_id", "10", "11", lambda d: d.sector_trends.cells)
+    withheld_and_released(monkeypatch, SEARCH, "governorate_id", "10", "11", lambda d: d.governorate_trends.cells)
 
 
 def test_unanswered(monkeypatch):
@@ -82,7 +82,7 @@ def test_cross_view_trends_vs_unmet_governorate_independent(monkeypatch):
         row(D1, SEARCH, "governorate_id", "10", sessions=5), row(D1, SEARCH, "governorate_id", "11", sessions=5),
         row(D1, UNMET, "governorate_id", "10", sessions=5), row(D1, UNMET, "governorate_id", "11", sessions=4),
     ])
-    assert [c.value for c in dash.sector_trends.cells] == ["10", "11"]
+    assert [c.value for c in dash.governorate_trends.cells] == ["10", "11"]
     assert dash.unmet_demand.by_governorate == []
 
 

@@ -5,7 +5,7 @@ import pytest
 from kernel.events import Event
 from modules.insights import projection
 from modules.insights.contract import CAPTURED_EVENTS, BreakdownRow
-from modules.insights.projection import project, release_whole
+from modules.insights.projection import project, visible
 from modules.proc_contracts import contract as proc_contracts
 
 REF = "a" * 63 + "1"
@@ -133,13 +133,13 @@ def _row(n_sessions, dimension="all", value=""):
                         value=value, n_events=10, n_sessions=n_sessions)
 
 
-def test_release_whole_threshold():
+def test_visible_whole_threshold():
     rows = [_row(4), _row(5, "step", "opening"), _row(0, "step", "x"), _row(9, "step", "y")]
     # the step group holds a cell of 0 sessions: withheld whole; the total (4) is under its own threshold
-    assert release_whole(rows) == []
-    assert [r.n_sessions for r in release_whole([_row(4), _row(5, "step", "opening"), _row(9, "step", "y")])] == [5, 9]
+    assert visible(rows) == []
+    assert [r.n_sessions for r in visible([_row(4), _row(5, "step", "opening"), _row(9, "step", "y")])] == [5, 9]
 
 
 def test_total_released_while_subgroup_of_four_is_withheld():
     total, sub = _row(5), _row(4, "step", "opening")
-    assert release_whole([total, sub]) == [total]
+    assert visible([total, sub]) == [total]

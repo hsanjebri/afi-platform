@@ -4,7 +4,13 @@ import { useLocale } from "next-intl";
 import { Link, usePathname } from "@/i18n/navigation";
 import { routing } from "@/i18n/routing";
 
-const NAMES: Record<(typeof routing.locales)[number], string> = { fr: "Français", ar: "العربية" };
+export const LOCALE_NAMES: Record<(typeof routing.locales)[number], string> = {
+  fr: "Français",
+  ar: "العربية",
+  en: "English",
+  de: "Deutsch",
+  tr: "Türkçe",
+};
 
 export function LocaleSwitcher({ label }: { label: string }) {
   const pathname = usePathname();
@@ -20,7 +26,7 @@ export function LocaleSwitcher({ label }: { label: string }) {
           hrefLang={locale}
           aria-current={locale === current ? "true" : undefined}
         >
-          {NAMES[locale]}
+          {LOCALE_NAMES[locale]}
         </Link>
       ))}
     </nav>

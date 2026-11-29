@@ -2,7 +2,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { ForecastView } from "@/components/rassed/forecast-view";
-import type { AppLocale } from "@/i18n/routing";
 import { formatDate } from "@/lib/format";
 import type { ForecastRange, ZoneForecast, ZoneForecasts } from "@/lib/rassed-forecast";
 import ar from "@/messages/ar.json";
@@ -40,7 +39,7 @@ const data = (zones: ZoneForecast[], over: Partial<ZoneForecasts> = {}): ZoneFor
   thin_threshold: 5,
   ...over,
 });
-const render = (locale: AppLocale, d: ZoneForecasts | null) =>
+const render = (locale: "fr" | "ar", d: ZoneForecasts | null) =>
   renderToStaticMarkup(<ForecastView data={d} locale={locale} t={translatorFor(locale)} />);
 
 describe("ForecastView", () => {

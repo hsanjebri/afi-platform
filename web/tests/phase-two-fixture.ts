@@ -39,12 +39,14 @@ export function apiPayload(over: Json = {}): Json {
     penalties: {
       as_of: "2026-11-27",
       bars: [
-        { ref: "S-03", state: "late_delivered", days_late: 66, penalty: "9000.000", uncapped: "29700.000", cap: "9000.000", capped: true, flags: ["sample_data"] },
-        { ref: "S-04", state: "late_ongoing", days_late: 27, penalty: "67500.000", uncapped: "67500.000", cap: "125000.000", capped: false, flags: [] },
-        { ref: "S-05", state: "in_progress", days_late: 0, penalty: "0.000", uncapped: "0.000", cap: "4750.000", capped: false, flags: [] },
+        { ref: "S-03", state: "late_delivered", days_late: 66, penalty_pct: "5.00", uncapped_pct: "16.50", cap_pct: "5.00", capped: true, flags: ["sample_data"] },
+        { ref: "S-04", state: "late_ongoing", days_late: 27, penalty_pct: "2.70", uncapped_pct: "2.70", cap_pct: "5.00", capped: false, flags: [] },
+        { ref: "S-05", state: "in_progress", days_late: 0, penalty_pct: "0.00", uncapped_pct: "0.00", cap_pct: "5.00", capped: false, flags: [] },
       ],
-      total: "76500.000",
+      contracts: 4,
+      late_contracts: 2,
       capped_contracts: 1,
+      not_computable: 1,
       basis: "sample",
       label: "simulé",
       filters_apply: false,

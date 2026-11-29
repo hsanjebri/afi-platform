@@ -47,6 +47,7 @@ _DALILA_SEARCH: dict[str, tuple[str, Kind]] = {
     "area_band": ("area_band", DALILA_AREA_BANDS),
     "outcome": ("outcome", DALILA_OUTCOMES),
     "candidates": ("candidates", "int"),
+    "sector": ("sector", "open_code"),
 }
 
 # event name -> (target field, target kind, {attr name: (source field, kind)}); target None: the event has no target
@@ -114,9 +115,15 @@ DIMENSIONS: dict[str, tuple[str, ...]] = {
     "proc_contracts.alert_resolved": ("milestone",),
     "proc_importers.import_completed": (),
     "dalila_conversation.turn_completed": ("step", "outcome", "language", "channel"),
-    "dalila_conversation.search_completed": ("governorate_id", "zone_code", "area_band", "outcome"),
+    "dalila_conversation.search_completed": ("governorate_id", "zone_code", "area_band", "outcome", "sector"),
     "dalila_conversation.search_unmet": ("governorate_id", "zone_code", "area_band", "outcome"),
 }
+
+# the one summary dimension that never leaves through `visible`; only `release_sector` lets it out
+SECTOR_BREAKDOWN = ("dalila_conversation.search_completed", "sector")
+# the events whose summary rows feed every other Dalila Insights view
+SECTOR_GATE_EVENTS = ("dalila_conversation.search_completed", "dalila_conversation.search_unmet",
+                      "dalila_conversation.turn_completed")
 
 _DROP: Any = object()
 
@@ -188,14 +195,17 @@ def project(event: Event) -> CapturedEvent | None:
         session_ref=session_ref, session_key_fp=session_key_fp, actor_kind=actor_kind, attrs=attrs)
 
 
-def release_whole(rows: Iterable[BreakdownRow], min_sessions: int = MIN_SESSIONS) -> list[BreakdownRow]:
-    """Whole-or-nothing release. A group is every row of one (day, event, dimension): it is released only when each of
-    its cells holds at least `min_sessions` distinct sessions and so does its residual cell (sessions with no value for
-    the dimension; absent, or with no session at all, counts as covered). One small cell withholds the whole group,
-    so no released cell, total or overlap lets a reader work a hidden cell out. `n_sessions` is only compared with the
-    threshold, never added or subtracted. The `all` row is a group of its own and keeps its own threshold. Residual
-    rows are never returned."""
-    kept = list(rows)
+def visible(rows: Iterable[BreakdownRow], min_sessions: int = MIN_SESSIONS) -> list[BreakdownRow]:
+    """Whole-or-nothing release. A group is every row of one (day, event, dimension): it is released only when each
+    of its cells holds at least `min_sessions` distinct sessions and so does its residual cell (sessions with no
+    value for the dimension; absent, or with no session at all, counts as covered). One small cell withholds the
+    whole group, so no released cell, total or overlap lets a reader work a hidden cell out. `n_sessions` is only
+    compared with the threshold, never added or subtracted. The `all` row is a group of its own and keeps its own
+    threshold. Residual rows are never returned.
+
+    Sector rows are never returned, whatever their counts: they leave only through `release_sector`.
+    """
+    kept = [r for r in rows if (r.event_name, r.dimension) != SECTOR_BREAKDOWN]
     withheld: set[tuple[object, str, str]] = set()
     for r in kept:
         if r.dimension == "all":
@@ -208,3 +218,41 @@ def release_whole(rows: Iterable[BreakdownRow], min_sessions: int = MIN_SESSIONS
     return [r for r in kept
             if r.value != RESIDUAL_VALUE and r.n_sessions >= min_sessions and r.n_sessions > 0
             and (r.dimension == "all" or (r.day, r.event_name, r.dimension) not in withheld)]
+
+
+def release_sector(rows: Iterable[BreakdownRow], min_sessions: int = MIN_SESSIONS) -> list[BreakdownRow]:
+    """The sector rows of each day whose whole breakdown may be shown, sorted by (day, value).
+
+    Takes raw summary rows (any events, any days). A day's sector rows are released only if, on that day:
+    (a) the `all` row of search_completed exists and the sector cells' n_events add up to its n_events (every
+        search carries a code, `not_asked` included, so the partition is complete);
+    (b) every sector cell has at least `min_sessions` distinct sessions;
+    (c) every other summary row of search_completed, search_unmet and turn_completed, in every dimension including
+        `all`, has at least `min_sessions` sessions: nothing of the day is withheld in any other view.
+    Otherwise every sector row of that day is dropped; a missing `all` row fails closed.
+
+    Why not release part of a breakdown: any partial release can be attacked through a known total and the order
+    of suppression, and released sector cells (events against sessions) bound any hidden cell of the same searches.
+    Whole, on a day where nothing is hidden anywhere, leaves nothing to recover. Each day is judged alone: a held
+    cell on another day does not withhold this one.
+    """
+    sector_event, sector_dim = SECTOR_BREAKDOWN
+    by_day: dict[Any, list[BreakdownRow]] = {}
+    for row in rows:
+        if row.event_name in SECTOR_GATE_EVENTS:
+            by_day.setdefault(row.day, []).append(row)
+    released: list[BreakdownRow] = []
+    for day_rows in by_day.values():
+        cells = [r for r in day_rows if (r.event_name, r.dimension) == SECTOR_BREAKDOWN]
+        if not cells:
+            continue
+        totals = [r for r in day_rows if r.event_name == sector_event and r.dimension == "all"]
+        if len(totals) != 1 or sum(c.n_events for c in cells) != totals[0].n_events:
+            continue
+        if any(c.n_sessions < min_sessions or c.n_sessions <= 0 for c in cells):
+            continue
+        others = [r for r in day_rows if (r.event_name, r.dimension) != SECTOR_BREAKDOWN]
+        if any(r.n_sessions < min_sessions or r.n_sessions <= 0 for r in others):
+            continue
+        released.extend(cells)
+    return sorted(released, key=lambda r: (r.day, r.value))

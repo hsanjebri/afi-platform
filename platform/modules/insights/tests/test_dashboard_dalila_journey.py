@@ -67,3 +67,17 @@ def test_window_longer_than_366_days_is_refused(monkeypatch):
     use_summary(monkeypatch, [])
     with pytest.raises(ValueError):
         insights.dalila_phase_two(DAY_FROM.replace(year=2025), DAY_TO)
+
+
+def test_zone_continuation_is_against_governorate_with_or_without_sector(monkeypatch):
+    base = [step(D1, "governorate", sessions=10), step(D1, "zone", sessions=6)]
+    with_sector = journey(monkeypatch, base + [step(D1, "sector", sessions=8)])
+    by = {c.step: c.continuation for c in with_sector}
+    assert by["zone"] == 0.6 and by["sector"] == 0.8
+    without = journey(monkeypatch, base)
+    assert {c.step: c.continuation for c in without}["zone"] == 0.6
+
+
+def test_sector_cell_sorted_between_governorate_and_zone(monkeypatch):
+    cells = journey(monkeypatch, [step(D1, "zone"), step(D1, "sector"), step(D1, "governorate")])
+    assert [c.step for c in cells] == ["governorate", "sector", "zone"]

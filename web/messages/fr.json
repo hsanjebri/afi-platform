@@ -66,6 +66,62 @@
     "expand": "Agrandir le menu"
   },
   "dalila": {
+    "assistant": {
+      "title": "Assistant Dalila",
+      "placeholder": "Posez votre question sur les terrains…",
+      "send": "Envoyer",
+      "counter": "caractères",
+      "input": "Votre question",
+      "you": "Vous",
+      "assistant": "Dalila",
+      "thinking": "Dalila réfléchit…",
+      "welcome": "Bonjour, je suis Dalila. Posez-moi une question sur les lots de l’AFI ou sur la procédure d’achat.",
+      "suggestion1": "Quels lots sont disponibles à Sfax ?",
+      "suggestion2": "Comment acheter un terrain de l’AFI ?",
+      "suggestion3": "Quelle surface faut-il pour un projet industriel ?",
+      "caption": {
+        "model": "Réponse rédigée par le modèle, faits calculés par le code",
+        "code": "Réponse établie par le code"
+      },
+      "ranked": {
+        "rank": "Rang",
+        "lot": "Lot",
+        "zone": "Zone",
+        "area": "Surface",
+        "score": "Score"
+      },
+      "citations": {
+        "title": "Sources",
+        "label": {
+          "legal": "Texte légal",
+          "contractual": "Contractuel",
+          "internal": "Règle interne",
+          "recommendation": "Recommandation"
+        },
+        "page": "p."
+      },
+      "study": "Fiche d’étude (PDF)",
+      "heard": "Vous avez dit :",
+      "humansDecide": "Aucune réservation n’est faite : une personne de l’AFI décide.",
+      "choices": "Vos choix",
+      "simulated": "simulé",
+      "errors": {
+        "invalid": "La demande n’a pas été comprise. Reformulez votre question.",
+        "unavailable": "Le service ne répond pas pour le moment. Réessayez dans un instant.",
+        "rate_limited": "Trop de demandes. Patientez un instant avant de réessayer.",
+        "consent": "Le micro nécessite votre accord : acceptez l’usage de la voix puis réessayez.",
+        "voice": "La voix n’a pas pu être traitée. Écrivez votre question.",
+        "length": "Texte trop long : 500 caractères au maximum. Raccourcissez votre question.",
+        "mic_unavailable": "Micro indisponible : écrivez votre question.",
+        "voice_unavailable": "Voix indisponible : écrivez votre question."
+      },
+      "modeLabel": "Mode de conversation",
+      "modeAssistant": "Assistant libre",
+      "modeGuided": "Parcours guidé",
+      "newConversation": "Nouvelle conversation",
+      "intro": "Posez vos questions en langage libre : Dalila répond avec les lots, les zones et les textes de l’AFI. Chaque valeur est calculée par le code.",
+      "lengthLimit": "Limite de 500 caractères atteinte."
+    },
     "conversation": {
       "title": "Trouver un terrain",
       "lede": "Choisissez un gouvernorat, une zone et une surface : Dalila classe les lots enregistrés par l’AFI. Chaque valeur est calculée par le code.",
@@ -73,6 +129,7 @@
       "resuming": "Reprise de la conversation…",
       "choicesLabel": "Vos choix",
       "areaLabel": "Surface souhaitée",
+      "areaPlaceholder": "ex. 5000, ou « n7eb 5000 m2 »",
       "areaNote": "L’unité de surface n’est pas documentée par l’AFI : le classement compare les surfaces telles qu’enregistrées.",
       "send": "Envoyer",
       "errors": {
@@ -83,10 +140,15 @@
       "codeWritten": "Réponse établie par le code",
       "rankedTitle": "Lots classés",
       "candidates": "{n} lots correspondent à votre demande.",
+      "candidatesTop": "{n} lots correspondent à votre demande ; les {shown} premiers sont classés ci-dessous.",
       "none": "Aucun lot ne correspond à cette zone et à cette surface.",
       "rankLabel": "Rang {rank}",
       "lotLabel": "Lot {id}",
       "areaValue": "Surface {area}",
+      "requestedArea": "Surface demandée : {area}",
+      "freeTextLabel": "Ou écrivez votre demande",
+      "freeTextPlaceholder": "ex. « je cherche 5000 m2 à … »",
+      "freeTextNote": "Gouvernorat, zone et surface peuvent tenir en une phrase.",
       "areaUnknown": "Surface non enregistrée",
       "scoreValue": "Score {score} sur {max}",
       "tagsLabel": "Repères",
@@ -99,6 +161,62 @@
       },
       "humansDecide": "Aucune réservation n’est faite : une personne de l’AFI décide.",
       "voiceHeard": "Vous avez dit : « {text} »"
+    },
+    "map": {
+      "title": "Carte des zones et des lots",
+      "label": "Carte interactive des zones et des lots",
+      "unavailable": "La carte ne peut pas s’afficher pour le moment. La conversation et les listes restent utilisables.",
+      "zonesTitle": "Zones",
+      "zonesUnavailable": "La liste des zones n’est pas disponible pour le moment.",
+      "zoneName": "Zone {code}",
+      "showZoneLots": "Afficher les lots de {zone}",
+      "zonesNotPlaced": "{count, plural, one {# zone sans position enregistrée par l’AFI} other {# zones sans position enregistrée par l’AFI}}",
+      "loadingLots": "Chargement des lots de {zone}…",
+      "zoneLotsUnavailable": "Les lots de {zone} ne sont pas disponibles.",
+      "legendTitle": "Légende",
+      "legendNote": "Le code d’état est celui enregistré par l’AFI ; sa signification n’est pas documentée.",
+      "stateCode": "Code d’état {code}",
+      "stateOther": "Autres codes d’état",
+      "stateNone": "Sans code d’état",
+      "legendCount": "{count, plural, one {# lot} other {# lots}}",
+      "legendZone": "Zone (position enregistrée par l’AFI)",
+      "legendRanked": "Lot classé par Dalila : le numéro est son rang",
+      "legendApproximate": "Position approchée : point enregistré de la zone",
+      "rankedTitle": "Lots classés sur la carte",
+      "rankedEmpty": "Les lots classés par la conversation apparaîtront ici et sur la carte.",
+      "rankedItem": "Rang {rank} : lot {lot}",
+      "rankMarker": "Lot classé au rang {rank} : lot {lot}",
+      "approximate": "position approchée : point enregistré de la zone",
+      "notOnMap": {
+        "no_zone": "zone non indiquée : pas sur la carte",
+        "zone_unavailable": "zone indisponible : pas sur la carte",
+        "not_in_zone": "absent des lots de la zone : pas sur la carte",
+        "no_position": "aucune position enregistrée : pas sur la carte",
+        "loading": "chargement…"
+      },
+      "footprintStatus": {
+        "ok": "Tracé disponible",
+        "invalid": "Tracé invalide",
+        "missing": "Tracé absent",
+        "unparsable": "Tracé illisible",
+        "out_of_range": "Coordonnées hors plage"
+      },
+      "notDrawnTitle": "{count, plural, one {# lot sans tracé sur la carte} other {# lots sans tracé sur la carte}}",
+      "dataTitle": "Voir les lots en tableau",
+      "columns": {
+        "zone": "Zone",
+        "lot": "Lot",
+        "state": "Code d’état",
+        "footprint": "Tracé",
+        "rank": "Rang"
+      },
+      "notRanked": "—",
+      "controls": {
+        "zoomIn": "Zoom avant",
+        "zoomOut": "Zoom arrière",
+        "resetBearing": "Réorienter vers le nord",
+        "toggleAttribution": "Afficher les crédits de la carte"
+      }
     }
   },
   "pages": {
@@ -420,10 +538,19 @@
       "byOutcome": "Par issue",
       "empty": "Aucune cellule n’est affichée sur cette période."
     },
+    "sectorTrends": {
+      "title": "Tendances par secteur",
+      "lede": "Recherches publiées par secteur et par jour. Une journée n'est montrée que si rien n'est masqué ce jour-là dans les autres vues.",
+      "notCaptured": "Secteur non encore demandé aux visiteurs.",
+      "empty": "Aucune journée n'est affichée sur cette période.",
+      "codes": {
+        "other": "Autre secteur",
+        "not_asked": "Secteur non demandé"
+      }
+    },
     "trends": {
       "title": "Tendances par gouvernorat",
       "lede": "Recherches publiées par gouvernorat et par jour.",
-      "sectorNotCaptured": "Secteur non encore demandé aux visiteurs : la tendance est donnée par gouvernorat.",
       "empty": "Aucune cellule n’est affichée sur cette période."
     },
     "unanswered": {
@@ -451,6 +578,7 @@
         "note": "Les sessions d’un jour ne sont jamais additionnées à celles d’un autre jour. La poursuite n’est affichée que si les deux étapes sont publiées.",
         "steps": {
           "governorate": "Gouvernorat",
+          "sector": "Secteur",
           "zone": "Zone",
           "area": "Surface",
           "ranked": "Résultats",
@@ -535,6 +663,7 @@
       "no_offer_amount": "montant d’offre absent",
       "no_confirmed_estimate": "estimation non confirmée par une personne",
       "estimate_shared": "estimation partagée par plusieurs marchés",
+      "estimate_not_per_lot": "estimation non ventilée par lot",
       "lot_unsuccessful": "lot infructueux",
       "no_planned_month": "mois prévu absent",
       "rule_invalid": "règle invalide dans le catalogue",
@@ -546,6 +675,7 @@
       "category_from_title": "catégorie déduite du titre",
       "estimate_basis_to_confirm": "estimation : base TTC à confirmer",
       "amount_basis_to_confirm": "montant : base TTC à confirmer",
+      "offer_count_to_confirm": "nombre d’offres à confirmer",
       "unknown": "à vérifier"
     },
     "coverage": {
@@ -881,8 +1011,9 @@
         "penalty": "pénalité due (plafonnée)",
         "uncapped": "pénalité avant plafond",
         "cap": "plafond de ce contrat",
-        "total": "Total des pénalités dues : {total} TND",
-        "unitNote": "Une barre par contrat ; le repère marque le plafond propre à chaque contrat, calculé par la plateforme.",
+        "counts": "{late} en retard sur {contracts} contrats d’exemple ; {notComputable} non calculables",
+        "axis": "% de la valeur du contrat",
+        "unitNote": "Une barre par contrat, en % de sa valeur ; le repère marque le plafond propre à chaque contrat, calculé par la plateforme.",
         "states": {
           "on_time": "à temps",
           "in_progress": "en cours, dans les délais",
@@ -893,9 +1024,9 @@
           "contract": "Contrat",
           "state": "État",
           "daysLate": "Jours de retard",
-          "penalty": "Pénalité due",
-          "uncapped": "Avant plafond",
-          "cap": "Plafond",
+          "penalty": "Pénalité due (%)",
+          "uncapped": "Avant plafond (%)",
+          "cap": "Plafond (%)",
           "capped": "Plafonnée"
         }
       },
@@ -915,6 +1046,10 @@
       "zones": {
         "title": "Avancement par zone",
         "badge": "données de suivi AFI · zones proposées : {proposed} / validées : {validated}",
+        "legendFewer": "moins de lots",
+        "legendMore": "plus de lots",
+        "legendNone": "aucun lot suivi",
+        "mapSource": "Limites : © contributeurs OpenStreetMap (geoBoundaries), ODbL.",
         "mapLabel": "Carte des gouvernorats",
         "lots": "lots",
         "signed": "signés",
@@ -1449,7 +1584,19 @@
       "subject": "Objet du courrier",
       "extra_paragraph": "Paragraphe ajouté",
       "supplier": "Fournisseur",
-      "observations": "Observations"
+      "observations": "Observations",
+      "as_of": "Situation au",
+      "alerts": "Alertes",
+      "critical": "Lots critiques",
+      "open_lots": "Lots ouverts",
+      "not_listed": "Lots non détaillés",
+      "uncomputed": "Lots sans calcul",
+      "alerts_total": "Alertes au total",
+      "alerts_urgent": "Alertes urgentes",
+      "critical_total": "Lots critiques au total",
+      "recommendations": "Pistes (recommandation)",
+      "uncomputed_total": "Lots sans calcul au total",
+      "recommendations_note": "Note sur les pistes"
     }
   },
   "briefing": {
@@ -1576,7 +1723,7 @@
     "open": "Commande vocale",
     "close": "Fermer",
     "title": "Assistant vocal",
-    "subtitle": "Parlez à Rassed : la commande ouvre l’écran voulu.",
+    "subtitle": "Parlez à Rassed : ouvrez un écran ou posez une question.",
     "status": "Service vocal en préparation",
     "statusBody": "Le micro sera branché sur le module vocal de la plateforme. En attendant, touchez une commande ci-dessous.",
     "consentTitle": "Avant de parler",
@@ -1593,18 +1740,31 @@
     "toConfirm": "Formulations à confirmer avec le document d’architecture.",
     "opening": "Ouverture de l’écran…",
     "commands": {
-      "at_risk": "« Quels marchés sont à risque ? »",
+      "at_risk": "« Ouvre le tableau de bord »",
       "alerts": "« Lis-moi les alertes »",
-      "briefing": "« Prépare le briefing »"
+      "briefing": "« Prépare le briefing »",
+      "sessions": "« Va aux séances »",
+      "projects": "« Montre les projets »",
+      "execution": "« Ouvre l’exécution »",
+      "legal": "« L’assistant juridique »"
     },
     "commandHints": {
       "at_risk": "Tableau de bord et liste J120",
       "alerts": "Registre des alertes",
-      "briefing": "Briefing DG et synthèse"
+      "briefing": "Briefing DG et synthèse",
+      "sessions": "Séances de commission",
+      "projects": "Projets et dossiers",
+      "execution": "Exécution et pénalités",
+      "legal": "Questions sur le décret"
     },
     "holdQuestion": "Maintenez pour dicter votre question",
     "notWiredQuestion": "Dictée bientôt disponible : le service vocal de la plateforme n’est pas encore branché. Écrivez votre question.",
-    "emptyTurn": "Je n’ai rien entendu : réessayez ou écrivez votre question."
+    "emptyTurn": "Je n’ai rien entendu : réessayez ou écrivez votre question.",
+    "unavailable": "Le service vocal est indisponible pour le moment : touchez une commande ci-dessous.",
+    "asking": "Je consulte Rassed…",
+    "answerTitle": "Réponse de Rassed",
+    "openScreen": "Ouvrir l’écran",
+    "askHint": "Ou posez une question : « Combien de lots sont critiques ? », « Quelles alertes sont en cours ? »"
   },
   "preparation": {
     "title": "Préparer un marché pas à pas",
@@ -2095,5 +2255,21 @@
       "authenticator_reset": "Double vérification réinitialisée",
       "signed_out": "Déconnexion"
     }
+  },
+  "morning": {
+    "title": "Point du matin",
+    "subtitle": "Les alertes du jour, les lots devenus critiques et le lot le plus exposé, en une minute.",
+    "listen": "Écouter",
+    "pause": "Pause",
+    "loading": "Préparation de la voix…",
+    "unavailable": "La voix n'est pas disponible pour le moment. Le texte reste lisible ci-dessous.",
+    "frenchOnly": "Le point du matin est rédigé en français.",
+    "asOf": "Situation du {date}",
+    "seconds": "environ {n} s",
+    "critical": "Lots critiques",
+    "newAlerts": "Nouvelles alertes",
+    "turned": "Devenus critiques",
+    "simulated": "Risques simulés, écrits par le code. Aucune décision n'est prise.",
+    "empty": "Le point du matin n'a pas pu être préparé. Réessayez plus tard."
   }
 }

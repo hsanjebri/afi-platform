@@ -2,7 +2,7 @@ import type { AppLocale } from "@/i18n/routing";
 
 /** The Intl locale of an app locale. Arabic digits stay as ICU gives them for ar-TN (Western). */
 export function intlLocale(locale: AppLocale): string {
-  return locale === "ar" ? "ar-TN" : "fr-TN";
+  return `${locale}-TN`;
 }
 
 /** Parses an ISO date or month as UTC midnight, so no process time zone can shift the day. */

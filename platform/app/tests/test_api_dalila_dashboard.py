@@ -19,7 +19,8 @@ YESTERDAY = date(2026, 11, 27)
 SEARCH = "dalila_conversation.search_completed"
 UNMET = "dalila_conversation.search_unmet"
 TURN = "dalila_conversation.turn_completed"
-TOP_KEYS = {"day_from", "day_to", "min_sessions", "demand_supply", "unmet_demand", "sector_trends", "unanswered"}
+TOP_KEYS = {"day_from", "day_to", "min_sessions", "demand_supply", "unmet_demand", "sector_trends",
+            "governorate_trends", "unanswered"}
 
 
 def _row(day, event, dimension="all", value="", events=10, sessions=5):
