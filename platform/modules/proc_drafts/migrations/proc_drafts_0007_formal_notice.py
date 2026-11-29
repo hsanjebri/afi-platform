@@ -6,7 +6,7 @@ exists; those rows must be removed by a person first.
 from alembic import op
 
 revision = "proc_drafts_0007"
-down_revision = "proc_drafts_0005"
+down_revision = "proc_drafts_0006"
 branch_labels = None
 depends_on = None
 
