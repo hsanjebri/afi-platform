@@ -94,6 +94,7 @@ _LANGUAGE_PATTERNS = tuple((lang, _any(entries)) for lang, entries in _LANGUAGES
 
 # --- format-request lexicon (#156): short | detailed | table --------------------------------------------------
 # A single question may carry more than one keyword; the last match (by position) wins.
+# "standard" acts as a reset: it clears the sticky format (overrides short/detailed/table).
 _FORMATS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("short", (
         "résume", "resumé", "en bref", "en résumé", "en un mot", "en une phrase",
@@ -103,16 +104,24 @@ _FORMATS: tuple[tuple[str, tuple[str, ...]], ...] = (
         "fi kalima", "fi kelmeten",
     )),
     ("detailed", (
-        "en détail", "en detail", "détaillé", "detaille", "explique", "explique-moi", "expliques-moi",
+        "en détail", "en detail", "détaillé", "detaille",
         "plus de détails", "plus de detail", "avec détails", "avec detail", "version détaillée", "version detaillee",
-        "detailed", "in detail", "explain", "more details",
-        "بالتفصيل", "بتفصيل", "بالتفاصيل", "فصّل", "اشرح", "b'tefsil", "btefsil", "bel tefsil", "fessel",
+        "detailed", "in detail", "more details",
+        "بالتفصيل", "بتفصيل", "بالتفاصيل", "فصّل", "b'tefsil", "btefsil", "bel tefsil", "fessel",
     )),
     ("table", (
         "tableau", "sous forme de tableau", "en tableau", "sous forme d'un tableau",
-        "table", "as a table", "in a table", "in table form", "tabular",
-        "جدول", "في شكل جدول", "بشكل جدول", "على شكل جدول", "صيغة جدول",
+        "tableau récapitulatif", "en tableau récapitulatif",
+        "as a table", "in a table", "a table", "in table form", "tabular", "table format",
+        "في جدول", "في شكل جدول", "بشكل جدول", "على شكل جدول", "صيغة جدول", "جدول يلخص",
         "fi jadwal", "b jadwal", "fi shakl jadwal",
+    )),
+    ("standard", (
+        "format normal", "retour au format normal", "format standard", "format habituel",
+        "format par défaut", "format par defaut", "sans tableau", "sans format",
+        "normal format", "standard format", "default format", "back to normal",
+        "الصيغة العادية", "الصيغة الاعتيادية", "بدون جدول", "بدون تنسيق",
+        "swiya normal", "format normal", "b swiya normal", "format 3adi",
     )),
 )
 _FORMAT_PATTERNS = tuple((fmt, _any(entries)) for fmt, entries in _FORMATS)

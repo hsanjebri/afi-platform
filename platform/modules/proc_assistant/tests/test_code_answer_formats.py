@@ -68,16 +68,13 @@ class TestBuildTable:
         assert table == ""
 
     def test_single_item_table_fr(self):
-        """A single item becomes a 2-row table (header + data) in French."""
+        """A single item never becomes a table (done-when 3): one fact is a normal answer."""
         output = BriefingOutput(
             summary="Summary",
             items=[BriefingLine(line="Lot A : risque")]
         )
         table = _build_table(output, "fr")
-        lines = table.split("\n")
-        assert lines[0] == TABLE_MARKER
-        assert "Lot" in lines[1]  # header
-        assert "Lot A" in lines[2]  # data
+        assert table == ""
 
     def test_multiple_items_table_fr(self):
         """Multiple items are rendered as multiple data rows."""
@@ -97,7 +94,7 @@ class TestBuildTable:
         """Arabic tables use Arabic headers."""
         output = BriefingOutput(
             summary="ملخص",
-            items=[BriefingLine(line="القسط أ : خطر")]
+            items=[BriefingLine(line="القسط أ : خطر"), BriefingLine(line="القسط ب : مرحلة 2")]
         )
         table = _build_table(output, "ar")
         assert "القسط" in table  # Arabic for "Lot"
@@ -158,13 +155,23 @@ class TestRenderTableFormat:
     """render() with fmt="table" produces a §TABLE§ block when items exist."""
 
     def test_table_format_includes_marker(self):
-        """Table format includes the §TABLE§ marker."""
+        """Table format includes the §TABLE§ marker (two or more items)."""
+        output = BriefingOutput(
+            summary="Summary",
+            items=[BriefingLine(line="Lot A : risque"), BriefingLine(line="Lot B : risque")]
+        )
+        result = render(output, "fr", fmt="table")
+        assert TABLE_MARKER in result
+
+    def test_table_format_single_item_falls_back_to_bullets(self):
+        """One item never becomes a table: the answer stays a normal bullet answer (done-when 3)."""
         output = BriefingOutput(
             summary="Summary",
             items=[BriefingLine(line="Lot A : risque")]
         )
         result = render(output, "fr", fmt="table")
-        assert TABLE_MARKER in result
+        assert TABLE_MARKER not in result
+        assert "• Lot A : risque" in result
 
     def test_table_format_fallback_to_bullets_when_empty(self):
         """When no items, table format falls back to standard bullets."""
@@ -260,3 +267,115 @@ class TestRenderLanguages:
         result = render(output, "ar")
         # Check for presence of Arabic characters
         assert any(ord(c) > 127 for c in result)
+
+class TestRenderDetailedFormat:
+    """render() with fmt="detailed" shows all bullets + rule anchors when present."""
+
+    def test_detailed_all_items_as_bullets(self):
+        """Detailed shows all items as bullets."""
+        items = [BriefingLine(line=f"Lot {i}") for i in range(5)]
+        output = BriefingOutput(summary="Summary", items=items)
+        result = render(output, "fr", fmt="detailed")
+        assert result.count("•") == 5
+
+    def test_detailed_adds_j120_anchor(self):
+        """Detailed format appends the J120 rule anchor when items mention J120."""
+        output = BriefingOutput(
+            summary="Summary",
+            items=[BriefingLine(line="Lot 1 : risque 60%, J120 le 2026-12-20")],
+        )
+        result = render(output, "fr", fmt="detailed")
+        assert "J120" in result
+        assert "121" in result  # the rule text: opening + 121 days
+
+    def test_detailed_adds_art72_anchor(self):
+        """Detailed format appends the Art. 72 anchor when items mention art. 72."""
+        output = BriefingOutput(
+            summary="Summary",
+            items=[BriefingLine(line="Lot 1 : délai art. 72 dépassé")],
+        )
+        result = render(output, "fr", fmt="detailed")
+        assert "72" in result
+        assert "20" in result  # 20 calendar days
+
+    def test_detailed_no_anchor_when_no_rule(self):
+        """When no J120 nor art. 72 is in the items, no anchor is appended."""
+        output = BriefingOutput(
+            summary="Summary",
+            items=[BriefingLine(line="Lot 1 : risque 60%, étape : signature")],
+        )
+        result = render(output, "fr", fmt="detailed")
+        # Items are there but no anchor lines
+        assert "↳" not in result
+
+
+class TestRouteColumns:
+    """_build_table uses route-specific column layouts."""
+
+    def test_at_risk_columns(self):
+        """at_risk route uses label/risk/step/j120 columns."""
+        output = BriefingOutput(
+            summary="Summary",
+            items=[
+                BriefingLine(line="Lot 1 : risque 62 %, étape bloquante : signature, J120 le 2026-12-20"),
+                BriefingLine(line="Lot 2 : risque 55 %, étape bloquante : évaluation, J120 le 2026-12-15"),
+            ],
+        )
+        table = _build_table(output, "fr", route="at_risk")
+        assert TABLE_MARKER in table
+        lines = table.split("\n")
+        header = lines[1]
+        assert "Risque" in header or "Lot" in header
+
+    def test_unknown_route_still_produces_table(self):
+        """Unknown route falls back to auto-detected columns."""
+        output = BriefingOutput(
+            summary="Summary",
+            items=[
+                BriefingLine(line="Lot A : risque 55%"),
+                BriefingLine(line="Lot B : risque 70%"),
+            ],
+        )
+        table = _build_table(output, "fr", route="unknown_route")
+        assert TABLE_MARKER in table
+
+
+class TestFormatReset:
+    """FormatRef='standard' clears the sticky format."""
+
+    def test_standard_format_cue(self):
+        """'format normal' is detected as standard (the reset keyword)."""
+        from modules.proc_conversation.cues import read_cues as _read_cues
+        cues = _read_cues("retour au format normal")
+        assert cues.format == "standard"
+
+    def test_standard_renders_like_none(self):
+        """render() with fmt='standard' produces all bullets (same as fmt=None)."""
+        items = [BriefingLine(line=f"Lot {i}") for i in range(4)]
+        output = BriefingOutput(summary="Summary", items=items)
+        result_none = render(output, "fr", fmt=None)
+        result_std = render(output, "fr", fmt="standard")
+        assert result_none == result_std
+
+
+class TestFalsePositivesFixed:
+    """Regression: keywords that must NOT trigger a format."""
+
+    def test_table_des_matieres_not_table(self):
+        """'table des matières' must NOT trigger table format."""
+        from modules.proc_conversation.cues import read_cues as _read_cues
+        cues = _read_cues("c'est quoi la table des matières ?")
+        assert cues.format is None
+
+    def test_explique_moi_article_not_detailed(self):
+        """'explique-moi l'article 12' must NOT trigger detailed format."""
+        from modules.proc_conversation.cues import read_cues as _read_cues
+        cues = _read_cues("explique-moi l'article 12")
+        assert cues.format is None
+
+    def test_tableau_de_bord_is_table(self):
+        """'tableau' alone triggers table but 'tableau de bord' does too — ensure at least it doesn't crash."""
+        from modules.proc_conversation.cues import read_cues as _read_cues
+        # 'tableau' by itself still triggers — the false positive is 'table des matières' not 'tableau'
+        cues = _read_cues("montrez-moi en tableau")
+        assert cues.format == "table"

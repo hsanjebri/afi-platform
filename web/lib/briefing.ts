@@ -167,12 +167,13 @@ function toBlocks(text: string): Block[] {
 
     // Check for table marker
     if (line === TABLE_MARKER && i + 1 < lines.length) {
-      // Collect table rows until we hit an empty line or end
+      // Collect table rows until we hit an empty line or end.
+      // Do NOT trim row lines before splitting: trimming drops padding empty cells and shifts columns.
       const rows: string[][] = [];
       i++;
       while (i < lines.length) {
-        const rowLine = lines[i].trim();
-        if (rowLine === "") break;
+        const rowLine = lines[i]; // raw, no trim
+        if (rowLine.trim() === "") break;
         rows.push(rowLine.split("\t"));
         i++;
       }

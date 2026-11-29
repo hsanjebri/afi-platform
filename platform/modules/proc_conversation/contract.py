@@ -19,7 +19,7 @@ LegalSectionRef = Literal["tender", "article", "procedure", "search"]
 NatureRef = Literal["works", "supplies", "services", "studies"]
 CategoryRef = Literal["works", "it_telecom_studies_and_supplies", "other_supplies_and_services", "other_studies"]
 LanguageRef = Literal["fr", "ar", "aeb", "en"]
-FormatRef = Literal["short", "detailed", "table"]
+FormatRef = Literal["short", "detailed", "table", "standard"]
 
 CONVERSATION_ID_PATTERN = r"^[A-Za-z0-9_-]{22}$"
 OWNER_ID_PATTERN = r"^[A-Za-z0-9_-]{1,64}$"

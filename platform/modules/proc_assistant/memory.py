@@ -100,7 +100,10 @@ def converse(request: BriefingRequest, actor_id: str, ask: Callable[..., Briefin
     res = conversation.resolve(state, cues, named)
     language = res.references.language if res.references is not None else request.language
     # effective format: explicit request field wins, then cues, then inherited from state (#156)
+    # "standard" is a reset: it clears the format for this turn and the state (no re-render as a table)
     fmt = request.format or cues.format or (res.references.format if res.references is not None else None)
+    if fmt == "standard":
+        fmt = None
 
     def save(new_state: ConversationState) -> None:
         if res.valid:

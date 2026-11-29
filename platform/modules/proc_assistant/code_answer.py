@@ -9,6 +9,8 @@ Three formats are supported (#156):
 
 A route with a single fact (e.g. open_portfolio summary only) always returns a normal answer, never an empty table.
 """
+import re
+
 from modules.agent.contract import Fact
 from modules.proc_assistant.labels import lang_of
 from modules.proc_assistant.tools import BriefingLine, BriefingOutput
@@ -67,6 +69,18 @@ _TABLE_HEADERS: dict[str, dict[str, str]] = {
     "details": {"fr": "Détails",     "ar": "التفاصيل",   "en": "Details"},
 }
 
+# Column layout per briefing route: list of _TABLE_HEADERS keys, length = expected facts per item + 1 (label)
+# If the route is unknown or items don't match, falls back to generic [label, details, details, ...]
+_ROUTE_COLUMNS: dict[str, list[str]] = {
+    "at_risk":     ["label", "risk", "step", "j120"],
+    "tender":      ["label", "status", "step", "j120"],
+    "save_tender": ["label", "risk", "step", "details"],
+    "save_all":    ["label", "risk", "step", "details"],
+    "alerts":      ["label", "status", "step", "j120"],
+    "schedule":    ["label", "step", "j120"],
+    "portfolio":   ["label", "status", "details"],
+}
+
 
 def _split_item(line: str, language: str) -> tuple[str, list[str]]:
     """Split `label : fact1, fact2, ...` into (label, [fact1, fact2, ...]).
@@ -86,25 +100,50 @@ def _item_to_row(label: str, facts: list[str]) -> list[str]:
     return [label] + [f.replace("\t", " ") for f in facts]
 
 
-def _build_table(output: BriefingOutput, language: str) -> str:
+def _column_of(fact: str, language: str) -> str:
+    """Which column a fact string belongs to, by its leading keyword. Falls back to `details`."""
+    lowered = fact.lower()
+    if lowered.startswith(("risque", "risk ", "الخطر")):
+        return "risk"
+    if lowered.startswith(("étape", "etape", "blocking step", "المرحلة")):
+        return "step"
+    if lowered.startswith(("j120", "أجل j120")):
+        return "j120"
+    if lowered.startswith(("statut", "status", "الحالة")):
+        return "status"
+    return "details"
+
+
+def _build_table(output: BriefingOutput, language: str, route: str | None = None) -> str:
     """Render items as a §TABLE§ block.
-    Format: §TABLE§\nrow0col0\trow0col1\t...\nrow1col0\t...
-    The first row is the header derived from the first item's column count.
-    Returns None-equivalent (empty string) when there are no items — caller falls back to standard."""
-    if not output.items:
+    Columns come from the route when known (#156 P3), else from each fact's leading keyword.
+    Format: §TABLE§\nheader\t...\nrow\t...
+    Returns "" when there are fewer than two items — a single fact is never a table (done-when 3)."""
+    if len(output.items) < 2:
         return ""
     rows: list[list[str]] = []
     for item in output.items:
         label, facts = _split_item(item.line, language)
         rows.append(_item_to_row(label, facts))
-    # pad all rows to the same width
-    width = max(len(r) for r in rows)
     lang = lang_of(language)
-    header = [_TABLE_HEADERS["label"][lang]]
-    if width > 1:
-        header += [_TABLE_HEADERS["details"][lang]] * (width - 1)
-    rows = [r + [""] * (width - len(r)) for r in rows]
-    all_rows = [header] + rows
+    # decide the column list: route layout when every row matches its width, else classify each fact
+    layout = _ROUTE_COLUMNS.get(route or "")
+    if layout and all(len(r) == len(layout) for r in rows):
+        keys = layout
+    else:
+        keys: list[str] = ["label"]
+        seen: set[str] = set()
+        for r in rows:
+            for fact in r[1:]:
+                col = _column_of(fact, language)
+                if col not in seen:
+                    seen.add(col)
+                    keys.append(col)
+        if len(keys) == 1:  # no facts at all: one details column
+            keys.append("details")
+    header = [_TABLE_HEADERS[k][lang] for k in keys]
+    padded = [r + [""] * (len(keys) - len(r)) for r in rows]
+    all_rows = [header] + padded
     return TABLE_MARKER + "\n" + "\n".join("\t".join(cell for cell in row) for row in all_rows)
 
 
@@ -112,14 +151,45 @@ def _build_table(output: BriefingOutput, language: str) -> str:
 # Public API
 # ---------------------------------------------------------------------------
 
+# Rule anchors attached by the detailed format (#156 P2):
+# When a line names J120, art. 72 or art. 50, the rule and article are appended as an indented note.
+_DETAILED_RULES: dict[str, dict[str, str]] = {
+    "j120": {
+        "fr": "  ↳ Règle contractuelle J120 : validité des offres = ouverture + 121 jours",
+        "ar": "  ↳ قاعدة عقدية J120 : صلاحية العروض = الفتح + 121 يوما",
+        "en": "  ↳ Contractual rule J120: offer validity = opening + 121 days",
+    },
+    "art72": {
+        "fr": "  ↳ Art. 72 : la commission émet son avis dans les 20 jours calendaires après réception du dossier complet",
+        "ar": "  ↳ الفصل 72 : تُصدر اللجنة رأيها في 20 يوما من استلام الملف الكامل",
+        "en": "  ↳ Art. 72: the commission issues its opinion within 20 calendar days of receiving the complete file",
+    },
+}
+
+_J120_RE = re.compile(r"\bj120\b", re.IGNORECASE)
+_ART72_RE = re.compile(r"\bart\.?\s*72\b|الفصل\s+72", re.IGNORECASE)
+
+
+def _rule_lines(output: BriefingOutput, language: str) -> list[str]:
+    """Extra anchor lines appended in detailed format: one per rule found across all items."""
+    lang = lang_of(language)
+    found: set[str] = set()
+    for item in output.items:
+        if _J120_RE.search(item.line):
+            found.add("j120")
+        if _ART72_RE.search(item.line):
+            found.add("art72")
+    return [_DETAILED_RULES[key][lang] for key in ("j120", "art72") if key in found]
+
+
 def render(output: BriefingOutput, language: str, header_key: str | None = "fallback",
-           fmt: str | None = None) -> str:
+           fmt: str | None = None, route: str | None = None) -> str:
     """Render `output` in the requested format.
 
     - standard / None : header + summary + one bullet per item  (unchanged behaviour)
     - short           : header + summary + at most SHORT_MAX_ITEMS bullets
-    - detailed        : header + summary + all bullets  (same as standard for code answers)
-    - table           : header + summary + §TABLE§ block; falls back to standard when no items
+    - detailed        : header + summary + all bullets, each followed by the rule behind it (#156 P2)
+    - table           : header + summary + §TABLE§ block; falls back to standard when < 2 items
     """
     lang = lang_of(language)
     parts: list[str] = []
@@ -133,15 +203,18 @@ def render(output: BriefingOutput, language: str, header_key: str | None = "fall
         parts.extend(f"• {item.line}" for item in shown)
         if total > SHORT_MAX_ITEMS:
             parts.append(TEXTS["short_truncated"][lang].format(n=SHORT_MAX_ITEMS, total=total))
+    elif fmt == "detailed":
+        parts.extend(f"• {item.line}" for item in output.items)
+        parts.extend(_rule_lines(output, language))
     elif fmt == "table":
-        table_block = _build_table(output, language)
+        table_block = _build_table(output, language, route=route)
         if table_block:
             parts.append(table_block)
         else:
-            # single-fact route: normal rendering
+            # < 2 items or no route: normal bullet rendering
             parts.extend(f"• {item.line}" for item in output.items)
     else:
-        # standard and detailed: all items as bullets
+        # standard (explicit reset) and None: all items as bullets
         parts.extend(f"• {item.line}" for item in output.items)
 
     return "\n".join(parts)

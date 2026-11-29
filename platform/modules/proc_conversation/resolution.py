@@ -28,8 +28,11 @@ def resolve(state: ConversationState, cues: Cues, named: Named) -> Resolution:
         inherited.add("language")
 
     # R6b: format is sticky when no new format is named (#156)
+    # "standard" is a reset keyword: it clears the sticky format (stores None)
     fmt = named.format or cues.format
-    if fmt is None and state.format is not None:
+    if fmt == "standard":
+        fmt = None   # explicit reset: don't inherit from state, and store None
+    elif fmt is None and state.format is not None:
         fmt = state.format
         inherited.add("format")
 

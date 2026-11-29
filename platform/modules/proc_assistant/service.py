@@ -59,11 +59,11 @@ def _no_model_reply(reply_language: str, agent_language: str, fmt: str | None = 
                          model_written=False, format=fmt)
 
 
-def _code_reply(reply: agent.AgentReply, reply_language: str, agent_language: str, header_key: str,
+def _code_reply(reply: agent.AgentReply, reply_language: str, agent_language: str, header_key: str | None,
                 problems: list[str], fmt: str | None = None) -> BriefingReply:
     output = code_answer.output_from_facts(reply.facts)
     if output.summary:
-        text = code_answer.render(output, agent_language, header_key, fmt=fmt)
+        text = code_answer.render(output, agent_language, header_key, fmt=fmt, route=reply.route)
     else:
         text = reply.text  # no tool fact to rebuild from: the skeleton's own code text
     return BriefingReply(text=text, outcome="code_answer", language=reply_language, route=reply.route,
@@ -91,6 +91,12 @@ def _ask(request: BriefingRequest, on_reply=None) -> BriefingReply:
             problems = grounding.grounding_problems(reply.text, reply.facts)
             if problems:
                 result = _code_reply(reply, reply_language, agent_language, "rejected", problems, fmt=fmt)
+            elif fmt is not None:
+                # A format was requested: rebuild from tool facts so the shape is guaranteed (#156).
+                # model_written stays True because the words around the tokens come from the model;
+                # only the structure (short/table/detailed) is imposed by code.
+                result = _code_reply(reply, reply_language, agent_language, None, [], fmt=fmt)
+                result = result.model_copy(update={"outcome": "answered", "model_written": True})
             else:
                 result = BriefingReply(text=reply.text, outcome="answered", language=reply_language,
                                        route=reply.route, model_written=True, format=fmt, trace=reply.trace)

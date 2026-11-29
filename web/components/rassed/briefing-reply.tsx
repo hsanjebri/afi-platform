@@ -56,11 +56,12 @@ export function BriefingReply({ view, t, locale }: BriefingReplyProps) {
             ))}
           </ul>
         ) : (
-          <table key={i} className="briefing-table" data-testid="briefing-table">
+          <table key={i} className="briefing-table" data-testid="briefing-table"
+                 dir={locale === "ar" ? "rtl" : "ltr"}>
             <thead>
               <tr>
                 {g.rows[0]?.map((cell, j) => (
-                  <th key={j}>{cell}</th>
+                  <th key={j} style={{ textAlign: locale === "ar" ? "right" : "left" }}>{cell}</th>
                 ))}
               </tr>
             </thead>
@@ -68,7 +69,7 @@ export function BriefingReply({ view, t, locale }: BriefingReplyProps) {
               {g.rows.slice(1).map((row, i) => (
                 <tr key={i}>
                   {row.map((cell, j) => (
-                    <td key={j}>{cell}</td>
+                    <td key={j} style={{ textAlign: locale === "ar" ? "right" : "left" }}>{cell}</td>
                   ))}
                 </tr>
               ))}

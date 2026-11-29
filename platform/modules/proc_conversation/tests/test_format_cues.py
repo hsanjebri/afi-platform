@@ -23,8 +23,8 @@ class TestFormatDetection:
             assert cues.format == "short", f"Failed for {kw}"
 
     def test_detailed_french(self):
-        """French detailed keywords: en détail, explique, détaillé."""
-        for kw in ["en détail", "détaillé", "explique-moi", "avec détails"]:
+        """French detailed keywords: en détail, détaillé, plus de détails."""
+        for kw in ["en détail", "détaillé", "plus de détails", "avec détails"]:
             cues = read_cues(f"Quels sont les marchés à risque ? {kw}")
             assert cues.format == "detailed", f"Failed for {kw}"
 
@@ -41,14 +41,14 @@ class TestFormatDetection:
             assert cues.format == "short", f"Failed for {kw}"
 
     def test_detailed_english(self):
-        """English detailed keywords: detailed, in detail, explain."""
-        for kw in ["detailed", "in detail", "explain", "more details"]:
+        """English detailed keywords: detailed, in detail, more details."""
+        for kw in ["detailed", "in detail", "more details"]:
             cues = read_cues(f"Which tenders are at risk? {kw}")
             assert cues.format == "detailed", f"Failed for {kw}"
 
     def test_table_english(self):
-        """English table keywords: table, as a table, in table form."""
-        for kw in ["table", "as a table", "in a table", "tabular"]:
+        """English table keywords: as a table, in a table, tabular, table format."""
+        for kw in ["as a table", "in a table", "tabular", "table format"]:
             cues = read_cues(f"Which tenders are at risk? {kw}")
             assert cues.format == "table", f"Failed for {kw}"
 
@@ -59,14 +59,14 @@ class TestFormatDetection:
             assert cues.format == "short", f"Failed for {kw}"
 
     def test_detailed_arabic(self):
-        """Arabic detailed keywords: بالتفصيل, اشرح."""
-        for kw in ["بالتفصيل", "اشرح"]:
+        """Arabic detailed keywords: بالتفصيل, بتفصيل."""
+        for kw in ["بالتفصيل", "بتفصيل"]:
             cues = read_cues(f"ما هي الصفقات المعرضة للخطر ؟ {kw}")
             assert cues.format == "detailed", f"Failed for {kw}"
 
     def test_table_arabic(self):
-        """Arabic table keywords: جدول, في شكل جدول."""
-        for kw in ["جدول", "في شكل جدول"]:
+        """Arabic table keywords: في شكل جدول, بشكل جدول."""
+        for kw in ["في شكل جدول", "بشكل جدول"]:
             cues = read_cues(f"ما هي الصفقات المعرضة للخطر ؟ {kw}")
             assert cues.format == "table", f"Failed for {kw}"
 
