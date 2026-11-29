@@ -42,15 +42,17 @@ _CHAT: frozenset[Operation] = frozenset({"generate", "stream", "decide"})
 # what each provider's adapter can serve: a model that lists anything else is refused at load, so no call
 # can be routed to a capability the provider does not have (Anthropic has no embeddings and no audio)
 PROVIDER_OPERATIONS: dict[Provider, frozenset[Operation]] = {
-    "lunaroute": _CHAT | {"embed"},
-    "ollama": _CHAT | {"embed"},
-    "fake": _CHAT | {"embed"},
+    "lunaroute": _CHAT | {"embed", "read_image"},
+    "ollama": _CHAT | {"embed", "read_image"},
+    "fake": _CHAT | {"embed", "read_image"},
     "anthropic": _CHAT,
     "openai": _CHAT | {"embed", "transcribe", "speak"},
     "azure": frozenset({"transcribe", "speak"}),
     "cohere": frozenset({"transcribe"}),
     "tapra": frozenset({"speak"}),
 }
+# providers that may read an image: derived from the map above so the two can never disagree
+VISION_PROVIDERS: frozenset[str] = frozenset(p for p, ops in PROVIDER_OPERATIONS.items() if "read_image" in ops)
 REGISTRY_FILE = Path(__file__).with_name("registry.yaml")  # the shipped registry
 _TOP_KEYS = {"version", "models", "tasks"}
 _EGRESS_MODEL = re.compile(EGRESS_MODEL_PATTERN)
@@ -217,6 +219,11 @@ def load_registry(
             raise RegistryError(f"model {ident!r}: {_describe(exc)}") from None
         if entry.id in models:
             raise RegistryError(f"duplicate model id {entry.id!r}")
+        if "read_image" in entry.spec.operations:
+            if entry.clearance != "public":
+                raise RegistryError(f"model {entry.id!r}: a read_image model must be cleared 'public'")
+            if entry.provider not in VISION_PROVIDERS:
+                raise RegistryError(f"model {entry.id!r}: provider {entry.provider!r} cannot serve read_image")
         if entry.provider == "fake" and not allow_fake:
             raise RegistryError(f"model {entry.id!r}: provider 'fake' is not allowed (allow_fake is off)")
         for operation in entry.spec.operations:
@@ -246,6 +253,8 @@ def load_registry(
             if t.operation not in models[model_id].spec.operations:
                 raise RegistryError(f"task {t.task!r}: model {model_id!r} does not support {t.operation!r}")
         chain = [models[m] for m in (t.model, *t.fallbacks)]
+        if t.operation == "read_image" and t.pseudonymise:
+            raise RegistryError(f"task {t.task!r}: a read_image task cannot set pseudonymise")
         if t.operation == "decide":
             for m in chain:
                 if m.decide_mode is None:

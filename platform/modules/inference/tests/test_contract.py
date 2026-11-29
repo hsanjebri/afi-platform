@@ -8,7 +8,8 @@ from modules.inference.contract import *  # noqa: F403
 
 USAGE = {"provider": "ollama", "model": "m", "latency_ms": 0, "trace_id": "t"}
 MSG = [{"role": "user", "content": "hi", "level": "public"}]
-REQUESTS = (GenerateRequest, DecideRequest, EmbedRequest, TranscribeRequest, SpeakRequest)  # noqa: F405
+REQUESTS = (GenerateRequest, DecideRequest, EmbedRequest, TranscribeRequest, SpeakRequest,  # noqa: F405
+            ReadImageRequest)  # noqa: F405
 
 ARGS = {
     "generate": lambda: (GenerateRequest(task="dalila.route", messages=MSG),),  # noqa: F405
@@ -17,6 +18,8 @@ ARGS = {
     "embed": lambda: (EmbedRequest(task="proc.embed", texts=["x"]),),  # noqa: F405
     "transcribe": lambda: (TranscribeRequest(task="dalila.stt", audio=b"x", mime_type="audio/wav"),),  # noqa: F405
     "speak": lambda: (SpeakRequest(task="dalila.tts", text="x", language="fr"),),  # noqa: F405
+    "read_image": lambda: (ReadImageRequest(  # noqa: F405
+        task="ocr.read_page", image=b"\x89PNG\r\n\x1a\nx", mime_type="image/png", languages=("fra",)),),
     "list_tasks": lambda: (),
     "list_models": lambda: (),
 }
