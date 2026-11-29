@@ -179,6 +179,52 @@ class InferenceSettings(BaseSettings):
         return resolve(self.registry_file)
 
 
+class TraceSettings(BaseSettings):
+    """Langfuse export (#20). Off by default; the keys are secrets and never echoed in an error or a repr."""
+
+    model_config = SettingsConfigDict(
+        env_prefix="LANGFUSE_", env_file=REPO_ROOT / ".env", extra="ignore", populate_by_name=True,
+        hide_input_in_errors=True,
+    )
+
+    enabled: bool = False
+    host: str | None = None
+    public_key: SecretStr | None = None
+    secret_key: SecretStr | None = None
+    lookback_hours: int = Field(24, ge=1, le=168)  # meter rows older than this are never exported
+    batch_size: int = Field(100, ge=1, le=1000)  # rows per export run
+    payload_ttl_hours: int = Field(24, ge=1, le=168)  # redacted text kept at most this long
+
+    @field_validator("host", "public_key", "secret_key", mode="before")
+    @classmethod
+    def _empty_as_none(cls, v):
+        return _blank_as_none(v)
+
+    @field_validator("host")
+    @classmethod
+    def _plain_http_host(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        try:
+            parts = urlsplit(v.strip())
+            host, _ = parts.hostname, parts.port
+        except ValueError:
+            raise ValueError("not a valid URL") from None
+        if parts.scheme not in ("http", "https") or not host:
+            raise ValueError("the host must be http or https and have a host name")
+        if parts.username is not None or parts.password is not None or "@" in parts.netloc:
+            raise ValueError("the host must not carry user info")
+        if parts.query or parts.fragment or "?" in v or "#" in v:
+            raise ValueError("the host must not carry a query or a fragment")
+        return v.strip().rstrip("/")
+
+    @model_validator(mode="after")
+    def _complete_when_enabled(self):
+        if self.enabled and not (self.host and self.public_key and self.secret_key):
+            raise ValueError("LANGFUSE_HOST, LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY are required when enabled")
+        return self
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=REPO_ROOT / ".env", extra="ignore", populate_by_name=True)
 
@@ -200,6 +246,7 @@ class Settings(BaseSettings):
     telemetry_metrics: Literal["none", "console", "otlp"] = Field("none", validation_alias="AFI_TELEMETRY_METRICS")
     rassed: RassedSettings = Field(default_factory=RassedSettings)
     inference: InferenceSettings = Field(default_factory=InferenceSettings)
+    trace: TraceSettings = Field(default_factory=TraceSettings)
 
     @field_validator("database_url")
     @classmethod
