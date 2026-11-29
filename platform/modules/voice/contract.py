@@ -10,7 +10,7 @@ Importing this contract never imports the LiveKit SDK.
 """
 from collections.abc import Callable, Sequence
 from datetime import datetime
-from typing import TYPE_CHECKING, Literal, Protocol
+from typing import TYPE_CHECKING, Literal, NamedTuple, Protocol
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
@@ -38,7 +38,7 @@ __all__ = [
     "wav_duration_ms", "push_to_talk", "UnsupportedAudio", "UnsupportedLocale", "UtteranceTooLong", "PushToTalkReply",
     "PUSH_TO_TALK_CEILING", "PushToTalkResult", "clip_from_wav", "max_turn_bytes", "transcribe_turn",
     "SpeakDecision", "decide_speakable", "HandsFreeRoomPort", "HandsFreeConfig", "run_hands_free_room",
-    "VoiceSessionToken", "mint_session_token",
+    "VoiceSessionToken", "mint_session_token", "HandsFreeBinding", "HandsFreeFactory", "register_hands_free",
 ]
 
 SCHEMA = None  # owns no tables
@@ -48,7 +48,7 @@ FUNCTIONS = [
     "has_consent", "handle_utterance", "transcribe", "synthesize", "voice_for", "placeholder_responder",
     "notice_text", "run_room", "livekit_entrypoint", "wav_duration_ms", "push_to_talk",
     "clip_from_wav", "max_turn_bytes", "transcribe_turn", "decide_speakable", "run_hands_free_room",
-    "mint_session_token",
+    "mint_session_token", "register_hands_free",
 ]
 
 # the most sensitive level a push-to-talk turn may run at (#61, D1): raising it is a reviewed one-line change,
@@ -229,6 +229,17 @@ class HandsFreeConfig(_PrivateModel):
     room_prefix: str = Field("rassed-dg-", min_length=1)  # the only rooms the worker joins
     max_utterance_s: float = Field(30.0, gt=0.5, le=55)  # an utterance is cut here
     end_silence_ms: int = Field(700, gt=0)  # this much silence ends an utterance
+
+
+class HandsFreeBinding(NamedTuple):
+    """How one hands-free room is answered: the responder, and what to tell it once the Director General is admitted
+    (the identity the signed token gave them: the actor of the briefing)."""
+
+    responder: "Responder"
+    on_admitted: Callable[[str], None]
+
+
+HandsFreeFactory = Callable[[], HandsFreeBinding]
 
 
 class VoiceSessionToken(_PrivateModel):
@@ -470,6 +481,12 @@ async def run_hands_free_room(room: "HandsFreeRoomPort", *, config: HandsFreeCon
     from modules.voice import hands_free
     await hands_free.run_hands_free_room(room, config=config, responder=responder, transcribe_task=transcribe_task,
                                          settings=settings, on_admitted=on_admitted)
+
+
+def register_hands_free(factory: HandsFreeFactory | None) -> None:
+    """Called by the composition root: how a `rassed-dg-` room is answered. Without it the worker refuses those rooms."""
+    from modules.voice import livekit_adapter
+    livekit_adapter.register_hands_free(factory)
 
 
 async def livekit_entrypoint(ctx) -> None:
