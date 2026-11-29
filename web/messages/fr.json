@@ -2326,6 +2326,16 @@
       "signed_out": "Déconnexion"
     }
   },
+  "rassed": {
+    "name": "Rassed, votre co-pilote",
+    "idle": "Marhba ! Déposez votre dossier, je vérifie sa conformité au cahier des charges.",
+    "thinking": "J’analyse votre dossier…",
+    "success": "Dossier conforme ✅ Vous pouvez le soumettre sur TUNEPS.",
+    "warning": "{count} pièce(s) manquante(s) ou non conforme(s) ⚠️ Voir le détail.",
+    "explaining": "Voici le texte qui s’applique 📖",
+    "minimize": "Réduire Rassed",
+    "open": "Ouvrir Rassed"
+  },
   "morning": {
     "title": "Point du matin",
     "subtitle": "Les alertes du jour, les lots devenus critiques et le lot le plus exposé, en une minute.",

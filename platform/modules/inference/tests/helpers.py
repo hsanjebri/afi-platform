@@ -4,9 +4,13 @@ from pathlib import Path
 import yaml
 
 
-def write_registry(tmp_path: Path, models: list[dict], tasks: list[dict], *, version: int = 1) -> Path:
+def write_registry(tmp_path: Path, models: list[dict], tasks: list[dict], *, version: int = 1,
+                   thresholds: dict | None = None) -> Path:
     path = Path(tmp_path) / "registry.yaml"
-    path.write_text(yaml.safe_dump({"version": version, "models": models, "tasks": tasks}), encoding="utf-8")
+    data = {"version": version, "models": models, "tasks": tasks}
+    if thresholds is not None:
+        data["thresholds"] = thresholds
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
     return path
 
 
