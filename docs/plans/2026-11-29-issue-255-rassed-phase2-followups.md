@@ -116,20 +116,25 @@ consistency tests are `platform/app/tests/test_access.py:72` (`test_policy_cover
 Expand, switch, contract, so every wave leaves the suite green:
 
 1. **Wave 1 adds** the safe shapes next to the old ones: per-contract shares and counts on the penalty chart,
-   (per Q1) percentage series on the budget chart, and a kernel helper for the Tunis date.
+   and a kernel helper for the Tunis date.
 2. **Wave 2 switches** every consumer to them: the brief, the web, plus the solver-status fix.
 3. **Wave 3 removes** the money fields and lands the proof tests on the route.
 
 Rules this plan guarantees, each with the test that fails if it is broken:
 
-- **R1 No contract money.** Neither the `/dashboard/rassed/phase-two` response (for every role allowed to
-  read it), nor the weekly brief's stored fields, nor its Word document, nor any log record emitted while
-  building them, carries a money figure of a single sample contract (contract value, payment, penalty due,
-  uncapped penalty, cap) under any key or in any string. Tests:
-  `app/tests/test_phase_two_confidentiality.py::test_no_money_key_for_any_role`,
-  `::test_no_contract_money_value_for_any_role`, `::test_building_phase_two_logs_no_money`,
-  `proc_drafts/tests/test_weekly_brief.py::test_fields_and_document_carry_no_contract_money`,
+- **R1 No per-contract penalty money.** Three things are checked, for every role allowed to read the route.
+  Tests: `app/tests/test_phase_two_confidentiality.py::test_no_money_key_for_any_role`,
+  `::test_penalty_series_carries_no_contract_money`, `::test_building_phase_two_logs_no_money`,
+  `proc_drafts/tests/test_weekly_brief.py::test_fields_and_document_carry_no_contract_penalty_money`,
   `::test_building_the_brief_logs_no_money`.
+  - **The penalty series** (`penalties` in the `/dashboard/rassed/phase-two` response) carries no money figure
+    of a single sample contract under any key or in any string: no contract value, payment, penalty due,
+    uncapped penalty or cap.
+  - **The rest of the response, the weekly brief's stored fields and its Word document** carry no penalty
+    due, uncapped penalty or cap of a single contract.
+  - **No log record** emitted while building the response or the brief carries any of those contract figures.
+  - Allowed: the budget chart's portfolio TND totals and monthly cumulative lines, as ruled on #77. The residual
+    they leave is recorded under Risks.
 - **R2 No model on these paths.** Building the phase 2 response and the weekly brief makes no inference call.
   Tests: `test_phase_two_confidentiality.py::test_phase_two_never_calls_a_model`,
   `test_weekly_brief.py::test_brief_never_calls_a_model` (every public function of
@@ -153,12 +158,13 @@ Rules this plan guarantees, each with the test that fails if it is broken:
 
 **Penalty chart after the change** (per contract): `ref`, `state`, `days_late`, `penalty_pct`,
 `uncapped_pct`, `cap_pct`, `capped`, `flags`. Chart level: `contracts` (copied from `exposure.contracts`, the
-figure the heading already uses), `capped_contracts`, `not_computable`, labels and heading unchanged. No TND
-anywhere, not even the portfolio total: one late contract plus its share would give back its value
-(`total / penalty_pct × 100`).
+figure the heading already uses), `capped_contracts`, `not_computable`, labels and heading unchanged. The
+penalty chart carries no TND, not even the penalty total, as the #77 ruling says (shares plus counts). One
+late contract plus its share would also give back its penalty.
 
-**Budget chart after the change** depends on **Q1** below. The plan is written for the recommended answer
-(B). Under answer A, the budget parts marked "(Q1-B)" are dropped.
+**Budget chart: unchanged.** Q1 was ruled Option A on 2026-11-29. The portfolio TND totals
+(`committed_total`, `paid_total`) and the monthly cumulative lines (`committed_cum`, `paid_cum`) stay as ruled
+on #77. The brief keeps `committed_total` and `paid_total`.
 
 Rejected: a runtime key-scrubber middleware. It would hide a regression instead of failing a test, and key
 names do not catch renamed fields; the value-walk test does.
@@ -175,8 +181,7 @@ run the listed paths.
 - **Module:** `platform/modules/insights`
 - **Depends on:** none
 - **Files:** `platform/modules/insights/contract.py`, `platform/modules/insights/dashboard_phase2.py`,
-  `platform/modules/insights/tests/test_dashboard_penalty_exposure.py`,
-  `platform/modules/insights/tests/test_dashboard_budget.py`
+  `platform/modules/insights/tests/test_dashboard_penalty_exposure.py`
 - **Change:**
   - `PenaltyBar`: add `penalty_pct: Decimal`, `uncapped_pct: Decimal`, `cap_pct: Decimal`. Keep `penalty`,
     `uncapped`, `cap` for now (U6 removes them).
@@ -185,12 +190,7 @@ run the listed paths.
   - `penalties_from`: a private `_pct(part: Decimal, whole: Decimal) -> Decimal` returning
     `(part * 100 / whole).quantize(Decimal("0.01"), ROUND_HALF_UP)`. A line whose
     `line.contract.amount_excl_vat` is `None` or `<= 0` gives no bar and increments `not_computable`.
-    `capped` stays `line.capped`. Heading logic unchanged.
-  - (Q1-B) `BudgetPoint`: add `committed_pct: Decimal`, `paid_pct: Decimal`, each the cumulative amount at
-    that month as a share of the committed total at `as_of`, same `_pct`. `BudgetSeries`: add
-    `contracts: int` (contracts on the curve, start `<= as_of`) and `paid_pct: int` (the integer already in the
-    heading params). When the committed total is zero, `points` is empty and the heading stays `budget.empty`
-    (no division). Keep the TND fields for now.
+    `capped` stays `line.capped`. Heading logic unchanged. `budget_from` is not touched.
 - **Tests (fail before, pass after):**
   - `test_dashboard_penalty_exposure.py::test_share_is_penalty_over_contract_value` (a contract of value V
     with penalty p gives `penalty_pct == p*100/V` to 0.01),
@@ -201,9 +201,7 @@ run the listed paths.
   - `::test_cap_boundary_days_49_50_51_shares` (reuse the existing day 49/50/51 fixtures: below, at, above the
     cap; at and above `penalty_pct == cap_pct`),
   - `::test_zero_value_contract_is_not_computable_no_division` and `::test_missing_value_is_not_computable`,
-  - `::test_contracts_count_copied_from_exposure`,
-  - (Q1-B) `test_dashboard_budget.py::test_series_is_share_of_committed_total` (last committed point = 100.00),
-    `::test_payment_on_as_of_counts_in_paid_share`, `::test_zero_committed_gives_empty_series_no_division`.
+  - `::test_contracts_count_copied_from_exposure`.
 - **Done when:** `pytest modules/insights/tests -q` green and `lint-imports` green.
 
 ### U2: kernel, the Africa/Tunis date
@@ -250,22 +248,20 @@ run the listed paths.
     (`synthesis.build_fields`, `rassed_phase_two`) from `as_of`. Copy `uncomputed_total` and `uncomputed`
     from `base`.
   - Replace `penalty_total` by `penalty_contracts` (= `charts.penalties.contracts`) and
-    `penalty_not_computable`; keep `penalty_capped_contracts`. (Q1-B) Replace `committed_total`,
-    `paid_total` by `budget_paid_pct` (int) and `budget_contracts`; keep `budget_undated`.
+    `penalty_not_computable`; keep `penalty_capped_contracts`. Keep `committed_total`, `paid_total` and
+    `budget_undated` unchanged (portfolio totals, ruled allowed).
   - `weekly_brief`: `at = service._now(now)`; `week_of = clock.tunis_date(at)`;
     `as_of = get_settings().as_of or week_of`. Add `uncomputed_total` to `DraftCalculation.output`.
   - `contract.py` `REQUIRED_FIELDS["weekly_brief"]`: add `uncomputed_total`, `uncomputed`,
-    `penalty_contracts`, `penalty_not_computable` (Q1-B: `budget_paid_pct`, `budget_contracts`); remove the
-    money keys.
+    `penalty_contracts`, `penalty_not_computable`; remove `penalty_total`.
   - `documents.py` `_weekly_brief`:
     - write "Aucun lot critique." only when `critical_total == 0 and uncomputed_total == 0`;
     - when `uncomputed_total` is positive, write the `_dg_synthesis` line ("Risque non calculable (données
       manquantes) : ..." with `_more`);
     - when a count is `None` or missing, write "—", never a reassuring sentence.
     - Penalties line: counts only, e.g. "Pénalités de retard (contrats d'exemple, simulé) : N contrat(s) en
-      retard, dont M au plafond ; K non calculable(s)."
-    - (Q1-B) Budget line: "payé : P % de l'engagé ; contrats sans date de démarrage : U." No `_money` call
-      remains in `_weekly_brief`.
+      retard, dont M au plafond ; K non calculable(s)." No `_money` call remains on the penalty line.
+    - The budget line (`documents.py:484-487`) is unchanged.
   - Test doubles: `World` in `test_weekly_brief.py` patches settings as `SimpleNamespace(as_of=AS_OF,
     today=...)`, passes an explicit aware `now`, and its fake `base` gains `uncomputed_total`/`uncomputed`. The
     job test pins the instant by monkeypatching `modules.proc_drafts.service._now` to a fixed aware Monday, so
@@ -278,9 +274,13 @@ run the listed paths.
       `now = 2030-07-07T22:30Z` gives `2030-07-01`.
     - `::test_as_of_unset_uses_the_tunis_date_for_facts`.
     - `::test_uncomputed_risks_are_copied`.
-    - `::test_fields_and_document_carry_no_contract_money`: value walk over the fields and the `build_docx`
-      text. The forbidden values are every non-zero `amount_excl_vat`, payment, `penalty`, `uncapped` and
-      `cap` of the sample contracts, read in the test from `proc_execution.contract`.
+    - `::test_fields_and_document_carry_no_contract_penalty_money`:
+      - a value walk over the fields and the `build_docx` text;
+      - the forbidden values are every non-zero per-contract `penalty`, `uncapped` and `cap` of the sample
+        contracts, read in the test from `proc_execution.contract.penalty_lines`;
+      - contract values and payments are not forbidden here, because the portfolio budget totals may equal
+        them when only one contract counts;
+      - there is no `penalty_total` key.
     - `::test_building_the_brief_logs_no_money` (`caplog` at DEBUG).
     - `::test_brief_never_calls_a_model`.
   - `test_documents.py`:
@@ -302,31 +302,28 @@ run the listed paths.
 - **Files:**
   - `web/lib/rassed-phase-two.ts`
   - `web/components/rassed/penalty-chart.tsx`
-  - `web/components/rassed/budget-chart.tsx` (Q1-B)
   - `web/messages/fr.json`, `web/messages/ar.json`
-  - `web/tests/penalty-chart.test.tsx`, `web/tests/budget-chart.test.tsx` (Q1-B), `web/tests/rassed-phase-two.test.ts`,
-    `web/tests/phase-two-fixture.ts`, `web/tests/phase-two-view.test.tsx` (only if the fixture change breaks it)
+  - `web/tests/penalty-chart.test.tsx`, `web/tests/rassed-phase-two.test.ts`, `web/tests/phase-two-fixture.ts`,
+    `web/tests/phase-two-view.test.tsx` (only if the fixture change breaks it)
 - **Size note:** this is more than five files, but they are one mechanical switch. All of them share the type
   file, the fixture and the catalogues, so splitting would only serialize them.
 - **Change:**
-  - Types and parsers read `penalty_pct`, `uncapped_pct`, `cap_pct`, `contracts`, `not_computable`, and
-    (Q1-B) `committed_pct`, `paid_pct`, `contracts`. They no longer require or read any TND field, and stay
-    strict on the new ones.
+  - Types and the penalties parser read `penalty_pct`, `uncapped_pct`, `cap_pct`, `contracts` and
+    `not_computable`. They no longer require or read `penalty`, `uncapped`, `cap` or the penalty `total`, and
+    stay strict on the new fields.
   - The penalty chart's y axis is "% de la valeur du contrat". The cap mark sits at `cap_pct` from the payload,
     never at a client constant. Replace `penalties.total` with a counts note ("{contracts} contrats en
     retard ; {not_computable} non calculables"), and replace `unitNote` and the column labels, in fr and ar.
-  - (Q1-B) The budget chart draws the two cumulative lines on a 0-100 % scale, with end labels in %, and
-    `unitNote` becomes "Part cumulée de l'engagé total, par mois, jusqu'à la date de situation."
+  - The budget chart, its parser and its messages are unchanged.
   - Sample badges unchanged.
 - **Tests:**
   - `penalty-chart.test.tsx`:
     - `::draws shares and the cap mark from the payload` (a fixture with `cap_pct` not equal to 5 puts the mark there),
-    - `::shows no TND amount` (rendered text has no "TND"),
+    - `::shows no TND amount` (the penalty chart's rendered text has no "TND"),
     - `::counts not computable contracts`.
-  - `rassed-phase-two.test.ts`: `::parser accepts a payload without money fields`,
+  - `rassed-phase-two.test.ts`: `::parser accepts penalties without money fields`,
     `::parser rejects a bar without penalty_pct`.
-  - (Q1-B) `budget-chart.test.tsx`: `::lines are shares and end at 100`.
-  - `dashboard-messages.test.ts` stays green (heading keys unchanged).
+  - `budget-chart.test.tsx` and `dashboard-messages.test.ts` stay green unchanged (regression only).
 - **Done when:** `npx vitest run` on the listed test files, and `npm run typecheck` (or the repo's `tsc`
   script), green in `web/`.
 
@@ -338,27 +335,30 @@ run the listed paths.
 - **Files:**
   - `platform/modules/insights/contract.py`, `platform/modules/insights/dashboard_phase2.py`
   - `platform/modules/insights/tests/test_dashboard_penalty_exposure.py`,
-    `platform/modules/insights/tests/test_dashboard_budget.py`,
     `platform/modules/insights/tests/test_dashboard_phase_two.py`
   - `platform/app/tests/test_api_rassed_phase2.py`, `platform/app/tests/test_phase_two_confidentiality.py` (new)
 - **Change:**
-  - Delete `PenaltyBar.penalty`, `uncapped`, `cap` and `PenaltyExposureChart.total`. (Q1-B) Delete
-    `BudgetPoint.committed_cum`, `paid_cum` and `BudgetSeries.committed_total`, `paid_total`.
+  - Delete `PenaltyBar.penalty`, `uncapped`, `cap` and `PenaltyExposureChart.total`. The budget models stay
+    unchanged.
   - Remove the code that fills them, and every test assertion on them. `test_api_rassed_phase2.py` asserts
-    shares and counts instead of amounts.
-  - The new test file has its own recursive key walker and value walker. It does not import from
-    `test_api_rassed_dashboard.py`, which stays unchanged per the ruling.
-- **Tests (new file, each runs for `director_general` and `finance`):**
-  - `test_no_money_key_for_any_role`: no key in `{amount, amount_tnd, amount_excl_vat, estimated_cost_kdt,
-    awardee, object, penalty, uncapped, cap, total, paid, remaining_to_pay, formula}`. With Q1-B, also no key
-    in `{committed_cum, paid_cum, committed_total, paid_total}`.
-  - `test_no_contract_money_value_for_any_role`:
-    - every string or number leaf that parses as a Decimal is compared with every non-zero contract value,
-      payment, penalty, uncapped penalty and cap of the sample contracts;
-    - those values are computed in the test from `proc_execution.contract.penalty_lines` and `list_contracts`;
-    - the dumped body contains no "TND".
-  - `test_building_phase_two_logs_no_money`: `caplog` at DEBUG on the root logger during the request; no
-    record's formatted message or args contains any of those values.
+    shares and counts instead of penalty amounts; its budget total assertions stay.
+  - The new test file extends the phase 1 `CONFIDENTIAL_KEYS` check to the phase 2 response:
+    - it declares `CONFIDENTIAL_KEYS` (the phase 1 set) plus `PER_CONTRACT_MONEY_KEYS`;
+    - it has its own recursive key walker and value walker;
+    - it does not import from `test_api_rassed_dashboard.py`, which stays unchanged per the #77 ruling.
+- **Tests (new file, each parametrized over every READ_TENDERS role):**
+  - `test_no_money_key_for_any_role`: no key anywhere in the body is in `CONFIDENTIAL_KEYS ∪ {amount_excl_vat,
+    penalty, uncapped, cap, paid, remaining_to_pay, formula}`. Under `penalties`, the key `total` is absent too.
+    The budget keys `committed_total`, `paid_total`, `committed_cum` and `paid_cum` are allowed (ruled
+    portfolio totals).
+  - `test_penalty_series_carries_no_contract_money`:
+    - under `penalties`, every string or number leaf that parses as a Decimal is compared with every non-zero
+      contract value, payment, penalty, uncapped penalty and cap of the sample contracts;
+    - in the whole body, no leaf equals a non-zero per-contract penalty, uncapped penalty or cap;
+    - the values are computed in the test from `proc_execution.contract.penalty_lines` and `list_contracts`.
+  - `test_building_phase_two_logs_no_money`: `caplog` at DEBUG on the root logger during the request. No
+    record's formatted message or args contains a contract value, payment, penalty, uncapped penalty, cap, or
+    the response's budget totals.
   - `test_phase_two_never_calls_a_model`: every public function defined in `modules.inference.contract` is
     patched to raise, and the request still returns 200.
   - On `0bc08ce` the first two fail, which proves the test is real.
@@ -404,7 +404,7 @@ From `web/`: `npx vitest run tests/penalty-chart.test.tsx tests/budget-chart.tes
 tests/phase-two-view.test.tsx tests/dashboard-messages.test.ts` and the typecheck. Full suites run in CI only.
 
 Manual or browser check: `/fr/rassed` and `/ar/rassed`. The penalty bars should be in %, the cap mark should
-be visible, and no TND figure should show in the phase 2 section.
+be visible, and no TND figure should show in the penalty chart. The budget chart keeps its TND totals.
 
 ## Edge cases
 
@@ -416,9 +416,8 @@ be visible, and no TND figure should show in the phase 2 section.
   maximum of the shares, never a fixed 100.
 - **Penalty chart counts.** With no late contract, `penalties.empty` keeps its heading and
   `not_computable` is 0. With every contract not computable, there are no bars and `not_computable == n`.
-- **Budget (Q1-B).**
-  - With a committed total of zero, there are no points, the heading is `budget.empty`, and nothing is divided.
-  - A payment dated on `as_of` counts; a payment the day after does not.
+- **Budget.** Unchanged. The existing tests in `test_dashboard_budget.py` keep the zero-committed and
+  payment-on-`as_of` boundaries.
 - **Solver.**
   - An unexpected status string is unavailable (R4 fails closed).
   - `FEASIBLE` is a timeout that still found a solution, so it stays computed.
@@ -432,7 +431,7 @@ be visible, and no TND figure should show in the phase 2 section.
     both dates, through the existing "(situation au …)" line and the week line.
 - **Drafts created before this change.**
   - A pending weekly draft stored before the change lacks the new required keys, so `_check_fields` would
-    reject an edit of its `observations`. It also still holds the old TND fields.
+    reject an edit of its `observations`. It also still holds the old `penalty_total`.
   - Accepted: the next Monday's draft replaces it. See the open questions.
 
 ## Project rules
@@ -488,48 +487,59 @@ be visible, and no TND figure should show in the phase 2 section.
 
 ## Risks and open questions
 
-- **BLOCKING Q1: is a portfolio money series allowed?** The #77 ruling allows budget "portfolio totals"
-  in TND. But the same response carries monthly cumulative TND lines, and their month-to-month step is a
-  single contract's value whenever only one contract starts in that month, or a single payment. With one
-  started contract, the totals themselves equal that contract's value. Choose:
-  - **B (recommended):** no TND anywhere in the phase 2 response or the brief. The budget lines become shares
-    of the committed total (0-100 %), plus the paid percentage and counts. Every "(Q1-B)" item applies.
-  - **A:** keep the ruling literally, with TND totals and TND cumulative lines, and accept the
-    differencing exposure on labelled sample data. Drop every "(Q1-B)" item. R1's value walk then excludes
-    contract values and payments, and keeps penalty, uncapped penalty and cap.
+- **Q1, resolved: Option A, ruled by the coordinator on 2026-11-29.**
+  - Per-contract penalty money goes: shares plus counts, and no penalty TND total.
+  - The budget portfolio TND totals and monthly cumulative lines stay, as ruled on #77.
+- **Accepted residual (recorded per the ruling).**
+  - With a single started contract, the portfolio committed total equals that contract's value.
+  - A monthly step of the cumulative lines equals one contract's value when only one contract starts that
+    month, and one payment's amount when only one payment falls in it.
+  - Accepted because the audience may see contract values. The guarantees of this plan are about logs, models,
+    and the per-contract penalty series.
+  - Factual note for the decision-maker: the route is served to every `READ_TENDERS` role
+    (`access.py:17`, `:122`), not only `director_general` and `finance`. The roles are
+    `procurement_officer`, `committee_secretariat`, `evaluation_member`, `technical`, `finance` and
+    `director_general`. The residual reaches all of them. Narrowing the route's access is not in this plan;
+    say so if it should be.
 - Non-blocking:
-  - Pending weekly drafts created before this change keep their old TND fields, and cannot have their
+  - Pending weekly drafts created before this change keep their old `penalty_total`, and cannot have their
     observations edited.
   - Assumption: there are none worth keeping. The next Monday creates a fresh one, and the decision-maker
     may reject the old ones.
   - Say so if an old draft must be migrated.
-- Non-blocking, follow-up issue suggested:
-  - `dg_synthesis` (`synthesis.py:240`) uses the same `get_settings().today()` and so has the same
-    frozen-date pattern.
-  - The execution routes and the assistant's `execution_status` tool expose per-contract penalty money, by
-    design, to `READ_TENDERS`. Neither is in #255's scope.
+- Follow-ups: see Out of scope (one issue to file).
 - Open blocker issues: none (#240 and #253 are merged).
 
 ## Verification
 
 1. Gates: the pytest and vitest commands above, `lint-imports`, and the web typecheck.
 2. Real path, with `docker compose up` and a `director_general` login:
-   - `/fr/rassed`: phase 2 penalty bars in %, the cap mark from the payload, a counts note, no TND.
+   - `/fr/rassed`: penalty bars in %, the cap mark from the payload, a counts note, no TND in the penalty
+     chart.
    - `/ar/rassed`: mirrored, all strings translated.
-   - `curl` the phase-two route as `finance`: the JSON has no money key.
+   - `curl` the phase-two route as `finance`: `penalties` has no money key; the budget totals are present.
 3. Brief:
    - `celery -A app.worker call proc_drafts.weekly_brief` with `AS_OF` pinned, then again with the clock moved
      a week: two drafts, two weeks, both stating the pinned facts date.
-   - Open the Word file: no TND figure in the brief, and the uncomputed lots line is present when risks are
-     missing.
+   - Open the Word file: the penalty line has counts only (the budget line keeps its totals), and the
+     uncomputed lots line is present when risks are missing.
 4. Regression signal after merge: `test_phase_two_confidentiality.py` going red, or a "TND" string
-   appearing in the phase 2 section.
+   appearing in the penalty chart.
 
 ## Out of scope
 
 - Item 4: done by PR #253.
-- Changing the execution penalty routes, the penalty letter, or the assistant tools.
+- **Follow-up issue to file** (by the dispatching session, after this plan). It covers:
+  - three paths that carry per-contract money and were found during exploration:
+    - `GET /execution/penalties` and `GET /execution/exposure` (`access.py:~110`, `READ_TENDERS` +
+      `legal_admin`);
+    - the penalty-letter draft (`proc_drafts/documents.py:129-135`, which prints the contract amount, cap and
+      penalty);
+    - the `proc_assistant` `execution_status` tool (`proc_assistant/tools.py:646-680`), which formats a
+      per-contract penalty into agent facts that may reach a model through `modules/agent/graph.py`;
+  - `dg_synthesis`'s frozen date (`proc_drafts/synthesis.py:240`, `get_settings().today()`), the same
+    pattern as item 3.
 - An Arabic weekly brief.
 - Refactoring the private Tunis helpers in other modules.
-- `dg_synthesis` date handling.
+- Narrowing the phase 2 route's access.
 - Sending the brief (BF18).
