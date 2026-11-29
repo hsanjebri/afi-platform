@@ -140,7 +140,11 @@ def test_saturation_live_busy_falls_to_next_model(make):
     held.release()
     assert result.usage.model == "ollama.b" and result.usage.fallback_used is True
     wait_until(lambda: len(rt.test_sink.rows) >= 2)
-    assert [(r.model, r.error_kind) for r in rows(rt, outcome="failed")] == [("fake.a", "busy")]
+    # main's meter convention (#23): a refusal by either limiter is a `busy` row (nothing sent, no tokens,
+    # no cost), not a failure
+    assert [(r.model, r.error_kind, r.attempt, r.cost_usd) for r in rows(rt, outcome="busy")] == [
+        ("fake.a", "busy", 0, 0.0)]
+    assert rows(rt, outcome="failed") == []
     assert rt.test_adapter.calls == []  # busy: the full backend was never called
 
 
