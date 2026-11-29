@@ -4,15 +4,16 @@ import { describe, expect, it } from "vitest";
 
 import { RankedLots } from "@/components/dalila/ranked-lots";
 import { TagChips } from "@/components/dalila/tag-chip";
-import type { AppLocale } from "@/i18n/routing";
 import type { RankedLot, Tag } from "@/lib/dalila-conversation";
 import { intlLocale } from "@/lib/format";
 import ar from "@/messages/ar.json";
 import fr from "@/messages/fr.json";
 
+type TestLocale = "fr" | "ar";
+
 const catalogues = { fr, ar } as const;
 
-function translator(locale: AppLocale) {
+function translator(locale: TestLocale) {
   return createTranslator({
     locale: intlLocale(locale),
     messages: catalogues[locale].dalila.conversation as never,
@@ -32,7 +33,7 @@ const LOT = (rank: number, lotId: number, area: number | null = 5000): RankedLot
 
 const THREE = [LOT(1, 1002), LOT(2, 1004), LOT(3, 1003)];
 
-function render(locale: AppLocale, parts: { ranked?: RankedLot[]; candidates?: number | null; tags?: Tag[] }) {
+function render(locale: TestLocale, parts: { ranked?: RankedLot[]; candidates?: number | null; tags?: Tag[] }) {
   const t = translator(locale);
   const body = renderToStaticMarkup(
     <div>

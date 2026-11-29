@@ -3,14 +3,13 @@ import { describe, expect, it } from "vitest";
 
 import { datumTexts, rowCellsFromHtml } from "@/components/rassed/data-table";
 import { PenaltyChart } from "@/components/rassed/penalty-chart";
-import type { AppLocale } from "@/i18n/routing";
 import fr from "@/messages/fr.json";
 import type { PenaltyExposure } from "@/lib/rassed-phase-two";
 
 import { charts } from "./phase-two-fixture";
 import { translatorFor } from "./phase-two-render";
 
-const render = (chart: PenaltyExposure, locale: AppLocale = "fr") =>
+const render = (chart: PenaltyExposure, locale: "fr" | "ar" = "fr") =>
   renderToStaticMarkup(<PenaltyChart chart={chart} locale={locale} t={translatorFor(locale)} />);
 
 const chart = () => charts().penalties;

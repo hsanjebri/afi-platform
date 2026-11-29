@@ -10,7 +10,6 @@ vi.mock("@/app/[locale]/(dalila)/dalila/actions", () => ({
 
 import { Conversation } from "@/components/dalila/conversation";
 import { resumeKept } from "@/components/dalila/resume";
-import type { AppLocale } from "@/i18n/routing";
 import {
   CONVERSATION_STORAGE_KEY,
   DEVICE_STORAGE_KEY,
@@ -47,7 +46,7 @@ function storage(initial: Record<string, string> = {}) {
   };
 }
 
-function render(locale: AppLocale): string {
+function render(locale: "fr" | "ar"): string {
   return renderToStaticMarkup(
     <NextIntlClientProvider locale={intlLocale(locale)} messages={catalogues[locale] as never}>
       <Conversation locale={locale} />
