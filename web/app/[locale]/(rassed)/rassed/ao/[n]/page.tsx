@@ -292,7 +292,7 @@ export default async function TenderFile({ params, searchParams }: PageProps<"/[
         ) : (
           <ul className="tfile-alerts">
             {alerts.map((a) => (
-              <li key={`${a.lot_id}-${a.milestone}`} className={`level-${a.level}`}>
+              <li key={`${a.lot_id}-${a.milestone}-${a.trigger_entry ?? ""}`} className={`level-${a.level}`}>
                 <span className="tfile-alert-level">{t(`level.${a.level}`)}</span>
                 <span>
                   {lotNumber(a.lot_id) === null ? t("dashboard.tender", { n: a.n }) : t("dashboard.tenderLot", { n: a.n, lot: lotNumber(a.lot_id) ?? 0 })}
