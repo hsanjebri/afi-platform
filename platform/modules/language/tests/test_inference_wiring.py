@@ -21,6 +21,12 @@ TIMEOUT_S = 60
 UNREACHABLE_DATABASE_URL = "postgresql+psycopg://afi@/afi?host=/nonexistent-afi-test/no-postgres"
 UNREACHABLE_REDIS_URL = "unix:///nonexistent-afi-test/no-redis.sock"
 _BREAKER_PIN = "600"  # the store breaker must not close between two calls of one script on a slow machine
+# The first call of a process builds inference's runtime lazily, and that build counts against the language module's
+# own budget. The scripts run with budgets far above any machine's speed, so a loaded or slow runner can never turn
+# an expected status into "timeout". These tests assert statuses, never time.
+_BUDGETS = (
+    "from modules.language import inference_port as _port\n"
+    "_port.DETECT_BUDGET_S = _port.REFINE_BUDGET_S = _port.REWRITE_BUDGET_S = 120.0\n")
 
 _MODELS = """version: 1
 models:
@@ -109,7 +115,7 @@ def _run(tmp_path: Path, model: str, level: str | None, reply: str = AMOUNT_REPL
         "EVENTS_TRANSPORT": "memory", "AUDIT_STORE": "memory",
     })
     pinned_fields = sorted(k.removeprefix("INFERENCE_").lower() for k in pins)
-    prefix = f"LEVEL = {level!r}\nREPLY = {reply!r}\nPINNED_FIELDS = {pinned_fields!r}\n"
+    prefix = _BUDGETS + f"LEVEL = {level!r}\nREPLY = {reply!r}\nPINNED_FIELDS = {pinned_fields!r}\n"
     proc = subprocess.run([sys.executable, "-c", prefix + script], cwd=PLATFORM, env=env, capture_output=True,
                           text=True, timeout=TIMEOUT_S)
     assert proc.returncode == 0, proc.stderr[-500:]
@@ -227,3 +233,30 @@ def test_internal_model_with_unlabelled_text_is_blocked(tmp_path):
 def test_conversion_baseline_without_model(tmp_path):
     out = _run(tmp_path, "fake.off", "internal")["refine"]
     assert out["converted"] > 0 and out["refined"] is False
+
+
+_EVALUATE_SCRIPT = r"""
+import json
+from modules.language import contract as c
+
+out = {}
+items = [c.LabelledText(text="mkdj qsdf wxcv rtyu", variety="fr"),
+         c.LabelledText(text="wxcv rtyu mkdj qsdf", variety="fr")]
+report = c.evaluate_detection(items, use_model=True, level=LEVEL)
+out["counts"] = report.model_status_counts
+out["policy"] = report.policy
+""" + _TAIL
+
+
+def test_unlabelled_level_is_blocked_and_counted(tmp_path):
+    # no level means confidential and the only model is cleared to internal: both consults are refused by the
+    # real gate, and the report says so instead of passing for a model measurement
+    out = _run(tmp_path, "fake.int", None, script=_EVALUATE_SCRIPT)
+    assert out["counts"] == {"blocked": 2}
+
+
+def test_public_level_reaches_the_model(tmp_path):
+    out = _run(tmp_path, "fake.int", "public", script=_EVALUATE_SCRIPT)
+    assert out["counts"] and "blocked" not in out["counts"]
+    assert set(out["counts"]) <= {"used", "rejected", "overruled", "not_trusted"}
+    assert sum(out["counts"].values()) == 2

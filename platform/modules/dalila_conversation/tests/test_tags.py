@@ -59,3 +59,11 @@ def test_model_cannot_emit_tag_syntax():
     assert "char_not_allowed" in alphabet_problems("Le lot [[LOT:1]] correspond.")
     with pytest.raises(ValidationError):
         DialogueState.model_validate({"step": "ranked", "tags": [{"kind": "LOT", "ref": 1}]})
+
+
+def test_lot_number_longer_than_a_label_gives_no_label():
+    long = view(2001).model_copy(update={"lot_number": "L" * 40})
+    built = tags.for_reply(DialogueState(step="ranked"), [long])
+    assert [(tag.kind, tag.ref, tag.label) for tag in built] == [("LOT", 2001, None), ("PDF", 2001, None)]
+    edge = view(2002).model_copy(update={"lot_number": " " + "L" * 32 + " "})
+    assert [tag.label for tag in tags.for_reply(DialogueState(step="ranked"), [edge])] == ["L" * 32] * 2

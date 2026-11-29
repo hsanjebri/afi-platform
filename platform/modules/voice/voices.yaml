@@ -4,9 +4,11 @@ voices:
   fr:
     locale: fr-FR
     voice: fr-FR-DeniseNeural
+    provider_voices: {openai: coral}    # placeholders to confirm by a person (#241)
   ar:
     locale: ar-SA
     voice: ar-SA-ZariyahNeural
+    provider_voices: {openai: sage}     # placeholders to confirm by a person (#241)
   aeb:
     locale: ar-TN
     voice: ar-TN-ReemNeural
@@ -14,6 +16,7 @@ voices:
   en:
     locale: en-US
     voice: en-US-JennyNeural
+    provider_voices: {openai: alloy}    # placeholders to confirm by a person (#241)
 products:                 # per-product overrides of the table above; a language absent here keeps the shared voice
   rassed:                 # an override replaces the whole choice, provider_voices included
     aeb:
@@ -28,3 +31,4 @@ products:                 # per-product overrides of the table above; a language
     ar:                   # Dalila's Arabic replies are read by the Tunisian voice too (#34); no Tapra fallback
       locale: ar-TN       # for written Arabic: Tapra's voices are for derja only (#197)
       voice: ar-TN-ReemNeural
+      provider_voices: {openai: sage}   # the override replaces the whole choice, so repeat it (#241)

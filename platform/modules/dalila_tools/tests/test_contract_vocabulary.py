@@ -34,7 +34,8 @@ def test_returned_values_are_copies():
 
 
 def test_incentive_sectors_copy_in_file_order():
-    cat = Catalogue(status="to_confirm", sectors=["textile", "agro", "industrie"])
+    cat = Catalogue(status="to_confirm", sectors=["textile", "agro", "industrie"],
+                    sector_labels={s: {"fr": s, "ar": s} for s in ("textile", "agro", "industrie")})
     with catalogue.use_catalogue(cat, ConfigRef(file="config/catalogue.yaml", digest="d", status="to_confirm")):
         sectors = contract.incentive_sectors()
         cat.sectors.append("later")

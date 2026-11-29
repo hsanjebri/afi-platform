@@ -1,14 +1,16 @@
-"""proc_contracts public contract: tender lots, annual plan items, life-cycle events, alerts."""
+"""proc_contracts public contract: tender lots, annual plan items, life-cycle events, the nine-phase contract
+record, alerts."""
 from collections.abc import Sequence
 from datetime import date, datetime
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any, Literal, Protocol
+from typing import TYPE_CHECKING, Annotated, Any, Literal, Protocol, Union
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from kernel.health import ModuleHealth
 from modules.audit.contract import ActorKind
 from modules.identity.contract import SessionRef
+from modules.proc_rules.contract import IntegrityEvidence
 
 if TYPE_CHECKING:
     from modules.proc_contracts.notify import Notifier
@@ -147,12 +149,14 @@ class ReplaceReport(BaseModel):
     reapplied_steps: int = 0         # recorded step dates put back on the imported lots
     conflicts: list[StepConflict] = []
     orphan_events: list[str] = []    # lots with recorded steps that are absent from the import
+    orphan_entries: list[str] = []   # lots with contract record entries (#56) that are absent from the import
 
 
 def replace_all(lots: list[TenderLot], plan: list[PlanItem]) -> ReplaceReport:
     """Replace every lot and plan item in the database. Step dates recorded by people (life-cycle
     events) are put back on the imported lots first: a recorded date wins over the file, and every
-    difference is reported. The events themselves are never deleted (#65)."""
+    difference is reported. The events themselves are never deleted (#65), nor are the contract record entries
+    (#56): a lot that disappears or shifts is reported and its entries stay."""
     from modules.proc_contracts import service
     return service.replace_all(lots, plan)
 
@@ -206,6 +210,213 @@ def record_event(event: LifecycleEvent, *, session: SessionRef | None = None,
 def list_events(lot_id: str | None = None) -> list[RecordedEvent]:
     from modules.proc_contracts import service
     return service.list_events(lot_id)
+
+
+# ---- the nine-phase contract record (#56): from the plan line to final settlement ------------
+# Everything here records a fact that already happened; nothing is approved, paid, released, sent or signed.
+Phase = Literal["planning", "bids", "committee_sessions", "contract", "service_orders",
+                "payment_statements", "amendments", "acceptances", "guarantees"]
+PHASES: tuple[Phase, ...] = ("planning", "bids", "committee_sessions", "contract", "service_orders",
+                             "payment_statements", "amendments", "acceptances", "guarantees")  # to_confirm: D6
+OPTIONAL_PHASES: frozenset[Phase] = frozenset({"amendments"})   # a contract with no amendment is complete
+ContractStage = Literal["not_planned", "planned", "tendering", "awarded", "signed", "in_execution",
+                        "provisionally_accepted", "finally_accepted", "settled"]
+EntryLabel = Literal["recorded", "simulé"]
+Money = Annotated[Decimal, Field(max_digits=18, decimal_places=3)]   # TND: three decimals, never a float
+NOTE_MAX = 500
+
+
+class EntryRejected(ValueError):
+    """The entry breaks a rule (not confirmed, future date, unknown lot, duplicate...). Nothing was written."""
+
+
+class _EntryBase(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    lot_id: str
+    on: date
+    recorded_by: str                 # the person who records
+    confirmed: bool = False          # must be True: records a fact, decides nothing (BF18)
+    correction: bool = False         # True to replace an entry already recorded (note required)
+    corrects: int | None = None      # id of the entry replaced; required with correction=True
+    note: str | None = None
+    label: EntryLabel = "recorded"   # "simulé" only for labelled sample data, never from the HTTP route
+
+
+class BidReceived(_EntryBase):
+    kind: Literal["bid"] = "bid"
+    bidder: str
+    amount_excl_vat: Money = Field(gt=0)
+
+
+class CommitteeSessionEntry(_EntryBase):
+    kind: Literal["committee_session"] = "committee_session"
+    body: Literal["opening", "evaluation", "purchasing_commission", "markets_commission", "board"]
+    number: str | None = None
+    opinion: Literal["favourable", "unfavourable", "reserved"] | None = None
+
+
+class ServiceOrder(_EntryBase):
+    kind: Literal["service_order"] = "service_order"
+    order: Literal["start", "stop", "resume"]
+    number: str | None = None
+
+
+class PaymentStatement(_EntryBase):
+    kind: Literal["payment_statement"] = "payment_statement"
+    statement: Literal["advance", "interim", "final"]
+    number: int = Field(ge=1)
+    amount_excl_vat: Money = Field(gt=0)
+
+
+class Amendment(_EntryBase):
+    kind: Literal["amendment"] = "amendment"
+    number: int = Field(ge=1)
+    amount_delta: Money = Decimal("0")      # may be negative
+    days_delta: int = 0                     # may be negative
+
+
+class Acceptance(_EntryBase):
+    kind: Literal["acceptance"] = "acceptance"
+    acceptance: Literal["provisional", "final"]
+    with_reserves: bool = False
+
+
+class GuaranteeLodged(_EntryBase):
+    kind: Literal["guarantee"] = "guarantee"
+    guarantee: Literal["bid", "performance", "retention", "advance"]
+    amount: Money = Field(gt=0)
+    reference: str | None = None
+
+
+class GuaranteeReleased(_EntryBase):
+    """The accountant released a guarantee: recorded after the fact, never ordered from here."""
+    kind: Literal["guarantee_release"] = "guarantee_release"
+    of_entry: int                            # id of the GuaranteeLodged entry
+
+
+ExecutionEventName = Literal[
+    "delivery", "statement_accepted", "payment_refused", "file_regularized", "payment_ordered",
+    "payment_order_received", "payment_made", "settlement_received", "settlement_reviewed"]
+
+
+class ExecutionEvent(_EntryBase):
+    """A step of the payment chain or of the final settlement, recorded after it happened. It states a fact
+    (delivery made, statement accepted, payment ordered or made...) and orders, pays and notifies nothing."""
+    kind: Literal["execution_event"] = "execution_event"
+    event: ExecutionEventName
+    of_entry: int | None = None              # the statement (or acceptance) the event concerns, when it has one
+
+
+RecordEntry = Annotated[Union[BidReceived, CommitteeSessionEntry, ServiceOrder, PaymentStatement, Amendment,
+                              Acceptance, GuaranteeLodged, GuaranteeReleased, ExecutionEvent],
+                        Field(discriminator="kind")]
+
+
+class RecordedEntry(BaseModel):
+    id: int | None = None
+    entry: RecordEntry
+    n: int                                   # tender number when recorded (D5)
+    lot_label: str | None                    # lot label as written by AFI when recorded (D5)
+    phase: Phase
+    trigger: str | None                      # rules_draft.yaml trigger name (#76); None when none
+    recorded_at: datetime
+    superseded_by: int | None = None         # filled on read, never stored
+    flags: list[str] = []
+
+
+class PhaseStatus(BaseModel):
+    phase: Phase
+    covered: bool
+    source: Literal["plan_link", "import", "recorded", "none"]
+    entries: int                             # current entries of this phase
+
+
+class PlanLine(BaseModel):
+    plan_n: int | None
+    status: Literal["confirmed", "proposed", "unmatched"]
+    object: str | None = None
+
+
+ExecutionDeadlineState = Literal["open", "overdue", "lapsed", "met", "met_late"]
+
+
+class ExecutionDeadline(BaseModel):
+    """A deadline of articles 101 to 104 started by a recorded entry. Computed on read from the catalogue, never
+    stored; dates, ids and rule fields only. Information: it orders, pays and notifies nothing."""
+    rule_id: str
+    trigger: str                      # catalogue trigger name that started it
+    trigger_entry: int                # id of the entry (or fallback order event) that started it
+    about_entry: int                  # the statement or acceptance the chain concerns (the root)
+    started_on: date
+    due: date | None
+    days_left: int | None             # while not met, else None
+    state: ExecutionDeadlineState
+    closed_by: int | None = None
+    closed_on: date | None = None
+    obligation: Literal["act", "window"]
+    kind: Literal["legal", "contractual", "internal", "recommendation"]
+    rule_status: Literal["active", "to_confirm", "inactive"]
+    source: str
+    article: str | None = None        # only when proc_rules reads the rule active
+    version: str | None = None
+    flags: list[str] = []
+    simulated: bool = False
+
+
+class ContractRecord(BaseModel):
+    lot_id: str
+    n: int
+    plan_line: PlanLine
+    stage: ContractStage
+    phases: list[PhaseStatus]               # the nine, in PHASES order
+    missing_phases: list[Phase]             # not covered, optional ones excluded, up to the stage reached
+    timeline: list[RecordedEntry]           # current entries (corrected ones left out), by date then id
+    lifecycle: list[RecordedEvent]          # the steps already recorded (signature included)
+    original_amount: Decimal | None         # amount_tnd of the lot, to the millime
+    current_amount: Decimal | None          # original + amendments
+    total_paid: Decimal                     # sum of the statements
+    contract_days: int | None
+    current_days: int | None                # contract_days + amendments
+    outstanding_guarantees: Decimal         # lodged and not released
+    flags: list[str]
+    simulated: bool                         # True as soon as one entry is « simulé »
+    deadlines: list[ExecutionDeadline] = []  # computed on read from the entries, never stored
+
+
+# rules_draft.yaml trigger each entry starts. The final statement starts none: it is the final settlement that
+# art. 104 asks for after the final acceptance, so it closes a deadline instead of opening one.
+ENTRY_TRIGGERS: dict[tuple[str, str | None], str] = {
+    ("payment_statement", "interim"): "provisional_statement_received",
+    ("acceptance", "provisional"): "acceptance",
+    ("acceptance", "final"): "final_acceptance",
+    ("execution_event", "delivery"): "delivery",
+    ("execution_event", "statement_accepted"): "rights_established_or_file_regularized",
+    ("execution_event", "file_regularized"): "rights_established_or_file_regularized",
+    ("execution_event", "payment_order_received"): "payment_order_received",
+    ("execution_event", "settlement_received"): "all_documents_received_by_commission",
+}
+
+
+def record_entry(entry: RecordEntry, *, session: SessionRef | None = None,
+                 actor_kind: ActorKind = "user") -> RecordedEntry:
+    """Record a completed fact of the contract (bid received, session held, statement received...).
+    Append-only and audited; nothing is sent and nothing is approved. Raises EntryRejected or ReadOnlyStore."""
+    from modules.proc_contracts import service
+    return service.record_entry(entry, session=session, actor_kind=actor_kind)
+
+
+def list_entries(lot_id: str | None = None) -> list[RecordedEntry]:
+    """Every entry, oldest first, corrected ones included (`superseded_by` says which)."""
+    from modules.proc_contracts import service
+    return service.list_entries(lot_id)
+
+
+def contract_record(lot_id: str, as_of: date | None = None) -> ContractRecord:
+    """The full record of one lot, from its plan line to final settlement, as known on `as_of`.
+    Read-only. Raises EntryRejected("lot inconnu") when the lot does not exist."""
+    from modules.proc_contracts import service
+    return service.contract_record(lot_id, as_of)
 
 
 # ---- tender location: zone, governorate, directorate (#51) -----------------
@@ -436,6 +647,8 @@ def plan_link_history(n: int) -> list[PlanLinkDecision]:
 # ---- alerts (J-milestones of offer validity, legal deadlines) ---------------
 AlertLevel = Literal["reminder", "due", "overdue", "escalation"]   # catalogue alert_levels
 SEVERITY: dict[str, int] = {"escalation": 0, "overdue": 1, "due": 2, "reminder": 3}
+AlertFamily = Literal["deadline", "integrity"]   # integrity: signals to review, never an accusation
+INTEGRITY_READERS = frozenset({"procurement_officer", "director_general"})   # the roles that may read integrity rows
 
 
 class LegalReference(BaseModel):
@@ -454,7 +667,7 @@ class Alert(BaseModel):
     lot_id: str
     n: int
     lot_label: str                   # "AO 11, lot 2"
-    milestone: str                   # j60 | j120_minus_45 | j90 | j120 | control_commission_opinion
+    milestone: str                   # j60 | j120_minus_45 | j90 | j120 | control_commission_opinion | a rule id of art. 101 to 104
     due: date
     days_left: int
     level: AlertLevel
@@ -465,7 +678,16 @@ class Alert(BaseModel):
     audience: list[str]              # roles to inform (identity roles)
     message: str                     # French, for the screens
     flags: list[str] = []
-    legal_reference: LegalReference | None = None   # J120 alert only, and only when cited
+    trigger_entry: int | None = None   # entry that started an execution deadline; None for tender milestones
+    legal_reference: LegalReference | None = None   # J120 alert, or an execution alert whose rule is confirmed (article and version)
+    family: AlertFamily = "deadline"
+    evidence: IntegrityEvidence | None = None       # integrity alert only: rule inputs and threshold, no name
+
+
+def alert_key(alert: Alert) -> str:
+    """The stored identity of an alert. Consumers use this and never rebuild the key."""
+    from modules.proc_contracts import service
+    return service.alert_key(alert)
 
 
 def list_alerts(as_of: date | None = None, levels: list[AlertLevel] | None = None,
@@ -478,7 +700,7 @@ def list_alerts(as_of: date | None = None, levels: list[AlertLevel] | None = Non
 # ---- stored alerts: status and history (#47, #66) ---------------------------
 AlertStatus = Literal["new", "acknowledged", "resolved"]
 AlertAction = Literal["raised", "level_changed", "seen_again", "acknowledged", "resolved",
-                      "notified", "notify_failed"]   # history column: free text, 16 characters at most
+                      "notified", "notify_failed", "evidence_changed"]   # history column: free text, 16 characters at most
 
 
 class AlertNotFound(LookupError):
@@ -490,9 +712,10 @@ class AlertRejected(ValueError):
 
 
 class StoredAlert(BaseModel):
-    """One row per (lot, milestone): the level moves inside the row, every change is in the history."""
+    """One row per (subject, milestone), a lot or a plan line: the level moves inside the row, every change is in
+    the history. `family` tells a deadline row from an integrity signal."""
     id: int | None = None
-    alert_key: str                   # "<lot_id>:<milestone>", stable across level changes
+    alert_key: str                   # "<lot_id>:<milestone>[:e<entry>]", stable across level changes
     lot_id: str
     n: int
     milestone: str
@@ -507,6 +730,8 @@ class StoredAlert(BaseModel):
     audience: list[str]              # identity roles to inform; nothing is sent from here
     flags: list[str] = []
     legal_reference: LegalReference | None = None
+    family: AlertFamily = "deadline"
+    evidence: IntegrityEvidence | None = None
     status: AlertStatus
     first_raised_at: datetime
     last_seen_at: datetime
@@ -525,7 +750,7 @@ class AlertHistoryEntry(BaseModel):
 class AlertChange(BaseModel):
     """One stored alert the day's sync raised or moved to a new level: what a morning message is about."""
     alert: StoredAlert
-    action: Literal["raised", "level_changed"]
+    action: Literal["raised", "level_changed", "evidence_changed"]
     at: datetime
 
 
@@ -537,8 +762,32 @@ class AlertSyncReport(BaseModel):
     seen_again: int                  # resolved alerts that became active again
     resolved: int
     unchanged: int
-    published: int                   # proc_contracts.alert_raised events sent on the bus
+    published: int                   # proc_contracts.alert_raised events sent on the bus (deadline rows only)
     by_level: dict[str, int]
+    integrity_active: int = 0        # integrity signals active on as_of
+    integrity_error: str | None = None   # class name of the failure that left the integrity rows untouched
+
+
+class IntegrityCoverage(BaseModel):
+    """What one integrity rule could evaluate today: counts only, never a list of subjects."""
+    rule_id: str
+    kind: Literal["legal", "contractual", "internal", "recommendation"]
+    status: Literal["active", "to_confirm", "inactive"]
+    evaluated: int
+    signals: int
+    not_evaluated: dict[str, int] = {}   # reason -> number of subjects
+
+
+class IntegrityRun(BaseModel):
+    alerts: list[Alert]
+    coverage: list[IntegrityCoverage]
+
+
+class IntegrityView(BaseModel):
+    """Stored integrity rows (unresolved first) and the coverage computed now. Read only, internal."""
+    alerts: list[StoredAlert]
+    coverage: list[IntegrityCoverage]
+    as_of: date
 
 
 class AuditRepairReport(BaseModel):
@@ -559,6 +808,21 @@ def sync_alerts(as_of: date | None = None) -> AlertSyncReport:
     and level changes. Nothing is sent to people (BF18). Raises ReadOnlyStore on the JSON store."""
     from modules.proc_contracts import service
     return service.sync_alerts(as_of)
+
+
+def integrity_alerts(as_of: date | None = None) -> IntegrityView:
+    """The stored integrity signals (unresolved first, then those resolved in the last 30 days) and, per integrity
+    rule, what could and could not be evaluated today (counts only). Read only, decides nothing, never sent to a
+    model. A signal is something for a person to review, not an accusation."""
+    from modules.proc_contracts import service
+    return service.integrity_view(as_of)
+
+
+def alert_family(alert_id: int) -> AlertFamily:
+    """The family of one stored alert ("deadline" or "integrity"). Read only, never sent to a model.
+    Raises AlertNotFound."""
+    from modules.proc_contracts import service
+    return service.alert_family(alert_id)
 
 
 # ---- notifications to AFI staff (#47): internal information, decides nothing (BF18) -------
@@ -622,17 +886,18 @@ def notify_test(role: str) -> NotifyTestResult:
 
 
 def list_stored_alerts(status: AlertStatus | None = None, level: AlertLevel | None = None,
-                       n: int | None = None) -> list[StoredAlert]:
-    """Stored alerts, unresolved and most severe first."""
+                       n: int | None = None, family: AlertFamily = "deadline") -> list[StoredAlert]:
+    """Stored alerts of one family (deadline unless asked), unresolved and most severe first."""
     from modules.proc_contracts import service
-    return service.list_stored_alerts(status, level, n)
+    return service.list_stored_alerts(status, level, n, family=family)
 
 
-def alerts_changed_on(as_of: date) -> list[AlertChange]:
-    """Unresolved stored alerts whose day's sync wrote a system `raised` or `level_changed` row dated `as_of`:
-    the latest row per alert, most severe first, then due date, then lot id."""
+def alerts_changed_on(as_of: date, family: AlertFamily = "deadline") -> list[AlertChange]:
+    """Unresolved stored alerts of one family (deadline unless asked) whose day's sync wrote a system `raised`,
+    `level_changed` or `evidence_changed` row dated `as_of`: the latest row per alert, most severe first,
+    then due date, then lot id."""
     from modules.proc_contracts import service
-    return service.alerts_changed_on(as_of)
+    return service.alerts_changed_on(as_of, family=family)
 
 
 def get_alert_history(alert_id: int) -> list[AlertHistoryEntry]:

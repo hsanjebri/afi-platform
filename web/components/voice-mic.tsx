@@ -3,9 +3,10 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { ConsoleIcon } from "./console-icons";
-import type { VoiceTransport } from "./voice-dock";
+import type { VoiceTransport } from "@/lib/voice-transport";
+import { VOICE_CONSENT_KEY, grantVoiceConsent, hasVoiceConsent } from "@/lib/voice-consent";
 
-export const VOICE_CONSENT_KEY = "afi_voice_consent";
+export { VOICE_CONSENT_KEY };
 
 type Phase = "idle" | "consent" | "listening" | "thinking" | "not_wired" | "empty";
 
@@ -29,7 +30,7 @@ export function VoiceMic({
   const holding = useRef(false);
 
   useEffect(() => {
-    setConsent(sessionStorage.getItem(VOICE_CONSENT_KEY) === "granted");
+    setConsent(hasVoiceConsent(sessionStorage));
   }, []);
 
   useEffect(() => {
@@ -39,7 +40,7 @@ export function VoiceMic({
   }, [phase]);
 
   function accept() {
-    sessionStorage.setItem(VOICE_CONSENT_KEY, "granted");
+    grantVoiceConsent(sessionStorage);
     setConsent(true);
     setPhase("idle");
   }

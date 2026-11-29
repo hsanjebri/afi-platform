@@ -29,13 +29,14 @@ def _cited(facts: Sequence[Fact]) -> list[Fact]:
 
 
 def gate_problems(final_text: str, reply: AgentReply, ranking: RankingResult,
-                  agent_ranking: RankingResult | None) -> list[str]:
+                  agent_ranking: RankingResult | None, language: str | None = None) -> list[str]:
     """Sorted unique problems of a model-written introduction; empty when it may be sent.
 
     `ranking` is the one code computed first and `agent_ranking` the one the agent reported (`None` when the agent
-    did not reach the tool). A missing or different agent ranking is `ranked_mismatch`.
+    did not reach the tool). A missing or different agent ranking is `ranked_mismatch`. `language` is the reply
+    language: German and Turkish number words are read for `de`/`tr` only.
     """
-    problems = {p for p in grounding_problems(final_text, reply.facts) if p not in IGNORED_GROUNDING}
+    problems = {p for p in grounding_problems(final_text, reply.facts, language) if p not in IGNORED_GROUNDING}
     facts = _cited(reply.facts)
     allowed = {fact.display for fact in facts if fact.path in CARDS_ALLOWED_PROSE}
     for fact in facts:

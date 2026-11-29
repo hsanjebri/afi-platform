@@ -8,6 +8,9 @@ import {
   mdiPlus,
   mdiMenu,
   mdiMicrophone,
+  mdiPlay,
+  mdiPause,
+  mdiWeatherSunny,
   mdiBellAlertOutline,
   mdiBellOutline,
   mdiCalendar,
@@ -68,6 +71,9 @@ const PATHS = {
   plan: mdiCalendarCheckOutline,
   prepare: mdiClipboardEditOutline,
   watch: mdiNewspaperVariantOutline,
+  play: mdiPlay,
+  pause: mdiPause,
+  sun: mdiWeatherSunny,
 } as const;
 
 export type ConsoleIconName = keyof typeof PATHS;

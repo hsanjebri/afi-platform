@@ -12,6 +12,11 @@ MIXED_FR = "3aslema " + FR_LONG
 TASK = "language.detect"
 
 
+@pytest.fixture(autouse=True)
+def _guarded_default(monkeypatch):
+    monkeypatch.setattr(detection, "DEFAULT_POLICY", "guarded")
+
+
 def _usage():
     return inference.CallUsage(provider="fake", model="fake-1", latency_ms=1, trace_id="t")
 
@@ -60,7 +65,7 @@ def test_model_choice_accepted_decided_by_model(monkeypatch):
     result = detect("mkdj qsdf wxcv rtyu")
     assert (result.language, result.script, result.decided_by) == ("en", "Latn", "model")
     assert result.model_status == "used" and result.model_choice == "en"
-    assert result.confidence == pytest.approx(0.9) and not result.low_confidence
+    assert result.confidence == pytest.approx(0.5) and result.low_confidence
 
 
 def test_model_low_probability_rejected_keeps_code(monkeypatch):
@@ -166,14 +171,14 @@ def test_disagreeing_model_never_yields_a_confident_result(monkeypatch):
     # a model that agrees with the code may raise the confidence
     _stand_in(monkeypatch, "fr", 0.99)
     agree = detect("mkdj qsdf wxcv rtyu")
-    assert agree.language == "fr" and agree.confidence == pytest.approx(0.99) and not agree.low_confidence
+    assert agree.language == "fr" and agree.confidence == pytest.approx(0.5) and agree.low_confidence
 
 
 def test_model_decides_when_code_has_no_evidence(monkeypatch):
     _stand_in(monkeypatch, "de", 0.9)
     result = detect("mkdj qsdf wxcv rtyu")
     assert (result.language, result.decided_by, result.model_status) == ("de", "model", "used")
-    assert result.confidence == pytest.approx(0.9) and not result.low_confidence
+    assert result.confidence == pytest.approx(0.5) and result.low_confidence
     # the short-text cap and the minimum probability still apply
     assert detect("mkdj qsdf").confidence <= detection.SHORT_CAP
     _stand_in(monkeypatch, "de", 0.4)

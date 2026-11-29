@@ -68,3 +68,22 @@ sautée et seule la passe exacte répond.
 - `dalila.concept_decide` (opération `decide`, `ollama.chat`, aucun repli, local seulement, niveau `confidential`) :
   sans modèle de décision, la liste restreinte devient des suggestions (`decision_unavailable`).
 - La tâche `dalila.route` n'est pas utilisée ici : son modèle principal est externe, inadapté au texte brut d'un visiteur.
+
+## Connaissances du dump (#177)
+
+La base de questions et réponses de l'ancien chatbot de l'AFI est indexée dans la collection `dalila_knowledge`, au
+niveau `confidential` (code en dur, jamais lu depuis l'entrée), donc jamais envoyée à un modèle externe.
+
+- `python -m modules.dalila_semantic sync-knowledge [--force] [--json]` lit `dalila_data.list_knowledge_redacted()`,
+  qui ne livre que les lignes actives, expurgées et **relues par une personne** (fichier `knowledge_review.json` de
+  `dalila_data`). Fichier vide : rien n'est indexé (`indexed`, `documents: 0`).
+- Chaque document est expurgé une seconde fois sur le texte exact qui est embarqué. Citation : `table`, `id`,
+  `import_run_id`, `content_sha256`, `reviewed_on` et `kind: internal` (anciennes réponses de l'AFI, ni loi ni
+  contrat). Jamais `source_log_id` ni `created_by`.
+- Les lignes qui sortent de l'export (devenues inactives, non relues, modifiées, retirées) sont supprimées de
+  l'index (`deleted`). État dans `dalila_semantic.knowledge_index`, verrou propre ; l'état est écrit en dernier.
+  Après une remise à zéro de cette table, relancer avec `--force`.
+- `search_knowledge` cherche d'abord `dalila_sources`, puis `dalila_knowledge`, en alternance. Chaque passage porte son
+  `level` : un passage `confidential` ne va qu'à un modèle local (à respecter par #30).
+- Codes de raison : `source_unavailable`, `redaction_failed`, `embedding_unavailable`, `index_unavailable`,
+  `state_unavailable`. Codes de sortie : 0 `indexed` ou `up_to_date` ; 1 `not_imported`, `busy`, `failed`.

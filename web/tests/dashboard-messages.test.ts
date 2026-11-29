@@ -6,12 +6,13 @@ import ar from "@/messages/ar.json";
 import fr from "@/messages/fr.json";
 import { intlLocale } from "@/lib/format";
 import { HEADING_KEYS, PLAN_GAP_STEPS } from "@/lib/rassed-dashboard";
-import type { AppLocale } from "@/i18n/routing";
+
+type TestLocale = "fr" | "ar";
 
 type Tree = { [key: string]: string | Tree };
 
 const read = (path: string) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8");
-const catalogues: Record<AppLocale, Tree> = { fr: fr as Tree, ar: ar as Tree };
+const catalogues: Record<TestLocale, Tree> = { fr: fr as Tree, ar: ar as Tree };
 const LOCALES = ["fr", "ar"] as const;
 
 /** The params of each heading key: the table of the response contract. */
@@ -35,6 +36,16 @@ const PARAMS: Record<string, string[]> = {
   "watchlist.empty": [],
   "watchlist.onlyUndated": ["undated"],
   "watchlist.count": ["total", "shown", "undated"],
+  "committeeLoad.empty": [],
+  "committeeLoad.full": ["full", "sessions"],
+  "committeeLoad.room": ["sessions"],
+  "penalties.empty": [],
+  "penalties.capped": ["capped", "contracts"],
+  "penalties.uncapped": ["contracts"],
+  "budget.empty": [],
+  "budget.progress": ["paid_pct"],
+  "zones.empty": [],
+  "zones.progress": ["zones", "signed", "lots"],
 };
 const TEXT_PARAMS = new Set(["atMonth", "step"]);
 
@@ -54,7 +65,7 @@ function placeholders(message: string): string[] {
   return [...new Set([...message.matchAll(/\{\s*(\w+)\s*[,}]/g)].map((m) => m[1]))].sort();
 }
 
-function translator(locale: AppLocale) {
+function translator(locale: TestLocale) {
   return createTranslator({
     locale: intlLocale(locale),
     messages: catalogues[locale] as never,
@@ -73,7 +84,7 @@ describe("heading keys", () => {
     expect(literal, "HeadingKey = Literal[...] not found in contract.py").not.toBeNull();
     const keys = [...literal![1].matchAll(/"([A-Za-z.]+)"/g)].map((m) => m[1]);
     expect([...HEADING_KEYS]).toEqual(keys);
-    expect(keys).toHaveLength(19);
+    expect(keys).toHaveLength(29);
     expect(Object.keys(PARAMS).sort()).toEqual([...keys].sort());
   });
 
