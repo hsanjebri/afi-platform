@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from app.access import ANY_SESSION, POLICY, PUBLIC, _inner_routes, api_routes, enforce_access
 from app.api import MODULES, app
 from modules.identity import contract
-from modules.identity.contract import ROLES, SESSION_COOKIE, SeedRefused
+from modules.identity.contract import MIN_PASSWORD_LENGTH, ROLES, SESSION_COOKIE, SeedRefused
 from modules.identity.settings import get_identity_settings
 from modules.identity.testing import DEFAULT_PASSWORD, add_account, sign_in, signed_in_client, use_memory_identity
 
@@ -158,6 +158,35 @@ def test_startup_seeds_super_admin(monkeypatch):
             sign_in(client, "root@example.test", DEFAULT_PASSWORD)
             assert client.get("/auth/me").json()["roles"] == ["super_admin"]
     assert sum("super_admin" in rec.user.roles for rec in repo._users.values()) == 1
+
+
+def test_startup_proceeds_with_weak_password_when_super_admin_exists(monkeypatch):
+    repo = use_memory_identity(monkeypatch)
+    monkeypatch.setenv("IDENTITY_SUPERADMIN_EMAIL", "root@example.test")
+    monkeypatch.setenv("IDENTITY_SUPERADMIN_PASSWORD", DEFAULT_PASSWORD)
+    get_identity_settings.cache_clear()
+    with TestClient(app, base_url="https://testserver"):
+        pass
+    monkeypatch.setenv("IDENTITY_SUPERADMIN_PASSWORD", "x" * (MIN_PASSWORD_LENGTH - 1))
+    get_identity_settings.cache_clear()
+    with TestClient(app, base_url="https://testserver") as client:
+        assert client.get("/health").status_code == 200
+        sign_in(client, "root@example.test", DEFAULT_PASSWORD)
+        assert client.get("/auth/me").json()["roles"] == ["super_admin"]
+    assert sum("super_admin" in rec.user.roles for rec in repo._users.values()) == 1
+
+
+def test_startup_refuses_weak_password_without_super_admin(monkeypatch):
+    repo = use_memory_identity(monkeypatch)
+    weak = "x" * (MIN_PASSWORD_LENGTH - 1)
+    monkeypatch.setenv("IDENTITY_SUPERADMIN_EMAIL", "root@example.test")
+    monkeypatch.setenv("IDENTITY_SUPERADMIN_PASSWORD", weak)
+    get_identity_settings.cache_clear()
+    with pytest.raises(SeedRefused) as exc:
+        with TestClient(app):
+            pass
+    assert weak not in str(exc.value)
+    assert not repo._users
 
 
 def test_startup_without_configuration_starts(monkeypatch, caplog):

@@ -101,6 +101,10 @@ def _insert_user(conn, rec: UserRecord) -> None:
         raise
 
 
+def _super_admin_exists(conn) -> bool:
+    return any("super_admin" in roles for roles in conn.execute(select(users.c.roles)).scalars())
+
+
 class SqlRepository:
     def __init__(self, engine: Engine | None = None):
         self.engine = engine or get_engine()
@@ -126,12 +130,16 @@ class SqlRepository:
     def seed_super_admin(self, record: UserRecord) -> bool:
         with _migrated(), self.engine.begin() as conn:
             conn.execute(text("SELECT pg_advisory_xact_lock(hashtext('identity.seed_super_admin'))"))
-            if any("super_admin" in roles for roles in conn.execute(select(users.c.roles)).scalars()):
+            if _super_admin_exists(conn):
                 return False
             if conn.execute(select(users.c.id).where(users.c.email == record.user.email)).first():
                 raise AccountConflict(_TAKEN)
             _insert_user(conn, record)
             return True
+
+    def has_super_admin(self) -> bool:
+        with _migrated(), self.engine.connect() as conn:
+            return _super_admin_exists(conn)
 
     def add_invitation(self, record: InvitationRecord) -> None:
         inv = record.invitation

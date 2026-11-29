@@ -30,6 +30,8 @@ log = logging.getLogger(__name__)
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _BAD_CREDENTIALS = "Identifiants invalides."
 _BAD_SESSION = "Session absente ou expirée."
+_SEED_INCOMPLETE = "Configuration incomplète: IDENTITY_SUPERADMIN_EMAIL et IDENTITY_SUPERADMIN_PASSWORD vont ensemble."
+_SEED_REFUSED_PREFIX = "Configuration du super administrateur refusée: "
 
 
 def repository() -> Repository:
@@ -160,15 +162,24 @@ def ensure_super_admin(*, now: datetime | None = None, repo: Repository | None =
     if not has_email and not has_password:
         log.warning("Super administrateur non configuré: définir IDENTITY_SUPERADMIN_EMAIL et IDENTITY_SUPERADMIN_PASSWORD.")
         return "not_configured"
-    if has_email != has_password:
-        raise SeedRefused("Configuration incomplète: IDENTITY_SUPERADMIN_EMAIL et IDENTITY_SUPERADMIN_PASSWORD vont ensemble.")
+    if not has_email:
+        raise SeedRefused(_SEED_INCOMPLETE)
     try:
         email = _normalise_email(settings.superadmin_email)
         name = _check_display_name(settings.superadmin_name)
+    except InvalidInput as exc:
+        if not has_password:
+            raise SeedRefused(_SEED_INCOMPLETE) from None
+        raise SeedRefused(f"{_SEED_REFUSED_PREFIX}{exc}") from None
+    repo = repo or repository()
+    if repo.has_super_admin():
+        return "exists"
+    if not has_password:
+        raise SeedRefused(_SEED_INCOMPLETE)
+    try:
         passwords.check_policy(password)
     except InvalidInput as exc:
-        raise SeedRefused(f"Configuration du super administrateur refusée: {exc}") from None
-    repo = repo or repository()
+        raise SeedRefused(f"{_SEED_REFUSED_PREFIX}{exc}") from None
     now = _now(now)
     user = User(id=uuid.uuid4().hex, display_name=name, email=email, roles=["super_admin"])
     record = UserRecord(user=user, password_hash=passwords.hash_password(password), created_at=now)
