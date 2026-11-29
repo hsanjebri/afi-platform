@@ -314,3 +314,39 @@ describe("names, zones and legend", () => {
     });
   });
 });
+
+describe("buildMapView API ranks", () => {
+  const zl = new Map([[1, lots(1, [lot(1, [shape(10, 36)]), lot(2, [shape(10.1, 36)]), lot(3, [shape(10.2, 36)])])]]);
+
+  it("test_ranks_out_of_order_are_kept_as_given", () => {
+    const v = view({ zoneLots: zl, ranked: [ranked(3, 1, 1), ranked(1, 2, 1), ranked(2, 3, 1)] });
+    expect(v.ranked.map((r) => [r.rank, r.lot_id])).toEqual([[3, 1], [1, 2], [2, 3]]);
+    expect(v.pins.map((p) => [p.rank, p.lot_id])).toEqual([[3, 1], [1, 2], [2, 3]]);
+  });
+
+  it("test_skipped_ranks_are_not_renumbered", () => {
+    const v = view({ zoneLots: zl, ranked: [ranked(2, 1, 1), ranked(3, 2, 1)] });
+    expect(v.ranked.map((r) => r.rank)).toEqual([2, 3]);
+    expect(v.pins.map((p) => p.rank)).toEqual([2, 3]);
+  });
+});
+
+describe("buildMapView coincidence tolerance", () => {
+  // positions are bucketed at 1e-7 degrees: 10 - 2e-8 and 10 + 3e-8 share a bucket, 10 and 10 + 1e-6 do not
+  const pinsAt = (lons: number[]) =>
+    view({
+      zoneLots: new Map([[1, lots(1, lons.map((lon, i) => lot(i + 1, [shape(lon - 0.005, 36 - 0.005)])))]]),
+      ranked: lons.map((_, i) => ranked(i + 1, i + 1, 1)),
+    }).pins;
+
+  it("test_pins_5e8_degrees_apart_fan_out", () => {
+    const pins = pinsAt([10 - 2e-8, 10 + 3e-8]);
+    expect(pins.map((p) => p.offset[0])).not.toEqual([0, 0]);
+    expect(pins[0].offset[0]).not.toBe(pins[1].offset[0]);
+  });
+
+  it("test_pins_1e6_degrees_apart_do_not_fan_out", () => {
+    const pins = pinsAt([10, 10 + 1e-6]);
+    expect(pins.map((p) => p.offset)).toEqual([[0, 0], [0, 0]]);
+  });
+});

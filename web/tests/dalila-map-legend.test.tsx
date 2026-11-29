@@ -129,6 +129,15 @@ describe("MapRankedList", () => {
     expect(html).toContain('data-placed="true"');
   });
 
+  it("test_ranked_list_does_not_reorder_by_rank", () => {
+    const rows = [RANKED(3, 1001), RANKED(1, 1002), RANKED(2, 1003)];
+    const html = renderToStaticMarkup(<MapRankedList rows={rows} t={translator("fr")} />);
+    const items = [...html.matchAll(/<li [^>]*data-rank="(\d+)" data-lot="(\d+)"/g)].map((m) => [m[1], m[2]]);
+    expect(items).toEqual([["3", "1001"], ["1", "1002"], ["2", "1003"]]);
+    expect(html).toContain("Rang 3 : lot 1001");
+    expect(html.indexOf("Rang 3")).toBeLessThan(html.indexOf("Rang 1"));
+  });
+
   it("marks approximate positions", () => {
     const html = renderToStaticMarkup(
       <MapRankedList rows={[RANKED(1, 5, { approximate: true })]} t={translator("fr")} />,

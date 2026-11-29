@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { NextIntlClientProvider } from "next-intl";
-import { act } from "react";
+import { act, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -278,5 +278,38 @@ describe("DalilaMap", () => {
     await act(async () => gate.resolve(ready()));
     expect(fake.maps).toHaveLength(0);
     root = createRoot(container);
+  });
+
+  it("test_strict_mode_double_mount_leaves_one_live_map", async () => {
+    const gate = deferred<{ default: typeof fake.lib }>();
+    await act(async () => {
+      root.render(<StrictMode>{ui({ loadMapLib: () => gate.promise })}</StrictMode>);
+    });
+    expect(fake.maps).toHaveLength(0);
+    await act(async () => gate.resolve(ready()));
+    expect(fake.maps.filter((m) => !m.removed)).toHaveLength(1);
+  });
+
+  it("test_late_lots_for_deselected_zone_only_fill_cache", async () => {
+    const late = deferred<ZoneLotsResult>();
+    const loadLots = vi.fn((code: number) => (code === 1 ? late.promise : Promise.resolve(zoneLots(code, [21]))));
+    await mount({ loadLots, loadMapLib: async () => ready() });
+    await act(async () => fake.maps[0].fire("load"));
+    const press = (code: number) =>
+      container.querySelector<HTMLButtonElement>(`.dalila-map-zones button[data-zone="${code}"]`)!;
+    await act(async () => press(1).click());
+    await act(async () => press(2).click());
+    const lotsData = () => (fake.maps[0].getSource("dalila-lots")!.data as { features: unknown[] });
+    const fits = fake.maps[0].fitCalls.length;
+    expect(press(2).getAttribute("aria-pressed")).toBe("true");
+    await act(async () => late.resolve(zoneLots(1, [11, 12])));
+    expect(press(1).getAttribute("aria-pressed")).toBe("false");
+    expect(press(2).getAttribute("aria-pressed")).toBe("true");
+    // the cache is drawn, but the view stays on the selected zone: no refit
+    expect(fake.maps[0].fitCalls).toHaveLength(fits);
+    // the cache is filled: picking zone 1 again does not call the loader
+    await act(async () => press(1).click());
+    expect(loadLots).toHaveBeenCalledTimes(2);
+    expect(lotsData().features.length).toBeGreaterThan(0);
   });
 });
