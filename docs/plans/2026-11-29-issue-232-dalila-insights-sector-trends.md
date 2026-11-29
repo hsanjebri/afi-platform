@@ -6,7 +6,7 @@
 - **Base:** `origin/main` (dispatcher's decision); cut at `6ec6408b`, rebased onto `7f0795f6` (with #15, #76, #269),
   citations re-checked after the rebase
 - **Modules touched:** `platform/modules/dalila_tools`, `platform/modules/dalila_conversation`,
-  `platform/modules/insights`, `platform/app/tests`, `web/`
+  `platform/modules/insights`, `platform/app/tests`, `web/`, `mobile/`
 - **Plan item:** D1-14 "Insights, quatre vues" (`docs/PLAN.md:127`, "tendances par secteur")
 - **Date:** 2026-11-29
 
@@ -148,10 +148,13 @@ under Risks and open questions.
    event therefore falls in exactly one sector cell, which is what makes the release rule below checkable from the
    summary alone. Insights allowlists it as `open_code`; the sector dimension is summarised for `search_completed`
    only.
-5. **Release whole or not at all** (R5): a day's sector breakdown reaches the dashboard only as the complete partition
-   of that day's searches, every cell at 5 distinct sessions or more, and only on a day whose governorate breakdown is
-   itself complete and whole. Otherwise every sector cell of that day is withheld. The rule lives in
-   `projection.visible`, the single gate in front of every reader.
+5. **Release whole or not at all, and only on a clean day** (R5, per the second scope ruling,
+   https://github.com/hsanjebri/afi-platform/issues/232#issuecomment-7252596702): a day's sector breakdown reaches
+   the dashboard only as the complete partition of that day's searches, every cell at 5 distinct sessions or more,
+   and only when no cell of that day is withheld in any other Dalila Insights view. Otherwise every sector cell of
+   that day is withheld. Sector rows never leave through the generic `breakdowns` path: `projection.visible` drops
+   them, and the only way out is `service.sector_breakdowns`, which applies `projection.release_sector` to the raw
+   summary rows of all Dalila events of the window.
 6. **Dashboard**: `sector_trends` becomes the real sector view (`basis="sector"`, `sector_captured`, `labels`,
    `cells`); the governorate grid moves to a new `governorate_trends` field so nothing is lost. Both get their cells
    only from `service.breakdowns`.
@@ -161,6 +164,12 @@ sessions". It summed memberships, not distinct sessions (three sessions in two h
 deterministic order leaked: with a known total of 14 and cells 5/5/4, only one 5 was released, which forced the
 hidden 5 and so the 4. Any partial release of a partition can be attacked through a total and the suppression order;
 all-or-nothing leaves nothing hidden inside what is shown.
+
+Rejected after round 2: releasing a whole sector breakdown when only the governorate breakdown of the day was whole.
+The red team combined the released sector cells (16 searches by 16 sessions, so at most two searches per session)
+with the governorate and visible-zone totals to pin a hidden zone of 7 searches at exactly 4 sessions. The sector
+cells carry information (events against sessions) that bounds any hidden cell of the same searches; the only safe
+condition is that nothing of that day is hidden anywhere, which is the second ruling.
 
 **Rules later work relies on, each with a test:**
 
@@ -173,22 +182,35 @@ all-or-nothing leaves nothing hidden inside what is shown.
   is that search events carry `sector="not_asked"`. Test: `test_sector_step.py::test_empty_vocabulary_goes_governorate_to_zone`
   and `test_insight_events_sector.py::test_sector_is_not_asked_when_vocabulary_empty`.
 - **R4, 5 distinct sessions.** No sector cell under 5 sessions ever reaches a reader; a breakdown whose cells are all
-  at exactly 5 is released. `n_sessions` is the cell's distinct session count, as summarised (`store.py:104`: the
-  largest distinct count under one key, a lower bound when keys rotate, so the rule errs towards withholding). Tests:
-  `test_sector_release.py::test_every_cell_at_5_released`, `::test_one_cell_at_4_withholds_the_day`, and
+  at exactly 5 is released (on an otherwise clean day). `n_sessions` is the cell's distinct session count, as
+  summarised (`store.py:104`: the largest distinct count under one key, a lower bound when keys rotate, so the rule
+  errs towards withholding). Tests: `test_sector_release.py::test_every_cell_at_5_released`,
+  `::test_one_sector_cell_at_4_withholds_the_day`, and
   `test_dashboard_dalila_threshold.py::test_every_view_applies_the_threshold` (a sector row added).
-- **R5, whole or nothing, so no subtraction path.** For each day, the `search_completed` rows of dimension `sector`
-  are released only if all hold, from the raw summary rows of that day: (a) the day's `all` row exists and the
-  sector cells' `n_events` add up to its `n_events` (the partition is complete, so there is no remainder); (b) every
-  sector cell has `n_sessions >= MIN_SESSIONS`; (c) the governorate cells' `n_events` add up to the same total and
-  every governorate cell has `n_sessions >= MIN_SESSIONS`. If any fails, every sector cell of that day is withheld;
-  a missing row fails closed. Consequences, each tested: nothing is hidden inside a released sector breakdown, so
-  neither a total from another view nor an ordering can isolate a cell; overlapping memberships (a visitor who
-  restarts and picks a second sector) cannot lower the bar, because each released cell clears 5 distinct sessions on
-  its own and nothing is held beside it; and the sector view never reveals a day total that the governorate view of
-  the same screen does not already reveal, so it opens no new path into the existing governorate or zone cells. The
-  sector view exposes no total and no `all` cell, and `n_sessions` is never summed across days. Tests:
-  `test_sector_release.py` (U5) and `test_dashboard_dalila_sector.py` (U7).
+- **R5, whole, and only on a clean day, so no subtraction path.** For each day D of the window,
+  `projection.release_sector(rows, min_sessions)` returns D's `search_completed` rows of dimension `sector` only if
+  all three hold on the raw summary rows of D:
+  (a) **complete**: D's `all` row of `search_completed` exists and the sector cells' `n_events` add up to its
+  `n_events` (every search carries a code, `not_asked` included, so there is no remainder);
+  (b) **every sector cell** has `n_sessions >= MIN_SESSIONS`;
+  (c) **nothing else of D is withheld**: every other summary row of D for the three Dalila events the dashboards
+  read (`search_completed`, `search_unmet`, `turn_completed`), in every dimension including `all`, has
+  `n_sessions >= MIN_SESSIONS`. These rows feed every other Dalila view: governorate trends and demand by zone
+  (`search_completed`), unmet demand (`search_unmet`), unanswered questions, journey, language and channel
+  (`turn_completed`). `search_completed`'s `area_band` and `outcome` rows, which no view shows, are included too, on
+  the cautious side.
+  Otherwise every sector row of D is dropped; a missing `all` row fails closed. `projection.visible` drops sector
+  rows unconditionally, so `breakdowns` and `insights.contract.breakdowns` never return one.
+  Why per day is the right reading of "any view whose window includes that day": every view's cells are per day
+  except demand by zone, which sums per-day zone cells over the window, and those per-day sums are already
+  recoverable by asking for one-day windows. A withheld cell on another day D' could only be isolated with D's
+  total if D' also had a known total, and D' has no sector breakdown because something is withheld on D'; any other
+  route to D''s total is a weakness of the existing views, tracked in #293.
+  Consequences, each tested: on a released day nothing is hidden anywhere, so no total, no ordering and no
+  events-against-sessions bound can recover anything; overlapping memberships cannot lower the bar because each
+  released cell clears 5 distinct sessions on its own. The sector view exposes no total and no `all` cell, and
+  `n_sessions` is never summed across days. Tests: `test_sector_release.py` (U5), including the round 2 red team
+  example, and `test_dashboard_dalila_sector.py` (U7).
 - **R6, numbers from code.** Every number in the sector view is a count from the summary; the sector question and
   buttons are code texts (`model_written=False`). Test: `test_sector_step.py::test_sector_question_is_not_model_written`.
 - **R7, the journey keeps its continuations.** Inserting `sector` into `Step` would make `sector` the previous step
@@ -232,6 +254,8 @@ Paths are repo-relative. Each unit's **Files** list is exhaustive.
 - **Tests:** `test_catalogue_sectors.py`: `test_options_follow_file_order_with_both_labels`,
   `test_slug_without_labels_refused`, `test_label_for_unknown_slug_refused`, `test_reserved_slugs_refused`
   (`other`, `not_asked`), `test_slug_of_32_chars_ok_33_refused` (boundary), `test_empty_label_refused`,
+  `test_blank_label_refused_after_strip`, `test_label_is_stripped`, `test_label_of_60_chars_ok_61_refused`
+  (boundary, counted after stripping),
   `test_sector_option_is_frozen_and_forbids_extra`, `test_real_catalogue_has_no_sector_options` (pins the silent
   state of the scope ruling).
 - **Done when:** `cd platform && pytest modules/dalila_tools -rs` is green.
@@ -317,7 +341,7 @@ Paths are repo-relative. Each unit's **Files** list is exhaustive.
   `test_typed_text_never_reaches_sector` (typed words at the sector step, then a button: the payload holds the code).
 - **Done when:** `cd platform && pytest modules/dalila_conversation -rs` is green.
 
-### U5: Insights projection: sector dimension and whole-or-nothing release
+### U5: Insights projection: sector dimension and the release rule
 
 - **Module:** `platform/modules/insights`
 - **Depends on:** none (uses `open_code`; the codes `other` and `not_asked` need no import)
@@ -327,30 +351,37 @@ Paths are repo-relative. Each unit's **Files** list is exhaustive.
   - `_DALILA_SEARCH` (`projection.py:44-50`) gains `"sector": ("sector", "open_code")`.
   - `DIMENSIONS["dalila_conversation.search_completed"]` (`projection.py:114`) gains `"sector"` (last).
     `search_unmet` does **not** (its sector attr is stored but never summarised).
-  - `WHOLE_BREAKDOWNS: dict[tuple[str, str], str] = {("dalila_conversation.search_completed", "sector"):
-    "governorate_id"}` (breakdown -> the reference breakdown that must already be whole).
-  - `visible(rows, min_sessions)` (`projection.py:188-190`) keeps its signature and its per-row rule, then applies R5
-    to every (day, event, dimension) in `WHOLE_BREAKDOWNS`, judged on the raw rows it was given: release that day's
-    rows of the dimension only if (a) the day's `all` row of the event exists and the dimension's `n_events` sum to
-    its `n_events`, (b) every row of the dimension has `n_sessions >= min_sessions`, and (c) the reference dimension's
-    rows satisfy (a) and (b) too; otherwise drop every row of the dimension for that day. Other events, dimensions and
-    days behave exactly as today. Docstring states R5 and why partial release is refused.
+  - Constants: `SECTOR_BREAKDOWN = ("dalila_conversation.search_completed", "sector")` and
+    `SECTOR_GATE_EVENTS = ("dalila_conversation.search_completed", "dalila_conversation.search_unmet",
+    "dalila_conversation.turn_completed")`.
+  - `visible(rows, min_sessions)` (`projection.py:188-190`) keeps its signature and per-row rule and also drops every
+    row whose `(event_name, dimension)` is `SECTOR_BREAKDOWN`, whatever its counts.
+  - New `release_sector(rows, min_sessions=MIN_SESSIONS) -> list[BreakdownRow]`: pure; takes raw summary rows (any
+    events, any days; rows of other events are ignored) and returns the sector rows of each day that passes R5
+    (a), (b) and (c), sorted by (day, value). Docstring states R5, the per-day reading and why partial release is
+    refused.
 - **Tests:** `test_dalila_projection.py`: `test_dimensions_are_the_planned_ones` updated; the sample search payload
-  gains `sector`; new `test_sector_with_space_or_uppercase_dropped`. `test_sector_release.py`, on synthetic
-  `BreakdownRow`s:
-  - `test_whole_breakdown_released` (sector cells 6, 5, 5 sessions summing to the `all` events; governorate whole);
-  - `test_every_cell_at_5_released` and `test_one_cell_at_4_withholds_the_day` (boundary);
-  - `test_red_team_5_5_4_against_known_total_14_shows_nothing` (one search per session, `all` = 14, sector cells
-    5, 5, 4: no sector row released; the governorate rows are unchanged);
-  - `test_overlapping_memberships_withhold` (20 sessions in `sector_a`; three sessions appear in both `sector_b` and
-    `sector_c`, so each holds 3 sessions while their memberships sum to 6: no sector row released);
-  - `test_incomplete_partition_withholds` (sector events sum below `all`: events without a sector, as before deploy);
+  gains `sector`; new `test_sector_with_space_or_uppercase_dropped`, `test_visible_never_returns_sector_rows`.
+  `test_sector_release.py`, on synthetic `BreakdownRow`s; a helper `clean_day(day)` builds a day where every
+  Dalila row is at 5 sessions or more, and each test changes one thing:
+  - `test_whole_clean_day_released` (sector cells 6, 5, 5 sessions adding up to the `all` events);
+  - `test_every_cell_at_5_released` and `test_one_sector_cell_at_4_withholds_the_day` (boundary);
+  - `test_round2_red_team_hidden_zone_withholds_the_day`: one session key, every search unmet;
+    `search_completed` and `search_unmet` each with `all` 16 events / 8 sessions, governorate 16/8, zone A 9/5,
+    zone B 7/4, sectors `sector_a` 8/8 and `sector_b` 8/8, turn rows at 5 or more: no sector row is released;
+  - `test_round2_red_team_control_zone_at_5_releases` (same rows, zone B at 7/5: both sector rows released);
+  - `test_round1_red_team_5_5_4_against_known_total_14_shows_nothing`;
+  - `test_round1_overlapping_memberships_withhold` (20 sessions in `sector_a`; three sessions in both `sector_b` and
+    `sector_c`, so each holds 3 while their memberships sum to 6);
+  - one test per other view's data held at 4 sessions, each withholding the day: `test_held_governorate_cell_withholds`,
+    `test_held_zone_cell_withholds`, `test_held_unmet_cell_withholds` (zone, governorate, area band, outcome, `all`),
+    `test_held_unanswered_or_turn_total_withholds` (`turn_completed` `outcome` and `all`),
+    `test_held_journey_step_withholds`, `test_held_language_or_channel_withholds`;
+  - `test_incomplete_partition_withholds` (events without a sector, as before the deploy);
   - `test_missing_all_row_withholds` (fail closed);
-  - `test_governorate_not_whole_withholds_sector` (one governorate cell at 4) and
-    `test_governorate_incomplete_withholds_sector`;
+  - `test_a_held_cell_on_another_day_does_not_withhold` (per day);
+  - `test_rassed_rows_are_ignored`;
   - `test_release_does_not_depend_on_values_or_order` (relabelled or reordered cells give the same yes/no);
-  - `test_days_judged_separately`;
-  - `test_governorate_and_other_dimensions_keep_the_per_row_rule` (existing behaviour untouched);
   - `test_search_unmet_has_no_sector_dimension`.
 - **Done when:** `cd platform && pytest modules/insights/tests/test_dalila_projection.py modules/insights/tests/test_sector_release.py -rs` is green.
 
@@ -370,13 +401,13 @@ Paths are repo-relative. Each unit's **Files** list is exhaustive.
 ### U7: Insights dashboard: sector view and governorate view
 
 - **Module:** `platform/modules/insights`
-- **Depends on:** U1 (`incentive_sector_options`), U2 (`sector_step_active`), U5 (R5 in `visible`), U6 (the module
-  gate needs the journey fix once `Step` has `"sector"`)
-- **Files:** `platform/modules/insights/contract.py`, `platform/modules/insights/dashboard_dalila.py`,
-  `platform/modules/insights/tests/test_dashboard_dalila_trends.py`,
+- **Depends on:** U1 (`incentive_sector_options`), U2 (`sector_step_active`), U5 (`release_sector`, `visible`), U6
+  (the module gate needs the journey fix once `Step` has `"sector"`)
+- **Files:** `platform/modules/insights/contract.py`, `platform/modules/insights/service.py`,
+  `platform/modules/insights/dashboard_dalila.py`, `platform/modules/insights/tests/test_dashboard_dalila_trends.py`,
   `platform/modules/insights/tests/test_dashboard_dalila_sector.py` (new),
   `platform/modules/insights/tests/test_dashboard_dalila_threshold.py`,
-  `platform/modules/insights/tests/dalila_dashboard_helpers.py`.
+  `platform/modules/insights/tests/dalila_dashboard_helpers.py`. Seven files; the last two get one-line edits.
 - **Change:**
   - `contract.py`: `class SectorLabel(BaseModel)`: `code`, `label_fr`, `label_ar`. `SectorTrends`
     (`contract.py:459-463`): `basis: Literal["sector"] = "sector"`, `sector_captured: bool = False`,
@@ -384,20 +415,29 @@ Paths are repo-relative. Each unit's **Files** list is exhaustive.
     `basis: Literal["governorate"] = "governorate"`, `cells`. `DalilaDashboard` (`contract.py:478-486`) gains
     `governorate_trends: GovernorateTrends = Field(default_factory=lambda: GovernorateTrends(cells=[]))` (the default
     keeps `proc_drafts/tests/test_dalila_weekly_brief.py:75` valid untouched).
+  - `service.py`: `sector_breakdowns(day_from, day_to, engine=None) -> list[BreakdownRow]` = `_check_window`, then
+    `projection.release_sector(sql_store.read_summary(engine or get_engine(), day_from, day_to, None))` (all events
+    of the window, so condition (c) sees every Dalila view's rows). `dalila_dashboard` (`service.py:115-122`) passes
+    its result to `dashboard_dalila.build` as a new `sectors` argument. Not exported from the contract.
   - `dashboard_dalila.py`: `build_governorate_trends(searches)` = today's `build_trends` (`dashboard_dalila.py:100-101`);
-    `build_sector_trends(searches)` = `_cells(searches, "sector")`, `sector_captured =
+    `build_sector_trends(sectors)` = `_cells(sectors, "sector")`, `sector_captured =
     dalila_conversation.contract.sector_step_active()`, `labels` = the current `incentive_sector_options()` (the
     reserved codes `other` and `not_asked` are labelled by the screen). A released cell whose code is no longer in
-    the vocabulary is still shown. No `all` cell, no total. `build()` fills both fields. Module docstring gains R5.
+    the vocabulary is still shown. No `all` cell, no total. `build()` fills both fields. Module docstring: cells come
+    only from `breakdowns` and `sector_breakdowns`, both through `projection`; R5 restated.
   - `dalila_dashboard_helpers.py`: `all_cells` (line 63) includes `governorate_trends.cells`.
 - **Tests:** `test_dashboard_dalila_trends.py` rewritten: governorate cells under `governorate_trends` (today's
   expectations), `test_sector_view_keys` = `{"basis", "sector_captured", "labels", "cells"}`,
   `test_sector_not_captured_when_vocabulary_empty`. `test_dashboard_dalila_sector.py` (rows through the real
-  `visible`, as `use_summary` does): `test_whole_day_shown_with_every_cell_at_5`,
-  `test_day_with_a_cell_at_4_shows_no_sector_cell`, `test_red_team_5_5_4_shows_nothing_through_the_dashboard`,
+  `read_summary` stub of `use_summary`, so the real projection runs): `test_clean_day_shows_every_sector_cell`,
+  `test_day_with_a_sector_cell_at_4_shows_no_sector_cell`,
+  `test_round2_red_team_example_shows_no_sector_cell_through_the_dashboard` (the U5 rows; the zone and governorate
+  views are unchanged), `test_round1_5_5_4_shows_nothing_through_the_dashboard`,
   `test_sector_view_has_no_total_or_all_cell`, `test_sector_n_sessions_never_summed_across_days`,
   `test_labels_follow_the_catalogue`, `test_sector_captured_true_with_fixture_vocabulary`.
-  `test_dashboard_dalila_threshold.py::test_every_view_applies_the_threshold`: add a held `sector` row.
+  `test_dashboard_dalila_threshold.py`: `test_every_view_applies_the_threshold` adds a held `sector` row;
+  `test_the_dashboard_reads_only_through_breakdowns` (line 90) also accepts exactly one `sector_breakdowns` call and
+  asserts that no row returned by `breakdowns` has dimension `sector`.
 - **Done when:** `cd platform && pytest modules/insights -rs` is green.
 
 ### U8: App tests follow the dashboard shape
@@ -411,20 +451,23 @@ Paths are repo-relative. Each unit's **Files** list is exhaustive.
 - **Done when:** `cd platform && pytest app/tests/test_api_dalila_dashboard.py -rs` is green;
   `test_dalila_insights_flow.py` is integration, skipped without Postgres, run by CI's image test.
 
-### U9: Insights messages, French and Arabic
+### U9: Insights messages and the journey step list
 
 - **Module:** `web/`
 - **Depends on:** none
-- **Files:** `web/messages/fr.json`, `web/messages/ar.json`.
-- **Change:** `dalilaInsights` namespace only (`fr.json:383-389` `trends`, `fr.json:412-418` journey `steps`):
-  `trends.title` becomes "Tendances par gouvernorat" (unchanged text) and `trends.sectorNotCaptured` is removed; new
-  `sectorTrends.{title: "Tendances par secteur", lede: "Recherches publiées par secteur et par jour. Une journée
-  n'est montrée que si tous ses secteurs atteignent le seuil.", notCaptured: "Secteur non encore demandé aux
-  visiteurs.", empty: "Aucune journée n'est affichée sur cette période.", codes: {other: "Autre secteur",
+- **Files:** `web/messages/fr.json`, `web/messages/ar.json`, `web/lib/dalila-insights-phase-two.ts`.
+- **Change:** `dalilaInsights` namespace only (`fr.json:383-389` `trends`, `fr.json:412-418` journey `steps`), keys
+  **added** only (`trends.sectorNotCaptured` stays until U10 removes it, so nothing that reads it breaks in this
+  wave): new `sectorTrends.{title: "Tendances par secteur", lede: "Recherches publiées par secteur et par jour. Une
+  journée n'est montrée que si rien n'est masqué ce jour-là dans les autres vues.", notCaptured: "Secteur non encore
+  demandé aux visiteurs.", empty: "Aucune journée n'est affichée sur cette période.", codes: {other: "Autre secteur",
   not_asked: "Secteur non demandé"}}`; `phaseTwo.journey.steps.sector`: "Secteur". Arabic equivalents with the same
-  keys ("اتجاهات حسب القطاع", "قطاع آخر", "لم يُسأل عن القطاع", "القطاع", ...).
-- **Tests:** `web/tests/dalila-insights-messages.test.ts` (unchanged) enforces fr/ar key parity.
-- **Done when:** `cd web && npm test -- dalila-insights-messages` is green.
+  keys ("اتجاهات حسب القطاع", "قطاع آخر", "لم يُسأل عن القطاع", "القطاع", ...). `JOURNEY_STEPS`
+  (`dalila-insights-phase-two.ts:11`) gains `"sector"` between `"governorate"` and `"zone"`, in the same unit as its
+  message key, because `web/tests/dalila-insights-phase2.test.tsx:145` checks one against the other.
+- **Tests:** `web/tests/dalila-insights-messages.test.ts` (fr/ar parity) and `dalila-insights-phase2.test.tsx:145`,
+  both unchanged.
+- **Done when:** `cd web && npm test -- dalila-insights-messages dalila-insights-phase2 && npm run typecheck` is green.
 
 ### U10: Insights screen: "Tendances par secteur"
 
@@ -432,12 +475,14 @@ Paths are repo-relative. Each unit's **Files** list is exhaustive.
 - **Depends on:** U9 (message keys). The JSON shape is fixed by this plan; fixtures, not the API, drive the tests.
 - **Files:** `web/lib/dalila-insights.ts`, `web/components/dalila/insights-trends.tsx`,
   `web/components/dalila/insights-sector-trends.tsx` (new), `web/app/[locale]/(dalila)/dalila/insights/page.tsx`,
-  `web/tests/dalila-insights.test.tsx`.
+  `web/tests/dalila-insights.test.tsx`, `web/messages/fr.json`, `web/messages/ar.json` (only to remove
+  `dalilaInsights.trends.sectorNotCaptured`; U9 edits these files in an earlier wave).
 - **Change:**
   - `dalila-insights.ts` (line 42): `SectorTrends = { basis: "sector"; sector_captured: boolean; labels:
     SectorLabel[]; cells: DalilaCell[] }`, `SectorLabel = { code: string; label_fr: string; label_ar: string }`,
     `GovernorateTrends = { basis: "governorate"; cells: DalilaCell[] }`; `DalilaDashboard.governorate_trends`.
-  - `insights-trends.tsx`: takes `GovernorateTrends`; the sector notice moves out.
+  - `insights-trends.tsx`: takes `GovernorateTrends`; the sector notice moves out; remove
+    `trends.sectorNotCaptured` from both message files.
   - `insights-sector-trends.tsx`: same `InsightsGrid` (missing cell shows `notShown`, never 0); row label: reserved
     codes from `sectorTrends.codes`, otherwise the locale's label from `labels`, otherwise the code; when
     `!sector_captured` shows `data-testid="sector-not-captured"` with `sectorTrends.notCaptured`.
@@ -448,34 +493,45 @@ Paths are repo-relative. Each unit's **Files** list is exhaustive.
   `governorate_view_still_renders`, `ar_renders_rtl` updated.
 - **Done when:** `cd web && npm test -- dalila-insights && npm run typecheck` is green.
 
-### U11: Step names on the web
+### U11: Conversation step name on the web
 
 - **Module:** `web/`
-- **Depends on:** U9 (`phaseTwo.journey.steps.sector`, checked against `JOURNEY_STEPS`)
-- **Files:** `web/lib/dalila-conversation.ts`, `web/tests/dalila-conversation.test.ts`,
-  `web/lib/dalila-insights-phase-two.ts`.
+- **Depends on:** none
+- **Files:** `web/lib/dalila-conversation.ts`, `web/tests/dalila-conversation.test.ts`.
 - **Change:** `Step` (`dalila-conversation.ts:8`) gains `"sector"`; no rendering change (`conversation.tsx:152`
-  special-cases only `area`). `JOURNEY_STEPS` (`dalila-insights-phase-two.ts:11`) gains `"sector"` between
-  `"governorate"` and `"zone"`.
-- **Tests:** `dalila-conversation.test.ts`: `applyReply_accepts_sector_step`;
-  `web/tests/dalila-insights-phase2.test.tsx:145` (unchanged) checks `JOURNEY_STEPS` against the message keys.
-- **Done when:** `cd web && npm test -- dalila && npm run typecheck` is green.
+  special-cases only `area`).
+- **Tests:** `dalila-conversation.test.ts`: `applyReply_accepts_sector_step`.
+- **Done when:** `cd web && npm test -- dalila-conversation && npm run typecheck` is green.
+
+### U12: Mobile accepts the sector step
+
+- **Module:** `mobile/`
+- **Depends on:** none
+- **Files:** `mobile/lib/dalila.ts`, `mobile/tests/dalila.test.ts`.
+- **Change:** `Step` (`mobile/lib/dalila.ts:8`) and `STEPS` (`mobile/lib/dalila.ts:21`) gain `"sector"` between
+  `"governorate"` and `"zone"`. Without it `isReply` (`mobile/lib/dalila.ts:265`) rejects every reply at the sector
+  step and `mobile/lib/api.ts:126` turns that into a server error, for converse, resume and spoken replies alike.
+  Sector keys (`sector:<slug>`, `sector:other`) already fit `CHOICE_KEY_PATTERN` (`mobile/lib/dalila.ts:121`).
+- **Tests:** `mobile/tests/dalila.test.ts`: `accepts_a_reply_at_the_sector_step` (with `sector:` choices) and
+  `still_rejects_an_unknown_step` (the existing case at line 117 stays).
+- **Done when:** `cd mobile && npm test -- dalila && npm run typecheck` is green.
 
 ## Dispatch waves
 
 | Wave | Units | Why these can run together |
 | --- | --- | --- |
-| 1 | U1, U5, U9 | No dependency; `dalila_tools`, `insights/projection.py` and its tests, the two message files |
-| 2 | U2, U10, U11 | U2 needs U1; U10 and U11 need U9. Conversation contract/flow/choices, web insights screen, web step lists: no shared file |
+| 1 | U1, U5, U9, U11, U12 | No dependency; `dalila_tools`; `insights/projection.py` and its tests; the message files and `dalila-insights-phase-two.ts` (keys added only); `web/lib/dalila-conversation.ts`; `mobile/`. No shared file, and no unit's gate needs another's output |
+| 2 | U2, U10 | U2 needs U1; U10 needs U9 and is the only web unit of the wave, so its typecheck sees no concurrent web edit |
 | 3 | U3, U6 | U3 needs U2; U6 needs U2's `Step`. Conversation service/texts/helpers vs `dashboard_dalila_phase2.py` and the journey test |
-| 4 | U4, U7 | U4 needs U3; U7 needs U1, U2, U5, U6. `insight_events.py` and its tests vs insights contract, `dashboard_dalila.py` and its tests |
+| 4 | U4, U7 | U4 needs U3; U7 needs U1, U2, U5, U6. `insight_events.py` and its tests vs insights contract, service, `dashboard_dalila.py` and its tests |
 | 5 | U8 | Needs U7's dashboard shape |
 
 ## Test strategy
 
 - The spec (this plan's R1 to R7), the tests named per unit, and the code are three independent points. R5 is tested
   twice: at the projection (pure rows) and through the dashboard (the only public path), including both round 1
-  counterexamples (overlapping memberships; 5/5/4 against a known total of 14).
+  counterexamples (overlapping memberships; 5/5/4 against a known total of 14) and the round 2 one (a hidden zone of
+  7 searches / 4 sessions beside two sectors of 8/8), plus its control (the same zone at 5 sessions releases).
 - Every test is deterministic and needs no AFI data. The conversation tests run in memory; the sector vocabulary is
   a monkeypatched fixture of invented generic slugs (`sector_a`, `sector_b`), never AFI content.
 - Run per module, not the whole suite (the machine is short of memory): `cd platform && pytest modules/dalila_tools
@@ -505,9 +561,12 @@ Paths are repo-relative. Each unit's **Files** list is exhaustive.
 - Every sector cell at exactly 5 sessions: released. One cell at 4: the whole day withheld (R4, R5).
 - A visitor who restarts and picks another sector the same day is in two cells. Nothing is held beside released cells,
   and each released cell clears 5 distinct sessions on its own, so the overlap cannot be used (R5).
-- A governorate cell at 4 on a day whose sectors are all at 5 or more: the sector breakdown is withheld for that day,
-  so it never supplies the day total that would expose the held governorate cell (R5 (c)).
-- Utility cost, accepted: on thin days the sector view shows nothing. That is the price of all-or-nothing.
+- Any cell of the day withheld in another Dalila view (governorate, zone, unmet, unanswered, journey, language,
+  channel), even when every sector cell is at 5 or more: the whole sector breakdown of that day is withheld (R5 (c)).
+  The round 2 example (hidden zone 7/4 beside two sectors 8/8) is one such day.
+- A withheld cell on another day of the window does not withhold this day (R5, per day).
+- Utility cost, accepted by the ruling: the sector view shows only days on which nothing is hidden anywhere, so on
+  thin traffic it will often be empty.
 - Typed or spoken words at the sector step that match no button: `restate`, state unchanged.
 
 ## Project rules
@@ -543,9 +602,12 @@ Paths are repo-relative. Each unit's **Files** list is exhaustive.
   `platform/app/tests/test_access.py` is **not** touched.
 - **Jobs.** The nightly summary (`app/worker.py:49,279`) picks up the new dimension through `projection.DIMENSIONS`.
 - **Readers of `breakdowns`.** `insights.contract.breakdowns` (`contract.py:639`) and `service.breakdowns`
-  (`service.py:148-151`) both pass through `projection.visible`, so R5 holds for every reader, not only the
-  dashboard.
-- **Screens.** Insights page (both languages) gains a section; the conversation screen shows a new button set. The
+  (`service.py:148-151`) both pass through `projection.visible`, which drops sector rows; the only path to sector
+  cells is `service.sector_breakdowns` (not in the contract), used by `dalila_dashboard`. So R5 holds for every
+  reader, not only the dashboard.
+- **Mobile.** `mobile/lib/dalila.ts:21,265` validates the reply step against a closed list; U12 adds `sector`.
+- **Screens.** Insights page (both languages) gains a section; the conversation screen (web and mobile) shows a new
+  button set. The
   widget (`modules/dalila_widget`) is a separate answerer and does not replay the flow.
 - **Shared files other PRs edit.** This plan touches `web/messages/fr.json` and `web/messages/ar.json`
   (`dalilaInsights` namespace only). It does **not** touch `platform/app/tests/test_access.py` or the root
@@ -572,9 +634,8 @@ Paths are repo-relative. Each unit's **Files** list is exhaustive.
   tests; `test_catalogue_sectors.py::test_real_catalogue_has_no_sector_options` and R3 pin the silent state.
 - Non-blocking: the existing governorate, zone and unanswered views can already be cross-subtracted (a released
   day total minus released subgroups, `test_dashboard_dalila_threshold.py::test_total_released_while_subgroup_of_4_hidden`).
-  R5 makes the new sector view whole-or-nothing and keeps it from supplying any day total the governorate view does
-  not already give, so it adds no path; it does not repair the existing views. Assumption: applying the same
-  whole-or-nothing rule to the other Dalila breakdowns is a separate issue.
+  R5 releases a sector day only when nothing of that day is hidden anywhere, so it adds no path; it does not repair
+  the existing views. Their weaknesses are tracked in #293.
 - Non-blocking: the sector is not passed to `qualify_project` or the ranking. Assumption: out of scope.
 - Open blocker issues: none (#36 closed, #209 merged).
 
@@ -584,9 +645,10 @@ Paths are repo-relative. Each unit's **Files** list is exhaustive.
    dalila`, `npm run typecheck`, `npm run build`.
 2. Real path, with a local fixture vocabulary written into a scratch copy of the catalogue (not committed):
    open `/fr/dalila`, pick a governorate, see the sector buttons, pick one, finish a search; repeat in `/ar/dalila`
-   by voice. Run `rebuild_summaries` for today, open `/fr/dalila/insights`: with every sector of the day at 5
-   sessions or more (and every governorate too) the day's sector row set shows; add a fourth-session-only sector and
-   the whole day disappears from the sector view while the governorate view is unchanged.
+   by voice; check the mobile app answers at the sector step. Run `rebuild_summaries` for today, open
+   `/fr/dalila/insights`: on a day where every Dalila cell is at 5 sessions or more the day's sector cells show; add a
+   search that leaves one zone at 4 sessions and the whole day disappears from the sector view while the other views
+   are unchanged.
 3. Regression signal: any change in the governorate-to-zone path with the real (empty) catalogue, or a sector cell
    under 5 sessions in a dashboard response.
 
@@ -594,7 +656,7 @@ Paths are repo-relative. Each unit's **Files** list is exhaustive.
 
 - Writing the sector vocabulary itself (slugs, French and Arabic labels, cited source): #287, linked to #132, per
   the scope ruling.
-- Whole-or-nothing release for the governorate, zone, area and unanswered views (a follow-up issue).
+- Repairing the existing governorate, zone, unmet and unanswered views' cross-subtraction: #293.
 - Using the sector in the ranking, the incentive qualification, or the weekly brief.
 - Sector labels in English, German and Turkish (#278's languages).
 
@@ -627,6 +689,32 @@ Round 1, Codex `gpt-6.1-sol` at effort `max`, read-only, on commits 7ae9cf37 and
   - Audit: `SectorOption` must set `extra="forbid"` as well as `frozen` (`tests/test_models.py:147`); stated in U1.
   - Rebase onto `7f0795f6`: citations re-checked; `access.py` routes are now at lines 134-135 and the
     `dalilaInsights` messages at `fr.json:383-389` and `412-418`; no other cited file changed.
-- **Raised and rejected:** none.
+- **Raised and rejected:** none. (The round 1 R5 above is superseded by round 2.)
 - **Could not be checked:** the reviewers could not run pytest, `lint-imports` or the web tests (no tools in the
   supplied environment), nor Postgres, Redis, CI or browser and voice QA. The planner did not run them either.
+
+Round 2 (the last), Codex `gpt-6.1-sol` at effort `max`, read-only, on commit 07165646.
+
+- **Audit verdict:** SOUND WITH FIXES.
+- **Red team verdict:** DO NOT IMPLEMENT.
+- **Ruling:** the dispatching session ruled on the red team blocker
+  (https://github.com/hsanjebri/afi-platform/issues/232#issuecomment-7252596702): a day's sector breakdown is
+  released only when no cell of that day is withheld in any other Dalila Insights view, on top of the 5-session and
+  full-coverage conditions; existing views' weaknesses go to #293.
+- **Raised and fixed:**
+  - Red team blocker: released sector cells (16 events / 16 sessions) bounded a hidden zone of 7 searches to exactly 4
+    sessions through the governorate and visible-zone totals. R5 (c) is now "nothing else of that day is withheld"
+    over every summary row of `search_completed`, `search_unmet` and `turn_completed` (all the rows behind every
+    other Dalila view), checked in `projection.release_sector`; `visible` drops sector rows so the generic
+    `breakdowns` path can never return one; `service.sector_breakdowns` is the single way out. The red team's rows
+    are a named test in U5 and in U7, with a control.
+  - Both reports: U10 and U11 gated on each other. `JOURNEY_STEPS` moved into U9 with its message key; U9 adds keys
+    only; U10 removes `trends.sectorNotCaptured` itself and is the only web unit of wave 2; U11 (web `Step`) has no
+    dependency and runs in wave 1.
+  - Audit: mobile validates the reply step against a closed list (`mobile/lib/dalila.ts:21,265`); new unit U12.
+  - Audit: label boundaries; U1 now names the strip, blank-after-strip and 60/61-character tests.
+  - Audit (minor): U1 and U7 keep seven files and U3 six; the extra files are one-line edits to test helpers. Kept,
+    to avoid more waves for mechanical edits.
+- **Raised and rejected:** none.
+- **Could not be checked:** the reviewers ran 104 existing tests and the three import-linter contracts read-only
+  (green); full gates, web and mobile dependencies, Postgres, Redis, CI, browser and voice were not run.
