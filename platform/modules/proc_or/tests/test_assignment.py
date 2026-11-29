@@ -80,3 +80,8 @@ def test_validation():
         person("a", -1)
     with pytest.raises(ValidationError):
         request([item("w", 1), item("w", 2)], [person("a", 5)])
+
+
+def test_one_day_over_capacity_is_refused():
+    res = assign_work(request([item("w1", 5), item("w2", 4)], [person("a", 8)]))
+    assert load(res, "a").load_days == 5 and res.unassigned == ["w2"]
