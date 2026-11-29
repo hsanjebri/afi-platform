@@ -55,8 +55,8 @@ vi.mock("@/lib/api", () => {
   };
 });
 vi.mock("@/app/[locale]/(rassed)/rassed/alerts/acknowledge-form", () => ({
-  AcknowledgeForm: ({ id, register }: { id: number; register?: string }) => (
-    <span data-testid="ack" data-id={id} data-register={register ?? "alerts"} />
+  AcknowledgeForm: ({ id, register, label }: { id: number; register?: string; label?: string }) => (
+    <span data-testid="ack" data-id={id} data-register={register ?? "alerts"} data-label={label} />
   ),
 }));
 
@@ -77,7 +77,7 @@ const base = {
   rule_status: "to_confirm",
   source: "internal",
   message: "m",
-  audience: ["director_general"],
+  audience: ["director_general"] as string[],
   legal_reference: null,
   family: "integrity",
   status: "new",
@@ -224,6 +224,37 @@ describe("integrity page", () => {
     const html = await render("fr");
     expect(html).toContain(fr.integrity.restricted);
     expect(html).not.toContain(fr.integrity.notAccusation);
+  });
+
+  it("a 404 shows the restricted text and no signal", async () => {
+    state.failStatus = 404;
+    const html = await render("fr");
+    expect(html).toContain(fr.integrity.restricted);
+    expect(html).not.toContain(fr.integrity.notAccusation);
+  });
+
+  it("a 503 shows the unavailable panel, not the restricted text", async () => {
+    state.failStatus = 503;
+    const html = await render("fr");
+    expect(html).toContain(fr.dashboard.unavailableTitle);
+    expect(html).not.toContain(fr.integrity.restricted);
+  });
+
+  it("labels a plan-line row 'Plan, ligne n' and a tender lot row 'AO n, lot m'", async () => {
+    state.payload = {
+      ...view,
+      alerts: [
+        { ...split, id: 21, lot_id: "consultation-12", n: 12 },
+        { ...split, id: 22, lot_id: "tender-3", n: 3 },
+        { ...low, id: 23, lot_id: "SYN-4.2", n: 4 },
+      ].map((a) => ({ ...a, lot_id: a.lot_id.replace("SYN-", "") })),
+    };
+    const html = await render("fr");
+    const labels = [...html.matchAll(/data-label="([^"]*)"/g)].map((m) => m[1]);
+    expect(labels.map((l) => l.split(", ").slice(1).join(", "))).toEqual(["Plan, ligne 12", "Plan, ligne 3", "AO 4, lot 2"]);
+    const arHtml = await render("ar");
+    expect(arHtml).toContain(`data-label="`);
+    expect(arHtml.match(/data-label="[^"]*المخطط، السطر 12"/g)).toHaveLength(1);
   });
 
   it("an unreachable API shows the unavailable panel", async () => {

@@ -55,6 +55,8 @@ export default async function IntegrityPage({ searchParams }: PageProps<"/[local
   const mayAcknowledge = user !== null && canAcknowledge(user.roles);
   const amount = (value: string) => formatAmount(value, locale);
   const lotName = (a: StoredAlert) => {
+    // Tender lot ids start with a digit; plan-line ids ("tender-3", "consultation-2") start with a letter.
+    if (!/^\d/.test(a.lot_id)) return t("integrity.planLine", { n: a.n });
     const lot = lotNumber(a.lot_id);
     return lot === null ? t("dashboard.tender", { n: a.n }) : t("dashboard.tenderLot", { n: a.n, lot });
   };
