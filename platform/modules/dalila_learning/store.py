@@ -205,7 +205,7 @@ class MemoryLearningStore:
 
     def published_on(self, day: date) -> int:
         with self._mutex:
-            return sum(1 for r in self._records.values() if r.status == "published" and r.published_on == day)
+            return sum(1 for r in self._records.values() if r.published_on == day)
 
     def record_for(self, term: str, concept: ConceptRef) -> Synonym | None:
         with self._mutex:

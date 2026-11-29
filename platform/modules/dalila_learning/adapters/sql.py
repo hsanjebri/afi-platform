@@ -189,8 +189,7 @@ class SqlLearningStore:
         return self._by_status(("published",))
 
     def published_on(self, day: date) -> int:
-        query = sa.select(sa.func.count()).where(sa.and_(synonyms.c.status == "published",
-                                                         synonyms.c.published_on == day))
+        query = sa.select(sa.func.count()).where(synonyms.c.published_on == day)
         with self._eng().connect() as conn:
             return conn.execute(query).scalar_one()
 

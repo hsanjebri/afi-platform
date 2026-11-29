@@ -276,6 +276,15 @@ def case_unaudited_decisions_across_dates(store):
     assert [d.id for d in store.unaudited_decisions()] == ids[1:]
 
 
+def case_published_on_is_cumulative_after_withdraw(store):
+    _publish(store, ["a", "b"])
+    assert store.published_on(DAY) == 2
+    record = store.record_for("a", A)
+    store.withdraw(record.id, "alice", NOW, _decision("a", "withdrawn"))
+    assert store.get(record.id).status == "withdrawn"
+    assert store.published_on(DAY) == 2
+
+
 def case_decision_dedupe_key_stored_once(store):
     claim = store.claim(DAY, NOW, STALE)
     first = store.add_decision(claim, _decision("x", "run", key="run:1"))
@@ -324,6 +333,7 @@ ALL_CASES = [
     case_settle_room_boundaries,
     case_settle_regressed_rejects_this_runs_rows,
     case_published_on_counts_by_tunis_date,
+    case_published_on_is_cumulative_after_withdraw,
     case_withdraw_blocks_term,
     case_unaudited_decisions_across_dates,
     case_decision_dedupe_key_stored_once,
