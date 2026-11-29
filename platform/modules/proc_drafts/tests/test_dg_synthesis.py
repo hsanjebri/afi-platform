@@ -57,6 +57,7 @@ class World:
         self.batches: list[list[str]] = []
         self.save_raises = False
         self.calls: list[str] = []
+        self.save_dates: list = []
         monkeypatch.setattr(kernel.config, "get_settings", lambda: SimpleNamespace(today=lambda: AS_OF))
         monkeypatch.setattr(or_contract, "lot_risks_and_steps", self.lot_risks_and_steps)
         monkeypatch.setattr(or_contract, "save_all", self.save_all)
@@ -76,7 +77,8 @@ class World:
             failed=[SimpleNamespace(lot_id=x, error="RuntimeError") for x in lot_ids if x not in found],
             run_info=SimpleNamespace(as_of=AS_OF))
 
-    def save_all(self, threshold=0.5, settings=None):
+    def save_all(self, threshold=0.5, settings=None, as_of=None):
+        self.save_dates.append(as_of)
         if self.save_raises:
             raise RuntimeError("save failed")
         return self.saves
@@ -389,6 +391,14 @@ def test_recommendations_only_for_listed_lots(s, world):
     draft = make(s)
     assert len(draft.fields["recommendations"]) == 10
     assert "AO 11, lot 1" not in [r["lot"] for r in draft.fields["recommendations"]]
+
+
+def test_build_fields_passes_its_date_to_save_all(s, world):
+    day = date(2031, 3, 4)                                      # not the date the settings return
+    assert day != AS_OF
+    world.risks = [lot_risk("1.1", 0.9)]
+    synthesis.build_fields(day)
+    assert world.save_dates == [day]
 
 
 def test_recommendations_note_when_save_all_raises(s, world):

@@ -161,6 +161,17 @@ def test_schedule_without_date_keeps_settings_today(monkeypatch):
     assert res.run.as_of == date(2031, 2, 1)
 
 
+def test_save_all_uses_the_given_date(monkeypatch):
+    monkeypatch.setattr(service, "get_settings", lambda: type("S", (), {"today": lambda self: date(2030, 1, 15)})())
+    request_day = date(2026, 12, 3)
+    calls = _spy_build_context(monkeypatch)
+    assert service.save_all(0.5, ORSettings(), as_of=request_day) == []
+    assert calls == [request_day]
+    calls.clear()
+    service.save_all(0.5, ORSettings())
+    assert calls == [None]                                      # no date: today of the settings, as before
+
+
 def test_solved_statuses_are_optimal_and_feasible():
     assert SOLVED_STATUSES == frozenset({"OPTIMAL", "FEASIBLE"})
     assert isinstance(SOLVED_STATUSES, frozenset)

@@ -400,11 +400,12 @@ def save_tender(n: int, threshold: float = 0.5, settings: ORSettings | None = No
     return service.save_tender(n, threshold, settings or ORSettings())
 
 
-def save_all(threshold: float = 0.5, settings: ORSettings | None = None) -> list[SaveResult]:
+def save_all(threshold: float = 0.5, settings: ORSettings | None = None,
+             as_of: date | None = None) -> list[SaveResult]:
     """Every open lot whose risk is at or above the threshold (expired lots included)."""
     _check_threshold(threshold)
     from modules.proc_or import service
-    return service.save_all(threshold, settings or ORSettings())
+    return service.save_all(threshold, settings or ORSettings(), as_of=as_of)
 
 
 def backtest(ns: list[int], as_of: date, truth_date: date | None = None,

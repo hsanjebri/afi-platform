@@ -202,7 +202,7 @@ def build_fields(as_of: date) -> dict[str, Any]:
     note = ""
     if shown:
         try:
-            saved = {s.lot_id: s for s in or_contract.save_all(CRITICAL_THRESHOLD, OR_SETTINGS)}
+            saved = {s.lot_id: s for s in or_contract.save_all(CRITICAL_THRESHOLD, OR_SETTINGS, as_of=as_of)}
             recommendations = [_recommendation(saved[r.lot_id], _label(r.n, r.lot_id))
                                for r in shown if r.lot_id in saved]
         except Exception:

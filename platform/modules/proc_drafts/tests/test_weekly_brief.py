@@ -408,19 +408,26 @@ def test_fields_and_document_carry_no_contract_penalty_money(real, s):
     assert "Pénalités" in text or "pénalit" in text.lower()         # the penalty line is there, in counts
 
 
-def test_building_the_brief_logs_no_money(real, s, caplog):
+def test_building_the_brief_logs_no_money(real, s, caplog, monkeypatch):
     forbidden = forbidden_penalties(real)
+    probe_name = "modules.proc_drafts.probe"
+    real_build = synthesis.build_fields
+
+    def build_and_log(as_of):
+        # the plant is emitted from inside the build, so the capture is proven to work during the call
+        logging.getLogger(probe_name).debug("retard %s TND", f"{max(forbidden):,}".replace(",", " "))
+        return real_build(as_of)
+
     def leaks(record):
         return forbidden_found([record.getMessage(), str(record.msg), [str(a) for a in record.args or ()]],
                                forbidden)
 
+    monkeypatch.setattr(synthesis, "build_fields", build_and_log)
     with caplog.at_level(logging.DEBUG):
-        logging.getLogger("modules.proc_drafts.probe").debug("retard %s TND", f"{max(forbidden):,}".replace(",", " "))
-        probe = list(caplog.records)
-        caplog.clear()
         weekly.weekly_brief(now=NOW, store=s)
-    assert len(probe) == 1 and leaks(probe[0])          # the capture works and the scan sees a planted amount
-    assert [leaks(record) for record in caplog.records if leaks(record)] == []
+    probe = [record for record in caplog.records if record.name == probe_name]
+    assert len(probe) == 1 and leaks(probe[0])          # the plant was captured during the build and the scan flags it
+    assert [leaks(record) for record in caplog.records if record.name != probe_name and leaks(record)] == []
 
 
 def _model_spy(monkeypatch) -> list[str]:
@@ -464,5 +471,41 @@ def test_brief_with_real_builders_never_calls_a_model(real, s, monkeypatch):
     calls = _model_spy(monkeypatch)
     draft = weekly.weekly_brief(now=NOW, store=s)
     assert calls == []
-    assert draft.fields["committee_load_status"] in {"computed", "unavailable"}     # the scheduler really ran
+    assert draft.fields["committee_load_status"] == "computed"                       # the scheduler really ran
+    assert draft.fields["critical_total"] + draft.fields["uncomputed_total"] > 0     # the risk batch had open lots
     assert draft.fields["as_of"] == real.isoformat()
+
+
+def test_server_date_lag_reaches_every_real_builder(real, s, monkeypatch):
+    """The server date lags the Tunis date: every date-dependent proc_or call still gets the facts date."""
+    settings = kernel.config.get_settings()
+    lagging = date(2026, 11, 27)
+    facts_day = date(2026, 11, 29)
+    monkeypatch.setattr(settings, "as_of", None)                                     # AS_OF unset: the Tunis date rules
+    monkeypatch.setattr(type(settings), "today", lambda self: lagging)
+    assert settings.today() != facts_day
+    seen: dict[str, list] = {"schedule": [], "save_all": [], "lot_risks_and_steps": []}
+    real_schedule, real_save_all, real_batch = (or_contract.schedule, or_contract.save_all,
+                                                or_contract.lot_risks_and_steps)
+
+    def schedule(request, *args, **kwargs):
+        seen["schedule"].append(request.as_of)
+        return real_schedule(request, *args, **kwargs)
+
+    def save_all(*args, **kwargs):
+        seen["save_all"].append(kwargs.get("as_of"))
+        return real_save_all(*args, **kwargs)
+
+    def batch(*args, **kwargs):
+        seen["lot_risks_and_steps"].append(kwargs.get("as_of"))
+        return real_batch(*args, **kwargs)
+
+    monkeypatch.setattr(or_contract, "schedule", schedule)
+    monkeypatch.setattr(or_contract, "save_all", save_all)
+    monkeypatch.setattr(or_contract, "lot_risks_and_steps", batch)
+    fields = weekly.weekly_brief(now=datetime(2026, 11, 28, 23, 30, tzinfo=UTC), store=s).fields   # 29 Nov in Tunis
+    assert fields["as_of"] == facts_day.isoformat()
+    assert fields["committee_load_status"] == "computed"
+    assert all(seen.values())               # every date-dependent builder really ran
+    for name, dates in seen.items():
+        assert set(dates) == {facts_day}, name

@@ -304,21 +304,29 @@ def test_no_contract_money_in_any_value_or_string(role, real, monkeypatch):
 @pytest.mark.parametrize("role", ROLES)
 def test_building_phase_two_logs_no_money(role, real, monkeypatch, caplog):
     everything, _ = forbidden_amounts(real)
+    probe_name = "modules.insights.probe"
+    import modules.insights.dashboard_phase2 as builders
+    real_load = builders.load_committee
+
+    def load_and_log(*args, **kwargs):
+        # the plant is emitted from inside the request, so the capture is proven to work during the build
+        logging.getLogger(probe_name).debug("retard %s TND", f"{max(everything):,}".replace(",", " "))
+        return real_load(*args, **kwargs)
+
+    monkeypatch.setattr(builders, "load_committee", load_and_log)
     with caplog.at_level(logging.DEBUG):
-        logging.getLogger("modules.insights.probe").debug("retard %s TND", f"{max(everything):,}".replace(",", " "))
-        probe = list(caplog.records)
-        caplog.clear()
         body = fetch(monkeypatch, role)
-    assert len(probe) == 1 and log_hits(probe, everything)              # the capture works and the scan sees a plant
+    probe = [record for record in caplog.records if record.name == probe_name]
+    assert len(probe) == 1 and log_hits(probe, everything)              # captured during the request, and flagged
     totals = non_zero(body["budget"]["committed_total"], body["budget"]["paid_total"])
-    assert log_hits(caplog.records, everything | totals) == []
+    assert log_hits([r for r in caplog.records if r.name != probe_name], everything | totals) == []
 
 
 def test_phase_two_with_real_builders_never_calls_a_model(real, monkeypatch):
     calls = model_spy(monkeypatch)
     body = fetch(monkeypatch, "director_general")      # a risk reader: the real scheduler runs
     assert calls == []
-    assert body["committee_load_status"] != "restricted" and body["committee_load_status"] in {"computed", "unavailable"}
+    assert body["committee_load_status"] == "computed"       # the scheduler really ran, under the spy
 
 
 def test_path_modules_do_not_import_a_model_module():
