@@ -91,7 +91,7 @@ def test_five_real_conversations_release_a_zone(engine):
         search_to_the_ranking(i)
     dash = nightly(engine)
     assert zone_row(dash).demand_searches == 5 and zone_row(dash).released_days >= 1
-    (cell,) = dash.sector_trends.cells
+    (cell,) = dash.governorate_trends.cells
     assert (cell.value, cell.n_events, cell.n_sessions) == (str(GOVERNORATE), 5, 5)
     assert dash.min_sessions == 5
     # the same five conversations released the turn total: 15 turns, but still 5 sessions
@@ -105,7 +105,7 @@ def test_four_real_conversations_release_nothing(engine):
         search_to_the_ranking(i)
     dash = nightly(engine)
     assert zone_row(dash).demand_searches is None and zone_row(dash).released_days == 0
-    assert dash.sector_trends.cells == [] and dash.unanswered.days == []
+    assert dash.governorate_trends.cells == [] and dash.unanswered.days == []
     assert dash.unmet_demand.daily_total == []
 
 
