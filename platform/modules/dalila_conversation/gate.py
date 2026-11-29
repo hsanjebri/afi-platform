@@ -9,9 +9,12 @@ Three checks, all on the text the visitor actually receives (after any rewrite):
 - the count cited is the candidate count, and the ranking the agent saw is the ranking code computed: the cards
   about to be sent are always the code ones, so an agent output that is missing or differs refuses the prose.
 """
+import re
+import unicodedata
 from collections.abc import Sequence
 
 from modules.agent.contract import AgentReply, Fact
+from modules.dalila_conversation.contract import AnswerCitation
 from modules.dalila_conversation.render import ranked_views
 from modules.dalila_tools.contract import RankingResult
 from modules.grounding.contract import grounding_problems
@@ -52,3 +55,62 @@ def gate_problems(final_text: str, reply: AgentReply, ranking: RankingResult,
     if agent_ranking is None or ranked_views(agent_ranking) != ranked_views(ranking):
         problems.add(RANKED_MISMATCH)
     return sorted(problems)
+
+
+# ---- the tool routes of the free-text assistant (#297) -------------------------------------------------------------
+# The ranking gate above is not loosened. A tool route answer may carry the figures its tool returned, and nothing else.
+
+QUOTE_NOT_CITED = "quote_not_cited"
+MISSING_REQUIRED_FACT = "missing_required_fact"
+_QUOTED = re.compile(r"«([^»]+)»|“([^”]+)”|„([^“”]+)[“”]|\"([^\"]+)\"")
+
+
+def citation_facts(citations: Sequence[AnswerCitation], first: int = 1) -> list[Fact]:
+    """The figures a citation carries (its page, its version, a title with digits), as tool facts the text may cite."""
+    facts: list[Fact] = []
+    for index, citation in enumerate(citations, start=1):
+        for path, display in (("page", str(citation.page) if citation.page is not None else ""),
+                              ("version", citation.version or ""), ("document", citation.document)):
+            if display and any(unicodedata.category(ch) == "Nd" for ch in display):
+                facts.append(Fact(token=f"⟦F{first + len(facts)}⟧", display=display, kind="identifier", source="tool",
+                                  tool="citation", path=f"citations.{index}.{path}"))
+    return facts
+
+
+def _folded(text: str) -> str:
+    return " ".join(unicodedata.normalize("NFKC", text).casefold().split())
+
+
+def answer_gate_problems(final_text: str, facts: Sequence[Fact], citations: Sequence[AnswerCitation],
+                         language: str | None = None) -> list[str]:
+    """Sorted unique problems of a model-written tool-route answer; empty when it may be sent.
+
+    The shared grounding check (a digit, a number word or a unit no tool returned; a vague quantity) runs on the
+    facts of the tool plus the figures of the citations. `missing_tool_fact` is left out as for the ranking gate
+    (the model may write less than the tool returned), except for facts the code marked `required`. A quoted span
+    must be one of the cited quotes or titles, or a fact display: a citation the tool did not return is refused.
+    """
+    every = [*facts, *citation_facts(citations, len(facts) + 1)]
+    problems = {p for p in grounding_problems(final_text, every, language) if p not in IGNORED_GROUNDING}
+    text = unicodedata.normalize("NFC", final_text)
+    for fact in facts:
+        if fact.required and fact.display and fact.display not in text:
+            problems.add(MISSING_REQUIRED_FACT)
+    allowed = [_folded(item) for citation in citations for item in (citation.quote, citation.document) if item]
+    allowed += [_folded(fact.display) for fact in facts if fact.display]
+    for match in _QUOTED.finditer(final_text):
+        span = _folded(next(group for group in match.groups() if group is not None))
+        if span and not any(span in known for known in allowed):
+            problems.add(QUOTE_NOT_CITED)
+    return sorted(problems)
+
+
+def checked_text(candidate: str, code_text: str, facts: Sequence[Fact], citations: Sequence[AnswerCitation],
+                 language: str | None = None) -> tuple[str, bool, list[str]]:
+    """(text to send, model_written, problems): the candidate when it passes the gate, else the code text exactly."""
+    if not candidate.strip():
+        return code_text, False, []
+    problems = answer_gate_problems(candidate, facts, citations, language)
+    if problems:
+        return code_text, False, problems
+    return candidate, True, []
