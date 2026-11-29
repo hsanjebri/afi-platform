@@ -121,6 +121,38 @@ def ids(draft):
     return [x["lot_id"] for x in draft.fields["critical"]]
 
 
+def test_build_fields_dates_the_risk_batch(world, monkeypatch):
+    monkeypatch.setattr(or_contract, "MAX_LOTS_PER_CALL", 2)
+    world.risks = [lot_risk(f"{i}.1", 0.9) for i in (1, 2, 3, 4, 5)]
+    real = world.lot_risks_and_steps
+    seen: list = []
+
+    def spy(lot_ids, settings=None, lots=None, as_of=None):
+        seen.append(as_of)
+        return real(lot_ids, settings, lots, as_of)
+
+    monkeypatch.setattr(or_contract, "lot_risks_and_steps", spy)
+    given = date(2031, 1, 15)
+    synthesis.build_fields(given)
+    assert seen == [given, given, given]
+
+
+def test_risk_date_is_not_the_server_date(world, monkeypatch):
+    world.risks = [lot_risk("1.1", 0.9)]
+    seen: list = []
+    real = world.lot_risks_and_steps
+
+    def spy(lot_ids, settings=None, lots=None, as_of=None):
+        seen.append(as_of)
+        return real(lot_ids, settings, lots, as_of)
+
+    monkeypatch.setattr(or_contract, "lot_risks_and_steps", spy)
+    given = date(2031, 1, 15)
+    assert kernel.config.get_settings().today() != given
+    synthesis.build_fields(given)
+    assert seen == [given]
+
+
 # ---- selection and order ---------------------------------------------------------------------------
 
 

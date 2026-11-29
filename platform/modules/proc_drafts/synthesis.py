@@ -93,7 +93,7 @@ def _lot_sort_key(lot_id: str) -> tuple[int, int]:
     return (int(head) if head.isdigit() else 0, int(tail) if tail.isdigit() else 0)
 
 
-def _open_lots(or_contract, tenders) -> list[tuple[str, int, Any, str | None]]:
+def _open_lots(or_contract, tenders, as_of: date) -> list[tuple[str, int, Any, str | None]]:
     """(lot id, tender n, LotRisk or None, blocking step) for every open lot, from one `proc_or` call per chunk of
     at most MAX_LOTS_PER_CALL lots, in the briefing's order. A None risk marks a lot whose risk cannot be computed:
     a failing lot, or a failing chunk, affects only the lots it holds. All chunks share one portfolio and one date."""
@@ -103,15 +103,12 @@ def _open_lots(or_contract, tenders) -> list[tuple[str, int, Any, str | None]]:
             tender_of.setdefault(lot.id, lot.n)
     ids = sorted(tender_of, key=or_contract.lot_sort_key)
     opened: list[tuple[str, int, Any, str | None]] = []
-    as_of: date | None = None
     for start in range(0, len(ids), or_contract.MAX_LOTS_PER_CALL):
         chunk = ids[start:start + or_contract.MAX_LOTS_PER_CALL]
         answered: dict[str, Any] = {}
         try:
             batch = or_contract.lot_risks_and_steps(chunk, OR_SETTINGS, lots=tenders, as_of=as_of)
             answered = {x.lot_id: x for x in batch.lots}
-            if as_of is None:
-                as_of = batch.run_info.as_of
         except Exception:
             pass                       # the chunk's lots are non-computable; no retry
         for lot_id in chunk:
@@ -186,7 +183,7 @@ def build_fields(as_of: date) -> dict[str, Any]:
         tenders = contracts.list_tenders()
     except Exception:
         raise DraftRejected(UNAVAILABLE) from None
-    opened = _open_lots(or_contract, tenders)
+    opened = _open_lots(or_contract, tenders, as_of)
     open_total = len(opened)
     step_of = {lot_id: step for lot_id, _, risk, step in opened if risk is not None}
     computed = [risk for _, _, risk, _ in opened if risk is not None]
