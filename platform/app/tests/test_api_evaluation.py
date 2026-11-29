@@ -53,3 +53,26 @@ def test_response_has_no_awardee(monkeypatch, repo):
 
 def test_policy_row():
     assert POLICY[("GET", "/lots/{lot_id}/evaluation")] == EVALUATION_READERS
+
+
+def test_invalid_catalogue_section_503(monkeypatch, repo):
+    from modules.proc_evaluation import service as evaluation_service
+
+    def broken():
+        raise ValueError("section evaluation_screening invalide")
+    monkeypatch.setattr(evaluation_service.rules, "evaluation_screening", broken)
+    client, _ = signed_in_client(app, monkeypatch, ["evaluation_member"])
+    r = client.get(URL)
+    assert r.status_code == 503
+    assert r.json()["detail"] == "paramètres de dépistage du catalogue invalides"
+
+
+def test_web_readers_equal_server_readers():
+    import re
+    from pathlib import Path
+    ts = Path(__file__).resolve().parents[3] / "web" / "lib" / "evaluation.ts"
+    if not ts.is_file():
+        pytest.skip("web/ is not in this checkout (the Docker image excludes it)")
+    block = re.search(r"EVALUATION_READERS[^=]*=\s*\[(.*?)\]", ts.read_text(encoding="utf-8"), re.S)
+    assert block, "EVALUATION_READERS array not found in web/lib/evaluation.ts"
+    assert set(re.findall(r'"([^"]+)"', block.group(1))) == set(EVALUATION_READERS)

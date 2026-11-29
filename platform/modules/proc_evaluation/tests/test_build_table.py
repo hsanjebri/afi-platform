@@ -174,3 +174,11 @@ def test_no_float_in_output():
     t = table(three("90000.000", "100000.000", "110000.000") + [session(9, date(2026, 3, 20))])
     _walk(t.model_dump())
     assert "awardee" not in t.model_dump_json() and "Attributaire" not in t.model_dump_json()
+
+
+def test_superseded_session_excluded():
+    old = session(1, date(2026, 3, 15)).model_copy(update={"superseded_by": 4})
+    new = session(4, date(2026, 3, 18))
+    t = table([old, session(2, date(2026, 3, 16), body="opening"), new])
+    assert [s.entry_id for s in t.sessions] == [2, 4]
+    assert [s.held_on for s in t.sessions] == [date(2026, 3, 16), date(2026, 3, 18)]
