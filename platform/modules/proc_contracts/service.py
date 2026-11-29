@@ -2,6 +2,7 @@
 from datetime import UTC, date, datetime, time
 from decimal import Decimal
 from typing import Protocol
+from zoneinfo import ZoneInfo
 
 from kernel.config import get_settings
 from kernel.events import Event, bus
@@ -98,7 +99,8 @@ def reapply_recorded_steps(lots: list[TenderLot], events: list[RecordedEvent], a
         by_id[lot_id] = lot.model_copy(update=_step_update(step, e.on))
         changed.add(lot_id)
         reapplied += 1
-    merged = [with_derived_fields(by_id[t.id], as_of) if t.id in changed else t for t in lots]
+    threshold = dg_threshold(None)  # read once for the whole import
+    merged = [with_derived_fields(by_id[t.id], as_of, threshold) if t.id in changed else t for t in lots]
     return merged, reapplied, sorted(conflicts, key=lambda c: (c.lot_id, c.step)), sorted(orphans)
 
 
@@ -183,17 +185,39 @@ def apply_event(lot: TenderLot, event: LifecycleEvent, as_of: date,
     return new, record
 
 
-def with_derived_fields(lot: TenderLot, as_of: date) -> TenderLot:
-    """Status and the fields AFI's sheet computes from dates, as of a day."""
+DG_RULE = "dg_authorization_if_late_evaluation"
+_UNREAD = object()
+TIMEZONE = ZoneInfo("Africa/Tunis")
+
+
+def dg_threshold(at: datetime | None) -> int | None:
+    """The evaluation days above which the Director General's authorisation is needed, from the internal rule
+    (proc_rules): None while a person has not validated it. Never a literal here, never a default."""
+    return rules.internal_rule_days(DG_RULE, at)
+
+
+def _instant_for(as_of: date) -> datetime | None:
+    """The instant a backtest day stands for: the end of that day in Tunis, or None (now) for today and later."""
+    if as_of >= datetime.now(UTC).astimezone(TIMEZONE).date():
+        return None
+    return datetime.combine(as_of, time.max, tzinfo=TIMEZONE)
+
+
+def with_derived_fields(lot: TenderLot, as_of: date, threshold: int | None | object = _UNREAD) -> TenderLot:
+    """Status and the fields AFI's sheet computes from dates, as of a day.
+
+    `dg_authorization_needed` is None while the internal rule that sets its threshold is inactive; callers that
+    derive many lots read the threshold once (`dg_threshold`) and pass it in."""
     status = derive_status(lot, as_of)
     se, er = lot.sent_for_evaluation, lot.evaluation_report
     eval_days = ((er.date() if er else as_of) - se.date()).days if se else None
+    limit = dg_threshold(None) if threshold is _UNREAD else threshold
     return lot.model_copy(update={
         "status": status,
         "days_left_to_j120": (lot.j120.date() - as_of).days
         if lot.j120 and status not in ("signed", "unsuccessful") else None,
         "evaluation_days": eval_days,
-        "dg_authorization_needed": eval_days > 15 if eval_days is not None else None,
+        "dg_authorization_needed": eval_days > limit if eval_days is not None and limit is not None else None,
         "board_after_j120": bool(lot.board_date and lot.j120 and lot.board_date > lot.j120),
     })
 
@@ -208,8 +232,10 @@ MILESTONES = ("j60", "j90", "j120", "j120_minus_45")
 
 
 def snapshot_as_of(lots: list[TenderLot], as_of: date) -> list[TenderLot]:
-    """Copies of the lots as they were known on `as_of` (no look-ahead)."""
+    """Copies of the lots as they were known on `as_of` (no look-ahead). The Director General flag follows the
+    internal rule as it stood at the end of a past `as_of` day, so a later validation never rewrites it."""
     out = []
+    threshold = dg_threshold(_instant_for(as_of))
     for t in lots:
         if t.tuneps_insertion is None or t.tuneps_insertion.date() > as_of:
             blank = {s: None for s in (*EVENT_ORDER, *MILESTONES, *(f for fs in LINKED.values() for f in fs))}
@@ -227,7 +253,7 @@ def snapshot_as_of(lots: list[TenderLot], as_of: date) -> list[TenderLot]:
         decided = any(d is not None and d.date() <= as_of for d in (t.board_date, t.commission_submission))
         # "unsuccessful" is only known once the commission or the board has decided
         upd["status"] = "unsuccessful" if t.status == "unsuccessful" and decided else "not_launched"
-        out.append(with_derived_fields(t.model_copy(update=upd), as_of))
+        out.append(with_derived_fields(t.model_copy(update=upd), as_of, threshold))
     return out
 
 
