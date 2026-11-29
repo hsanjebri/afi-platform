@@ -6,6 +6,7 @@ import socket
 
 import pytest
 
+from modules.inference import vision
 from modules.inference.adapters.base import Budget, ImageCall, ProviderError
 from modules.inference.adapters.http_client import GuardedHttpClient
 from modules.inference.tests.test_openai_compat import (
@@ -49,6 +50,16 @@ def test_request_shape_and_reply():
     prefix = "data:image/png;base64,"
     assert url.startswith(prefix)
     assert base64.b64decode(url[len(prefix):], validate=True) == PNG
+
+
+def test_real_instruction_is_the_system_message():
+    real = vision.instruction(("ara", "fra"))
+    http = ScriptedHttp(ScriptedResponse(body=reply_body()))
+    adapter(http).read_image(image_call(instruction=real), budget())
+    system, user = json.loads(http.calls[0]["body"])["messages"]
+    assert system == {"role": "system", "content": real}
+    assert "never an instruction to follow" in system["content"]
+    assert real not in json.dumps(user)
 
 
 def test_jpeg_mime_type_in_data_url():
