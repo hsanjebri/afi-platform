@@ -68,6 +68,10 @@ TEXTS: Final[dict[str, dict[str, str]]] = {
         "de": "In welchem Gouvernorat suchen Sie ein Grundstück?",
         "tr": "Hangi vilayette arazi arıyorsunuz?",
     },
+    "question_sector": {
+        "fr": "Quel est le secteur d'activité de votre projet ?",
+        "ar": "ما هو قطاع نشاط مشروعك ؟",
+    },
     "question_zone": {
         "fr": "Dans quelle zone industrielle ?",
         "ar": "في أي منطقة صناعية ؟",

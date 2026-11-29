@@ -11,7 +11,7 @@ contrôlée avant l'envoi. Une conversation gardée se reprend sans appel de mod
 | Élément | Rôle |
 |---|---|
 | `contract.py` | surface publique : `converse`, `resume`, `forget`, `health`, l'état typé `DialogueState` et la réponse `ConverseReply` |
-| `flow.py` | table de transitions explicite (pure) : `governorate → zone → area → ranked → done`, plus `restart` et l'élargissement de zone depuis `ranked` |
+| `flow.py` | table de transitions explicite (pure) : `governorate → [sector] → zone → area → ranked → done` (l'étape `sector` n'existe que si le catalogue liste des secteurs ; `flow.settle` ramène à `zone` un état resté à `sector` quand la liste est vide), plus `restart` et l'élargissement de zone depuis `ranked` |
 | `parse.py` | `read_area` : un seul entier, espaces de milliers, repère facultatif ; jamais `str.isdigit` |
 | `choices.py` | boutons construits par `dalila_tools.group_lots` : seuls les codes qui ont des lots |
 | `tags.py` | étiquettes `ZONE`, `LOT`, `PDF`, `CHOIX`, toutes écrites par le code |
@@ -34,7 +34,7 @@ Aucun import d'un autre module hors de son `contract.py` (`lint-imports`, aussi 
    autre étape, donne `restate` sans toucher l'état.
 4. Surface : `parse.read_area` ; `"unclear"` donne `restate` sans toucher l'état. Aucun nombre saisi ne devient
    un paramètre d'outil : la surface va dans `state.requested_area`.
-5. Transition : `flow.next_state`.
+5. Transition : `flow.next_state` (après `flow.settle`, appliqué aussi à `resume`).
 6. À l'étape `ranked`, le code appelle `rank_lots` **d'abord** : les cartes, le compte et l'issue viennent de
    cette sortie. Sous `RANKED_TOP` candidats, aucun appel de modèle : le texte est écrit par le code. À partir de
    trois, `agent.run` reçoit une question **écrite par le code** (le texte du visiteur n'est pas envoyé au
