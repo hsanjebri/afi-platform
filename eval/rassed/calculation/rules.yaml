@@ -264,19 +264,20 @@ items:
   - id: calc.eval15.01
     function: evaluation_target
     inputs: {sent_for_evaluation: "2026-04-01", as_of: "2026-04-16"}
-    note: "01/04 + 15 jours = 16/04 ; 15 jours écoulés, cible respectée"
+    note: "règle interne non validée : aucune cible ; les 15 jours écoulés restent un fait (#62)"
     expected:
-      value: "2026-04-16"
+      value: null
       status: inactive
-      details: {evaluation_days: 15, over_target: false}
+      details: {evaluation_days: 15, over_target: null}
 
   - id: calc.eval15.02
     function: evaluation_target
     inputs: {sent_for_evaluation: "2026-04-01", as_of: "2026-04-17"}
-    note: "cible 16/04 ; 16 jours écoulés, cible dépassée"
+    note: "règle interne non validée : ni cible ni dépassement ; 16 jours écoulés (#62)"
     expected:
-      value: "2026-04-16"
-      details: {evaluation_days: 16, over_target: true}
+      value: null
+      status: inactive
+      details: {evaluation_days: 16, over_target: null}
 
   - id: calc.alert.01
     function: alert_level

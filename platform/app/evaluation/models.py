@@ -266,7 +266,7 @@ CALC_FUNCTIONS: dict[str, CalcSignature] = {
         {"rule_id": "str", "trigger": "date"}, {"special_case": "bool"}, "date", True
     ),
     "evaluation_target": CalcSignature(
-        {"sent_for_evaluation": "date", "as_of": "date"}, {"evaluation_report": "date"}, "date"
+        {"sent_for_evaluation": "date", "as_of": "date"}, {"evaluation_report": "date"}, "date", True
     ),
     "alert_level": CalcSignature(
         {"due": "date", "as_of": "date"},

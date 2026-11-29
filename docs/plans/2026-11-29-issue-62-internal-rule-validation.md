@@ -112,3 +112,6 @@ aucun modèle, worker, import ou rechargement YAML ne peut l'activer.
 - **kata** : le démon est inutilisable (version incompatible) ; aucune fiche n'a pu être créée ni fermée.
 - Risques restants : fenêtre de microsecondes entre l'horodatage SQL et le commit, drapeaux dérivés déjà persistés non
   réécrits avant une nouvelle dérivation, une lecture de base par appel de `citation_state` pour une règle non pinée.
+- **Jeu d'évaluation committé** (`eval/rassed/calculation/rules.yaml`, `app/evaluation/models.py`) : les cas `calc.eval15.01/02`
+  attendaient une cible au 16/04 pour une règle inactive (le trou que ce ticket ferme). Ils attendent maintenant
+  `value: null` ; la signature de `evaluation_target` accepte un résultat nul et son test de refus est remplacé.
