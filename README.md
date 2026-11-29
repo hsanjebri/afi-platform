@@ -6,8 +6,8 @@ Agentic. Un seul monolithe Python modulaire (`platform/`) sert deux produits :
 - **Rassed** : co-pilote marchés publics. Suit chaque appel d'offres, alerte avant l'expiration des
   offres (J120), explique la réglementation avec citations, calcule les pénalités et utilise la
   recherche opérationnelle pour dire à la Direction générale quoi traiter en premier.
-- **Dalila** : produit de l'équipe partageant la même plateforme (modules communs, application
-  mobile et widget développés par les coéquipiers).
+- **Dalila** : produit de l'équipe partageant la même plateforme (modules communs ; l'application
+  mobile Expo est dans `mobile/`, le widget est développé par les coéquipiers).
 
 > **Règles d'or**
 > - Les faits viennent du code, les choix des modèles de décision, les mots du LLM : délais,
@@ -37,7 +37,8 @@ platform/              monolithe Python 3.12 / FastAPI (Dalila + Rassed)
     proc_or/           chemin critique, risque d'expiration (Monte Carlo), ordonnanceur, « et si »
   scripts/or_demo.py   démo RO (AO 10, 11, 12)
 web/app/(rassed)/      écrans Next.js de Rassed ; (dalila)/ et (admin)/ réservés
-mobile/  widget/       espaces réservés (coéquipiers)
+mobile/                application Expo de Dalila (iOS et Android, hors Docker), voir mobile/README.md
+widget/                espace réservé (coéquipiers)
 data/rassed/           données AFI : rules/ et scripts/ versionnés ; raw/, clean/, DATA_NOTES.md hors git
 data/dalila/           espace réservé (hors git)
 eval/                  jeux de test et scripts de métriques
@@ -268,7 +269,8 @@ déclarer ses fonctions dans `contract.py`, l'ajouter à `MODULES` et au contrat
 | `ocr` | contrat typé et santé ; lecture des documents scannés par Tesseract dans la plateforme, arabe et français, dans un processus séparé borné en temps et en mémoire, aucun appel de modèle ; résultats « à vérifier » |
 | `dalila_conversation` (conversation guidée de Dalila, #30) | ✅ construit, testé : gouvernorat → zone → surface → trois lots classés, mémoire par appareil, étiquettes et boutons écrits par le code ; le modèle ne rédige qu'une introduction contrôlée. Pas de prix, pas de PDF, pas de question de secteur, voir `platform/modules/dalila_conversation/README.md` |
 | `guards`, `insights` | ébauches : contrat typé, `health()` = `stub` |
-| `web/`, `mobile/`, `widget/` | espaces réservés |
+| `mobile/` (#37) | application Expo de Dalila, iOS et Android, hors Docker : voir `mobile/README.md` |
+| `web/`, `widget/` | espaces réservés |
 
 **Données Dalila (`dalila_data`).** Le dump de la base Dalila se reconstruit en une commande, depuis la racine du dépôt :
 `sh docker/dalila/rebuild.sh`. Codes de sortie : `0` import terminé, `1` échec et rien n'a changé, `3` un autre import est
