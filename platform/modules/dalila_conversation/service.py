@@ -9,15 +9,19 @@ import logging
 from typing import Literal
 
 from modules.agent import contract as agent
-from modules.dalila_conversation import choices, flow, gate, insight_events, match, memory, parse, render, tags
+from modules.dalila_conversation import (
+    choices, flow, gate, insight_events, match, memory, parse, render, route_free_text, tags,
+)
 from modules.dalila_conversation.contract import (
     RANKED_TOP, ConverseReply, ConverseRequest, DialogueState, Outcome, ResumeRequest,
 )
+from modules.dalila_conversation.free_texts import FREE_TEXTS
 from modules.dalila_conversation.spec import build_spec
 from modules.dalila_conversation.texts import DALILA_TEXTS, RANK_QUESTION, TEXTS
 from modules.dalila_learning import contract as learning
 from modules.dalila_learning.contract import CONVERSATION_REF_CHARS, ConceptRef
 from modules.dalila_tools import contract as tools
+from modules.inference import contract as inference
 from modules.dalila_tools.contract import TOOL_LEVEL, RankingResult
 from modules.language import contract as language
 
@@ -259,6 +263,66 @@ def _record_pair(state: DialogueState, picked, conversation_id: str) -> None:
         log.warning("evidence not recorded: %s", type(exc).__name__)
 
 
+def _decide_port():
+    """The decision port of the router (the inference module's); tests replace it by a scripted one."""
+    return inference.decide
+
+
+def _out_of_scope(state: DialogueState, conversation_id: str) -> ConverseReply:
+    return ConverseReply(
+        language=state.language, conversation_id=conversation_id, step=state.step,
+        text=FREE_TEXTS["out_of_scope"][state.language], tags=tags.for_reply(state, []),
+        choices=_safe_choices(state), outcome="out_of_scope", model_written=False,
+    )
+
+
+def _restate(state: DialogueState, conversation_id: str, request_text: str, source: Source,
+             area_unclear: bool) -> tuple[DialogueState, ConverseReply]:
+    """Nothing understood: the old restate, keeping the learning capture of an unknown term."""
+    state = _pending_after_miss(state, request_text, source)
+    return state, _question(state, conversation_id, "restate", area_unclear=area_unclear or state.step == "area")
+
+
+def _find_land(intent: route_free_text.RoutedIntent, state: DialogueState,
+               conversation_id: str) -> tuple[DialogueState, ConverseReply]:
+    """Entry of the guided ranking from a sentence: the slots complete the state, `rank_lots` ranks (#30)."""
+    if intent.area_unclear:
+        return state, _question(state, conversation_id, "restate", area_unclear=True)
+    governorate = intent.governorate_id if intent.governorate_id is not None else state.governorate_id
+    # a sentence that names a governorate asks about all of it: the stored zone stays only when no place is named
+    zone = intent.zone_code if intent.zone_code is not None else (
+        state.zone_code if intent.governorate_id is None else None)
+    area = intent.area_m2 if intent.area_m2 is not None else state.requested_area
+    moved = state.model_copy(update={
+        "governorate_id": governorate, "zone_code": zone, "requested_area": area, "shown_lot_ids": (),
+        "chosen_lot_ids": (), "last_route": "find_land", "focus_lot_id": None})
+    if governorate is None and zone is None:
+        moved = moved.model_copy(update={"step": "governorate"})
+        return moved, _with_text(_question(moved, conversation_id, "question"), FREE_TEXTS["need_governorate"])
+    if area is None:
+        moved = moved.model_copy(update={"step": "zone" if zone is None else "area"})
+        return _advance(moved, conversation_id)
+    return _advance(moved.model_copy(update={"step": "ranked"}), conversation_id)
+
+
+def _with_text(reply: ConverseReply, texts: dict[str, str]) -> ConverseReply:
+    return reply.model_copy(update={"text": texts[reply.language]})
+
+
+def _free_text(request: ConverseRequest, text: str, state: DialogueState, conversation_id: str,
+               source: Source) -> tuple[DialogueState, ConverseReply]:
+    """A typed sentence at any step: routed by code (and, for what no rule places, by a closed model choice)."""
+    intent = route_free_text.route_free_text(text, state, original=request.text, decide=_decide_port())
+    if intent.route == "restate":
+        return _restate(state, conversation_id, request.text or "", source, intent.area_unclear)
+    state = _cleared(state)
+    if intent.route == "out_of_scope":
+        return state, _out_of_scope(state, conversation_id)
+    if intent.route == "find_land":
+        return _find_land(intent, state, conversation_id)
+    return state, _unavailable(state, conversation_id)   # the other routes are answered by `answers` (next unit)
+
+
 def _turn(request: ConverseRequest, state: DialogueState, conversation_id: str,
           source: Source = "typed") -> tuple[DialogueState, ConverseReply]:
     """One turn of the flow.
@@ -279,24 +343,20 @@ def _turn(request: ConverseRequest, state: DialogueState, conversation_id: str,
         reply_language, script, text = _language_of(request.text)
         if request.language is None and reply_language is not None and script is not None:
             state = state.model_copy(update={"language": reply_language, "script": script})
-        if state.step != "area":
-            if state.step not in ("governorate", "zone"):
-                return _cleared(state), _question(state, conversation_id, "restate")
+        if state.step == "area":
+            area = parse.read_area(text)
+            if isinstance(area, int):
+                return _advance(_cleared(flow.next_state(state, area=area)), conversation_id)
+        elif state.step in ("governorate", "zone"):
             found = match.typed_choice(request.text, _safe_choices(state), learning.published_synonyms)
             if isinstance(found, match.Ambiguous):
-                state = _cleared(state)
-            elif found is not None:
+                return _cleared(state), _question(_cleared(state), conversation_id, "restate")
+            if found is not None:
                 try:
                     return _advance(_cleared(flow.next_state(state, choice=found)), conversation_id)
                 except flow.TransitionRefused:
                     state = _cleared(state)
-            else:
-                state = _pending_after_miss(state, request.text, source)
-            return state, _question(state, conversation_id, "restate")
-        area = parse.read_area(text)
-        if area is None or area == parse.UNCLEAR:
-            return _cleared(state), _question(state, conversation_id, "restate", area_unclear=True)
-        return _advance(_cleared(flow.next_state(state, area=area)), conversation_id)
+        return _free_text(request, text, state, conversation_id, source)
     offered = _safe_choices(state)
     picked = next((option for option in offered if option.key == request.choice), None)
     if picked is None:

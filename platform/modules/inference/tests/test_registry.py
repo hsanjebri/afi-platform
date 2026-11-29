@@ -25,6 +25,11 @@ def test_shipped_registry_loads_and_every_model_is_to_confirm():
     for t in reg.list_tasks():
         assert all(m.to_confirm for m in reg.chain(t.task))
     assert [m.id for m in reg.chain("dalila.route")] == ["lunaroute.chat", "ollama.chat"]
+    # the free-text assistant's two tasks (#297) run on the same chain as the guided agent's
+    assert {t.task: t.operation for t in reg.list_tasks() if t.task in ("dalila.free_route", "dalila.answer_draft")} == {
+        "dalila.free_route": "decide", "dalila.answer_draft": "generate"}
+    for task in ("dalila.free_route", "dalila.answer_draft"):
+        assert [m.id for m in reg.chain(task)] == ["lunaroute.chat", "ollama.chat"]
     assert {m.id: m.clearance for m in map(reg._models.get, ["lunaroute.chat", "ollama.chat"])} == {
         "lunaroute.chat": "internal", "ollama.chat": "confidential"}
     assert [m.id for m in reg.chain("retrieval.embed")] == ["ollama.bge-m3"]

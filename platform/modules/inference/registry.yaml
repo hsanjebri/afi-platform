@@ -132,6 +132,8 @@ tasks:
   - {task: proc.summarise, operation: generate, priority: background, model: lunaroute.chat, fallbacks: [ollama.chat]}
   - {task: dalila.route, operation: decide, priority: live, model: lunaroute.chat, fallbacks: [ollama.chat]}
   - {task: dalila.draft, operation: generate, priority: live, model: lunaroute.chat, fallbacks: [ollama.chat]}
+  - {task: dalila.free_route, operation: decide, priority: live, model: lunaroute.chat, fallbacks: [ollama.chat]}
+  - {task: dalila.answer_draft, operation: generate, priority: live, model: lunaroute.chat, fallbacks: [ollama.chat]}
   - {task: proc.embed, operation: embed, priority: background, model: lunaroute.embed}
   - {task: retrieval.embed, operation: embed, priority: background, model: ollama.bge-m3}
   - {task: language.detect, operation: decide, priority: live, model: lunaroute.chat, fallbacks: [ollama.chat]}

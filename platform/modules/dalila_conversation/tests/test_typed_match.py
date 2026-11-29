@@ -61,9 +61,10 @@ def test_any_zone_and_restart_are_not_matched_by_typing(text):
     assert state.step == "zone"
 
 
-def test_a_label_of_another_step_is_not_matched():
-    reply, _ = ask("Zone du port", GOVERNORATE)
-    assert (reply.outcome, reply.step) == ("restate", "governorate")
+def test_a_label_of_another_step_is_not_an_exact_match_but_a_free_sentence_reads_it():
+    # #297: no exact button matches at this step, so the sentence is read as free text and names the zone
+    reply, state = ask("je cherche un terrain dans Zone du port", GOVERNORATE)
+    assert (reply.outcome, reply.step, state.zone_code) == ("question", "area", 1)
 
 
 def test_published_synonym_of_an_offered_governorate_moves_to_zone(monkeypatch):
@@ -73,12 +74,13 @@ def test_published_synonym_of_an_offered_governorate_moves_to_zone(monkeypatch):
     assert (reply.step, state.governorate_id) == ("zone", 10)
 
 
-def test_synonym_of_a_governorate_not_offered_restates(monkeypatch):
+def test_synonym_of_a_governorate_not_offered_is_ignored(monkeypatch):
+    # the synonym points at governorate 99, which is not offered: it moves nothing; the free sentence still names
+    # the offered governorate by its recorded name (#297), so the visitor lands on its zone question
     monkeypatch.setattr(service.learning, "published_synonyms",
                         lambda: {"el kairouan": ConceptRef(kind="governorate", code=99)})
     reply, state = ask("El Kairouan", GOVERNORATE)
-    assert (reply.outcome, reply.step) == ("restate", "governorate")
-    assert state.governorate_id is None
+    assert (reply.outcome, reply.step, state.governorate_id) == ("question", "zone", 10)
 
 
 def test_synonym_of_a_zone_moves_to_area(monkeypatch):
