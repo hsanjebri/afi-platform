@@ -3,8 +3,11 @@ Facts come from code, in Decimal. It never ranks, names or recommends anyone, an
 from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 
+from kernel.config import get_settings
 from kernel.results import RuleResult
+from modules.proc_contracts import contract as contracts
 from modules.proc_contracts.contract import BidReceived, CommitteeSessionEntry, RecordedEntry, TenderLot
+from modules.proc_rules import contract as rules
 from modules.proc_evaluation.models import (
     EvaluationFlag, EvaluationTable, OfferRow, OfferStatistics, ScreeningParams, SessionRow,
 )
@@ -114,3 +117,23 @@ def build_table(lot: TenderLot, entries: list[RecordedEntry], screening: Screeni
                              opinion=s.entry.opinion, label=s.entry.label) for s in sessions],
         statistics=statistics, flags=table_flags, simulated=simulated,
         label="simulé" if simulated else "recorded")
+
+
+class LotUnknown(LookupError):
+    """No lot has this id."""
+
+
+def evaluation_table(lot_id: str, as_of: date | None = None) -> EvaluationTable:
+    """Read the lot, its current entries and the catalogue's screening, then build the table. Reads only."""
+    as_of = as_of or get_settings().today()
+    lot = next((t for t in contracts.list_tenders() if t.id == lot_id), None)
+    if lot is None:
+        raise LotUnknown(lot_id)
+    entries = contracts.list_entries(lot_id)
+    found = rules.evaluation_screening()   # ValueError when the section is missing or invalid: no invented defaults
+    screening = ScreeningParams(rule_id=found.rule_id, low_ratio=found.low_ratio, high_ratio=found.high_ratio,
+                                min_offers=found.min_offers, kind=found.kind, status=found.status,
+                                article=found.article, version=found.version, flags=list(found.flags))
+    target = (rules.evaluation_target(lot.sent_for_evaluation, as_of, lot.evaluation_report)
+              if lot.sent_for_evaluation else None)
+    return build_table(lot, entries, screening, target, as_of)

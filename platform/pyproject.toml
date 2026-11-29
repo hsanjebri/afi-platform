@@ -96,6 +96,7 @@ modules = [
     "modules.dalila_sources",
     "modules.dalila_tools", "modules.proc_watch",
     "modules.proc_legal_assistant", "modules.proc_preparation",
+    "modules.proc_evaluation",
     "modules.dalila_activities",
     "modules.dalila_ontology",
     "modules.grounding",

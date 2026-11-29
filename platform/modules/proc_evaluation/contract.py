@@ -2,7 +2,7 @@
 from modules.proc_evaluation.models import (
     EvaluationFlag, EvaluationTable, OfferRow, OfferStatistics, ScreeningParams, SessionRow,
 )
-from modules.proc_evaluation.service import build_table
+from modules.proc_evaluation.service import LotUnknown, build_table, evaluation_table
 
 __all__ = ["EvaluationFlag", "EvaluationTable", "OfferRow", "OfferStatistics", "ScreeningParams", "SessionRow",
-           "build_table"]
+           "LotUnknown", "build_table", "evaluation_table"]
