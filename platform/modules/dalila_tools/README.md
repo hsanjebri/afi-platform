@@ -78,8 +78,13 @@ dans l'issue #132 (« Dalila : catalogue des incitations et qualifications à pa
 - **Les codes `zone.regional_development` et `zone.zone_type` sont interdits dans une condition** (entrée non
   `inactive`) : l'AFI n'a pas écrit ce que leurs valeurs signifient. Un texte cité de l'AFI qui les décrit permettra
   de lever ce garde-fou, par une issue à part.
-- **Les secteurs forment un vocabulaire fermé** (`sectors:` en tête du catalogue, des slugs `[a-z][a-z0-9_]*` écrits
-  par une personne depuis la liste du texte cité ; `contract.incentive_sectors()` les restitue). Une valeur de
+- **Les secteurs forment un vocabulaire fermé** (`sector_labels:` en tête du catalogue, #287) : chaque secteur est
+  écrit par une personne depuis la liste du texte cité, avec `slug` (`[a-z][a-z0-9_]*`, 32 caractères au plus,
+  `other` réservé au repli de l'écran), `label_fr`, `label_ar` (non vides), `label` (legal / recommendation) et
+  sa `citation` complète, résolue contre `config/texts/` comme celle d'une entrée (un secteur dont la citation ne
+  résout pas rend le chargement impossible ; l'identifiant du problème est `sector:<slug>`). Jamais de slug, de
+  libellé ou d'arabe écrit de mémoire ou par un modèle. `contract.sector_labels()` restitue les secteurs,
+  `contract.incentive_sectors()` leurs slugs. Une valeur de
   condition hors vocabulaire est refusée au chargement. Le secteur du profil est ramené en NFC, sans espaces de
   bord, en minuscules ; hors vocabulaire il vaut « inconnu » et l'entrée est `undetermined`, jamais
   `does_not_apply`, pour tous les opérateurs (y compris `ne` et `not_in`).

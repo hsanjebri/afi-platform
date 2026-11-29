@@ -18,7 +18,7 @@ from modules.dalila_tools.models import (
     DataNotImported, DataVersion, DistanceFact, DistanceKind, DocumentLine, EntryEvaluation, ExcludedCount,
     FacilityDistance, FieldCitation, GroupBy, KindProximity, LotDetail, LotFacts, LotGroup, LotGroupInput,
     LotGrouping, LotOnMap, LotProximityInput, LotSearchInput, LotSearchResult, LotSheet, LotSheetInput, MapShape,
-    ProjectProfileInput, ProximityResult, RankedLot, RankingInput, RankingResult, RowRef, ScorePart, ServiceLine,
+    ProjectProfileInput, ProximityResult, RankedLot, RankingInput, RankingResult, RowRef, ScorePart, SectorLabel, ServiceLine,
     SourceTable, SubjectNotFound, ToolDescriptor, Weight, ZoneLots, ZoneMap, ZoneMarker, ZoneMarkers,
     ZoneProximityInput, ZoneSheet, ZoneSheetInput,
 )
@@ -37,11 +37,11 @@ __all__ = [
     "ScorePart", "RankedLot", "RankingResult",
     "ServiceLine", "AmenityLine", "DocumentLine", "CodeCount", "ZoneSheet", "LotSheet",
     "MapShape", "ZoneMarker", "ZoneMarkers", "ZoneMap", "LotOnMap", "ZoneLots", "LotDetail",
-    "Condition", "CatalogueEntry", "ConditionCheck", "EntryEvaluation", "CatalogueResult",
+    "Condition", "CatalogueEntry", "SectorLabel", "ConditionCheck", "EntryEvaluation", "CatalogueResult",
     "LotSearchInput", "LotGroupInput", "ZoneProximityInput", "LotProximityInput", "RankingInput",
     "ZoneSheetInput", "LotSheetInput", "ProjectProfileInput", "ToolDescriptor",
     "search_lots", "group_lots", "zone_proximity", "lot_proximity", "rank_lots", "zone_sheet", "lot_sheet",
-    "check_incentives", "qualify_project", "amenity_kinds", "service_categories", "incentive_sectors", "TOOLS",
+    "check_incentives", "qualify_project", "amenity_kinds", "service_categories", "incentive_sectors", "sector_labels", "TOOLS",
     "use_reads",
     "zone_markers", "zone_map", "zone_lots", "lot_detail",
     "GovernorateName", "governorate_names",
@@ -171,6 +171,12 @@ def incentive_sectors() -> tuple[str, ...]:
     """Sector slugs of the catalogue, in file order (a copy). The agent maps the promoter's words to one of these
     slugs when it prepares the project profile; a sector outside this list is answered as undetermined."""
     return tuple(catalogue.current()[0].sectors)
+
+
+def sector_labels() -> tuple[SectorLabel, ...]:
+    """The investor sectors of the catalogue with their French and Arabic labels and cited source, in file order
+    (a copy). Screens read their buttons from here: labels are never duplicated in a message file."""
+    return tuple(catalogue.current()[0].sector_labels)
 
 
 def _late(original):

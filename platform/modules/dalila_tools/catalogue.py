@@ -21,8 +21,8 @@ from modules.dalila_data.contract import Zone
 from modules.dalila_tools import provenance, service
 from modules.dalila_tools.models import (
     CatalogueEntry, CatalogueRef, CatalogueResult, Citation, CitationProblem, CitationProblemReason, Condition,
-    ConditionCheck, ConditionOutcome, ConfigError, ConfigRef, EntryEvaluation, ProjectProfileInput, SubjectNotFound,
-    _Model,
+    ConditionCheck, ConditionOutcome, ConfigError, ConfigRef, EntryEvaluation, ProjectProfileInput, SectorLabel,
+    SubjectNotFound, _Model,
 )
 from modules.proc_legal.contract import LegalSource, TEXT_ID_PATTERN, load_source_file, normalize_article_key
 
@@ -39,7 +39,6 @@ _LABELS_WITHOUT_REPO_FORMAT = ("internal", "contractual")
 # test them until a written mapping is cited and this guard is lifted (a conscious change, with its own issue).
 _FIELDS_NEEDING_AFI_MAPPING = ("zone.regional_development", "zone.zone_type")
 _TEXT_ID_RE = re.compile(TEXT_ID_PATTERN)
-_SECTOR_SLUG_RE = re.compile(r"[a-z][a-z0-9_]*")
 Kind = Literal["incentive", "qualification"]
 
 # field -> value type
@@ -96,8 +95,8 @@ def _normalise(condition: Condition) -> Condition:
 
 class Catalogue(_Model):
     status: str
-    # The closed sector vocabulary: slugs written by a person from the sector list of the cited text, in file order.
-    sectors: list[str] = []
+    # The closed sector vocabulary: written by a person from the sector list of the cited text, in file order.
+    sector_labels: list[SectorLabel] = []
     # The unit of every amount written in a condition; required as soon as a condition tests the investment amount.
     amount_unit: Literal["TND"] | None = None
     entries: list[CatalogueEntry] = []
@@ -109,15 +108,18 @@ class Catalogue(_Model):
             raise ValueError(f"status must be one of {_STATUSES}")
         return value
 
-    @field_validator("sectors")
+    @field_validator("sector_labels")
     @classmethod
-    def _sectors_well_formed(cls, value: list[str]) -> list[str]:
-        if any(_SECTOR_SLUG_RE.fullmatch(slug) is None for slug in value):
-            raise ValueError("each sector must be a slug of lowercase ASCII letters, digits and underscores, "
-                             "starting with a letter")
-        if len(set(value)) != len(value):
-            raise ValueError("sectors must be unique")
+    def _sector_slugs_unique(cls, value: list[SectorLabel]) -> list[SectorLabel]:
+        slugs = [item.slug for item in value]
+        if len(set(slugs)) != len(slugs):
+            raise ValueError("sector slugs must be unique")
         return value
+
+    @property
+    def sectors(self) -> list[str]:
+        """The sector slugs, in file order (derived from `sector_labels`)."""
+        return [item.slug for item in self.sector_labels]
 
     @model_validator(mode="before")
     @classmethod
@@ -222,7 +224,7 @@ def _fold(text: str) -> str:
     return " ".join(unicodedata.normalize("NFC", text).split())
 
 
-def _problem(entry: CatalogueEntry, cite: Citation, texts: list[LegalSource],
+def _problem(entry: CatalogueEntry | SectorLabel, cite: Citation, texts: list[LegalSource],
              allow_fictitious: bool) -> CitationProblemReason | None:
     if entry.label in _LABELS_WITHOUT_REPO_FORMAT:
         return "no_repo_format_for_label"
@@ -250,7 +252,8 @@ def verify_citations(catalogue: Catalogue, texts_dir: Path | str = DEFAULT_TEXTS
                      allow_fictitious: bool = False) -> list[CitationProblem]:
     """Resolve every non-inactive entry that carries a citation against the source files, in check order.
 
-    A to_confirm entry is checked too, for its reviewers, but only an active entry is refused at runtime.
+    A to_confirm entry is checked too, for its reviewers, but only an active entry is refused at runtime. Every
+    sector label is checked as well, under the id `sector:<slug>`; a sector has no status, so none is skipped.
     """
     texts = load_texts(texts_dir)
     problems = []
@@ -260,6 +263,10 @@ def verify_citations(catalogue: Catalogue, texts_dir: Path | str = DEFAULT_TEXTS
         reason = _problem(entry, entry.citation, texts, allow_fictitious)
         if reason is not None:
             problems.append(CitationProblem(entry_id=entry.id, reason=reason))
+    for sector in catalogue.sector_labels:
+        reason = _problem(sector, sector.citation, texts, allow_fictitious)
+        if reason is not None:
+            problems.append(CitationProblem(entry_id=f"sector:{sector.slug}", reason=reason))
     return problems
 
 
@@ -275,7 +282,8 @@ def current() -> tuple[Catalogue, ConfigRef]:
     if _loaded is None:
         loaded, ref = load_catalogue(DEFAULT_PATH)
         active = {entry.id for entry in loaded.entries if entry.status == "active"}
-        problems = [p for p in verify_citations(loaded, DEFAULT_TEXTS_DIR) if p.entry_id in active]
+        problems = [p for p in verify_citations(loaded, DEFAULT_TEXTS_DIR)
+                    if p.entry_id in active or p.entry_id.startswith("sector:")]
         if problems:
             reasons = "; ".join(f"{p.entry_id}:{p.reason}" for p in problems)
             raise ConfigError(f"{FILE_NAME}: citation does not resolve: {reasons}")

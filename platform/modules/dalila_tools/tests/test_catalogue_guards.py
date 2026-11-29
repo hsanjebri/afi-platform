@@ -3,7 +3,7 @@ import pytest
 
 from modules.dalila_tools.catalogue import evaluate
 from modules.dalila_tools.models import ConfigError, ProjectProfileInput
-from modules.dalila_tools.tests.catalogue_helpers import cond, entry, load, only
+from modules.dalila_tools.tests.catalogue_helpers import cond, entry, load, only, sector
 
 ZONE_CODE_FIELDS = ("zone.regional_development", "zone.zone_type")
 
@@ -40,6 +40,7 @@ def test_governorate_condition_still_allowed(tmp_path):
 # ---- the closed sector vocabulary ------------------------------------------------------------------------------
 
 SECTORS = ["industrie", "textile"]
+SECTOR_LABELS = [sector(slug) for slug in SECTORS]
 SECTOR_CONDITIONS = {
     "eq": cond("project.sector", "eq", "textile"),
     "ne": cond("project.sector", "ne", "textile"),
@@ -56,28 +57,28 @@ SECTOR_CONDITIONS = {
 ])
 def test_sector_condition_value_outside_vocabulary_refused(tmp_path, condition):
     with pytest.raises(ConfigError, match="vocabulary") as err:
-        load(tmp_path, [entry(conditions=[condition])], sectors=SECTORS)
+        load(tmp_path, [entry(conditions=[condition])], sector_labels=SECTOR_LABELS)
     assert "inconnu" not in str(err.value)
-    load(tmp_path, [entry(conditions=[cond("project.sector", "eq", "textile")])], sectors=SECTORS)
+    load(tmp_path, [entry(conditions=[cond("project.sector", "eq", "textile")])], sector_labels=SECTOR_LABELS)
 
 
 def test_empty_vocabulary_refuses_any_sector_condition(tmp_path):
     with pytest.raises(ConfigError, match="vocabulary"):
         load(tmp_path, [entry(conditions=[cond("project.sector", "eq", "textile")])])
     with pytest.raises(ConfigError, match="vocabulary"):
-        load(tmp_path, [entry(conditions=[cond("project.sector", "eq", "textile")])], sectors=[])
+        load(tmp_path, [entry(conditions=[cond("project.sector", "eq", "textile")])], sector_labels=[])
 
 
 @pytest.mark.parametrize("sectors", [
     ["textile", "textile"], ["Textile"], ["1textile"], ["tex tile"], ["textile-bis"], [""], [" textile"], ["texé"],
 ])
 def test_duplicate_or_malformed_sector_slug_refused(tmp_path, sectors):
-    with pytest.raises(ConfigError, match="sectors"):
-        load(tmp_path, [], sectors=sectors)
+    with pytest.raises(ConfigError, match="sector"):
+        load(tmp_path, [], sector_labels=[sector(slug) for slug in sectors])
 
 
 def test_well_formed_sector_slugs_load_in_file_order(tmp_path):
-    cat, _ = load(tmp_path, [], sectors=["textile", "agro_industrie", "t2"])
+    cat, _ = load(tmp_path, [], sector_labels=[sector(s) for s in ["textile", "agro_industrie", "t2"]])
     assert cat.sectors == ["textile", "agro_industrie", "t2"]
 
 
