@@ -37,8 +37,15 @@ def test_labels_in_both_languages(world_used):
     assert zone.labels["fr"] == "Zone du port"   # the recorded name, shown as data
 
 
-def test_a_governorate_label_is_the_code_written_by_code(world_used):
-    # the dump has no governorate name column: the label states the code instead of inventing a name
+def test_a_governorate_label_is_its_name(world_used):
+    # names come from dalila_tools (#218): codes 10 and 20 of the dump are Kairouan and Sfax
+    labels = [option.labels for option in choices.governorate_choices()]
+    assert labels == [{"fr": "Kairouan", "ar": "القيروان"}, {"fr": "Sfax", "ar": "صفاقس"}]
+
+
+def test_a_governorate_without_a_name_keeps_its_code(world_used, monkeypatch):
+    from modules.dalila_tools import contract as tools
+    monkeypatch.setattr(tools, "governorate_names", lambda: {})
     first = choices.governorate_choices()[0]
     assert first.labels == {"fr": "Gouvernorat 10", "ar": "ولاية 10"}
 

@@ -8,6 +8,7 @@ from decimal import Decimal
 
 from kernel.health import ModuleHealth
 from modules.dalila_tools import catalogue, map_views, proximity, ranking, search, service, sheets
+from modules.dalila_tools.governorates import GovernorateName
 from modules.dalila_tools.models import (
     DISTANCE_KINDS, GROUP_BY_VALUES, MAX_LISTED_ROWS, MAX_WEIGHT_PLACES, TOOL_LEVEL, AggregateRef, AmenityLine,
     CatalogueEntry, CatalogueRef, CatalogueResult, Citation, CodeCount, CodeMeanings, Condition, ConditionCheck,
@@ -41,8 +42,16 @@ __all__ = [
     "check_incentives", "qualify_project", "amenity_kinds", "service_categories", "TOOLS",
     "use_reads",
     "zone_markers", "zone_map", "zone_lots", "lot_detail",
+    "GovernorateName", "governorate_names",
     "health",
 ]
+
+
+def governorate_names() -> dict[int, GovernorateName]:
+    """The governorate names (French, Arabic) by dump code, from `config/governorates.yaml` (#218), `to_confirm`:
+    inferred from the zones of each code. A code without an entry has no name."""
+    from modules.dalila_tools import governorates
+    return dict(governorates.shipped())
 
 
 def use_reads(source):
