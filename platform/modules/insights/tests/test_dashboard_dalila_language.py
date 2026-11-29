@@ -35,6 +35,11 @@ def test_unknown_language_dropped(monkeypatch):
     assert language(monkeypatch, [lang(D1, "en"), lang(D1, "")]) == []
 
 
+def test_conversation_languages_outside_the_view_are_dropped_not_failed(monkeypatch):
+    rows = [lang(D1, "fr")] + [lang(D1, code) for code in ("en", "de", "tr")]
+    assert [c.language for c in language(monkeypatch, rows)] == ["fr"]
+
+
 def test_other_dimensions_do_not_leak_in(monkeypatch):
     assert language(monkeypatch, [row(D1, TURN, "outcome", "fr", sessions=9)]) == []
 

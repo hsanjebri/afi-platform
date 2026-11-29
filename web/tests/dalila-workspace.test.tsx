@@ -80,6 +80,7 @@ function lot(rank: number, lotId: number): RankedLot {
 function reply(ranked: RankedLot[]): Reply {
   return {
     conversation_id: KEPT,
+    language: "fr",
     step: "area",
     text: "Texte",
     tags: [],

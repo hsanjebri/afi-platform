@@ -102,11 +102,12 @@ function lot(rank: number, lotId: number, score: string): RankedLot {
   };
 }
 
-const CHOICE = { key: "flow:more", labels: { fr: "Voir autrement", ar: "عرض آخر" }, value: null };
+const CHOICE = { key: "flow:more", labels: { fr: "Voir autrement", ar: "عرض آخر", en: "See another way", de: "Anders anzeigen", tr: "Başka göster" }, value: null };
 
 function reply(step: Reply["step"], ranked: RankedLot[], choices: Reply["choices"]): Reply {
   return {
     conversation_id: KEPT,
+    language: "fr",
     step,
     text: "Texte",
     tags: [],

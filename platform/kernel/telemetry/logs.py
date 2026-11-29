@@ -1,13 +1,14 @@
 """JSON log lines that carry templates only, never formatted text."""
 import json
 import logging
+import re
 import sys
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import IO
+from typing import IO, Literal
 
 from kernel.telemetry.context import current_ids, current_request_id
 
@@ -16,6 +17,11 @@ _PLATFORM_ROOTS = ("modules", "kernel", "app")
 _OWN_LOGGERS = ("afi", *_PLATFORM_ROOTS)
 _UVICORN = ("uvicorn", "uvicorn.error", "uvicorn.access")
 _service: str | None = None
+
+LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR"]
+LOG_LEVELS: tuple[LogLevel, ...] = ("DEBUG", "INFO", "WARNING", "ERROR")
+_MODULE_PATTERN = re.compile(r"^[a-z][a-z0-9_]*\Z")
+_level_overrides: dict[str, int] = {}
 
 
 def _module_names() -> frozenset[str]:
@@ -88,6 +94,36 @@ def _drop_marked(logger: logging.Logger) -> None:
         logger.removeHandler(handler)
 
 
+def _checked_module(module: str) -> str:
+    if not isinstance(module, str) or not _MODULE_PATTERN.match(module):
+        raise ValueError("module must match ^[a-z][a-z0-9_]*$")
+    return module
+
+
+def set_module_log_level(module: str, level: LogLevel) -> None:
+    """Set the level of `modules.<module>` and `afi.<module>`; the override survives configure_logging."""
+    _checked_module(module)
+    if level not in LOG_LEVELS:
+        raise ValueError(f"level must be one of {', '.join(LOG_LEVELS)}")
+    value = logging.getLevelName(level)
+    _level_overrides[module] = value
+    for name in (f"modules.{module}", f"afi.{module}"):
+        logging.getLogger(name).setLevel(value)
+
+
+def module_log_level(module: str) -> LogLevel:
+    """The effective level of `modules.<module>`, as one of the four allowed names."""
+    _checked_module(module)
+    name = logging.getLevelName(logging.getLogger(f"modules.{module}").getEffectiveLevel())
+    return name if name in LOG_LEVELS else "INFO"
+
+
+def _apply_level_overrides() -> None:
+    for module, value in tuple(_level_overrides.items()):
+        logging.getLogger(f"modules.{module}").setLevel(value)
+        logging.getLogger(f"afi.{module}").setLevel(value)
+
+
 def configure_logging(service: str, *, level: str = "INFO", stream: IO[str] | None = None) -> None:
     """Install the JSON handler on the root logger. Idempotent."""
     global _service
@@ -99,6 +135,7 @@ def configure_logging(service: str, *, level: str = "INFO", stream: IO[str] | No
     root.setLevel(logging.WARNING)
     for name in _OWN_LOGGERS:
         logging.getLogger(name).setLevel(level)
+    _apply_level_overrides()
     logging.captureWarnings(False)
     if service in {"api", "voice"}:
         for name in _UVICORN:

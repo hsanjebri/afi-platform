@@ -1,5 +1,7 @@
 """proc_contracts implementation: store choice, life-cycle events, alerts."""
-from datetime import UTC, date, datetime, time
+from collections.abc import Sequence
+import logging
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Protocol
 
@@ -7,9 +9,9 @@ from kernel.config import get_settings
 from kernel.events import Event, bus
 from kernel.health import ModuleHealth
 from modules.proc_contracts.contract import (
-    EVENT_ORDER, SCHEMA, SEVERITY, STEPS, Alert, AlertChange, AlertHistoryEntry, AlertLevel, AlertNotFound,
+    EVENT_ORDER, SCHEMA, SEVERITY, STEPS, Alert, AlertChange, AlertFamily, AlertHistoryEntry, AlertLevel, AlertNotFound,
     AlertRejected, AlertStatus, AlertSyncReport, AuditRepairReport, Bid, BidRecord, CommitteeSession,
-    CommitteeSessionRecord, ContractRecord, EntryRejected, EventRejected, LegalReference, LifecycleEvent,
+    CommitteeSessionRecord, ContractRecord, IntegrityView, EntryRejected, EventRejected, LegalReference, LifecycleEvent,
     LocationChange, LocationRejected, LocationStatus, PhaseRejected, PlanItem, PlanLine, PlanLineCheck,
     PlanLinkChange, PlanLinkDecision, PlanLinkRejected, PlanMatch, PlanMatchReport, RecordEntry, RecordedEntry,
     RecordedEvent, StepGap, UnmatchedPlanLine, ReplaceReport, StepConflict, StoredAlert, TenderLocation, TenderLot,
@@ -23,6 +25,8 @@ from modules.proc_contracts import contract_record as cr
 from modules.proc_contracts import plan_matching as pm
 from modules.proc_contracts.locations import locate, normalise_field
 from modules.proc_rules import contract as rules
+
+log = logging.getLogger(__name__)
 
 
 class Repository(Protocol):
@@ -708,7 +712,7 @@ def list_alerts(as_of: date | None = None, levels: list[AlertLevel] | None = Non
 LEVEL_FR = {"reminder": "rappel", "due": "échéance", "overdue": "retard", "escalation": "escalade"}
 STATUS_ORDER = {"new": 0, "acknowledged": 1, "resolved": 2}
 _ALERT_FIELDS = ("lot_id", "n", "milestone", "level", "due", "days_left", "rule_id", "kind", "rule_status",
-                 "source", "message", "audience", "flags", "legal_reference")
+                 "source", "message", "audience", "flags", "legal_reference", "family", "evidence")
 
 
 def alert_key(alert: Alert) -> str:
@@ -724,6 +728,8 @@ def _day_stamp(as_of: date) -> datetime:
 
 
 def _resolution_note(alert: StoredAlert, lot: TenderLot | None) -> str:
+    if alert.family == "integrity":
+        return "Signal d'intégrité plus constaté : clos."
     if lot is None:
         return "Lot absent des données : alerte close."
     if alert.milestone in EXECUTION_MILESTONES:
@@ -743,7 +749,10 @@ def _alert_payload(a: StoredAlert) -> dict:
     return {"alert_id": a.id, "lot_id": a.lot_id, "milestone": a.milestone, "level": a.level}
 
 
-def sync_alerts(as_of: date | None = None, repo: Repository | None = None) -> AlertSyncReport:
+def sync_alerts(as_of: date | None = None, repo: Repository | None = None, *,
+                extra: Sequence[Alert] = (), keep_integrity: bool = False) -> AlertSyncReport:
+    """`extra`: further computed alerts (integrity signals) merged into today's active set. `keep_integrity`:
+    leave every stored integrity row, and any integrity alert in `extra`, out of this run (update and resolution)."""
     as_of = as_of or get_settings().today()
     repo = repo or repository()
     stored = {s.alert_key: s for s in repo.list_stored_alerts()}
@@ -751,9 +760,22 @@ def sync_alerts(as_of: date | None = None, repo: Repository | None = None) -> Al
     if last is not None and as_of < last:
         raise ValueError(f"alertes déjà synchronisées au {last} : une synchronisation au {as_of} "
                          "réécrirait l'historique à l'envers")
+    integrity_error: str | None = None
+    if not keep_integrity:
+        from modules.proc_contracts import integrity    # imported here: integrity itself calls service.match_plan
+        try:
+            extra = [*extra, *integrity.integrity_run(as_of, repo).alerts]
+        except Exception as e:  # noqa: BLE001 - an integrity failure never blocks or resolves anything
+            integrity_error = type(e).__name__
+            log.exception("integrity run failed: integrity rows left as they were")
+            keep_integrity = True
+    if keep_integrity:
+        stored = {k: s for k, s in stored.items() if s.family != "integrity"}
+        extra = [a for a in extra if a.family != "integrity"]
     lots = {t.id: t for t in repo.list_lots()}
     policy = rules.alert_policy()
-    active = _alerts_for(repo, as_of, policy, list(lots.values()))
+    deadline_active = _alerts_for(repo, as_of, policy, list(lots.values()))
+    active = deadline_active + list(extra)
     stamp = _day_stamp(as_of)
     entry = lambda action, note: AlertHistoryEntry(at=stamp, action=action, by=None, note=note)
 
@@ -778,6 +800,12 @@ def sync_alerts(as_of: date | None = None, repo: Repository | None = None) -> Al
         else:
             new = old.model_copy(update=fields | {"last_seen_at": stamp})
             entries = []
+            if a.family == "integrity" and old.evidence != a.evidence:   # same level, other substance
+                note = "Éléments du signal modifiés."
+                if old.status == "acknowledged":
+                    new = new.model_copy(update={"status": "new"})
+                    note += " Le signal avait été pris en compte : il redevient nouveau."
+                entries.append(entry("evidence_changed", note))
             if old.level != a.level:
                 note = f"Niveau {LEVEL_FR[old.level]} → {LEVEL_FR[a.level]}."
                 if old.status == "acknowledged":  # a new level needs fresh attention
@@ -785,7 +813,7 @@ def sync_alerts(as_of: date | None = None, repo: Repository | None = None) -> Al
                     note += " L'alerte avait été prise en compte : elle redevient nouvelle."
                 entries.append(entry("level_changed", note))
                 publish[key], counts["level_changed"] = "level_changed", counts["level_changed"] + 1
-            else:
+            elif not entries:
                 counts["unchanged"] += 1
             if new != old:
                 changes.append((new, entries))
@@ -802,6 +830,8 @@ def sync_alerts(as_of: date | None = None, repo: Repository | None = None) -> Al
     fresh = frozenset(r.id for _, rows in result for r in rows)
     published = 0
     for s in saved:
+        if s.family == "integrity":     # nothing about integrity reaches the bus
+            continue
         if s.alert_key in publish:
             bus.publish(Event("proc_contracts.alert_raised",
                               s.model_dump(mode="json") | {"change": publish[s.alert_key]} | _session_keys(None, "system"),
@@ -812,9 +842,10 @@ def sync_alerts(as_of: date | None = None, repo: Repository | None = None) -> Al
                               "proc_contracts"))
     repair_audit_trail(repo, fresh_history_ids=fresh)
     by_level: dict[str, int] = {}
-    for a in active:
+    for a in deadline_active:
         by_level[a.level] = by_level.get(a.level, 0) + 1
-    return AlertSyncReport(as_of=as_of, active=len(active), published=published, by_level=by_level, **counts)
+    return AlertSyncReport(as_of=as_of, active=len(deadline_active), published=published, by_level=by_level,
+                           integrity_active=len(extra), integrity_error=integrity_error, **counts)
 
 
 STATUS_WORDS = ("active", "to_confirm", "inactive")
@@ -830,6 +861,19 @@ def _current_view(alert: StoredAlert) -> StoredAlert:
     """The alert as the rules read now: a legal reference or an `active` legal status stored earlier is shown
     only while the rule still reads active and citable. Fails closed; nothing is written."""
     update: dict = {}
+    ev = alert.evidence
+    if alert.family == "integrity" and ev is not None and ev.threshold_rule_id is not None:
+        try:
+            cited = rules.effective_status(ev.threshold_rule_id) == "active"
+        except Exception:  # noqa: BLE001 - store, corpus or catalogue error: no article
+            cited = False
+        if not cited:
+            if ev.article is not None or ev.version is not None:
+                update["evidence"] = ev.model_copy(update={"article": None, "version": None})
+            if alert.rule_status == "active":
+                update["rule_status"] = "to_confirm"
+            if "to_confirm" not in alert.flags:
+                update["flags"] = sorted({*alert.flags, "to_confirm"})
     ref = alert.legal_reference
     if ref is not None:
         try:
@@ -854,9 +898,10 @@ def _current_view(alert: StoredAlert) -> StoredAlert:
 
 
 def list_stored_alerts(status: AlertStatus | None = None, level: AlertLevel | None = None,
-                       n: int | None = None, repo: Repository | None = None) -> list[StoredAlert]:
+                       n: int | None = None, repo: Repository | None = None, *,
+                       family: AlertFamily = "deadline") -> list[StoredAlert]:
     found = [_current_view(a) for a in (repo or repository()).list_stored_alerts()
-             if (status is None or a.status == status) and (level is None or a.level == level)
+             if a.family == family and (status is None or a.status == status) and (level is None or a.level == level)
              and (n is None or a.n == n)]
     return sorted(found, key=lambda a: (STATUS_ORDER[a.status], SEVERITY[a.level], a.days_left, a.n, a.lot_id))
 
@@ -869,12 +914,15 @@ def trigger_row(history: list[AlertHistoryEntry], as_of: date) -> AlertHistoryEn
     return max(rows, key=lambda h: h.id or 0, default=None)
 
 
-def alerts_changed_on(as_of: date, repo: Repository | None = None) -> list[AlertChange]:
+def alerts_changed_on(as_of: date, repo: Repository | None = None, *,
+                      family: AlertFamily = "deadline") -> list[AlertChange]:
     """Unresolved stored alerts raised or moved to a new level by the day's sync, latest row per alert,
     most severe first, then due date, then lot id."""
     repo = repo or repository()
     changes: list[AlertChange] = []
     for raw in repo.list_stored_alerts():
+        if raw.family != family:
+            continue
         alert = _current_view(raw)
         if alert.status == "resolved" or alert.id is None:
             continue
@@ -882,6 +930,25 @@ def alerts_changed_on(as_of: date, repo: Repository | None = None) -> list[Alert
         if row is not None:
             changes.append(AlertChange(alert=alert, action=row.action, at=row.at))
     return sorted(changes, key=lambda c: (SEVERITY[c.alert.level], c.alert.due, c.alert.lot_id))
+
+
+def integrity_view(as_of: date | None = None, repo: Repository | None = None) -> IntegrityView:
+    """Stored integrity rows (unresolved first, then those resolved in the last 30 days) and the coverage computed
+    now. Read only: nothing is written, nothing is sent."""
+    from modules.proc_contracts import integrity
+    as_of = as_of or get_settings().today()
+    repo = repo or repository()
+    since = _day_stamp(as_of - timedelta(days=30))
+    rows = [a for a in list_stored_alerts(family="integrity", repo=repo)
+            if a.status != "resolved" or (a.resolved_at is not None and a.resolved_at >= since)]
+    return IntegrityView(alerts=rows, coverage=integrity.integrity_run(as_of, repo).coverage, as_of=as_of)
+
+
+def alert_family(alert_id: int, repo: Repository | None = None) -> AlertFamily:
+    alert = (repo or repository()).get_alert(alert_id)
+    if alert is None:
+        raise AlertNotFound(f"alerte inconnue : {alert_id}")
+    return alert.family
 
 
 def get_alert_history(alert_id: int, repo: Repository | None = None) -> list[AlertHistoryEntry]:
@@ -909,8 +976,9 @@ def acknowledge_alert(alert_id: int, by: str, note: str | None = None, repo: Rep
     entry = AlertHistoryEntry(at=now or datetime.now(UTC), action="acknowledged", by=who,
                               note=(note or "").strip() or None)
     [(saved, rows)] = repo.save_alerts_with_history([(alert.model_copy(update={"status": "acknowledged"}), [entry])])
-    bus.publish(Event("proc_contracts.alert_acknowledged", _alert_payload(saved) | _session_keys(session, actor_kind),
-                      "proc_contracts"))
+    if saved.family != "integrity":     # nothing about integrity reaches the bus
+        bus.publish(Event("proc_contracts.alert_acknowledged",
+                          _alert_payload(saved) | _session_keys(session, actor_kind), "proc_contracts"))
     repair_audit_trail(repo, alert_ids=[saved.id], event_ids=[], entry_ids=[],
                        fresh_history_ids=frozenset(r.id for r in rows))
     return _current_view(saved)

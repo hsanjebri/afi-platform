@@ -278,8 +278,9 @@ def test_list_rule_states_covers_every_rule():
     states = list_rule_states(cat)
     ids = [s.rule_id for s in states]
     deadline_ids = [d["id"] for d in cat.data["deadlines"]]
+    integrity_ids = [e["id"] for e in cat.data["integrity"]]
     assert cat.committee_routing == []
-    assert ids == deadline_ids + ["article_50_thresholds", "late_penalty"]
+    assert ids == deadline_ids +["article_50_thresholds", *integrity_ids, "late_penalty"]
     by_id = {s.rule_id: s for s in states}
     assert not [s.rule_id for s in states if s.kind == "legal" and s.status == "active"]
     assert by_id["offer_validity_j120"].status == "active"

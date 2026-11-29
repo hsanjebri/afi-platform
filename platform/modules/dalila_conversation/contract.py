@@ -11,10 +11,12 @@ from typing import Literal, get_args
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from kernel.health import ModuleHealth
+from modules.dalila_learning.contract import MAX_TERM_CHARS
 
 
 SCHEMA = None  # owns no tables: the dialogue state lives in a store, no table
 
+Lang = Literal["fr", "ar", "en", "de", "tr"]
 Step = Literal["governorate", "zone", "area", "ranked", "done"]
 Channel = Literal["web", "widget", "mobile", "unknown"]   # closed set of arrival channels; never a raw string
 TagKind = Literal["ZONE", "LOT", "CHOIX", "PDF"]
@@ -28,7 +30,7 @@ MAX_CHOSEN_LOTS = 3
 MAX_REQUESTED_AREA = 10_000_000   # team choice, `recommendation`: no source states an upper bound
 RANKED_TOP = 3                    # equals `dalila_tools` tools.yaml `ranking.default_top` (asserted by a test)
 RESTART_KEY = "flow:restart"
-LANGUAGES: tuple[str, ...] = ("fr", "ar")
+LANGUAGES: tuple[Lang, ...] = get_args(Lang)
 SCRIPTS: tuple[str, ...] = ("latin", "arabic")
 
 # --- what the insights engine may learn from a turn: coded groups only, never the typed surface ---------------------
@@ -46,7 +48,13 @@ INSIGHT_EVENTS: tuple[str, ...] = (
 
 
 class DialogueState(BaseModel):
-    """What a device remembers: codes and references only, no text and no visitor word."""
+    """What a device remembers: codes and references only, no text and no visitor word.
+
+    One exception: `pending_term` holds at most one typed term, in its normal form, that passed the full learning
+    capture scan (strict character set, then the guards outbound scan on the raw and the normalized text). It is
+    kept only until the visitor's next turn at the same step (or the idle TTL) and cleared by every transition,
+    restart and spoken turn. Nothing else the visitor typed is ever kept.
+    """
     model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
 
     step: Step = "governorate"
@@ -55,22 +63,24 @@ class DialogueState(BaseModel):
     requested_area: int | None = Field(default=None, ge=1, le=MAX_REQUESTED_AREA)
     shown_lot_ids: tuple[int, ...] = Field(default=(), max_length=RANKED_TOP)
     chosen_lot_ids: tuple[int, ...] = Field(default=(), max_length=MAX_CHOSEN_LOTS)
-    language: Literal["fr", "ar"] = "fr"
+    language: Lang = "fr"
     script: Literal["latin", "arabic"] = "latin"
+    pending_term: str | None = Field(default=None, max_length=MAX_TERM_CHARS)
+    pending_step: Literal["governorate", "zone"] | None = None
 
 
 class ChoiceOption(BaseModel):
-    """A button: its key is what comes back, its label is written by code in both languages."""
+    """A button: its key is what comes back, its label is written by code in every language."""
     model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
 
     key: str = Field(pattern=CHOICE_KEY_PATTERN)
-    labels: dict[str, str]           # "fr" and "ar", both required
+    labels: dict[str, str]           # one label per language of `LANGUAGES`, all required
     value: int | None                # the code written into the state; None means "any"
 
     @model_validator(mode="after")
-    def _both_languages(self):
+    def _every_language(self):
         if set(self.labels) != set(LANGUAGES):
-            raise ValueError("a label is written in fr and ar")
+            raise ValueError("a label is written in every language")
         if not all(self.labels[language].strip() for language in LANGUAGES):
             raise ValueError("a label is never blank")
         return self
@@ -106,8 +116,8 @@ class ConverseRequest(BaseModel):
     conversation_id: str | None = Field(default=None, pattern=CONVERSATION_ID_PATTERN)
     text: str | None = Field(default=None, min_length=1, max_length=MAX_TEXT_CHARS)
     choice: str | None = Field(default=None, pattern=CHOICE_KEY_PATTERN)
-    language: Literal["fr", "ar"] | None = None   # the screen locale; None keeps the stored/detected one
-    channel: Channel = "unknown"                  # where the turn came from; an old client sends none
+    language: Lang | None = None   # the screen locale; None keeps the stored/detected one
+    channel: Channel = "unknown"   # where the turn came from; an old client sends none
 
     @model_validator(mode="after")
     def _one_of_text_or_choice(self):
@@ -122,7 +132,7 @@ class ResumeRequest(BaseModel):
 
     device_id: str = Field(pattern=DEVICE_ID_PATTERN)
     conversation_id: str = Field(pattern=CONVERSATION_ID_PATTERN)
-    language: Literal["fr", "ar"] | None = None   # the screen locale; None keeps the stored one
+    language: Lang | None = None   # the screen locale; None keeps the stored one
 
 
 class ConverseReply(BaseModel):
@@ -132,6 +142,7 @@ class ConverseReply(BaseModel):
     conversation_id: str = Field(pattern=CONVERSATION_ID_PATTERN)
     step: Step
     text: str
+    language: Lang                   # the language the text and the labels are written in
     tags: list[Tag] = Field(default_factory=list)
     choices: list[ChoiceOption] = Field(default_factory=list)
     ranked: list[RankedLotView] = Field(default_factory=list)
@@ -149,7 +160,7 @@ class SpokenRequest(BaseModel):
     device_id: str = Field(pattern=DEVICE_ID_PATTERN)
     conversation_id: str | None = Field(default=None, pattern=CONVERSATION_ID_PATTERN)
     transcript: str = Field(min_length=1, max_length=MAX_TEXT_CHARS)
-    language: Literal["fr", "ar"] | None = None
+    language: Lang | None = None
     channel: Channel = "unknown"
 
 
@@ -193,7 +204,9 @@ def converse_spoken(request: SpokenRequest) -> SpokenReply:
     """A spoken turn: the transcript matched to an offered button (else typed text), the normal turn, then the
     reply spoken in Dalila's voice at level `public`. A failed synthesis leaves a text reply; never raises for it."""
     from modules.dalila_conversation import spoken
-    return spoken.converse_spoken(request, converse=converse, resume=resume)
+    from modules.dalila_conversation import service
+    return spoken.converse_spoken(request, converse=lambda turn: service.converse(turn, source="speech"),
+                                  resume=resume)
 
 
 def forget(device_id: str, conversation_id: str) -> None:

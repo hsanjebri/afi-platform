@@ -1,6 +1,7 @@
 import { hasLocale } from "next-intl";
 import { getTranslations } from "next-intl/server";
 import { Notice } from "@/components/notice";
+import { Link } from "@/i18n/navigation";
 import { routing } from "@/i18n/routing";
 import { BUSINESS_ROLES, listSignIns, type SignInEvent } from "@/lib/admin";
 import { ApiUnavailable } from "@/lib/api";
@@ -11,6 +12,7 @@ export default async function Page({ params }: { params: Promise<{ locale: strin
   const { locale: raw } = await params;
   const locale = hasLocale(routing.locales, raw) ? raw : routing.defaultLocale;
   const t = await getTranslations({ locale, namespace: "admin" });
+  const tPages = await getTranslations({ locale, namespace: "pages" });
 
   let events: SignInEvent[];
   try {
@@ -31,6 +33,9 @@ export default async function Page({ params }: { params: Promise<{ locale: strin
         <h2>{t("signInsTitle")}</h2>
         <SignInLog events={events} />
       </section>
+      <p>
+        <Link href="/admin/modules">{tPages("adminModulesLink")}</Link>
+      </p>
     </div>
   );
 }
