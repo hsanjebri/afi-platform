@@ -809,6 +809,36 @@
         }
       },
       "loading": "Chargement de la phase 2…"
+    },
+    "forecast": {
+      "title": "Prévision de fin par zone",
+      "lede": "Pour chaque zone, la fourchette de dates de signature du dernier lot ouvert, tirée de simulations Monte Carlo sur les durées observées. Un lot aux dates manquantes ou incohérentes n’est pas prévu : il est compté à part.",
+      "governorate": "Gouvernorat",
+      "zone": "Zone",
+      "unlocated": "Non localisé",
+      "unset": "Non renseignée",
+      "openLots": "Lots ouverts",
+      "forecastLots": "Lots prévus",
+      "notForecast": "Lots non prévus",
+      "reasons": {
+        "not_open": "pas ouvert (signé, infructueux ou non lancé)",
+        "expired": "offre expirée (au-delà de J120)",
+        "missing_dates": "dates manquantes",
+        "out_of_order": "dates dans le désordre",
+        "inconsistent": "statut incohérent avec les dates",
+        "simulation_error": "erreur de simulation"
+      },
+      "p10": "P10 (optimiste)",
+      "p50": "P50 (médiane)",
+      "p90": "P90 (prudent)",
+      "thin": "Simulé : moins de 5 cas observés pour {steps}.",
+      "noOpenLots": "Aucun lot ouvert",
+      "noForecast": "Aucun lot prévu",
+      "empty": "Aucune zone pour ces filtres.",
+      "method": "{runs, plural, one {# tirage} other {# tirages}}, graine {seed}. P10, P50 et P90 : 10 %, 50 % et 90 % des tirages se terminent à cette date ou avant.",
+      "unavailableTitle": "Prévision indisponible",
+      "unavailableBody": "La prévision s’affichera dès que la plateforme répondra.",
+      "loading": "Chargement de la prévision…"
     }
   },
   "assistant": {
@@ -896,6 +926,46 @@
     "chipTender": "Marché",
     "chipLot": "Lot",
     "prepareButton": "Préparer ce marché pas à pas"
+  },
+  "askData": {
+    "title": "Interroger les données",
+    "lede": "Posez une question en français ou en arabe. La réponse est un nombre calculé par le code parmi une liste fixe d’indicateurs, avec sa définition et sa date de calcul. Aucun modèle n’intervient.",
+    "label": "Votre question",
+    "placeholder": "Exemple : combien d’appels d’offres en retard à Sfax ?",
+    "submit": "Demander",
+    "pending": "Calcul en cours…",
+    "example": "Exemple : combien d’appels d’offres en retard à Sfax ?",
+    "value": "Résultat",
+    "definition": "Définition",
+    "asOf": "Au {date}",
+    "filters": "Filtres appliqués",
+    "filterNames": {
+      "governorate": "Gouvernorat",
+      "zone": "Zone",
+      "procedure": "Procédure",
+      "step": "Étape",
+      "period": "Période"
+    },
+    "available": "Indicateurs disponibles",
+    "governorates": "Gouvernorats connus",
+    "unknownTerms": "Termes non compris",
+    "candidates": "Possibilités",
+    "observed": "observé",
+    "status": {
+      "no_data": "Aucune donnée pour calculer cet indicateur avec ces filtres.",
+      "out_of_scope": "La question ne dit pas quel indicateur calculer. Voici les indicateurs disponibles.",
+      "not_understood": "Question non comprise en entier, donc aucun nombre. Voici les indicateurs disponibles.",
+      "unknown_place": "Lieu inconnu, donc aucun nombre. Voici les gouvernorats connus.",
+      "ambiguous": "Question ambiguë, donc aucun nombre. Précisez parmi les possibilités.",
+      "unsupported_filter": "Cet indicateur n’accepte pas l’un de ces filtres, donc aucun nombre.",
+      "restricted": "Cet indicateur est réservé aux rôles de planification."
+    },
+    "errors": {
+      "empty": "Écrivez une question.",
+      "tooLong": "La question est trop longue (500 caractères au plus).",
+      "unavailable": "Le service est indisponible, réessayez plus tard.",
+      "forbidden": "Votre rôle ne permet pas de poser cette question."
+    }
   },
   "seances": {
     "summary": "Plan des séances en chiffres",
