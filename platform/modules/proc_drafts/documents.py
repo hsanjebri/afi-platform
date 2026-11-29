@@ -431,10 +431,7 @@ def build_docx(draft: Draft) -> bytes:
     _banner(doc, draft)
     {"reminder_letter": _reminder, "penalty_letter": _penalty, "opening_checklist": _opening_checklist,
      "opening_minutes": _opening_minutes, "dg_synthesis": _dg_synthesis,
-     "preparation_checklist": _preparation_checklist}[draft.kind](doc, draft.fields)
-
-
-     "weekly_brief": _weekly_brief}[draft.kind](doc, draft.fields)
+     "preparation_checklist": _preparation_checklist, "weekly_brief": _weekly_brief}[draft.kind](doc, draft.fields)
     _banner(doc, draft)
     out = io.BytesIO()
     doc.save(out)
