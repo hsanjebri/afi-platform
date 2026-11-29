@@ -1,12 +1,12 @@
 # Rassed phase 2 follow-ups: no contract money on the dashboard, unsolved schedule, uncomputed risks, Tunis week
 
 - **Issue:** #255 (follow-up of PR #240 / issue #77)
-- **Status:** Draft, awaiting audit
+- **Status:** Audited (Codex round 1, both SOUND WITH FIXES), fixes applied
 - **Kind / product:** features · rassed (bug)
 - **Base:** `origin/main` at `0bc08ce` (merge of PR #253)
 - **Branch / worktree:** `issue-255-rassed-phase2-followups`,
   `/mnt/c/Users/yager/Desktop/projects/hackathons/AFI-wt/issue-255-rassed-phase2-followups`
-- **Modules touched:** `platform/modules/insights`, `platform/modules/proc_or` (one constant),
+- **Modules touched:** `platform/modules/insights`, `platform/modules/proc_or` (`ScheduleRequest.as_of`, `SOLVED_STATUSES`),
   `platform/modules/proc_drafts`, `platform/kernel` (new clock helper), `platform/app/tests`, `web/`
 - **Plan item:** R2-07 · phase 2 · wave 3
 - **Date:** 2026-11-29
@@ -552,7 +552,10 @@ Commands, from `platform/` with the provided venv:
 ```
 pytest modules/insights/tests modules/proc_or/tests modules/proc_drafts/tests kernel/tests/test_clock.py \
   app/tests/test_api_rassed_phase2.py app/tests/test_phase_two_confidentiality.py \
-  app/tests/test_api_rassed_dashboard.py app/tests/test_weekly_brief_job.py app/tests/test_access.py -q
+  app/tests/test_api_rassed_dashboard.py app/tests/test_weekly_brief_job.py app/tests/test_access.py -q \
+  -k "not store_sql"
+DATABASE_URL=<afi_issue255 on 5460> pytest modules/insights/tests/test_store_sql.py \
+  modules/proc_drafts/tests/test_store_sql.py -q
 lint-imports
 ```
 
@@ -564,14 +567,22 @@ be visible, and no TND figure should show in the penalty chart. The budget chart
 
 ## Edge cases
 
-- **Contract value.** A zero or missing value gives no bar and is counted not computable. A negative value
-  cannot pass `proc_rules`, but is treated as not computable anyway.
+- **Contract value.**
+  - A value `<= 0` that reaches `penalties_from` gives no bar and is counted not computable; this is unit-tested
+    with a constructed `PenaltyLine`.
+  - A missing or null value never reaches the chart: `proc_execution` raises at load (`service.py:112`). The
+    route's behaviour on a broken sample file is unchanged and out of scope.
+  - Whether `proc_rules.late_penalty` accepts a zero amount end to end was not verified. It does not matter
+    for the chart, which never divides.
 - **Rounding at the cap.** A penalty one millime below the cap may round to the same share as the cap.
   `capped` stays false because it is copied, not compared.
 - **Uncapped share above 100 %.** On a long delay `uncapped_pct` can exceed 100 %. The web axis uses the
   maximum of the shares, never a fixed 100.
-- **Penalty chart counts.** With no late contract, `penalties.empty` keeps its heading and
-  `not_computable` is 0. With every contract not computable, there are no bars and `not_computable == n`.
+- **Penalty chart counts.**
+  - With no sample contract, the heading is `penalties.empty`, every count is 0, and nothing is divided.
+  - With only on-time contracts, `late_contracts == 0` while `contracts > 0`, and the wording never says
+    "en retard" for them.
+  - With every contract not computable, there are no bars and `not_computable == contracts`.
 - **Budget.** Unchanged. The existing tests in `test_dashboard_budget.py` keep the zero-committed and
   payment-on-`as_of` boundaries.
 - **Solver.**
@@ -622,7 +633,9 @@ be visible, and no TND figure should show in the penalty chart. The budget chart
   - consumers are `proc_drafts/weekly.py:75-79` (U4), `web/lib/rassed-phase-two.ts` and the two chart
     components (U5), and insights and app tests (U1, U6);
   - `proc_drafts` reads the charts only through `insights.contract.rassed_phase_two`.
-- **`proc_or.contract`:** one added constant. `solver_status` is unchanged for every other consumer
+- **`proc_or.contract`:** one added constant, plus `ScheduleRequest.as_of`, which is optional and defaults to
+  `None`, so other callers (what-if, the scheduler routes) are unaffected. `solver_status` is unchanged for
+  every other consumer
   (`proc_or/tests/test_service.py:74`, `test_missing_dates.py:90`).
 - **Routes:**
   - `GET /dashboard/rassed/phase-two` (shape change, same access).
