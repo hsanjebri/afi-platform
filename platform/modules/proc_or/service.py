@@ -10,10 +10,12 @@ import numpy as np
 from kernel.config import get_settings
 from modules.proc_contracts import contract as contracts
 from modules.proc_contracts.contract import PlanItem, TenderLot
+from modules.proc_or import plan_schedule as plan_solver
 from modules.proc_or import scheduler
 from modules.proc_or.contract import (
     MAX_LOTS_PER_CALL, NEEDS_BOARD, OPEN_STATUSES, Assignment, CurrentPractice, DataAnomaly, LotDelta, LotRisk,
     LotRiskBatch, LotRiskFailure, LotRiskStep, LotRiskStepBatch, ObservedStepDurations, ORSettings, RunInfo, StepDurationSamples, SaveResult, ScheduleRequest,
+    MonthLoad, PlanScheduleRequest, PlanScheduleResult, PlanSlot, ProposalReason,
     ScheduleResult, Session, SessionLoad, TenderRisk, WhatIfRequest,
     WhatIfResult,
 )
@@ -382,3 +384,64 @@ def save_all(threshold: float, s: ORSettings, ctx: Context | None = None) -> lis
         if r.risk is None or r.risk >= threshold:
             out.append(save_lot(t, ctx.as_of, ctx.settings, ctx.samples, ctx.cal, threshold, assumptions(ctx)))
     return out
+
+
+# ---- annual plan under capacity ------------------------------------------------
+PLAN_RELEASE_STEP = "publish"   # the plan step that consumes a monthly seat (assumption, listed in the result)
+
+
+def _plan_weight(item: PlanItem) -> int:
+    return max(1, round((item.estimated_cost_kdt or 0) / 1000))
+
+
+def plan_schedule(req: PlanScheduleRequest, items: list[PlanItem] | None = None) -> PlanScheduleResult:
+    """Place each plan item in one capacity month inside its window. A proposal, nothing is applied."""
+    items = contracts.list_plan() if items is None else items
+    if req.item_ids is not None:
+        wanted = set(req.item_ids)
+        items = [i for i in items if i.id in wanted]
+    capacity = sorted((c.month, c.seats) for c in req.capacity)
+    idx = [plan_solver.month_index(m) for m, _ in capacity]
+    cands = []
+    for it in items:
+        planned = it.planned.get(PLAN_RELEASE_STEP)
+        if planned is None:
+            options = [0]
+            delay = {0: 0}
+        else:
+            p = plan_solver.month_index(planned)
+            options = [i for i, k in enumerate(idx) if p <= k <= p + req.max_delay_months]
+            delay = {i: idx[i] - p for i in options}
+        cands.append(plan_solver.Candidate(it.id, planned, _plan_weight(it), options, delay))
+    sol = plan_solver.solve(cands, capacity, req.max_delay_months, req.seed, req.solver_time_limit_s)
+
+    slots, reasons, unscheduled = [], [], []
+    for it in items:
+        s = sol.slots.get(it.id) or plan_solver.Slot(None, None, ["solver_failed"])
+        planned = it.planned.get(PLAN_RELEASE_STEP)
+        slots.append(PlanSlot(item_id=it.id, n=it.n, kind=it.kind, planned_month=planned, scheduled_month=s.month,
+                              delay_months=s.delay, cost_kdt=it.estimated_cost_kdt, flags=s.flags))
+        if s.month is None:
+            unscheduled.append(it.id)
+            reasons.append(ProposalReason(item_id=it.id, code="no_capacity_in_horizon", text=(
+                f"{it.id} : aucun mois avec un siège libre entre {planned} et {req.max_delay_months} mois plus tard.")))
+        elif s.delay:
+            reasons.append(ProposalReason(item_id=it.id, code="delayed_by_capacity", text=(
+                f"{it.id} : décalé de {s.delay} mois ({planned} → {s.month}), les mois précédents sont pleins.")))
+        elif planned is None:
+            reasons.append(ProposalReason(item_id=it.id, code="no_planned_month", text=(
+                f"{it.id} : pas de mois prévu au plan, placé au premier mois de capacité ({s.month}).")))
+    load = [MonthLoad(month=m, capacity=c, used=u) for (m, c), u in zip(capacity, sol.month_used)]
+    if not reasons:
+        reasons.append(ProposalReason(code="all_on_time", text="Tous les postes tiennent dans leur mois prévu."))
+    delayed = [s for s in slots if s.delay_months]
+    flags = sorted({f for s in slots for f in s.flags})
+    return PlanScheduleResult(
+        proposal_rule=(f"Minimiser le retard pondéré par le montant (kDT), puis le retard total ; capacité mensuelle "
+                       f"respectée ; retard maximal {req.max_delay_months} mois."),
+        explanation=reasons,
+        assumptions=["Capacités mensuelles fournies par la personne qui demande ; AFI n'en a fourni aucune.",
+                     f"Le mois du plan retenu est celui de l'étape « {PLAN_RELEASE_STEP} » ; un poste occupe un siège.",
+                     "Proposition à valider par une personne : rien n'est appliqué par Rassed."],
+        flags=flags, solver_status=sol.status, slots=slots, unscheduled=unscheduled, month_load=load,
+        delayed_count=len(delayed), total_delay_months=sum(s.delay_months or 0 for s in delayed))

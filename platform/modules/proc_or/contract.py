@@ -5,13 +5,14 @@ thin data carry label "simulé".
 """
 from collections.abc import Sequence
 from datetime import date
+from decimal import Decimal
 from typing import Literal
 
 from pydantic import BaseModel, Field, computed_field, model_validator
 
 from kernel.health import ModuleHealth
-from kernel.results import SIMULATED
-from modules.proc_contracts.contract import TenderLot
+from kernel.results import SIMULATED, RuleKind, RuleStatus
+from modules.proc_contracts.contract import PlanItem, TenderLot
 from modules.proc_or import critical as critical_rule
 from modules.proc_or.display import format_risk, result_label
 
@@ -383,6 +384,70 @@ class SaveResult(BaseModel):
         return format_risk(self.current_risk, self.current_simulated)
 
 
+class ProposalReason(BaseModel):
+    """One explained line of a proposal: template text filled with solver figures, never by a model."""
+    item_id: str | None = None
+    code: str                      # stable code: "capacity_saturated", "rule_to_confirm", ...
+    text: str
+
+
+class ProposalMeta(BaseModel):
+    """Shared base of the proposals: labelled simulé, explained, decided by a person (BF18)."""
+    label: str = SIMULATED
+    proposal_rule: str             # decision rule applied, in French
+    explanation: list[ProposalReason]
+    assumptions: list[str]
+    flags: list[str] = []
+    requires_human_decision: bool = True
+
+
+class MonthCapacity(BaseModel):
+    month: str = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")   # "YYYY-MM"
+    seats: int = Field(ge=0)
+
+
+class PlanScheduleRequest(BaseModel):
+    as_of: date
+    capacity: list[MonthCapacity] = Field(min_length=1)   # mandatory: AFI provided no capacity
+    max_delay_months: int = Field(6, ge=0, le=24)
+    item_ids: list[str] | None = None                     # None = the whole plan
+    seed: int = 42
+    solver_time_limit_s: float = Field(10.0, gt=0)
+
+    @model_validator(mode="after")
+    def _unique_months(self) -> "PlanScheduleRequest":
+        months = [c.month for c in self.capacity]
+        if len(set(months)) != len(months):
+            raise ValueError("capacity months must be unique")
+        return self
+
+
+class PlanSlot(BaseModel):
+    item_id: str
+    n: int
+    kind: Literal["tender", "consultation"]
+    planned_month: str | None
+    scheduled_month: str | None
+    delay_months: int | None       # calendar months after the planned month
+    cost_kdt: float | None
+    flags: list[str] = []
+
+
+class MonthLoad(BaseModel):
+    month: str
+    capacity: int
+    used: int
+
+
+class PlanScheduleResult(ProposalMeta):
+    solver_status: str
+    slots: list[PlanSlot]          # in plan order
+    unscheduled: list[str]
+    month_load: list[MonthLoad]
+    delayed_count: int
+    total_delay_months: int
+
+
 def _check_threshold(threshold: float) -> None:
     if not 0 < threshold <= 1:
         raise ValueError("threshold must be in (0, 1]")
@@ -478,6 +543,11 @@ def blocking_step_of(entry: LotRiskStep) -> str | None:
 def schedule(request: ScheduleRequest) -> ScheduleResult:
     from modules.proc_or import service
     return service.schedule(request)
+
+
+def plan_schedule(request: PlanScheduleRequest, items: list[PlanItem] | None = None) -> PlanScheduleResult:
+    from modules.proc_or import service
+    return service.plan_schedule(request, items)
 
 
 def what_if(request: WhatIfRequest) -> WhatIfResult:
