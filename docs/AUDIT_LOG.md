@@ -284,6 +284,18 @@ Audit trail for #9: round 1 both `DO NOT IMPLEMENT`; round 2 both `DO NOT IMPLEM
 
 Build progress for #9: all 12 units committed; 296 language tests passing, none needing a service. Spec audit in progress, then the full suite, the image run and the pull request (as "Part of #9", since one proposed target is declared not met).
 
+### #43 Dalila: analyse de conversation — PR « Part of #43 »; le #43 reste ouvert (l'écran #40 n'existe pas encore)
+
+Plan audité par Codex et par la revue adverse (gpt-6.1-sol, effort max) : les deux retours sont `SOUND WITH FIXES`, corrections appliquées. Plan : `docs/plans/2026-11-29-issue-43-dalila-conversation-analysis.md`.
+
+| # | Décision | Pourquoi |
+| --- | --- | --- |
+| 43-0 | Le texte du visiteur n'est jamais envoyé à un modèle externe : quatre tâches `decide` en `local_only: true`, options fermées écrites en code, texte rédigé par code ; avant chaque appel, la charge utile redite doit rester identique, sinon aucun appel | Règle d'or : données personnelles retirées avant tout appel de modèle ; texte du visiteur = donnée, jamais instruction |
+| 43-1 | Un seul événement codé `dalila_conversation.turn_analysed` (profil, intention, étape, sentiment, référence de session), jamais de texte ni d'identifiant de conversation ; file bornée en processus, rien vers Redis ni Celery | La vie privée d'`insights` n'admet que des codes ; une file externe ferait voyager le texte |
+| 43-2 | Un choix est gardé à probabilité 0,5 ou plus, sinon `unknown` ; une panne ne produit aucun événement (jamais `unknown`) ; le seuil est une constante de code étiquetée `recommendation`, que #24 remplacera | Une panne déguisée en `unknown` serait invisible ; aucun LLM ne produit un seuil |
+| 43-3 | Isolation de la réponse : priorité `background`, un seul travailleur, file bornée pleine = abandon silencieux ; le limiteur #23 réserve déjà la place `live`. Risque entre processus : #245 | La réponse ne dépend jamais de l'analyse ; l'étape de la porte « attendre une réponse en cours » n'est ajoutée que si le test d'isolation échoue sans elle |
+| 43-4 | Les champs nourrissent la vue du parcours investisseur via `insights.investor_journey_signals` (cellule par jour, plancher de 5 sessions jugé par jour, jamais sommé) ; **l'écran qui les lit est le #40** | Le #43 livre l'interface, pas l'écran : la PR ne ferme donc pas le #43 |
+
 ## Queue (foundations and ops first, dependency order)
 
 ~~#2 contracts~~ → ~~#3 database architecture (absorbs #71)~~ → ~~#4 event bus (absorbs #67)~~ → ~~#72 synthetic test data~~ → ~~#5 inference~~ (merged) → ~~#6 data protection~~ (merged) → #98 guards wired into inference (planning) and ~~#18 evaluation sets~~ (merged) and #9 language module (audit), in parallel → #17 Docker images → #18 evaluation sets → then the rest of foundations and ops.
