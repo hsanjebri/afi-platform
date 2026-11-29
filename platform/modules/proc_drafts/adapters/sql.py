@@ -36,7 +36,7 @@ drafts = Table(
     CheckConstraint("status IN ('pending', 'validated', 'discarded')", name="ck_drafts_status"),
     CheckConstraint("kind IN ('reminder_letter', 'penalty_letter', 'opening_checklist', 'opening_minutes', "
                     "'dg_synthesis', 'preparation_checklist', 'weekly_brief', 'formal_notice', "
-                    "'dalila_weekly_brief')",
+                    "'dalila_weekly_brief', 'commission_minutes')",
                     name="ck_drafts_kind"),
     Index("ix_drafts_status_id", "status", "id"),
     Index("ix_drafts_target", "target"),

@@ -22,7 +22,7 @@ AS_OF = date(2030, 6, 20)
 NOW = datetime(2030, 6, 20, 12, 0, tzinfo=UTC)
 J120 = date(2030, 7, 15)
 PERSON = Actor(id="u-officer", name="Nom Affichable Fictif")
-RESTRICTED_KINDS = {"dg_synthesis", "preparation_checklist", "weekly_brief"}  # the kinds only SYNTHESIS_READER_ROLES read
+RESTRICTED_KINDS = {"dg_synthesis", "preparation_checklist", "weekly_brief", "commission_minutes"}  # the kinds only SYNTHESIS_READER_ROLES read
 DALILA_KIND = "dalila_weekly_brief"                                             # read by the Dalila readers only (#40)
 
 

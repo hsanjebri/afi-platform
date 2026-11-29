@@ -2,11 +2,11 @@
 « projet à valider » until a qualified person validates, edits or discards it (BF18).
 
 Rules kept by this module:
-- Six kinds of draft exist: reminder_letter, penalty_letter, opening_checklist (the list the commission checks at the
+- Several kinds of draft exist (see DRAFT_KINDS): reminder_letter, penalty_letter, opening_checklist (the list the commission checks at the
   offer-opening session), opening_minutes (the minutes of that session), dg_synthesis (the one-page synthesis for
   the Director General), preparation_checklist (the checklist of a tender being prepared, #161), weekly_brief
   (the Monday brief, prepared every Monday by a scheduled job), dalila_weekly_brief (the Dalila Monday brief, #40) and formal_notice (the « mise en demeure » drawn
-  from the execution analysis). Blanks are shown, never guessed.
+  from the execution analysis) and commission_minutes (the minutes of a commission session drawn from a transcript, #89). Blanks are shown, never guessed.
 - A draft is filled by code from facts computed elsewhere (alerts, penalties, tenders). No model call is made here, so a
   confidential document is produced without any data leaving AFI.
 - A person may change only the wording fields of a draft (recipient, subject, an extra paragraph). Computed values
@@ -29,13 +29,13 @@ MAX_LIMIT = 500
 MAX_TEXT_LENGTH = 2000  # an editable wording field, in characters
 
 DraftKind = Literal["reminder_letter", "penalty_letter", "opening_checklist", "opening_minutes", "dg_synthesis",
-                    "preparation_checklist", "weekly_brief", "formal_notice", "dalila_weekly_brief"]
+                    "preparation_checklist", "weekly_brief", "formal_notice", "dalila_weekly_brief", "commission_minutes"]
 DraftStatus = Literal["pending", "validated", "discarded"]
 DraftAction = Literal["created", "edited", "validated", "discarded"]
 
 DRAFT_KINDS: tuple[DraftKind, ...] = ("reminder_letter", "penalty_letter", "opening_checklist", "opening_minutes",
                                       "dg_synthesis", "preparation_checklist", "weekly_brief", "formal_notice",
-                                      "dalila_weekly_brief")
+                                      "dalila_weekly_brief", "commission_minutes")
 
 # identity role names (strings, as proc_contracts does for alert audiences)
 EDITOR_ROLES = frozenset({"procurement_officer", "committee_secretariat", "director_general"})
@@ -58,6 +58,7 @@ EDITABLE_FIELDS: dict[DraftKind, frozenset[str]] = {
     "weekly_brief": frozenset({"observations"}),
     "formal_notice": frozenset({"recipient", "supplier", "subject", "extra_paragraph"}),
     "dalila_weekly_brief": frozenset({"observations"}),
+    "commission_minutes": frozenset({"observations"}),
 }
 # The facts both opening documents hold; a None value means "not held" and is shown as a blank.
 _OPENING_FACTS = frozenset({"tender_n", "tender_label", "reference", "object", "nature", "opening", "opening_time",
@@ -107,12 +108,16 @@ REQUIRED_FIELDS: dict[DraftKind, frozenset[str]] = {
         "journey", "language", "channel_status", "channel", "incentives_status",
         "unmet_daily", "unanswered_days", "demand_zones",
     }),
+    # The minutes of a commission session (#89): the statements are quoted from the transcript, never reworded; the
+    # proposed steps are dates found by code, each waiting for a person (status proposed / confirmed / rejected).
+    "commission_minutes": frozenset({"session_body", "held_on", "lot_ids", "statements", "proposed_steps"}),
 }
 # Kinds only some roles may read; a kind absent here keeps the roles of the route.
 KIND_READERS: dict[DraftKind, frozenset[str]] = {"dg_synthesis": SYNTHESIS_READER_ROLES,
                                                  "preparation_checklist": SYNTHESIS_READER_ROLES,
                                                  "weekly_brief": SYNTHESIS_READER_ROLES,  # it holds risk scores
-                                                 "dalila_weekly_brief": DALILA_BRIEF_READER_ROLES}
+                                                 "dalila_weekly_brief": DALILA_BRIEF_READER_ROLES,
+                                                 "commission_minutes": SYNTHESIS_READER_ROLES}  # a recording: confidential
 
 
 def may_read(kind: DraftKind, roles) -> bool:
@@ -271,6 +276,16 @@ def weekly_brief(*, created_by: str = "system", now: datetime | None = None) -> 
     synthesis figures. Nothing is sent. Raises DraftRejected when tender data is unavailable."""
     from modules.proc_drafts import weekly
     return weekly.weekly_brief(created_by, now)
+
+
+def mark_proposed_step(draft_id: int, index: int, status: Literal["confirmed", "rejected"], actor: Actor, *,
+                       now: datetime | None = None) -> Draft:
+    """Mark one proposed step of a pending commission_minutes draft as confirmed or rejected, once. It changes that
+    entry's status and nothing else; the caller (proc_minutes) is the one that records the life-cycle event."""
+    from modules.proc_drafts import minutes
+    return minutes.mark_proposed_step(draft_id, index, status, actor, now)
+
+
 def fingerprint(fields: dict[str, Any]) -> str:
     """Short stable hash of computed facts, for a draft target that changes when the facts change (#160, #165)."""
     from modules.proc_drafts import synthesis
