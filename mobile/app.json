@@ -1,0 +1,29 @@
+{
+  "expo": {
+    "name": "Dalila",
+    "slug": "dalila",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "tn.afi.dalila",
+      "infoPlist": {
+        "NSMicrophoneUsageDescription": "Dalila utilise le micro seulement quand vous parlez. / تستخدم دليلة الميكروفون فقط عندما تتحدث."
+      }
+    },
+    "android": {
+      "package": "tn.afi.dalila",
+      "permissions": ["RECORD_AUDIO"]
+    },
+    "plugins": [
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Dalila utilise le micro seulement quand vous parlez. / تستخدم دليلة الميكروفون فقط عندما تتحدث."
+        }
+      ],
+      "expo-localization"
+    ]
+  }
+}
