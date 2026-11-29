@@ -4,10 +4,11 @@
 - **Status:** Revised after Codex audit rounds 1 and 2; round 2 closed by the binding ruling on the issue
   (no third Codex round); ready for `/implement-plan`
 - **Kind / product:** features · rassed
-- **Base:** `origin/main` at `0bc08ce` (includes #77's PR #240 and PR #253, which restored the insights
-  handlers and fixed the drafts parse error and the migration heads). Line numbers below were checked at
-  `79e5906`; between the two commits only `insights/adapters/http.py`, `web/lib/drafts.ts`, one
-  `proc_drafts` migration and a migrations test changed.
+- **Base:** `origin/main` at `8c57dc2` (includes #77's PR #240, and PR #253, which restored the insights
+  handlers and fixed the drafts parse error and the migration heads). Line numbers were checked at
+  `79e5906`; since then only `insights/adapters/http.py` (now lines 1-75), `language/contract.py`
+  (`normalize_arabic` now at line 132), `web/lib/drafts.ts`, one `proc_drafts` migration, a migrations test
+  and unrelated inference and language files changed among the files this plan cites or depends on.
 - **Branch / worktree:** `issue-78-completion-forecast-ask-data`,
   `/mnt/c/Users/yager/Desktop/projects/hackathons/AFI-wt/issue-78-completion-forecast-ask-data`
 - **Modules touched:** `platform/modules/proc_or`, `platform/modules/insights`, `platform/app` (routes, access),
@@ -94,7 +95,7 @@ Evidence from the worktree at `79e5906`.
 
 **Prior art reused**
 
-- `platform/modules/language/contract.py:112` `normalize_arabic(text)` (contract-safe import).
+- `platform/modules/language/contract.py:132` `normalize_arabic(text)` (contract-safe import).
 - `platform/modules/dalila_tools/config/governorates.yaml`: the 24 governorates with French and Arabic names
   (public geography, `status: to_confirm`). Cannot be imported from insights (dalila module); its 24 names
   are copied into insights.
