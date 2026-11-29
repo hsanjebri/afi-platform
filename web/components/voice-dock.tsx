@@ -3,22 +3,14 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { useRouter } from "@/i18n/navigation";
+import type { VoiceTransport } from "@/lib/voice-transport";
+import { grantVoiceConsent, hasVoiceConsent } from "@/lib/voice-consent";
 import { VOICE_COMMANDS, matchCommand, type VoiceCommand } from "@/lib/voice";
 import { ConsoleIcon } from "./console-icons";
 
-/**
- * Where the platform's voice module plugs in (#61, then hands-free in #91): `start` opens the microphone turn,
- * `stop` ends it and returns the transcript written by the platform (never by a browser recogniser), or null.
- * Until it is wired the dock says so and the commands work by touch, the text fallback #91 keeps.
- */
-export interface VoiceTransport {
-  start(): Promise<void>;
-  stop(): Promise<string | null>;
-}
+export type { VoiceTransport };
 
 type Phase = "idle" | "listening" | "thinking" | "heard" | "no_match" | "not_wired" | "opening";
-
-const CONSENT_KEY = "afi_voice_consent"; // shared with VoiceMic
 
 /** The Director General's voice button and panel: consent first, push to talk, commands that drive the screen. */
 export function VoiceDock({ transport = null }: { transport?: VoiceTransport | null }) {
@@ -31,7 +23,7 @@ export function VoiceDock({ transport = null }: { transport?: VoiceTransport | n
   const holding = useRef(false);
 
   useEffect(() => {
-    setConsent(sessionStorage.getItem(CONSENT_KEY) === "granted");
+    setConsent(hasVoiceConsent(sessionStorage));
   }, []);
 
   useEffect(() => {
@@ -42,7 +34,7 @@ export function VoiceDock({ transport = null }: { transport?: VoiceTransport | n
   }, [open]);
 
   function accept() {
-    sessionStorage.setItem(CONSENT_KEY, "granted");
+    grantVoiceConsent(sessionStorage);
     setConsent(true);
   }
 
