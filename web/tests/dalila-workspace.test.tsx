@@ -105,7 +105,7 @@ function wrap(locale: AppLocale, node: ReactNode) {
 }
 
 function staticWorkspace(locale: AppLocale, props: { zones: ZoneMarker[] | null; initialReply?: Reply | null }) {
-  return renderToStaticMarkup(wrap(locale, <DalilaWorkspace locale={locale} basemap={null} {...props} />));
+  return renderToStaticMarkup(wrap(locale, <DalilaWorkspace locale={locale} basemap={null} initialMode="guided" {...props} />));
 }
 
 const SYNTAX = () => new SyntaxError("Unexpected end of JSON input");
@@ -157,6 +157,19 @@ describe.each(["fr", "ar"] as const)("workspace static render (%s)", (locale) =>
     expect(html.indexOf("dalila-conversation")).toBeLessThan(map);
   });
 
+  it("test_assistant_is_the_default_and_guided_is_one_click_away", () => {
+    const messages = (locale === "ar" ? ar : fr) as typeof fr;
+    const html = renderToStaticMarkup(
+      wrap(locale, <DalilaWorkspace locale={locale} basemap={null} zones={[zone(1)]} />),
+    );
+    const chat = html.indexOf("dalila-workspace-chat");
+    expect(html.indexOf("dalila-chat")).toBeGreaterThan(chat);
+    expect(html.indexOf("dalila-chat")).toBeLessThan(html.indexOf("dalila-workspace-map"));
+    expect(html).toContain(messages.dalila.assistant.title);
+    expect(html).toContain(messages.dalila.assistant.modeGuided);
+    expect(html).not.toContain("dalila-conversation");
+  });
+
   it("test_initial_ranked_lots_reach_the_map_list", () => {
     const html = staticWorkspace(locale, { zones: [zone(1)], initialReply: reply(THREE) });
     const list = html.slice(html.indexOf("dalila-map-ranked"));
@@ -199,6 +212,7 @@ describe("live ranked updates", () => {
             zones={[zone(1)]}
             basemap={null}
             initialReply={reply([])}
+            initialMode="guided"
             loadLots={async () => ({ ok: false, reason: "unavailable" })}
             loadMapLib={async () => ({ default: (state.fake as { lib: never }).lib })}
           />,
@@ -223,6 +237,31 @@ describe("live ranked updates", () => {
       container.querySelector<HTMLButtonElement>('p.field button[type="submit"]')!.click();
     });
     expect(rows()).toEqual(["21", "22"]);
+  });
+});
+
+describe("mode switch", () => {
+  it("test_switch_shows_the_guided_flow_and_back", async () => {
+    state.fake = createFakeMaplibre();
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(wrap("fr", <DalilaWorkspace locale="fr" zones={[zone(1)]} basemap={null} />));
+    });
+    expect(container.querySelector(".dalila-chat")).not.toBeNull();
+    expect(container.querySelector(".dalila-conversation")).toBeNull();
+    const button = (label: string) =>
+      [...container.querySelectorAll<HTMLButtonElement>(".dalila-workspace-modes button")].find(
+        (b) => b.textContent === label,
+      )!;
+    await act(async () => button(fr.dalila.assistant.modeGuided).click());
+    expect(container.querySelector(".dalila-conversation")).not.toBeNull();
+    expect(container.querySelector(".dalila-chat")).toBeNull();
+    await act(async () => button(fr.dalila.assistant.modeAssistant).click());
+    expect(container.querySelector(".dalila-chat")).not.toBeNull();
+    act(() => root.unmount());
+    container.remove();
   });
 });
 
@@ -254,7 +293,7 @@ describe("page", () => {
     const { tree, props } = await pageProps();
     expect(props.zones).toBeNull();
     const html = renderToStaticMarkup(wrap("fr", tree as ReactElement));
-    expect(html).toContain(fr.dalila.conversation.start);
+    expect(html).toContain(fr.dalila.assistant.title);
     expect(html).toContain(fr.dalila.map.zonesUnavailable);
   });
 
@@ -264,7 +303,7 @@ describe("page", () => {
     };
     const { tree, props } = await pageProps();
     expect(props.zones).toBeNull();
-    expect(renderToStaticMarkup(wrap("fr", tree as ReactElement))).toContain(fr.dalila.conversation.start);
+    expect(renderToStaticMarkup(wrap("fr", tree as ReactElement))).toContain(fr.dalila.assistant.title);
   });
 
   it("test_page_rethrows_next_control_flow_errors", async () => {

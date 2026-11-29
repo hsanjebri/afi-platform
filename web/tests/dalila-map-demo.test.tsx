@@ -12,6 +12,11 @@ vi.mock("@/app/[locale]/(dalila)/dalila/actions", () => ({
   resume: vi.fn(),
 }));
 vi.mock("@/app/[locale]/(dalila)/dalila/map-actions", () => ({ loadZoneLots: vi.fn() }));
+vi.mock("@/app/[locale]/(dalila)/dalila/assistant-actions", () => ({
+  askAssistant: vi.fn(),
+  askAssistantSpoken: vi.fn(),
+  forgetAssistant: vi.fn(),
+}));
 vi.mock("maplibre-gl", () => ({
   get default() {
     return holder.fake!.lib;
@@ -153,6 +158,7 @@ async function mountWorkspace(locale: AppLocale) {
         messages={MESSAGES[locale as "fr" | "ar" | "en"] as never}
       >
         <DalilaWorkspace
+          initialMode="guided"
           locale={locale}
           zones={[ZONE]}
           basemap={null}
