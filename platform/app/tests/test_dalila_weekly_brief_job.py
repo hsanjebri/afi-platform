@@ -80,8 +80,7 @@ def test_job_creates_a_pending_draft_from_released_cells(summary):
     assert result["status"] == "created" and result["target"].startswith("dalila_weekly:2026-11-23:")
     (draft,) = list_drafts(kind=KIND)
     assert (draft.id, draft.status, draft.label) == (result["draft_id"], "pending", "projet à valider")
-    assert [(c["step"], c["n_sessions"], c["continuation"]) for c in draft.fields["journey"]] == [
-        ("governorate", 10, None), ("zone", 8, 0.8)]          # area (4 sessions) is held back: absent, not 0
+    assert draft.fields["journey"] == []          # area (4 sessions) withholds the whole step breakdown, not just itself
     assert draft.fields["no_data"] is False
     assert (date(2026, 11, 16), date(2026, 11, 22)) in summary.calls
 

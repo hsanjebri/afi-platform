@@ -76,7 +76,7 @@ def test_dalila_admin_gets_payload(monkeypatch, summary):
     assert r.status_code == 200, r.text
     body = r.json()
     assert set(body) == TOP_KEYS and body["min_sessions"] == 5
-    assert body["demand_supply"]["rows"][0]["demand_searches"] == 12     # zone 2 (4 sessions) is not counted
+    assert body["demand_supply"]["rows"][0]["demand_searches"] is None   # zone 2 (4 sessions) withholds the whole zone breakdown: zone 1 is not shown alone
     assert body["sector_trends"]["sector_captured"] is False
     assert body["unmet_demand"]["daily_total"][0]["n_events"] == 3
     day = body["unanswered"]["days"][0]
