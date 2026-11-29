@@ -130,6 +130,10 @@ def test_close_stops_the_writer_thread():
 
 
 def test_busy_preempted_kinds_recorded():
+    from typing import get_args
+
+    from modules.inference.adapters.base import ErrorKind
+    assert {"busy", "preempted"} <= set(get_args(ErrorKind))  # the kinds the attempt rows are filled with
     sink = MemorySink()
     sink.write([row(outcome="failed", error_kind=k) for k in ("busy", "preempted")] + [row()])
     assert sorted(r.error_kind or "" for r in sink.rows) == ["", "busy", "preempted"]
