@@ -20,6 +20,8 @@ class VoiceSettings(BaseSettings):
     data_level: DataLevel | None = None
 
     recognition_locale: str = Field("ar-TN", pattern=LOCALE_PATTERN)
+    # what a screen may ask for instead, for the same clip: French said by the DG is mangled by the ar-TN model
+    alternate_locales: tuple[str, ...] = ("fr-FR",)
     max_utterance_s: float = Field(30, gt=0.5, le=55)
     min_speech_ms: int = Field(300, gt=0)
     end_silence_ms: int = Field(700, gt=0)

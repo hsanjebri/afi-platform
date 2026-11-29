@@ -52,7 +52,8 @@ EXECUTION_ROUTES = [
 LEGAL_ROUTES = [
     ("GET", "/legal/texts"), ("GET", "/legal/texts/{text_id}/articles/{article}"), ("GET", "/legal/search"),
 ]
-ASSISTANT_ROUTES = [("POST", "/assistant/briefing"), ("POST", "/voice/transcribe")]
+ASSISTANT_ROUTES = [("POST", "/assistant/briefing"), ("POST", "/voice/transcribe"),
+                    ("GET", "/assistant/morning-briefing"), ("GET", "/assistant/morning-briefing/audio")]
 WATCH_ROUTES = [("GET", "/watch/items"), ("POST", "/watch/items/{item_id}/decision")]
 DALILA_SOURCES_ROUTES = [
     ("GET", "/dalila/sources"), ("GET", "/dalila/sources/runs"), ("GET", "/dalila/sources/documents"),
@@ -70,7 +71,8 @@ DALILA_MAP_ROUTES = [
 ]
 DALILA_INSIGHT_ROUTES = [("GET", "/dashboard/dalila"), ("GET", "/dashboard/dalila/phase-two")]
 SAMPLE_PARAMS = {"n": "1", "lot_id": "1.1", "alert_id": "abc", "event_id": "abc", "draft_id": "999", "ref": "S-404",
-                 "text_id": "fictif-x", "article": "1", "item_id": "999", "document_id": "999", "zone_code": "999"}
+                 "text_id": "fictif-x", "article": "1", "item_id": "999", "document_id": "999", "zone_code": "999",
+                 "module": "proc_or"}
 GUARDED = sorted(key for key, rule in POLICY.items() if rule != PUBLIC)
 NON_PUBLIC_NON_ADMIN = [key for key in GUARDED if key[1] not in ("/auth/me", "/auth/logout")]
 
@@ -247,7 +249,7 @@ _HEALTH = ("inference", "language", "voice", "retrieval", "guards", "identity", 
            "proc_importers", "proc_rules", "proc_legal", "proc_contracts", "proc_or", "proc_drafts",
            "proc_execution", "proc_assistant", "dalila_data", "proc_watch", "dalila_sources",
            "dalila_activities", "dalila_ontology", "dalila_semantic", "dalila_conversation",
-           "dalila_widget")
+           "dalila_widget", "admin_console")
 LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("GET", "/"): "public",
     ("GET", "/health"): "public",
@@ -273,6 +275,9 @@ LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("GET", "/auth/me"): "any_session",
     ("POST", "/auth/logout"): "any_session",
     ("POST", "/admin/invitations"): frozenset({"super_admin"}),
+    ("GET", "/admin/modules"): frozenset({"super_admin"}),
+    ("GET", "/admin/modules/{module}"): frozenset({"super_admin"}),
+    ("PUT", "/admin/modules/{module}/log-level"): frozenset({"super_admin"}),
     ("GET", "/inference/costs"): frozenset({"super_admin", "director_general"}),
     ("GET", "/admin/sign-ins"): frozenset({"super_admin"}),
     ("GET", "/tenders"): _READ,
@@ -329,8 +334,12 @@ LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("GET", "/dashboard/dalila"): frozenset({"dalila_admin", "afi_agent"}),
     ("GET", "/dashboard/dalila/phase-two"): frozenset({"dalila_admin", "afi_agent"}),
     ("GET", "/dashboard/rassed/phase-two"): _READ,
+    ("GET", "/dashboard/rassed/forecast"): _READ,
+    ("POST", "/dashboard/rassed/ask"): _READ,
     ("POST", "/assistant/briefing"): _READ,
     ("POST", "/voice/transcribe"): _READ,
+    ("GET", "/assistant/morning-briefing"): {"director_general"},
+    ("GET", "/assistant/morning-briefing/audio"): {"director_general"},
     ("GET", "/watch/items"): frozenset({"legal_admin", "director_general", "procurement_officer"}),
     ("POST", "/watch/items/{item_id}/decision"): frozenset({"legal_admin"}),
     ("GET", "/dalila/sources"): frozenset({"dalila_admin"}),
