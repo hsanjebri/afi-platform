@@ -67,6 +67,18 @@ def decision(choice: str) -> Decision:
     return Decision(task="demo.route", choice=choice, probabilities={choice: 1.0}, usage=make_usage())
 
 
+def decision_at(choice: str, p: float, task: str = "demo.route") -> Decision:
+    return Decision(task=task, choice=choice, probabilities={choice: p, "autre": 1 - p}, usage=make_usage())
+
+
+def _registry_says(monkeypatch, value, *, task="demo.route", applicable=True):
+    """Stands in for inference's `applicable_threshold` (its own tests cover when a block applies)."""
+    from modules.inference.contract import DecisionThreshold
+    block = DecisionThreshold(value=value, model="ollama.chat", model_fingerprint="a" * 64,
+                              request_fingerprint="b" * 64, basis="measured", report="r-1", accepted=12)
+    monkeypatch.setattr(graph, "applicable_threshold", lambda request, result=None: block if applicable else None)
+
+
 def go(monkeypatch, spec: AgentSpec, models: FakeModels, question: str = QUESTION, **request) -> AgentReply:
     monkeypatch.setattr(service, "InferenceModels", lambda: models)
     return run(spec, AgentRequest(question=question, **request))
@@ -485,3 +497,79 @@ def test_required_tool_fact_sharing_user_display_stays_required(monkeypatch):
     assert "missing_required ⟦F1⟧" in models.generate_requests[1].messages[-1].content
     assert reply.outcome == "answered"
     assert reply.text == "Le délai du lot 15 est connu."
+
+
+def test_route_034_not_accepted(monkeypatch):
+    models = FakeModels(decide=[decision_at(DEADLINE_DESCRIPTION, 0.34)])
+    reply = go(monkeypatch, agent(two_routes=True), models)
+    assert reply.outcome == "needs_input" and reply.route is None
+    assert reply.text == prompts.DEFAULT_TEXTS["needs_input"]["fr"]
+    assert models.generate_requests == []  # no tool, no draft, no first-route fallback
+    assert next(s for s in reply.trace if s.node == "route").error == "LowConfidence"
+
+
+def test_route_at_floor_accepted(monkeypatch):
+    models = FakeModels(decide=[decision_at(DEADLINE_DESCRIPTION, graph.MIN_DECISION_PROBABILITY)],
+                        generate=[gen(GOOD)])
+    assert go(monkeypatch, agent(two_routes=True), models).outcome == "answered"
+
+
+def test_route_below_floor_asks_clarification(monkeypatch):
+    floor = graph.MIN_DECISION_PROBABILITY
+    models = FakeModels(decide=[decision_at(DEADLINE_DESCRIPTION, floor - 1e-4)])
+    reply = go(monkeypatch, agent(two_routes=True), models, language="ar")
+    assert reply.outcome == "needs_input"
+    assert reply.text == prompts.DEFAULT_TEXTS["needs_input"]["ar"]
+    assert holds_only_displays(reply)
+
+
+def test_route_applies_measured_threshold(monkeypatch):
+    _registry_says(monkeypatch, 0.8)
+    models = FakeModels(decide=[decision_at(DEADLINE_DESCRIPTION, 0.7)])
+    assert go(monkeypatch, agent(two_routes=True), models).outcome == "needs_input"  # fine for 0.5, not for 0.8
+    models = FakeModels(decide=[decision_at(DEADLINE_DESCRIPTION, 0.8)], generate=[gen(GOOD)])
+    assert go(monkeypatch, agent(two_routes=True), models).outcome == "answered"
+
+
+def test_simulated_route_threshold_ignored(monkeypatch):
+    _registry_says(monkeypatch, 0.99, applicable=False)
+    models = FakeModels(decide=[decision_at(DEADLINE_DESCRIPTION, 0.6)], generate=[gen(GOOD)])
+    assert go(monkeypatch, agent(two_routes=True), models).outcome == "answered"
+
+
+class TwoLots(BaseModel):
+    lot: int
+
+
+def _two_number_question():
+    return "Quel est le délai du lot 7 ou du lot 8 ?"
+
+
+def _bind_models(p):
+    return FakeModels(decide=[decision_at("⟦F1⟧", p, task="demo.bind")], generate=[gen(GOOD)])
+
+
+def test_bind_034_not_accepted(monkeypatch):
+    reply = go(monkeypatch, agent(), _bind_models(0.34), _two_number_question())
+    assert reply.outcome == "needs_input"  # the doubtful pick binds nothing: the missing value is asked
+    assert reply.text == prompts.DEFAULT_TEXTS["needs_input"]["fr"]
+
+
+def test_bind_at_floor_accepted(monkeypatch):
+    reply = go(monkeypatch, agent(), _bind_models(graph.MIN_DECISION_PROBABILITY), _two_number_question())
+    assert reply.outcome == "answered"
+
+
+def test_bind_applies_measured_threshold(monkeypatch):
+    _registry_says(monkeypatch, 0.9, task="demo.bind")
+    assert go(monkeypatch, agent(), _bind_models(0.8), _two_number_question()).outcome == "needs_input"
+    assert go(monkeypatch, agent(), _bind_models(0.9), _two_number_question()).outcome == "answered"
+
+
+def test_failing_threshold_lookup_keeps_the_floor(monkeypatch):
+    def broken(request, result=None):
+        raise RuntimeError("registry unavailable")
+
+    monkeypatch.setattr(graph, "applicable_threshold", broken)
+    models = FakeModels(decide=[decision_at(DEADLINE_DESCRIPTION, 0.6)], generate=[gen(GOOD)])
+    assert go(monkeypatch, agent(two_routes=True), models).outcome == "answered"

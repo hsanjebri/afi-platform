@@ -64,10 +64,10 @@ class Harness:
         return event
 
     def build(self, *, script=None, adapter=None, cache=None, meter=None, sink=None, models=None, subdir="r",
-              **settings_kw):
+              tasks=None, thresholds=None, **settings_kw):
         directory = self.tmp_path / subdir
         directory.mkdir(exist_ok=True)
-        path = write_registry(directory, models or _models(), _tasks())
+        path = write_registry(directory, models or _models(), tasks or _tasks(), thresholds=thresholds)
         settings_kw.setdefault("recording_store", "memory")
         settings_kw.setdefault("live_backoff_s", 0.01)
         settings_kw.setdefault("background_backoff_s", 0.01)
