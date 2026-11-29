@@ -5,7 +5,7 @@ import re
 
 import pytest
 
-from modules.dalila_assistant import memory, safety, service
+from modules.dalila_assistant import memory, place_names, safety, service, widget_port
 from modules.dalila_assistant.models import AssistantRequest, ItemBlock, TableBlock
 from modules.dalila_assistant.references import NEEDS_INPUT_TEXT
 from modules.dalila_assistant.routes import places
@@ -327,3 +327,102 @@ def test_state_keeps_the_codes_of_the_turn_and_no_text(world):
     state, _ = memory.begin(DEVICE, reply.conversation_id)
     assert state.focus_zone_code == ACTIVITY_ZONE and state.last_route == "zone_facts"
     assert text not in world.store.get(memory.key(DEVICE, reply.conversation_id))
+
+
+# --- Places named by the visitor: zones and governorates, with the ontology down ----------------------------------
+
+def ontology_down(world):
+    world.semantic.mapping = []
+
+
+def zone_buttons(reply):
+    return [(c.key, c.labels["fr"]) for c in reply.choices]
+
+
+def test_a_governorate_with_several_zones_offers_its_zones_as_buttons(world):
+    ontology_down(world)
+    reply = ask("Quels lots dans la zone de Kasserine ?", language="fr")
+    assert reply.outcome == "needs_input" and reply.route == "zone_facts"
+    assert "Kasserine" in reply.text and "De quelle zone" not in reply.text
+    assert zone_buttons(reply) == [("zoneq:61", "Zone Fériana"), ("zoneq:62", "Zone Sbeitla")]
+    assert reply.choices[0].labels["ar"] == "منطقة فريانة"
+    assert not any(code in " ".join(visible_strings(reply)) for code in ("61", "62"))
+
+
+def test_the_arabic_governorate_name_offers_the_zones(world):
+    ontology_down(world)
+    reply = ask("ما هي القطع في منطقة القصرين", language="ar")
+    assert reply.outcome == "needs_input" and [c.key for c in reply.choices] == ["zoneq:61", "zoneq:62"]
+    assert "القصرين" in reply.text
+
+
+def test_an_arabizi_governorate_spelling_offers_the_zones(world):
+    ontology_down(world)
+    reply = ask("chnowa fama fi mante9a 9asrine")
+    assert reply.outcome == "needs_input" and [c.key for c in reply.choices] == ["zoneq:61", "zoneq:62"]
+
+
+def test_a_zone_button_asks_the_lots_of_that_zone(world):
+    ontology_down(world)
+    first = ask("Quels lots dans la zone de Kasserine ?", language="fr")
+    reply = ask(choice="zoneq:62", conversation_id=first.conversation_id, language="fr")
+    assert reply.route == "zone_facts" and reply.outcome == "code_answer"
+    assert reply.focus.zone_code == 62
+    assert world.models.generate_requests == []
+
+
+def test_an_unknown_zone_button_is_the_rephrase_answer(world):
+    reply = ask(choice="zoneq:99999", language="fr")
+    assert reply.outcome == "needs_input" and reply.text == service.REPHRASE["fr"]
+
+
+def test_a_zone_named_by_its_own_name_is_that_zone_when_the_ontology_is_down(world):
+    ontology_down(world)
+    reply = ask("Quels lots dans la zone Ghannouch ?", language="fr")
+    assert reply.route == "zone_facts" and reply.outcome != "needs_input"
+    assert reply.focus.zone_code == 71
+
+
+def test_a_governorate_with_one_zone_is_that_zone(world):
+    ontology_down(world)
+    reply = ask("Quels lots dans la zone de Gabès ?", language="fr")
+    assert reply.route == "zone_facts" and reply.choices == [] and reply.focus.zone_code == 71
+
+
+def test_a_governorate_without_a_zone_says_so_with_the_guided_search(world):
+    ontology_down(world)
+    reply = ask("Quels lots dans la zone du Kef ?", language="fr")
+    assert reply.outcome == "needs_input" and "Kef" in reply.text
+    assert [c.key for c in reply.choices] == [RESTART_KEY]
+
+
+def test_an_unknown_name_keeps_the_need_zone_answer(world):
+    ontology_down(world)
+    reply = ask("Quels lots dans la zone de Narnia ?", language="fr")
+    assert reply.outcome == "needs_input"
+    assert [c.key for c in reply.choices] == [RESTART_KEY]
+    assert reply.choices[0].labels["fr"] == service.ZONE_LABELS["fr"]
+
+
+def test_the_widget_follow_ups_carry_a_question_for_each_zone(world):
+    ontology_down(world)
+    reply = ask("Quels lots dans la zone de Kasserine ?", language="fr")
+    ups = widget_port.follow_ups(reply)
+    assert [(u.label, u.question) for u in ups] == [
+        ("Zone Fériana", "Quels lots dans la zone Zone Fériana ?"),
+        ("Zone Sbeitla", "Quels lots dans la zone Zone Sbeitla ?")]
+    again = ask(ups[0].question, language="fr")
+    assert again.route == "zone_facts" and again.focus.zone_code == 61
+
+
+@pytest.mark.parametrize("text, language, code", [
+    ("Quels lots dans la Zone synthétique A ?", "fr", 1),
+    ("Quels lots dans la zone de Zone synthétique A SYNTH-SENTINEL ?", "fr", 1),
+    ("Quels lots dans la zone synthétique C ?", "fr", 3),
+    ("ما هي القطع في منطقة A SYNTH-SENTINEL ؟", "ar", 1),
+])
+def test_the_synthetic_zones_are_found_by_name_not_asked_for(world, text, language, code):
+    ontology_down(world)
+    reply = ask(text, language=language)
+    assert reply.route == "zone_facts" and reply.choices == []
+    assert "De quelle zone" not in reply.text and reply.focus.zone_code == code

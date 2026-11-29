@@ -11,7 +11,7 @@ import hashlib
 import logging
 import secrets
 
-from modules.dalila_assistant import memory
+from modules.dalila_assistant import memory, place_names
 from modules.dalila_assistant.models import (
     MAX_TEXT_CHARS, AssistantReply, AssistantRequest, Block, SpokenAskRequest)
 from modules.dalila_assistant.routes import place_fields
@@ -95,7 +95,10 @@ def follow_ups(reply: AssistantReply) -> list[FollowUp]:
     for choice in reply.choices:
         label = _choice_label(choice, reply.language)
         if label is not None and all(item.label != label for item in result):
-            result.append(FollowUp(label=label, question=label))
+            question = label
+            if choice.key.startswith(place_names.ZONE_CHOICE_PREFIX):   # a zone name alone is no question
+                question = place_names.zone_question(label, reply.language)
+            result.append(FollowUp(label=label, question=question))
     return result
 
 
