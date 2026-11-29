@@ -44,3 +44,22 @@ describe("dalila-map.css", () => {
     expect(media![0]).toMatch(/min-block-size:\s*320px/);
   });
 });
+
+const conversationCss = readFileSync(resolve(__dirname, "../components/dalila/dalila-conversation.css"), "utf8");
+
+describe("dalila-conversation.css", () => {
+  it("test_conversation_form_overrides_the_legal_assistant_grid", () => {
+    const re = /([^{}]+)\{([^{}]*)\}/g;
+    const bodies: string[] = [];
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(conversationCss))) {
+      if (m[1].includes(".workspace .assistant.dalila-conversation > form")) bodies.push(m[2]);
+    }
+    const all = bodies.join("\n");
+    expect(bodies.length).toBeGreaterThan(0);
+    expect(all).toMatch(/display:\s*flex/);
+    expect(all).not.toMatch(/display:\s*grid/);
+    expect(all).toMatch(/grid-column:\s*auto/);
+    expect(all).toMatch(/grid-row:\s*auto/);
+  });
+});

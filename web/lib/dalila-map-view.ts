@@ -36,7 +36,7 @@ export interface MapViewInput {
   locale: AppLocale;
 }
 
-const FAN_STEP = 32;
+const FAN_STEP = 40;
 const POSITION_SCALE = 1e7;
 
 function inRange(lon: number, lat: number): boolean {

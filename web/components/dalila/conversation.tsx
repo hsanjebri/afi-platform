@@ -6,6 +6,7 @@ import { ChoiceButtons } from "@/components/dalila/choice-buttons";
 import { RankedLots } from "@/components/dalila/ranked-lots";
 import { resumeKept } from "@/components/dalila/resume";
 import { TagChips } from "@/components/dalila/tag-chip";
+import "@/components/dalila/dalila-conversation.css";
 import { VoiceMic } from "@/components/voice-mic";
 import type { AppLocale } from "@/i18n/routing";
 import {
@@ -158,11 +159,11 @@ export function Conversation({
             </p>
             <p className="reply-caption">{reply.model_written ? t("modelWritten") : t("codeWritten")}</p>
             <TagChips tags={reply.tags} t={t} />
-            <RankedLots ranked={reply.ranked} candidates={reply.candidates} t={t} locale={locale} />
+            <RankedLots ranked={reply.ranked} candidates={reply.candidates} outcome={reply.outcome} t={t} locale={locale} />
             {reply.step === "area" && (
               <p className="field">
                 <label htmlFor={areaId}>{t("areaLabel")}</label>
-                <input id={areaId} name="text" inputMode="numeric" maxLength={TEXT_MAX} defaultValue={state.text} />
+                <input id={areaId} name="text" placeholder={t("areaPlaceholder")} maxLength={TEXT_MAX} defaultValue={state.text} />
                 <span className="field-note">{t("areaNote")}</span>
                 <button type="submit" className="ack-submit" disabled={pending}>
                   {t("send")}

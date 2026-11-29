@@ -45,10 +45,12 @@ function storage(initial: Record<string, string> = {}) {
   };
 }
 
-function render(locale: "fr" | "ar"): string {
+const PLACEHOLDER = fr.dalila.conversation.areaPlaceholder;
+
+function render(locale: "fr" | "ar", initialReply: Reply | null = null): string {
   return renderToStaticMarkup(
     <NextIntlClientProvider locale={intlLocale(locale)} messages={catalogues[locale] as never}>
-      <Conversation locale={locale} />
+      <Conversation locale={locale} initialReply={initialReply} />
     </NextIntlClientProvider>,
   );
 }
@@ -90,5 +92,18 @@ describe("the Dalila conversation screen", () => {
     const fresh = { ...REPLY, conversation_id: "fedcba9876543210fedcba9876543210" };
     await resumeKept({ storage: kept, deviceId: DEVICE, language: "fr", action: async () => ({ reply: fresh }) });
     expect(kept.getItem(CONVERSATION_STORAGE_KEY)).toBe(fresh.conversation_id);
+  });
+
+  it("the area field takes typed text: no numeric keyboard, and a placeholder showing the request", () => {
+    const html = render("fr", REPLY);
+    const input = html.match(/<input[^>]*name="text"[^>]*>/)?.[0] ?? "";
+    expect(input).not.toBe("");
+    expect(input).not.toContain("inputMode");
+    expect(input).not.toContain("inputmode");
+    expect(input).toContain(`placeholder="${PLACEHOLDER.replace(/"/g, "&quot;")}"`);
+  });
+
+  it("shows no 'no lot matches' message at a question", () => {
+    expect(render("fr", REPLY)).not.toContain(fr.dalila.conversation.none);
   });
 });

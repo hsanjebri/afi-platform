@@ -204,12 +204,12 @@ describe("fan-out of coincident pins", () => {
   it("test_coincident_pins_fan_out_in_rank_order", () => {
     const ltr = view({ zoneLots: noFootprint, ranked: [ranked(1, 1, 1), ranked(2, 2, 1), ranked(3, 3, 1)] });
     expect(ltr.pins.map((p) => p.approximate)).toEqual([true, true, true]);
-    expect(ltr.pins.map((p) => p.offset)).toEqual([[-32, 0], [0, 0], [32, 0]]);
+    expect(ltr.pins.map((p) => p.offset)).toEqual([[-40, 0], [0, 0], [40, 0]]);
     const rtl = view({ zoneLots: noFootprint, ranked: [ranked(1, 1, 1), ranked(2, 2, 1), ranked(3, 3, 1)], locale: "ar" });
-    expect(rtl.pins.map((p) => p.offset)).toEqual([[32, 0], [0, 0], [-32, 0]]);
+    expect(rtl.pins.map((p) => p.offset)).toEqual([[40, 0], [0, 0], [-40, 0]]);
     // delivered out of order: offsets still follow rank
     const shuffled = view({ zoneLots: noFootprint, ranked: [ranked(3, 3, 1), ranked(1, 1, 1), ranked(2, 2, 1)] });
-    expect(shuffled.pins.map((p) => [p.rank, p.offset[0]])).toEqual([[3, 32], [1, -32], [2, 0]]);
+    expect(shuffled.pins.map((p) => [p.rank, p.offset[0]])).toEqual([[3, 40], [1, -40], [2, 0]]);
     // a lone pin
     const lone = view({ zoneLots: noFootprint, ranked: [ranked(1, 1, 1)] });
     expect(lone.pins[0].offset).toEqual([0, 0]);
@@ -220,7 +220,7 @@ describe("fan-out of coincident pins", () => {
       zoneLots: new Map([[1, lots(1, [lot(1, [shape(10, 36)]), lot(2, [shape(10, 36)]), lot(3, [shape(11, 36)])])]]),
       ranked: [ranked(1, 1, 1), ranked(2, 2, 1), ranked(3, 3, 1)],
     });
-    expect(exact.pins.map((p) => p.offset)).toEqual([[-16, 0], [16, 0], [0, 0]]);
+    expect(exact.pins.map((p) => p.offset)).toEqual([[-20, 0], [20, 0], [0, 0]]);
   });
 });
 
