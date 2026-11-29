@@ -51,7 +51,6 @@ import { InsightsDemandSupply } from "@/components/dalila/insights-demand-supply
 import { InsightsSectorTrends } from "@/components/dalila/insights-sector-trends";
 import { InsightsTrends } from "@/components/dalila/insights-trends";
 import { InsightsUnanswered } from "@/components/dalila/insights-unanswered";
-import type { AppLocale } from "@/i18n/routing";
 import {
   NOT_SHOWN,
   bandLabelKey,
@@ -68,6 +67,8 @@ import {
 } from "@/lib/dalila-insights";
 import ar from "@/messages/ar.json";
 import fr from "@/messages/fr.json";
+
+type TestLocale = "fr" | "ar";
 
 const cell = (day: string, value: string, n_events = 7): DalilaCell => ({ day, value, n_events, n_sessions: 5 });
 const zone = (zone_code: number, demand_searches: number | null, supply_lots: number): DemandSupplyRow => ({
@@ -112,14 +113,14 @@ function dashboard(over: Partial<DalilaDashboard> = {}): DalilaDashboard {
   };
 }
 
-async function renderPage(locale: AppLocale, payload: DalilaDashboard = dashboard()) {
+async function renderPage(locale: TestLocale, payload: DalilaDashboard = dashboard()) {
   state.locale = locale;
   state.payload = payload;
   state.fail = false;
   return renderToStaticMarkup(await Page({ searchParams: Promise.resolve({}) } as never));
 }
 
-const translator = (locale: AppLocale) =>
+const translator = (locale: TestLocale) =>
   createTranslator({ locale, messages: locale === "ar" ? ar : fr, namespace: "dalilaInsights" }) as never;
 
 beforeEach(() => {
@@ -168,7 +169,7 @@ describe("rates and unanswered", () => {
 });
 
 describe("sector view", () => {
-  const sector = (locale: AppLocale, data = dashboard().sector_trends, days: readonly string[] = []) =>
+  const sector = (locale: TestLocale, data = dashboard().sector_trends, days: readonly string[] = []) =>
     renderToStaticMarkup(<InsightsSectorTrends data={data} days={days} locale={locale} t={translator(locale)} />);
 
   it("sector_view_renders_labels_by_locale", () => {
@@ -230,10 +231,26 @@ describe("notices", () => {
     expect(html).toContain(fr.dalilaInsights.demandSupply.supplyBasis);
   });
 
+  it.each(["fr", "ar"] as const)("withheld_breakdown_is_an_empty_note_not_an_error_nor_zero (%s)", (locale) => {
+    const catalogue = locale === "fr" ? fr : ar;
+    const html = renderToStaticMarkup(
+      <InsightsTrends data={{ basis: "x", sector_captured: false, cells: [] } as never} days={windowDays("2026-11-01", "2026-11-03")} locale={locale} t={translator(locale)} />,
+    );
+    expect(html).toContain(catalogue.dalilaInsights.trends.empty);
+    expect(html).not.toContain('data-testid="insights-count"');          // no invented figure, never a 0
+    expect(html).not.toMatch(/>0</);
+    expect(html).not.toContain("error");
+  });
+
+  it.each([fr, ar])("min_sessions_notice_says_the_whole_breakdown_is_masked", (catalogue) => {
+    const text = catalogue.dalilaInsights.minSessions;
+    expect(text.split("{min}").length - 1).toBe(2);                    // the rule and the masked-breakdown note
+  });
+
   it("min_sessions_notice_shows_5", async () => {
     const html = await renderPage("fr");
     const notice = /data-testid="min-sessions-notice"[^>]*>([^<]*)</.exec(html);
-    expect(notice?.[1]).toBe(fr.dalilaInsights.minSessions.replace("{min}", "5"));
+    expect(notice?.[1]).toBe(fr.dalilaInsights.minSessions.replaceAll("{min}", "5"));
     expect(notice?.[1]).toContain("5");
   });
 });

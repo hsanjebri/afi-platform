@@ -104,6 +104,9 @@ ALLOWLIST: dict[str, tuple[str | None, Kind | None, dict[str, tuple[str, Kind]]]
     "dalila_conversation.search_unmet": (None, None, dict(_DALILA_SEARCH)),
 }
 
+# value of the residual cell of a dimension: the sessions that have no value for it. Stored for coverage, never shown.
+RESIDUAL_VALUE = "__none__"
+
 # event name -> the attr names a summary breaks down by (besides the total group)
 DIMENSIONS: dict[str, tuple[str, ...]] = {
     "proc_contracts.step_recorded": ("step", "status_after"),
@@ -193,12 +196,28 @@ def project(event: Event) -> CapturedEvent | None:
 
 
 def visible(rows: Iterable[BreakdownRow], min_sessions: int = MIN_SESSIONS) -> list[BreakdownRow]:
-    """Rows that hold at least `min_sessions` distinct sessions; each row is judged on its own.
+    """Whole-or-nothing release. A group is every row of one (day, event, dimension): it is released only when each
+    of its cells holds at least `min_sessions` distinct sessions and so does its residual cell (sessions with no
+    value for the dimension; absent, or with no session at all, counts as covered). One small cell withholds the
+    whole group, so no released cell, total or overlap lets a reader work a hidden cell out. `n_sessions` is only
+    compared with the threshold, never added or subtracted. The `all` row is a group of its own and keeps its own
+    threshold. Residual rows are never returned.
 
     Sector rows are never returned, whatever their counts: they leave only through `release_sector`.
     """
-    return [r for r in rows if r.n_sessions >= min_sessions and r.n_sessions > 0
-            and (r.event_name, r.dimension) != SECTOR_BREAKDOWN]
+    kept = [r for r in rows if (r.event_name, r.dimension) != SECTOR_BREAKDOWN]
+    withheld: set[tuple[object, str, str]] = set()
+    for r in kept:
+        if r.dimension == "all":
+            continue
+        small = r.n_sessions < min_sessions
+        if r.value == RESIDUAL_VALUE and r.n_sessions == 0:
+            small = False
+        if small:
+            withheld.add((r.day, r.event_name, r.dimension))
+    return [r for r in kept
+            if r.value != RESIDUAL_VALUE and r.n_sessions >= min_sessions and r.n_sessions > 0
+            and (r.dimension == "all" or (r.day, r.event_name, r.dimension) not in withheld)]
 
 
 def release_sector(rows: Iterable[BreakdownRow], min_sessions: int = MIN_SESSIONS) -> list[BreakdownRow]:

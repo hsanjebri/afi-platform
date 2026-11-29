@@ -44,3 +44,30 @@ contexts:
       guichet: GUICHET-TEST-2
       pieces_requises: 5
       delai_traitement_jours: 15
+  comparaison_lots:
+    label: "Comparaison fictive de deux lots"
+    facts:
+      lot_a: TEST-A-07
+      surface_lot_a_m2: 2400
+      lot_b: TEST-B-15
+      surface_lot_b_m2: 5600
+      plus_grand_lot: TEST-B-15
+      ecart_surface_m2: 3200
+  zone_theta_activites:
+    label: "Zone fictive Theta : activités"
+    facts:
+      zone: Theta
+      code_activite_autorisee: ACT-TEST-14
+      code_activite_interdite: ACT-TEST-92
+  zone_theta_equipements:
+    label: "Zone fictive Theta : équipements"
+    facts:
+      zone: Theta
+      puissance_poste_kva: 630
+      bornes_incendie: 4
+  zone_theta_documents:
+    label: "Zone fictive Theta : documents du dossier"
+    facts:
+      zone: Theta
+      pieces_a_joindre: "DOC-TEST-1, DOC-TEST-2, DOC-TEST-3"
+      exemplaires: 2

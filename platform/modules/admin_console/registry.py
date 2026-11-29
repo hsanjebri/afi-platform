@@ -9,6 +9,7 @@ MODULE_NAMES: tuple[str, ...] = (
     "agent",
     "audit",
     "dalila_activities",
+    "dalila_assistant",
     "dalila_conversation",
     "dalila_data",
     "dalila_learning",

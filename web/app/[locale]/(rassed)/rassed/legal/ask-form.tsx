@@ -1,9 +1,12 @@
 "use client";
 
-import { useActionState, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useActionState, useEffect, useId, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { ConsoleIcon, type ConsoleIconName } from "@/components/console-icons";
 import { Link } from "@/i18n/navigation";
+import { useMascot } from "@/components/RassedMascot";
+import { ChatComposer, type ChatComposerHandle } from "@/components/chat/chat-composer";
+import { ChatThread } from "@/components/chat/chat-thread";
 import { VoiceMic } from "@/components/voice-mic";
 import { useVoiceTransport } from "@/components/voice-wired";
 import {
@@ -15,6 +18,7 @@ import {
   type Flag,
   type Label,
 } from "@/lib/assistant";
+import { appendTurn, resetTurns, type ChatTurn } from "@/lib/chat";
 import { preparationHref } from "@/lib/preparation";
 import { ask, type AskState } from "./actions";
 
@@ -35,7 +39,7 @@ const LEGEND: ReadonlyArray<{ label: Label; key: string }> = [
   { label: "recommendation", key: "legendRecommendation" },
 ];
 
-type Turn = { id: number; question: string; answer: AssistantAnswer | null; error: AskState["error"] };
+type Turn = ChatTurn<{ answer: AssistantAnswer | null; error: AskState["error"] }>;
 
 function Badges({ label, flags }: { label: Label; flags: readonly Flag[] }) {
   const t = useTranslations("assistant");
@@ -47,14 +51,6 @@ function Badges({ label, flags }: { label: Label; flags: readonly Flag[] }) {
           {t(flagKey(f))}
         </span>
       ))}
-    </span>
-  );
-}
-
-function Avatar() {
-  return (
-    <span className="chat-avatar" aria-hidden="true">
-      <ConsoleIcon name="legal" size={18} />
     </span>
   );
 }
@@ -176,11 +172,8 @@ export function AskForm({ locale }: { locale: string }) {
   const [state, action, pending] = useActionState<AskState, FormData>(ask, INITIAL);
   const [turns, setTurns] = useState<Turn[]>([]);
   const [asking, setAsking] = useState("");
-  const [count, setCount] = useState(0);
-  const formRef = useRef<HTMLFormElement>(null);
-  const questionRef = useRef<HTMLTextAreaElement>(null);
+  const composerRef = useRef<ChatComposerHandle>(null);
   const tenderRef = useRef<HTMLInputElement>(null);
-  const endRef = useRef<HTMLDivElement>(null);
   const seen = useRef<AskState>(INITIAL);
   const baseId = useId();
 
@@ -189,50 +182,37 @@ export function AskForm({ locale }: { locale: string }) {
     if (state === seen.current) return;
     seen.current = state;
     if (!state.question && !state.answer && !state.error) {
-      setTurns([]);
+      setTurns(resetTurns<Turn["reply"]>());
       return;
     }
-    setTurns((previous) => [
-      ...previous,
-      { id: previous.length + 1, question: state.question, answer: state.answer, error: state.error },
-    ]);
+    setTurns((previous) => appendTurn(previous, state.question, { answer: state.answer, error: state.error }));
   }, [state]);
 
-  useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [turns.length, pending]);
-
-  const resize = () => {
-    const box = questionRef.current;
-    if (!box) return;
-    box.style.height = "auto";
-    box.style.height = `${Math.min(box.scrollHeight, 220)}px`;
-    box.style.overflowY = box.scrollHeight > 220 ? "auto" : "hidden";
-  };
-
   const suggest = (text: string, tender?: number) => {
-    if (questionRef.current) {
-      questionRef.current.value = text;
-      setCount([...text].length);
-      resize();
-      questionRef.current.focus();
-    }
+    composerRef.current?.setText(text);
     if (tenderRef.current) tenderRef.current.value = tender ? String(tender) : "";
-  };
-
-  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-      e.preventDefault();
-      if (!pending && questionRef.current?.value.trim()) formRef.current?.requestSubmit();
-    }
   };
 
   const empty = turns.length === 0 && !pending;
 
+  // Rassed (the mascot) follows the exchange: thinking while the request is in flight, explaining once the last
+  // answer cites an article, idle otherwise.
+  const mascot = useMascot();
+  const lastAnswer = turns.at(-1)?.reply?.answer ?? null;
+  const cites = lastAnswer !== null && lastAnswer.outcome !== "needs_input" && lastAnswer.citations.length > 0;
+  useEffect(() => {
+    mascot({ state: pending ? "thinking" : cites ? "explaining" : "idle" });
+    return () => mascot({ state: "idle" });
+  }, [mascot, pending, cites]);
+
   return (
     <div className={`chat${empty ? " is-empty" : ""}`}>
-      <div className="chat-thread" aria-live="polite">
-        {empty && (
+      <ChatThread
+        turns={turns}
+        thinking={pending ? { you: asking, steps: t("thinkingSteps") } : false}
+        labels={{ you: t("question"), assistant: t("assistantName"), thinking: t("thinking") }}
+        avatar={<ConsoleIcon name="legal" size={18} />}
+        welcome={
           <section className="chat-welcome">
             <span className="chat-welcome-icon" aria-hidden="true">
               <ConsoleIcon name="sparkle" size={28} />
@@ -256,111 +236,50 @@ export function AskForm({ locale }: { locale: string }) {
               ))}
             </ul>
           </section>
-        )}
-
-        {turns.map((turn) => (
-          <div key={turn.id} className="chat-turn">
-            <div className="chat-msg chat-msg-you">
-              <p>{turn.question}</p>
-            </div>
-            <div className="chat-msg chat-msg-assistant">
-              <Avatar />
-              <div className="chat-msg-body">
-                <span className="chat-msg-who">{t("assistantName")}</span>
-                {turn.error ? (
-                  <p className="ack-error" role="alert">
-                    {t(`errors.${turn.error}`)}
-                  </p>
-                ) : (
-                  turn.answer && <Answer answer={turn.answer} id={`${baseId}-${turn.id}`} question={turn.question} />
-                )}
-              </div>
-            </div>
-          </div>
-        ))}
-
-        {pending && (
-          <div className="chat-turn">
-            {asking && (
-              <div className="chat-msg chat-msg-you">
-                <p>{asking}</p>
-              </div>
-            )}
-            <div className="chat-msg chat-msg-assistant">
-              <span className="chat-avatar is-thinking" aria-hidden="true">
-                <ConsoleIcon name="legal" size={18} />
-              </span>
-              <div className="chat-msg-body" role="status">
-                <span className="chat-msg-who">{t("assistantName")}</span>
-                <span className="thinking">
-                  <span className="thinking-label">{t("thinking")}</span>
-                  <span className="thinking-dots" aria-hidden="true">
-                    <span />
-                    <span />
-                    <span />
-                  </span>
-                </span>
-                <span className="thinking-steps">{t("thinkingSteps")}</span>
-              </div>
-            </div>
-          </div>
-        )}
-        <div ref={endRef} />
-      </div>
+        }
+        renderAssistant={(turn) =>
+          turn.reply?.error ? (
+            <p className="ack-error" role="alert">
+              {t(`errors.${turn.reply.error}`)}
+            </p>
+          ) : (
+            turn.reply?.answer && <Answer answer={turn.reply.answer} id={`${baseId}-${turn.id}`} question={turn.you} />
+          )
+        }
+      />
 
       <div className="chat-dock">
-        <form
-          ref={formRef}
+        <ChatComposer
+          composerRef={composerRef}
+          name="question"
+          maxLength={QUESTION_MAX}
+          placeholder={t("placeholder")}
+          hidden={{ locale, ...(state.conversationId ? { conversation_id: state.conversationId } : {}) }}
+          labels={{ send: t("submit"), input: state.conversationId ? t("composer") : t("question") }}
+          disabled={pending}
           action={action}
-          className="chat-composer"
-          aria-busy={pending}
-          onSubmit={() => {
-            setAsking(questionRef.current?.value.trim() ?? "");
-            setCount(0);
-          }}
-        >
-          <input type="hidden" name="locale" value={locale} />
-          {state.conversationId && <input type="hidden" name="conversation_id" value={state.conversationId} />}
-          <label htmlFor={`${baseId}-q`} className="visually-hidden">
-            {state.conversationId ? t("composer") : t("question")}
-          </label>
-          <textarea
-            ref={questionRef}
-            id={`${baseId}-q`}
-            name="question"
-            rows={1}
-            maxLength={QUESTION_MAX}
-            placeholder={t("placeholder")}
-            onKeyDown={onKeyDown}
-            onChange={(e) => {
-              setCount([...e.target.value].length);
-              resize();
-            }}
-          />
-          <div className="chat-tools">
-            <label className="chat-field" title={t("tender")}>
-              <span>{t("chipTender")}</span>
-              <input ref={tenderRef} name="tender" aria-label={t("tender")} inputMode="numeric" pattern="[0-9]*" dir="ltr" placeholder="—" />
-            </label>
-            <label className="chat-field" title={t("lot")}>
-              <span>{t("chipLot")}</span>
-              <input name="lot" aria-label={t("lot")} inputMode="numeric" pattern="[0-9]*" dir="ltr" placeholder="—" />
-            </label>
+          onSubmit={setAsking}
+          tools={
+            <>
+              <label className="chat-field" title={t("tender")}>
+                <span>{t("chipTender")}</span>
+                <input ref={tenderRef} name="tender" aria-label={t("tender")} inputMode="numeric" pattern="[0-9]*" dir="ltr" placeholder="—" />
+              </label>
+              <label className="chat-field" title={t("lot")}>
+                <span>{t("chipLot")}</span>
+                <input name="lot" aria-label={t("lot")} inputMode="numeric" pattern="[0-9]*" dir="ltr" placeholder="—" />
+              </label>
+            </>
+          }
+          voice={
             <VoiceMic
               transport={voiceTransport}
               disabled={pending}
-              onTranscript={(said) => {
-                if (!questionRef.current) return;
-                questionRef.current.value = said;
-                setCount([...said].length);
-                resize();
-                questionRef.current.focus();
-              }}
+              onTranscript={(said) => composerRef.current?.setText(said)}
             />
-            <span className="chat-count" aria-hidden="true">
-              {count > 0 ? `${count} / ${QUESTION_MAX}` : ""}
-            </span>
-            {state.conversationId && (
+          }
+          actions={
+            state.conversationId && (
               <button
                 type="submit"
                 name="intent"
@@ -373,12 +292,9 @@ export function AskForm({ locale }: { locale: string }) {
                 <ConsoleIcon name="newChat" size={18} />
                 <span>{t("newChat")}</span>
               </button>
-            )}
-            <button type="submit" className="chat-send" disabled={pending} aria-label={t("submit")} title={t("submit")}>
-              <ConsoleIcon name="send" size={20} />
-            </button>
-          </div>
-        </form>
+            )
+          }
+        />
         <p className="chat-disclaimer">
           <span>{t("enterHint")}</span>
           <span>{t("disclaimer")}</span>

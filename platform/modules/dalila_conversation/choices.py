@@ -82,10 +82,16 @@ def zone_choices(governorate_id: int | None) -> list[ChoiceOption]:
     return options
 
 
-def lot_choices(shown_lot_ids: tuple[int, ...]) -> list[ChoiceOption]:
-    """One button per lot the reply showed, in rank order."""
-    return [_option(f"lot:{lot_id}", fr=f"Lot {lot_id}", ar=f"القسط {lot_id}", en=f"Lot {lot_id}",
-                    de=f"Grundstück {lot_id}", tr=f"Parsel {lot_id}", value=lot_id) for lot_id in shown_lot_ids]
+def lot_choices(shown_lot_ids: tuple[int, ...], shown_lot_numbers: tuple[str | None, ...] = ()) -> list[ChoiceOption]:
+    """One button per lot the reply showed, in rank order. The label carries AFI's lot number (the id when the lot
+    has none, or for a state saved before numbers were kept); the key and the value stay the id."""
+    numbers = shown_lot_numbers if len(shown_lot_numbers) == len(shown_lot_ids) else (None,) * len(shown_lot_ids)
+    options = []
+    for lot_id, number in zip(shown_lot_ids, numbers):
+        shown = number.strip() if number and number.strip() else str(lot_id)
+        options.append(_option(f"lot:{lot_id}", fr=f"Lot {shown}", ar=f"القطعة {shown}", en=f"Lot {shown}",
+                               de=f"Grundstück {shown}", tr=f"Parsel {shown}", value=lot_id))
+    return options
 
 
 def restart_choice() -> ChoiceOption:
@@ -105,12 +111,16 @@ def choices_for(state: DialogueState) -> list[ChoiceOption]:
         return [restart_choice()]
     if state.step == "ranked":
         # an empty ranking offers only the widening path, so every key it shows is one it accepts
-        return widen_choices(state) if not state.shown_lot_ids else [*lot_choices(state.shown_lot_ids),
-                                                                    restart_choice()]
+        return widen_choices(state) if not state.shown_lot_ids else [
+            *lot_choices(state.shown_lot_ids, state.shown_lot_numbers), restart_choice()]
     if state.step == "done":
         # another shown lot can still be chosen, up to the cap; a chosen lot is never offered twice
-        remaining = tuple(lot_id for lot_id in state.shown_lot_ids if lot_id not in state.chosen_lot_ids)
-        return [*lot_choices(remaining), restart_choice()] if len(state.chosen_lot_ids) < MAX_CHOSEN_LOTS \
+        numbers = state.shown_lot_numbers or (None,) * len(state.shown_lot_ids)
+        pairs = [(lot_id, number) for lot_id, number in zip(state.shown_lot_ids, numbers)
+                 if lot_id not in state.chosen_lot_ids]
+        remaining = tuple(lot_id for lot_id, _ in pairs)
+        remaining_numbers = tuple(number for _, number in pairs) if state.shown_lot_numbers else ()
+        return [*lot_choices(remaining, remaining_numbers), restart_choice()] if len(state.chosen_lot_ids) < MAX_CHOSEN_LOTS \
             else [restart_choice()]
     return []
 

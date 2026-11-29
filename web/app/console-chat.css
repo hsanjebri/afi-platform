@@ -554,7 +554,7 @@ html[dir="rtl"] .thinking-label {
 
 .chat-count {
   margin-inline-start: auto;
-  color: var(--ink-faint);
+  color: var(--ink-soft);
   font-size: 0.7rem;
   font-variant-numeric: tabular-nums;
 }

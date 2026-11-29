@@ -9,14 +9,14 @@ from typing import Final
 DALILA_TEXTS: Final[dict[str, dict[str, str]]] = {
     "fallback_header": {
         "fr": "Je n'ai pas pu rédiger une phrase fiable. Voici les lots calculés par le code :",
-        "ar": "تعذّر عليّ صياغة جملة موثوقة. هذه هي الأقساط المحسوبة آليا :",
+        "ar": "تعذّر عليّ صياغة جملة موثوقة. هذه هي القطع المحسوبة آليا :",
         "en": "I could not write a reliable sentence. Here are the lots computed by the code:",
         "de": "Ich konnte keinen verlässlichen Satz formulieren. Hier sind die vom Code berechneten Grundstücke:",
         "tr": "Güvenilir bir cümle yazamadım. İşte kod tarafından hesaplanan parseller:",
     },
     "needs_input": {
         "fr": "Il manque une information pour classer les lots.",
-        "ar": "تنقص معلومة لترتيب الأقساط.",
+        "ar": "تنقص معلومة لترتيب القطع.",
         "en": "A piece of information is missing to rank the lots.",
         "de": "Zum Einstufen der Grundstücke fehlt eine Angabe.",
         "tr": "Parselleri sıralamak için bir bilgi eksik.",
@@ -54,7 +54,7 @@ DALILA_TEXTS: Final[dict[str, dict[str, str]]] = {
 # The question the agent is asked at the ranking step: code-written, no digit, the visitor's text is not sent.
 RANK_QUESTION: Final[dict[str, str]] = {
     "fr": "Classe les lots de cette zone pour la surface demandée.",
-    "ar": "رتّب أقساط هذه المنطقة حسب المساحة المطلوبة.",
+    "ar": "رتّب قطع هذه المنطقة حسب المساحة المطلوبة.",
     "en": "Rank the lots of this zone for the requested area.",
     "de": "Ordne die Grundstücke dieser Zone nach der gewünschten Fläche.",
     "tr": "Bu bölgenin parsellerini istenen alana göre sırala.",
@@ -96,6 +96,13 @@ TEXTS: Final[dict[str, dict[str, str]]] = {
         "de": "Ich habe die Fläche nicht verstanden: Geben Sie eine einzige ganze Zahl an, ohne Komma und ohne Hektar.",
         "tr": "Alanı anlayamadım: virgülsüz ve hektarsız, tek bir tam sayı yazın.",
     },
+    "ambiguous": {
+        "fr": "Plusieurs choix correspondent à votre message. Lequel voulez-vous ?",
+        "ar": "أكثر من اختيار يوافق رسالتك. أيّها تقصد؟",
+        "en": "Several choices match your message. Which one do you mean?",
+        "de": "Mehrere Auswahlmöglichkeiten passen zu Ihrer Nachricht. Welche meinen Sie?",
+        "tr": "Mesajınıza birden fazla seçenek uyuyor. Hangisini kastediyorsunuz?",
+    },
     "restate_choice": {
         "fr": "Choisissez une option parmi les boutons proposés.",
         "ar": "اختاروا أحد الخيارات المعروضة.",
@@ -105,21 +112,37 @@ TEXTS: Final[dict[str, dict[str, str]]] = {
     },
     "none_found": {
         "fr": "Aucun lot ne correspond à cette zone et à cette surface. Élargissez la zone ou recommencez.",
-        "ar": "لا يوجد أي قسط مطابق لهذه المنطقة وهذه المساحة. وسّعوا المنطقة أو ابدأوا من جديد.",
+        "ar": "لا توجد أي قطعة مطابقة لهذه المنطقة وهذه المساحة. وسّعوا المنطقة أو ابدأوا من جديد.",
         "en": "No lot matches this zone and this area. Widen the zone or start again.",
         "de": "Kein Grundstück passt zu dieser Zone und dieser Fläche. Erweitern Sie die Zone oder beginnen Sie neu.",
         "tr": "Bu bölge ve bu alanla eşleşen parsel yok. Bölgeyi genişletin veya yeniden başlayın.",
     },
     "fewer_than_three": {
         "fr": "Seuls {n} lots correspondent à votre demande.",
-        "ar": "لا يوجد سوى {n} أقساط مطابقة لطلبكم.",
+        "ar": "لا توجد سوى {n} قطع مطابقة لطلبكم.",
         "en": "Only {n} lots match your request.",
         "de": "Nur {n} Grundstücke passen zu Ihrer Anfrage.",
         "tr": "İsteğinize yalnızca {n} parsel uyuyor.",
     },
+    # the count-specific forms of "fewer_than_three" (Arabic agreement; singular): `render.code_text` picks
+    # `<key>_<n>` when it exists
+    "fewer_than_three_1": {
+        "fr": "Seul 1 lot correspond à votre demande.",
+        "ar": "لا توجد سوى قطعة واحدة مطابقة لطلبكم.",
+        "en": "Only 1 lot matches your request.",
+        "de": "Nur 1 Grundstück passt zu Ihrer Anfrage.",
+        "tr": "İsteğinize yalnızca 1 parsel uyuyor.",
+    },
+    "fewer_than_three_2": {
+        "fr": "Seuls 2 lots correspondent à votre demande.",
+        "ar": "لا توجد سوى قطعتين مطابقتين لطلبكم.",
+        "en": "Only 2 lots match your request.",
+        "de": "Nur 2 Grundstücke passen zu Ihrer Anfrage.",
+        "tr": "İsteğinize yalnızca 2 parsel uyuyor.",
+    },
     "intro_fallback": {
         "fr": "Voici les lots les plus proches de votre demande, calculés par le code.",
-        "ar": "هذه هي الأقساط الأقرب إلى طلبكم، محسوبة آليا.",
+        "ar": "هذه هي القطع الأقرب إلى طلبكم، محسوبة آليا.",
         "en": "Here are the lots closest to your request, computed by the code.",
         "de": "Hier sind die Grundstücke, die Ihrer Anfrage am nächsten kommen, vom Code berechnet.",
         "tr": "İşte isteğinize en yakın parseller, kod tarafından hesaplandı.",

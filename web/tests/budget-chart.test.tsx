@@ -3,14 +3,13 @@ import { describe, expect, it } from "vitest";
 
 import { BudgetChart } from "@/components/rassed/budget-chart";
 import { datumTexts, rowCellsFromHtml } from "@/components/rassed/data-table";
-import type { AppLocale } from "@/i18n/routing";
 import fr from "@/messages/fr.json";
 import type { BudgetSeries } from "@/lib/rassed-phase-two";
 
 import { charts } from "./phase-two-fixture";
 import { pointsOf, translatorFor } from "./phase-two-render";
 
-const render = (series: BudgetSeries, locale: AppLocale = "fr") =>
+const render = (series: BudgetSeries, locale: "fr" | "ar" = "fr") =>
   renderToStaticMarkup(<BudgetChart series={series} locale={locale} t={translatorFor(locale)} />);
 
 const series = () => charts().budget;
