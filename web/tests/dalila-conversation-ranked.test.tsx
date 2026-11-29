@@ -36,6 +36,7 @@ function lot(rank: number, lotId: number): RankedLot {
 function reply(ranked: RankedLot[], step: Reply["step"] = "area"): Reply {
   return {
     conversation_id: KEPT,
+    language: "fr",
     step,
     text: "Texte",
     tags: [],

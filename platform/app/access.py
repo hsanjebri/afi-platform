@@ -50,7 +50,7 @@ _HEALTH_MODULES = (
     "proc_execution", "proc_assistant", "dalila_data", "proc_watch",
     "dalila_sources",
     "dalila_activities", "dalila_ontology", "dalila_semantic", "dalila_conversation",
-    "dalila_widget",
+    "dalila_widget", "admin_console",
 )
 
 POLICY: dict[tuple[str, str], Rule] = {
@@ -78,6 +78,9 @@ POLICY: dict[tuple[str, str], Rule] = {
     ("GET", "/auth/me"): ANY_SESSION,
     ("POST", "/auth/logout"): ANY_SESSION,
     ("POST", "/admin/invitations"): frozenset({"super_admin"}),
+    ("GET", "/admin/modules"): frozenset({"super_admin"}),  # #22: no business data, only call metrics
+    ("GET", "/admin/modules/{module}"): frozenset({"super_admin"}),
+    ("PUT", "/admin/modules/{module}/log-level"): frozenset({"super_admin"}),
     ("GET", "/inference/costs"): COST_READERS,
     ("GET", "/admin/sign-ins"): frozenset({"super_admin"}),
     ("GET", "/tenders"): READ_TENDERS,
@@ -89,6 +92,7 @@ POLICY: dict[tuple[str, str], Rule] = {
     ("GET", "/alerts"): READ_TENDERS,
     ("GET", "/tenders/{n}/alerts"): READ_TENDERS,
     ("GET", "/alerts/stored"): READ_TENDERS,
+    ("GET", "/alerts/integrity"): frozenset({"procurement_officer", "director_general"}),
     ("GET", "/alerts/{alert_id}/history"): READ_TENDERS,
     ("GET", "/lots/{lot_id}/events"): READ_TENDERS,
     ("POST", "/lots/{lot_id}/events"): frozenset({"procurement_officer", "committee_secretariat"}),
