@@ -90,6 +90,39 @@ FIELD_LEVELS: Mapping[str, Mapping[str, DataLevel]] = MappingProxyType({
         "timeline": "personal",  # holds entries: bidders, amounts and the name of who recorded
         "lifecycle": "personal",  # holds recorded steps: the name of who confirmed, free notes
     }),
+    # the evaluation preparation table (#60). Labels are looked up by field name only, so a container field takes
+    # the level of the most sensitive thing it holds.
+    "evaluation_table": MappingProxyType({
+        **{name: "internal" for name in (
+            "lot_id", "n", "lot_label", "as_of", "opening", "j120", "days_to_j120", "evaluation_days", "flags",
+            "simulated", "label", "level",
+        )},
+        "offers": "confidential",  # law: holds bidder names and amounts
+        "sessions": "confidential",  # law: holds the commission opinion
+        "statistics": "confidential",  # law: holds amounts
+    }),
+    "evaluation_offer": MappingProxyType({
+        **{name: "internal" for name in (
+            "position", "entry_id", "received_on", "label", "flags",
+        )},
+        "bidder": "confidential",  # law: bidder name
+        "amount_excl_vat": "confidential",  # law: amount of an offer
+        "deviation_from_others_pct": "confidential",  # law: derived from the amounts
+    }),
+    "evaluation_session": MappingProxyType({
+        **{name: "internal" for name in ("entry_id", "body", "number", "held_on", "label")},
+        "opinion": "confidential",  # law: commission opinion
+    }),
+    "evaluation_flag": MappingProxyType({
+        name: "internal" for name in ("code", "kind", "rule_id", "status", "article", "version", "flags")
+    }),
+    "evaluation_statistics": MappingProxyType({
+        "count": "confidential",  # law: derived from the offers
+        "minimum": "confidential",  # law: amount
+        "maximum": "confidential",  # law: amount
+        "median": "confidential",  # law: amount
+        "spread_pct": "confidential",  # law: derived from the amounts
+    }),
 })
 
 
