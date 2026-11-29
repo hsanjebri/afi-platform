@@ -138,7 +138,8 @@ def group_lots(query: LotGroupInput) -> LotGrouping:
         areas = [getattr(lot, column) for lot, _ in members]
         lot_ids = [lot.lot_id for lot, _ in members]
         groups.append(LotGroup(
-            key=key, zone_name_fr=members[0][1].name_fr if query.by == "zone" else None, lot_count=len(members),
+            key=key, zone_name_fr=members[0][1].name_fr if query.by == "zone" else None,
+            zone_name_ar=members[0][1].name_ar if query.by == "zone" else None, lot_count=len(members),
             area_sum=sum(area for area in areas if area is not None),
             area_missing=sum(1 for area in areas if area is None), lot_ids=lot_ids,
             source=provenance.count_source("lots", "lot_id", lot_ids, f"lots with {query.by} = {key} matching {words}"),
