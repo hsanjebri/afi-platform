@@ -289,9 +289,9 @@ class PenaltyBar(BaseModel):
     ref: str
     state: str                                   # PenaltyState
     days_late: int
-    penalty: Decimal                             # capped (what is due)
-    uncapped: Decimal
-    cap: Decimal                                 # the 5 % mark of THIS contract, from proc_execution
+    penalty_pct: Decimal                         # penalty / contract value x 100, 0.01
+    uncapped_pct: Decimal
+    cap_pct: Decimal                             # the cap's share, from proc_rules through proc_execution
     capped: bool
     flags: list[str] = []                        # e.g. final_amount_assumed_equal_to_amount
 
@@ -299,8 +299,10 @@ class PenaltyBar(BaseModel):
 class PenaltyExposureChart(BaseModel):
     as_of: date
     bars: list[PenaltyBar]                       # order of proc_execution.penalty_lines (most exposed first)
-    total: Decimal                               # == proc_execution.exposure(as_of).total
+    contracts: int                               # == exposure.contracts (every sample contract)
+    late_contracts: int                          # == exposure.late_contracts (days_late > 0)
     capped_contracts: int                        # == exposure.capped_contracts
+    not_computable: int                          # contracts with a value <= 0: no bar, no division
     basis: ChartBasis = "sample"
     label: Literal["simulé"] = "simulé"
     filters_apply: Literal[False] = False
