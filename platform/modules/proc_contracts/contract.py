@@ -294,8 +294,22 @@ class GuaranteeReleased(_EntryBase):
     of_entry: int                            # id of the GuaranteeLodged entry
 
 
+ExecutionEventName = Literal[
+    "delivery", "statement_accepted", "payment_refused", "file_regularized", "payment_ordered",
+    "payment_order_received", "payment_made", "settlement_received", "settlement_reviewed"]
+
+
+class ExecutionEvent(_EntryBase):
+    """A step of the payment chain or of the final settlement, recorded after it happened. It states a fact
+    (delivery made, statement accepted, payment ordered or made...) and orders, pays and notifies nothing."""
+    kind: Literal["execution_event"] = "execution_event"
+    event: ExecutionEventName
+    of_entry: int | None = None              # the statement (or acceptance) the event concerns, when it has one
+
+
 RecordEntry = Annotated[Union[BidReceived, CommitteeSessionEntry, ServiceOrder, PaymentStatement, Amendment,
-                              Acceptance, GuaranteeLodged, GuaranteeReleased], Field(discriminator="kind")]
+                              Acceptance, GuaranteeLodged, GuaranteeReleased, ExecutionEvent],
+                        Field(discriminator="kind")]
 
 
 class RecordedEntry(BaseModel):
@@ -323,6 +337,32 @@ class PlanLine(BaseModel):
     object: str | None = None
 
 
+ExecutionDeadlineState = Literal["open", "overdue", "lapsed", "met", "met_late"]
+
+
+class ExecutionDeadline(BaseModel):
+    """A deadline of articles 101 to 104 started by a recorded entry. Computed on read from the catalogue, never
+    stored; dates, ids and rule fields only. Information: it orders, pays and notifies nothing."""
+    rule_id: str
+    trigger: str                      # catalogue trigger name that started it
+    trigger_entry: int                # id of the entry (or fallback order event) that started it
+    about_entry: int                  # the statement or acceptance the chain concerns (the root)
+    started_on: date
+    due: date | None
+    days_left: int | None             # while not met, else None
+    state: ExecutionDeadlineState
+    closed_by: int | None = None
+    closed_on: date | None = None
+    obligation: Literal["act", "window"]
+    kind: Literal["legal", "contractual", "internal", "recommendation"]
+    rule_status: Literal["active", "to_confirm", "inactive"]
+    source: str
+    article: str | None = None        # only when proc_rules reads the rule active
+    version: str | None = None
+    flags: list[str] = []
+    simulated: bool = False
+
+
 class ContractRecord(BaseModel):
     lot_id: str
     n: int
@@ -340,14 +380,20 @@ class ContractRecord(BaseModel):
     outstanding_guarantees: Decimal         # lodged and not released
     flags: list[str]
     simulated: bool                         # True as soon as one entry is « simulé »
+    deadlines: list[ExecutionDeadline] = []  # computed on read from the entries, never stored
 
 
-# rules_draft.yaml trigger each entry starts (#76 plugs the deadlines in; nothing is activated here)
+# rules_draft.yaml trigger each entry starts. The final statement starts none: it is the final settlement that
+# art. 104 asks for after the final acceptance, so it closes a deadline instead of opening one.
 ENTRY_TRIGGERS: dict[tuple[str, str | None], str] = {
     ("payment_statement", "interim"): "provisional_statement_received",
-    ("payment_statement", "final"): "provisional_statement_received",   # to_confirm
     ("acceptance", "provisional"): "acceptance",
     ("acceptance", "final"): "final_acceptance",
+    ("execution_event", "delivery"): "delivery",
+    ("execution_event", "statement_accepted"): "rights_established_or_file_regularized",
+    ("execution_event", "file_regularized"): "rights_established_or_file_regularized",
+    ("execution_event", "payment_order_received"): "payment_order_received",
+    ("execution_event", "settlement_received"): "all_documents_received_by_commission",
 }
 
 
@@ -618,7 +664,7 @@ class Alert(BaseModel):
     lot_id: str
     n: int
     lot_label: str                   # "AO 11, lot 2"
-    milestone: str                   # j60 | j120_minus_45 | j90 | j120 | control_commission_opinion
+    milestone: str                   # j60 | j120_minus_45 | j90 | j120 | control_commission_opinion | a rule id of art. 101 to 104
     due: date
     days_left: int
     level: AlertLevel
@@ -629,7 +675,14 @@ class Alert(BaseModel):
     audience: list[str]              # roles to inform (identity roles)
     message: str                     # French, for the screens
     flags: list[str] = []
-    legal_reference: LegalReference | None = None   # J120 alert only, and only when cited
+    trigger_entry: int | None = None   # entry that started an execution deadline; None for tender milestones
+    legal_reference: LegalReference | None = None   # J120 alert, or an execution alert whose rule is confirmed (article and version)
+
+
+def alert_key(alert: Alert) -> str:
+    """The stored identity of an alert. Consumers use this and never rebuild the key."""
+    from modules.proc_contracts import service
+    return service.alert_key(alert)
 
 
 def list_alerts(as_of: date | None = None, levels: list[AlertLevel] | None = None,
@@ -656,7 +709,7 @@ class AlertRejected(ValueError):
 class StoredAlert(BaseModel):
     """One row per (lot, milestone): the level moves inside the row, every change is in the history."""
     id: int | None = None
-    alert_key: str                   # "<lot_id>:<milestone>", stable across level changes
+    alert_key: str                   # "<lot_id>:<milestone>[:e<entry>]", stable across level changes
     lot_id: str
     n: int
     milestone: str

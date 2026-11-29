@@ -51,6 +51,7 @@ celery.conf.beat_schedule = {
     "rassed-daily-alerts": {"task": "proc_contracts.daily_alerts", "schedule": crontab(hour=7, minute=0)},
     "insights-nightly-summaries": {"task": "insights.nightly_summaries", "schedule": crontab(hour=2, minute=30)},
     "rassed-daily-watch": {"task": "proc_watch.daily_run", "schedule": crontab(hour=6, minute=30)},
+    "inference-recordings-purge": {"task": "inference.purge_recordings", "schedule": crontab(hour=3, minute=15)},
     "dalila-sources-daily": {"task": "dalila_sources.read_sources", "schedule": crontab(hour=5, minute=0)},
     # after the 07:00 alerts, so the brief counts the alerts of the day
     "rassed-weekly-brief": {"task": "proc_drafts.weekly_brief",
@@ -287,6 +288,14 @@ def nightly_summaries() -> dict:
     """Rebuild the daily summaries of the last complete days (Tunis wall clock, never AS_OF), idempotently."""
     from modules.insights.contract import rebuild_recent_summaries
     return rebuild_recent_summaries().model_dump(mode="json")
+
+
+@celery.task(name="inference.purge_recordings")
+def purge_recordings() -> dict:
+    """Delete recorded calls older than the retention window (#21). It runs whatever `recording_enabled`
+    says: turning recording off must never leave old recordings behind. Returns the count only."""
+    from modules.inference.contract import purge_recordings as purge
+    return {"deleted": purge()}
 
 
 _watch = get_watch_settings()

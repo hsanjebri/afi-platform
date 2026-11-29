@@ -45,6 +45,7 @@ export interface Alert {
   n: number;
   lot_label: string;
   milestone: string;
+  trigger_entry?: number | null;
   due: string;
   days_left: number;
   level: AlertLevel;
