@@ -88,6 +88,11 @@ def _iso(value: date | None) -> str | None:
     return None if value is None else value.isoformat()
 
 
+def _lot_sort_key(lot_id: str) -> tuple[int, int]:
+    head, _, tail = lot_id.partition(".")
+    return (int(head) if head.isdigit() else 0, int(tail) if tail.isdigit() else 0)
+
+
 def _open_lots(or_contract, tenders) -> list[tuple[str, int, Any, str | None]]:
     """(lot id, tender n, LotRisk or None, blocking step) for every open lot, from one `proc_or` call per chunk of
     at most MAX_LOTS_PER_CALL lots, in the briefing's order. A None risk marks a lot whose risk cannot be computed:

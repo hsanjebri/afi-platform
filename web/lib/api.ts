@@ -41,11 +41,20 @@ export type PostResult<T> = { ok: true; data: T } | { ok: false; status: number 
  * can say what happened; status 0 means the API could not be reached.
  */
 export async function apiPost<T>(path: string, body: unknown): Promise<PostResult<T>> {
+  return sendJson<T>("POST", path, body);
+}
+
+/** PUT JSON to the platform API on the server (a decision that replaces the current one), like apiPost. */
+export async function apiPut<T>(path: string, body: unknown): Promise<PostResult<T>> {
+  return sendJson<T>("PUT", path, body);
+}
+
+async function sendJson<T>(method: "POST" | "PUT", path: string, body: unknown): Promise<PostResult<T>> {
   const { url, headers } = await target(path);
   let res: Response;
   try {
     res = await fetch(url, {
-      method: "POST",
+      method,
       cache: "no-store",
       headers: { ...headers, "content-type": "application/json" },
       body: JSON.stringify(body),

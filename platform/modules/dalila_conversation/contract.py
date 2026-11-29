@@ -4,8 +4,9 @@ The state holds codes only (governorate, zone, area, chosen lots, language, scri
 Every lot value of the reply is copied by code from `dalila_tools.rank_lots`; the model writes one short
 introduction and may cite the candidate count only. Implementations are imported lazily.
 """
+from bisect import bisect_right
 from decimal import Decimal
-from typing import Literal
+from typing import Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -15,6 +16,7 @@ from kernel.health import ModuleHealth
 SCHEMA = None  # owns no tables: the dialogue state lives in a store, no table
 
 Step = Literal["governorate", "zone", "area", "ranked", "done"]
+Channel = Literal["web", "widget", "mobile", "unknown"]   # closed set of arrival channels; never a raw string
 TagKind = Literal["ZONE", "LOT", "CHOIX", "PDF"]
 Outcome = Literal["question", "ranked", "fewer_than_three", "none_found", "restate", "fallback", "forgotten"]
 
@@ -28,6 +30,19 @@ RANKED_TOP = 3                    # equals `dalila_tools` tools.yaml `ranking.de
 RESTART_KEY = "flow:restart"
 LANGUAGES: tuple[str, ...] = ("fr", "ar")
 SCRIPTS: tuple[str, ...] = ("latin", "arabic")
+
+# --- what the insights engine may learn from a turn: coded groups only, never the typed surface ---------------------
+AreaBand = Literal["lt_1000", "1000_4999", "5000_19999", "20000_99999", "ge_100000", "unknown"]
+AREA_BAND_EDGES: tuple[int, ...] = (1_000, 5_000, 20_000, 100_000)   # m2; team choice, `recommendation`: no source
+AREA_BANDS: tuple[str, ...] = get_args(AreaBand)
+UNMET_OUTCOMES: tuple[Outcome, ...] = ("none_found", "fewer_than_three")      # a search that left the visitor short
+UNANSWERED_OUTCOMES: tuple[Outcome, ...] = ("restate", "fallback")            # a turn the guide could not answer
+SEARCH_OUTCOMES: tuple[Outcome, ...] = ("ranked", "fewer_than_three", "none_found")
+INSIGHT_EVENTS: tuple[str, ...] = (
+    "dalila_conversation.turn_completed",
+    "dalila_conversation.search_completed",
+    "dalila_conversation.search_unmet",
+)
 
 
 class DialogueState(BaseModel):
@@ -92,6 +107,7 @@ class ConverseRequest(BaseModel):
     text: str | None = Field(default=None, min_length=1, max_length=MAX_TEXT_CHARS)
     choice: str | None = Field(default=None, pattern=CHOICE_KEY_PATTERN)
     language: Literal["fr", "ar"] | None = None   # the screen locale; None keeps the stored/detected one
+    channel: Channel = "unknown"                  # where the turn came from; an old client sends none
 
     @model_validator(mode="after")
     def _one_of_text_or_choice(self):
@@ -134,6 +150,7 @@ class SpokenRequest(BaseModel):
     conversation_id: str | None = Field(default=None, pattern=CONVERSATION_ID_PATTERN)
     transcript: str = Field(min_length=1, max_length=MAX_TEXT_CHARS)
     language: Literal["fr", "ar"] | None = None
+    channel: Channel = "unknown"
 
 
 class SpokenReply(BaseModel):
@@ -144,6 +161,16 @@ class SpokenReply(BaseModel):
     audio_b64: str | None = None   # the spoken reply (WAV), base64; None when it could not be spoken
     audio_mime: str | None = None
     spoken: bool = False
+
+
+def area_band(area: int | None) -> AreaBand:
+    """The band of a requested surface; `unknown` for no surface or a surface below one (never a valid request).
+
+    Each lower edge belongs to the band above it: 999 is `lt_1000`, 1000 is `1000_4999`.
+    """
+    if area is None or area < 1:
+        return "unknown"
+    return AREA_BANDS[bisect_right(AREA_BAND_EDGES, area)]
 
 
 def converse(request: ConverseRequest) -> ConverseReply:
@@ -178,4 +205,4 @@ def forget(device_id: str, conversation_id: str) -> None:
 def health() -> ModuleHealth:
     """Module status: `ok` (the state lives in a store, no schema of its own)."""
     return ModuleHealth(module="dalila_conversation", status="ok", db_schema=SCHEMA,
-                        details={"functions": ["converse", "resume", "forget", "converse_spoken"]})
+                        details={"functions": ["converse", "resume", "forget", "converse_spoken", "area_band"]})

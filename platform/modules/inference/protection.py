@@ -36,6 +36,7 @@ from datetime import datetime, timezone
 from typing import Any, Protocol, TypeVar
 
 from kernel.data_levels import DATA_LEVELS, DataLevel, ModelClearance, highest_level
+from kernel.telemetry import capture, restored
 from modules.guards.contract import (
     EgressRecord,
     GuardsError,
@@ -54,7 +55,7 @@ from modules.guards.contract import (
 )
 from modules.inference.adapters.base import Budget, ProviderError
 from modules.inference.cache import cacheable
-from modules.inference.contract import SpeakRequest, TaskSpec, TranscribeRequest
+from modules.inference.contract import ReadImageRequest, SpeakRequest, TaskSpec, TranscribeRequest
 from modules.inference.locality import effective_clearance
 from modules.inference.registry import ModelEntry
 
@@ -107,6 +108,16 @@ class ContractGuards:
 
 
 # -- the runner ----------------------------------------------------------------------------------
+
+
+def _in_carrier(fn: Callable[[], T], carrier: dict[str, str]) -> Callable[[], T]:
+    """Run `fn` under the caller's request id and trace ids only; no other context variable is carried."""
+
+    def run() -> T:
+        with restored(carrier):
+            return fn()
+
+    return run
 
 
 class _Job:
@@ -192,7 +203,7 @@ class GuardRunner:
         limit = self.limit(call_deadline, attempt_deadline)
         if limit <= 0:
             return "guard_unavailable", None
-        job = _Job(fn)
+        job = _Job(_in_carrier(fn, capture()))
         with self._lock:
             if self._closed or self._idle == 0:
                 self._counts["busy"] += 1
@@ -262,7 +273,7 @@ def declared_level(gate_level: DataLevel, pseudonymising: bool) -> DataLevel:
 def request_sources(request: Any) -> tuple[str, ...]:
     """The caller-derived strings in order: message contents, then decide options, or the embed texts.
     Audio has none (it is never scanned); a speak request has its text."""
-    if isinstance(request, TranscribeRequest):
+    if isinstance(request, (TranscribeRequest, ReadImageRequest)):
         return ()
     if isinstance(request, SpeakRequest):
         return (request.text,)
@@ -563,6 +574,21 @@ class CallProtection:
         Returns only when the record was written; any failure raises and nothing may be sent."""
         canonical = json.dumps({"kind": "audio", "mime_type": request.mime_type, "bytes": len(request.audio),
                                 "sha256": hashlib.sha256(request.audio).hexdigest()}, sort_keys=True)
+        spec, level = self._spec, self._gate_level
+
+        def work() -> None:
+            digest = self._guards.digest(canonical)
+            self._guards.record(EgressRecord(
+                at=datetime.now(timezone.utc), task=spec.task, provider=entry.provider, model=entry.id,
+                level=level, mapping_id=None, findings=[], blocked=False, replaced=0, payload_digest=digest))
+
+        self._run(work, budget.deadline)
+
+    def record_image_send(self, entry: ModelEntry, request: ReadImageRequest, budget: Budget) -> None:
+        """Write the egress record for one image send, before it: a digest and sizes only, never the image.
+        Returns only when the record was written; any failure raises and nothing may be sent."""
+        canonical = json.dumps({"kind": "image", "mime_type": request.mime_type, "bytes": len(request.image),
+                                "sha256": request.image_sha256()}, sort_keys=True)
         spec, level = self._spec, self._gate_level
 
         def work() -> None:

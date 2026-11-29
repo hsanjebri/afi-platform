@@ -22,7 +22,8 @@ AS_OF = date(2030, 6, 20)
 NOW = datetime(2030, 6, 20, 12, 0, tzinfo=UTC)
 J120 = date(2030, 7, 15)
 PERSON = Actor(id="u-officer", name="Nom Affichable Fictif")
-RESTRICTED_KINDS = {"dg_synthesis", "preparation_checklist"}  # the kinds only SYNTHESIS_READER_ROLES read
+RESTRICTED_KINDS = {"dg_synthesis", "preparation_checklist", "weekly_brief"}  # the kinds only SYNTHESIS_READER_ROLES read
+DALILA_KIND = "dalila_weekly_brief"                                             # read by the Dalila readers only (#40)
 
 
 @pytest.fixture
@@ -506,14 +507,15 @@ def test_may_read_by_kind_others_refused(role):
     assert may_read("dg_synthesis", [role]) is False
     assert may_read("dg_synthesis", []) is False
     for kind in DRAFT_KINDS:
-        if kind not in RESTRICTED_KINDS:
+        if kind not in RESTRICTED_KINDS | {DALILA_KIND}:
             assert may_read(kind, [role]) is True
             assert kind not in KIND_READERS
 
 
 def test_reader_roles_value():
     assert SYNTHESIS_READER_ROLES == {"procurement_officer", "committee_secretariat", "director_general"}
-    assert KIND_READERS == {"dg_synthesis": SYNTHESIS_READER_ROLES, "preparation_checklist": SYNTHESIS_READER_ROLES}
+    assert KIND_READERS == {kind: SYNTHESIS_READER_ROLES for kind in RESTRICTED_KINDS} | {
+        DALILA_KIND: frozenset({"dalila_admin", "afi_agent"})}
 
 
 def test_may_read_by_kind():
@@ -521,7 +523,7 @@ def test_may_read_by_kind():
         assert may_read("dg_synthesis", [role])
     for role in ("finance", "technical", "evaluation_member", "legal_admin"):
         assert not may_read("dg_synthesis", [role])
-        assert all(may_read(k, [role]) for k in DRAFT_KINDS if k not in RESTRICTED_KINDS)
+        assert all(may_read(k, [role]) for k in DRAFT_KINDS if k not in RESTRICTED_KINDS | {DALILA_KIND})
 
 
 # ---- audit round: behaviours pinned after review -----------------------------------------------------

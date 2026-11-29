@@ -24,9 +24,11 @@ _CACHEABLE_LEVELS = frozenset({"public", "internal"})
 
 def cacheable(operation: str, level: DataLevel | None, *, temperature: float | None = None) -> bool:
     """The single rule: level public or internal (unlabelled is confidential), and
-    `generate` only at temperature 0, `decide` and `embed` always, never `stream`."""
+    `generate` only at temperature 0, `decide` and `embed` always, `read_image` only at `public`, never `stream`."""
     if level not in _CACHEABLE_LEVELS:
         return False
+    if operation == "read_image":
+        return level == "public"
     if operation == "generate":
         return temperature is not None and temperature == 0
     return operation in ("decide", "embed")

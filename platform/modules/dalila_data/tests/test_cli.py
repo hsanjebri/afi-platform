@@ -1,5 +1,6 @@
 """The command line `python -m modules.dalila_data`: exit codes, lock, cleanup, output, and the consumer helper."""
 import hashlib
+import json
 import os
 import subprocess
 import sys
@@ -361,3 +362,34 @@ def test_default_engine_path_releases_the_import_lock(url, engine, capsys):
     finally:
         other.dispose()
     assert not _staging_exists(engine)
+
+
+def test_knowledge_pending_prints_redacted_only(url, engine, capsys):
+    _forget_source_runs(engine)
+    contract.load_synthetic(engine)
+    raw_phone = "98 123 456"
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE dalila_data.chatbot_knowledge SET reponse = :t WHERE id = 1"),
+                     {"t": f"Appelez {raw_phone} ou {SENTINEL}"})
+    code, out, err = _cli(["knowledge-pending"], url, capsys)
+    assert code == 0, err
+    assert raw_phone not in out + err and "[PHONE]" in out
+    lines = out.splitlines()
+    assert lines[0].startswith("CONFIDENTIAL")
+    assert any(line.startswith("row 1 pending_review sha256=") and "removed=phone=1" in line for line in lines)
+    assert "held inactive 1" in lines  # the inactive row is counted, never listed
+    assert not any(line.startswith("row 2 ") for line in lines)
+
+    code, out, err = _cli(["knowledge-pending", "--json"], url, capsys)
+    assert code == 0, err
+    payload = json.loads(out)
+    assert payload["held"] == {"inactive": 1, "pending_review": 1}
+    assert [p["id"] for p in payload["pending"]] == [1] and raw_phone not in out
+    assert set(payload["pending"][0]) == {"id", "reason", "content_sha256", "removed", "question", "answer",
+                                          "keywords"}
+
+
+def test_knowledge_pending_fails_without_text_on_unmigrated_schema(capsys):
+    with temporary_database() as fresh:
+        code, out, err = _cli(["knowledge-pending"], fresh, capsys)
+    assert code == 1 and out == "" and err.strip() == "knowledge-pending failed: RuntimeError"

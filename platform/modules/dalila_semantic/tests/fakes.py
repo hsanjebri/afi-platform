@@ -6,7 +6,7 @@ from typing import Any
 
 from modules.dalila_ontology.contract import NAMESPACE, Concept, ConceptMatch, Label, OntologyVersion, SelectResult
 from modules.dalila_semantic.contract import NONE_OPTION  # noqa: F401  (re-exported for tests)
-from modules.dalila_semantic.ports import IndexState, Ports, StateUnavailable
+from modules.dalila_semantic.ports import IndexState, KnowledgeSyncPorts, Ports, StateUnavailable
 from modules.inference.contract import CallUsage, Decision
 from modules.retrieval.contract import Hit, ModelRef
 
@@ -183,6 +183,49 @@ def make_ports(*, ontology: FakeOntology | None = None, retrieval: FakeRetrieval
     return Ports(**fields)
 
 
+class FakeExport:
+    """Stands for dalila_data.list_knowledge_redacted: returns the given export, or raises."""
+
+    def __init__(self, export: Any = None, error: Exception | None = None) -> None:
+        self.export, self.error, self.calls = export, error, 0
+
+    def __call__(self) -> Any:
+        self.calls += 1
+        if self.error is not None:
+            raise self.error
+        return self.export
+
+
+def make_knowledge_ports(*, export: FakeExport | None = None, retrieval: FakeRetrieval | None = None,
+                         state: FakeStateStore | None = None, redact: Callable[[str], str] = real_redact,
+                         **overrides: Any) -> KnowledgeSyncPorts:
+    retrieval = retrieval or FakeRetrieval()
+    fields: dict[str, Any] = dict(
+        export=export or FakeExport(), index=retrieval.index, delete_documents=retrieval.delete_documents,
+        redact=redact, state=state or FakeStateStore())
+    fields.update(overrides)
+    return KnowledgeSyncPorts(**fields)
+
+
+def knowledge_entry(entry_id: int = 1, *, question: str = "Quelle surface ?", answer: str = "Cinq cents metres.",
+                    keywords: str | None = "surface", **overrides: Any) -> Any:
+    from datetime import date
+
+    from modules.dalila_data.contract import KnowledgeEntry
+
+    values: dict[str, Any] = dict(
+        id=entry_id, lang="fr", question=question, answer=answer, keywords=keywords, updated_at=None,
+        content_sha256=f"{entry_id:064x}", removed={}, reviewed_on=date(2026, 12, 1))
+    values.update(overrides)
+    return KnowledgeEntry(**values)
+
+
+def knowledge_export(*entries: Any, run: str | None = "run-1", held: dict[str, int] | None = None) -> Any:
+    from modules.dalila_data.contract import KnowledgeExport
+
+    return KnowledgeExport(import_run_id=run, entries=list(entries), held=held or {})
+
+
 def version(sha: str = VERSION_A) -> OntologyVersion:
     return OntologyVersion(sha256=sha, source_import_run=None)
 
@@ -204,10 +247,11 @@ def match(item: Concept) -> ConceptMatch:
 
 
 def hit(iri: str, *, collection: str = "dalila_concepts", document_id: str | None = None, score: float = 1.0,
-        title: str = "", excerpt: str = "excerpt", source: str = "fake-source") -> Hit:
+        title: str = "", excerpt: str = "excerpt", source: str = "fake-source",
+        level: str = "internal") -> Hit:
     return Hit(
         collection=collection, document_id=document_id or iri, chunk_index=0, source=source, title=title,
-        excerpt=excerpt, score=score, level="internal", citation={}, model=_MODEL,
+        excerpt=excerpt, score=score, level=level, citation={}, model=_MODEL,
     )
 
 

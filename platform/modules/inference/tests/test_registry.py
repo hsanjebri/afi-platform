@@ -16,7 +16,8 @@ def test_shipped_registry_loads_and_every_model_is_to_confirm():
     reg = load_registry(REGISTRY_FILE, allow_fake=False)
     assert [m.id for m in reg.list_models()] == [
         "anthropic.chat", "azure.stt", "azure.tts", "cohere.transcribe_ar", "lunaroute.chat", "lunaroute.embed",
-        "ollama.bge-m3", "ollama.chat", "openai.chat", "openai.embed", "openai.stt", "openai.tts", "tapra.tts"]
+        "lunaroute.vision", "ollama.bge-m3", "ollama.chat", "ollama.vision", "openai.chat", "openai.embed",
+        "openai.stt", "openai.tts", "tapra.tts"]
     assert {"proc.legal_qa", "proc.summarise", "dalila.route", "proc.embed", "retrieval.embed",
             "voice.transcribe", "voice.speak"} <= {
         t.task for t in reg.list_tasks()}
@@ -331,9 +332,9 @@ def test_shipped_registry_can_switch_a_task_to_openai_chat(tmp_path):
 
 # the expected capability table, written out here and not read from the module under test
 SUPPORTED: dict[str, set[str]] = {
-    "lunaroute": {"generate", "stream", "decide", "embed"},
-    "ollama": {"generate", "stream", "decide", "embed"},
-    "fake": {"generate", "stream", "decide", "embed"},
+    "lunaroute": {"generate", "stream", "decide", "embed", "read_image"},
+    "ollama": {"generate", "stream", "decide", "embed", "read_image"},
+    "fake": {"generate", "stream", "decide", "embed", "read_image"},
     "anthropic": {"generate", "stream", "decide"},
     "openai": {"generate", "stream", "decide", "embed", "transcribe", "speak"},
     "azure": {"transcribe", "speak"},

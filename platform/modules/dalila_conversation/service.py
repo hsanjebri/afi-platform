@@ -8,7 +8,7 @@ import logging
 from typing import Literal
 
 from modules.agent import contract as agent
-from modules.dalila_conversation import choices, flow, gate, memory, parse, render, tags
+from modules.dalila_conversation import choices, flow, gate, insight_events, memory, parse, render, tags
 from modules.dalila_conversation.contract import (
     RANKED_TOP, ConverseReply, ConverseRequest, DialogueState, Outcome, ResumeRequest,
 )
@@ -262,6 +262,7 @@ def resume(request: ResumeRequest) -> ConverseReply:
 def converse(request: ConverseRequest) -> ConverseReply:
     """One turn; a model, tool or store failure gives a code-written reply, never an exception."""
     state, conversation_id = memory.begin(request.device_id, request.conversation_id)
+    before = state
     try:
         state, reply = _turn(request, state, conversation_id)
     except Exception as exc:
@@ -269,6 +270,7 @@ def converse(request: ConverseRequest) -> ConverseReply:
         state, reply = DialogueState(language=state.language, script=state.script), _unavailable(state,
                                                                                                conversation_id)
     memory.save(request.device_id, reply.conversation_id, state)
+    insight_events.publish_turn(before, state, reply, request.channel)  # after the save: a publishing failure cannot lose the state
     log.info("turn step=%s outcome=%s cards=%s model=%s", reply.step, reply.outcome, len(reply.ranked),
              reply.model_written)
     return reply

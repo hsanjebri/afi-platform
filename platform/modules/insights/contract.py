@@ -5,6 +5,7 @@ Numbers come from proc_contracts / proc_or contracts, never from a model.
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Literal, Protocol
 
 from pydantic import BaseModel, Field
@@ -12,6 +13,7 @@ from pydantic import BaseModel, Field
 from kernel.events import Event
 from kernel.health import ModuleHealth
 from modules.audit.contract import ActorKind
+from modules.dalila_conversation.contract import INSIGHT_EVENTS, Step
 from modules.identity.contract import Role
 
 SCHEMA = 'insights'  # PostgreSQL schema owned by this module
@@ -25,6 +27,10 @@ HeadingKey = Literal[
     "durations.empty", "durations.allThin", "durations.slowest",
     "planGap.empty", "planGap.late", "planGap.noneLate",
     "watchlist.empty", "watchlist.onlyUndated", "watchlist.count",
+    "committeeLoad.empty", "committeeLoad.full", "committeeLoad.room",
+    "penalties.empty", "penalties.capped", "penalties.uncapped",
+    "budget.empty", "budget.progress",
+    "zones.empty", "zones.progress",
 ]
 RiskStatus = Literal["computed", "expired", "simulation_failed", "restricted"]
 RiskAccess = Literal["full", "restricted"]
@@ -255,6 +261,113 @@ class RassedDashboard(BaseModel):
     simulation: SimulationSnapshot | None   # None when restricted
 
 
+# ---- phase 2 charts (#77): sample data and simulations ---------------------------------------------------------
+ChartBasis = Literal["sample", "simulated", "tracking"]
+LoadPlan = Literal["optimised", "current_practice"]
+
+
+class CommitteeLoadPoint(BaseModel):
+    kind: Literal["commission", "board"]
+    date: date
+    used: int
+    capacity: int
+    full: bool                       # used >= capacity (capacity 0 counts as full)
+
+
+class CommitteeLoad(BaseModel):
+    optimised: list[CommitteeLoadPoint]          # sorted by (date, kind)
+    current_practice: list[CommitteeLoadPoint]   # [] when the solve gave no comparison
+    full_sessions: int                           # in `optimised`
+    basis: ChartBasis = "simulated"
+    label: Literal["simulé"] = "simulé"
+    filters_apply: Literal[False] = False
+    assumption: str                              # French: the supposed calendar and its capacity
+    heading: Heading
+
+
+class PenaltyBar(BaseModel):
+    ref: str
+    state: str                                   # PenaltyState
+    days_late: int
+    penalty: Decimal                             # capped (what is due)
+    uncapped: Decimal
+    cap: Decimal                                 # the 5 % mark of THIS contract, from proc_execution
+    capped: bool
+    flags: list[str] = []                        # e.g. final_amount_assumed_equal_to_amount
+
+
+class PenaltyExposureChart(BaseModel):
+    as_of: date
+    bars: list[PenaltyBar]                       # order of proc_execution.penalty_lines (most exposed first)
+    total: Decimal                               # == proc_execution.exposure(as_of).total
+    capped_contracts: int                        # == exposure.capped_contracts
+    basis: ChartBasis = "sample"
+    label: Literal["simulé"] = "simulé"
+    filters_apply: Literal[False] = False
+    heading: Heading
+
+
+class BudgetPoint(BaseModel):
+    month: str                                   # YYYY-MM
+    committed_cum: Decimal
+    paid_cum: Decimal
+
+
+class BudgetSeries(BaseModel):
+    as_of: date
+    points: list[BudgetPoint]                    # first start month .. as_of month, no gaps
+    committed_total: Decimal
+    paid_total: Decimal
+    undated: int                                 # contracts with start=None: not on the curve
+    basis: ChartBasis = "sample"
+    label: Literal["simulé"] = "simulé"
+    filters_apply: Literal[False] = False
+    heading: Heading
+
+
+class ZoneProgress(BaseModel):
+    zone: str
+    lots: int
+    signed: int
+    open: int
+    expired: int
+    unsuccessful: int
+    validated: int
+    proposed: int                                # location_status counts
+
+
+class GovernorateProgress(BaseModel):
+    governorate: str | None                      # None = zone known, governorate not
+    lots: int
+    signed: int
+    open: int
+    expired: int
+    unsuccessful: int
+    validated: int
+    proposed: int
+    zones: list[ZoneProgress]                    # sorted by -lots, zone
+
+
+class ZoneMap(BaseModel):
+    as_of: date
+    governorates: list[GovernorateProgress]      # sorted by -lots, governorate (None last)
+    unlocated: int                               # selected lots with zone None and governorate None
+    validated: int                               # lots whose location a person validated
+    proposed: int                                # lots whose location code proposed, not yet validated
+    applied: AppliedFilters
+    basis: ChartBasis = "tracking"
+    heading: Heading
+
+
+class PhaseTwoCharts(BaseModel):
+    as_of: date
+    committee_load: CommitteeLoad | None         # None when not a risk reader (RISK_READERS), like `simulation`
+    committee_load_status: Literal["computed", "restricted", "unavailable"]
+    penalties: PenaltyExposureChart
+    budget: BudgetSeries
+    zones: ZoneMap
+
+
 MIN_SESSIONS = 5                # a breakdown is released only with at least this many distinct sessions
 SUMMARY_TZ = "Africa/Tunis"     # a summary day is a calendar day in this zone
 CAPTURED_EVENTS: tuple[str, ...] = (
@@ -263,6 +376,7 @@ CAPTURED_EVENTS: tuple[str, ...] = (
     "proc_contracts.alert_acknowledged",
     "proc_contracts.alert_resolved",
     "proc_importers.import_completed",
+    *INSIGHT_EVENTS,                    # the coded Dalila conversation events (#36)
 )
 CaptureOutcome = Literal["stored", "duplicate", "ignored", "rejected"]
 
@@ -306,10 +420,137 @@ class SummaryRebuild(BaseModel):
     groups: int
 
 
+class DalilaCell(BaseModel):
+    """One released cell of the nightly summary: a (day, value) pair judged on its own against MIN_SESSIONS.
+
+    Only released cells exist. A held cell (fewer than MIN_SESSIONS sessions) and an empty one are both absent, so
+    the screen cannot tell them apart and shows "not shown" for either, never 0.
+    """
+    day: date
+    value: str
+    n_events: int = Field(ge=1)
+    n_sessions: int = Field(ge=MIN_SESSIONS)    # one day's distinct sessions; never summed across days
+
+
+class DemandSupplyRow(BaseModel):
+    zone_code: int
+    zone_name_fr: str | None
+    zone_name_ar: str | None
+    supply_lots: int = Field(ge=0)
+    supply_area_m2: int
+    supply_area_missing: int = Field(ge=0)
+    demand_searches: int | None         # sum of n_events of the released (day, zone) cells; None: none released
+    released_days: int = Field(ge=0)    # days with a released cell for this zone
+
+
+class DemandSupply(BaseModel):
+    supply_basis: Literal["all_lots_state_uninterpreted"] = "all_lots_state_uninterpreted"
+    rows: list[DemandSupplyRow]
+
+
+class UnmetDemand(BaseModel):
+    daily_total: list[DalilaCell]
+    by_zone: list[DalilaCell]
+    by_governorate: list[DalilaCell]
+    by_area_band: list[DalilaCell]
+    by_outcome: list[DalilaCell]
+
+
+class SectorTrends(BaseModel):
+    """The sector is not collected from visitors: the trend is by governorate until a product decision adds it."""
+    basis: Literal["governorate"] = "governorate"
+    sector_captured: Literal[False] = False
+    cells: list[DalilaCell]
+
+
+class UnansweredDay(BaseModel):
+    day: date
+    unanswered: int | None              # sum of the released restate / fallback cells of the day; None: none released
+    turns: int | None                   # events of the released "all turns" cell; None: not released
+    rate: float | None                  # unanswered / turns, only when both are released
+
+
+class Unanswered(BaseModel):
+    by_outcome: list[DalilaCell]
+    days: list[UnansweredDay]
+
+
+class DalilaDashboard(BaseModel):
+    day_from: date
+    day_to: date
+    min_sessions: int = MIN_SESSIONS
+    demand_supply: DemandSupply
+    unmet_demand: UnmetDemand
+    sector_trends: SectorTrends
+    unanswered: Unanswered
+
+
+# ---- Dalila phase 2 (#40): journey, language, channel, incentives --------------------------------------------
+ViewStatus = Literal["ok", "not_collected"]
+# closed set of arrival channels; the emitter owns it (`dalila_conversation.contract.Channel`), kept equal by a test
+ChannelCode = Literal["web", "widget", "mobile", "unknown"]
+
+
+class DalilaJourneyStep(BaseModel):
+    """One released funnel cell of one day: sessions that reached `step` that day, never added across days.
+
+    `continuation` is the share that went on from the previous step the same day, `n_sessions[step] /
+    n_sessions[previous]`; None for the first step and whenever one of the two cells is not released.
+    """
+    step: Step
+    day: date
+    n_events: int = Field(ge=1)
+    n_sessions: int = Field(ge=MIN_SESSIONS)
+    continuation: float | None = None
+
+
+class DalilaLanguageCell(BaseModel):
+    language: Literal["fr", "ar"]
+    day: date
+    n_events: int = Field(ge=1)
+    n_sessions: int = Field(ge=MIN_SESSIONS)
+
+
+class DalilaChannelCell(BaseModel):
+    channel: ChannelCode
+    day: date
+    n_events: int = Field(ge=1)
+    n_sessions: int = Field(ge=MIN_SESSIONS)
+
+
+class DalilaChannelView(BaseModel):
+    status: ViewStatus                 # "not_collected": no event of the window carries the dimension yet
+    cells: list[DalilaChannelCell] = Field(default_factory=list)
+
+
+class DalilaIncentiveView(BaseModel):
+    """Incentive awareness is not collected: an empty list, never zeros, until an `incentive_seen` code exists."""
+    status: ViewStatus
+    cells: list[DalilaCell] = Field(default_factory=list)
+
+
+class DalilaPhaseTwoPayload(BaseModel):
+    day_from: date
+    day_to: date
+    min_sessions: int = MIN_SESSIONS
+    journey: list[DalilaJourneyStep]
+    language: list[DalilaLanguageCell]
+    channel: DalilaChannelView
+    incentives: DalilaIncentiveView
+
+
 def rassed_dashboard(filters: DashboardFilters, include_risk: bool) -> RassedDashboard:
     """Every series of the Rassed dashboard, from one load of the portfolio (risk simulated at most once)."""
     from modules.insights import service
     return service.rassed_dashboard(filters, include_risk)
+
+
+def rassed_phase_two(filters: DashboardFilters, include_risk: bool,
+                     as_of: date | None = None) -> PhaseTwoCharts:
+    """The four phase 2 charts. Filters reach the zone map only. Raises ValueError on bad filters
+    (same rules as rassed_dashboard)."""
+    from modules.insights import dashboard_phase2
+    return dashboard_phase2.rassed_phase_two(filters, include_risk, as_of)
 
 
 def portfolio_status(filters: DashboardFilters, include_risk: bool = False) -> Summary:
@@ -346,6 +587,24 @@ def plan_vs_reality(filters: DashboardFilters) -> PlanGaps:
     """Annual plan months against actual months, per tender and step."""
     from modules.insights import service
     return service.plan_vs_reality(filters)
+
+
+def dalila_dashboard(day_from: date, day_to: date) -> DalilaDashboard:
+    """The four Dalila views from the released nightly summaries; a window is at most 366 days (ValueError)."""
+    from modules.insights import service
+    return service.dalila_dashboard(day_from, day_to)
+
+
+def dalila_phase_two(day_from: date, day_to: date) -> DalilaPhaseTwoPayload:
+    """Journey, language, channel and incentive views from released cells only; a window is at most 366 days."""
+    from modules.insights import service
+    return service.dalila_phase_two(day_from, day_to)
+
+
+def resolve_dalila_window(start: date | None, end: date | None, now: datetime | None = None) -> tuple[date, date]:
+    """The (start, end) to read: a missing end is yesterday in Tunis, a missing start is 29 days before the end."""
+    from modules.insights import service
+    return service.resolve_dalila_window(start, end, now)
 
 
 def capture(event: Event) -> CaptureOutcome:
