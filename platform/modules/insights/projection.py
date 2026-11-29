@@ -103,6 +103,9 @@ ALLOWLIST: dict[str, tuple[str | None, Kind | None, dict[str, tuple[str, Kind]]]
     "dalila_conversation.search_unmet": (None, None, dict(_DALILA_SEARCH)),
 }
 
+# value of the residual cell of a dimension: the sessions that have no value for it. Stored for coverage, never shown.
+RESIDUAL_VALUE = "__none__"
+
 # event name -> the attr names a summary breaks down by (besides the total group)
 DIMENSIONS: dict[str, tuple[str, ...]] = {
     "proc_contracts.step_recorded": ("step", "status_after"),

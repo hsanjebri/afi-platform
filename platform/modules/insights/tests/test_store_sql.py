@@ -12,6 +12,7 @@ from kernel.events import Event
 from kernel.testing import guarded_engine, temporary_database
 from modules.insights import service, store
 from modules.insights.contract import InsightsUnavailable, capture_store
+from modules.insights.projection import RESIDUAL_VALUE
 from modules.insights.store import SqlCaptureStore
 
 pytestmark = [pytest.mark.integration,
@@ -247,3 +248,24 @@ def test_breakdowns_window_bounds(engine):
         service.breakdowns(DAY, DAY + timedelta(days=service.MAX_WINDOW_DAYS), engine=engine)
     service.breakdowns(DAY, DAY, engine=engine)
     service.breakdowns(DAY, DAY + timedelta(days=service.MAX_WINDOW_DAYS - 1), engine=engine)
+
+
+def test_residual_row_counts_sessions_without_value(engine):
+    """Sessions whose event has no status_after land in the residual cell, counted in distinct sessions."""
+    capture_all(engine, [step_event(session(i), status_after="published") for i in range(5)]
+                + [step_event(session(10 + i), status_after=None) for i in range(3)]
+                + [step_event(session(10 + i), status_after=None) for i in range(3)])   # same sessions again
+    rebuild(engine)
+    assert summary(engine, "status_after", "published") == (5, 5)
+    assert summary(engine, "status_after", RESIDUAL_VALUE) == (6, 3)
+    assert summary(engine, "step", RESIDUAL_VALUE) is None      # every event has a step: no residual
+
+
+def test_session_in_two_cells_counted_in_both_and_leaves_no_residual(engine):
+    capture_all(engine, [step_event(session(i), status_after="published") for i in range(5)]
+                + [step_event(session(i), status_after="opened") for i in range(5)])
+    rebuild(engine)
+    assert summary(engine, "status_after", "published") == (5, 5)
+    assert summary(engine, "status_after", "opened") == (5, 5)
+    assert summary(engine, "status_after", RESIDUAL_VALUE) is None
+    assert summary(engine) == (10, 5)       # the total counts each session once
