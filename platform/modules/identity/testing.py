@@ -57,6 +57,15 @@ def sign_in(client: TestClient, email: str, password: str) -> None:
     assert response.status_code == 200, response.status_code
 
 
+def sign_in_super_admin(client: TestClient, email: str, password: str, secret: bytes) -> None:
+    """Drive the HTTP flow: password, then the current code (an enrolled account) over the challenge cookie."""
+    response = client.post("/auth/login", json={"email": email, "password": password})
+    assert response.status_code == 202, response.status_code
+    assert response.json()["step"] == "code"
+    response = client.post("/auth/login/code", json={"code": current_code(secret)})
+    assert response.status_code == 200, response.status_code
+
+
 def signed_in_client(app, monkeypatch, roles: list[Role]) -> tuple[TestClient, User]:
     """A client holding a live session for a new user with these roles. Needs no router and no guard."""
     repo = use_memory_identity(monkeypatch)

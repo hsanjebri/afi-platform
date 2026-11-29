@@ -8,10 +8,19 @@ from fastapi.testclient import TestClient
 
 from app.access import ANY_SESSION, POLICY, PUBLIC, _inner_routes, api_routes, enforce_access
 from app.api import MODULES, app
-from modules.identity import contract
+from modules.identity import contract, totp
 from modules.identity.contract import MIN_PASSWORD_LENGTH, ROLES, SESSION_COOKIE, SeedRefused
 from modules.identity.settings import get_identity_settings
-from modules.identity.testing import DEFAULT_PASSWORD, add_account, sign_in, signed_in_client, use_memory_identity
+from modules.identity.testing import (
+    DEFAULT_PASSWORD,
+    add_account,
+    current_code,
+    enrol_super_admin,
+    sign_in,
+    sign_in_super_admin,
+    signed_in_client,
+    use_memory_identity,
+)
 
 BUSINESS_ROUTES = [
     ("GET", "/tenders"), ("GET", "/alerts"), ("GET", "/tenders/{n}/alerts"), ("GET", "/alerts/stored"),
@@ -24,7 +33,8 @@ BUSINESS_ROUTES = [
 ]
 IDENTITY_ROUTES = [
     ("POST", "/auth/login"), ("POST", "/auth/logout"), ("GET", "/auth/me"), ("POST", "/auth/invitations/accept"),
-    ("POST", "/admin/invitations"),
+    ("POST", "/admin/invitations"), ("POST", "/auth/login/code"), ("GET", "/auth/enrolment"),
+    ("POST", "/auth/enrolment"), ("GET", "/admin/sign-ins"),
 ]
 AUDIT_ROUTES = [("GET", "/audit/events"), ("GET", "/audit/events/{event_id}")]
 DRAFT_ROUTES = [
@@ -155,9 +165,17 @@ def test_startup_seeds_super_admin(monkeypatch):
     monkeypatch.setenv("IDENTITY_SUPERADMIN_EMAIL", "root@example.test")
     monkeypatch.setenv("IDENTITY_SUPERADMIN_PASSWORD", DEFAULT_PASSWORD)
     get_identity_settings.cache_clear()
+    secret = b""
     for _ in range(2):
         with TestClient(app, base_url="https://testserver") as client:
-            sign_in(client, "root@example.test", DEFAULT_PASSWORD)
+            step = client.post("/auth/login", json={"email": "root@example.test", "password": DEFAULT_PASSWORD})
+            assert step.status_code == 202
+            if step.json()["step"] == "enrol":
+                secret = totp.from_base32(client.get("/auth/enrolment").json()["secret"])
+                assert client.post("/auth/enrolment", json={"code": current_code(secret)}).status_code == 200
+            else:
+                later = current_code(secret, datetime.now(UTC) + timedelta(seconds=30))  # the enrolment used this step
+                assert client.post("/auth/login/code", json={"code": later}).status_code == 200
             assert client.get("/auth/me").json()["roles"] == ["super_admin"]
     assert sum("super_admin" in rec.user.roles for rec in repo._users.values()) == 1
 
@@ -245,10 +263,14 @@ LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("GET", "/dalila/lots/{lot_id}"): frozenset({"dalila_admin", "afi_agent"}),
     ("POST", "/auth/login"): "public",
     ("POST", "/auth/invitations/accept"): "public",
+    ("POST", "/auth/login/code"): "public",
+    ("GET", "/auth/enrolment"): "public",
+    ("POST", "/auth/enrolment"): "public",
     ("GET", "/auth/me"): "any_session",
     ("POST", "/auth/logout"): "any_session",
     ("POST", "/admin/invitations"): frozenset({"super_admin"}),
     ("GET", "/inference/costs"): frozenset({"super_admin", "director_general"}),
+    ("GET", "/admin/sign-ins"): frozenset({"super_admin"}),
     ("GET", "/tenders"): _READ,
     ("PUT", "/tenders/{n}/location"): frozenset({"procurement_officer"}),
     ("GET", "/tenders/{n}/location/history"): _READ,
@@ -323,7 +345,7 @@ LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("POST", "/preparation/checklist"): _PLAN,
 }
 LITERAL_ROLE_ROUTES = [
-    key for key, rule in sorted(LITERAL_MATRIX.items()) if isinstance(rule, frozenset) and key[1] != "/admin/invitations"
+    key for key, rule in sorted(LITERAL_MATRIX.items()) if isinstance(rule, frozenset) and key[1] not in ("/admin/invitations", "/admin/sign-ins")
 ]
 
 
@@ -396,3 +418,15 @@ def test_dalila_conversation_is_public():
     assert POLICY[("DELETE", "/dalila/conversation/{conversation_id}")] == PUBLIC
     assert client.post("/dalila/conversation", json={}).status_code == 422      # not 401
     assert client.delete(f"/dalila/conversation/{'a' * 32}").status_code == 422  # missing header, not 401
+
+
+def test_super_admin_needs_a_code_over_http(monkeypatch):
+    repo = use_memory_identity(monkeypatch)
+    user, password = add_account(repo, ["super_admin"])
+    secret = enrol_super_admin(repo, user)
+    client = TestClient(app, base_url="https://testserver")
+    r = client.post("/auth/login", json={"email": user.email, "password": password})
+    assert r.status_code == 202 and SESSION_COOKIE not in client.cookies
+    assert client.get("/auth/me").status_code == 401
+    assert client.post("/auth/login/code", json={"code": current_code(secret)}).status_code == 200
+    assert client.get("/auth/me").status_code == 200
