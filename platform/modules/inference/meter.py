@@ -26,7 +26,7 @@ SCHEMA = "inference"
 
 log = logging.getLogger("afi.inference.meter")
 
-Outcome = Literal["ok", "failed", "cached", "blocked", "no_model", "interrupted"]
+Outcome = Literal["ok", "failed", "cached", "blocked", "no_model", "interrupted", "busy"]
 FAILURE_OUTCOMES = frozenset({"failed", "no_model", "interrupted"})
 
 _MILLION = Decimal(1_000_000)

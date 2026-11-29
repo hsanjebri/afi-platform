@@ -328,11 +328,21 @@ class ModelSpec(BaseModel):
     operations: list[Operation] = Field(min_length=1)
     enabled: bool = True
     request_options: dict[str, str | int | float | bool] = Field(default_factory=dict)  # merged into chat bodies
+    # simultaneous provider calls allowed on this model (None = no cap); `live_reserve` of them are kept for
+    # `live` calls, so a `background` (night) call may use at most `max_concurrent - live_reserve`
+    max_concurrent: int | None = Field(None, ge=1)
+    live_reserve: int = Field(1, ge=0)
 
     @model_validator(mode="after")
     def _external_clearance_cap(self):
         if self.provider not in LOCAL_PROVIDERS and not clearance_allows(EXTERNAL_MAX_CLEARANCE, self.clearance):
             raise ValueError(f"an external provider cannot be cleared above {EXTERNAL_MAX_CLEARANCE!r}")
+        return self
+
+    @model_validator(mode="after")
+    def _reserve_within_cap(self):
+        if self.max_concurrent is not None and self.live_reserve > self.max_concurrent:
+            raise ValueError("live_reserve cannot exceed max_concurrent")
         return self
 
 
