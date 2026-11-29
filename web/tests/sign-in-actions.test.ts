@@ -69,6 +69,19 @@ describe("signIn with a challenge", () => {
     expect(jar.set.mock.calls[0][2].maxAge).toBe(1);
   });
 
+  it("floors the challenge Max-Age at one second when under a second remains", async () => {
+    const expiresAt = new Date(Date.now() + 500).toISOString();
+    auth.login.mockResolvedValue({ kind: "challenge", step: "code", challenge: "chal", expiresAt });
+    await expect(signIn(INITIAL, form(credentials))).rejects.toThrow("REDIRECT:/fr/sign-in/code");
+    expect(jar.set.mock.calls[0][2].maxAge).toBe(1);
+  });
+
+  it("gives Max-Age 1 for an unparsable expires_at", async () => {
+    auth.login.mockResolvedValue({ kind: "challenge", step: "code", challenge: "chal", expiresAt: "not a date" });
+    await expect(signIn(INITIAL, form(credentials))).rejects.toThrow("REDIRECT:/fr/sign-in/code");
+    expect(jar.set.mock.calls[0][2].maxAge).toBe(1);
+  });
+
   it("still reports invalid and unavailable", async () => {
     auth.login.mockResolvedValue({ kind: "invalid" });
     expect(await signIn(INITIAL, form(credentials))).toEqual({ error: "invalid" });

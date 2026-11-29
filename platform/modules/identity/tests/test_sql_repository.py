@@ -246,6 +246,72 @@ def test_reset_waits_for_uncommitted_code_sign_in(engine):
     assert plain.get_user("u1").totp_enrolled_at is None
 
 
+class HeldFailure:
+    """A record_failed_sign_in that holds the user row, uncommitted, from its `after_lock` hook until released."""
+
+    def __init__(self, engine, *, prior_failures: int):
+        self.holding, self.release, self._armed = threading.Event(), threading.Event(), False
+
+        def hold(operation):
+            if self._armed and operation == "record_failed_sign_in":
+                self.holding.set()
+                assert self.release.wait(30)
+
+        self.repo = SqlRepository(engine, after_lock=hold)
+        self.repo.add_user(user_record("u1", roles=("super_admin",)))
+        for _ in range(prior_failures):
+            fail(self.repo)
+        self.results: list = []
+        self._armed = True
+        self.thread = threading.Thread(target=lambda: self.results.append(fail(self.repo)))
+        self.thread.start()
+        assert self.holding.wait(30)
+
+    def finish(self):
+        self.release.set()
+        self.thread.join(30)
+
+
+def blocked_until_release(held: HeldFailure, call):
+    """Run `call` in a thread, assert it blocks on the held row, release the holder, return call's result."""
+    result: list = []
+    waiter = threading.Thread(target=lambda: result.append(call()))
+    waiter.start()
+    waiter.join(timeout=1)
+    assert waiter.is_alive() and result == []  # blocked on the row lock
+    held.finish()
+    waiter.join(30)
+    assert not waiter.is_alive()
+    return result[0]
+
+
+def test_challenge_waits_for_uncommitted_lock(engine):
+    held = HeldFailure(engine, prior_failures=4)
+    plain = SqlRepository(engine)
+    opened = blocked_until_release(held, lambda: plain.open_challenge(challenge_record(), now=NOW))
+    assert held.results == ["locked_now"]
+    assert opened is False  # saw the committed lock
+    assert plain.get_challenge(sha("raw-challenge-token")) is None
+
+
+def test_password_session_waits_for_uncommitted_lock(engine):
+    held = HeldFailure(engine, prior_failures=4)
+    plain = SqlRepository(engine)
+    opened = blocked_until_release(held, lambda: plain.open_password_session(session_record(), now=NOW))
+    assert held.results == ["locked_now"]
+    assert opened is False
+    assert session_count(engine) == 0
+
+
+def test_failed_sign_ins_waits_and_count_exactly(engine):
+    held = HeldFailure(engine, prior_failures=0)
+    plain = SqlRepository(engine)
+    assert plain.get_user("u1").failed_sign_ins == 0  # the holder's increment is not visible yet
+    outcome = blocked_until_release(held, lambda: fail(plain))
+    assert held.results == ["counted"] and outcome == "counted"
+    assert plain.get_user("u1").failed_sign_ins == 2
+
+
 def test_lock_stops_password_session(engine):
     repo = SqlRepository(engine)
     repo.add_user(user_record("u1"))

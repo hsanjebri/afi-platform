@@ -324,7 +324,7 @@ def test_verify_code_writes_one_event(repo, monkeypatch, name):
     event = repo._events[-1]
     assert event.outcome == expected and event.account_locked is locked
     if name in ("unknown_challenge", "expired_challenge"):
-        assert event.user_id is None if name == "unknown_challenge" else True
+        assert event.user_id is None
 
 
 CONFIRM_CASES = {
@@ -335,6 +335,7 @@ CONFIRM_CASES = {
     "inactive": ("inactive_account", False, NotAuthenticated),
     "unavailable": ("authenticator_unavailable", False, AuthenticatorUnavailable),
     "unknown_challenge": ("code_failed", False, NotAuthenticated),
+    "wrong_code_already_locked": ("refused_locked", False, NotAuthenticated),
 }
 
 
@@ -346,8 +347,11 @@ def test_confirm_enrolment_writes_one_event(repo, monkeypatch, name):
     code = code_at(secret, NOW)
     if name.startswith("wrong_code"):
         code = code_at(secret, NOW, 5)
+    target = repo
     if name == "wrong_code_locking":
         _four(repo, "root")
+    if name == "wrong_code_already_locked":
+        target = LockingRepo(repo, "root", "record_failed_sign_in")
     if name == "locked":
         _lock(repo, "root")
     if name == "inactive":
@@ -360,12 +364,42 @@ def test_confirm_enrolment_writes_one_event(repo, monkeypatch, name):
     before = len(repo._events)
     if raises:
         with pytest.raises(raises):
-            service.confirm_enrolment(token, code, now=NOW, repo=repo)
+            service.confirm_enrolment(token, code, now=NOW, repo=target)
     else:
-        service.confirm_enrolment(token, code, now=NOW, repo=repo)
+        service.confirm_enrolment(token, code, now=NOW, repo=target)
     assert len(repo._events) == before + 1
     event = repo._events[-1]
     assert event.outcome == expected and event.account_locked is locked
+
+
+def test_right_code_losing_the_lock_race_is_refused_like_a_wrong_one(repo):
+    secret = _world(repo)
+    token = _challenge(repo)
+    before = len(repo._events)
+    with pytest.raises(NotAuthenticated) as exc:
+        service.verify_code(token, code_at(secret, NOW), now=NOW,
+                            repo=LockingRepo(repo, "root", "open_code_session"))
+    with pytest.raises(NotAuthenticated) as wrong:
+        service.verify_code("forged", "000000", now=NOW, repo=repo)
+    assert (type(exc.value), str(exc.value)) == (type(wrong.value), str(wrong.value))
+    assert [e.outcome for e in repo._events[before:]] == ["refused_locked", "code_failed"]
+    assert not repo._sessions
+    assert repo.get_user("root").totp_last_step is None
+
+
+def test_right_enrolment_code_losing_the_lock_race_is_refused(repo):
+    _world(repo)
+    update(repo, "root", totp_secret=None, totp_enrolled_at=None)
+    token, secret = _enrol_challenge(repo)
+    before = len(repo._events)
+    with pytest.raises(NotAuthenticated) as exc:
+        service.confirm_enrolment(token, code_at(secret, NOW), now=NOW,
+                                  repo=LockingRepo(repo, "root", "open_enrolment_session"))
+    assert str(exc.value) == "Code invalide ou connexion expirée."
+    assert [e.outcome for e in repo._events[before:]] == ["refused_locked"]
+    assert not repo._sessions
+    rec = repo.get_user("root")
+    assert rec.totp_secret is None and rec.totp_enrolled_at is None
 
 
 def test_unknown_account_stores_nothing_typed(repo):

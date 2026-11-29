@@ -410,6 +410,40 @@ def test_missing_totp_key_is_503(repo, client, monkeypatch):
     assert "set-cookie" not in response.headers
 
 
+@pytest.mark.parametrize(
+    ("method", "path", "enrolled"),
+    [("post", "/auth/login/code", True), ("get", "/auth/enrolment", False), ("post", "/auth/enrolment", False)],
+)
+def test_missing_totp_key_is_503_on_code_routes(repo, client, monkeypatch, method, path, enrolled):
+    user, password = add_account(repo, ["super_admin"])
+    secret = enrol_super_admin(repo, user) if enrolled else None
+    start_login(client, user, password)
+    good_code = current_code(secret) if secret else "123456"
+    for bad_key in ("", "not-a-valid-key"):
+        broken = IdentitySettings(_env_file=None, totp_key=bad_key)
+        monkeypatch.setattr(service, "get_identity_settings", lambda broken=broken: broken)
+        kwargs = {} if method == "get" else {"json": {"code": good_code}}
+        response = getattr(client, method)(path, **kwargs)
+        assert response.status_code == 503, response.text
+        assert response.headers["cache-control"] == "no-store"
+        assert response.json() == {"detail": "Codes d'authentification indisponibles : configuration à vérifier."}
+        assert SESSION_COOKIE not in response.headers.get("set-cookie", "")
+        assert bad_key not in response.text or bad_key == ""
+        if secret:
+            assert totp.to_base32(secret) not in response.text
+
+
+def test_enrolment_code_length_boundary(repo, client):
+    user, password = add_account(repo, ["super_admin"])
+    start_login(client, user, password)
+    assert client.post("/auth/enrolment", json={"code": "x" * 256}).status_code == 401
+    assert failures(repo, user) == 1
+    assert client.post("/auth/enrolment", json={"code": "x" * 257}).status_code == 422
+    assert client.post("/auth/enrolment", json={"code": 123456}).status_code == 422
+    assert client.post("/auth/enrolment", json={"code": ""}).status_code == 422
+    assert failures(repo, user) == 1
+
+
 def test_sensitive_responses_are_not_cached(repo, client):
     user, password = add_account(repo, ["super_admin"])
     secret = enrol_super_admin(repo, user)

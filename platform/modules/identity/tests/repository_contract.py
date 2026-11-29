@@ -406,16 +406,16 @@ class RepositoryContract:
         lock(repo)  # also deletes the challenge
         assert repo.open_enrolment_session(tok, user_id="u1", step=1, now=NOW, session=session_record()) is False
 
-    def test_totp_secret_never_stored_in_clear(self, repo):
-        clear = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
+    def test_sealed_secret_is_carried_over_unchanged_and_not_exposed(self, repo):
+        sealed = "v1.opaque-sealed-value"
         repo.add_user(user_record(roles=("super_admin",)))
-        repo.open_challenge(challenge_record(step="enrol", secret="v1.not-the-clear-key"), now=NOW)
-        assert clear not in repo.get_challenge(sha("raw-challenge-token")).model_dump_json()
+        repo.open_challenge(challenge_record(step="enrol", secret=sealed), now=NOW)
         repo.open_enrolment_session(sha("raw-challenge-token"), user_id="u1", step=1, now=NOW,
                                     session=session_record())
         rec = repo.get_user("u1")
-        assert clear not in rec.model_dump_json()
-        assert rec.totp_secret == "v1.not-the-clear-key"  # exactly what the service handed over
+        assert rec.totp_secret == sealed  # the repository neither re-encodes nor drops what the service sealed
+        assert repo.get_challenge(sha("raw-challenge-token")) is None
+        assert sealed not in repr(rec.user) and sealed not in rec.user.model_dump_json()
 
     def test_reset_authenticator_clears_everything(self, repo):
         repo.add_user(enrolled_record(last_step=7))

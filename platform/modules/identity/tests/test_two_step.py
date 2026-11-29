@@ -237,3 +237,36 @@ def test_logout_writes_one_event_and_is_idempotent(repo):
     service.logout(grant.token, repo=repo)
     service.logout("never-issued", repo=repo)
     assert outcomes(repo) == ["signed_in", "signed_out"]
+
+
+def test_ciphertext_copied_to_another_account_does_not_verify(repo):
+    add_user(repo)
+    add_user(repo, "other@example.test", ("super_admin",), uid="other")
+    secret = enrol(repo, "root")
+    repo._users["other"] = repo.get_user("other").model_copy(update={
+        "totp_secret": repo.get_user("root").totp_secret, "totp_enrolled_at": NOW,
+    })
+    chal = service.login("other@example.test", PASSWORD, now=NOW, repo=repo)
+    assert chal.step == "code"
+    with pytest.raises(AuthenticatorUnavailable):
+        service.verify_code(chal.token, code_at(secret, NOW), now=NOW, repo=repo)
+    assert not repo._sessions
+    assert outcomes(repo)[-1] == "authenticator_unavailable"
+    # the original owner still signs in with the same ciphertext
+    own = service.login("root@example.test", PASSWORD, now=NOW, repo=repo)
+    assert isinstance(service.verify_code(own.token, code_at(secret, NOW), now=NOW, repo=repo), SessionGrant)
+
+
+def test_stored_secret_is_sealed_and_bound_to_its_user_id(repo):
+    add_user(repo)
+    chal = service.login("root@example.test", PASSWORD, now=NOW, repo=repo)
+    info = service.enrolment(chal.token, now=NOW, repo=repo)
+    service.confirm_enrolment(chal.token, code_at(totp.from_base32(info.secret), NOW), now=NOW, repo=repo)
+    stored = repo.get_user("root").totp_secret
+    clear = totp.from_base32(info.secret)
+    key = base64.urlsafe_b64decode(KEY)
+    assert stored != info.secret and info.secret not in stored and clear not in stored.encode()
+    assert secretbox.decrypt(key, stored, aad=b"identity.totp:root") == clear
+    for wrong_aad in (b"identity.totp:other", b"identity.totp:", b"", b"identity.totp:root "):
+        with pytest.raises(secretbox.SecretUnreadable):
+            secretbox.decrypt(key, stored, aad=wrong_aad)
