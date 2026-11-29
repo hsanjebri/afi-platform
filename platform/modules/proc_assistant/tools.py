@@ -13,6 +13,7 @@ from decimal import Decimal
 
 from pydantic import BaseModel, Field
 
+from kernel import clock
 from modules.agent.contract import MAX_FACTS
 from modules.proc_assistant import labels
 from modules.proc_assistant.labels import DATE_UNSPECIFIED, lang_of, lot_label
@@ -362,7 +363,7 @@ def save_tender_options(tender: int, language: str) -> BriefingOutput:
 
 
 def save_all_options(language: str) -> BriefingOutput:
-    return _save_output(or_contract.save_all(AT_RISK_THRESHOLD, OR_SETTINGS), language)
+    return _save_output(or_contract.save_all(AT_RISK_THRESHOLD, OR_SETTINGS, as_of=clock.facts_date()), language)
 
 
 # ---- commission_schedule ------------------------------------------------------------------------------------

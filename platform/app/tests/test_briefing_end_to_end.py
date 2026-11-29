@@ -146,7 +146,7 @@ def world(monkeypatch):
     monkeypatch.setattr(or_contract, "lot_risks_and_steps", w.batch)
     monkeypatch.setattr(or_contract, "tender_risk", w.tender)
     monkeypatch.setattr(or_contract, "save_tender", lambda n, threshold=0.5, settings=None: [])
-    monkeypatch.setattr(or_contract, "save_all", lambda threshold=0.5, settings=None: [])
+    monkeypatch.setattr(or_contract, "save_all", lambda threshold=0.5, settings=None, as_of=None: [])
     schedule = ScheduleResult(solver_status="OPTIMAL", assignments=[], expired_count=0, expired_weight_kdt=0,
                               total_weighted_waiting=0, already_expired=[], session_load=[], run=run_info())
     monkeypatch.setattr(or_contract, "schedule", lambda request: schedule)
