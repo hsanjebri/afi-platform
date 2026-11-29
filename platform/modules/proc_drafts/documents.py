@@ -385,7 +385,9 @@ def _formal_notice(doc, f: dict) -> None:
     doc.add_paragraph("Madame, Monsieur,")
     delay = f["projected_delay_days"]
     past = f["days_past_end"]
-    end = _date_fr(f["contractual_end"]) + (f" (dépassée de {_days(int(past))})" if f["contractual_late"] and past else "")
+    end = _date_fr(f["contractual_end"])
+    if past is not None:
+        end += f" (dépassée de {_days(int(past))})" if past else " (non dépassée ou échéance aujourd'hui)"
     table = doc.add_table(rows=0, cols=2)
     for label, value in (
         ("Situation au", _date_fr(f["as_of"])),
@@ -403,7 +405,7 @@ def _formal_notice(doc, f: dict) -> None:
         doc.add_paragraph(line)
     doc.add_paragraph(FORMAL_NOTICE_RECOMMENDED if f["recommended"] else FORMAL_NOTICE_REQUESTED)
     doc.add_paragraph(f"Nous vous demandons de nous remettre un planning de rattrapage daté dans un délai de "
-                      f"{BLANK}.")
+                      f"{BLANK} jours.")
     for rec in f["recommendations"]:
         doc.add_paragraph(f"{rec['text']} (recommandation)")
     doc.add_paragraph(FORMAL_NOTICE_BASIS)

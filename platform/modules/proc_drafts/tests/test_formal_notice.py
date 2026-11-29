@@ -109,7 +109,7 @@ def test_docx_labels_simulated_and_contractual_basis_no_article():
 
 def test_docx_response_delay_is_a_blank_never_a_number():
     text = text_of()
-    assert f"dans un délai de {BLANK}" in text
+    assert f"dans un délai de {BLANK} jours" in text
 
 
 def test_docx_recommended_vs_requested_wording():
@@ -145,3 +145,8 @@ def test_renderer_makes_no_model_call_and_computes_no_penalty():
     from pathlib import Path
     source = Path(documents.__file__).read_text(encoding="utf-8")
     assert "inference" not in source and "late_penalty" not in source
+
+
+def test_docx_contractual_end_not_passed_is_explicit():
+    text = text_of(contractual_late=False, days_past_end=0)
+    assert "non dépassée" in text
