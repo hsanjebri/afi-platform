@@ -496,6 +496,56 @@ class AssignmentResult(ProposalMeta):
     makespan_days: int | None
 
 
+class PaymentToSchedule(BaseModel):
+    statement_id: str
+    amount_tnd: Decimal = Field(gt=0, max_digits=14, decimal_places=3)
+    submitted_on: date             # reception / regularisation date of the file
+    special_case: bool = False     # special case of article 103 (45 days)
+
+
+class PaymentScheduleRequest(BaseModel):
+    as_of: date
+    statements: list[PaymentToSchedule] | None = None
+    contract_ref: str | None = None    # when statements is None: the unpaid statements of this contract
+
+    @model_validator(mode="after")
+    def _one_source(self) -> "PaymentScheduleRequest":
+        if (self.statements is None) == (self.contract_ref is None):
+            raise ValueError("give either statements or contract_ref, not both and not neither")
+        return self
+
+
+class PaymentStep(BaseModel):
+    rule_id: str                   # "payment_order" / "payment_by_accountant"
+    source: str                    # "Art. 103"
+    kind: RuleKind
+    status: RuleStatus             # to_confirm is passed on as the catalogue gives it
+    trigger: date
+    days: int | None
+    due: date | None
+    formula: str
+    flags: list[str] = []
+
+
+class ScheduledPayment(BaseModel):
+    statement_id: str
+    amount_tnd: Decimal
+    submitted_on: date
+    order_due: date | None
+    payment_due: date | None
+    proposed_payment_on: date | None   # = payment_due: the last legal day
+    days_left: int | None              # payment_due - as_of, negative when late
+    steps: list[PaymentStep]
+    flags: list[str] = []
+
+
+class PaymentScheduleResult(ProposalMeta):
+    as_of: date
+    payments: list[ScheduledPayment]
+    total_tnd: Decimal
+    overdue_count: int
+
+
 def _check_threshold(threshold: float) -> None:
     if not 0 < threshold <= 1:
         raise ValueError("threshold must be in (0, 1]")
@@ -601,6 +651,12 @@ def plan_schedule(request: PlanScheduleRequest, items: list[PlanItem] | None = N
 def assign_work(request: AssignmentRequest) -> AssignmentResult:
     from modules.proc_or import service
     return service.assign_work(request)
+
+
+def payment_schedule(request: PaymentScheduleRequest) -> PaymentScheduleResult:
+    """Raises ValueError when `contract_ref` is unknown."""
+    from modules.proc_or import payment_schedule as impl
+    return impl.schedule_payments(request)
 
 
 def what_if(request: WhatIfRequest) -> WhatIfResult:
