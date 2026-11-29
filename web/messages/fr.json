@@ -368,7 +368,8 @@
   "dalilaNav": {
     "label": "Écrans Dalila",
     "conversation": "Conversation",
-    "insights": "Insights"
+    "insights": "Insights",
+    "admin": "Administration"
   },
   "dalilaInsights": {
     "title": "Ce que demandent les visiteurs",
@@ -2094,6 +2095,114 @@
       "authenticator_unavailable": "Vérification par code indisponible",
       "authenticator_reset": "Double vérification réinitialisée",
       "signed_out": "Déconnexion"
+    }
+  },
+  "dalilaAdmin": {
+    "title": "Console d’administration Dalila",
+    "lede": "Corrigez une réponse, annulez un apprentissage, consultez l’état des sources et gérez les clés de site. Rien n’est écrit par un modèle ; chaque action est confirmée par une personne.",
+    "tabsLabel": "Sections de la console",
+    "tabs": {
+      "learning": "Apprentissage",
+      "knowledge": "Connaissances",
+      "urls": "Sources",
+      "engines": "Moteurs et langues",
+      "channels": "Canaux et clés"
+    },
+    "readOnly": "lecture seule",
+    "yes": "oui",
+    "no": "non",
+    "confirm": "Confirmer",
+    "keep": "Annuler",
+    "done": "Fait.",
+    "unavailableTitle": "Cette section n’est pas disponible",
+    "unavailableBody": "Le service ne répond pas. Réessayez dans un instant ; rien n’a été modifié.",
+    "learning": {
+      "lede": "Synonymes appris par Dalila. Vous pouvez annuler un synonyme publié ou en attente.",
+      "empty": "Aucun synonyme pour l’instant.",
+      "term": "Terme",
+      "concept": "Concept",
+      "status": "État",
+      "evidence": "Preuves",
+      "evidenceValue": "{conversations} conversations, {dates} jours, cohérence {consistency}",
+      "undo": "Annuler ce synonyme",
+      "undoExplain": "Annuler le synonyme « {term} » ? Dalila cessera de l’utiliser.",
+      "statuses": {
+        "staged": "en attente",
+        "published": "publié",
+        "rejected": "rejeté",
+        "withdrawn": "retiré"
+      }
+    },
+    "knowledge": {
+      "lede": "Corrigez une entrée de connaissance. L’original n’est jamais modifié ; votre correction est enregistrée à votre nom et peut être annulée.",
+      "history": "Corrections récentes",
+      "empty": "Aucune correction pour l’instant.",
+      "entry": "Entrée {id}",
+      "when": "le {at}",
+      "undone": "annulée",
+      "undo": "Annuler la correction",
+      "undoExplain": "Annuler cette correction ? Le texte précédent redevient actif.",
+      "entryId": "Identifiant de l’entrée",
+      "question": "Question",
+      "answer": "Réponse",
+      "keywords": "Mots-clés",
+      "keywordsHint": "Un par ligne ou séparés par des virgules.",
+      "remaining": "{count} caractères restants",
+      "save": "Enregistrer la correction",
+      "saved": "Correction enregistrée.",
+      "noSend": "Rien n’est envoyé aux visiteurs tant que l’export n’est pas lancé."
+    },
+    "urls": {
+      "lede": "État de la dernière lecture de chaque source.",
+      "empty": "Aucune source.",
+      "title": "Titre",
+      "url": "Adresse",
+      "state": "État",
+      "failures": "Échecs consécutifs",
+      "inactive": "inactive"
+    },
+    "engines": {
+      "lede": "Modèles utilisés par tâche.",
+      "task": "Tâche",
+      "model": "Modèle",
+      "provider": "Fournisseur",
+      "configured": "Configuré",
+      "languages": "Langues prises en charge",
+      "ontology": "Ontologie",
+      "ontologyNotLoaded": "L’ontologie n’est pas chargée.",
+      "ontologyValue": "{classes} classes, {individuals} individus"
+    },
+    "channels": {
+      "lede": "Clés d’intégration du widget par site. La clé complète n’est montrée qu’une seule fois.",
+      "adminOnly": "Seul un administrateur Dalila peut émettre ou révoquer une clé.",
+      "empty": "Aucune clé.",
+      "site": "Site",
+      "key": "Clé",
+      "origins": "Origines autorisées",
+      "status": "État",
+      "issue": "Émettre une clé",
+      "rateLimit": "Limite par minute",
+      "secretOnce": "Copiez cette clé maintenant : elle ne sera plus affichée.",
+      "copied": "Copiée.",
+      "issuedMasked": "Clé émise : {key}",
+      "revoke": "Révoquer",
+      "revokeExplain": "Révoquer la clé du site {site} ? Le widget cessera de fonctionner.",
+      "states": {
+        "active": "active",
+        "revoked": "révoquée"
+      }
+    },
+    "errors": {
+      "personal_data": "Le texte contient une donnée personnelle : retirez-la puis réessayez.",
+      "empty": "Ce champ ne peut pas être vide.",
+      "too_long": "Le texte est trop long.",
+      "invalid_actor": "Identité invalide.",
+      "unknown_entry": "Entrée inconnue.",
+      "unknown_edit": "Correction inconnue.",
+      "already_undone": "Déjà annulée.",
+      "forbidden": "Vous n’avez pas le droit de faire cela.",
+      "unavailable": "Le service ne répond pas. Rien n’a été modifié.",
+      "unknown": "La demande a été refusée."
     }
   }
 }

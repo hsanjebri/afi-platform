@@ -7,6 +7,7 @@ import { ConsoleIcon, type ConsoleIconName } from "./console-icons";
 const SCREENS: ReadonlyArray<{ href: string; key: string; icon: ConsoleIconName }> = [
   { href: "/dalila", key: "conversation", icon: "dalila" },
   { href: "/dalila/insights", key: "insights", icon: "dashboard" },
+  { href: "/dalila/admin", key: "admin", icon: "admin" },
 ];
 
 /** The conversation is current on /dalila only; the insights screen owns the paths below it. */

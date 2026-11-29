@@ -877,3 +877,12 @@
     flex-direction: column;
   }
 }
+
+/* Dalila admin console (#39) */
+.admin-tabs { display: flex; flex-wrap: wrap; gap: 0.5rem; list-style: none; padding: 0; margin: 1rem 0; }
+.admin-tabs a { padding: 0.35rem 0.8rem; border-radius: 999px; border: 1px solid currentColor; text-decoration: none; }
+.admin-tabs a[aria-current="page"] { font-weight: 700; text-decoration: underline; }
+.admin-edits { list-style: none; padding: 0; display: grid; gap: 0.75rem; }
+.admin-edits li { border: 1px solid rgba(127, 127, 127, 0.35); border-radius: 8px; padding: 0.75rem; }
+.admin-note { opacity: 0.8; }
+.admin-done { font-weight: 600; }

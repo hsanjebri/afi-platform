@@ -44,6 +44,29 @@ export async function apiPost<T>(path: string, body: unknown): Promise<PostResul
   return sendJson<T>("POST", path, body);
 }
 
+export type ReasonResult<T> = { ok: true; data: T } | { ok: false; status: number; body: unknown };
+
+/**
+ * POST JSON like `apiPost`, but a refusal also carries the answer's JSON body (or null), so a screen can show the
+ * fixed reason code a module gave (`{detail: {reason}}`). The body never holds what was sent.
+ */
+export async function apiPostReason<T>(path: string, body: unknown): Promise<ReasonResult<T>> {
+  const { url, headers } = await target(path);
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: "POST",
+      cache: "no-store",
+      headers: { ...headers, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    return { ok: false, status: 0, body: null };
+  }
+  if (!res.ok) return { ok: false, status: res.status, body: await res.json().catch(() => null) };
+  return { ok: true, data: (await res.json()) as T };
+}
+
 /** PUT JSON to the platform API on the server (a decision that replaces the current one), like apiPost. */
 export async function apiPut<T>(path: string, body: unknown): Promise<PostResult<T>> {
   return sendJson<T>("PUT", path, body);
