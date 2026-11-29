@@ -7,7 +7,10 @@ MODULES = Path(__file__).resolve().parents[2]
 
 
 def test_contract_exposes_the_moved_check_unchanged():
-    assert contract.grounding_problems is reply.grounding_problems
+    from kernel.telemetry.testing import captured_telemetry
+    with captured_telemetry() as captured:
+        assert contract.grounding_problems("12", []) == reply.grounding_problems("12", [])
+    assert "grounding.grounding_problems" in [span.name for span in captured.spans()]
     assert contract.PROBLEM_KINDS is reply.PROBLEM_KINDS
     assert contract.SEPARATORS is reply.SEPARATORS
 

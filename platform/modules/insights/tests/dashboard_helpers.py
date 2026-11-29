@@ -1,10 +1,13 @@
 """Builders for dashboard tests: in-memory lots, risks, plan lines and contexts, no I/O."""
 from datetime import date, datetime, time, timedelta
+from decimal import Decimal
 
 from modules.insights.contract import DashboardFilters
 from modules.insights.dashboard_context import DashboardContext, select_lots
 from modules.proc_contracts.contract import Alert, PlanItem, PlanMatch, PlanMatchReport, StepGap, TenderLot
-from modules.proc_or.contract import LotRisk, ORSettings, RunInfo
+from modules.proc_execution.contract import ExecutionContract, Exposure, Payment, PenaltyLine
+from modules.proc_or.contract import LotRisk, ORSettings, RunInfo, SessionLoad
+from modules.proc_rules.contract import late_penalty
 
 AS_OF = date(2026, 11, 27)
 MILESTONE_OFFSETS = {"j60": 61, "j120_minus_45": 76, "j90": 91, "j120": 121}
@@ -17,6 +20,7 @@ def at(offset: int, as_of: date = AS_OF) -> datetime:
 
 def lot(n: int, status: str = "published", lot_index: int | None = None, zone: str | None = None,
         directorate: str | None = None, nature: str | None = None, blank: tuple[str, ...] = (),
+        governorate: str | None = None, location_status: str = "none",
         **step_day_offsets: int | None) -> TenderLot:
     """A lot; step dates are day offsets from AS_OF (opening=-10). J milestones follow the opening
     (+61 / +76 / +91 / +121 days) and are absent without one. `blank` sets the named fields to None last."""
@@ -27,10 +31,46 @@ def lot(n: int, status: str = "published", lot_index: int | None = None, zone: s
             fields.setdefault(key, opening + timedelta(days=days))
     built = TenderLot(
         id=str(n) if lot_index is None else f"{n}.{lot_index}", n=n, lot_index=lot_index, status=status,
-        zone=zone, directorate=directorate, nature=nature, reference=f"REF-{n}", **fields)
+        zone=zone, governorate=governorate, location_status=location_status, directorate=directorate,
+        nature=nature, reference=f"REF-{n}", **fields)
     if not blank:
         return built
     return built.model_copy(update={name: None for name in blank})
+
+
+def execution_contract(ref: str = "S-01", amount: str | Decimal = "1000000", start: date | None = None,
+                       due: date | None = None, delivered: date | None = None,
+                       payments: tuple[tuple[date, str | Decimal], ...] = (),
+                       daily_rate: str = "1/1000") -> ExecutionContract:
+    """A sample execution contract, built in memory; `payments` are (paid_on, amount) pairs."""
+    return ExecutionContract(
+        ref=ref, tender_label=f"AO {ref}", subject=f"Objet {ref}", amount_excl_vat=Decimal(str(amount)),
+        daily_rate=daily_rate, due=due or AS_OF, delivered=delivered, start=start,
+        payments=[Payment(paid_on=day, amount_excl_vat=Decimal(str(value))) for day, value in payments])
+
+
+def penalty_line(contract: ExecutionContract, as_of: date = AS_OF) -> PenaltyLine:
+    """A penalty line for a sample contract, the penalty and its cap coming from proc_rules (never recomputed here)."""
+    end = contract.delivered if contract.delivered is not None else as_of
+    days_late = max(0, (end - contract.due).days - contract.suspension_days)
+    result = late_penalty(contract.amount_excl_vat, contract.daily_rate, days_late)
+    state = ("late_delivered" if days_late else "on_time") if contract.delivered else (
+        "late_ongoing" if days_late else "in_progress")
+    return PenaltyLine(
+        contract=contract, as_of=as_of, state=state, state_label=state, days_late=days_late,
+        penalty=Decimal(result.value), uncapped=Decimal(result.details["uncapped"]),
+        cap=Decimal(result.details["cap"]), capped=bool(result.details["capped"]), formula="", rule_id=result.rule_id,
+        source="test", flags=list(result.flags))
+
+
+def exposure_of(lines: list[PenaltyLine], as_of: date = AS_OF) -> Exposure:
+    return Exposure(as_of=as_of, total=sum((x.penalty for x in lines), Decimal("0")), by_state={},
+                    late_contracts=sum(1 for x in lines if x.days_late > 0),
+                    capped_contracts=sum(1 for x in lines if x.capped), contracts=len(lines))
+
+
+def session_load(kind: str, day_offset: int, capacity: int, used: int) -> SessionLoad:
+    return SessionLoad(kind=kind, date=AS_OF + timedelta(days=day_offset), capacity=capacity, used=used)
 
 
 def _day(value: int | date) -> date:

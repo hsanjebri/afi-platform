@@ -1,9 +1,9 @@
 """dalila_semantic service: wires the default ports and delegates to the mapping, template, knowledge and sync steps."""
 from kernel.health import ModuleHealth
 from modules.dalila_semantic.contract import (
-    SCHEMA, ConceptMapping, KnowledgeResult, SyncReport, ZoneSelection,
+    SCHEMA, ConceptMapping, KnowledgeResult, KnowledgeSyncReport, SyncReport, ZoneSelection,
 )
-from modules.dalila_semantic.ports import Ports, StateStore, StateUnavailable
+from modules.dalila_semantic.ports import KnowledgeSyncPorts, Ports, StateStore, StateUnavailable
 from modules.language.contract import VarietyCode
 
 
@@ -29,6 +29,22 @@ def default_ports() -> Ports:
     )
 
 
+def default_knowledge_ports() -> KnowledgeSyncPorts:
+    """Knowledge sync ports with their own state table and lock; contract functions are looked up at call time."""
+    from modules.dalila_data import contract as dalila_data
+    from modules.dalila_semantic.adapters.sql import KNOWLEDGE_LOCK_KEY, SqlStateStore, knowledge_index
+    from modules.guards import contract as guards
+    from modules.retrieval import contract as retrieval
+
+    return KnowledgeSyncPorts(
+        export=lambda: dalila_data.list_knowledge_redacted(),
+        index=lambda *a, **kw: retrieval.index(*a, **kw),
+        delete_documents=lambda *a, **kw: retrieval.delete_documents(*a, **kw),
+        redact=lambda text: guards.redact_personal_data(text).text,
+        state=SqlStateStore(table=knowledge_index, lock_key=KNOWLEDGE_LOCK_KEY),
+    )
+
+
 def map_concepts(text: str, *, variety: VarietyCode | None = None, ports: Ports | None = None) -> ConceptMapping:
     from modules.dalila_semantic import mapping
 
@@ -51,6 +67,12 @@ def sync_concepts(*, force: bool = False, ports: Ports | None = None) -> SyncRep
     from modules.dalila_semantic import sync
 
     return sync.sync_concepts(force=force, ports=ports or default_ports())
+
+
+def sync_knowledge(*, force: bool = False, ports: KnowledgeSyncPorts | None = None) -> KnowledgeSyncReport:
+    from modules.dalila_semantic import knowledge_sync
+
+    return knowledge_sync.sync_knowledge(force=force, ports=ports or default_knowledge_ports())
 
 
 def health(state: StateStore | None = None) -> ModuleHealth:

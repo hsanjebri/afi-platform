@@ -17,6 +17,10 @@ import {
   type FileLot,
   type RecordedEvent,
 } from "@/lib/tender-file";
+import { canReadRecord, canRecordEntry, type ContractRecord, type RecordedEntry } from "@/lib/contract-record";
+import { canEditLocation, knownValues, type PlanLinkDecision, type TenderLocation } from "@/lib/rassed-tools";
+import { ContractRecordPanel } from "./contract-record";
+import { LocationPanel } from "./location-panel";
 import { RecordStepForm } from "./record-step-form";
 
 interface LotRisk {
@@ -50,7 +54,10 @@ export default async function TenderFile({ params, searchParams }: PageProps<"/[
   const locale = await getLocale();
   const t = await getTranslations();
   const n = parseTender((await params).n);
-  const done = (await searchParams).done;
+  const query = await searchParams;
+  const done = query.done;
+  const recorded = typeof query.recorded === "string" ? query.recorded : null;
+  const located = query.located === "1";
 
   const fail = (title: string, body: string) => (
     <div className="tfile">
@@ -82,6 +89,15 @@ export default async function TenderFile({ params, searchParams }: PageProps<"/[
     optional<FileDraft[]>(`/drafts?target=${encodeURIComponent(draftTarget(n))}`),
     currentUser(),
     ...lots.map((l) => optional<RecordedEvent[]>(`/lots/${encodeURIComponent(l.id)}/events`)),
+  ]);
+  const roles = user?.roles ?? [];
+  const readsRecord = canReadRecord(roles);
+  // the nine-phase record (#56) and the location and plan-link histories (#51, #52): each read may be refused
+  const [locationHistory, planHistory, records, recordEntries] = await Promise.all([
+    optional<TenderLocation[]>(`/tenders/${n}/location/history`),
+    optional<PlanLinkDecision[]>(`/tenders/${n}/plan-link/history`),
+    readsRecord ? Promise.all(lots.map((l) => optional<ContractRecord>(`/lots/${encodeURIComponent(l.id)}/record`))) : null,
+    readsRecord ? Promise.all(lots.map((l) => optional<RecordedEntry[]>(`/lots/${encodeURIComponent(l.id)}/record/entries`))) : null,
   ]);
   const riskByLot = new Map((risk?.lots ?? []).map((r) => [r.lot_id, r]));
   const mayRecord = canRecord(user?.roles ?? []);
@@ -233,9 +249,39 @@ export default async function TenderFile({ params, searchParams }: PageProps<"/[
                 </ol>
               )}
             </details>
+
+            {readsRecord && records && (
+              <ContractRecordPanel
+                n={n}
+                lotId={lot.id}
+                lotName={lotName(lot)}
+                locale={locale === "ar" ? "ar" : "fr"}
+                record={records[i]}
+                entries={recordEntries?.[i] ?? null}
+                mayRecord={canRecordEntry(roles)}
+                justRecorded={recorded === lot.id}
+                today={today}
+              />
+            )}
           </section>
         );
       })}
+
+      <LocationPanel
+        n={n}
+        locale={locale === "ar" ? "ar" : "fr"}
+        place={{
+          zone: first.zone,
+          governorate: first.governorate,
+          directorate: first.directorate,
+          status: (first as FileLot & { location_status?: string }).location_status ?? null,
+        }}
+        history={locationHistory}
+        planHistory={planHistory}
+        mayEdit={canEditLocation(roles)}
+        justSaved={located}
+        known={{ zone: knownValues(all, "zone"), governorate: knownValues(all, "governorate"), directorate: knownValues(all, "directorate") }}
+      />
 
       <section className="panel tfile-side" aria-labelledby="tfile-alerts">
         <h3 id="tfile-alerts">{t("tender.alertsTitle")}</h3>

@@ -1,19 +1,41 @@
 """Celery worker entry point: `celery -A app.worker worker -B` (run from platform/; -B runs the
-daily schedule in the same process, fine for one worker).
+schedule in the same process, fine for one worker).
 
 The worker attaches the Redis transport on `worker_init` (so its events reach the API and the other roles),
 subscribes its logging handler and starts its consumer on `worker_ready`, and stops both on
 `worker_shutdown`. A handler in the worker may see the same event more than once (at-least-once delivery).
 """
+import time
+from contextlib import ExitStack
+
 from celery import Celery
 from celery.schedules import crontab
-from celery.signals import worker_init, worker_ready, worker_shutdown
+from celery.signals import (
+    before_task_publish,
+    setup_logging,
+    task_postrun,
+    task_prerun,
+    worker_init,
+    worker_process_init,
+    worker_ready,
+    worker_shutdown,
+)
+from opentelemetry.trace import SpanKind
 
 from app import bus as event_bus
 from kernel.config import get_settings
 from kernel.events import Event, bus
 from kernel.events_redis import RedisStreamConsumer
-from kernel.telemetry import get_logger
+from kernel.telemetry import (
+    capture,
+    configure_logging,
+    configure_telemetry,
+    current_request_id,
+    get_logger,
+    operation_span,
+    record_measure,
+    restored,
+)
 from modules.insights.contract import CAPTURED_EVENTS
 from modules.proc_watch.settings import get_watch_settings
 
@@ -21,14 +43,112 @@ log = get_logger("app.worker")
 
 celery = Celery("afi_platform", broker=get_settings().redis_url, backend=get_settings().redis_url)
 celery.conf.timezone = "Africa/Tunis"
+celery.conf.worker_redirect_stdouts = False  # the JSON handler owns the output: no stdout capture into logs
 celery.conf.beat_schedule = {
     "rassed-daily-alerts": {"task": "proc_contracts.daily_alerts", "schedule": crontab(hour=7, minute=0)},
     "insights-nightly-summaries": {"task": "insights.nightly_summaries", "schedule": crontab(hour=2, minute=30)},
     "rassed-daily-watch": {"task": "proc_watch.daily_run", "schedule": crontab(hour=6, minute=30)},
     "dalila-sources-daily": {"task": "dalila_sources.read_sources", "schedule": crontab(hour=5, minute=0)},
+    # after the 07:00 alerts, so the brief counts the alerts of the day
+    "rassed-weekly-brief": {"task": "proc_drafts.weekly_brief",
+                            "schedule": crontab(day_of_week="mon", hour=7, minute=30)},
+    # after the 02:30 nightly summaries (which rebuild the last 7 days) and offset from the Rassed brief at 07:30
+    "dalila-weekly-brief": {"task": "proc_drafts.dalila_weekly_brief",
+                            "schedule": crontab(day_of_week="mon", hour=7, minute=45)},
 }
 
 _consumer: RedisStreamConsumer | None = None
+_running: dict[str, tuple[ExitStack, object, float]] = {}  # task id -> (open scopes, span handle, start)
+
+
+@setup_logging.connect
+def install_json_logging(**_) -> None:
+    """Celery's own log setup is replaced: its records go through the JSON formatter (no third-party text)."""
+    try:
+        configure_logging("worker", level=get_settings().log_level)
+    except Exception:
+        pass
+
+
+@worker_init.connect
+def start_worker_telemetry(**_) -> None:
+    try:
+        configure_telemetry("worker")
+    except Exception:
+        pass
+
+
+@worker_process_init.connect
+def start_pool_process_telemetry(**_) -> None:
+    try:
+        configure_telemetry("worker")
+    except Exception:
+        pass
+
+
+def _bounded_task_name(task: object) -> str:
+    name = getattr(task, "name", None)
+    if isinstance(name, str) and name in celery.tasks and not name.startswith("celery."):
+        return name
+    return "unregistered"
+
+
+def _carrier_of(task: object) -> dict:
+    request = getattr(task, "request", None)
+    carrier: dict = {}
+    headers = getattr(request, "headers", None)
+    if isinstance(headers, dict):
+        carrier.update(headers)
+    for key in ("afi_request_id", "traceparent"):
+        value = getattr(request, key, None)
+        if value is not None:
+            carrier[key] = value
+    return carrier
+
+
+@before_task_publish.connect
+def carry_context_on_publish(headers=None, **_) -> None:
+    try:
+        if isinstance(headers, dict):
+            headers.update(capture())
+    except Exception:
+        pass
+
+
+@task_prerun.connect
+def open_task_span(task_id=None, task=None, **_) -> None:
+    try:
+        bounded = _bounded_task_name(task)
+        stack = ExitStack()
+        try:
+            stack.enter_context(restored(_carrier_of(task)))
+            handle = stack.enter_context(operation_span(
+                f"task {bounded}", kind=SpanKind.CONSUMER,
+                attributes={"afi.task": bounded, "afi.request_id": current_request_id() or ""},
+            ))
+        except BaseException:
+            stack.close()
+            raise
+        _running[str(task_id)] = (stack, handle, time.perf_counter())
+    except Exception:
+        pass
+
+
+@task_postrun.connect
+def close_task_span(task_id=None, task=None, state=None, **_) -> None:
+    try:
+        entry = _running.pop(str(task_id), None)
+        if entry is None:
+            return
+        stack, handle, started = entry
+        failed = state != "SUCCESS"
+        if failed:
+            handle.set_outcome("error")
+        stack.close()
+        record_measure("task", (time.perf_counter() - started) * 1000,
+                       {"afi.task": _bounded_task_name(task), "afi.outcome": "error" if failed else "ok"})
+    except Exception:
+        pass
 
 
 def log_received_event(event: Event) -> None:
@@ -123,6 +243,37 @@ def morning_briefing(as_of: str) -> dict:
     from datetime import date
     from modules.proc_assistant.contract import run_morning_briefing
     return run_morning_briefing(date.fromisoformat(as_of)).model_dump(mode="json")
+
+
+@celery.task(name="proc_drafts.weekly_brief")
+def weekly_brief() -> dict:
+    """Prepare the Monday brief as a pending « projet à valider » draft (proc_drafts.weekly_brief). The same
+    week and the same figures give the same draft, so a redelivered or repeated run creates nothing new. Nothing
+    is sent or notified: a person reads, edits and validates it (BF18). Unavailable tender data is a status, not
+    a failure; only the exception class is logged."""
+    from modules.proc_drafts.contract import DraftRejected, weekly_brief as prepare
+    try:
+        draft = prepare()
+    except DraftRejected as e:
+        log.warning("weekly brief not prepared: %s", type(e).__name__)
+        return {"status": "unavailable"}
+    return {"status": "created", "draft_id": draft.id, "target": draft.target}
+
+
+@celery.task(name="proc_drafts.dalila_weekly_brief")
+def dalila_weekly_brief() -> dict:
+    """Prepare the Dalila Monday brief as a pending « projet à valider » draft (proc_drafts.dalila_weekly_brief) from
+    the released cells of the previous Monday..Sunday. The same week and the same figures give the same draft, so a
+    redelivered or repeated run creates nothing new; a week with no publishable cell still gives a brief that says
+    so. Nothing is sent or notified: a person reads and validates it (BF18). Unavailable data is a status, not a
+    failure; only the exception class is logged."""
+    from modules.proc_drafts.contract import DraftRejected, dalila_weekly_brief as prepare
+    try:
+        draft = prepare()
+    except DraftRejected as e:
+        log.warning("dalila weekly brief not prepared: %s", type(e).__name__)
+        return {"status": "unavailable"}
+    return {"status": "created", "draft_id": draft.id, "target": draft.target}
 
 
 @celery.task(name="insights.nightly_summaries")

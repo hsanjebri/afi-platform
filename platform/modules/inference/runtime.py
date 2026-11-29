@@ -25,6 +25,7 @@ from modules.inference.adapters.openai import OpenAIAdapter
 from modules.inference.adapters.openai_compat import OpenAICompatAdapter
 from modules.inference.adapters.tapra_speech import TapraSpeechAdapter
 from modules.inference.cache import BoundedCache, NullCache, RedisCache
+from modules.inference.limiter import Limiter, MemoryLimiter, RedisLeaseStore, RedisLimiter
 from modules.inference.locality import addresses_are_local, effective_clearance
 from modules.inference.meter import AsyncMeter, MemorySink, NullMeter, SqlSink
 from modules.inference.protection import ContractGuards, GuardRunner, GuardsPort
@@ -47,6 +48,7 @@ class Runtime:
     scan_runner: GuardRunner
     clock: Callable[[], float] = time.monotonic
     sleep: Callable[[float], None] = time.sleep
+    limiter: Limiter = field(default_factory=MemoryLimiter)
     _closed: bool = field(default=False, repr=False)
 
 
@@ -57,6 +59,7 @@ def build_runtime(
     cache: BoundedCache | NullCache | None = None,
     meter: AsyncMeter | NullMeter | None = None,
     guards: GuardsPort | None = None,
+    limiter: Limiter | None = None,
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
 ) -> Runtime:
@@ -107,11 +110,21 @@ def build_runtime(
         else:
             meter = NullMeter()
 
+    if limiter is None:
+        if inf.limiter_redis_enabled:
+            limiter = RedisLimiter(
+                RedisLeaseStore(settings.redis_url, socket_timeout_s=inf.limiter_timeout_s),
+                grace_s=max(inf.live_call_s, inf.background_call_s) + inf.lease_margin_s,
+                lease_margin_s=inf.lease_margin_s, breaker_s=inf.limiter_breaker_s,
+                release_timeout_s=inf.limiter_timeout_s)
+        else:
+            limiter = MemoryLimiter()
+
     guard_runner = GuardRunner(inf.guards_workers, inf.guards_timeout_s, inf.guards_breaker_s, clock)
     scan_runner = GuardRunner(inf.guards_workers, inf.guards_timeout_s, inf.guards_breaker_s, clock)
     return Runtime(registry=registry, adapters=adapters, cache=cache, meter=meter, settings=inf,
                    base_urls=base_urls, guards=guards if guards is not None else ContractGuards(),
-                   guard_runner=guard_runner, scan_runner=scan_runner, clock=clock, sleep=sleep)
+                   guard_runner=guard_runner, scan_runner=scan_runner, clock=clock, sleep=sleep, limiter=limiter)
 
 
 _lock = threading.Lock()
@@ -192,6 +205,7 @@ def describe(rt: Runtime) -> dict:
     }
     if "fake" in rt.adapters:
         local["fake"] = True
+    capped = [m for m in rt.registry.list_models() if m.max_concurrent is not None]
     return {
         "tasks": len(rt.registry.list_tasks()),
         "models": len(rt.registry.list_models()),
@@ -211,6 +225,10 @@ def describe(rt: Runtime) -> dict:
         },
         "local_destinations": local,
         "cache": type(rt.cache).__name__,
+        "limiter": type(rt.limiter).__name__,
+        "capped_models": len(capped),
+        # a reserve equal to the cap keeps every night call off the model: a misconfiguration worth showing
+        "background_starved_models": [m.id for m in capped if m.live_reserve >= (m.max_concurrent or 0)],
         "meter": type(rt.meter).__name__,
         "meter_stats": rt.meter.stats(),
         "guards": rt.guard_runner.stats(),

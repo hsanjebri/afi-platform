@@ -35,6 +35,13 @@ ACTIVITY_READERS: frozenset[Role] = frozenset({"dalila_admin", "afi_agent"})
 DALILA_MAP_READERS: frozenset[Role] = frozenset({"dalila_admin", "afi_agent"})
 # who may speak to the Rassed dock (#61): the Director General only
 VOICE_USERS: frozenset[Role] = frozenset({"director_general"})
+# who reads the Dalila insights dashboard (#36): what visitors ask for; never PUBLIC, though the conversation is
+DALILA_INSIGHT_READERS: frozenset[Role] = frozenset({"dalila_admin", "afi_agent"})
+# who reads the Dalila Monday brief in the drafts queue (#40): the same readers; proc_drafts filters by kind
+DALILA_BRIEF_READERS: frozenset[Role] = DALILA_INSIGHT_READERS
+
+# who reads the inference cost view (#23): the platform admin and the Director General; never PUBLIC
+COST_READERS: frozenset[Role] = frozenset({"super_admin", "director_general"})
 
 # the modules of app.api.MODULES (kept in step by a test): each has a public GET /health/{module}
 _HEALTH_MODULES = (
@@ -68,6 +75,7 @@ POLICY: dict[tuple[str, str], Rule] = {
     ("GET", "/auth/me"): ANY_SESSION,
     ("POST", "/auth/logout"): ANY_SESSION,
     ("POST", "/admin/invitations"): frozenset({"super_admin"}),
+    ("GET", "/inference/costs"): COST_READERS,
     ("GET", "/tenders"): READ_TENDERS,
     ("PUT", "/tenders/{n}/location"): frozenset({"procurement_officer"}),
     ("GET", "/tenders/{n}/location/history"): READ_TENDERS,
@@ -81,6 +89,10 @@ POLICY: dict[tuple[str, str], Rule] = {
     ("GET", "/lots/{lot_id}/events"): READ_TENDERS,
     ("POST", "/lots/{lot_id}/events"): frozenset({"procurement_officer", "committee_secretariat"}),
     ("POST", "/alerts/{alert_id}/acknowledge"): frozenset({"procurement_officer", "director_general"}),
+    # the contract record holds offers and amounts (confidential): read by those who steer, written by the officer
+    ("POST", "/lots/{lot_id}/record/entries"): frozenset({"procurement_officer"}),
+    ("GET", "/lots/{lot_id}/record/entries"): PLANNING,
+    ("GET", "/lots/{lot_id}/record"): PLANNING,
     ("GET", "/tenders/{n}/risk"): PLANNING,
     ("POST", "/or/schedule"): PLANNING,
     ("POST", "/or/what-if"): PLANNING,
@@ -90,9 +102,9 @@ POLICY: dict[tuple[str, str], Rule] = {
     ("GET", "/rules/penalty"): READ_TENDERS | {"legal_admin"},
     ("GET", "/audit/events"): frozenset({"director_general"}),
     ("GET", "/audit/events/{event_id}"): frozenset({"director_general"}),
-    ("GET", "/drafts"): READ_TENDERS,
-    ("GET", "/drafts/{draft_id}"): READ_TENDERS,
-    ("GET", "/drafts/{draft_id}/document"): READ_TENDERS,
+    ("GET", "/drafts"): READ_TENDERS | DALILA_BRIEF_READERS,
+    ("GET", "/drafts/{draft_id}"): READ_TENDERS | DALILA_BRIEF_READERS,
+    ("GET", "/drafts/{draft_id}/document"): READ_TENDERS | DALILA_BRIEF_READERS,
     ("POST", "/drafts/reminders"): DRAFT_EDITORS,
     ("POST", "/drafts/opening-checklists"): DRAFT_EDITORS,
     ("POST", "/drafts/opening-minutes"): DRAFT_EDITORS,
@@ -105,12 +117,16 @@ POLICY: dict[tuple[str, str], Rule] = {
     ("GET", "/execution/contracts/{ref}/deliveries"): READ_TENDERS,
     ("POST", "/execution/contracts/{ref}/deliveries"): DELIVERY_RECORDERS,
     ("POST", "/execution/contracts/{ref}/penalty-letter"): DRAFT_EDITORS,
+    ("POST", "/execution/contracts/{ref}/formal-notice"): DRAFT_EDITORS,
     ("POST", "/execution/analysis"): READ_TENDERS | {"legal_admin"},
     ("GET", "/execution/contracts/{ref}/analysis"): READ_TENDERS | {"legal_admin"},
     ("GET", "/legal/texts"): READ_TENDERS | {"legal_admin"},
     ("GET", "/legal/texts/{text_id}/articles/{article}"): READ_TENDERS | {"legal_admin"},
     ("GET", "/legal/search"): READ_TENDERS | {"legal_admin"},
     ("GET", "/dashboard/rassed"): READ_TENDERS,
+    ("GET", "/dashboard/dalila"): DALILA_INSIGHT_READERS,
+    ("GET", "/dashboard/dalila/phase-two"): DALILA_INSIGHT_READERS,
+    ("GET", "/dashboard/rassed/phase-two"): READ_TENDERS,
     # the briefing: reading roles; a reminder draft is decided inside the contract from the roles
     ("POST", "/assistant/briefing"): READ_TENDERS,
     # push to talk (#61): the Director General's voice commands and the dictation mic of the assistants

@@ -3,7 +3,8 @@
 Dalila reads zones, lots, lot outlines, nearby services, amenities, indicators and documents through this contract only.
 The import (stage A: throwaway MariaDB and pgloader into a staging schema; stage B: our code builds the typed tables)
 is one repeatable command and never leaves a half-built database. Geometry that cannot be read is recorded and
-counted, never guessed. Conversation and contact tables are loaded, declared `personal`, and not exposed here.
+counted, never guessed. Conversation and contact tables are loaded, declared `personal`, and not exposed here; the
+knowledge table is exposed only redacted and reviewed, through `list_knowledge_redacted`.
 """
 from collections.abc import Collection, Mapping
 from datetime import date, datetime
@@ -16,6 +17,7 @@ from sqlalchemy import Engine
 
 from kernel.data_levels import DataLevel
 from kernel.health import ModuleHealth
+from modules.guards.contract import PersonalDataKind  # contract-to-contract: the one allowed door
 
 SCHEMA = "dalila_data"  # PostgreSQL schema owned by this module
 
@@ -44,6 +46,12 @@ EXPOSED_TABLES: frozenset[str] = frozenset({
     "zones", "zone_outlines", "lots", "lot_footprints", "zone_services", "zone_amenities", "zone_documents",
     "zone_indicators",
 })
+
+# The knowledge table stays `personal`; only its redacted, reviewed projection is `confidential`.
+KNOWLEDGE_LEVEL: DataLevel = "confidential"
+KNOWLEDGE_REDACTION_SCHEME = "guards.redact_personal_data/2+known_names:lot_holders.promoter"
+
+KnowledgeHold = Literal["inactive", "pending_review", "changed_since_review", "refused"]
 
 
 class _Model(BaseModel):
@@ -215,6 +223,27 @@ class ImportReport(_Model):
     issues: dict[str, int]
 
 
+class KnowledgeEntry(_Model):
+    """One reviewable row of the knowledge table, redacted and carrying the hash a person reviewed."""
+
+    id: int
+    lang: str
+    question: str  # redacted
+    answer: str  # redacted (from `reponse`)
+    keywords: str | None  # redacted (from `mots_cles`); None when NULL or blank after redaction
+    updated_at: datetime | None
+    content_sha256: str  # sha256 hex of the redaction scheme and the three redacted fields
+    removed: dict[PersonalDataKind, int]  # summed over the three fields; zero counts omitted
+    reviewed_on: date  # from the review file's ruling
+    level: Literal["confidential"] = "confidential"
+
+
+class KnowledgeExport(_Model):
+    import_run_id: str | None
+    entries: list[KnowledgeEntry]  # order: id
+    held: dict[KnowledgeHold, int]  # rows left out, by reason; zero counts omitted
+
+
 class DalilaSource(Protocol):
     """One method per read function; `DALILA_SOURCE` picks the implementation (see service.source)."""
 
@@ -314,6 +343,15 @@ def lot_service_distances(lot_ids: Collection[int],
 def last_import() -> ImportReport | None:
     from modules.dalila_data import service
     return service.source().last_import()
+
+
+def list_knowledge_redacted() -> KnowledgeExport:
+    """The knowledge table's active rows, redacted and exported only when a person reviewed their hash.
+
+    No model is called. `held` counts the rows left out by reason; an empty review file exports nothing.
+    """
+    from modules.dalila_data import service
+    return service.list_knowledge_redacted()
 
 
 def health() -> ModuleHealth:

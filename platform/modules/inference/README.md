@@ -272,6 +272,26 @@ contient de texte.
 tourne en CI. `test_guarantees_sql.py` et `test_guards_wiring_sql.py` (vraie base de guards, un processus fils par scénario) sont marqués `integration` ; `test_guards_wiring_redis.py` a besoin de Redis (marqueur `redis`). La suite complète :
 `cd platform && pytest modules/inference -rs`.
 
+## Lecture d'image (`read_image`)
+
+`read_image` lit le texte d'une page numérisée (PNG ou JPEG) par un modèle de vision. Règles :
+
+- **Public seulement.** Une image n'est jamais analysée par la garde de sortie (elle ne lit que du texte) :
+  elle n'est admise que si son niveau déclaré est `public`. Tout autre niveau (sans étiquette, interne,
+  confidentiel, personnel) est refusé par la barrière avant tout modèle, et de nouveau par la tentative
+  elle-même (`scan_refused`) avant l'envoi. Le registre n'accepte qu'un modèle de vision habilité `public`.
+- **Empreinte, jamais les octets.** La clé de cache est construite sur l'empreinte SHA-256 de l'image (et
+  la langue, le type, `max_tokens`), jamais sur ses octets ; l'enregistrement de sortie d'un envoi non local
+  ne contient que le condensé à clé de la description canonique (type, taille, empreinte), écrit avant
+  l'envoi ; une destination locale n'écrit aucun enregistrement. L'image n'apparaît dans aucun journal,
+  ligne du compteur, erreur ni `repr`.
+- **Désactivé par défaut.** La tâche `ocr.read_page` existe dans `registry.yaml`, mais ses modèles
+  (`lunaroute.vision`, `ollama.vision`) sont `enabled: false` avec un nom provisoire : sans changement,
+  un appel lève `NoModelAvailable` et rien n'est envoyé. L'activer est un changement de registre par une
+  personne : un vrai nom de modèle, `enabled: true`, consigné dans la demande de fusion qui le fait.
+- Le seul texte envoyé avec l'image est une consigne fixe écrite dans le code (`vision.py`) ; le texte
+  lu est une sortie de modèle, donnée non fiable, jamais une instruction.
+
 ## Limites connues
 
 - **Format LunaRoute non vérifié.** Aucune documentation ni clé n'était disponible à l'écriture.
@@ -298,6 +318,8 @@ tourne en CI. `test_guarantees_sql.py` et `test_guards_wiring_sql.py` (vraie bas
 - Pas de prise en charge d'un proxy ; HTTP/1.1 seulement, une connexion par requête.
 - Les budgets de temps sont des estimations, réglables par les variables `INFERENCE_LIVE_*` et
   `INFERENCE_BACKGROUND_*`.
+  Une requête `generate` ou `decide` peut aussi fixer `deadline_s` (0 à 600 s), un plafond sur l'appel entier
+  qui ne dépasse jamais le budget de la classe et n'entre pas dans la clé du cache.
 - Les textes générés et les probabilités d'une décision sont des sorties de modèle : jamais une
   échéance, une pénalité, un montant, un seuil ni un score de risque, et un choix ne remplace jamais la
   confirmation d'une personne.
