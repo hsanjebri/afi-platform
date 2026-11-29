@@ -52,6 +52,9 @@ os.environ["DALILA_ACTIVITIES_STORE"] = "memory"
 # the suite never sends a real Telegram message, whatever a developer .env holds
 os.environ["TELEGRAM_BOT_TOKEN"] = ""
 os.environ["TELEGRAM_CHAT_IDS"] = ""
+# nor a real e-mail over SMTP, whatever a developer .env holds
+os.environ["SMTP_HOST"] = ""
+os.environ["SMTP_USER"] = ""
 # the suite never writes to a shared Fuseki
 os.environ["DALILA_ONTOLOGY_STORE"] = "memory"
 # nor conversation memory

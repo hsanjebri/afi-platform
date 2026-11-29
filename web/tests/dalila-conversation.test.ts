@@ -92,6 +92,7 @@ describe("buildRequest", () => {
     expect(buildRequest({ deviceId: "d".repeat(16), conversationId: null, language: "fr", text: "5000" })).toEqual({
       device_id: "d".repeat(16),
       language: "fr",
+      channel: "web",
       text: "5000",
     });
     expect(
@@ -99,6 +100,7 @@ describe("buildRequest", () => {
     ).toEqual({
       device_id: "d".repeat(16),
       language: "fr",
+      channel: "web",
       choice: "zone:any",
     });
   });
@@ -133,6 +135,7 @@ describe("buildRequest", () => {
       device_id: "d".repeat(16),
       conversation_id: REPLY.conversation_id,
       language: "ar",
+      channel: "web",
       text: "5000 m2",
     });
   });

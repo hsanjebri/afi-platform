@@ -89,6 +89,7 @@ export async function converseSpoken(input: {
     device_id: input.deviceId,
     conversation_id: input.conversationId,
     language: input.language,
+    channel: "web",
     transcript,
   });
   if (!result.ok) return { spoken: null, error: result.status === 422 ? "invalid" : "unavailable" };

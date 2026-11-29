@@ -109,10 +109,10 @@ def converse_spoken(request: SpokenRequest, *, converse, resume) -> SpokenReply:
                                        language=request.language))
     else:
         current = converse(ConverseRequest(device_id=request.device_id, choice=RESTART_KEY,
-                                           language=request.language))
+                                           language=request.language, channel=request.channel))
     key = match_choice(request.transcript, current.choices)
     turn = ConverseRequest(device_id=request.device_id, conversation_id=current.conversation_id,
-                           language=request.language,
+                           language=request.language, channel=request.channel,
                            **({"choice": key} if key is not None else {"text": request.transcript}))
     reply = converse(turn)
     audio, mime = _speak(reply)

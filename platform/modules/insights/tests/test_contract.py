@@ -92,3 +92,9 @@ def test_single_chart_functions_match_the_aggregate(monkeypatch):
     assert restricted == contract.rassed_dashboard(filters, include_risk=False).timeline
     assert restricted.rows
     assert all(r.risk is None and r.risk_display is None and r.band is None for r in restricted.rows)
+
+
+def test_dalila_phase_two_is_exposed():
+    assert callable(contract.dalila_phase_two)
+    assert set(contract.DalilaPhaseTwoPayload.model_fields) == {
+        "day_from", "day_to", "min_sessions", "journey", "language", "channel", "incentives"}
