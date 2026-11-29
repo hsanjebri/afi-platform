@@ -60,4 +60,4 @@ def build_incentives() -> DalilaIncentiveView:
 def build(day_from: date, day_to: date, turns: Sequence[BreakdownRow]) -> DalilaPhaseTwoPayload:
     return DalilaPhaseTwoPayload(
         day_from=day_from, day_to=day_to, journey=build_journey(turns), language=build_language(turns),
-        channel=DalilaChannelView(status="not_collected", cells=[]), incentives=build_incentives())
+        channel=build_channel(turns), incentives=build_incentives())
