@@ -24,7 +24,7 @@ def _row(dimension, value, events=10, sessions=5):
 @pytest.fixture
 def summary(monkeypatch):
     rows = [_row("step", "governorate", 30, 10), _row("step", "zone", 20, 8), _row("step", "area", 9, 4),
-            _row("language", "fr", 40, 9), _row("language", "ar", 5, 4)]
+            _row("language", "fr", 40, 9), _row("language", "ar", 5, 5)]
 
     def read_summary(engine, day_from, day_to, event_name):
         return [r for r in rows if day_from <= r.day <= day_to and (event_name is None or r.event_name == event_name)]
@@ -64,9 +64,8 @@ def test_payload_equals_contract_output(monkeypatch, summary):
     body = _client(monkeypatch, ["afi_agent"]).get(ROUTE).json()
     expected = contract.dalila_phase_two(date.fromisoformat(body["day_from"]), date.fromisoformat(body["day_to"]))
     assert body == expected.model_dump(mode="json")
-    assert [(c["step"], c["n_sessions"], c["continuation"]) for c in body["journey"]] == [
-        ("governorate", 10, None), ("zone", 8, 0.8)]                     # area (4 sessions) is held
-    assert [(c["language"], c["n_sessions"]) for c in body["language"]] == [("fr", 9)]
+    assert body["journey"] == []                       # area (4 sessions) withholds the whole step breakdown
+    assert [(c["language"], c["n_sessions"]) for c in body["language"]] == [("ar", 5), ("fr", 9)]
     assert body["incentives"] == {"status": "not_collected", "cells": []}
 
 

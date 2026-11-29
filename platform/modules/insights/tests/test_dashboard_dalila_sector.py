@@ -42,8 +42,9 @@ def test_round2_red_team_example_shows_no_sector_cell_through_the_dashboard(monk
              row(D1, TURN, "outcome", "question", 30, 12)]
     dash = dashboard(monkeypatch, rows)
     assert dash.sector_trends.cells == []
-    # the zone and governorate views are unchanged: zone B (4 sessions) is held, the rest is shown
-    assert [c.value for c in dash.unmet_demand.by_zone] == ["A"]
+    # the zone breakdown of the day is withheld whole (zone B holds 4 sessions: zone A cannot be subtracted from
+    # the total); the governorate view has a single cell at 8 sessions and keeps it
+    assert dash.unmet_demand.by_zone == []
     assert [(c.value, c.n_events) for c in dash.governorate_trends.cells] == [("10", 16)]
     # control: the same zone at 5 sessions releases both sector cells
     control = [r.model_copy(update=dict(n_sessions=5)) if r.dimension == "zone_code" and r.value == "B" else r for r in rows]
