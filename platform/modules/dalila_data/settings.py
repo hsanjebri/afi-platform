@@ -12,6 +12,7 @@ class DalilaSettings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="DALILA_", env_file=REPO_ROOT / ".env", extra="ignore")
 
     source: Literal["imported"] = "imported"
+    knowledge_edit_store: Literal["db", "memory"] = "db"
     dump_file: Path = Path("data/dalila/afi.sql")
 
     def dump_path(self) -> Path:

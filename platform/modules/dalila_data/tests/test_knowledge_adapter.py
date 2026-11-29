@@ -12,6 +12,7 @@ from kernel.testing import guarded_engine, temporary_database
 from modules.dalila_data import adapters, contract, service
 from modules.dalila_data.adapters.knowledge import KnowledgeSchemaSource
 from modules.dalila_data.contract import KnowledgeEntry, KnowledgeExport
+from modules.dalila_data.knowledge_edit_store import MemoryEditStore
 from modules.dalila_data.knowledge_review import load_review
 from modules.dalila_data.synthetic import SENTINEL
 from modules.dalila_data.tests.knowledge_helpers import real_redactor, review
@@ -49,7 +50,7 @@ def statements(engine):
 
 def _export(engine, reviewed):
     return service.list_knowledge_redacted(adapter=KnowledgeSchemaSource(engine), review=reviewed,
-                                           redact=real_redactor(None))
+                                           redact=real_redactor(None), edits=MemoryEditStore())
 
 
 def _first_row_sha(engine) -> str:
@@ -63,7 +64,7 @@ def _first_row_sha(engine) -> str:
 
 def test_export_from_synthetic_import(engine):
     closed = service.list_knowledge_redacted(adapter=KnowledgeSchemaSource(engine), review=load_review(),
-                                             redact=real_redactor(None))
+                                             redact=real_redactor(None), edits=MemoryEditStore())
     assert closed.entries == []  # the committed file ships closed: row 1 is active but not reviewed
     assert closed.held == {"pending_review": 1, "inactive": 1}
     assert closed.import_run_id is not None

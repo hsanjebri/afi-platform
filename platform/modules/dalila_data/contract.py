@@ -42,6 +42,12 @@ TABLE_LEVELS: Mapping[str, DataLevel] = MappingProxyType({
     "import_issues": "internal",
 })
 
+# Tables of the admin console overlay (migration 0003): text already checked clean by code, not part of the dump.
+OVERLAY_TABLE_LEVELS: Mapping[str, DataLevel] = MappingProxyType({
+    "knowledge_edits": "internal",
+    "knowledge_edit_audit": "internal",
+})
+
 EXPOSED_TABLES: frozenset[str] = frozenset({
     "zones", "zone_outlines", "lots", "lot_footprints", "zone_services", "zone_amenities", "zone_documents",
     "zone_indicators",
@@ -244,6 +250,43 @@ class KnowledgeExport(_Model):
     held: dict[KnowledgeHold, int]  # rows left out, by reason; zero counts omitted
 
 
+KnowledgeEditReason = Literal[
+    "personal_data", "empty", "too_long", "invalid_actor", "unknown_entry", "unknown_edit", "already_undone",
+]
+MAX_ACTOR_CHARS = 100
+MAX_QUESTION_CHARS = 300
+MAX_ANSWER_CHARS = 4000
+MAX_KEYWORDS = 20
+MAX_KEYWORD_CHARS = 50
+
+
+class KnowledgeEdit(_Model):
+    """One person's correction of a knowledge entry, redacted-clean by construction (personal data is refused)."""
+
+    edit_id: str
+    entry_id: str
+    question: str
+    answer: str
+    keywords: list[str]
+    by: str
+    at: datetime
+    undone: bool = False
+    undone_by: str | None = None
+    undone_at: datetime | None = None
+
+
+class KnowledgeEditRefused(Exception):
+    """The edit or the undo was refused; nothing was stored. `reason` is a fixed code, never the input text."""
+
+    def __init__(self, reason: KnowledgeEditReason):
+        super().__init__(reason)
+        self.reason = reason
+
+
+class KnowledgeEditAuditPending(Exception):
+    """The edit is stored but its audit event could not be written yet; the next call replays it."""
+
+
 class DalilaSource(Protocol):
     """One method per read function; `DALILA_SOURCE` picks the implementation (see service.source)."""
 
@@ -352,6 +395,29 @@ def list_knowledge_redacted() -> KnowledgeExport:
     """
     from modules.dalila_data import service
     return service.list_knowledge_redacted()
+
+
+def propose_knowledge_edit(entry_id: str, question: str, answer: str, keywords: list[str], *, by: str,
+                           now: datetime) -> KnowledgeEdit:
+    """A person corrects a knowledge entry. The text is checked by code (bounds, personal data), never by a model.
+
+    Raises `KnowledgeEditRefused` (nothing stored) or `KnowledgeEditAuditPending` (stored, audit replayed later).
+    From now on `list_knowledge_redacted` returns this text for the entry, until the edit is undone.
+    """
+    from modules.dalila_data import knowledge_edit
+    return knowledge_edit.propose(entry_id, question, answer, keywords, by=by, now=now)
+
+
+def list_knowledge_edits(entry_id: str | None = None, limit: int = 50) -> list[KnowledgeEdit]:
+    """Edits newest first, undone ones included; `limit` is clamped to 1..200."""
+    from modules.dalila_data import knowledge_edit
+    return knowledge_edit.list_edits(entry_id, limit)
+
+
+def undo_knowledge_edit(edit_id: str, *, by: str, now: datetime) -> KnowledgeEdit:
+    """Withdraw an edit at once: the previous text (or the original) is exported again. Audited."""
+    from modules.dalila_data import knowledge_edit
+    return knowledge_edit.undo(edit_id, by=by, now=now)
 
 
 def health() -> ModuleHealth:

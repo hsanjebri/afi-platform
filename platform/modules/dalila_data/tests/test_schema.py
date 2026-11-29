@@ -6,7 +6,7 @@ from sqlalchemy.exc import IntegrityError
 from kernel import migrations
 from kernel.db import db_available
 from kernel.testing import guarded_engine, temporary_database
-from modules.dalila_data.contract import SCHEMA, TABLE_LEVELS
+from modules.dalila_data.contract import OVERLAY_TABLE_LEVELS, SCHEMA, TABLE_LEVELS
 
 needs_db = [pytest.mark.integration, pytest.mark.skipif(not db_available(), reason="PostgreSQL not reachable")]
 pytestmark = needs_db
@@ -43,7 +43,7 @@ def _tables(engine) -> set[str]:
 
 
 def test_tables_match_levels(engine):
-    assert _tables(engine) - {"alembic_version"} == set(TABLE_LEVELS)
+    assert _tables(engine) - {"alembic_version"} == set(TABLE_LEVELS) | set(OVERLAY_TABLE_LEVELS)
 
 
 def test_geometry_columns(engine):
@@ -88,4 +88,4 @@ def test_downgrade_then_upgrade(engine):
     migrations.downgrade(owners_=_owner(), engine=engine)
     assert _tables(engine) <= {"alembic_version"}
     migrations.upgrade(owners_=_owner(), engine=engine)
-    assert _tables(engine) - {"alembic_version"} == set(TABLE_LEVELS)
+    assert _tables(engine) - {"alembic_version"} == set(TABLE_LEVELS) | set(OVERLAY_TABLE_LEVELS)

@@ -47,14 +47,22 @@ def classify_knowledge(*, adapter=None, review: "KnowledgeReview | None" = None,
 
 def list_knowledge_redacted(*, adapter=None, review: "KnowledgeReview | None" = None,
                             redact: "Redactor | None" = None,
-                            scheme: str | None = None) -> "KnowledgeExport":
-    """The reviewed rows, redacted; an empty review file exports nothing."""
+                            scheme: str | None = None, edits=None) -> "KnowledgeExport":
+    """The reviewed rows, redacted; an empty review file exports nothing. A person's latest edit not undone replaces
+    the text of its entry (an edit by an authenticated human is the review of the overlay; see knowledge_edit)."""
+    from modules.dalila_data import knowledge_edit
     from modules.dalila_data.adapters.knowledge import KnowledgeSchemaSource
-    from modules.dalila_data.contract import KnowledgeExport
+    from modules.dalila_data.contract import KNOWLEDGE_REDACTION_SCHEME, KnowledgeExport
+    from modules.dalila_data.knowledge_edit_store import store
 
     source_ = adapter or KnowledgeSchemaSource()
     result = classify_knowledge(adapter=source_, review=review, redact=redact, scheme=scheme)
-    return KnowledgeExport(import_run_id=source_.last_import_run_id(), entries=result.entries, held=result.held)
+    active = (edits if edits is not None else store()).active()
+    entries, held = result.entries, result.held
+    if active:
+        entries, held = knowledge_edit.apply_overlay(
+            result, source_.rows(), active, scheme=scheme or KNOWLEDGE_REDACTION_SCHEME)
+    return KnowledgeExport(import_run_id=source_.last_import_run_id(), entries=entries, held=held)
 
 
 def health() -> ModuleHealth:
