@@ -36,6 +36,7 @@ from modules.proc_contracts.adapters.http import router as contracts_router
 from modules.proc_drafts.adapters.http import router as drafts_router
 from modules.proc_evaluation.adapters.http import router as evaluation_router
 from modules.proc_execution.adapters.http import router as execution_router
+from modules.proc_importers.adapters.http import router as importers_router
 from modules.proc_legal.adapters.http import router as legal_router
 from modules.proc_or.adapters.http import router as or_router
 from modules.proc_preparation.adapters.http import router as preparation_router
@@ -92,7 +93,7 @@ for _router in (identity_router, admin_console_router, contracts_router, or_rout
                 dalila_sources_router, legal_assistant_router, study_router, preparation_router,
                 evaluation_router,
                 activities_router, conversation_router, dalila_conversation_router,
-                dalila_map_router, dalila_assistant_router, widget_router, voice_router, inference_router):
+                dalila_map_router, dalila_assistant_router, widget_router, voice_router, importers_router, inference_router):
     app.include_router(_router, dependencies=[Depends(enforce_access)])
 
 

@@ -33,6 +33,8 @@ SOURCE_REVIEWERS: frozenset[Role] = frozenset({"dalila_admin"})
 # who confirms the activity rules of a zone, and who may read and check them
 ACTIVITY_REVIEWERS: frozenset[Role] = frozenset({"dalila_admin"})
 ACTIVITY_READERS: frozenset[Role] = frozenset({"dalila_admin", "afi_agent"})
+# AFI's whole tracking table: confidential, bulk
+EXPORT_TRACKING: frozenset[Role] = frozenset({"procurement_officer", "director_general"})
 # who reads the Dalila map (#198): internal data (prices in a zone sheet); never PUBLIC
 DALILA_MAP_READERS: frozenset[Role] = frozenset({"dalila_admin", "afi_agent"})
 # who may speak to the Rassed dock (#61): the Director General only
@@ -138,6 +140,7 @@ POLICY: dict[tuple[str, str], Rule] = {
     ("GET", "/legal/texts/{text_id}/articles/{article}"): READ_TENDERS | {"legal_admin"},
     ("GET", "/legal/search"): READ_TENDERS | {"legal_admin"},
     ("GET", "/dashboard/rassed"): READ_TENDERS,
+    ("GET", "/exports/tracking"): EXPORT_TRACKING,
     ("GET", "/dashboard/dalila"): DALILA_INSIGHT_READERS,
     ("GET", "/dashboard/dalila/phase-two"): DALILA_INSIGHT_READERS,
     ("GET", "/dashboard/rassed/phase-two"): READ_TENDERS,

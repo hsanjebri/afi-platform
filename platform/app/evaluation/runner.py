@@ -37,6 +37,7 @@ TASK_ORDER = {
     "speech_transcription": 2,
     "legal_citation": 3,
     "calculation": 4,
+    "decide": 5,
 }
 KIND_ORDER = {"product": 0, "self_test": 1}
 SCRIPT_NAMES_FR = {"Arab": "arabe", "Latn": "latin"}
@@ -232,6 +233,8 @@ def score_item(eval_set: EvalSet, item: Item, answer: SystemAnswer) -> Outcome:
                     answer.citations,
                 )
             )
+    elif task == "decide":
+        raise ValueError("un jeu « decide » se note avec le banc d'essai des modèles de décision, pas ici")
     else:
         assert isinstance(item, CalcItem)
         to_confirm = item.expectation_status == "to_confirm"
@@ -296,6 +299,8 @@ def run(
         if eval_set.status == "pending":
             pending.append(PendingRow(eval_set.set_id, eval_set.product, eval_set.task, len(eval_set.items)))
             continue
+        if eval_set.task == "decide":
+            continue  # scored against a live model by app.evaluation.decide_benchmark, with a threshold
         adapter = _choose(eval_set.task, mode, self_test, product_adapters)
         for item in eval_set.items:
             try:

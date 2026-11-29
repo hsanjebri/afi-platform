@@ -8,7 +8,7 @@ clearance capped by the locality of the configured host) admits the level. An un
 counts as confidential and `personal` is refused by every clearance. The gate reads only the
 runtime's in-memory registry and settings: it resolves no name, opens no socket and touches no cache.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Protocol
 
 from kernel.data_levels import DATA_LEVELS, DataLevel, ModelClearance, clearance_allows
@@ -63,3 +63,17 @@ def gate(rt: Runtime, request: _Request, operation: str) -> GateResult:
         highest = max((_effective(rt, m) for m in candidates), key=DATA_LEVELS.index)
         raise PolicyBlocked(request.task, level, highest)
     return GateResult(request.task, level, eligible, spec.local_only or level not in ("public", "internal"))
+
+
+def only_model(rt: Runtime, gated: GateResult, request: _Request, model_id: str) -> GateResult:
+    """The gate's result narrowed to one named model of the task's chain, for a call that must be served by
+    that model alone. The model passes the same checks as in `gate`: a model outside the chain or disabled
+    is `NoModelAvailable`; one whose effective clearance is below the data level is `PolicyBlocked`."""
+    chain = {m.id: m for m in rt.registry.chain(request.task)}
+    entry = chain.get(model_id)
+    if entry is None or not entry.spec.enabled:
+        raise NoModelAvailable(f"task {request.task!r}: model {model_id!r} is not an enabled model of its chain")
+    match = [m for m in gated.eligible if m.id == model_id]
+    if not match:
+        raise PolicyBlocked(request.task, gated.level, _effective(rt, entry))
+    return replace(gated, eligible=match)

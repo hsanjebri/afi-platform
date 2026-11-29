@@ -20,6 +20,7 @@ import {
 import { canReadEvaluation, evaluationPath } from "@/lib/evaluation";
 import { canReadRecord, canRecordEntry, type ContractRecord, type RecordedEntry } from "@/lib/contract-record";
 import { canEditLocation, knownValues, type PlanLinkDecision, type TenderLocation } from "@/lib/rassed-tools";
+import { MascotSignal } from "@/components/RassedMascot";
 import { ContractRecordPanel } from "./contract-record";
 import { LocationPanel } from "./location-panel";
 import { RecordStepForm } from "./record-step-form";
@@ -100,6 +101,9 @@ export default async function TenderFile({ params, searchParams }: PageProps<"/[
     readsRecord ? Promise.all(lots.map((l) => optional<ContractRecord>(`/lots/${encodeURIComponent(l.id)}/record`))) : null,
     readsRecord ? Promise.all(lots.map((l) => optional<RecordedEntry[]>(`/lots/${encodeURIComponent(l.id)}/record/entries`))) : null,
   ]);
+  // Rassed (the mascot) repeats the record's own count of missing phases; he adds nothing to it.
+  const loadedRecords = (records ?? []).filter((r): r is ContractRecord => r !== null);
+  const missingPieces = loadedRecords.reduce((sum, r) => sum + r.missing_phases.length, 0);
   const riskByLot = new Map((risk?.lots ?? []).map((r) => [r.lot_id, r]));
   const mayRecord = canRecord(user?.roles ?? []);
   const today = new Date().toISOString().slice(0, 10);
@@ -113,6 +117,7 @@ export default async function TenderFile({ params, searchParams }: PageProps<"/[
 
   return (
     <div className="tfile">
+      {loadedRecords.length > 0 && <MascotSignal state={missingPieces > 0 ? "warning" : "success"} count={missingPieces} />}
       <Link href="/rassed" className="save-back">
         {t("tender.back")}
       </Link>

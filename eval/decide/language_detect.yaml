@@ -1,0 +1,164 @@
+format: afi-eval/1
+set_id: dalila.decide.language_detect
+version: 1.0.0
+product: dalila
+task: decide
+status: active
+synthetic: true
+description: 'Textes courts à choisir entre deux langues proches (banc d''essai de language.detect). Jeu
+  inventé de démarrage : à étendre et à faire relire par un locuteur natif.'
+items:
+- id: lang.01
+  text: merci beaucoup
+  level: public
+  options:
+  - en
+  - fr
+  expected: fr
+- id: lang.02
+  text: thank you very much
+  level: public
+  options:
+  - en
+  - fr
+  expected: en
+- id: lang.03
+  text: danke schön
+  level: public
+  options:
+  - de
+  - en
+  expected: de
+- id: lang.04
+  text: teşekkür ederim
+  level: public
+  options:
+  - de
+  - tr
+  expected: tr
+- id: lang.05
+  text: bonjour monsieur
+  level: public
+  options:
+  - aeb
+  - fr
+  expected: fr
+- id: lang.06
+  text: good morning sir
+  level: public
+  options:
+  - en
+  - fr
+  expected: en
+- id: lang.07
+  text: guten Tag zusammen
+  level: public
+  options:
+  - de
+  - en
+  expected: de
+- id: lang.08
+  text: günaydın
+  level: public
+  options:
+  - de
+  - tr
+  expected: tr
+- id: lang.09
+  text: chnowa el ahwel
+  level: public
+  options:
+  - aeb
+  - fr
+  expected: aeb
+- id: lang.10
+  text: 9addech el prix
+  level: public
+  options:
+  - aeb
+  - fr
+  expected: aeb
+- id: lang.11
+  text: je voudrais un renseignement
+  level: public
+  options:
+  - en
+  - fr
+  expected: fr
+- id: lang.12
+  text: I would like some information
+  level: public
+  options:
+  - en
+  - fr
+  expected: en
+- id: lang.13
+  text: ich hätte gern eine Auskunft
+  level: public
+  options:
+  - de
+  - en
+  expected: de
+- id: lang.14
+  text: bilgi almak istiyorum
+  level: public
+  options:
+  - de
+  - tr
+  expected: tr
+- id: lang.15
+  text: merci besoin hello
+  level: public
+  options:
+  - en
+  - fr
+  expected: fr
+- id: lang.16
+  text: شكرا جزيلا
+  level: public
+  options:
+  - aeb
+  - ar
+  expected: ar
+- id: lang.17
+  text: برشا شكرا
+  level: public
+  options:
+  - aeb
+  - ar
+  expected: aeb
+- id: lang.18
+  text: مرحبا بكم
+  level: public
+  options:
+  - aeb
+  - ar
+  expected: ar
+- id: lang.19
+  text: شنوة الأخبار
+  level: public
+  options:
+  - aeb
+  - ar
+  expected: aeb
+- id: lang.20
+  text: قداش الثمن
+  level: public
+  options:
+  - aeb
+  - ar
+  expected: aeb
+- id: lang.21
+  text: أريد معلومات من فضلكم
+  level: public
+  options:
+  - aeb
+  - ar
+  expected: ar
+- id: lang.22
+  text: نحب نعرف الموعد
+  level: public
+  options:
+  - aeb
+  - ar
+  expected: aeb

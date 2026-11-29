@@ -28,10 +28,52 @@ COLS = {
     "signature_date": "AH", "registration_date": "AI", "amount": "AJ",
 }
 
+HEADER_ROW = 7
+J_COLS: dict[str, tuple[str, str]] = {
+    "j60": ("W", "J60"),
+    "j90": ("X", "J90"),
+    "j120": ("Y", "J120 Date limite de validit\u00e9 de l\u2019offre "),
+    "j120_minus_45": ("Z", "J120 (-45j)"),
+}
+J_TEXT_COL = "E"
+# Rassed's labels (owner ruling); AFI's exact header texts replace this constant when supplied
+HEADERS: dict[str, str] = {
+    "n": "N\u00b0 / \u0639\u062f\u062f",
+    "reference": "R\u00e9f\u00e9rence / \u0627\u0644\u0645\u0631\u062c\u0639",
+    "object": "Objet / \u0627\u0644\u0645\u0648\u0636\u0648\u0639",
+    "nature": "Nature / \u0627\u0644\u0637\u0628\u064a\u0639\u0629",
+    "contract_days": "D\u00e9lai du contrat (jours) / \u0623\u062c\u0644 \u0627\u0644\u0639\u0642\u062f (\u0623\u064a\u0627\u0645)",
+    "plan_month": "Mois pr\u00e9vu / \u0627\u0644\u0634\u0647\u0631 \u0627\u0644\u0645\u0642\u0631\u0631",
+    "tuneps_insertion": "Insertion TUNEPS / \u0627\u0644\u0646\u0634\u0631 \u0628\u0627\u0644\u0646\u0638\u0627\u0645",
+    "opening": "Ouverture des offres / \u0641\u062a\u062d \u0627\u0644\u0639\u0631\u0648\u0636",
+    "sent_for_evaluation": "Envoi pour \u00e9valuation / \u0627\u0644\u0625\u062d\u0627\u0644\u0629 \u0644\u0644\u062a\u0642\u064a\u064a\u0645",
+    "evaluation_report": "Rapport d'\u00e9valuation / \u062a\u0642\u0631\u064a\u0631 \u0627\u0644\u062a\u0642\u064a\u064a\u0645",
+    "commission_number": "N\u00b0 commission / \u0639\u062f\u062f \u0627\u0644\u0644\u062c\u0646\u0629",
+    "commission_submission": "Soumission \u00e0 la commission / \u0627\u0644\u0639\u0631\u0636 \u0639\u0644\u0649 \u0627\u0644\u0644\u062c\u0646\u0629",
+    "commission_opinion": "Avis de la commission / \u0631\u0623\u064a \u0627\u0644\u0644\u062c\u0646\u0629",
+    "awardee": "Attributaire / \u0627\u0644\u0645\u062a\u0639\u0627\u0642\u062f",
+    "board_number": "N\u00b0 conseil / \u0639\u062f\u062f \u0627\u0644\u0645\u062c\u0644\u0633",
+    "board_date": "Date du conseil / \u062a\u0627\u0631\u064a\u062e \u0627\u0644\u0645\u062c\u0644\u0633",
+    "board_opinion": "Avis du conseil / \u0631\u0623\u064a \u0627\u0644\u0645\u062c\u0644\u0633",
+    "signature_date": "Date de signature / \u062a\u0627\u0631\u064a\u062e \u0627\u0644\u0625\u0645\u0636\u0627\u0621",
+    "registration_date": "Date d'enregistrement / \u062a\u0627\u0631\u064a\u062e \u0627\u0644\u062a\u0633\u062c\u064a\u0644",
+    "amount": "Montant (TND) / \u0627\u0644\u0645\u0628\u0644\u063a (\u062f.\u062a)",
+}
+NO_DATE = "sans date / \u062f\u0648\u0646 \u062a\u0627\u0631\u064a\u062e"
+LOT_ROW = "lot / \u0642\u0633\u0637"
+MAX_LOTS = LAST_ROW - FIRST_ROW + 1
+
 NATURE = {"عادية": "ordinary", "وفق الإجراءات المبسطة": "simplified", "إطارية": "framework"}
+NATURE_RAW = {v: k for k, v in NATURE.items()}
 UNSUCCESSFUL = "غير مثمر"
 J_KEYS = ("j60", "j90", "j120", "j120_minus_45")
 SHARED_DATES = ("plan_month", "tuneps_insertion", "opening", "sent_for_evaluation")
+
+
+def is_no_date(v) -> bool:
+    """True only for the exact NO_DATE marker (whitespace runs collapsed): it stops a lot row
+    from inheriting its tender row's shared date."""
+    return isinstance(v, str) and " ".join(v.split()) == NO_DATE
 
 
 def parse_date(v):
@@ -140,7 +182,7 @@ def _parse_rows(ws):
                   "signature_date", "registration_date"):
             r[k] = parse_date(cell(k))
             # lot rows often leave the shared tender dates blank: inherit them
-            if r[k] is None and cell("n") is None and k in SHARED_DATES:
+            if r[k] is None and cell("n") is None and k in SHARED_DATES and not is_no_date(cell(k)):
                 r[k] = current.get(k)
             if cell("n") is not None:
                 current[k] = r[k]

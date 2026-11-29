@@ -256,6 +256,7 @@ LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("GET", "/health"): "public",
     ("GET", "/ready"): "public",
     **{("GET", f"/health/{m}"): "public" for m in _HEALTH},
+    ("GET", "/exports/tracking"): frozenset({"procurement_officer", "director_general"}),
     ("GET", "/dalila/study"): "public",
     ("GET", "/dalila/activities/zone"): frozenset({"dalila_admin", "afi_agent"}),
     ("GET", "/dalila/activities/check"): frozenset({"dalila_admin", "afi_agent"}),
