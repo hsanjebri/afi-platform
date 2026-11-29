@@ -1158,5 +1158,21 @@
     "holdQuestion": "Maintenez pour dicter votre question",
     "notWiredQuestion": "Dictée bientôt disponible : le service vocal de la plateforme n’est pas encore branché. Écrivez votre question.",
     "emptyTurn": "Je n’ai rien entendu : réessayez ou écrivez votre question."
+  },
+  "morning": {
+    "title": "Point du matin",
+    "subtitle": "Les alertes du jour, les lots devenus critiques et le lot le plus exposé, en une minute.",
+    "listen": "Écouter",
+    "pause": "Pause",
+    "loading": "Préparation de la voix…",
+    "unavailable": "La voix n'est pas disponible pour le moment. Le texte reste lisible ci-dessous.",
+    "frenchOnly": "Le point du matin est rédigé en français.",
+    "asOf": "Situation du {date}",
+    "seconds": "environ {n} s",
+    "critical": "Lots critiques",
+    "newAlerts": "Nouvelles alertes",
+    "turned": "Devenus critiques",
+    "simulated": "Risques simulés, écrits par le code. Aucune décision n'est prise.",
+    "empty": "Le point du matin n'a pas pu être préparé. Réessayez plus tard."
   }
 }

@@ -110,6 +110,9 @@ POLICY: dict[tuple[str, str], Rule] = {
     ("GET", "/dashboard/rassed"): READ_TENDERS,
     # the briefing: reading roles; a reminder draft is decided inside the contract from the roles
     ("POST", "/assistant/briefing"): READ_TENDERS,
+    # the morning briefing (#88): delivered to the Director General, so read by that role only
+    ("GET", "/assistant/morning-briefing"): frozenset({"director_general"}),
+    ("GET", "/assistant/morning-briefing/audio"): frozenset({"director_general"}),
     ("GET", "/watch/items"): WATCH_READERS,
     ("POST", "/watch/items/{item_id}/decision"): WATCH_VALIDATORS,
     ("GET", "/dalila/sources"): SOURCE_REVIEWERS,
