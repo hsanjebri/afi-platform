@@ -5,15 +5,37 @@ The worker attaches the Redis transport on `worker_init` (so its events reach th
 subscribes its logging handler and starts its consumer on `worker_ready`, and stops both on
 `worker_shutdown`. A handler in the worker may see the same event more than once (at-least-once delivery).
 """
+import time
+from contextlib import ExitStack
+
 from celery import Celery
 from celery.schedules import crontab
-from celery.signals import worker_init, worker_ready, worker_shutdown
+from celery.signals import (
+    before_task_publish,
+    setup_logging,
+    task_postrun,
+    task_prerun,
+    worker_init,
+    worker_process_init,
+    worker_ready,
+    worker_shutdown,
+)
+from opentelemetry.trace import SpanKind
 
 from app import bus as event_bus
 from kernel.config import get_settings
 from kernel.events import Event, bus
 from kernel.events_redis import RedisStreamConsumer
-from kernel.telemetry import get_logger
+from kernel.telemetry import (
+    capture,
+    configure_logging,
+    configure_telemetry,
+    current_request_id,
+    get_logger,
+    operation_span,
+    record_measure,
+    restored,
+)
 from modules.insights.contract import CAPTURED_EVENTS
 from modules.proc_watch.settings import get_watch_settings
 
@@ -21,6 +43,7 @@ log = get_logger("app.worker")
 
 celery = Celery("afi_platform", broker=get_settings().redis_url, backend=get_settings().redis_url)
 celery.conf.timezone = "Africa/Tunis"
+celery.conf.worker_redirect_stdouts = False  # the JSON handler owns the output: no stdout capture into logs
 celery.conf.beat_schedule = {
     "rassed-daily-alerts": {"task": "proc_contracts.daily_alerts", "schedule": crontab(hour=7, minute=0)},
     "insights-nightly-summaries": {"task": "insights.nightly_summaries", "schedule": crontab(hour=2, minute=30)},
@@ -29,6 +52,97 @@ celery.conf.beat_schedule = {
 }
 
 _consumer: RedisStreamConsumer | None = None
+_running: dict[str, tuple[ExitStack, object, float]] = {}  # task id -> (open scopes, span handle, start)
+
+
+@setup_logging.connect
+def install_json_logging(**_) -> None:
+    """Celery's own log setup is replaced: its records go through the JSON formatter (no third-party text)."""
+    try:
+        configure_logging("worker", level=get_settings().log_level)
+    except Exception:
+        pass
+
+
+@worker_init.connect
+def start_worker_telemetry(**_) -> None:
+    try:
+        configure_telemetry("worker")
+    except Exception:
+        pass
+
+
+@worker_process_init.connect
+def start_pool_process_telemetry(**_) -> None:
+    try:
+        configure_telemetry("worker")
+    except Exception:
+        pass
+
+
+def _bounded_task_name(task: object) -> str:
+    name = getattr(task, "name", None)
+    if isinstance(name, str) and name in celery.tasks and not name.startswith("celery."):
+        return name
+    return "unregistered"
+
+
+def _carrier_of(task: object) -> dict:
+    request = getattr(task, "request", None)
+    carrier: dict = {}
+    headers = getattr(request, "headers", None)
+    if isinstance(headers, dict):
+        carrier.update(headers)
+    for key in ("afi_request_id", "traceparent"):
+        value = getattr(request, key, None)
+        if value is not None:
+            carrier[key] = value
+    return carrier
+
+
+@before_task_publish.connect
+def carry_context_on_publish(headers=None, **_) -> None:
+    try:
+        if isinstance(headers, dict):
+            headers.update(capture())
+    except Exception:
+        pass
+
+
+@task_prerun.connect
+def open_task_span(task_id=None, task=None, **_) -> None:
+    try:
+        bounded = _bounded_task_name(task)
+        stack = ExitStack()
+        try:
+            stack.enter_context(restored(_carrier_of(task)))
+            handle = stack.enter_context(operation_span(
+                f"task {bounded}", kind=SpanKind.CONSUMER,
+                attributes={"afi.task": bounded, "afi.request_id": current_request_id() or ""},
+            ))
+        except BaseException:
+            stack.close()
+            raise
+        _running[str(task_id)] = (stack, handle, time.perf_counter())
+    except Exception:
+        pass
+
+
+@task_postrun.connect
+def close_task_span(task_id=None, task=None, state=None, **_) -> None:
+    try:
+        entry = _running.pop(str(task_id), None)
+        if entry is None:
+            return
+        stack, handle, started = entry
+        failed = state != "SUCCESS"
+        if failed:
+            handle.set_outcome("error")
+        stack.close()
+        record_measure("task", (time.perf_counter() - started) * 1000,
+                       {"afi.task": _bounded_task_name(task), "afi.outcome": "error" if failed else "ok"})
+    except Exception:
+        pass
 
 
 def log_received_event(event: Event) -> None:

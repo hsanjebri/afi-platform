@@ -12,6 +12,8 @@ from app import readiness
 from app.access import enforce_access
 from app.bus import connected
 from kernel.health import ModuleHealth
+from kernel.telemetry import configure_telemetry
+from kernel.telemetry.asgi import TelemetryMiddleware, fastapi_kwargs
 from modules.audit.adapters.http import router as audit_router
 from modules.dalila_activities.adapters.http import router as activities_router
 from modules.dalila_conversation.adapters.http import router as dalila_conversation_router
@@ -64,6 +66,7 @@ log = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    configure_telemetry("api")  # after the server built its own logging config
     log.info("Super administrateur: %s", identity.ensure_super_admin())  # SeedRefused stops the start
     with connected("api", consume=True):
         yield
@@ -71,7 +74,8 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(title="AFI platform API", version="0.1.0", lifespan=lifespan,
               description="Dalila and Rassed. Computations only: humans decide (BF18).",
-              dependencies=[Depends(enforce_access)])
+              dependencies=[Depends(enforce_access)], **fastapi_kwargs())
+app.add_middleware(TelemetryMiddleware, service="api")
 app.add_exception_handler(RequestValidationError, redacted_validation_error)
 # the guard is attached again on each router: it runs once per request whatever FastAPI does with app-level dependencies
 for _router in (identity_router, contracts_router, or_router, rules_router, audit_router, drafts_router,

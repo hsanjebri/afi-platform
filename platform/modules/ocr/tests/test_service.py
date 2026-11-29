@@ -1,5 +1,6 @@
 """`read_scan` and `health` end to end through the real worker process, with fake tools (no system package)."""
 import json
+import logging
 import struct
 import sys
 import tempfile
@@ -432,3 +433,21 @@ def test_health_never_raises(monkeypatch):
         raise RuntimeError("resolver failed")
 
     assert service.health(resolve=boom).status == "degraded"
+
+
+def test_reference_never_reaches_a_log_record(tmp_path, caplog):
+    sentinel = "SENTINEL-reference-0001"
+    caplog.set_level(logging.DEBUG)
+    caplog.clear()
+    service.read_scan(_request(_png(), reference=sentinel), limits=_limits(), resolve=_tools(tmp_path))
+    with pytest.raises(ScanRejected):
+        service.read_scan(_request(b"GIF89a" + b"\0" * 64, reference=sentinel), limits=_limits(),
+                          resolve=_tools(tmp_path))
+    with pytest.raises(OcrEngineFailed):
+        service.read_scan(_request(_png(), reference=sentinel), limits=_limits(), resolve=_tools(tmp_path),
+                          worker_argv=["/nonexistent-worker-for-test"])
+    assert len(caplog.records) >= 3, "the reads logged too little: the test would prove nothing"
+    for record in caplog.records:
+        assert sentinel not in str(record.msg)
+        assert all(sentinel not in str(arg) for arg in (record.args if isinstance(record.args, tuple) else ()))
+        assert sentinel not in record.getMessage()
