@@ -1,7 +1,7 @@
 # Identity, complete: authenticator codes, lockout, reset, sign-in log, invite emails
 
 - **Issue:** #15 (kata `f9s1`, already claimed by the dispatching session)
-- **Status:** Draft (revised after audit round 1)
+- **Status:** Draft (revised after audit rounds 1 and 2)
 - **Kind / product:** foundations · platform
 - **Modules touched:** `platform/modules/identity`, `platform/kernel` (new `mail.py`), `platform/app`
   (`access.py`, `cli.py`, two test files), `platform/conftest.py`, `platform/pyproject.toml`,
@@ -179,14 +179,14 @@ No new cross-module import: identity imports only `kernel`.
 **Every write that changes an account's security state runs as one repository operation, in one
 transaction that first locks the user row (`SELECT ... FROM identity.users WHERE id = :uid FOR
 UPDATE`); the memory adapter does the same under its single lock.** The operations are: count a
-failure, open a session after a password, open a session after a code, open a session after
-enrolment, and reset the authenticator. Each re-checks, inside its transaction, everything it depends
+failure, issue a challenge, open a session after a password, open a session after a code, open a
+session after enrolment, and reset the authenticator. Each re-checks, inside its transaction, everything it depends
 on (active, not locked, enrolled or not, challenge present and unexpired, step not replayed), and opens
 the session **in the same transaction** that consumes the challenge and resets the failure count.
 Consequences, each tested: a reset cannot miss a sign-in in flight (either the sign-in committed
 first and the reset deletes its session, or the reset committed first and the sign-in finds its
 challenge gone); a burst of parallel failures locks once; a lock that lands between a password check
-and the session insert stops the session.
+and the session or challenge insert stops it (401, never a 202 or a session).
 
 ### Two-step sign-in for the super admin (ruling 15-1)
 
@@ -279,14 +279,15 @@ New table `identity.sign_in_events` (insert-only: the repository has no update o
 `id`, `at`, `user_id` (nullable), `outcome`, `account_locked` (true when this event caused the lock).
 Outcomes (`SignInOutcome` literal in the contract): `signed_in`, `code_requested`, `password_failed`,
 `code_failed`, `unknown_account`, `inactive_account`, `refused_locked`, `enrolled`,
-`authenticator_reset`, `signed_out`.
+`authenticator_unavailable`, `authenticator_reset`, `signed_out`.
 
 **Event rule: every call of `login`, `verify_code` and `confirm_enrolment` writes exactly one event.**
 `login`: `unknown_account`, `inactive_account`, `refused_locked`, `password_failed`, `signed_in`
-(business role) or `code_requested` (super admin). `verify_code`: `signed_in`, `code_failed`,
-`refused_locked` or `inactive_account`; a missing, expired or foreign challenge is `code_failed` with
-`user_id = NULL`. `confirm_enrolment`: `enrolled` (which is also the sign-in), `code_failed`,
-`refused_locked` or `inactive_account`. Outside attempts: `reset_authenticator` writes one
+(business role), `code_requested` (super admin) or `authenticator_unavailable` (super admin, right
+password, TOTP key missing or malformed). `verify_code`: `signed_in`, `code_failed`, `refused_locked`,
+`inactive_account` or `authenticator_unavailable` (stored secret does not decrypt); a missing, expired
+or foreign challenge is `code_failed` with `user_id = NULL`. `confirm_enrolment`: `enrolled` (which is
+also the sign-in), `code_failed`, `refused_locked`, `inactive_account` or `authenticator_unavailable`. Outside attempts: `reset_authenticator` writes one
 `authenticator_reset`, `logout` of a live session one `signed_out`; `enrolment()` (reading the key)
 writes none. **It never stores what was typed**: an attempt on an unknown address records
 `user_id = NULL` and no address, because that field can hold a mistyped password. No IP or user agent
@@ -306,8 +307,10 @@ class name: smtplib errors can carry the server's reply, which may echo the reci
 
 `invite()` stores the invitation **first**, then sends a plain-text French and Arabic message holding
 the link and the expiry date, synchronously (bounded by the timeout). `IssuedInvitation.delivery` is
-`sent`, `not_configured` or `failed`; a send failure never fails the request and never rolls back the
-invitation. `POST /admin/invitations` returns `delivery`, and returns `token` and `link` **only when the
+`sent`, `not_configured` or `failed`; nothing after the invitation is stored can fail the request:
+building the mailer and sending both run inside one `try` (any exception → `failed`), and
+`default_mailer()` itself turns malformed SMTP settings (for example a non-numeric `SMTP_PORT`) into
+`None` with one warning that names the variable and not its value (→ `not_configured`). `POST /admin/invitations` returns `delivery`, and returns `token` and `link` **only when the
 e-mail was not sent** (null when `sent`).
 
 `IDENTITY_INVITE_URL` default becomes `http://localhost:3000/fr/invitation`; the web proxy also learns
@@ -320,10 +323,12 @@ The Docker smoke (U7) now proves the whole chain except the browser's script: th
 `SMTP_HOST=127.0.0.1`, `SMTP_PORT=2525`, `SMTP_TLS=none`, `SMTP_FROM=smoke@example.test`, and
 `smoke_pages.py`, which runs **inside the `api` container**, starts a minimal SMTP sink on
 `127.0.0.1:2525` for the duration of the run (a test fixture in the smoke script, not a Compose service:
-ruling 15-2 forbids a mail catcher in Compose and none is added). The smoke then: enrols the super admin
-and signs in with a code; invites a user and requires `delivery == "sent"` with no `token` or `link` in
-the response; reads the link **from the captured e-mail**; requires the link's path to be
-`/fr/invitation`; fetches that page from the web and requires the invitation marker; redeems the token
+ruling 15-2 forbids a mail catcher in Compose and none is added). The phase-B env also sets
+`IDENTITY_INVITE_URL=http://web:3000/fr/invitation`, the web address seen from the `api` container
+(`smoke_pages.py:16` `WEB`). The smoke then: enrols the super admin and signs in with a code; invites a
+user and requires `delivery == "sent"` with no `token` or `link` in the response; reads the link **from
+the captured e-mail**; requires it to start with `f"{WEB}/fr/invitation#"`; fetches **that URL** (minus
+its fragment, as a browser does) and requires 200 and the invitation marker; redeems the token
 taken from the e-mail's fragment; signs in as the invited user. Removing the e-mail sending, breaking the
 link, or removing the page fails the smoke. The only step not automated is the browser executing the
 form's hash-reading effect; its logic is a pure exported function (`tokenFromHash`) with unit tests, and
@@ -351,19 +356,19 @@ the effect is covered by browser QA.
 | R3 | TOTP matches RFC 4226 and RFC 6238 test vectors; a code is accepted for steps t-1, t, t+1 and refused for t-2 and t+2; a code whose step is not strictly greater than the last accepted step is refused (replay). | `tests/test_totp.py::test_rfc4226_vectors`, `::test_rfc6238_vectors`, `::test_window_boundaries`, `test_two_step.py::test_code_cannot_be_replayed` |
 | R4 | A challenge is single use, valid strictly before `expires_at`, refused at and after it, and a new challenge invalidates the user's older ones. | `test_two_step.py::test_challenge_expiry_boundary`, `::test_new_challenge_replaces_old`, `repository_contract.py::test_challenge_is_single_use` |
 | R5 | Four consecutive failures leave the account open; the fifth locks it for `IDENTITY_LOCKOUT_MINUTES`; wrong codes count like wrong passwords; a completed sign-in resets the count. | `tests/test_lockout.py::test_fifth_failure_locks`, `::test_four_failures_then_success_resets`, `::test_wrong_codes_count` |
-| R6 | While locked, even the right password is refused with the same message and status as a wrong one; failures during the lock return `already_locked`, change neither `locked_until` nor the count; at `locked_until` exactly the account opens with a count of 0. | `test_lockout.py::test_locked_refusal_is_uniform`, `::test_lock_boundary`, `repository_contract.py::test_failure_while_locked_changes_nothing` |
+| R6 | While locked, even the right password is refused with the same message and status as a wrong one, for business roles and for the super admin (no challenge is issued, also when the lock lands during password verification); failures during the lock return `already_locked`, change neither `locked_until` nor the count; at `locked_until` exactly the account opens with a count of 0. | `test_lockout.py::test_locked_refusal_is_uniform`, `::test_lock_boundary`, `::test_lock_during_super_admin_login_gives_401`, `repository_contract.py::test_failure_while_locked_changes_nothing`, `::test_challenge_refused_while_locked` |
 | R7 | Ten parallel failures on a count of 0 give exactly one `locked_now`, four `counted` and five `already_locked`; the final count is 0 and `locked_until` is the one set by the locking call. | `test_sql_repository.py::test_concurrent_failures_lock_once`, `repository_contract.py::test_failures_in_sequence_lock_once` |
 | R8 | The TOTP secret is stored only encrypted (AES-GCM, bound to the user id); a ciphertext moved to another user, a tampered ciphertext or a wrong key does not decrypt; a missing key gives `AuthenticatorUnavailable` (503), never a session and never a crash at startup. | `tests/test_secretbox.py::test_round_trip_and_tamper`, `::test_other_user_cannot_decrypt`, `repository_contract.py::test_totp_secret_never_stored_in_clear`, `test_two_step.py::test_missing_key_is_unavailable` |
-| R9 | Every call of `login`, `verify_code` and `confirm_enrolment` writes exactly one sign-in event with the outcome listed in the event rule; an attempt on an unknown address stores no address and no typed text. | `test_lockout.py::test_every_attempt_writes_one_event` (parametrised over every outcome path of the three functions), `::test_unknown_account_stores_nothing_typed` |
+| R9 | Every call of `login`, `verify_code` and `confirm_enrolment` writes exactly one sign-in event with the outcome listed in the event rule, including the exits that raise `AuthenticatorUnavailable`; an attempt on an unknown address stores no address and no typed text. | `test_lockout.py::test_every_attempt_writes_one_event` (parametrised over every outcome path of the three functions), `::test_unknown_account_stores_nothing_typed` |
 | R10 | The sign-in log is readable only by an active super admin, newest first, `limit` bounded 1..500. | `test_service.py::test_list_sign_ins_requires_super_admin`, `::test_list_sign_ins_limit_bounds`, `app/tests/test_access.py` matrix rows |
-| R11 | An invitation is created whether or not the e-mail goes out; `delivery` is `sent`, `not_configured` or `failed`; a send exception never fails the request; `token` and `link` are returned only when not sent. | `test_service.py::test_invitation_delivery_states`, `test_http.py::test_invitation_hides_link_when_sent` |
+| R11 | An invitation is created whether or not the e-mail goes out; `delivery` is `sent`, `not_configured` or `failed`; neither a send exception nor a mailer-construction error (including malformed SMTP settings) fails the request; `token` and `link` are returned only when not sent. | `test_service.py::test_invitation_delivery_states`, `::test_mailer_construction_error_is_failed`, `kernel/tests/test_mail.py::test_malformed_settings_mean_not_configured`, `test_http.py::test_invitation_hides_link_when_sent` |
 | R12 | SMTP: STARTTLS by default, `SMTP_SSL` for `ssl`, no login without TLS (a user with `SMTP_TLS=none` means not configured); failure messages carry only the exception class. | `kernel/tests/test_mail.py::test_starttls_default`, `::test_ssl_mode`, `::test_no_credentials_without_tls`, `::test_failure_message_is_class_only` |
 | R13 | No password, code, TOTP secret, challenge token, session or invitation token, SMTP password or e-mail body appears in a log line, an error message or a validation error. | `test_service.py::test_secrets_never_logged` (extended), `test_http.py::test_errors_do_not_echo_secrets` (extended to code bodies), `kernel/tests/test_mail.py::test_secrets_never_logged` |
 | R14 | Responses that carry a challenge, an enrolment secret or a session are `Cache-Control: no-store`. | `test_http.py::test_sensitive_responses_are_not_cached` |
 | R15 | The reset command clears the authenticator, the count and the lock, deletes sessions and challenges, and logs `authenticator_reset`. | `app/tests/test_cli_reset_authenticator.py::test_reset_forces_reenrolment` |
-| R16 | Per-user serialisation: a reset and a code sign-in on the same account never leave a session behind the reset, whichever starts first; a lock committed before a session-opening operation stops the session; the session is inserted in the same transaction that consumes the challenge. | `test_sql_repository.py::test_reset_waits_for_code_sign_in`, `::test_code_sign_in_after_reset_fails`, `::test_lock_stops_password_session`, `repository_contract.py::test_session_and_challenge_change_together` |
+| R16 | Per-user serialisation: a reset and a code sign-in on the same account never leave a session behind the reset, whichever takes the row lock first (both orders forced with the row lock held by an uncommitted transaction); a lock committed before a session- or challenge-opening operation stops it; the session is inserted in the same transaction that consumes the challenge. | `test_sql_repository.py::test_code_sign_in_waits_for_reset`, `::test_reset_waits_for_uncommitted_code_sign_in`, `::test_lock_stops_password_session`, `::test_lock_stops_challenge`, `repository_contract.py::test_session_and_challenge_change_together` |
 | R17 | A code body of 1..256 characters is always a counted attempt when wrong; 257 characters or a non-string is a 422 and not counted. | `test_http.py::test_code_length_boundary` |
-| R18 | Done-when: an invitation e-mail is actually sent over SMTP, holds a working `/fr/invitation#<token>` link, the page is served, and the token from the e-mail creates an account that can sign in; the API response then holds no link. | `scripts/docker/smoke_pages.py` checks "invitation e-mail received", "invitation page served", "invitation accepted", "sign-in invited user" (CI `images` job); `ops_tests/test_smoke.py::test_invitation_link_comes_from_the_email` |
+| R18 | Done-when: an invitation e-mail is actually sent over SMTP, holds a link starting with the configured web address `/fr/invitation#`, that exact URL is served with the invitation page, and the token from the e-mail creates an account that can sign in; the API response then holds no link. | `scripts/docker/smoke_pages.py` checks "invitation e-mail received", "invitation page served", "invitation accepted", "sign-in invited user" (CI `images` job); `ops_tests/test_smoke.py::test_invitation_link_comes_from_the_email` |
 
 ## Work units
 
@@ -384,8 +389,8 @@ about 5 files; the two units above it say why.
     `ChallengeGrant(token: str, step: ChallengeStep, user_id: str, expires_at: AwareDatetime)`;
     `Enrolment(secret: str, otpauth_uri: str, account: str, issuer: str)`;
     `SignInOutcome = Literal["signed_in", "code_requested", "password_failed", "code_failed",
-    "unknown_account", "inactive_account", "refused_locked", "enrolled", "authenticator_reset",
-    "signed_out"]` written as one `Literal[...]` the web test can parse with a regex, like `Role`;
+    "unknown_account", "inactive_account", "refused_locked", "enrolled", "authenticator_unavailable",
+    "authenticator_reset", "signed_out"]` written as one `Literal[...]` the web test can parse with a regex, like `Role`;
     `SignInEvent(id: str, at: AwareDatetime, user_id: str | None, email: str | None,
     outcome: SignInOutcome, account_locked: bool = False)`;
     `InvitationDelivery = Literal["sent", "not_configured", "failed"]`;
@@ -467,8 +472,10 @@ about 5 files; the two units above it say why.
     `smtplib.SMTP(host, port, timeout=...)` then `starttls(context=ssl.create_default_context())` for
     `starttls`, or `smtplib.SMTP_SSL(..., context=...)` for `ssl`, plain for `none`;
     `login(user, password)` only when `user`; `send_message`; `quit` in `finally`. Any exception becomes
-    `MailFailed(type(exc).__name__)`. `default_mailer() -> Mailer | None`: `None` when `host` or
-    `from_address` is blank, or when `user` is set with `tls == "none"` (one `log.warning` naming the
+    `MailFailed(type(exc).__name__)`. `default_mailer() -> Mailer | None`: catches a
+    `pydantic.ValidationError` from `get_mail_settings()` (malformed value) and returns `None` with one
+    warning naming the field (`err["loc"]`) and never the value; `None` when `host` or `from_address`
+    is blank, or when `user` is set with `tls == "none"` (one `log.warning` naming the
     variables, never their values). `RecordingMailer(fail: bool = False)` keeping `.sent: list[tuple[str,
     str, str]]` and raising `MailFailed("RecordingMailer")` when `fail`. Kernel imports no module.
   - `conftest.py`: next to `:45-46`, `os.environ["SMTP_HOST"] = ""` and `os.environ["SMTP_USER"] = ""`
@@ -480,7 +487,10 @@ about 5 files; the two units above it say why.
   `::test_no_credentials_without_tls`, `::test_failure_message_is_class_only` (fake raises
   `SMTPRecipientsRefused` holding the recipient; `MailFailed` text is the class name only),
   `::test_header_injection_refused` (a `to` containing CR/LF raises `MailFailed`, nothing sent),
-  `::test_secrets_never_logged` (caplog DEBUG: password and body absent).
+  `::test_malformed_settings_mean_not_configured` (`SMTP_PORT=invalid`, also with a blank host:
+  `default_mailer()` is `None`, the warning names `port` and not the value),
+  `::test_secrets_never_logged` (caplog DEBUG: password and body absent; a malformed `SMTP_PASSWORD`-adjacent
+  setting never echoes the password).
 - **Done when:** `cd platform && pytest kernel/tests/test_mail.py -rs` is green and `lint-imports` passes.
 
 ### U2b: identity settings and documentation
@@ -535,7 +545,8 @@ about 5 files; the two units above it say why.
       else `counted`.
     - `open_password_session(session: SessionRecord, *, now) -> bool` (locked): user active and not
       locked (`locked_until` null or `<= now`) → insert the session, count 0, `True`; else `False`.
-    - `add_challenge(record) -> None` (locked): deletes the user's other challenges, inserts this one.
+    - `open_challenge(record, *, now) -> bool` (locked): user active and not locked → deletes the user's
+      other challenges, inserts this one, `True`; else changes nothing, `False`.
     - `get_challenge(token_hash) -> ChallengeRecord | None`.
     - `open_code_session(token_hash, *, user_id, step: int, now, session: SessionRecord) -> bool`
       (locked): requires the user active, not locked, enrolled, `totp_last_step` null or `< step`, and
@@ -556,7 +567,8 @@ about 5 files; the two units above it say why.
   `test_failures_in_sequence_lock_once` (calls 1-4 `counted`, 5 `locked_now`, 6-10 `already_locked`;
   count 0; `locked_until` from call 5), `test_failure_while_locked_changes_nothing` (a later
   `lock_until` passed while locked is ignored), `test_failure_after_lock_expiry_counts_from_zero`,
-  `test_password_session_refused_while_locked`, `test_challenge_is_single_use`,
+  `test_password_session_refused_while_locked`, `test_challenge_refused_while_locked`,
+  `test_challenge_is_single_use`,
   `test_challenge_expiry_boundary` (`now = expires_at` → `False`), `test_new_challenge_replaces_old`,
   `test_code_session_refuses_replayed_step`, `test_session_and_challenge_change_together` (after a
   refused `open_code_session` neither the session nor the challenge state changed; after an accepted
@@ -585,7 +597,9 @@ about 5 files; the two units above it say why.
     `SELECT ... FROM users WHERE id = :uid FOR UPDATE`, re-check the conditions in Python on that row and
     on the challenge row (`SELECT ... FROM sign_in_challenges WHERE token_hash = :h`), then the writes,
     all in that transaction (the session insert is a plain `insert(sessions)` on the same `conn`, not a
-    call to `add_session`). A missing user row makes `open_*` return `False`, `record_failed_sign_in`
+    call to `add_session`). `SqlRepository.__init__(engine=None, *, after_lock: Callable[[str], None] |
+    None = None)`: a test seam called with the operation name right after the `FOR UPDATE` returns
+    (default `None`, never set in production). A missing user row makes `open_*` return `False`, `record_failed_sign_in`
     return `counted` without writing, and `reset_authenticator` do nothing. `add_session` stays for
     compatibility.
   - Migration `identity_0003` (`down_revision = "identity_0002"`), frozen copy of the definitions:
@@ -593,15 +607,20 @@ about 5 files; the two units above it say why.
     `DELETE FROM identity.sessions s USING identity.users u WHERE s.user_id = u.id AND u.roles @>
     '["super_admin"]'::jsonb` (R2). Downgrade drops the tables and columns.
   - `test_migrations_all.py:42`: add `"sign_in_challenges", "sign_in_events"` to identity's set.
+  - `test_sql_repository.py:143`: the head assertion `{"identity": "identity_0002"}` becomes
+    `identity_0003`.
 - **Tests:** the inherited contract suite, plus (integration, PostgreSQL):
   `test_sql_repository.py::test_concurrent_failures_lock_once` (10 threads, same `now` and `lock_until`:
   results are exactly 1 `locked_now`, 4 `counted`, 5 `already_locked`; final count 0),
   `::test_concurrent_code_sessions_once` (two threads on one challenge: one `True`, one session row),
-  `::test_reset_waits_for_code_sign_in` (a second connection holds the user row lock in an open
-  transaction; `open_code_session` in a thread blocks; the holder runs the reset statements and commits;
-  the thread returns `False`; no session exists), `::test_code_sign_in_after_reset_fails` and the reverse
-  order (`open_code_session` commits, then `reset_authenticator`: no session remains),
-  `::test_lock_stops_password_session` (lock committed first → `open_password_session` returns `False`),
+  `::test_code_sign_in_waits_for_reset` (reset runs with an `after_lock` hook that blocks on an event, so
+  it holds the row lock uncommitted; `open_code_session` in a second thread blocks; release; the reset
+  commits, the sign-in returns `False`; no session exists),
+  `::test_reset_waits_for_uncommitted_code_sign_in` (the reverse: `open_code_session` holds the lock via
+  its `after_lock` hook; `reset_authenticator` in a second thread blocks; release; the sign-in commits its
+  session, then the reset deletes it; no session exists and the user is not enrolled),
+  `::test_lock_stops_password_session` and `::test_lock_stops_challenge` (lock committed first →
+  `open_password_session` / `open_challenge` return `False`),
   `::test_migration_drops_super_admin_sessions` (upgrade to `identity_0002`, insert a super-admin and a
   business session, upgrade to head: only the business session remains). Skipped locally without
   PostgreSQL, run in CI.
@@ -626,16 +645,18 @@ about 5 files; the two units above it say why.
     (`now < locked_until`) → verify the password anyway, `refused_locked`, refuse; wrong password →
     `_fail`: `already_locked` → `refused_locked`; else `password_failed` with `account_locked = (result ==
     "locked_now")`; refuse. Correct: rehash as today. Business role: `open_password_session`; `False` →
-    `refused_locked`, refuse; `True` → `signed_in`, return the grant. `super_admin`: `_totp_key()`;
+    `refused_locked`, refuse; `True` → `signed_in`, return the grant. `super_admin`: `_totp_key()`; on
+    `AuthenticatorUnavailable` write `authenticator_unavailable` and re-raise (no failure counted);
     enrolled → `code` challenge; not enrolled → `totp.new_secret()` encrypted with
-    `aad = b"identity.totp:" + user_id` on an `enrol` challenge; `code_requested`; return
-    `ChallengeGrant`. Every refusal is `NotAuthenticated(_BAD_CREDENTIALS)` (unchanged text).
+    `aad = b"identity.totp:" + user_id` on an `enrol` challenge; `open_challenge(record, now=now)`;
+    `False` (locked or deactivated meanwhile) → `refused_locked`, refuse with the uniform 401; `True` →
+    `code_requested`, return `ChallengeGrant`. Every refusal is `NotAuthenticated(_BAD_CREDENTIALS)` (unchanged text).
   - `verify_code(token, code, *, now, repo)`, one event per call: reject any `code` longer than
     `MAX_CODE_INPUT_LENGTH` as a failed attempt too (defensive; HTTP caps it). Challenge missing,
     expired or not `code` → `code_failed` with `user_id None`, `NotAuthenticated(_BAD_CODE)`
     ("Code invalide ou connexion expirée."). User inactive → `inactive_account`; locked →
-    `refused_locked`. Decrypt the user's secret; on `SecretUnreadable` write one `code_failed` event with
-    the user's id, log one warning without values, do not count a failure (the person did nothing
+    `refused_locked`. Decrypt the user's secret; on `SecretUnreadable` write one `authenticator_unavailable`
+    event with the user's id, log one warning without values, do not count a failure (the person did nothing
     wrong), and raise `AuthenticatorUnavailable`.
     `normalise` then `match(after_step=totp_last_step)`; a match → `open_code_session(..., session=new
     SessionRecord)`; `True` → `signed_in`, return the grant; no match or `False` → `_fail` →
@@ -652,8 +673,9 @@ about 5 files; the two units above it say why.
     account was enrolled, else `"not_enrolled"` (count and lock are cleared either way).
   - `list_sign_ins(requested_by, *, user_id, limit, repo)`: `NotAllowed` unless the requester is an active
     super admin; `InvalidInput` unless `1 <= limit <= MAX_SIGN_IN_LOG_LIMIT`.
-  - `invite`: after `repo.add_invitation`, `m = mailer()`; `None` → `not_configured`; else
-    `m.send(invitation.email, subject, body)` in `try/except Exception` → `sent` or `failed`
+  - `invite`: after `repo.add_invitation`, one `try/except Exception` around both `m = mailer()` and
+    `m.send(invitation.email, subject, body)`: `m is None` → `not_configured`; sent → `sent`; any
+    exception → `failed`
     (`log.warning("Invitation %s non envoyée: %s", invitation.id, type(exc).__name__)`, nothing else).
     Subject `"Invitation à la plateforme AFI / دعوة إلى منصة AFI"`; body: a short French paragraph, the
     link alone on its line, the expiry (`expires_at` ISO, UTC), then the same in Arabic. Returns
@@ -674,13 +696,15 @@ about 5 files; the two units above it say why.
     `test_new_challenge_replaces_old`, `test_enrolment_flow` (`login` → `enrol` → `enrolment()` gives a
     32-character base32 secret and a URI holding it → `confirm_enrolment` with a correct code → session;
     the next `login` gives a `code` challenge), `test_enrolment_rejects_wrong_code`,
-    `test_missing_key_is_unavailable` (super admin → `AuthenticatorUnavailable`; a business role still
-    signs in), `test_changed_key_is_unavailable`, `test_unenrolled_super_admin_session_is_refused`,
+    `test_missing_key_is_unavailable` (super admin → `AuthenticatorUnavailable` and one
+    `authenticator_unavailable` event; a business role still signs in), `test_changed_key_is_unavailable`, `test_unenrolled_super_admin_session_is_refused`,
     `test_business_role_unchanged`.
   - `test_lockout.py`: `test_fifth_failure_locks`, `test_four_failures_then_success_resets`,
     `test_wrong_codes_count` (3 wrong passwords + 2 wrong codes lock), `test_locked_refusal_is_uniform`
     (same exception type and message for unknown, wrong password, inactive, locked-with-right-password;
-    one argon2 verification each, counted by monkeypatch), `test_lock_boundary` (`locked_until - 1 µs`
+    one argon2 verification each, counted by monkeypatch), `test_lock_during_super_admin_login_gives_401`
+    (a repository wrapper locks the account between the password check and `open_challenge`: `login`
+    raises `NotAuthenticated`, no challenge exists, event `refused_locked`), `test_lock_boundary` (`locked_until - 1 µs`
     refused, exactly `locked_until` accepted, then 4 failures do not lock), `test_every_attempt_writes_one_event`
     (parametrised over every path of `login`, `verify_code`, `confirm_enrolment` listed in the event rule:
     event count grows by exactly 1 with the expected outcome and `account_locked` only on the locking
@@ -688,6 +712,7 @@ about 5 files; the two units above it say why.
   - `test_service.py`: `test_invitation_delivery_states` (`None` mailer → `not_configured`;
     `RecordingMailer` → `sent`, one message to the normalised address whose body holds the link and the
     expiry; `RecordingMailer(fail=True)` → `failed`, invitation still stored and redeemable),
+    `test_mailer_construction_error_is_failed` (`service.mailer` raising → `failed`, invitation stored),
     `test_list_sign_ins_requires_super_admin`, `test_list_sign_ins_limit_bounds` (0 and 501 refused, 1 and
     500 accepted); extend `test_secrets_never_logged` with a TOTP code, the base32 secret, the challenge
     token, the invitation link and token, and a failing `RecordingMailer`. Update existing tests that
@@ -759,7 +784,8 @@ about 5 files; the two units above it say why.
 - **Files:** `scripts/docker/smoke.sh`, `scripts/docker/smoke_pages.py`, `platform/ops_tests/test_smoke.py`
 - **Change:**
   - `smoke.sh` phase B (`:266-278`): add to `phase-b.env` a random `IDENTITY_TOTP_KEY` (urlsafe base64 of
-    32 random bytes), `SMTP_HOST=127.0.0.1`, `SMTP_PORT=2525`, `SMTP_TLS=none`,
+    32 random bytes), `IDENTITY_INVITE_URL=http://web:3000/fr/invitation` (the same base as
+    `smoke_pages.py:16` `WEB`; remove the `.env.example` line first), `SMTP_HOST=127.0.0.1`, `SMTP_PORT=2525`, `SMTP_TLS=none`,
     `SMTP_FROM=smoke@example.test` (after removing any `SMTP_*` line of `.env.example` with `grep -v`, as
     done for the super-admin lines); add the key to the forbidden log patterns (`:320-323`); add
     `"invitation": [fr["invitation"]["title"]]` to the config texts (`:280-301`); the PASS count at
@@ -774,9 +800,10 @@ about 5 files; the two units above it say why.
     `totp.hotp(totp.from_base32(secret), totp.step_of(now))` (import `modules.identity.totp` inside the
     function) → `afi_session`. Checks, in order (names are the PASS lines): "sign-in super admin";
     "invitation created" (201, `delivery == "sent"`, `token` and `link` null); "invitation e-mail
-    received" (one message to the invited address within 10 s, holding a URL whose path is
-    `/fr/invitation` and whose fragment is non-empty); "invitation page served" (`GET {WEB}/fr/invitation`
-    is 200 with `data-testid="invitation-page"` holding the title text); "invitation accepted" (the
+    received" (one message to the invited address within 10 s, holding a URL that starts with
+    `f"{WEB}/fr/invitation#"` and has a non-empty fragment); "invitation page served" (`GET` of **that
+    URL without its fragment**, `follow=False`, is 200 with `data-testid="invitation-page"` holding the
+    title text); "invitation accepted" (the
     fragment from the e-mail redeemed at `/auth/invitations/accept`); "sign-in invited user"; then the six
     existing page checks. Nothing printed holds a password, token, cookie, secret or the message body.
   - `ops_tests/test_smoke.py`: update `test_every_page_fetch_of_the_run_passes_follow_false` (`:348-371`)
@@ -784,8 +811,9 @@ about 5 files; the two units above it say why.
     body, 200 with `afi_session` for the code, `{"delivery": "sent", "token": null, "link": null}` for the
     invitation; fake `inbox`; web fetches now 5, all `follow=False`); add
     `test_invitation_link_comes_from_the_email` (the fake invitation response holds no token and the fake
-    inbox holds a link with fragment `abc`: the accept request body carries `abc`; with an empty inbox the
-    run fails at "invitation e-mail received"); `test_smoke_pages_prints_no_secret` must still pass.
+    inbox holds a link with fragment `abc`: the web fetch is that link's URL without fragment and the
+    accept request body carries `abc`; with an empty inbox, or a link on another host or port, the run
+    fails at "invitation e-mail received"); `test_smoke_pages_prints_no_secret` must still pass.
 - **Done when:** `bash -n scripts/docker/smoke.sh`, `cd platform && pytest ops_tests/test_smoke.py -rs`
   green; the full smoke is run by the dispatching session (`/dockerize-local`).
 
@@ -881,10 +909,13 @@ about 5 files; the two units above it say why.
   default link cannot reach. Tests are merged into one file.
 - **Change:** page (server component, public, no console shell, layout like sign-in) wrapping its content
   in `<main data-testid="invitation-page">` with the `invitation.title` heading (the smoke checks it).
-  Form (`"use client"`): exports a pure `tokenFromHash(hash: string): string | null` (drops a leading
-  `#`, returns the rest only if it matches `^[A-Za-z0-9_-]{20,200}$`); on mount reads
-  `tokenFromHash(window.location.hash)` into state, then `history.replaceState(null, "",
-  location.pathname + location.search)`; hidden `token`, `locale`; fields `display_name`, `password`,
+  Form (`"use client"`): exports pure `tokenFromHash(hash: string): string | null` (drops a leading
+  `#`, returns the rest only if it matches `^[A-Za-z0-9_-]{20,200}$`) and `nextToken(current: string |
+  null, hash: string): string | null` (returns `current` when it is set, else `tokenFromHash(hash)`).
+  The mount effect is idempotent, because React Strict Mode runs effects twice in development:
+  `setToken(prev => nextToken(prev, window.location.hash))`, and only when the parsed hash gave a token
+  does it call `history.replaceState(null, "", location.pathname + location.search)`; a second run with
+  the hash already removed keeps the token; hidden `token`, `locale`; fields `display_name`, `password`,
   `password_confirm` (`autoComplete="new-password"`); without a token shows `invitation.missingToken` and
   disables submit. Action `accept(prev, form)`: empty token → `missingToken`; passwords differ →
   `mismatch`; `apiPost("/auth/invitations/accept", {token, display_name, password})`: 201 →
@@ -892,7 +923,8 @@ about 5 files; the two units above it say why.
   else `unavailable`. Never returns the token or password in state. `proxy.ts`: matcher gains
   `"/invitation"`; `lib/gate.ts` is not changed (it gates areas only).
 - **Tests:** `invitation.test.tsx`: `tokenFromHash` (`"#abc..."` valid, empty, `"#"`, too short, bad
-  characters, a second `#`); the action (mock `@/lib/api`): each status mapping, mismatch checked before
+  characters, a second `#`); `nextToken` run twice as Strict Mode does (first with the hash, then with an
+  empty hash) keeps the token, and never replaces a set token; the action (mock `@/lib/api`): each status mapping, mismatch checked before
   any call, request body has exactly three fields; static render fr/ar: fields, hidden inputs,
   `missingToken` on first render, the `data-testid`. `proxy.test.ts`: the matcher contains `/invitation`.
 - **Done when:** `cd web && npm test -- tests/invitation.test.tsx tests/proxy.test.ts` and
@@ -1104,3 +1136,33 @@ Round 1: Codex `gpt-6.1-sol`, effort `max`, read-only, on `d8248c4`.
 - **Raised and rejected:** none.
 - **Could not be checked:** PostgreSQL lock behaviour, SMTP delivery, browser and Docker flows (no
   implementation yet); they are covered by the integration tests, the smoke and browser QA named above.
+
+Round 2 (final): Codex `gpt-6.1-sol`, effort `max`, read-only, on `328b2c9`.
+
+- **Audit verdict:** SOUND WITH FIXES
+- **Red team verdict:** SOUND WITH FIXES
+- **Raised and fixed:**
+  - *The e-mailed destination was not tested* (audit major). Correct: the smoke fetched a hard-coded
+    page while the link kept port 3000 of the default. Phase B now sets `IDENTITY_INVITE_URL` to the web
+    address seen from the `api` container, requires the e-mailed link to start with it, and fetches that
+    exact URL (R18; the Docker-free test fails on a link to another host or port).
+  - *Reset waiting behind an uncommitted sign-in was not forced* (audit major). Correct: the reverse
+    order was sequential. `SqlRepository` gets an `after_lock` test seam; both orders now hold the row
+    lock in an uncommitted transaction while the other operation waits (R16).
+  - *Challenge creation missed the lockout re-check* (red team major). Correct. `add_challenge` became
+    `open_challenge(record, now) -> bool`, which refuses a locked or inactive account under the row lock;
+    `login` then answers the uniform 401 with `refused_locked` (R6, new service and repository tests).
+  - *Strict Mode's second effect run lost the invitation token* (red team major). Correct. The effect
+    only ever sets a token (`nextToken` keeps a set token) and clears the hash only after capturing one;
+    a unit test replays the double run.
+  - *SMTP configuration errors escaped the fallback* (red team major). Correct. `mailer()` and `send()`
+    share one `try` (→ `failed`), and `default_mailer()` turns a settings `ValidationError` into `None`
+    with a warning naming the field only (→ `not_configured`) (R11, two new tests).
+  - *Missing-key exits wrote no event* (both, minor). Correct. New outcome `authenticator_unavailable`,
+    written by `login` (key missing or malformed) and by `verify_code`/`confirm_enrolment` (secret does
+    not decrypt) before raising; W0's i18n test picks it up from the contract literal (R9).
+  - *The migration-head assertion at `test_sql_repository.py:143`* (audit minor). Correct: U3b now
+    updates `identity_0002` to `identity_0003` there.
+- **Raised and rejected:** none.
+- **Could not be checked:** as round 1. W1 (7 files) and W3 (6) stay over the touch budget, with the
+  reasons written in the units.
