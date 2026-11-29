@@ -145,8 +145,9 @@ def main(raw_dir, out_dir, today=None):
         r["awardee"] = aw.strip() if isinstance(aw, str) and aw.strip() else None
         r["amount_tnd"] = parse_amount(cell("amount"))
 
-        # Rules visible in AFI's own formulas: J120 = opening + 1 + 120 days;
-        # evaluation target = sent + 15 days; DG authorization when evaluation > 15 days
+        # Rule visible in AFI's own formula: J120 = opening + 1 + 120 days.
+        # The evaluation target and the DG flag are internal rules, active only after a person's validation (#62):
+        # this standalone script does not know the rule state, so it emits no flag (the platform importer does).
         op = r["opening"]
         r["j60"] = op + timedelta(days=61) if op else None
         r["j90"] = op + timedelta(days=91) if op else None
@@ -154,7 +155,7 @@ def main(raw_dir, out_dir, today=None):
         r["j120_minus_45"] = op + timedelta(days=76) if op else None
         se, er = r["sent_for_evaluation"], r["evaluation_report"]
         r["evaluation_days"] = ((er or today) - se).days if se else None
-        r["dg_authorization_needed"] = (r["evaluation_days"] > 15) if r["evaluation_days"] is not None else None
+        r["dg_authorization_needed"] = None
         r["_today"] = today
         r["status"] = status_of(r)
         del r["_today"]

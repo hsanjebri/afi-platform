@@ -13,7 +13,9 @@ from pathlib import Path
 
 import openpyxl
 
-from modules.proc_rules.contract import j120_milestones
+from modules.proc_rules.contract import internal_rule_days, j120_milestones
+
+DG_RULE = "dg_authorization_if_late_evaluation"
 
 SHEET = "آجال الصفقات"
 FIRST_ROW, LAST_ROW = 8, 58  # tender rows; summary block starts below
@@ -158,10 +160,12 @@ def main(raw_dir, out_dir, today=None):
     today = today or datetime.now()
     ws = openpyxl.load_workbook(Path(raw_dir) / "suivi_ao_2026.xlsx", data_only=True)[SHEET]
     rows = []
+    # the Director General threshold is an internal rule: it has a value only once a person validated it (#62)
+    dg_limit = internal_rule_days(DG_RULE)
     for r in _parse_rows(ws):
         # J-dates come from the offer_validity_j120 rule (opening + 121 days for J120, AFI's own
         # formula); the opening's time of day is kept.
-        # Evaluation target = sent + 15 days; DG authorization when evaluation > 15 days
+        # The evaluation target and the DG authorization flag come from internal rules read through proc_rules.
         op = r["opening"]
         if op:
             ms = j120_milestones(op).value
@@ -172,7 +176,8 @@ def main(raw_dir, out_dir, today=None):
                 r[k] = None
         se, er = r["sent_for_evaluation"], r["evaluation_report"]
         r["evaluation_days"] = ((er or today) - se).days if se else None
-        r["dg_authorization_needed"] = (r["evaluation_days"] > 15) if r["evaluation_days"] is not None else None
+        r["dg_authorization_needed"] = (
+            r["evaluation_days"] > dg_limit if r["evaluation_days"] is not None and dg_limit is not None else None)
         r["_today"] = today
         r["status"] = status_of(r)
         del r["_today"]
