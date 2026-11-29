@@ -336,6 +336,34 @@ class ModelSpec(BaseModel):
         return self
 
 
+ThresholdBasis = Literal["measured", "simulated"]
+MIN_THRESHOLD_ACCEPTED = 10  # a threshold rests on at least this many accepted answers
+SIMULATED_REPORT_PREFIX = "simulated:"
+_HEX64 = r"^[0-9a-f]{64}$"
+
+
+class DecisionThreshold(BaseModel):
+    """The confidence a decision must reach before a consumer acts on the model's choice, derived by code
+    from a benchmark report (never by a model). `value` is a probability: `p[choice] >= value` is accepted.
+    It is applicable only when it was `measured` live on this model configuration and this request."""
+
+    model_config = ConfigDict(extra="forbid", protected_namespaces=())
+
+    value: float = Field(gt=0.0, le=1.0)
+    model: str = Field(min_length=1)
+    model_fingerprint: str = Field(pattern=_HEX64)
+    request_fingerprint: str = Field(pattern=_HEX64)
+    basis: ThresholdBasis
+    report: str = Field(min_length=1)  # the benchmark report it came from
+    accepted: int = Field(ge=MIN_THRESHOLD_ACCEPTED)
+
+    @model_validator(mode="after")
+    def _measured_has_a_real_report(self):
+        if self.basis == "measured" and self.report.startswith(SIMULATED_REPORT_PREFIX):
+            raise ValueError("a measured threshold cannot cite a simulated report")
+        return self
+
+
 class InferenceError(RuntimeError):
     """Base class for inference failures."""
 

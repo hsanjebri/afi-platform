@@ -137,3 +137,7 @@ tasks:
   - {task: dalila.concept_decide, operation: decide, priority: live, model: ollama.chat, fallbacks: []}
   # off until a person enables a vision model above (every model of the chain is disabled)
   - {task: ocr.read_page, operation: read_image, priority: background, model: lunaroute.vision, fallbacks: [ollama.vision], max_attempts: 1}
+# Confidence thresholds of the decide tasks (#24), derived by code from benchmark reports. A block is applied
+# by a consumer only when basis is `measured` and both fingerprints still match; otherwise the consumer keeps
+# its own provisional constant. Empty until the benchmark has been run.
+thresholds: {}

@@ -26,6 +26,7 @@ from pydantic import (
 )
 
 from modules.inference.contract import (
+    DecisionThreshold,
     InferenceError,
     ModelClearance,
     ModelSpec,
@@ -54,7 +55,7 @@ PROVIDER_OPERATIONS: dict[Provider, frozenset[Operation]] = {
 # providers that may read an image: derived from the map above so the two can never disagree
 VISION_PROVIDERS: frozenset[str] = frozenset(p for p, ops in PROVIDER_OPERATIONS.items() if "read_image" in ops)
 REGISTRY_FILE = Path(__file__).with_name("registry.yaml")  # the shipped registry
-_TOP_KEYS = {"version", "models", "tasks"}
+_TOP_KEYS = {"version", "models", "tasks", "thresholds"}
 _EGRESS_MODEL = re.compile(EGRESS_MODEL_PATTERN)
 _EGRESS_TASK = re.compile(EGRESS_TASK_PATTERN)
 # request options a model may add to its chat bodies: a small allow-list, scalar values only
@@ -128,6 +129,7 @@ class _RawFile(BaseModel, extra="forbid"):
     version: int
     models: list[dict] = Field(min_length=1)
     tasks: list[dict] = Field(min_length=1)
+    thresholds: dict[str, dict] = Field(default_factory=dict)  # task name -> DecisionThreshold block
 
 
 def _describe(exc: ValidationError) -> str:
@@ -141,9 +143,24 @@ def _describe(exc: ValidationError) -> str:
 
 
 class Registry:
-    def __init__(self, tasks: dict[str, TaskSpec], models: dict[str, ModelEntry]):
+    def __init__(self, tasks: dict[str, TaskSpec], models: dict[str, ModelEntry],
+                 thresholds: dict[str, DecisionThreshold] | None = None):
         self._tasks = dict(tasks)
         self._models = dict(models)
+        self._thresholds = dict(thresholds or {})
+
+    def threshold(self, name: str) -> DecisionThreshold | None:
+        """The stored threshold block of a decide task, or None. Whether it applies is `thresholds.applicable`."""
+        self.task(name)  # UnknownTask
+        return self._thresholds.get(name)
+
+    def model_fingerprint(self, model_id: str) -> str:
+        """Changes whenever what a model answers could change: its provider, name, options or decide mode.
+        Prices, clearance and `enabled` are left out: they do not change an answer."""
+        m = self._models[model_id]
+        payload = {"id": m.id, "provider": m.provider, "name": m.name,
+                   "request_options": dict(m.request_options), "decide_mode": m.decide_mode}
+        return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
     def task(self, name: str) -> TaskSpec:
         try:
@@ -266,7 +283,27 @@ def load_registry(
             if len(dims) > 1:
                 raise RegistryError(f"task {t.task!r}: embed models disagree on dimensions")
         tasks[t.task] = TaskSpec(**t.model_dump())
-    return Registry(tasks, models)
+    return Registry(tasks, models, _load_thresholds(raw.thresholds, tasks, models))
+
+
+def _load_thresholds(blocks: dict[str, dict], tasks: dict[str, TaskSpec],
+                     models: dict[str, ModelEntry]) -> dict[str, DecisionThreshold]:
+    out: dict[str, DecisionThreshold] = {}
+    for name, block in blocks.items():
+        if name not in tasks:
+            raise RegistryError(f"threshold {name!r}: unknown task")
+        if tasks[name].operation != "decide":
+            raise RegistryError(f"threshold {name!r}: only a decide task has a threshold")
+        try:
+            t = DecisionThreshold.model_validate(block)
+        except ValidationError as exc:
+            raise RegistryError(f"threshold {name!r}: {_describe(exc)}") from None
+        if t.model not in (tasks[name].model, *tasks[name].fallbacks):
+            raise RegistryError(f"threshold {name!r}: model {t.model!r} is not in the task's chain")
+        if not models[t.model].spec.enabled:
+            raise RegistryError(f"threshold {name!r}: model {t.model!r} is disabled")
+        out[name] = t
+    return out
 
 
 
