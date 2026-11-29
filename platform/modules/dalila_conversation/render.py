@@ -14,6 +14,7 @@ def ranked_views(result: RankingResult) -> list[RankedLotView]:
         RankedLotView(
             rank=ranked.rank,
             lot_id=ranked.lot.lot_id,
+            lot_number=ranked.lot.lot_number,
             zone_code=ranked.lot.zone_code,
             zone_name_fr=ranked.lot.zone_name_fr,
             zone_name_ar=ranked.lot.zone_name_ar,

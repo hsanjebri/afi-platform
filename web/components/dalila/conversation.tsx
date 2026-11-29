@@ -49,6 +49,7 @@ export function Conversation({
   const [device, setDevice] = useState("");
   const [resuming, setResuming] = useState(false);
   const areaId = useId();
+  const freeTextId = useId();
   const [heard, setHeard] = useState("");
   const [spokenError, setSpokenError] = useState<"invalid" | "unavailable" | null>(null);
   const [speaking, setSpeaking] = useState(false);
@@ -160,12 +161,27 @@ export function Conversation({
             </p>
             <p className="reply-caption">{reply.model_written ? t("modelWritten") : t("codeWritten")}</p>
             <TagChips tags={reply.tags} t={t} />
+            {Number.isInteger(reply.requested_area) && (reply.requested_area as number) > 0 && (
+              <p className="dalila-requested-area" data-testid="dalila-requested-area">
+                {t("requestedArea", { area: String(reply.requested_area) })}
+              </p>
+            )}
             <RankedLots ranked={reply.ranked} candidates={reply.candidates} outcome={reply.outcome} t={t} locale={locale} />
             {reply.step === "area" && (
               <p className="field">
                 <label htmlFor={areaId}>{t("areaLabel")}</label>
                 <input id={areaId} name="text" placeholder={t("areaPlaceholder")} maxLength={TEXT_MAX} defaultValue={state.text} />
                 <span className="field-note">{t("areaNote")}</span>
+                <button type="submit" className="ack-submit" disabled={pending}>
+                  {t("send")}
+                </button>
+              </p>
+            )}
+            {(reply.step === "governorate" || reply.step === "zone") && (
+              <p className="field" data-testid="dalila-free-text">
+                <label htmlFor={freeTextId}>{t("freeTextLabel")}</label>
+                <input id={freeTextId} name="text" placeholder={t("freeTextPlaceholder")} maxLength={TEXT_MAX} defaultValue={state.text} />
+                <span className="field-note">{t("freeTextNote")}</span>
                 <button type="submit" className="ack-submit" disabled={pending}>
                   {t("send")}
                 </button>

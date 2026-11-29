@@ -88,6 +88,7 @@ def build_spec(language: str = "fr") -> AgentSpec:
             level=TOOL_LEVEL,
             effect="read",
             context_params=_CONTEXT_PARAMS,
+            opaque_fields=["ranked.lot.lot_number"],
         )],
         system_prompt=_system_prompt(language),
         max_redrafts=1,
