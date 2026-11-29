@@ -140,7 +140,7 @@ JURY_AR = "تريد الوكالة شراء 50 حاسوبا. ساعدني على
 def test_jury_sentence_needs_no_amount_and_suggests_preparation():
     from modules.proc_legal_assistant.parsing import parse
     for question, lang in ((JURY_FR, "fr"), (JURY_AR, "ar")):
-        assert parse(question, default_ports().normalize_article_key).amount is None  # 50 is a quantity
+        assert parse(question, make_ports()[0].normalize_article_key).amount is None  # 50 is a quantity
         answer = go(question, runner=ForbiddenRunner(), language=lang)
         assert answer.outcome == "needs_input" and answer.reason == "amount_missing"
         assert answer.suggest == "preparation" and answer.prompt and not answer.sentences
