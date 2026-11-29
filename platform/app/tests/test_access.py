@@ -191,7 +191,10 @@ def test_startup_proceeds_with_weak_password_when_super_admin_exists(monkeypatch
     get_identity_settings.cache_clear()
     with TestClient(app, base_url="https://testserver") as client:
         assert client.get("/health").status_code == 200
-        sign_in(client, "root@example.test", DEFAULT_PASSWORD)
+        # the super admin signs in with a code: enrol the seeded account, then password + code
+        admin = next(rec.user for rec in repo._users.values() if "super_admin" in rec.user.roles)
+        secret = enrol_super_admin(repo, admin)
+        sign_in_super_admin(client, "root@example.test", DEFAULT_PASSWORD, secret)
         assert client.get("/auth/me").json()["roles"] == ["super_admin"]
     assert sum("super_admin" in rec.user.roles for rec in repo._users.values()) == 1
 
