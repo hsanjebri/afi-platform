@@ -227,7 +227,7 @@ export type RassedDashboard = {
 
 // ---------------------------------------------------------------- query
 
-type RawParams = URLSearchParams | Record<string, string | string[] | undefined>;
+export type RawParams = URLSearchParams | Record<string, string | string[] | undefined>;
 
 export type DashboardQuery = { query: URLSearchParams; step: PlanGapStepKey; invalid: string[] };
 

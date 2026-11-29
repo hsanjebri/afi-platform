@@ -265,3 +265,9 @@ export function parsePhaseTwo(json: unknown): PhaseTwoCharts | null {
     throw error;
   }
 }
+
+/** The committee chart plan chosen in the page's search parameters; anything else is the optimised plan. */
+export function parseLoadPlan(value: string | string[] | undefined): LoadPlan {
+  const first = Array.isArray(value) ? value[0] : value;
+  return first === "current_practice" ? "current_practice" : "optimised";
+}

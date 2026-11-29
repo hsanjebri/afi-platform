@@ -757,7 +757,8 @@
           "validated": "Validées",
           "proposed": "Proposées"
         }
-      }
+      },
+      "loading": "Chargement de la phase 2…"
     }
   },
   "assistant": {
