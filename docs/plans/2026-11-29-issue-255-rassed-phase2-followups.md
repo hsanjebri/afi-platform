@@ -115,66 +115,118 @@ consistency tests are `platform/app/tests/test_access.py:72` (`test_policy_cover
 
 Expand, switch, contract, so every wave leaves the suite green:
 
-1. **Wave 1 adds** the safe shapes next to the old ones: per-contract shares and counts on the penalty chart,
-   and a kernel helper for the Tunis date.
-2. **Wave 2 switches** every consumer to them: the brief, the web, plus the solver-status fix.
+1. **Wave 1 adds** the safe shapes next to the old ones and the plumbing they need:
+   - per-contract shares and counts on the penalty chart;
+   - a kernel helper for the Tunis date;
+   - an `as_of` on the committee schedule request;
+   - the facts date passed through the synthesis risk path;
+   - the brief renderer for the new fields.
+2. **Wave 2 switches** every consumer to them: the brief, the web, the route test, and the solver-status fix.
 3. **Wave 3 removes** the money fields and lands the proof tests on the route.
 
 Rules this plan guarantees, each with the test that fails if it is broken:
 
-- **R1 No per-contract penalty money.** Three things are checked, for every role allowed to read the route.
-  Tests: `app/tests/test_phase_two_confidentiality.py::test_no_money_key_for_any_role`,
-  `::test_penalty_series_carries_no_contract_money`, `::test_building_phase_two_logs_no_money`,
-  `proc_drafts/tests/test_weekly_brief.py::test_fields_and_document_carry_no_contract_penalty_money`,
-  `::test_building_the_brief_logs_no_money`.
-  - **The penalty series** (`penalties` in the `/dashboard/rassed/phase-two` response) carries no money figure
-    of a single sample contract under any key or in any string: no contract value, payment, penalty due,
-    uncapped penalty or cap.
+- **R1 No per-contract penalty money.** Checked for every role allowed to read the route.
+  - **The penalty series** (`penalties` in the `/dashboard/rassed/phase-two` response) carries no money
+    figure of a single sample contract, under any key or embedded in any string: no contract value, payment,
+    penalty due, uncapped penalty or cap.
   - **The rest of the response, the weekly brief's stored fields and its Word document** carry no penalty
-    due, uncapped penalty or cap of a single contract.
-  - **No log record** emitted while building the response or the brief carries any of those contract figures.
-  - Allowed: the budget chart's portfolio TND totals and monthly cumulative lines, as ruled on #77. The residual
-    they leave is recorded under Risks.
+    due, uncapped penalty or cap of a single contract, as a value or inside a string.
+  - **No log record** emitted while building the response or the brief carries any of those figures.
+  - Allowed: the budget chart's portfolio TND totals and monthly cumulative lines, as ruled on #77. The
+    residual they leave is recorded under Risks.
+  - **How the tests prove it:**
+    - *Schema allowlist.* Every numeric leaf under `penalties` sits under a key in a closed allowlist:
+      `penalty_pct`, `uncapped_pct`, `cap_pct`, `days_late`, `contracts`, `late_contracts`,
+      `capped_contracts`, `not_computable`, and the integer params of `heading`. Any other numeric key fails.
+      Allowlisted share leaves are then excluded from the value comparison, so a share that happens to equal
+      an amount cannot cause a false failure.
+    - *String scan.* Every string leaf (including `flags`, `ref`, `state`, `assumption` and the heading
+      params), every log message and the Word text are scanned with a number extractor. The extractor
+      accepts digit runs with space, no-break space (U+00A0), narrow no-break space (U+202F), `.` and `,`
+      separators. It normalizes each run under both decimal-separator readings, and compares the result with
+      the forbidden set. That set is held as normalized `Decimal`s, so `9000`, `9000.00` and `9 000,000` match
+      alike.
+  - **Tests:**
+    - `app/tests/test_phase_two_confidentiality.py`: `::test_no_money_key_for_any_role`,
+      `::test_penalty_numbers_are_only_allowlisted_shares_and_counts`,
+      `::test_no_contract_money_in_any_value_or_string`, `::test_building_phase_two_logs_no_money`;
+    - `proc_drafts/tests/test_weekly_brief.py`: `::test_fields_and_document_carry_no_contract_penalty_money`,
+      `::test_building_the_brief_logs_no_money`;
+    - each walker has a **self-test**: it must flag a planted amount in a nested string such as
+      `"retard: 9 000,000 TND"` and in a bare Decimal.
 - **R2 No model on these paths.** Building the phase 2 response and the weekly brief makes no inference call.
-  Tests: `test_phase_two_confidentiality.py::test_phase_two_never_calls_a_model`,
-  `test_weekly_brief.py::test_brief_never_calls_a_model` (every public function of
-  `modules.inference.contract` replaced by one that raises).
-- **R3 Shares, computed once.** `*_pct = (amount / contract value × 100)` quantized to 0.01, `ROUND_HALF_UP`,
-  from the `proc_rules` figures carried by `PenaltyLine`; `capped` is copied from `PenaltyLine.capped`, never
-  derived by comparing percentages; no literal 5 %, `0.05` or `5/100` in `insights`, `proc_drafts/weekly.py`
-  or the web. A contract whose value is `None` or `<= 0` gets no bar and is counted in `not_computable`; no
-  division happens. Tests in `insights/tests/test_dashboard_penalty_exposure.py` (U1).
+  - The existing `except Exception` blocks would swallow a raising stub (`dashboard_phase2.py:78`,
+    `synthesis.py:115`). So the tests use a **recording spy**, not a stub that raises.
+  - The spy replaces every public function defined in `modules.inference.contract` (and in
+    `modules.inference.service`, if it exists) with one that appends to a list and then raises. Each test
+    asserts that the list is **empty**, whatever the response.
+  - A static companion test parses with `ast` every `.py` under `modules/insights`, `modules/proc_drafts` and
+    `modules/proc_execution`, tests excluded. It asserts that none imports `modules.inference`, `modules.agent`
+    or `modules.proc_assistant`. This catches a by-name import that the spy would miss.
+  - Tests: `test_phase_two_confidentiality.py::test_phase_two_never_calls_a_model`,
+    `::test_phase_two_modules_do_not_import_a_model_path`, `test_weekly_brief.py::test_brief_never_calls_a_model`.
+- **R3 Shares, computed once.**
+  - `*_pct = (amount / contract value × 100)`, quantized to 0.01 with `ROUND_HALF_UP`, from the `proc_rules`
+    figures carried by `PenaltyLine`.
+  - `capped` is copied from `PenaltyLine.capped`, never derived by comparing percentages.
+  - No literal 5 %, `0.05` or `5/100` appears in `insights`, `proc_drafts/weekly.py` or the web.
+  - A line whose contract value is `<= 0` gets no bar and is counted in `not_computable`; no division
+    happens. A missing or null value never reaches the chart: `proc_execution` rejects it at load
+    (`service.py:112`, `Decimal(str(c["amount_excl_vat"]))`).
+  - Tests in `insights/tests/test_dashboard_penalty_exposure.py` (U1).
 - **R4 Fail closed on the solver.** The committee load is `computed` only when `solver_status` is in
-  `proc_or.contract.SOLVED_STATUSES = frozenset({"OPTIMAL", "FEASIBLE"})`; any other value, including an
+  `proc_or.contract.SOLVED_STATUSES = frozenset({"OPTIMAL", "FEASIBLE"})`. Any other value, including an
   unexpected string, gives `(None, "unavailable")`. Test
   `insights/tests/test_dashboard_committee_load.py::test_unsolved_status_is_unavailable_not_zero` (U3).
 - **R5 No reassurance from missing risk.** The brief writes "Aucun lot critique." only when
   `critical_total == 0` and `uncomputed_total == 0`. Otherwise it writes the count of lots whose risk could
-  not be computed, or "—" when the count itself is missing. Tests in `test_documents.py` (U4).
+  not be computed, or "—" when a count is missing. Tests in `test_documents.py` (U9).
 - **R6 The week follows Tunis.** The brief's week is the Monday-to-Sunday week containing the Africa/Tunis
-  calendar date of the run instant. `AS_OF`, when set, only sets `fields["as_of"]` (the facts' date, stated in
-  the document); when unset, the facts' date is that Tunis date. Tests in `test_weekly_brief.py` and
-  `kernel/tests/test_clock.py` (U2, U4).
+  calendar date of the run instant. `AS_OF`, when set, only sets the facts date. Tests in
+  `test_weekly_brief.py` and `kernel/tests/test_clock.py` (U2, U4).
+- **R7 One facts date, everywhere.** The facts date of the brief is `F = settings.as_of or the Tunis date of
+  the run`. Every calculation behind the brief uses `F`, and `fields["as_of"] == F`:
+  - the risk batch in `synthesis._open_lots`;
+  - the committee schedule;
+  - the penalty and budget series;
+  - the J120 lists.
 
-**Penalty chart after the change** (per contract): `ref`, `state`, `days_late`, `penalty_pct`,
-`uncapped_pct`, `cap_pct`, `capped`, `flags`. Chart level: `contracts` (copied from `exposure.contracts`, the
-figure the heading already uses), `capped_contracts`, `not_computable`, labels and heading unchanged. The
-penalty chart carries no TND, not even the penalty total, as the #77 ruling says (shares plus counts). One
-late contract plus its share would also give back its penalty.
+  Before this change, `_open_lots` started from `as_of=None` (`synthesis.py:106`) and `load_committee` sent no
+  date (`dashboard_phase2.py:77`), so both fell back to `get_settings().today()`, the server date.
+  Tests:
+  - `proc_drafts/tests/test_dg_synthesis.py::test_build_fields_dates_the_risk_batch` (U7);
+  - `proc_or/tests/test_service.py::test_schedule_uses_the_request_date` (U8);
+  - `insights/tests/test_dashboard_committee_load.py::test_phase_two_passes_its_day_to_the_schedule` (U3);
+  - `test_weekly_brief.py::test_facts_date_reaches_every_builder` (U4).
 
-**Budget chart: unchanged.** Q1 was ruled Option A on 2026-11-29. The portfolio TND totals
-(`committed_total`, `paid_total`) and the monthly cumulative lines (`committed_cum`, `paid_cum`) stay as ruled
-on #77. The brief keeps `committed_total` and `paid_total`.
+**Penalty chart after the change.**
+- Per contract: `ref`, `state`, `days_late`, `penalty_pct`, `uncapped_pct`, `cap_pct`, `capped`, `flags`.
+- Chart level:
+  - `contracts`: every sample contract, copied from `exposure.contracts`, the figure the heading already uses;
+  - `late_contracts`: copied from `exposure.late_contracts`, `days_late > 0` (`proc_execution/service.py:209`);
+  - `capped_contracts` and `not_computable`;
+  - labels and heading unchanged.
+- The wording "en retard" is used only with `late_contracts`, never with `contracts`.
+- The penalty chart carries no TND, not even the penalty total, as the #77 ruling says (shares plus counts).
+
+**Budget chart: unchanged.** Q1 was ruled Option A on 2026-11-29. The portfolio TND totals (`committed_total`,
+`paid_total`) and the monthly cumulative lines (`committed_cum`, `paid_cum`) stay as ruled on #77. The brief
+keeps `committed_total` and `paid_total`.
 
 Rejected: a runtime key-scrubber middleware. It would hide a regression instead of failing a test, and key
-names do not catch renamed fields; the value-walk test does.
+names do not catch renamed fields; the allowlist and the string scan do.
 
 ## Work units
 
-Every unit runs its own tests with the venv provided by the dispatching session
-(`~/.cache/afi-venvs/issue-255-rassed-phase2-followups/bin/python -m pytest ...` from `platform/`; web with
-`npm test` / `npx vitest run <file>` from `web/`). No unit installs anything. Never run the full suite (memory);
-run the listed paths.
+- **Running tests.** Every unit runs its own tests with the venv provided by the dispatching session
+  (`~/.cache/afi-venvs/issue-255-rassed-phase2-followups/bin/python -m pytest ...` from `platform/`), and web
+  tests with `npx vitest run <file>` from `web/`.
+- **Restrictions.**
+  - No unit installs anything.
+  - Never run the full suite (memory); run the listed paths.
+  - Paths that include `test_store_sql.py` need PostgreSQL: set `DATABASE_URL` to `afi_issue255` on port 5460,
+    or deselect them with `-k "not store_sql"`.
 
 ### U1: insights, add shares and counts (expand)
 
@@ -185,115 +237,194 @@ run the listed paths.
 - **Change:**
   - `PenaltyBar`: add `penalty_pct: Decimal`, `uncapped_pct: Decimal`, `cap_pct: Decimal`. Keep `penalty`,
     `uncapped`, `cap` for now (U6 removes them).
-  - `PenaltyExposureChart`: add `contracts: int` (= `exposure.contracts`) and `not_computable: int`. Keep
-    `total` for now.
-  - `penalties_from`: a private `_pct(part: Decimal, whole: Decimal) -> Decimal` returning
-    `(part * 100 / whole).quantize(Decimal("0.01"), ROUND_HALF_UP)`. A line whose
-    `line.contract.amount_excl_vat` is `None` or `<= 0` gives no bar and increments `not_computable`.
-    `capped` stays `line.capped`. Heading logic unchanged. `budget_from` is not touched.
-- **Tests (fail before, pass after):**
-  - `test_dashboard_penalty_exposure.py::test_share_is_penalty_over_contract_value` (a contract of value V
-    with penalty p gives `penalty_pct == p*100/V` to 0.01),
-  - `::test_cap_share_comes_from_proc_rules_not_a_constant` (patch the line's `cap` to an arbitrary value;
-    `cap_pct` follows it),
-  - `::test_capped_flag_is_copied_not_derived_from_shares` (a line just below the cap whose two shares round
-    equal keeps `capped=False`),
-  - `::test_cap_boundary_days_49_50_51_shares` (reuse the existing day 49/50/51 fixtures: below, at, above the
-    cap; at and above `penalty_pct == cap_pct`),
-  - `::test_zero_value_contract_is_not_computable_no_division` and `::test_missing_value_is_not_computable`,
-  - `::test_contracts_count_copied_from_exposure`.
-- **Done when:** `pytest modules/insights/tests -q` green and `lint-imports` green.
+  - `PenaltyExposureChart`: add `contracts: int` (= `exposure.contracts`), `late_contracts: int`
+    (= `exposure.late_contracts`) and `not_computable: int`. Keep `total` for now.
+  - `penalties_from`:
+    - a private `_pct(part: Decimal, whole: Decimal) -> Decimal` returning
+      `(part * 100 / whole).quantize(Decimal("0.01"), ROUND_HALF_UP)`;
+    - a line whose `line.contract.amount_excl_vat <= 0` gives no bar and increments `not_computable`;
+    - `capped` stays `line.capped`; heading logic unchanged; `budget_from` is not touched.
+- **Tests (fail before, pass after).** Unit tests build `PenaltyLine` objects directly:
+  - `test_dashboard_penalty_exposure.py::test_share_is_penalty_over_contract_value`: value V with penalty p
+    gives `penalty_pct == p*100/V`, to 0.01.
+  - `::test_cap_share_comes_from_proc_rules_not_a_constant`: set the line's `cap` to an arbitrary value, and
+    `cap_pct` follows it.
+  - `::test_capped_flag_is_copied_not_derived_from_shares`: a line just below the cap, whose two shares round
+    equal, keeps `capped=False`.
+  - `::test_cap_boundary_days_49_50_51_shares`: reuse the existing day 49/50/51 fixtures (below, at and above
+    the cap); at and above the cap, `penalty_pct == cap_pct`.
+  - `::test_zero_value_contract_is_not_computable_no_division`.
+  - `::test_late_count_excludes_on_time_contracts`: a portfolio with one late and two on-time or in-progress
+    contracts gives `late_contracts == 1` and `contracts == 3`. An all-on-time portfolio gives
+    `late_contracts == 0`.
+- **Done when:** `pytest modules/insights/tests -q -k "not store_sql"` green and `lint-imports` green.
 
 ### U2: kernel, the Africa/Tunis date
 
 - **Module:** `platform/kernel`
 - **Depends on:** none
 - **Files:** `platform/kernel/clock.py` (new), `platform/kernel/tests/test_clock.py` (new)
-- **Change:** `TUNIS = ZoneInfo("Africa/Tunis")`; `def tunis_date(moment: datetime) -> date` returns
-  `moment.astimezone(TUNIS).date()` and raises `ValueError` on a naive datetime. No `AS_OF` involvement: this
-  is the wall clock. Do not refactor the existing private helpers in other modules.
-- **Tests:** `test_utc_2259_sunday_is_still_sunday_in_tunis` (`2030-07-07T22:59Z` → 2030-07-07),
-  `test_utc_2300_sunday_is_monday_in_tunis` (`2030-07-07T23:00Z` → 2030-07-08),
-  `test_naive_datetime_is_refused`, `test_as_of_does_not_change_the_tunis_date` (set `AS_OF` via
-  monkeypatched settings; result unchanged).
+- **Change:**
+  - `TUNIS = ZoneInfo("Africa/Tunis")`.
+  - `def tunis_date(moment: datetime) -> date` returns `moment.astimezone(TUNIS).date()`, and raises
+    `ValueError` on a naive datetime.
+  - No `AS_OF` involvement: this is the wall clock.
+  - Do not refactor the existing private helpers in other modules.
+- **Tests:**
+  - `test_utc_2259_sunday_is_still_sunday_in_tunis`: `2030-07-07T22:59Z` → 2030-07-07.
+  - `test_utc_2300_sunday_is_monday_in_tunis`: `2030-07-07T23:00Z` → 2030-07-08.
+  - `test_naive_datetime_is_refused`.
+  - `test_as_of_does_not_change_the_tunis_date`: set `AS_OF` through monkeypatched settings; the result is
+    unchanged.
 - **Done when:** `pytest kernel/tests/test_clock.py -q` green and `lint-imports` green.
 
-### U3: committee load fails closed on an unsolved schedule
+### U7: proc_drafts, the synthesis risk batch uses the given date
 
-- **Module:** `platform/modules/insights` (+ one constant in `platform/modules/proc_or`)
-- **Depends on:** U1 (same file `dashboard_phase2.py`)
-- **Files:** `platform/modules/proc_or/contract.py`, `platform/modules/insights/dashboard_phase2.py`,
+- **Module:** `platform/modules/proc_drafts`
+- **Depends on:** none
+- **Files:** `platform/modules/proc_drafts/synthesis.py`, `platform/modules/proc_drafts/tests/test_dg_synthesis.py`
+- **Change:**
+  - `_open_lots(or_contract, tenders, as_of: date)` starts from the given date instead of `None`
+    (`synthesis.py:96, 106`). `build_fields(as_of)` passes its `as_of` (`:189`).
+  - `dg_synthesis` already calls `build_fields(get_settings().today())`, so its behaviour is unchanged.
+- **Tests:**
+  - `test_dg_synthesis.py::test_build_fields_dates_the_risk_batch`: spy on
+    `or_contract.lot_risks_and_steps`; every chunk receives the date given to `build_fields`.
+  - `::test_risk_date_is_not_the_server_date`: settings `today()` differs from the given date, and the
+    spy still sees the given date.
+- **Done when:** `pytest modules/proc_drafts/tests/test_dg_synthesis.py -q` green, `lint-imports` green.
+
+### U8: proc_or, the schedule takes a date and names its solved statuses
+
+- **Module:** `platform/modules/proc_or`
+- **Depends on:** none
+- **Files:** `platform/modules/proc_or/contract.py`, `platform/modules/proc_or/service.py`,
+  `platform/modules/proc_or/tests/test_service.py`
+- **Change:**
+  - `ScheduleRequest.as_of: date | None = None`.
+  - `service.schedule` (`service.py:309-310`) builds its context with `build_context(req.settings,
+    as_of=req.as_of)`. `None` keeps today's behaviour.
+  - Add `SOLVED_STATUSES: frozenset[str] = frozenset({"OPTIMAL", "FEASIBLE"})` next to `ScheduleResult`.
+- **Tests:**
+  - `test_service.py::test_schedule_uses_the_request_date`: spy on `build_context`, or read `run_info.as_of`,
+    with settings `today()` set to another day.
+  - `::test_schedule_without_date_keeps_settings_today`.
+  - `::test_solved_statuses_are_optimal_and_feasible`.
+- **Done when:** `pytest modules/proc_or/tests -q` green, `lint-imports` green.
+
+### U9: proc_drafts, the brief renderer
+
+- **Module:** `platform/modules/proc_drafts`
+- **Depends on:** none. It renders field names fixed by this plan and builds its own field dicts in tests.
+- **Files:** `platform/modules/proc_drafts/documents.py`, `platform/modules/proc_drafts/tests/test_documents.py`
+- **Change** in `_weekly_brief`:
+  - Write "Aucun lot critique." only when `critical_total == 0 and uncomputed_total == 0`.
+  - When `uncomputed_total` is positive, write the `_dg_synthesis` line ("Risque non calculable (données
+    manquantes) : ..." with `_more`).
+  - When a count is `None` or missing, write "—", never a reassuring sentence.
+  - Penalties line, counts only: "Pénalités de retard (contrats d'exemple, simulé) : L contrat(s) en retard
+    sur N, dont M au plafond ; K non calculable(s)." Here L = `penalty_late_contracts`, N =
+    `penalty_contracts`, M = `penalty_capped_contracts`, K = `penalty_not_computable`, each through `_dash`.
+  - No `_money` call on the penalty line. The budget line (`documents.py:484-487`) is unchanged.
+- **Tests:**
+  - `test_documents.py::test_no_critical_lot_only_when_all_risks_computed`: `0/0` prints the sentence;
+    `0/1`, `0/3` and `None/0` do not.
+  - `::test_uncomputed_count_is_written`.
+  - `::test_missing_uncomputed_key_writes_dash`.
+  - `::test_penalty_line_has_counts_and_no_money`: L and N are distinct in the text, and no `_money`
+    formatting appears on that line.
+  - Update the existing `blank` variant at `:136`: with `critical_total=None`, the text must no longer contain
+    "Aucun lot critique.".
+- **Done when:** `pytest modules/proc_drafts/tests/test_documents.py -q` green.
+
+### U3: committee load fails closed and is dated
+
+- **Module:** `platform/modules/insights`
+- **Depends on:** U1 (same file `dashboard_phase2.py`), U8 (`ScheduleRequest.as_of`, `SOLVED_STATUSES`)
+- **Files:** `platform/modules/insights/dashboard_phase2.py`,
   `platform/modules/insights/tests/test_dashboard_committee_load.py`
-- **Change:** add `SOLVED_STATUSES: frozenset[str] = frozenset({"OPTIMAL", "FEASIBLE"})` next to
-  `ScheduleResult` in `proc_or/contract.py`. In `load_committee`, after the solve, if
-  `result.solver_status not in SOLVED_STATUSES`: `log.warning("committee load not computed: solver status
-  %s", result.solver_status)` and return `(None, "unavailable")`. `committee_load_from` is unchanged. No
-  change to web or brief (both already render `unavailable`).
-- **Tests:** `test_unsolved_status_is_unavailable_not_zero` parametrized over `INFEASIBLE`, `UNKNOWN`,
-  `MODEL_INVALID` and an unexpected string, each with a `session_load` of zero `used` (the shape the solver
-  returns); `test_feasible_status_is_computed`; `test_unsolved_status_reaches_phase_two_as_unavailable`
-  (through `rassed_phase_two`, `proc_or.schedule` patched: `committee_load is None`,
-  `committee_load_status == "unavailable"`).
-- **Done when:** `pytest modules/insights/tests modules/proc_or/tests -q` green, `lint-imports` green.
+- **Change:**
+  - `load_committee(include_risk: bool, as_of: date)` sends `ScheduleRequest(settings=settings, as_of=as_of)`.
+  - After the solve, if `result.solver_status not in proc_or.SOLVED_STATUSES`, it calls
+    `log.warning("committee load not computed: solver status %s", result.solver_status)` and returns
+    `(None, "unavailable")`.
+  - `rassed_phase_two` passes its `day` (`dashboard_phase2.py:220-224`).
+  - `committee_load_from` is unchanged. The web and the brief already render `unavailable`.
+- **Tests:**
+  - `test_unsolved_status_is_unavailable_not_zero`, parametrized over `INFEASIBLE`, `UNKNOWN`,
+    `MODEL_INVALID` and an unexpected string. Each case uses a `session_load` of zero `used`, the shape the
+    solver returns.
+  - `test_feasible_status_is_computed`.
+  - `test_unsolved_status_reaches_phase_two_as_unavailable`: through `rassed_phase_two`, with
+    `proc_or.schedule` patched.
+  - `test_phase_two_passes_its_day_to_the_schedule`: the patched `schedule` records `request.as_of == day`.
+  - Update the existing tests that call `load_committee(...)` with one argument.
+- **Done when:** `pytest modules/insights/tests -q -k "not store_sql"` green, `lint-imports` green.
 
-### U4: the weekly brief (Tunis week, uncomputed risks, no money)
+### U4: the weekly brief (Tunis week, one facts date, uncomputed risks, no money)
 
 - **Module:** `platform/modules/proc_drafts` (+ the job test in `platform/app/tests`)
-- **Depends on:** U1 (new chart fields), U2 (`kernel.clock`)
+- **Depends on:** U1 (new chart fields), U2 (`kernel.clock`), U7 (dated synthesis), U9 (renderer field
+  names)
 - **Files:** `platform/modules/proc_drafts/weekly.py`, `platform/modules/proc_drafts/contract.py`,
-  `platform/modules/proc_drafts/documents.py`, `platform/modules/proc_drafts/tests/test_weekly_brief.py`,
-  `platform/modules/proc_drafts/tests/test_documents.py`, `platform/app/tests/test_weekly_brief_job.py`
+  `platform/modules/proc_drafts/tests/test_weekly_brief.py`, `platform/app/tests/test_weekly_brief_job.py`
 - **Change:**
-  - `build_weekly_fields(as_of: date, week_of: date)`: the week bounds come from `week_of`; the facts
-    (`synthesis.build_fields`, `rassed_phase_two`) from `as_of`. Copy `uncomputed_total` and `uncomputed`
-    from `base`.
-  - Replace `penalty_total` by `penalty_contracts` (= `charts.penalties.contracts`) and
-    `penalty_not_computable`; keep `penalty_capped_contracts`. Keep `committed_total`, `paid_total` and
-    `budget_undated` unchanged (portfolio totals, ruled allowed).
-  - `weekly_brief`: `at = service._now(now)`; `week_of = clock.tunis_date(at)`;
-    `as_of = get_settings().as_of or week_of`. Add `uncomputed_total` to `DraftCalculation.output`.
-  - `contract.py` `REQUIRED_FIELDS["weekly_brief"]`: add `uncomputed_total`, `uncomputed`,
-    `penalty_contracts`, `penalty_not_computable`; remove `penalty_total`.
-  - `documents.py` `_weekly_brief`:
-    - write "Aucun lot critique." only when `critical_total == 0 and uncomputed_total == 0`;
-    - when `uncomputed_total` is positive, write the `_dg_synthesis` line ("Risque non calculable (données
-      manquantes) : ..." with `_more`);
-    - when a count is `None` or missing, write "—", never a reassuring sentence.
-    - Penalties line: counts only, e.g. "Pénalités de retard (contrats d'exemple, simulé) : N contrat(s) en
-      retard, dont M au plafond ; K non calculable(s)." No `_money` call remains on the penalty line.
-    - The budget line (`documents.py:484-487`) is unchanged.
-  - Test doubles: `World` in `test_weekly_brief.py` patches settings as `SimpleNamespace(as_of=AS_OF,
-    today=...)`, passes an explicit aware `now`, and its fake `base` gains `uncomputed_total`/`uncomputed`. The
-    job test pins the instant by monkeypatching `modules.proc_drafts.service._now` to a fixed aware Monday, so
-    it no longer depends on the real date.
+  - `build_weekly_fields(as_of: date, week_of: date)`:
+    - the week bounds come from `week_of`;
+    - the facts (`synthesis.build_fields(as_of)`, `rassed_phase_two(..., as_of=as_of)`) come from `as_of`;
+    - copy `uncomputed_total` and `uncomputed` from `base`.
+  - Replace `penalty_total` with `penalty_contracts` (= `charts.penalties.contracts`), `penalty_late_contracts`
+    (= `charts.penalties.late_contracts`) and `penalty_not_computable`; keep `penalty_capped_contracts`.
+    `committed_total`, `paid_total` and `budget_undated` stay unchanged.
+  - `weekly_brief`:
+    - `at = service._now(now)`; `week_of = clock.tunis_date(at)`;
+    - `as_of = get_settings().as_of or week_of`;
+    - add `uncomputed_total` to `DraftCalculation.output`.
+  - `contract.py` `REQUIRED_FIELDS["weekly_brief"]`: add `uncomputed_total`, `uncomputed`, `penalty_contracts`,
+    `penalty_late_contracts` and `penalty_not_computable`; remove `penalty_total`.
+  - Test doubles:
+    - `World` patches settings as `SimpleNamespace(as_of=AS_OF, today=...)` and passes an explicit aware `now`;
+    - its fake `base` gains `uncomputed_total` and `uncomputed`;
+    - it records the `as_of` passed to `synthesis.build_fields` and `rassed_phase_two`;
+    - the job test pins the instant by monkeypatching `modules.proc_drafts.service._now` to a fixed aware
+      Monday.
 - **Tests:**
-  - `test_weekly_brief.py`:
-    - `::test_pinned_as_of_does_not_freeze_the_week`: AS_OF pinned, runs on two consecutive Mondays give two
-      different `week_start` and targets, and `fields["as_of"]` stays the pinned date.
-    - `::test_week_is_the_tunis_date_not_utc`: `now = 2030-07-07T23:30Z` gives `week_start == 2030-07-08`;
-      `now = 2030-07-07T22:30Z` gives `2030-07-01`.
-    - `::test_as_of_unset_uses_the_tunis_date_for_facts`.
-    - `::test_uncomputed_risks_are_copied`.
-    - `::test_fields_and_document_carry_no_contract_penalty_money`:
-      - a value walk over the fields and the `build_docx` text;
-      - the forbidden values are every non-zero per-contract `penalty`, `uncapped` and `cap` of the sample
-        contracts, read in the test from `proc_execution.contract.penalty_lines`;
-      - contract values and payments are not forbidden here, because the portfolio budget totals may equal
-        them when only one contract counts;
-      - there is no `penalty_total` key.
-    - `::test_building_the_brief_logs_no_money` (`caplog` at DEBUG).
-    - `::test_brief_never_calls_a_model`.
-  - `test_documents.py`:
-    - `::test_no_critical_lot_only_when_all_risks_computed`: `0/0` prints the sentence; `0/1`, `0/3` and
-      `None/0` do not.
-    - `::test_uncomputed_count_is_written`.
-    - `::test_missing_uncomputed_key_writes_dash`.
-    - Update the existing `blank` variant at `:136`: with `critical_total=None` it must no longer contain "Aucun
-      lot critique.".
-  - `test_weekly_brief_job.py::test_job_creates_a_pending_draft` pinned to a fixed Monday.
-- **Done when:** `pytest modules/proc_drafts/tests app/tests/test_weekly_brief_job.py kernel/tests/test_clock.py
-  -q` green (`test_store_sql.py` needs the database: run it with `DATABASE_URL` pointing at `afi_issue255`),
-  `lint-imports` green.
+  - `test_weekly_brief.py::test_pinned_as_of_does_not_freeze_the_week`: with `AS_OF` pinned, runs on two
+    consecutive Mondays give two `week_start`s and two targets, and `fields["as_of"]` stays the pinned date.
+  - `::test_week_is_the_tunis_date_not_utc`: `now = 2030-07-07T23:30Z` gives `week_start == 2030-07-08`;
+    `22:30Z` gives `2030-07-01`.
+  - `::test_facts_date_reaches_every_builder`:
+    - with `AS_OF` unset and `now = 2030-07-07T23:30Z`, both builders receive 2030-07-08, and
+      `fields["as_of"] == "2030-07-08"`, while settings `today()` returns 2030-07-07;
+    - with `AS_OF` set, both receive `AS_OF`.
+  - `::test_uncomputed_risks_are_copied`.
+  - `::test_late_count_is_late_contracts_not_all_contracts`.
+  - `::test_fields_and_document_carry_no_contract_penalty_money`:
+    - the R1 string-scanning walker runs over the fields and the `build_docx` text;
+    - the forbidden set is every non-zero per-contract `penalty`, `uncapped` and `cap`, read in the test from
+      `proc_execution.contract.penalty_lines`;
+    - no `penalty_total` key remains;
+    - contract values and payments are not forbidden here, because the ruled portfolio budget totals may equal
+      them.
+  - `::test_building_the_brief_logs_no_money`: `caplog` at DEBUG, with the same scan over every message and
+    arg.
+  - `::test_brief_never_calls_a_model`: the R2 recording spy; its list is empty.
+  - `test_weekly_brief_job.py::test_job_creates_a_pending_draft`: pinned to a fixed Monday.
+- **Done when:** `pytest modules/proc_drafts/tests app/tests/test_weekly_brief_job.py -q -k "not store_sql"`
+  green, then `test_store_sql.py` against `afi_issue255`, then `lint-imports` green.
+
+### U10: the phase 2 route test asserts shares, not amounts
+
+- **Module:** `platform/app/tests`
+- **Depends on:** U1 (fields exist), U3 (committee behaviour)
+- **Files:** `platform/app/tests/test_api_rassed_phase2.py`
+- **Change:**
+  - Replace the per-contract `penalty`, `uncapped`, `cap` and penalty `total` assertions with `penalty_pct`,
+    `cap_pct`, `capped`, `contracts`, `late_contracts` and `not_computable`.
+  - Keep the budget total assertions.
+  - Add `test_unsolved_schedule_is_unavailable_through_the_route`: with `proc_or.schedule` patched to return
+    `UNKNOWN`, the route gives `committee_load` null and status `unavailable`.
+- **Done when:** `pytest app/tests/test_api_rassed_phase2.py app/tests/test_access.py -q` green.
 
 ### U5: web, draw shares and counts
 
@@ -303,93 +434,118 @@ run the listed paths.
   - `web/lib/rassed-phase-two.ts`
   - `web/components/rassed/penalty-chart.tsx`
   - `web/messages/fr.json`, `web/messages/ar.json`
-  - `web/tests/penalty-chart.test.tsx`, `web/tests/rassed-phase-two.test.ts`, `web/tests/phase-two-fixture.ts`,
-    `web/tests/phase-two-view.test.tsx` (only if the fixture change breaks it)
+  - `web/tests/penalty-chart.test.tsx`, `web/tests/rassed-phase-two.test.ts`, `web/tests/phase-two-fixture.ts`
+  - `web/tests/phase-two-view.test.tsx`, only if the fixture change breaks it
 - **Size note:** this is more than five files, but they are one mechanical switch. All of them share the type
   file, the fixture and the catalogues, so splitting would only serialize them.
 - **Change:**
-  - Types and the penalties parser read `penalty_pct`, `uncapped_pct`, `cap_pct`, `contracts` and
-    `not_computable`. They no longer require or read `penalty`, `uncapped`, `cap` or the penalty `total`, and
-    stay strict on the new fields.
-  - The penalty chart's y axis is "% de la valeur du contrat". The cap mark sits at `cap_pct` from the payload,
-    never at a client constant. Replace `penalties.total` with a counts note ("{contracts} contrats en
-    retard ; {not_computable} non calculables"), and replace `unitNote` and the column labels, in fr and ar.
-  - The budget chart, its parser and its messages are unchanged.
-  - Sample badges unchanged.
+  - Types and the penalties parser read `penalty_pct`, `uncapped_pct`, `cap_pct`, `contracts`,
+    `late_contracts` and `not_computable`. They no longer require or read `penalty`, `uncapped`, `cap` or the
+    penalty `total`, and they stay strict on the new fields.
+  - The y axis is "% de la valeur du contrat", scaled to the maximum share (never a fixed 100).
+  - The cap mark sits at `cap_pct` from the payload, never at a client constant.
+  - Replace `penalties.total` with a counts note in fr and ar: "{late_contracts} en retard sur {contracts}
+    contrats d'exemple ; {not_computable} non calculables". Also replace `unitNote` and the column labels.
+  - The budget chart, its parser and its messages are unchanged; so are the sample badges.
 - **Tests:**
   - `penalty-chart.test.tsx`:
-    - `::draws shares and the cap mark from the payload` (a fixture with `cap_pct` not equal to 5 puts the mark there),
-    - `::shows no TND amount` (the penalty chart's rendered text has no "TND"),
+    - `::draws shares and the cap mark from the payload`: a fixture with `cap_pct` not equal to 5 puts the mark
+      there;
+    - `::shows no TND amount`: the penalty chart's rendered text has no "TND";
+    - `::late count is not the contract count`;
     - `::counts not computable contracts`.
-  - `rassed-phase-two.test.ts`: `::parser accepts penalties without money fields`,
+  - `rassed-phase-two.test.ts`: `::parser accepts penalties without money fields` and
     `::parser rejects a bar without penalty_pct`.
-  - `budget-chart.test.tsx` and `dashboard-messages.test.ts` stay green unchanged (regression only).
-- **Done when:** `npx vitest run` on the listed test files, and `npm run typecheck` (or the repo's `tsc`
-  script), green in `web/`.
+  - `budget-chart.test.tsx` and `dashboard-messages.test.ts` must stay green unchanged, as regression checks.
+- **Done when:** `npx vitest run` on the listed test files and the repo's typecheck script are green in
+  `web/`.
 
 ### U6: insights, remove the money and prove it (contract)
 
 - **Module:** `platform/modules/insights` + `platform/app/tests`
-- **Depends on:** U1, U3 (same `dashboard_phase2.py`), U4 (brief no longer reads money), U5 (web no longer
-  requires money)
+- **Depends on:**
+  - U1 and U3 (same `dashboard_phase2.py`);
+  - U4 (the brief no longer reads money);
+  - U5 (the web no longer requires money);
+  - U10 (the route test no longer asserts money).
 - **Files:**
   - `platform/modules/insights/contract.py`, `platform/modules/insights/dashboard_phase2.py`
-  - `platform/modules/insights/tests/test_dashboard_penalty_exposure.py`,
-    `platform/modules/insights/tests/test_dashboard_phase_two.py`
-  - `platform/app/tests/test_api_rassed_phase2.py`, `platform/app/tests/test_phase_two_confidentiality.py` (new)
+  - `platform/modules/insights/tests/test_dashboard_penalty_exposure.py`
+  - `platform/app/tests/test_phase_two_confidentiality.py` (new)
 - **Change:**
-  - Delete `PenaltyBar.penalty`, `uncapped`, `cap` and `PenaltyExposureChart.total`. The budget models stay
-    unchanged.
-  - Remove the code that fills them, and every test assertion on them. `test_api_rassed_phase2.py` asserts
-    shares and counts instead of penalty amounts; its budget total assertions stay.
+  - Delete `PenaltyBar.penalty`, `uncapped`, `cap` and `PenaltyExposureChart.total`, and the code that fills
+    them. The budget models are unchanged.
+  - Remove the insights test assertions on the deleted fields. `test_dashboard_phase_two.py` needs no change:
+    U3 does not touch it, and it asserts no penalty money (verify, and stop to report if it does).
   - The new test file extends the phase 1 `CONFIDENTIAL_KEYS` check to the phase 2 response:
     - it declares `CONFIDENTIAL_KEYS` (the phase 1 set) plus `PER_CONTRACT_MONEY_KEYS`;
-    - it has its own recursive key walker and value walker;
+    - it holds its own key walker, numeric-leaf allowlist walker and string-scanning number extractor, as
+      described under R1;
     - it does not import from `test_api_rassed_dashboard.py`, which stays unchanged per the #77 ruling.
-- **Tests (new file, each parametrized over every READ_TENDERS role):**
-  - `test_no_money_key_for_any_role`: no key anywhere in the body is in `CONFIDENTIAL_KEYS ∪ {amount_excl_vat,
-    penalty, uncapped, cap, paid, remaining_to_pay, formula}`. Under `penalties`, the key `total` is absent too.
-    The budget keys `committed_total`, `paid_total`, `committed_cum` and `paid_cum` are allowed (ruled
-    portfolio totals).
-  - `test_penalty_series_carries_no_contract_money`:
-    - under `penalties`, every string or number leaf that parses as a Decimal is compared with every non-zero
-      contract value, payment, penalty, uncapped penalty and cap of the sample contracts;
-    - in the whole body, no leaf equals a non-zero per-contract penalty, uncapped penalty or cap;
-    - the values are computed in the test from `proc_execution.contract.penalty_lines` and `list_contracts`.
-  - `test_building_phase_two_logs_no_money`: `caplog` at DEBUG on the root logger during the request. No
-    record's formatted message or args contains a contract value, payment, penalty, uncapped penalty, cap, or
-    the response's budget totals.
-  - `test_phase_two_never_calls_a_model`: every public function defined in `modules.inference.contract` is
-    patched to raise, and the request still returns 200.
-  - On `0bc08ce` the first two fail, which proves the test is real.
-- **Done when:** `pytest modules/insights/tests app/tests/test_api_rassed_phase2.py
-  app/tests/test_phase_two_confidentiality.py app/tests/test_api_rassed_dashboard.py app/tests/test_access.py
-  -q` green, `lint-imports` green, plus the U4 and U5 test commands re-run green.
+- **Tests (new file, parametrized over every READ_TENDERS role):**
+  - `test_no_money_key_for_any_role`:
+    - no key anywhere is in `CONFIDENTIAL_KEYS ∪ {amount_excl_vat, penalty, uncapped, cap, paid,
+      remaining_to_pay, formula}`;
+    - under `penalties`, no key `total` either;
+    - the budget keys `committed_total`, `paid_total`, `committed_cum` and `paid_cum` are allowed.
+  - `test_penalty_numbers_are_only_allowlisted_shares_and_counts`.
+  - `test_no_contract_money_in_any_value_or_string`:
+    - under `penalties`: no contract value, payment, penalty, uncapped penalty or cap, as a non-allowlisted
+      value or inside any string;
+    - everywhere else: no per-contract penalty, uncapped penalty or cap;
+    - forbidden values come from `proc_execution.contract.penalty_lines` and `list_contracts` at test time.
+  - `test_walkers_flag_planted_money`: the self-tests from R1.
+  - `test_building_phase_two_logs_no_money`: `caplog` at DEBUG on the root logger during the request, with the
+    string scan over every record's message and args. It forbids contract values, payments, penalties,
+    uncapped penalties, caps and the response's budget totals.
+  - `test_phase_two_never_calls_a_model`: the R2 recording spy; the list is empty after the request.
+  - `test_phase_two_modules_do_not_import_a_model_path`: the R2 `ast` check.
+  - On `0bc08ce`, the key and value tests fail, which proves the tests are real.
+- **Done when:** these are green:
+  - `pytest modules/insights/tests app/tests/test_api_rassed_phase2.py app/tests/test_phase_two_confidentiality.py
+    app/tests/test_api_rassed_dashboard.py app/tests/test_access.py -q -k "not store_sql"`;
+  - `lint-imports`;
+  - the U4 and U5 commands, re-run.
 
 ## Dispatch waves
 
 | Wave | Units | Why these can run together |
 | --- | --- | --- |
-| 1 | U1, U2 | No dependency; `insights` vs `kernel`, no shared file. Additive only: old fields stay, the suite stays green |
-| 2 | U3, U4, U5 | U3 needs U1 (same `dashboard_phase2.py`); U4 needs U1's fields and U2's clock; U5 needs U1's fields. Files are disjoint: U3 = proc_or contract + insights dashboard + committee test; U4 = proc_drafts + job test; U5 = web |
-| 3 | U6 | Removes the money fields once no consumer reads them; touches `insights/contract.py`, `dashboard_phase2.py` (after U1, U3) and app tests (disjoint from U4's job test) |
+| 1 | U1, U2, U7, U8, U9 | No dependency between them. Files are disjoint: U1 is insights contract, dashboard and penalty test; U2 is kernel clock; U7 is proc_drafts synthesis and its test; U8 is proc_or contract, service and test; U9 is proc_drafts documents and its test. All changes are additive, and old fields stay. |
+| 2 | U3, U4, U5, U10 | U3 needs U1 and U8. U4 needs U1, U2, U7 and U9. U5 needs U1. U10 needs U1 and U3's behaviour, but only through a patched schedule. Files are disjoint: U3 is insights dashboard and committee test; U4 is proc_drafts weekly, contract, its test and the job test; U5 is web; U10 is the route test. |
+| 3 | U6 | Removes the money fields once no consumer reads them. Its files follow U1 and U3 and do not overlap any wave 2 file. |
+
+U10's new route test depends on U3's code. Running U10 alongside U3 is safe because U10's file is disjoint, and
+the gate runs after the whole wave. If the coordinator prefers strict ordering, move U10 to wave 3 next to U6:
+they share no file.
 
 ## Test strategy
 
-The spec is the #77 rulings and R1 to R6 above. Each rule has a named test that fails on `0bc08ce`:
+The spec is the #77 rulings and R1 to R7 above. Each rule has a named test that fails on `0bc08ce`:
 
-- R1: the value-walk test, because per-contract amounts are in the response today.
-- R4: the parametrized solver-status test, because `used=0` is reported as computed today.
-- R5: the `0/3` document test, because "Aucun lot critique." is printed today.
-- R6: the pinned-AS_OF test, because both Mondays get the same week today.
+| Rule | Test | Why it fails today |
+| --- | --- | --- |
+| R1 | The key and value tests | Per-contract amounts are in the response |
+| R2 | The spy and `ast` tests | Already true: they are regression guards |
+| R3 | The share tests | No share field exists |
+| R4 | The parametrized solver-status test | `used=0` is reported as computed |
+| R5 | The `0/3` document test | "Aucun lot critique." is printed |
+| R6 | The pinned-`AS_OF` test | Both Mondays get the same week |
+| R7 | The risk-batch, schedule-date and facts-date tests | `None` or no date reaches the builders |
 
-The value walk, not the key list, is the strong check, because it catches a renamed field. It reads the
-forbidden values from `proc_execution` at test time, so no amount is written into the test.
+The allowlist and the string scan, not the key list, are the strong checks. Each walker is tested against a
+planted amount, so a walker that silently matches nothing fails. Forbidden values are read from
+`proc_execution` at test time, so no amount is written into a test.
 
-All tests listed are in-memory (memory draft store, monkeypatched `list_tenders` and `proc_or.schedule`). The
-penalty and budget data come from the repository's labelled sample contracts, not AFI data. Only
-`proc_drafts/tests/test_store_sql.py` needs PostgreSQL (`afi_issue255` on port 5460). No test needs
-`data/rassed/clean`.
+**Data and database.**
+- The listed tests are in-memory: the memory draft store, with `list_tenders` and `proc_or.schedule`
+  monkeypatched.
+- Penalty and budget data come from the repository's labelled sample contracts, not AFI data. No test needs
+  `data/rassed/clean`.
+- Two test files need PostgreSQL: `modules/proc_drafts/tests/test_store_sql.py` and
+  `modules/insights/tests/test_store_sql.py` (`insights/tests/test_store_sql.py:17` creates migrated
+  temporary databases). Run them against `afi_issue255` on port 5460, or deselect them with
+  `-k "not store_sql"` in the per-unit commands.
 
 Commands, from `platform/` with the provided venv:
 
@@ -543,3 +699,25 @@ be visible, and no TND figure should show in the penalty chart. The budget chart
 - Refactoring the private Tunis helpers in other modules.
 - Narrowing the phase 2 route's access.
 - Sending the brief (BF18).
+
+## Design review
+
+Codex round 1, 2026-11-29 (`gpt-6.1-sol`, effort `max`).
+- Audit verdict: SOUND WITH FIXES.
+- Red team verdict: SOUND WITH FIXES.
+- Every finding was judged against the code at `0bc08ce`.
+
+| # | Raised by | Finding | Severity | Ruling | What changed |
+| --- | --- | --- | --- | --- | --- |
+| 1 | Audit, red team | The facts date stops at the facade. `_open_lots` starts with `as_of=None` (`synthesis.py:106`), and `load_committee` sends no date (`dashboard_phase2.py:77`). Both fall back to `get_settings().today()`, the server date. | major | Accepted (verified) | New rule R7. New U7 dates the synthesis risk batch. New U8 adds `ScheduleRequest.as_of`. U3 passes `day`. U4's `test_facts_date_reaches_every_builder` records the dates its doubles receive. |
+| 2 | Audit, red team | `exposure.contracts` counts every line, not only late ones (`proc_execution/service.py:209` has `late_contracts`). The "en retard" wording was wrong. | major | Accepted (verified) | Added `late_contracts` to the chart, the brief (`penalty_late_contracts`) and the web. "En retard" is used only with it. Tests are in U1, U4, U5 and U9. |
+| 3 | Audit, red team | A stub that raises can be swallowed by `except Exception` (`dashboard_phase2.py:78`, `synthesis.py:115`), so the no-model tests could pass on a violation. | major | Accepted, top priority | R2 now uses a recording spy whose list must be empty. An `ast` test forbids `modules.inference`, `modules.agent` and `modules.proc_assistant` imports in insights, proc_drafts and proc_execution, which also catches by-name imports. |
+| 4 | Audit, red team | The value walker only checks whole-Decimal leaves. Money embedded or formatted in a string (for example in `flags`) escapes, and a legitimate share can collide with an amount. | major | Accepted, top priority | R1 now uses a closed numeric-key allowlist under `penalties`, plus a number extractor on every string leaf, log message and the Word text (space, no-break space, narrow no-break space, `.` and `,` separators, both decimal readings). Allowlisted shares are excluded from the value comparison. Each walker gets a planted-amount self-test. |
+| 5 | Red team | A missing contract value never reaches `penalties_from`: `proc_execution` converts it at load (`service.py:112`). | major | Accepted (verified) | The missing-value test was dropped. R3 and the edge cases now say a value `<= 0` is not computable, and that a missing value is rejected at load. A broken sample file is out of scope. |
+| 6 | Audit | U4 (6 files) and U6 (6 files) exceed the touch target without saying so. | minor | Accepted | U4 was split into U4 (4 files) and U9 (the renderer, 2 files, wave 1). The route test moved from U6 to U10, leaving U6 with 4 files. U5 keeps its acknowledged mechanical size. |
+| 7 | Audit | `insights/tests/test_store_sql.py` also needs PostgreSQL, and the insights commands include it. | minor | Accepted (verified) | Per-unit commands use `-k "not store_sql"`. The test strategy names both SQL files and runs them against `afi_issue255`. |
+
+Rejected: none.
+
+Not re-audited: the new units U7, U8, U9 and U10 come from the fixes above. Their files are disjoint within each
+wave (see Dispatch waves).
