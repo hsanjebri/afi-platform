@@ -1,21 +1,95 @@
-.zone-map .tile-grid {
-  display: grid;
-  gap: 4px;
-  max-width: 28rem;
+.zone-map .map-frame {
+  max-width: 26rem;
   margin: 0.5rem 0;
 }
-.zone-map .tile {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  padding: 0.25rem;
-  border-radius: 4px;
-  font-size: 0.7rem;
-  background: rgba(23, 89, 139, calc(0.12 + var(--share, 0) * 0.55));
-  color: #1f1f1f;
+.zone-map .tunisia-map {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 34rem;
 }
-.zone-map .tile-count {
+.zone-map .gov.empty {
+  fill: #eef1f4;
+  stroke: #ffffff;
+  stroke-width: 0.8;
+}
+.zone-map .gov.tracked path {
+  fill: color-mix(in srgb, var(--afi-navy, #17598b) calc(22% + var(--share, 0) * 70%), #ffffff);
+  stroke: #ffffff;
+  stroke-width: 0.8;
+  transition: fill 160ms var(--ease-out, ease-out);
+}
+.zone-map .gov.tracked:hover path {
+  fill: var(--afi-blue, #0a6fa9);
+}
+.zone-map .gov-label {
+  pointer-events: none;
+  font-family: var(--font-ar, Tahoma, Arial, sans-serif);
+}
+.zone-map .gov-name {
+  font-size: 7.5px;
+  fill: #8a96a1;
+  paint-order: stroke;
+  stroke: #ffffff;
+  stroke-width: 2px;
+  stroke-linejoin: round;
+}
+.zone-map .gov-label.has-lots .gov-name {
+  font-size: 8.5px;
   font-weight: 700;
+  fill: var(--text, #1d2a36);
+}
+.zone-map .gov-count {
+  font-size: 9px;
+  font-weight: 700;
+  fill: var(--afi-navy-deep, #0f4268);
+  font-variant-numeric: tabular-nums;
+  paint-order: stroke;
+  stroke: #ffffff;
+  stroke-width: 2px;
+  stroke-linejoin: round;
+}
+.zone-map .gov-label.on-dark :is(.gov-name, .gov-count) {
+  fill: #ffffff;
+  stroke: none;
+}
+.zone-map .leader {
+  fill: none;
+  stroke: #9aa7b2;
+  stroke-width: 0.6;
+}
+.zone-map .map-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  margin-top: 0.35rem;
+  font-size: 0.75rem;
+  color: var(--text-muted, #566573);
+}
+.zone-map .map-legend .swatch {
+  width: 0.8rem;
+  height: 0.8rem;
+  border-radius: 2px;
+  background: #eef1f4;
+  border: 1px solid #d4dce3;
+}
+.zone-map .map-legend .ramp-label:first-of-type {
+  margin-inline-start: 0.75rem;
+}
+.zone-map .map-legend .ramp {
+  width: 4.5rem;
+  height: 0.6rem;
+  border-radius: 2px;
+  background: linear-gradient(to right, color-mix(in srgb, #17598b 22%, #fff), #17598b 92%);
+}
+.zone-map[data-dir="rtl"] .map-legend .ramp {
+  background: linear-gradient(to left, color-mix(in srgb, #17598b 22%, #fff), #17598b 92%);
+}
+.zone-map .map-source {
+  margin: 0.15rem 0 0;
+  font-size: 0.68rem;
+  color: #8a96a1;
 }
 .zone-map .unplaced h4 {
   margin: 0.5rem 0 0.1rem;

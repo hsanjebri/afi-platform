@@ -33,6 +33,7 @@ export const NOT_EVALUATED_REASONS = [
   "no_offer_amount",
   "no_confirmed_estimate",
   "estimate_shared",
+  "estimate_not_per_lot",
   "lot_unsuccessful",
   "no_planned_month",
   "rule_invalid",
@@ -45,6 +46,7 @@ export const INTEGRITY_FLAGS = [
   "category_from_title",
   "estimate_basis_to_confirm",
   "amount_basis_to_confirm",
+  "offer_count_to_confirm",
 ] as const;
 
 export const REGISTERS = ["alerts", "integrity"] as const;

@@ -15,6 +15,8 @@ import { ApiUnavailable, apiGet } from "@/lib/api";
 import { parseDashboardQuery, type RassedDashboard as RassedDashboardData } from "@/lib/rassed-dashboard";
 
 import { AskDataForm } from "./ask-data-form";
+import { showsAskData } from "@/lib/rassed-ask";
+import { currentUser } from "@/lib/session";
 
 type Translate = (key: string, values?: Record<string, string | number>) => string;
 
@@ -30,6 +32,8 @@ export default async function RassedDashboard({ searchParams }: PageProps<"/[loc
   const raw = await searchParams;
   const { query, step, invalid } = parseDashboardQuery(raw);
 
+  const user = await currentUser();
+  const askData = showsAskData(user?.roles ?? []);
   let data: RassedDashboardData;
   try {
     data = await apiGet<RassedDashboardData>(`/dashboard/rassed?${query.toString()}`);
@@ -47,7 +51,7 @@ export default async function RassedDashboard({ searchParams }: PageProps<"/[loc
     <div className="dashboard" data-testid="rassed-dashboard">
       <FilterBar filters={data.filters} options={data.options} step={step} invalid={invalid} locale={locale} t={tCharts} />
       <Ledger summary={data.summary} locale={locale} t={tCharts} tDashboard={tDashboard} ariaLabel={t("areaHints.rassed")} />
-      <AskDataForm locale={locale} />
+      {askData && <AskDataForm locale={locale} />}
       <div className="dash-grid">
         <div className="tile tile-wide">
           <OfferTimeline

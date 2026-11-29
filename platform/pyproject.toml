@@ -106,6 +106,7 @@ modules = [
     "modules.dalila_widget",
     "modules.dalila_study",
     "modules.admin_console",
+    "modules.dalila_assistant",
 ]
 ignore_imports = ["modules.** -> modules.*.contract"]  # the one allowed door between modules
 

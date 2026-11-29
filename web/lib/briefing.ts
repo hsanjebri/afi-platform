@@ -3,6 +3,7 @@
  * gates, the question check, the error mapping and the reply view. Pure: lines, figures and labels come
  * from the API and are never parsed, sorted or computed here.
  */
+import { textToBlocks, type ReplyBlock } from "./reply-blocks";
 import type { Role } from "./roles";
 import { logicalOrder } from "@/lib/arabic-order";
 
@@ -156,29 +157,12 @@ export function synthesisError(status: number): SynthesisError {
   return "unavailable";
 }
 
-export interface Block {
-  type: "paragraph" | "item";
-  text: string;
-}
+export type Block = ReplyBlock;
 
 export type ReplyView =
   | { kind: "answer"; caption: "model" | "code"; blocks: Block[] }
   | { kind: "unavailable"; text: string }
   | { kind: "note"; text: string };
-
-const BULLET = "• ";
-
-/** Lines starting with a bullet become items, other non-empty lines paragraphs, in the order returned. */
-function toBlocks(text: string): Block[] {
-  const blocks: Block[] = [];
-  for (const raw of text.split("\n")) {
-    const line = raw.trim();
-    if (line === "") continue;
-    if (line.startsWith(BULLET)) blocks.push({ type: "item", text: line.slice(BULLET.length).trim() });
-    else blocks.push({ type: "paragraph", text: line });
-  }
-  return blocks;
-}
 
 /** What the screen shows for a reply: the unavailable rule (tool failure, empty text) is decided here. */
 export function replyView(reply: BriefingReply): ReplyView {
@@ -189,7 +173,7 @@ export function replyView(reply: BriefingReply): ReplyView {
   if (reply.outcome === "needs_input" || reply.outcome === "out_of_scope" || reply.outcome === "refused") {
     return { kind: "note", text: reply.text };
   }
-  return { kind: "answer", caption: reply.model_written ? "model" : "code", blocks: toBlocks(reply.text) };
+  return { kind: "answer", caption: reply.model_written ? "model" : "code", blocks: textToBlocks(reply.text) };
 }
 
 export function documentHref(id: number): string {

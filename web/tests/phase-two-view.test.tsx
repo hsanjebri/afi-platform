@@ -2,14 +2,13 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { PhaseTwoView } from "@/components/rassed/phase-two-view";
-import type { AppLocale } from "@/i18n/routing";
 import fr from "@/messages/fr.json";
 import { parseLoadPlan, type LoadPlan, type PhaseTwoCharts } from "@/lib/rassed-phase-two";
 
 import { charts } from "./phase-two-fixture";
 import { translatorFor } from "./phase-two-render";
 
-const render = (data: PhaseTwoCharts | null, plan: LoadPlan = "optimised", locale: AppLocale = "fr", current = {}) =>
+const render = (data: PhaseTwoCharts | null, plan: LoadPlan = "optimised", locale: "fr" | "ar" = "fr", current = {}) =>
   renderToStaticMarkup(<PhaseTwoView data={data} plan={plan} current={current} locale={locale} t={translatorFor(locale)} />);
 
 describe("phase 2 section", () => {

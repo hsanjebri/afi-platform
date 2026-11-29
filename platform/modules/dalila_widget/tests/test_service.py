@@ -59,21 +59,21 @@ def test_use_conversation_port_and_restore():
 
 
 @pytest.mark.parametrize("lang", ["fr", "ar", "en"])
-def test_legacy_prefix_per_language(lang):
-    service.use_conversation_port(SpyPort(language=lang))
+def test_legacy_prefix_per_language(lang, monkeypatch):
+    monkeypatch.setattr(service, "_default_port", lambda: SpyPort(language=lang))
     response = service.answer_legacy(LegacyChatRequest(question="q", lang=lang, session_id="s1"))
     assert response.answer == phrases.PROVISIONAL_PREFIX[lang] + "reponse"
     assert response.lang == lang and response.session_id == "s1" and response.success is True
 
 
-def test_legacy_no_prefix_when_not_provisional():
-    service.use_conversation_port(SpyPort(provisional=False))
+def test_legacy_no_prefix_when_not_provisional(monkeypatch):
+    monkeypatch.setattr(service, "_default_port", lambda: SpyPort(provisional=False))
     assert service.answer_legacy(LegacyChatRequest(question="q")).answer == "reponse"
 
 
-def test_legacy_lang_fallback():
+def test_legacy_lang_fallback(monkeypatch):
     spy = SpyPort()
-    service.use_conversation_port(spy)
+    monkeypatch.setattr(service, "_default_port", lambda: spy)
     service.answer_legacy(LegacyChatRequest(question="q", lang="de"))
     request = spy.requests[0]
     assert request.context.language == "fr" and request.channel == "legacy"

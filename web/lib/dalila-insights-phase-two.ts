@@ -8,7 +8,7 @@ import { formatPercent } from "@/lib/format";
  */
 
 /** The funnel steps in order (platform/modules/dalila_conversation/contract.py, `Step`). */
-export const JOURNEY_STEPS = ["governorate", "zone", "area", "ranked", "done"] as const;
+export const JOURNEY_STEPS = ["governorate", "sector", "zone", "area", "ranked", "done"] as const;
 export type JourneyStepCode = (typeof JOURNEY_STEPS)[number];
 /** The closed set of arrival channels (`Channel`); the screen never shows a raw string from a visitor. */
 export const CHANNELS = ["web", "widget", "mobile", "unknown"] as const;

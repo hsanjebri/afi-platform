@@ -5,59 +5,26 @@ import ast
 from datetime import datetime
 from pathlib import Path
 
-import pytest
-import yaml
-
-from kernel.config import get_settings
 from modules.proc_contracts import integrity as integrity_module
 from modules.proc_contracts import plan_matching as pm
 from modules.proc_contracts.adapters.memory import InMemoryRepository
-from modules.proc_contracts.contract import IntegrityRun, PlanItem, PlanLinkDecision
-from modules.proc_contracts.integrity import integrity_run
 from modules.proc_contracts.tests.helpers import AS_OF, lot
-
-INVENTED = {"works": {"min": 1000, "max": 5000}, "it_telecom_studies_and_supplies": {"min": 1000, "max": 5000},
-            "other_supplies_and_services": {"min": 1000, "max": 5000}, "other_studies": {"min": 1000, "max": 5000}}
-SPLIT, SINGLE, LOW = "integrity_split_purchase", "integrity_single_offer", "integrity_abnormally_low_offer"
-WORKS = "أشغال"                 # makes purchase_kind read "works"
-SUPERVISION = "مهمة إدارة"      # makes purchase_kind read "supervision"
-SIMILAR = [f"{WORKS} alpha bravo charlie {i}" for i in (1, 2, 3)]
-FAR = [f"{WORKS} abcd efgh ijkl mnop", f"{WORKS} qqqqqqqq rrrrrr ssss tttt uuuu vvvv wwww"]
-
-
-@pytest.fixture(autouse=True)
-def invented_thresholds(tmp_path, monkeypatch):
-    data = yaml.safe_load(get_settings().rules_path.read_text(encoding="utf-8"))
-    data["simplified_procedure_thresholds"]["categories"] = INVENTED
-    path = tmp_path / "rules.yaml"
-    path.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
-    monkeypatch.setenv("RASSED_RULES_FILE", str(path))
-    get_settings.cache_clear()
-    yield
-    monkeypatch.undo()
-    get_settings.cache_clear()
-
-
-def line(n, obj, kdt=0.4, kind="consultation", month="2026-03"):
-    return PlanItem(id=f"{kind}-{n}", n=n, kind=kind, object=obj, estimated_cost_kdt=kdt,
-                    planned={"launch": month} if month else {})
-
-
-def run(lots=(), plan=(), links=()) -> tuple[IntegrityRun, InMemoryRepository]:
-    repo = InMemoryRepository(list(lots), list(plan))
-    for n, plan_n in links:
-        repo.add_plan_link(PlanLinkDecision(n=n, plan_n=plan_n, decided_by="tester", decided_at=datetime(2026, 1, 1)))
-    return integrity_run(AS_OF, repo), repo
-
-
-def cov(result, rule_id):
-    return next(c for c in result.coverage if c.rule_id == rule_id)
-
-
-def tender(n, status="signed", amount=None, obj="synthetic purchase", index=None, **kw):
-    amount_tnd = None if amount is None else float(amount)
-    return lot(n, status, lot_index=index, opening=-100, nature="ordinary", amount_tnd=amount_tnd, object=obj,
-               awardee=f"Invented Awardee {n}", **kw)
+from modules.proc_contracts.tests.integrity_helpers import (  # noqa: F401
+    FAR,
+    LOW,
+    LOW_PLAN,
+    SIMILAR,
+    SINGLE,
+    SPLIT,
+    SUPERVISION,
+    WORKS,
+    bid_on,
+    cov,
+    invented_thresholds,
+    line,
+    run,
+    tender,
+)
 
 
 # ---- split purchase ----------------------------------------------------------------------------------------
@@ -112,30 +79,17 @@ def test_every_opened_lot_is_counted_offer_count_unknown():
 
 
 # ---- abnormally low offer ----------------------------------------------------------------------------------
-LOW_PLAN = [line(1, "plan line one", kdt=100, kind="tender")]     # estimate 100000 TND
-
-
-def test_confirmed_link_and_signed_lots_below_ratio_give_one_alert():
-    lots = [tender(7, amount=30000, index=1), tender(7, "approved_waiting_signature", amount=49999.99, index=2)]
-    result, _ = run(lots=lots, plan=LOW_PLAN, links=[(7, 1)])
-    [alert] = result.alerts
-    assert alert.milestone == "integrity_low_offer" and alert.lot_id == "7.1" and alert.lot_label == "AO 7, lot 1"
-    assert alert.evidence.offer_source == "contract_amount" and alert.evidence.estimate == "100000"
-    assert (alert.evidence.threshold_value, alert.evidence.compared_value) == ("80000", "79999.99")
-    assert "amount_basis_to_confirm" in alert.flags and "to_confirm" in alert.flags
-    assert cov(result, LOW).signals == 1
-
-
 def test_exactly_at_the_ratio_gives_none():
-    result, _ = run(lots=[tender(7, amount=80000)], plan=LOW_PLAN, links=[(7, 1)])
-    assert result.alerts == [] and cov(result, LOW).evaluated == 1
+    result, _ = run(lots=[tender(7)], plan=LOW_PLAN, links=[(7, 1)], bids=[bid_on("7", 80000)])
+    assert [a for a in result.alerts if a.milestone == "integrity_low_offer"] == []
+    assert cov(result, LOW).evaluated == 1
 
 
 def test_low_offer_reasons():
     plan = [line(n, f"plan line {n}", kdt=100, kind="tender") for n in (1, 2, 3, 4, 5, 6)]
     lots = [
         tender(1, amount=10000),                              # link only proposed: no person decided
-        tender(2, amount=None),                               # confirmed, no amount
+        tender(2, amount=None),                               # confirmed, no offer amount
         tender(3, amount=10000), tender(4, amount=10000),     # both carry plan line 3
         tender(5, "unsuccessful", amount=None),               # confirmed, unsuccessful
         tender(6, "under_evaluation"),                        # confirmed, nothing signed yet
@@ -162,9 +116,17 @@ def test_proposed_link_gives_no_confirmed_estimate():
 
 
 def test_a_partial_sum_is_never_compared():
+    """Two lots, one signed amount: the signed amount is not compared, the estimate is not split between lots."""
     lots = [tender(7, amount=1000, index=1), tender(7, "unsuccessful", amount=None, index=2)]
     result, _ = run(lots=lots, plan=LOW_PLAN, links=[(7, 1)])
-    assert result.alerts == [] and cov(result, LOW).not_evaluated == {"lot_unsuccessful": 1}
+    assert result.alerts == []
+    assert cov(result, LOW).not_evaluated == {"estimate_not_per_lot": 2}
+
+
+def test_an_unsuccessful_single_lot_tender_is_not_compared():
+    result, _ = run(lots=[tender(7, "unsuccessful", amount=None)], plan=LOW_PLAN, links=[(7, 1)])
+    assert result.alerts == []
+    assert cov(result, LOW).not_evaluated == {"lot_unsuccessful": 1}
 
 
 # ---- privacy, coverage, determinism ------------------------------------------------------------------------
@@ -173,13 +135,13 @@ def fixture_world():
             line(5, "tender line five", kdt=None, kind="tender"), line(6, "tender line six", kdt=100, kind="tender")]
     lots = [tender(6, amount=1000, obj="Invented object six"), tender(11, "opened", obj="Invented object eleven"),
             tender(12, "opened", index=1), tender(12, "opened", index=2), lot(13, "not_launched")]
-    return lots, plan, [(6, 6)]
+    return lots, plan, [(6, 6)], [bid_on("6", 50000, "OFF-006")]
 
 
 def test_alerts_never_carry_object_or_awardee():
-    lots, plan, links = fixture_world()
-    result, _ = run(lots, plan, links)
-    assert len(result.alerts) == 2          # a split signal and a low offer: the test is not vacuous
+    lots, plan, links, bids = fixture_world()
+    result, _ = run(lots, plan, links, bids)
+    assert len(result.alerts) == 3          # a split, a single and a low offer: the test is not vacuous
     secrets = {x for x in [*(l.object for l in lots), *(l.awardee for l in lots), *(p.object for p in plan)] if x}
     dumped = result.model_dump(mode="json")
 
@@ -199,12 +161,13 @@ def test_alerts_never_carry_object_or_awardee():
 
 
 def test_coverage_counts_every_subject_passed_in():
-    lots, plan, links = fixture_world()
-    result, repo = run(lots, plan, links)
+    lots, plan, links, bids = fixture_world()
+    result, repo = run(lots, plan, links, bids)
     from modules.proc_contracts import service
     opened = sum(1 for x in lots if x.opening is not None)
-    tenders = len(service.match_plan(repo).tenders)
-    expected = {SPLIT: len(plan), SINGLE: opened, LOW: tenders}
+    matched = {t.n for t in service.match_plan(repo).tenders}
+    in_matched_tenders = sum(1 for x in lots if x.n in matched)     # one subject per lot, not per tender
+    expected = {SPLIT: len(plan), SINGLE: opened, LOW: in_matched_tenders}
     assert [c.rule_id for c in result.coverage] == [SPLIT, SINGLE, LOW]
     for c in result.coverage:
         assert c.evaluated + sum(c.not_evaluated.values()) == expected[c.rule_id]
@@ -213,9 +176,9 @@ def test_coverage_counts_every_subject_passed_in():
 
 
 def test_two_runs_give_equal_sorted_lists():
-    lots, plan, links = fixture_world()
-    first, _ = run(lots, plan, links)
-    second, _ = run(lots, plan, links)
+    lots, plan, links, bids = fixture_world()
+    first, _ = run(lots, plan, links, bids)
+    second, _ = run(lots, plan, links, bids)
     assert first == second
     keys = [(a.milestone, a.n, a.lot_id) for a in first.alerts]
     assert keys == sorted(keys)

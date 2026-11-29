@@ -27,7 +27,7 @@ ThresholdName = Literal["article_50_min", "article_50_max", "max_offers", "min_r
 OfferSource = Literal["contract_amount", "bids"]
 Reason = Literal["rule_inactive", "category_unknown", "no_estimate", "offer_count_unknown", "procedure_unknown",
                  "not_competitive", "no_offer_amount", "no_confirmed_estimate", "estimate_shared",
-                 "lot_unsuccessful", "no_planned_month", "rule_invalid"]
+                 "estimate_not_per_lot", "lot_unsuccessful", "no_planned_month", "rule_invalid"]
 
 
 class _Anonymous(BaseModel):
