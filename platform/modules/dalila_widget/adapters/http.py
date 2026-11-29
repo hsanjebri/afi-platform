@@ -12,14 +12,17 @@ import logging
 from collections.abc import Callable
 from typing import Any, Literal
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
-from pydantic import ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from modules.dalila_widget import contract
 from modules.dalila_widget.models import (
     AccessRefused,
+    IssuedKey,
+    KeyRefused,
+    SiteKey,
     ConversationRequest,
     LegacyChatRefusal,
     LegacyChatRequest,
@@ -153,3 +156,76 @@ async def legacy_chatbot(request: Request) -> JSONResponse:
 @router.options("/carte/chatbot")
 def legacy_chatbot_preflight(request: Request) -> Response:
     return _preflight(request)
+
+
+# ---- admin console: site keys (roles are enforced by app.access; `by` always comes from the session) -------------
+
+_KEY_STATUS = {
+    "unknown_key": 404, "already_revoked": 409, "origin_taken": 409, "audit_unavailable": 503,
+    "site_invalid": 422, "no_origin": 422, "too_many_origins": 422, "invalid_origin": 422,
+    "rate_limit_out_of_range": 422,
+}
+
+
+class _Body(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class IssueKeyIn(_Body):
+    site: str
+    allowed_origins: list[str] = Field(max_length=50)
+    rate_limit_per_minute: int | None = None
+
+
+class LegacyOriginOnlyIn(_Body):
+    enabled: bool
+    rate_limit_per_minute: int | None = None
+
+
+def _admin(request: Request) -> str:
+    user = getattr(request.state, "user", None)
+    if user is None:  # the global guard sets it on every non-public route
+        raise HTTPException(401, "Session requise.")
+    return user.id
+
+
+def _refused(refusal: KeyRefused) -> HTTPException:
+    return HTTPException(_KEY_STATUS.get(refusal.reason, 422), {"reason": refusal.reason})
+
+
+@router.get("/dalila/widget/keys", response_model=list[SiteKey])
+def list_keys() -> list[SiteKey]:
+    """The site keys as admins see them: never the key itself and never its hash."""
+    return contract.list_site_keys()
+
+
+@router.post("/dalila/widget/keys")
+def issue_key(body: IssueKeyIn, request: Request) -> JSONResponse:
+    """Issue a key. The full key is in this answer and nowhere else, ever again: `Cache-Control: no-store`."""
+    issued_by = _admin(request)
+    try:
+        issued: IssuedKey = contract.issue_site_key(site=body.site, allowed_origins=body.allowed_origins,
+                                                    issued_by=issued_by,
+                                                    rate_limit_per_minute=body.rate_limit_per_minute)
+    except KeyRefused as refusal:
+        raise _refused(refusal) from None
+    return JSONResponse(issued.model_dump(mode="json"), status_code=201, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/dalila/widget/keys/{key_id}/revoke", response_model=SiteKey)
+def revoke_key(key_id: str, request: Request) -> SiteKey:
+    revoked_by = _admin(request)
+    try:
+        return contract.revoke_site_key(key_id=key_id, revoked_by=revoked_by)
+    except KeyRefused as refusal:
+        raise _refused(refusal) from None
+
+
+@router.post("/dalila/widget/keys/{key_id}/legacy-origin-only", response_model=SiteKey)
+def set_legacy_origin_only(key_id: str, body: LegacyOriginOnlyIn, request: Request) -> SiteKey:
+    set_by = _admin(request)
+    try:
+        return contract.set_legacy_origin_only(key_id=key_id, enabled=body.enabled, set_by=set_by,
+                                               rate_limit_per_minute=body.rate_limit_per_minute)
+    except KeyRefused as refusal:
+        raise _refused(refusal) from None
