@@ -33,9 +33,11 @@ def zone_choices(governorate_id: int | None) -> list[ChoiceOption]:
     for group in grouping.groups:
         if group.key is None or group.lot_count == 0:
             continue
-        # `group_lots` exposes the French name only: the recorded name is shown as data, else a code-written label
-        options.append(_option(f"zone:{group.key}", group.zone_name_fr or f"Zone {group.key}",
-                               group.zone_name_fr or f"منطقة {group.key}", group.key))
+        # the recorded names are shown as data, each language falling back to the other, then to a code label
+        # (#219: the Arabic label is the Arabic name, so a derja speaker can say it)
+        fr = group.zone_name_fr or group.zone_name_ar or f"Zone {group.key}"
+        ar = group.zone_name_ar or group.zone_name_fr or f"منطقة {group.key}"
+        options.append(_option(f"zone:{group.key}", fr, ar, group.key))
     if options:
         options.append(_option(ANY_ZONE_KEY, "Toutes les zones", "كل المناطق", None))
     return options

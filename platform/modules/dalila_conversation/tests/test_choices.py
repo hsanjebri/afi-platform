@@ -63,3 +63,30 @@ def test_a_ranking_offers_its_lots_and_restart(world_used):
 def test_the_area_step_offers_only_the_restart(world_used):
     keys = [option.key for option in choices.choices_for(DialogueState(step="area", governorate_id=10))]
     assert keys == ["flow:restart"]
+
+
+# ---- Arabic zone names (#219) ----
+
+def _zones_world(*named):
+    from modules.dalila_conversation.tests.conversation_helpers import FakeReads, lot
+    from modules.dalila_data.contract import Zone
+    zones = [Zone(code=code, name_fr=fr, name_ar=ar, governorate_id=10, visible=True, sanitized=False,
+                  location_status="missing", has_outline=False) for code, fr, ar in named]
+    return FakeReads([lot(code * 10, code) for code, _, _ in named], zones)
+
+
+def test_the_arabic_label_is_the_arabic_name():
+    with using(_zones_world((12, "Sidi Salem", "سيدي سالم"))):
+        (zone, _any) = choices.zone_choices(10)
+    assert zone.labels == {"fr": "Sidi Salem", "ar": "سيدي سالم"}
+
+
+@pytest.mark.parametrize("fr,ar,labels", [
+    ("Sidi Salem", None, {"fr": "Sidi Salem", "ar": "Sidi Salem"}),     # no Arabic name: the French one
+    (None, "سيدي سالم", {"fr": "سيدي سالم", "ar": "سيدي سالم"}),         # no French name: the Arabic one
+    (None, None, {"fr": "Zone 12", "ar": "منطقة 12"}),                  # neither: the code label
+])
+def test_each_language_falls_back_to_the_other_then_to_the_code(fr, ar, labels):
+    with using(_zones_world((12, fr, ar))):
+        (zone, _any) = choices.zone_choices(10)
+    assert zone.labels == labels
