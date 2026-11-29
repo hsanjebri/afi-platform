@@ -6,7 +6,11 @@ apostrophes, hyphens and a few digits inside a word is refused.
 """
 from typing import Literal
 
-from modules.dalila_learning.contract import MAX_DIGIT_RUN, MAX_TERM_CHARS, MAX_TERM_WORDS
+from modules.dalila_learning.contract import (
+    MAX_DIGIT_RUN,
+    MAX_TERM_CHARS,
+    MAX_TERM_WORDS,
+)
 
 _APOSTROPHES = frozenset("'’")
 _ARABIC_INDIC = frozenset("٠١٢٣٤٥٦٧٨٩")

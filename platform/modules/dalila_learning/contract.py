@@ -7,7 +7,7 @@ the decisions reserved to a person (award, approval, signature, notification, pa
 rejection and undo is audited with its evidence.
 """
 from datetime import date, datetime
-from typing import Literal
+from typing import Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict
 
@@ -55,6 +55,58 @@ class CaptureResult(_Model):
     reason: CaptureReason
 
 
+class MappingScore(_Model):
+    """How much of the evaluation probe still maps as before."""
+    unchanged: int             # probe items whose mapping does not change
+    total: int
+    snapshot: tuple[tuple[str, ...], ...] = ()   # IRIs of the reference mapping, baseline only
+
+
+class MappingProbe(Protocol):
+    """The evaluator the night run requires: the Dalila evaluation set (#18) seen through the matcher."""
+
+    def baseline(self) -> MappingScore: ...
+
+    def score(self, snapshot: tuple[tuple[str, ...], ...], *, staged_run: str) -> MappingScore:
+        """Score with the staged synonyms of `staged_run` visible to the matcher, and to it alone."""
+        ...
+
+
+class ProbeUnavailable(Exception):
+    """The evaluator cannot run: the night defers and publishes nothing."""
+
+
+class ClaimLost(Exception):
+    """The night's claim was taken over by a newer run: nothing more is written."""
+
+
+class UnknownTerm(Exception):
+    """No published (or staged) synonym has this term."""
+
+
+class Decision(_Model):
+    id: int
+    kind: Literal["published", "rejected", "withdrawn"]
+    term: str
+    concept_iri: str
+    at: datetime
+    by: str
+    reason: str
+    conversations: int
+    dates: int
+    audited: bool
+
+
+class NightReport(_Model):
+    date: date
+    state: Literal["completed", "already_completed", "deferred"]
+    published: int
+    rejected: int
+    staged: int
+    deferred_reason: str | None = None
+    token: int | None = None
+
+
 def concept_for_zone(zone_code: int) -> str:
     """The IRI of the zone individual a `zone:<code>` button designates."""
     return ZONE_IRI_PREFIX + str(zone_code)
@@ -70,6 +122,25 @@ def capture(*, term_raw: str, concept_iri: str, conversation_id: str, typed: boo
     from modules.dalila_learning import service
     return service.capture(term_raw=term_raw, concept_iri=concept_iri, conversation_id=conversation_id,
                            typed=typed, now=now)
+
+
+def lookup(term: str, *, staged_run: str | None = None) -> list[str]:
+    """IRIs of the concepts a learned synonym gives this term (sorted); `staged_run` is for the night's probe only.
+
+    Never raises: a store failure gives no synonym.
+    """
+    from modules.dalila_learning import service
+    return service.lookup(term, staged_run=staged_run)
+
+
+def run_night(*, evaluator: MappingProbe, on_date: date | None = None, now: datetime | None = None) -> NightReport:
+    """Propose, check, stage, evaluate and publish the night's synonyms; safe to run twice.
+
+    The evaluator is required: without it nothing is published. Order of every call: flush the audit outbox, purge
+    expired evidence, then the date and claim checks.
+    """
+    from modules.dalila_learning import night
+    return night.run_night(evaluator=evaluator, on_date=on_date, now=now)
 
 
 def health() -> ModuleHealth:

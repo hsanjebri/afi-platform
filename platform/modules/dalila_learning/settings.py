@@ -12,7 +12,11 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from kernel.config import REPO_ROOT
 from modules.dalila_learning.contract import (
-    CONSISTENCY_DEN, CONSISTENCY_NUM, MAX_PUBLICATIONS_PER_NIGHT, MIN_CONVERSATIONS, MIN_DATES,
+    CONSISTENCY_DEN,
+    CONSISTENCY_NUM,
+    MAX_PUBLICATIONS_PER_NIGHT,
+    MIN_CONVERSATIONS,
+    MIN_DATES,
 )
 
 

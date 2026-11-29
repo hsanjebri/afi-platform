@@ -1,11 +1,17 @@
-"""dalila_learning implementation: capture now; candidates, the night run and undo are added by their own steps."""
+"""dalila_learning implementation: capture, lookup, health; the night run lives in `night.py`."""
 import logging
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from kernel.health import ModuleHealth
 from modules.dalila_learning import checks, store
-from modules.dalila_learning.contract import SCHEMA, TUNIS, ZONE_IRI_PREFIX, CaptureResult, Evidence
+from modules.dalila_learning.contract import (
+    SCHEMA,
+    TUNIS,
+    ZONE_IRI_PREFIX,
+    CaptureResult,
+    Evidence,
+)
 
 log = logging.getLogger("dalila_learning")
 
@@ -38,12 +44,21 @@ def capture(*, term_raw: str, concept_iri: str, conversation_id: str, typed: boo
         return CaptureResult(stored=False, reason="concept")
     seen = _tunis(now)
     try:
-        store.store().add_evidence(Evidence(term_normalized=term, concept_iri=concept_iri,
+        added = store.store().add_evidence(Evidence(term_normalized=term, concept_iri=concept_iri,
                                             conversation_id=conversation_id, typed_date=seen.date(), seen_at=seen))
     except Exception as exc:  # class name only: a store message can carry connection details
         log.warning("capture store failed: %s", type(exc).__name__)
         return CaptureResult(stored=False, reason="store_unavailable")
-    return CaptureResult(stored=True, reason="ok")
+    return CaptureResult(stored=added, reason="ok")
+
+
+def lookup(term: str, *, staged_run: str | None = None) -> list[str]:
+    from modules.dalila_ontology.contract import normalize_label
+    try:
+        return sorted(store.store().lookup(normalize_label(term), staged_run))
+    except Exception as exc:  # the overlay falls back to no synonym; the class name is the only trace
+        log.warning("lookup store failed: %s", type(exc).__name__)
+        return []
 
 
 def health() -> ModuleHealth:
