@@ -254,6 +254,23 @@ def _rules_audit_repair(args: argparse.Namespace) -> int:
     return 0
 
 
+def _reset_authenticator(args: argparse.Namespace) -> int:
+    from modules.identity import contract as identity
+    try:
+        outcome = identity.reset_authenticator(args.email)
+    except identity.InvalidInput:
+        print("Compte introuvable.", file=sys.stderr)
+        return 2
+    except Exception as e:  # class name only: never the address
+        print(f"Échec : {type(e).__name__}", file=sys.stderr)
+        return 2
+    if outcome == "reset":
+        print("Code d'authentification réinitialisé.")
+    else:
+        print("Aucun code d'authentification enregistré pour ce compte ; verrouillage levé.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     sys.stdout.reconfigure(encoding="utf-8")  # Arabic/French labels on Windows consoles
     sys.stderr.reconfigure(encoding="utf-8")
@@ -344,6 +361,11 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("rules-audit-repair", help="write the audit entries missing for stored confirmations")
     p.set_defaults(func=_rules_audit_repair)
+
+    p = sub.add_parser("reset-authenticator", help="clear a staff account's authenticator, lockout and sessions; "
+                                                   "it enrols again at next sign-in (operator action)")
+    p.add_argument("--email", required=True, help="the account's address")
+    p.set_defaults(func=_reset_authenticator)
 
     args = parser.parse_args(argv)
     from app.bus import connected

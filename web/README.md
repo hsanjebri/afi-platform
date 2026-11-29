@@ -31,12 +31,14 @@ npm run typecheck && npm run build
 
 ## Connexion
 
-- `AUTH_MODE=api` (défaut) : le serveur Next.js appelle l'API d'identité (#7) :
-  `POST /auth/login` `{email, password}` → cookie de session (nom : `API_SESSION_COOKIE`, défaut `afi_session`) ;
+- `AUTH_MODE=api` (défaut) : le serveur Next.js appelle l'API d'identité :
+  `POST /auth/login` `{email, password}` → pour les rôles métier, cookie de session (nom : `API_SESSION_COOKIE`,
+  défaut `afi_session`) ; pour le super admin, `202` avec un cookie de défi (`afi_challenge`, que le serveur
+  Next.js garde dans son propre cookie HttpOnly `afi_web_challenge`), puis
+  `POST /auth/login/code` (code TOTP), ou `GET`/`POST /auth/enrolment` à la première connexion ;
   `GET /auth/me` → l'utilisateur (`id`, `display_name`, `email`, `roles`) ou 401 ; `POST /auth/logout`.
-  Ces routes suivent le plan de #7 ; à aligner quand #7 est fusionné.
-- `AUTH_MODE=dev` : comptes de test locaux (`lib/auth/dev.ts`, mot de passe `dev`) tant que #7 n'est pas
-  fusionné. Refusé quand `NODE_ENV=production` (donc jamais avec `next start`).
+- `AUTH_MODE=dev` : comptes de test locaux (`lib/auth/dev.ts`, mot de passe `dev`). Refusé quand
+  `NODE_ENV=production` (donc jamais avec `next start`).
 
 Le jeton reste dans un cookie HttpOnly posé par le serveur Next.js (`afi_web_session`) ; le navigateur ne le lit
 jamais. Chaque rendu de console revérifie la session auprès de l'API ; `proxy.ts` ne fait qu'un contrôle

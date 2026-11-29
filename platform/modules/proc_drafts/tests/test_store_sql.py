@@ -148,6 +148,17 @@ def test_weekly_brief_kind_accepted_by_check(s):
     assert s.get(draft.id).kind == "weekly_brief"
 
 
+def test_dalila_weekly_brief_kind_accepted_by_check(s):
+    fields = {name: None for name in REQUIRED_FIELDS["dalila_weekly_brief"]} | {"observations": ""}
+    draft = service.create_draft("dalila_weekly_brief", "dalila_weekly:2026-11-23:abc", "Note Dalila du lundi", fields,
+                                 now=NOW, store=s)
+    assert draft.kind == "dalila_weekly_brief"
+    assert s.get(draft.id).kind == "dalila_weekly_brief"
+    again = service.create_draft("dalila_weekly_brief", "dalila_weekly:2026-11-23:abc", "Note Dalila du lundi", fields,
+                                 now=NOW, store=s)
+    assert again.id == draft.id          # the one-pending rule is the idempotency of the Monday job
+
+
 @pytest.mark.parametrize("kind", ["opening_checklist", "opening_minutes"])
 def test_opening_kinds_round_trip(kind, s, monkeypatch):
     lots = [contracts.TenderLot(id=f"7.{i}", n=7, lot_index=i, lot=f"Lot fictif {i}", reference="REF-FICTIVE-X",
