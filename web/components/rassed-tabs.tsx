@@ -11,6 +11,7 @@ const SCREENS: ReadonlyArray<{ href: string; key: string; icon: ConsoleIconName 
   { href: "/rassed/projets", key: "drafts", icon: "contract" },
   { href: "/rassed/execution", key: "execution", icon: "execution" },
   { href: "/rassed/legal", key: "legal", icon: "legal" },
+  { href: "/rassed/rules", key: "rules", icon: "legal" },
   { href: "/rassed/briefing", key: "briefing", icon: "sparkle" },
 ];
 

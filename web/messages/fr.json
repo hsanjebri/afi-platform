@@ -304,7 +304,8 @@
     "sessions": "Séances",
     "execution": "Exécution",
     "drafts": "Projets",
-    "briefing": "Briefing DG"
+    "briefing": "Briefing DG",
+    "rules": "Règles internes"
   },
   "dalilaNav": {
     "label": "Écrans Dalila",
@@ -1792,6 +1793,36 @@
       "notFound": "Introuvable sur la plateforme.",
       "forbidden": "Votre profil ne permet pas de préparer ce projet.",
       "unavailable": "La plateforme ne répond pas. Réessayez dans un instant."
+    }
+  },
+  "internalRules": {
+    "title": "Règles internes de l’AFI",
+    "lede": "Une règle interne ne s’applique qu’après la validation d’une personne nommée, qui confirme la note de l’AFI qu’elle a relue. Rassed prépare, la personne décide.",
+    "label": "Règle interne : ni loi, ni contrat.",
+    "note": "Note de l’AFI : {id}",
+    "readOnly": "Seuls l’administrateur juridique et le Directeur Général peuvent décider.",
+    "reason": "Motif (obligatoire)",
+    "sending": "Envoi…",
+    "rules": {
+      "evaluation_target": "Cible d’évaluation des offres",
+      "dg_authorization_if_late_evaluation": "Autorisation de la DG en cas d’évaluation tardive"
+    },
+    "status": {
+      "active": "Active, validée par une personne",
+      "inactive": "Inactive : aucune valeur n’est utilisée",
+      "reviewNeeded": "À revoir : la règle ou la note a changé depuis la validation"
+    },
+    "action": {
+      "validate": "Valider cette version",
+      "deactivate": "Désactiver",
+      "undo": "Annuler la dernière décision"
+    },
+    "errors": {
+      "invalid": "Demande invalide : indiquer un motif.",
+      "forbidden": "Rôle non autorisé.",
+      "unknownRule": "Règle introuvable.",
+      "conflict": "Refusé : note non reçue, règle modifiée depuis votre lecture, ou rien à annuler. Rechargez la page.",
+      "unavailable": "Service indisponible. Réessayez."
     }
   }
 }

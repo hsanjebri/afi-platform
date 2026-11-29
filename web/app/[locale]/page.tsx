@@ -19,7 +19,7 @@ import { Wordmark } from "@/components/wordmark";
 import { Link, redirect } from "@/i18n/navigation";
 import { homeArea } from "@/lib/access";
 import { AuthUnavailable } from "@/lib/auth";
-import { OFFER_MILESTONES, RULE_FACTS } from "@/lib/rule-facts";
+import { OFFER_MILESTONES, SHOWN_FACTS } from "@/lib/rule-facts";
 import { currentUser } from "@/lib/session";
 
 const STAGES = ["Facts", "Choices", "Words", "Decision"] as const;
@@ -153,7 +153,7 @@ export default async function Home() {
               <p className="offer-source">{t("landing.ruleSource")}</p>
               <h3 className="offer-other">{t("landing.otherFacts")}</h3>
               <dl className="mini-facts">
-                {RULE_FACTS.filter((f) => f.key !== "j120").map((f) => (
+                {SHOWN_FACTS.filter((f) => f.key !== "j120").map((f) => (
                   <div key={f.key}>
                     <dt>
                       <Counter value={f.value} locale={locale} />
