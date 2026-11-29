@@ -22,8 +22,10 @@ log = logging.getLogger(__name__)
 
 ATTEMPTS = 3                     # one send and two retries
 BACKOFF_S = (1.0, 2.0)           # wait before retry 1 and retry 2
-TRIGGERS = ("raised", "level_changed")
+TRIGGERS = ("raised", "level_changed", "evidence_changed")   # the last one only ever on an integrity row
 ALERTS_PATH = "/fr/rassed/alerts"
+INTEGRITY_PATH = "/fr/rassed/alerts/integrite"
+INTEGRITY_ROLES = ("director_general",)
 
 LEVEL_TITLE = {"reminder": "Rappel", "due": "Échéance", "overdue": "Retard", "escalation": "Escalade"}
 MILESTONE_FR = {
@@ -37,6 +39,13 @@ KIND_FR = {"legal": "légale", "contractual": "contractuelle", "internal": "inte
            "recommendation": "recommandation"}
 RULE_STATUS_FR = {"active": "", "to_confirm": ", à confirmer", "inactive": ", inactive"}
 FOOTER = "Information interne AFI : ce message ne décide rien."
+INTEGRITY_FOOTER = "Information interne AFI : signal à examiner, pas une accusation ; ce message ne décide rien."
+INTEGRITY_FR = {
+    "integrity_split_min": "fractionnement possible (seuil bas)",
+    "integrity_split_max": "fractionnement possible (seuil haut)",
+    "integrity_single_offer": "offre unique",
+    "integrity_low_offer": "offre anormalement basse",
+}
 
 
 class NotificationFailed(Exception):
@@ -74,7 +83,30 @@ def days_phrase(days_left: int) -> str:
     return f"dépassée de {_plural(-days_left, 'jour')}"
 
 
-def alert_text(alert: StoredAlert, base_url: str = "") -> str:
+def integrity_label(alert: StoredAlert) -> str:
+    """"AO 11, lot 2" for a lot id ("11.2" or "11"), "Plan, ligne 7" for a plan-line id (it starts with a letter)."""
+    return label(alert) if alert.lot_id[:1].isdigit() else f"Plan, ligne {alert.n}"
+
+
+def integrity_text(alert: StoredAlert, trigger: str | None, base_url: str = "") -> str:
+    """The integrity message: tender or plan line number, rule name, label and status, a link. Built from the
+    milestone, the number, the lot id and the rule fields only, never from `evidence` or `message`: no amount, no
+    estimate, no ratio, no title, no name."""
+    title = "Signal d'intégrité à examiner" + (" (mis à jour)" if trigger == "evidence_changed" else "")
+    lines = [
+        f"Rassed · {title}",
+        f"{integrity_label(alert)} : {INTEGRITY_FR.get(alert.milestone, 'signal')}",
+        f"Règle {KIND_FR[alert.kind]}{RULE_STATUS_FR[alert.rule_status]}",
+    ]
+    if base_url:
+        lines.append(base_url + INTEGRITY_PATH)
+    lines.append(INTEGRITY_FOOTER)
+    return "\n".join(lines)
+
+
+def alert_text(alert: StoredAlert, base_url: str = "", trigger: str | None = None) -> str:
+    if alert.family == "integrity":
+        return integrity_text(alert, trigger, base_url)
     lines = [
         f"Rassed · {LEVEL_TITLE[alert.level]}",
         f"{label(alert)} : {MILESTONE_FR.get(alert.milestone, alert.milestone)}",
@@ -161,8 +193,10 @@ def notify_alerts(as_of: date, repo, notifier: Notifier | None = None, base_url:
         if trigger is None:
             continue
         later = [h for h in history if (h.id or 0) > (trigger.id or 0) and h.action == "notified"]
-        text = alert_text(alert, base_url)
-        for role in alert.audience:
+        text = alert_text(alert, base_url, trigger.action)
+        audience = [r for r in alert.audience if r in INTEGRITY_ROLES] if alert.family == "integrity" \
+            else alert.audience
+        for role in audience:
             if any((h.note or "").startswith(_sent_prefix(role)) for h in later):
                 report.already_sent += 1
                 continue
