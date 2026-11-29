@@ -443,6 +443,17 @@ def threshold(task: str) -> DecisionThreshold | None:
     return runtime().registry.threshold(task)
 
 
+def model_fingerprint(model: str) -> str:
+    """A digest of what makes a model answer as it does (provider, name, request options, decide mode); a
+    threshold is applied only while this still equals the one it was measured with.
+    Raises NoModelAvailable for an id that is not in the registry."""
+    from modules.inference.runtime import runtime
+    try:
+        return runtime().registry.model_fingerprint(model)
+    except KeyError:
+        raise NoModelAvailable(f"unknown model {model!r}") from None
+
+
 def request_fingerprint(request: DecideRequest) -> str:
     """A digest of what a decide request sends (deadline excluded); see `applicable_threshold`."""
     from modules.inference import thresholds

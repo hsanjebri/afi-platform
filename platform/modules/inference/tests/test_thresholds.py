@@ -134,3 +134,16 @@ def test_decision_from_another_model_is_not_covered(harness):  # noqa: F811
 def test_unknown_task_is_not_applicable(harness):  # noqa: F811
     with use_runtime(harness.build()):
         assert contract.applicable_threshold(probe_request(task="proc.ghost")) is None
+
+
+def test_model_fingerprint_is_stable_and_follows_the_model(harness):  # noqa: F811
+    with use_runtime(harness.build()):
+        a, b = contract.model_fingerprint("fake.a"), contract.model_fingerprint("fake.b")
+        assert a == contract.model_fingerprint("fake.a") and a != b
+        with pytest.raises(contract.NoModelAvailable):
+            contract.model_fingerprint("ghost")
+    flipped = harness.build(subdir="flip", models=[
+        fake_model("fake.a", decide_mode="verbalized"), fake_model("fake.b", decide_mode="verbalized"),
+        fake_model("fake.low", clearance="internal")])
+    with use_runtime(flipped):
+        assert contract.model_fingerprint("fake.a") != a  # decide_mode is part of what the model answers
