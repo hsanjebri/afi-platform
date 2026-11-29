@@ -119,6 +119,44 @@ def _without_values(text: str) -> str:
     return "".join(out).strip() or "…"
 
 
+PROBE_TEXT = "question du visiteur"
+
+
+def route_request(spec: AgentSpec, masked: str, level) -> DecideRequest:
+    """The route `decide` request: the graph sends it and the decision benchmark builds it the same way."""
+    return DecideRequest(
+        task=spec.route_task,
+        messages=[
+            Message(role="system", content=f"{spec.system_prompt}\n{ROUTE_RULES}", level="public"),
+            Message(role="user", content=masked, level=level),
+        ],
+        options=[r.description for r in spec.routes],
+        options_level="public",
+    )
+
+
+def bind_request(spec: AgentSpec, tool: ToolSpec, parameter: str, options: list[str], masked: str,
+                 level) -> DecideRequest:
+    """The bind `decide` request for one parameter of one tool."""
+    return DecideRequest(
+        task=spec.bind_task,
+        messages=[
+            Message(role="system", content=f"{spec.system_prompt}\n{BIND_RULES}", level="public"),
+            Message(role="user", content=masked, level=level),
+            Message(role="user", content=f"Outil : {tool.name}. {tool.description}\nParamètre : {parameter}",
+                    level="public"),
+        ],
+        options=options,
+        options_level="public",
+    )
+
+
+def probe_route_request(spec: AgentSpec) -> DecideRequest:
+    """The route request on a fixed probe, at a declared `public` level: its fingerprint ties a threshold
+    to this spec's route prompt and route descriptions."""
+    return route_request(spec, PROBE_TEXT, "public")
+
+
 def build_graph(spec: AgentSpec, models: ModelPort):
     """Compile the graph of one run; no checkpointer, no memory between runs."""
     tools = {t.name: t for t in spec.tools}
@@ -158,15 +196,7 @@ def build_graph(spec: AgentSpec, models: ModelPort):
         else:
             task = spec.route_task
             try:
-                decision = models.decide(DecideRequest(
-                    task=task,
-                    messages=[
-                        Message(role="system", content=f"{spec.system_prompt}\n{ROUTE_RULES}", level="public"),
-                        Message(role="user", content=state["masked"], level=request.level),
-                    ],
-                    options=[r.description for r in spec.routes],
-                    options_level="public",
-                ))
+                decision = models.decide(route_request(spec, state["masked"], request.level))
             except Exception as exc:
                 return end("route", started, state, "unavailable", "unavailable", error=type(exc).__name__, task=task)
             chosen = next((r for r in spec.routes if r.description == decision.choice), None)
@@ -195,17 +225,8 @@ def build_graph(spec: AgentSpec, models: ModelPort):
                 nonlocal decided
                 decided += 1
                 try:
-                    decision = models.decide(DecideRequest(
-                        task=spec.bind_task,
-                        messages=[
-                            Message(role="system", content=f"{spec.system_prompt}\n{BIND_RULES}", level="public"),
-                            Message(role="user", content=state["masked"], level=request.level),
-                            Message(role="user", content=f"Outil : {tool.name}. {tool.description}\nParamètre : {parameter}",
-                                    level="public"),
-                        ],
-                        options=options,
-                        options_level="public",
-                    ))
+                    decision = models.decide(bind_request(spec, tool, parameter, options, state["masked"],
+                                                          request.level))
                 except Exception as exc:
                     raise _ModelFailed(type(exc).__name__) from None
                 return decision.choice

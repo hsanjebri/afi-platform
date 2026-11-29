@@ -64,7 +64,7 @@ __all__ = [
     "TEXT_KEYS", "LANGUAGE_PATTERN", "NONE_OPTION", "FORBIDDEN_TOOL_WORDS", "TRACING_ENV_VARS", "Outcome",
     "alphabet_problems", "unit_ok", "Fact", "ToolSpec",
     "Route", "AgentSpec", "AgentRequest", "ToolCallRecord", "Step", "AgentReply", "AgentError", "run",
-    "health",
+    "build_decide_request", "probe_decide_request", "health",
 ]
 
 _LETTERS = frozenset({"Lu", "Ll", "Lt", "Lm", "Lo"})
@@ -463,6 +463,21 @@ def run(spec: AgentSpec, request: AgentRequest) -> AgentReply:
     """Answer one question; never raises for a failure of inference, guards, a tool or validation."""
     from modules.agent import service
     return service.run(spec, request)
+
+
+def build_decide_request(spec: AgentSpec, masked_question: str, level: DataLevel | None = None):
+    """The exact route `decide` request the graph sends for `spec` (the benchmark builds its requests with
+    this, so it measures what production sends). The question must already be masked. Returns an inference
+    `DecideRequest`."""
+    from modules.agent import graph
+    return graph.route_request(spec, masked_question, level)
+
+
+def probe_decide_request(spec: AgentSpec):
+    """`build_decide_request` on the module's fixed probe, `public`: its fingerprint ties a threshold to
+    this spec's route prompt."""
+    from modules.agent import graph
+    return graph.probe_route_request(spec)
 
 
 def health() -> ModuleHealth:
