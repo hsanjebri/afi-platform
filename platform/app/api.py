@@ -33,6 +33,7 @@ from modules.proc_legal.adapters.http import router as legal_router
 from modules.proc_or.adapters.http import router as or_router
 from modules.proc_rules.adapters.http import router as rules_router
 from modules.proc_watch.adapters.http import router as watch_router
+from modules.dalila_study.adapters.http import router as study_router
 from modules.voice.adapters.http import router as voice_router
 
 # every module of the monolith; each exposes contract.health()
@@ -75,7 +76,7 @@ app.add_exception_handler(RequestValidationError, redacted_validation_error)
 # the guard is attached again on each router: it runs once per request whatever FastAPI does with app-level dependencies
 for _router in (identity_router, contracts_router, or_router, rules_router, audit_router, drafts_router,
                 execution_router, legal_router, assistant_router, insights_router, watch_router,
-                dalila_sources_router, legal_assistant_router,
+                dalila_sources_router, legal_assistant_router, study_router,
                 activities_router, conversation_router, dalila_conversation_router,
                 dalila_map_router, widget_router, voice_router, importers_router):
     app.include_router(_router, dependencies=[Depends(enforce_access)])
