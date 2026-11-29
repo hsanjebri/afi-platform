@@ -204,19 +204,46 @@ The policies (a `Literal` in the contract, `AdoptionPolicy`):
 - Under `guarded` and `keep_low`, no result decided by the model has `low_confidence == False`, whatever the model
   answers. Tests: `test_keep_low_never_confident` (unit), and
   `test_liar_model_adds_no_confident_error_under_guarded` (the whole set).
-- Under `guarded` and `no_arq_ayl`, per-variety accuracy and confident errors for `arq` and `ayl` equal the code-only
-  values exactly, whatever the model answers. Test: `test_liar_model_cannot_move_arq_or_ayl`.
+- Under `guarded` and `no_arq_ayl`, the `correct` count of the items whose true label is `arq` or `ayl` equals the
+  code-only count, whatever the model answers. The reasoning:
+  - A code-right item has `top` equal to `arq` or `ayl`, so the guard keeps it.
+  - A code-wrong item could become right only through a choice of `arq` or `ayl`, which the guard refuses.
+
+  Test: `test_liar_model_cannot_change_arq_or_ayl_correct_counts`.
+- Only under `guarded`, the whole `VarietyScore` of `arq` and `ayl` (including `confident_errors`) equals code-only.
+  `no_arq_ayl` alone does not give this:
+  - the evaluation groups by the true label (`evaluation.py:18-22`);
+  - an `ayl` sentence the code wrongly labels `ar` can be adopted with the model agreeing on `ar`, which lifts a
+    wrong answer to confident.
+
+  The audit's probe found 1 `arq` and 11 `ayl` confident errors from the liar under `no_arq_ayl`. Under `guarded`,
+  the `keep_low` cap stops this. Tests: `test_liar_model_leaves_arq_and_ayl_scores_unchanged_under_guarded`, and
+  `test_liar_model_adds_confident_errors_under_no_arq_ayl`, which proves the difference is real.
 - Under `guarded` and `top_two`, an adopted language is always in the code's top-two set. Test:
   `test_top_two_refuses_choice_outside_ranking`, with the tie cases.
 
-**Why `guarded` is the default.** It is the only option whose safety does not depend on which model answers:
+**Why `guarded` is the default.** The default is shipped before the guarded real run exists. It must therefore be
+safe against the failures already measured, whichever model answers:
 
-- By construction it adds no confident error, and it cannot move an `arq` or `ayl` answer. Both failures were
+- By construction it adds no confident error, and it cannot change an `arq` or `ayl` score. Both failures were
   measured on 2026-11-28.
 - It still lets a model break a near-tie between the code's two best candidates. That is where the Tunisian gain
   came from.
 - Its remaining risk, an adopted wrong label among the top two, is visible in the comparison and judged by the rule
   below.
+
+**What the audit showed, and why the default does not follow the oracle.** With a perfect model (the oracle fake),
+the selection rule picks `keep_low`: 180/180 correct against 163/180 for `guarded`, both with zero confident errors.
+That is the rule working as intended, because a model that is always right should be adopted everywhere. It is not
+evidence for a real model.
+
+On the only real evidence, `keep_low` fails the rule:
+
+- it adopts exactly the labels `unguarded` adopts, and only lowers confidence;
+- the 2026-11-28 run lost `arq` 12 to 10 and `ayl` 2 to 1 under `unguarded`, which breaks condition (b) below.
+
+`guarded` is the most adopting policy that cannot fail (b) on `arq` or `ayl`. So the default stays `guarded`, and the
+manual real run applies the rule: if a model earns `keep_low`, or loses to `record_only`, the rule says so.
 
 `record_only` was the main alternative. It is safe, but it throws away the measured Tunisian gain. The selection
 rule below picks it automatically whenever `guarded` fails on the real run.
@@ -239,11 +266,24 @@ always qualifies, since its answers are the code's.
 
 - `DecideRequest` gains `deadline_s: float | None = Field(None, gt=0, le=600)`, the same as `GenerateRequest`. The
   service already honours it (`service.py:470-472`), and the cache key already excludes it (`service.py:493`).
-- `call_decide` and `call_generate` pass `deadline_s=budget_s`.
-- **Rule:** a language model call ends inside inference within its language budget. An abandoned call therefore no
-  longer holds a slot for up to 60 s, and a run of timeouts can no longer turn into `busy`. Tests:
+- `call_decide` and `call_generate` pass `deadline_s = budget_s + DEADLINE_GRACE_S`, with
+  `DEADLINE_GRACE_S = 0.5` (`to_confirm`).
+- The language module's own wait (`future.result(timeout=budget_s)`) stays the only source of the `timeout` status,
+  and it always expires first.
+- Why a grace period and not `deadline_s = budget_s`: inference reports an exhausted deadline as `NoModelAvailable`
+  (`modules/inference/service.py:462`). `_guarded` maps that to `unavailable` (`inference_port.py:44`). If the inner
+  deadline could fire first, an exhausted budget would be counted as `unavailable`, and the timeout rate would be
+  undercounted. The audit reproduced this race.
+- **Rule 1:** a call whose answer has not arrived within `budget_s` is reported `timeout`, never `unavailable`.
+- **Rule 2:** inference stops working on an abandoned call within `budget_s + DEADLINE_GRACE_S`, so the slot is freed
+  instead of being held for up to 60 s, and a run of timeouts can no longer turn into `busy`.
+- Tests:
   - `test_decide_deadline_caps_the_call` (inference), with a fake clock, following `test_task_limits.py:117`;
-  - `test_call_decide_passes_budget_as_deadline` and `test_call_generate_passes_budget_as_deadline` (language).
+  - `test_call_decide_passes_budget_plus_grace_as_deadline` and
+    `test_call_generate_passes_budget_plus_grace_as_deadline` (language);
+  - `test_slow_call_then_no_model_available_is_timeout` (language). The stand-in blocks on an Event past a patched
+    budget of 0.2 s, then raises `inference.NoModelAvailable`. The status must be `timeout`. It follows the existing
+    pattern of `test_slow_call_returns_timeout_within_budget` and asserts no wall time.
 - `DETECT_BUDGET_S` stays at 3.0 s. It bounds the extra delay that a low-confidence utterance adds to a voice turn,
   and voice is the only live caller of the model path (`modules/voice/service.py:210`).
 - **Intended timeout rate:** at most 5 % of detection consults, at the 3 s budget, on the manual real-model run.
@@ -265,17 +305,35 @@ always qualifies, since its answers are the code's.
   - **liar:** if the code-only answer is wrong, it agrees with it, which is the agreement path that made confident
     errors. Otherwise it picks the first offered option that is not the true language. Probability 0.99.
 
-  The tests assert the three rules above, plus:
+  The tests assert the rules above, plus:
   - `unguarded` shows confident errors under the liar. This proves that the measurement can see the failure, so the
     test cannot pass vacuously.
   - `guarded` is at least as accurate as the code alone under the oracle.
-  - `select_adoption_policy` picks `guarded` under the oracle and does not pick `unguarded` under the liar.
+  - **No test requires a selection that the rule cannot produce.** Instead, for both fakes:
+    - the selected policy qualifies under (a) and (b);
+    - no qualifying policy has more `overall.correct`;
+    - every qualifying policy tied with it on `overall.correct` comes later in the tie-break order.
+
+    These are checked against the comparison's own reports, not against hard-coded expectations.
+  - Two consequences are asserted on their own, because they follow from the specification:
+    - under the oracle the selection is not `record_only`. Under `keep_low`, adopting a right answer can only add
+      correct answers and never a confident error, and code alone leaves some low-confidence items wrong (152/180,
+      `README.md:57-70`), so `keep_low` strictly beats `record_only`;
+    - under the liar the selection is not `unguarded`, since it has confident errors, which breaks (a).
+  - The selected policy for each fake is pinned in the regression table: the audit measured `keep_low` under the
+    oracle. It is a measured value, not a requirement written beforehand.
   - The exact per-policy table for both fakes is pinned as constants, measured once by the implementer, as a
     regression table in the style of `TARGETS_NOT_MET` (`test_accuracy.py:27`).
 - **Manual** (`scripts/language_model_check.py`): never collected, never imported by a test.
   - It reads only the repository's two synthetic sentence files. It has no input option, so it cannot send other text
     at level `public`.
   - It runs `compare_adoption_policies(items, level="public")` through the real runtime.
+  - **It disables the inference cache** by setting `INFERENCE_CACHE_ENABLED=false` (`cache_enabled`,
+    `kernel/config.py:84`, prefix `INFERENCE_` at `:73`) before anything builds the runtime. The cache is on by
+    default, and its key ignores `deadline_s` (`service.py:493`). Without this, a second run, or the run at
+    `--budget-s 10`, would reuse stored answers, and the latencies and timeout rate would be wrong.
+  - It counts answers with `usage.cached == True`. If that count is above 0, it prints the count and exits 3, so a
+    contaminated run cannot be recorded.
   - It wraps `modules.inference.contract.decide` to record each call's wall time and outcome.
   - It prints:
     - the per-policy table;
@@ -395,16 +453,25 @@ full suite** (the machine is short of memory): run only the files listed per uni
 - **Depends on:** U1 (`DecideRequest.deadline_s`)
 - **Files:** `modules/language/inference_port.py`, `modules/language/tests/test_inference_port.py`.
 - **Change:**
-  - In `call_decide` (`inference_port.py:72-85`) set `deadline_s=budget_s` on `DecideRequest`.
-  - In `call_generate` (`inference_port.py:88-`) set `deadline_s=budget_s` on `GenerateRequest`.
+  - Add `DEADLINE_GRACE_S = 0.5  # to_confirm`.
+  - In `call_decide` (`inference_port.py:72-85`), set `deadline_s=budget_s + DEADLINE_GRACE_S` on `DecideRequest`.
+  - In `call_generate` (`inference_port.py:88-`), do the same on `GenerateRequest`.
+  - The deadline is longer than the wait on purpose. The language module's wait (`future.result(timeout=budget_s)`)
+    must expire first, so an exhausted budget is always reported `timeout`. Inference reports its own exhausted
+    deadline as `NoModelAvailable`, which `_guarded` maps to `unavailable` (`inference_port.py:44`).
   - Keep `DETECT_BUDGET_S = 3.0`, and add a comment beside it: "intended timeout rate at most 5 % of detection
     consults; see README".
-  - Update the module docstring (`inference_port.py:11`): the budget is now also the inference deadline, so an
-    abandoned call stops inside inference and frees its slot.
-- **Tests** (`test_inference_port.py`, with a monkeypatched `inference.decide` and `inference.generate` capturing the
-  request; no wall-clock assertion):
-  - `test_call_decide_passes_budget_as_deadline`;
-  - `test_call_generate_passes_budget_as_deadline`.
+  - Update the module docstring (`inference_port.py:11`): inference now also stops an abandoned call, shortly after
+    the budget, and frees its slot.
+- **Tests** (`test_inference_port.py`, with a monkeypatched `inference.decide` and `inference.generate`; no
+  wall-clock assertion):
+  - `test_call_decide_passes_budget_plus_grace_as_deadline`;
+  - `test_call_generate_passes_budget_plus_grace_as_deadline`;
+  - `test_grace_is_positive`: `DEADLINE_GRACE_S > 0`;
+  - `test_slow_call_then_no_model_available_is_timeout`. Patch the budget to 0.2. The stand-in waits on a
+    `threading.Event` that the test sets after `call_decide` returns, and then raises
+    `inference.NoModelAvailable(...)`. Assert the status is `timeout`. Follow the pattern of the existing
+    `test_slow_call_returns_timeout_within_budget`.
 - **Done when:** `pytest modules/language/tests/test_inference_port.py modules/language/tests/test_detection_model.py -q`
   is green.
 
@@ -413,8 +480,7 @@ full suite** (the machine is short of memory): run only the files listed per uni
 - **Module:** `modules/language`
 - **Depends on:** U2 (`_analyse`, `_consult`, `_settle`, `AdoptionPolicy`, `not_trusted`)
 - **Files:** `modules/language/evaluation.py`, `modules/language/service.py`, `modules/language/contract.py`,
-  `modules/language/tests/test_policy_comparison.py` (new), `modules/language/tests/test_accuracy.py`,
-  `modules/language/tests/test_inference_wiring.py`.
+  `modules/language/tests/test_accuracy.py`, `modules/language/tests/test_policy_selection.py` (new).
 - **Change:**
   - **`contract.py`:**
     - `DetectionReport` gains `policy: AdoptionPolicy | None = None` and
@@ -446,41 +512,65 @@ full suite** (the machine is short of memory): run only the files listed per uni
     - Add an assertion to `test_reverse_cases_with_wrong_model` (`:120`) that `report.model_status_counts` is
       non-empty and contains no `blocked`.
     - Change no existing target constant.
-  - **`test_inference_wiring.py`** (the existing subprocess harness `_run(..., script=...)` at `:96`, with a script
-    variant that calls `c.evaluate_detection([...two low-confidence items...], use_model=True, level=LEVEL)` and
-    prints `model_status_counts`):
-    - `test_unlabelled_level_is_blocked_and_counted`: model `fake.int` (clearance internal), level `None`, gives
-      `{"blocked": 2}`.
-    - `test_public_level_reaches_the_model`: same model, level `"public"`, gives no `blocked`; every status is in
-      `used`, `rejected`, `overruled` or `not_trusted`.
-
-    Keep the file's pinned-settings checks.
-  - **New `test_policy_comparison.py`** (the oracle and liar stand-ins described in Approach §5, built per item from
-    `tests/data/labelled_sentences.jsonl` read the way `test_accuracy.py` reads it):
-    - `test_each_item_consults_the_model_once`: a counting stand-in is called once per low-confidence item, not once
-      per policy.
-    - `test_liar_model_adds_no_confident_error_under_guarded`: also covers `keep_low`.
-    - `test_liar_model_shows_confident_errors_under_unguarded`: more than 0.
-    - `test_liar_model_cannot_move_arq_or_ayl`: under `guarded` and `no_arq_ayl`, the `arq` and `ayl`
-      `VarietyScore`s equal code-only.
-    - `test_oracle_guarded_not_below_code_only`.
-    - `test_selection_rule_on_fakes`: the oracle gives `guarded`, and the liar gives anything except `unguarded`.
-    - `test_pinned_tables`: exact per-policy `(correct, confident_errors)` for `aeb`, `arq`, `ayl` and overall,
-      under both fakes, as constants measured once.
-    - Unit tests of `select_adoption_policy` on hand-built `PolicyComparison` objects:
+  - **New `test_policy_selection.py`:**
+    - `test_each_item_consults_the_model_once`: a counting stand-in `decide` is called once per low-confidence item,
+      not once per policy.
+    - `test_comparison_reports_every_policy_and_code_only`.
+    - `test_empty_item_list`: reports with `n = 0`, and `record_only` selected.
+    - Unit tests of `select_adoption_policy` on hand-built `PolicyComparison` objects (built from `VarietyScore`
+      values, with no model):
       - confident errors equal to code-only qualify, and one more is excluded;
       - a variety's `correct` equal to code-only qualifies, and one less is excluded;
       - ties go by the listed order;
       - no `used` consult returns `record_only`;
-      - `record_only` is returned when nothing else qualifies.
-- **Done when:** `pytest modules/language/tests/test_policy_comparison.py modules/language/tests/test_accuracy.py
-  modules/language/tests/test_inference_wiring.py modules/language/tests/test_adoption_policies.py -q` is green with no
-  skip, and `lint-imports` passes.
+      - `record_only` is returned when nothing else qualifies;
+      - a policy that is better overall but loses one item in a single variety is not chosen.
+- **Done when:** `pytest modules/language/tests/test_policy_selection.py modules/language/tests/test_accuracy.py
+  modules/language/tests/test_adoption_policies.py -q` is green with no skip, and `lint-imports` passes.
+
+### U6: language, whole-set measurement with fakes, and the real-gate wiring tests
+
+- **Module:** `modules/language` (tests only)
+- **Depends on:** U4 (`evaluate_detection(level=...)`, `compare_adoption_policies`, `select_adoption_policy`,
+  `model_status_counts`)
+- **Files:** `modules/language/tests/test_policy_comparison.py` (new), `modules/language/tests/test_inference_wiring.py`.
+- **Change:** tests only. No production file may change. If a test shows a production defect, stop and report it.
+- **Tests:**
+  - **`test_inference_wiring.py`**, using the existing subprocess harness `_run(..., script=...)` at `:96`. Add a
+    script variant that calls `c.evaluate_detection([...two low-confidence items...], use_model=True,
+    level=LEVEL)` and prints `model_status_counts`.
+    - `test_unlabelled_level_is_blocked_and_counted`: model `fake.int` (clearance internal), level `None`, gives
+      `{"blocked": 2}`.
+    - `test_public_level_reaches_the_model`: same model, level `"public"`, gives no `blocked`, and every status is
+      one of `used`, `rejected`, `overruled` or `not_trusted`.
+
+    Keep the file's pinned-settings checks.
+  - **New `test_policy_comparison.py`.** It uses the oracle and liar stand-ins described in Approach §5, built per
+    item from `tests/data/labelled_sentences.jsonl`, read the way `test_accuracy.py` reads it.
+    - `test_liar_model_adds_no_confident_error_under_guarded`: also covers `keep_low`.
+    - `test_liar_model_shows_confident_errors_under_unguarded`: more than 0.
+    - `test_liar_model_cannot_change_arq_or_ayl_correct_counts`: under `guarded` and `no_arq_ayl`, `correct` for
+      `arq` and `ayl` equals code-only.
+    - `test_liar_model_leaves_arq_and_ayl_scores_unchanged_under_guarded`: the full `VarietyScore`, including
+      `confident_errors`.
+    - `test_liar_model_adds_confident_errors_under_no_arq_ayl`: `arq` plus `ayl` confident errors are above
+      code-only. This shows why `guarded` needs `keep_low`.
+    - `test_oracle_guarded_not_below_code_only`.
+    - `test_selection_is_consistent_with_the_rule`, for both fakes: the selected policy qualifies, no qualifying
+      policy has more `overall.correct`, and every qualifying policy tied with it comes later in the tie-break
+      order.
+    - `test_oracle_selection_is_not_record_only` and `test_liar_selection_is_not_unguarded`.
+    - `test_pinned_tables`: the exact per-policy `(correct, confident_errors)` for `aeb`, `arq`, `ayl` and overall,
+      plus the selected policy, under both fakes. These are constants measured once. The audit's probe measured, for
+      the oracle, `keep_low` 180/180, `guarded` 163/180, and the selection `keep_low`. If the implementer measures
+      something else, report it rather than adjusting it away.
+- **Done when:** `pytest modules/language/tests/test_policy_comparison.py modules/language/tests/test_inference_wiring.py -q`
+  is green with no skip.
 
 ### U5: manual real-model script and README
 
 - **Module:** `scripts/`, `modules/language` (docs only)
-- **Depends on:** U3, U4
+- **Depends on:** U3, U4, U6 (the pinned fake tables are copied into the README)
 - **Files:** `scripts/language_model_check.py` (new), `modules/language/README.md`.
 - **Change:**
   - **The script**, modelled on `scripts/tapra_live_check.py`:
@@ -491,6 +581,9 @@ full suite** (the machine is short of memory): run only the files listed per uni
     - `--budget-s` sets `modules.language.inference_port.DETECT_BUDGET_S`.
     - `--out PATH` is optional and writes a JSONL per-call log with no sentence text.
     - It exits 2 when `LUNAROUTE_API_KEY` is empty.
+    - It sets `os.environ["INFERENCE_CACHE_ENABLED"] = "false"` before importing anything that builds the inference
+      runtime.
+    - It counts answers with `usage.cached`, and exits 3 when that count is above 0.
     - It wraps `modules.inference.contract.decide` to time each call (`time.perf_counter`), and keeps the outcome and
       `usage.latency_ms`.
     - It calls `compare_adoption_policies(items, level="public")` and `select_adoption_policy`.
@@ -507,7 +600,8 @@ full suite** (the machine is short of memory): run only the files listed per uni
       - the policy table;
       - the selection rule;
       - the 2026-11-28 real-model figures for `unguarded`, the only policy that existed then;
-      - the pinned fake tables from U4;
+      - the pinned fake tables from U6, with one sentence explaining that the oracle selects `keep_low` because a
+        perfect model should be adopted everywhere, and why the default is nonetheless `guarded`;
       - a row "guarded, vrai modèle: à mesurer (commande ci-dessous)" with the exact command.
     - Update `README.md:47` (budgets): the budget is now also the inference deadline. The intended timeout rate is at
       most 5 %, against 12/52 measured on 2026-11-28 before the deadline existed. Explain why 0.7 s does not describe
@@ -524,8 +618,9 @@ full suite** (the machine is short of memory): run only the files listed per uni
 | Wave | Units | Why these can run together |
 | --- | --- | --- |
 | 1 | U1, U2 | No dependency. U1 is in `modules/inference`, U2 in `modules/language` (`detection.py`, `contract.py`, two test files): no shared file. |
-| 2 | U3, U4 | U3 needs U1's field, and U4 needs U2's split and types. U3 touches `inference_port.py` and `test_inference_port.py`; U4 touches `evaluation.py`, `service.py`, `contract.py` and three test files: no shared file. |
-| 3 | U5 | Needs U3's deadline and U4's functions and pinned tables. |
+| 2 | U3, U4 | U3 needs U1's field, and U4 needs U2's split and types. U3 touches `inference_port.py` and `test_inference_port.py`; U4 touches `evaluation.py`, `service.py`, `contract.py`, `test_accuracy.py` and `test_policy_selection.py`: no shared file. |
+| 3 | U6 | Needs U4's functions. It touches two test files only. |
+| 4 | U5 | Needs U3's deadline, U4's functions and U6's pinned tables. |
 
 ## Test strategy
 
@@ -535,7 +630,8 @@ full suite** (the machine is short of memory): run only the files listed per uni
   - `test_liar_model_adds_no_confident_error_under_guarded` fails under `unguarded`, as its companion test shows.
   - `test_unlabelled_level_is_blocked_and_counted` fails today, because the report has no counts.
   - `test_evaluate_detection_forwards_level` fails today, because there is no parameter.
-  - `test_call_decide_passes_budget_as_deadline` fails today, because there is no field.
+  - `test_call_decide_passes_budget_plus_grace_as_deadline` fails today, because there is no field.
+  - `test_slow_call_then_no_model_available_is_timeout` would fail if the inner deadline ever won the race.
 - **Fakes, not the network.** Every collected test uses either a monkeypatched `inference.decide` or the fake
   provider in a subprocess. No test reads `.env` or opens a socket to LunaRoute.
 - **The real model** is measured only by `scripts/language_model_check.py`, which is not collected.
@@ -565,8 +661,11 @@ full suite** (the machine is short of memory): run only the files listed per uni
   every policy.
 - **`compare_adoption_policies` on an empty list:** reports with `n = 0` (the existing `_score` handles `n = 0`),
   empty counts, and `record_only` selected.
-- **An abandoned call:** with the deadline, inference stops within `budget_s`, plus the time it takes to record the
-  attempt.
+- **An abandoned call:** the language module reports `timeout` at `budget_s`. Inference stops at
+  `budget_s + DEADLINE_GRACE_S`, plus the time it takes to record the attempt.
+- **Inference gives up after the budget has expired:** the status stays `timeout`, never `unavailable`.
+- **A cached answer in a manual run:** the cache is disabled, and the script refuses a run that still reports a
+  cached answer (exit 3).
 
 ## Project rules
 
@@ -616,6 +715,9 @@ full suite** (the machine is short of memory): run only the files listed per uni
 ## Risks and open questions
 
 - **No BLOCKING question.**
+- Non-blocking: on a perfect model the rule prefers `keep_low` over `guarded` (audit probe: 180/180 against
+  163/180). The default does not follow the oracle, because `keep_low` adopts the very labels that lost `arq` and
+  `ayl` accuracy on the 2026-11-28 real run. The real run decides through the rule.
 - Non-blocking: **the real-model confirmation of `guarded`** is a manual step (Verification 3) that needs the
   LunaRoute key, which only the dispatching session's machine holds. If `select_adoption_policy` picks a policy other
   than `guarded` on that run, the dispatching session changes `DEFAULT_POLICY` and `test_default_policy_is_guarded`
@@ -647,7 +749,9 @@ full suite** (the machine is short of memory): run only the files listed per uni
    - p50 and p95;
    - the selected policy.
 
-   Repeat once with `--budget-s 10`, to see how far p95 sits beyond 3 s.
+   Repeat once with `--budget-s 10`, to see how far p95 sits beyond 3 s. The script disables the inference cache
+   itself, so the second run makes fresh provider calls. If it exits 3, a cached answer got through, and the run
+   must not be recorded.
 4. **Regression signals after merge:**
    - any confident error on a plain dialect item in `test_accuracy.py`;
    - a change in the pinned fake tables;
@@ -667,4 +771,69 @@ full suite** (the machine is short of memory): run only the files listed per uni
 
 ## Design review
 
-Filled in after the Codex audit and red team.
+Round 1, Codex `gpt-6.1-sol` at effort `max`.
+
+- **Audit verdict:** DO NOT IMPLEMENT.
+- **Red team verdict:** SOUND WITH FIXES.
+
+### Raised and fixed
+
+**1. The oracle selection test contradicted the selection rule.** Audit blocker; red team major.
+
+- *What was wrong:* the plan required `select_adoption_policy` to pick `guarded` under the oracle. A replay over the
+  current detector gives `keep_low` 180/180 against `guarded` 163/180, both with no confident error, so the rule picks
+  `keep_low`.
+- *Now:*
+  - No test hard-codes a selection the rule cannot produce. `test_selection_is_consistent_with_the_rule` checks the
+    selected policy against the comparison's own reports.
+  - The only fixed claims are the two that follow from the specification: the oracle does not select `record_only`,
+    and the liar does not select `unguarded`.
+  - The measured selection is pinned in the regression table.
+- *The default was revisited and kept at `guarded`* (Approach §2). On the only real evidence, `keep_low` adopts the
+  same labels that cost `arq` and `ayl` accuracy, so it fails condition (b). The oracle shows only that the rule
+  rewards a perfect model, which is what the rule should do.
+
+**2. "No `arq`/`ayl` change" was false for `no_arq_ayl`.** Audit major; red team major.
+
+- *What was wrong:* the evaluation groups by the true label. A dialect sentence that the code wrongly labels with a
+  non-excluded language can be adopted on model agreement, and so becomes a confident error. The probe found 1 `arq`
+  and 11 `ayl` confident errors.
+- *Now:*
+  - The rule is split. `correct` is unchanged under `no_arq_ayl` and `guarded`. The full `VarietyScore`, including
+    confident errors, is unchanged only under `guarded`.
+  - Each half has its own test, plus a test showing that `no_arq_ayl` alone does add confident errors.
+
+**3. An exhausted deadline could be counted as `unavailable`.** Audit major; red team major.
+
+- *What was wrong:* the inner deadline raises `NoModelAvailable`, which `_guarded` maps to `unavailable`. If it fired
+  first, the timeout rate would be undercounted.
+- *Now:*
+  - The inference deadline is `budget_s + DEADLINE_GRACE_S` (0.5 s). The language module's wait always expires first
+    and is the only source of `timeout`.
+  - Rule 1 and Rule 2 are stated in Approach §4.
+  - New test: `test_slow_call_then_no_model_available_is_timeout`.
+
+**4. Manual runs could reuse cached answers.** Audit major; red team major.
+
+- *What was wrong:* the cache is on by default and its key ignores `deadline_s`, so the run at `--budget-s 10` would
+  reuse the earlier answers.
+- *Now:* the script sets `INFERENCE_CACHE_ENABLED=false` before the runtime is built, counts `usage.cached`, and
+  exits 3 if any answer is cached.
+
+**5. U4 touched six files.** Audit minor.
+
+- *Now:* it is split.
+  - U4 holds the production code, `test_accuracy.py` and the new `test_policy_selection.py`, which has the rule's
+    unit tests on hand-built comparisons.
+  - The new U6 is tests only: the whole-set fakes and the real-gate wiring.
+  - The waves are now U1+U2, then U3+U4, then U6, then U5.
+
+### Raised and rejected
+
+None.
+
+### Could not be checked
+
+- Real LunaRoute accuracy and latency: no live call was made. That is Verification step 3.
+- The code, tests and script themselves, which do not exist yet.
+- Native-speaker correctness of the dialect sentences.
