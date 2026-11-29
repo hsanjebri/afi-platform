@@ -6,6 +6,8 @@ from pydantic import BaseModel
 
 from kernel.health import ModuleHealth
 from modules.proc_contracts.contract import StepConflict
+from modules.proc_importers.adapters.tracking_export import (  # noqa: F401  (re-exported)
+    CellTooLong, DateOutOfRange, EmptyTable, TooManyLots, TrackingExportError)
 
 SCHEMA = None  # writes through proc_contracts; owns no tables
 
@@ -23,6 +25,20 @@ class ImportReport(BaseModel):
 def import_afi(from_raw: bool = False) -> ImportReport:
     from modules.proc_importers.service import run_import
     return run_import(from_raw=from_raw)
+
+
+class TrackingExport(BaseModel):
+    file_name: str
+    as_of: date
+    rows: int
+    content: bytes
+
+
+def export_tracking(actor: str) -> TrackingExport:
+    """AFI's tracking table as an xlsx, from the current lots, built by code (no model, nothing sent).
+    Writes one content-free audit entry; if that fails, no file is returned. Raises TrackingExportError."""
+    from modules.proc_importers.service import export_tracking as _export
+    return _export(actor)
 
 
 class SyntheticDataset(BaseModel):
