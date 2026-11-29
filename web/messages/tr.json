@@ -1,0 +1,416 @@
+{
+  "app": {
+    "name": "AFI Platformu",
+    "tagline": "Sanayi Arazi Ajansı"
+  },
+  "areas": {
+    "rassed": "Rassed",
+    "dalila": "Dalila",
+    "admin": "Yönetim"
+  },
+  "roles": {
+    "super_admin": "Süper yönetici",
+    "dalila_admin": "Dalila yöneticisi",
+    "afi_agent": "AFI görevlisi",
+    "procurement_officer": "Satın alma sorumlusu",
+    "committee_secretariat": "Komisyon sekreteryası",
+    "evaluation_member": "Değerlendirme üyesi",
+    "technical": "Teknik",
+    "finance": "Mali işler",
+    "director_general": "Genel müdür",
+    "legal_admin": "Hukuk"
+  },
+  "signIn": {
+    "title": "Giriş",
+    "intro": "Erişim yalnızca davet üzerine AFI personeline açıktır.",
+    "email": "E-posta adresi",
+    "password": "Parola",
+    "submit": "Giriş yap",
+    "pending": "Giriş yapılıyor…",
+    "invalid": "E-posta adresi veya parola yanlış ya da hesap geçici olarak kilitli.",
+    "unavailable": "Kimlik doğrulama hizmeti yanıt vermiyor. Biraz sonra yeniden deneyin.",
+    "devTitle": "Geliştirme modu: test hesapları",
+    "devBody": "Hepsi için parola « dev ». Bu mod üretimde reddedilir.",
+    "pitch": "AFI ihale takibi: tekliflerin geçerliliği, komisyon oturumları, süre dolmadan önce uyarılar.",
+    "invited": "Hesabınız hazır. Az önce seçtiğiniz parolayla giriş yapın.",
+    "codeTitle": "Doğrulama kodu",
+    "codeIntro": "Kimlik doğrulama uygulamanızda görünen 6 haneli kodu girin.",
+    "code": "6 haneli kod",
+    "codeSubmit": "Onayla",
+    "codeInvalid": "Kod yanlış. Telefonunuzun saatini kontrol edip yeniden deneyin.",
+    "challengeExpired": "Doğrulamanın süresi doldu. Girişe baştan başlayın.",
+    "enrolTitle": "İki adımlı doğrulamayı etkinleştir",
+    "enrolIntro": "Aşağıdaki anahtarla bu hesabı kimlik doğrulama uygulamanıza ekleyin, ardından görünen kodu girin.",
+    "enrolKey": "Kurulum anahtarı",
+    "enrolOpenApp": "Kimlik doğrulama uygulamasını aç",
+    "authenticatorUnavailable": "Kod doğrulaması geçici olarak kullanılamıyor. Birkaç saniye sonra yeniden deneyin."
+  },
+  "shell": {
+    "nav": "Alanlar",
+    "signOut": "Çıkış yap",
+    "language": "Dil",
+    "refusedTitle": "Erişim reddedildi",
+    "refusedBody": "Rolünüz bu alana erişim vermiyor.",
+    "noAreaTitle": "Kullanılabilir alan yok",
+    "noAreaBody": "Hesabınızın şu anda hiçbir alana erişimi yok. Yöneticiyle iletişime geçin.",
+    "unavailableTitle": "Hizmet kullanılamıyor",
+    "unavailableBody": "Kimlik doğrulama hizmeti yanıt vermiyor. Biraz sonra yeniden deneyin.",
+    "greetingMorning": "Günaydın,",
+    "greetingEvening": "İyi akşamlar,",
+    "today": "Bugün",
+    "otherAreas": "Diğer alanlar",
+    "screens": "Ekranlar",
+    "brandTagline": "Kamu alımları yardımcı pilotu",
+    "brandBy": "Sanayi Arazi Ajansı",
+    "collapse": "Menüyü daralt",
+    "expand": "Menüyü genişlet"
+  },
+  "areaHints": {
+    "rassed": "İhaleler, süreler ve oturumlar",
+    "dalila": "Dalila alanı",
+    "admin": "Hesaplar, davetler ve roller"
+  },
+  "dalilaNav": {
+    "label": "Dalila ekranları",
+    "conversation": "Sohbet",
+    "insights": "Insights"
+  },
+  "dalila": {
+    "assistant": {
+      "title": "Dalila asistanı",
+      "placeholder": "Arsalar hakkındaki sorunuzu yazın…",
+      "send": "Gönder",
+      "counter": "karakter",
+      "input": "Sorunuz",
+      "you": "Siz",
+      "assistant": "Dalila",
+      "thinking": "Dalila düşünüyor…",
+      "welcome": "Merhaba, ben Dalila. AFI parselleri veya satın alma usulü hakkında bana soru sorun.",
+      "suggestion1": "Sfax’ta hangi parseller var?",
+      "suggestion2": "AFI arsası nasıl satın alınır?",
+      "suggestion3": "Bir sanayi projesi için ne kadar alan gerekir?",
+      "caption": {
+        "model": "Yanıtı model yazdı, olguları kod hesapladı",
+        "code": "Yanıt kod tarafından hazırlandı"
+      },
+      "ranked": {
+        "rank": "Sıra",
+        "lot": "Parsel",
+        "zone": "Bölge",
+        "area": "Alan",
+        "score": "Puan"
+      },
+      "citations": {
+        "title": "Kaynaklar",
+        "label": {
+          "legal": "Hukuki metin",
+          "contractual": "Sözleşmesel",
+          "internal": "İç kural",
+          "recommendation": "Öneri"
+        },
+        "page": "s."
+      },
+      "study": "Etüt föyü (PDF)",
+      "heard": "Dediğiniz:",
+      "humansDecide": "Hiçbir rezervasyon yapılmaz: AFI’den bir kişi karar verir.",
+      "choices": "Seçimleriniz",
+      "simulated": "simüle",
+      "errors": {
+        "invalid": "İstek anlaşılmadı. Sorunuzu yeniden yazın.",
+        "unavailable": "Hizmet şu anda yanıt vermiyor. Biraz sonra yeniden deneyin.",
+        "rate_limited": "Çok fazla istek. Biraz bekleyip yeniden deneyin.",
+        "consent": "Mikrofon onayınızı gerektirir: ses kullanımını kabul edip yeniden deneyin.",
+        "voice": "Ses işlenemedi. Sorunuzu yazın.",
+        "length": "Metin çok uzun: en fazla 500 karakter. Lütfen sorunuzu kısaltın.",
+        "mic_unavailable": "Mikrofon kullanılamıyor: lütfen sorunuzu yazın.",
+        "voice_unavailable": "Ses kullanılamıyor: lütfen sorunuzu yazın."
+      },
+      "modeLabel": "Konuşma modu",
+      "modeAssistant": "Serbest asistan",
+      "modeGuided": "Rehberli akış",
+      "newConversation": "Yeni sohbet",
+      "intro": "Sorularınızı serbestçe sorun: Dalila, AFI'nin arsaları, bölgeleri ve metinleriyle yanıt verir. Her değer kod tarafından hesaplanır.",
+      "lengthLimit": "500 karakter sınırına ulaşıldı."
+    },
+    "conversation": {
+      "title": "Arsa bul",
+      "lede": "Bir vilayet, bir bölge ve bir yüzölçümü seçin: Dalila, AFI'nin kayıtlı parsellerini sıralar. Her değer kod tarafından hesaplanır.",
+      "start": "Başla",
+      "resuming": "Sohbet yeniden başlatılıyor…",
+      "choicesLabel": "Seçimleriniz",
+      "areaLabel": "İstenen yüzölçümü",
+      "areaPlaceholder": "örn. 5000 veya “n7eb 5000 m2”",
+      "areaNote": "Yüzölçümü birimi AFI tarafından belgelenmemiştir: sıralama, yüzölçümlerini kayıtlı oldukları şekliyle karşılaştırır.",
+      "send": "Gönder",
+      "errors": {
+        "invalid": "İstek anlaşılamadı. Yüzölçümünü kontrol edin veya bir düğme seçin.",
+        "unavailable": "Hizmet şu anda yanıt vermiyor. Biraz sonra yeniden deneyin."
+      },
+      "modelWritten": "Giriş metnini model yazdı, kartları kod hesapladı",
+      "codeWritten": "Yanıt kod tarafından hazırlandı",
+      "rankedTitle": "Sıralanan parseller",
+      "candidates": "{n} parsel talebinize uyuyor.",
+      "candidatesTop": "{n} parsel talebinize uyuyor; ilk {shown} tanesi aşağıda sıralanmıştır.",
+      "none": "Bu bölge ve yüzölçümüne uyan parsel yok.",
+      "rankLabel": "Sıra {rank}",
+      "lotLabel": "Parsel {id}",
+      "areaValue": "Yüzölçümü {area}",
+      "requestedArea": "İstenen alan: {area}",
+      "freeTextLabel": "Veya talebinizi yazın",
+      "freeTextPlaceholder": "örn. \"… içinde 5000 m2 arıyorum\"",
+      "freeTextNote": "Vilayet, bölge ve alan tek cümlede yazılabilir.",
+      "areaUnknown": "Yüzölçümü kayıtlı değil",
+      "scoreValue": "Puan {score} / {max}",
+      "tagsLabel": "Etiketler",
+      "pdfSoon": "yakında",
+      "tags": {
+        "ZONE": "Bölge",
+        "LOT": "Parsel",
+        "CHOIX": "Seçiminiz",
+        "PDF": "PDF fişi"
+      },
+      "humansDecide": "Hiçbir rezervasyon yapılmaz: AFI'den bir kişi karar verir.",
+      "voiceHeard": "Şunu dediniz: « {text} »",
+      "welcomeTitle": "Merhaba, ben Dalila. Endüstriyel arazi bulmanıza yardım ediyorum.",
+      "statusReady": "Yardıma hazır",
+      "statusListening": "Dinliyorum…",
+      "statusThinking": "Araştırıyorum…",
+      "statusSpeaking": "Yanıtlıyorum…",
+      "mascotLabel": "Dalila, AFI asistanı",
+      "composerLabel": "Dalila'ya mesajınız",
+      "placeholder": "Dalila'ya yazın veya konuşmak için mikrofonu basılı tutun",
+      "spoken": "Sesli söylendi",
+      "name": "Dalila"
+    },
+    "map": {
+      "title": "Bölge ve parsel haritası",
+      "label": "Bölgelerin ve parsellerin etkileşimli haritası",
+      "unavailable": "Harita şu anda görüntülenemiyor. Sohbet ve listeler kullanılabilir durumda.",
+      "zonesTitle": "Bölgeler",
+      "zonesUnavailable": "Bölge listesi şu anda kullanılamıyor.",
+      "zoneName": "Bölge {code}",
+      "showZoneLots": "{zone} parsellerini göster",
+      "zonesNotPlaced": "{count, plural, one {AFI tarafından konumu kaydedilmemiş # bölge} other {AFI tarafından konumu kaydedilmemiş # bölge}}",
+      "loadingLots": "{zone} parselleri yükleniyor…",
+      "zoneLotsUnavailable": "{zone} parselleri kullanılamıyor.",
+      "legendTitle": "Gösterge",
+      "legendNote": "Durum kodu AFI tarafından kaydedilen koddur; anlamı belgelenmemiştir.",
+      "stateCode": "Durum kodu {code}",
+      "stateOther": "Diğer durum kodları",
+      "stateNone": "Durum kodu yok",
+      "legendCount": "{count, plural, one {# parsel} other {# parsel}}",
+      "legendZone": "Bölge (AFI tarafından kaydedilen konum)",
+      "legendRanked": "Dalila'nın sıraladığı parsel: numara onun sırasıdır",
+      "legendApproximate": "Yaklaşık konum: bölge için kaydedilen nokta",
+      "rankedTitle": "Haritada sıralanan parseller",
+      "rankedEmpty": "Sohbetin sıraladığı parseller burada ve haritada görünecek.",
+      "rankedItem": "Sıra {rank}: parsel {lot}",
+      "rankMarker": "{rank}. sırada sıralanan parsel: parsel {lot}",
+      "approximate": "yaklaşık konum: bölge için kaydedilen nokta",
+      "notOnMap": {
+        "no_zone": "bölge belirtilmemiş: haritada yok",
+        "zone_unavailable": "bölge kullanılamıyor: haritada yok",
+        "not_in_zone": "bölgenin parselleri arasında yok: haritada yok",
+        "no_position": "kayıtlı konum yok: haritada yok",
+        "loading": "yükleniyor…"
+      },
+      "footprintStatus": {
+        "ok": "Sınır çizimi mevcut",
+        "invalid": "Sınır çizimi geçersiz",
+        "missing": "Sınır çizimi yok",
+        "unparsable": "Sınır çizimi okunamıyor",
+        "out_of_range": "Koordinatlar aralık dışında"
+      },
+      "notDrawnTitle": "{count, plural, one {Haritada çizimi olmayan # parsel} other {Haritada çizimi olmayan # parsel}}",
+      "dataTitle": "Parselleri tablo olarak gör",
+      "columns": {
+        "zone": "Bölge",
+        "lot": "Parsel",
+        "state": "Durum kodu",
+        "footprint": "Sınır çizimi",
+        "rank": "Sıra"
+      },
+      "notRanked": "—",
+      "controls": {
+        "zoomIn": "Yakınlaştır",
+        "zoomOut": "Uzaklaştır",
+        "resetBearing": "Kuzeye döndür",
+        "toggleAttribution": "Harita kaynaklarını göster"
+      }
+    }
+  },
+  "dalilaInsights": {
+    "title": "Ziyaretçilerin talepleri",
+    "lede": "Dalila sohbetlerinin gece özetlerinden kod tarafından oluşturulan dört görünüm. Hiçbir rakam, oran veya eşik bir model tarafından üretilmez.",
+    "window": "{from} - {to} arası",
+    "minSessions": "Bir hücre yalnızca en az {min} farklı oturum katkıda bulunuyorsa gösterilir.",
+    "notShown": "gösterilmiyor",
+    "notShownHint": "Saklanan bir hücre ile boş bir hücre birbirine benzer: ekran onların yerine asla 0 göstermez.",
+    "unavailableTitle": "Özetler kullanılamıyor",
+    "unavailableBody": "Panel oluşturulamadı. Gece yeniden oluşturulduktan sonra yeniden deneyin.",
+    "zoneFallback": "Bölge {code}",
+    "governorateLabel": "Vilayet {id}",
+    "dayColumn": "Gün",
+    "eventsUnit": "arama",
+    "bands": {
+      "lt_1000": "1.000'den az",
+      "1000_4999": "1.000 - 4.999",
+      "5000_19999": "5.000 - 19.999",
+      "20000_99999": "20.000 - 99.999",
+      "ge_100000": "100.000 ve üzeri",
+      "unknown": "Yüzölçümü belirtilmemiş"
+    },
+    "bandsNote": "Yüzölçümü dilimleri: ekibin tercihi (öneri), kaynaksız. Birim AFI tarafından belgelenmemiştir.",
+    "outcomes": {
+      "none_found": "Hiç parsel bulunamadı",
+      "fewer_than_three": "Üçten az parsel",
+      "restate": "Sorunun yeniden ifade edilmesi gerekiyor",
+      "fallback": "Yedek yanıt"
+    },
+    "demandSupply": {
+      "title": "Bölgeye göre talep ve arz",
+      "lede": "Bölgeye göre yayımlanan aramalar, bölgede kayıtlı parsellerle karşılaştırılır. Sıralama en büyük farkı başa koyar.",
+      "supplyBasis": "Arz, kayıtlı tüm parselleri sayar; parselin durumu yorumlanmaz. Hâlâ nelerin müsait olduğunu söylemez.",
+      "zone": "Bölge",
+      "demand": "Aramalar",
+      "lots": "Parseller",
+      "area": "Kayıtlı yüzölçümü",
+      "areaMissing": "{count, plural, =0 {} one {bunlardan # parselin yüzölçümü yok} other {bunlardan # parselin yüzölçümü yok}}",
+      "areaNote": "Yüzölçümlerinin kayıtlı oldukları şekliyle toplamı, birim belgelenmemiştir.",
+      "empty": "Kayıtlı bölge yok."
+    },
+    "unmet": {
+      "title": "Karşılanmayan talep",
+      "lede": "Hiçbir şey bulamayan veya üçten az parsel bulan aramalar; gün, bölge, vilayet, yüzölçümü dilimi ve sonuç bazında.",
+      "daily": "Günlük toplam",
+      "byZone": "Bölgeye göre",
+      "byGovernorate": "Vilayete göre",
+      "byBand": "Yüzölçümü dilimine göre",
+      "byOutcome": "Sonuca göre",
+      "empty": "Bu dönemde gösterilen hücre yok."
+    },
+    "trends": {
+      "title": "Vilayete göre eğilimler",
+      "lede": "Vilayet ve güne göre yayımlanan aramalar.",
+      "empty": "Bu dönemde gösterilen hücre yok."
+    },
+    "sectorTrends": {
+      "title": "Sektöre göre eğilimler",
+      "lede": "Sektöre ve güne göre yayımlanan aramalar. Bir gün yalnızca diğer görünümlerde o gün hiçbir şey gizlenmemişse gösterilir.",
+      "notCaptured": "Sektör henüz ziyaretçilere sorulmuyor.",
+      "empty": "Bu dönem için gösterilen gün yok.",
+      "codes": {
+        "other": "Diğer sektör",
+        "not_asked": "Sektör sorulmadı"
+      }
+    },
+    "unanswered": {
+      "title": "Yanıtsız sorular",
+      "lede": "Rehberin yanıt veremediği turlar (yeniden ifade edilecek soru veya yedek yanıt), günün tüm turlarıyla karşılaştırılır.",
+      "unanswered": "Yanıtsız",
+      "turns": "Turlar",
+      "rate": "Oran",
+      "byOutcome": "Sonuca göre",
+      "partial": "Günlük bir toplam yalnızca gösterilen hücreleri kapsıyor olabilir.",
+      "empty": "Bu dönemde gösterilen gün yok."
+    },
+    "phaseTwo": {
+      "title": "Yolculuk, dil, kanal ve teşvikler",
+      "lede": "Aynı gecelik özetlerden kod tarafından oluşturulan dört görünüm daha. Hiçbir rakam veya oran bir model tarafından üretilmez.",
+      "notPublished": "yayımlanmadı",
+      "notCollected": "toplanmadı",
+      "unavailableTitle": "2. aşama görünümleri kullanılamıyor",
+      "unavailableBody": "Oluşturulamadılar. İlk dört görünüm geçerliliğini koruyor.",
+      "journey": {
+        "title": "Ziyaretçi yolculuğu",
+        "lede": "Konuşmanın her adımına ulaşan oturumlar, gün gün. Parantez içinde: aynı gün bir önceki adımdan devam edenlerin payı.",
+        "step": "Adım",
+        "empty": "Bu dönem için yayımlanmış adım yok.",
+        "note": "Bir güne ait oturumlar hiçbir zaman başka bir günün oturumlarıyla toplanmaz. Devam oranı yalnızca iki adım da yayımlanmışsa gösterilir.",
+        "steps": {
+          "governorate": "Vilayet",
+          "sector": "Sektör",
+          "zone": "Bölge",
+          "area": "Alan",
+          "ranked": "Sonuçlar",
+          "done": "Tamamlandı"
+        }
+      },
+      "language": {
+        "title": "Konuşma dili",
+        "lede": "Ekran diline göre oturumlar, gün gün.",
+        "language": "Dil",
+        "empty": "Bu dönem için yayımlanmış dil yok.",
+        "note": "Ziyaretçinin coğrafi kökeni toplanmıyor: bu görünüm yalnızca dili kapsar.",
+        "codes": {
+          "fr": "Fransızca",
+          "ar": "Arapça"
+        }
+      },
+      "channel": {
+        "title": "Varış kanalı",
+        "lede": "Varış kanalına (web sitesi, widget, mobil) göre oturumlar, gün gün.",
+        "channel": "Kanal",
+        "empty": "Bu dönem için yayımlanmış kanal yok.",
+        "codes": {
+          "web": "Web sitesi",
+          "widget": "Widget",
+          "mobile": "Mobil",
+          "unknown": "Bilinmeyen kanal"
+        }
+      },
+      "incentives": {
+        "title": "Teşviklerin bilinirliği",
+        "lede": "Yatırım teşviklerini gören ziyaretçilerin payı.",
+        "pending": "Bu dönem için yayımlanmış hücre yok."
+      }
+    }
+  },
+  "voice": {
+    "open": "Sesli komut",
+    "close": "Kapat",
+    "title": "Sesli asistan",
+    "subtitle": "Rassed'e konuşun: komut istenen ekranı açar.",
+    "status": "Ses hizmeti hazırlanıyor",
+    "statusBody": "Mikrofon platformun ses modülüne bağlanacak. Bu arada aşağıdaki bir komuta dokunun.",
+    "consentTitle": "Konuşmadan önce",
+    "consentBody": "Mikrofon yalnızca düğmeyi basılı tuttuğunuz sürece dinler. Ses AFI platformunda kalır, hiçbir dış hizmete gönderilmez. Ses sağlayıcısı onaylanana kadar genel sorularla sınırlıdır.",
+    "consentAccept": "Anladım, etkinleştir",
+    "hold": "Konuşmak için basılı tutun",
+    "listening": "Sizi dinliyorum…",
+    "thinking": "Arıyorum…",
+    "speaking": "Yanıt veriliyor",
+    "notWired": "Ses hizmeti henüz bağlı değil: aşağıdaki bir komuta dokunun.",
+    "youSaid": "Şunu dediniz",
+    "noMatch": "Bir komut tanıyamadım. Bunlardan birini deneyin.",
+    "commandsTitle": "Söyleyebilecekleriniz",
+    "toConfirm": "İfadelerin mimari belgesiyle doğrulanması gerekiyor.",
+    "opening": "Ekran açılıyor…",
+    "commands": {
+      "at_risk": "« Hangi ihaleler risk altında? »",
+      "alerts": "« Uyarıları oku »",
+      "briefing": "« Brifingi hazırla »",
+      "sessions": "“Oturumlara git”",
+      "projects": "“Projeleri göster”",
+      "execution": "“Uygulamayı aç”",
+      "legal": "“Hukuk asistanı”"
+    },
+    "commandHints": {
+      "at_risk": "Pano ve J120 listesi",
+      "alerts": "Uyarı kaydı",
+      "briefing": "Genel müdür brifingi ve özet",
+      "sessions": "Komisyon oturumları",
+      "projects": "Projeler ve dosyalar",
+      "execution": "Uygulama ve cezalar",
+      "legal": "Kararname hakkında sorular"
+    },
+    "holdQuestion": "Sorunuzu yazdırmak için basılı tutun",
+    "notWiredQuestion": "Sesle yazdırma yakında geliyor: platformun ses hizmeti henüz bağlı değil. Sorunuzu yazın.",
+    "emptyTurn": "Hiçbir şey duymadım: yeniden deneyin veya sorunuzu yazın.",
+    "unavailable": "Sesli hizmet şu anda kullanılamıyor: aşağıdaki bir komuta dokunun.",
+    "asking": "Rassed’e danışıyorum…",
+    "answerTitle": "Rassed’in yanıtı",
+    "openScreen": "Ekranı aç",
+    "askHint": "Ya da bir soru sorun: “Kaç lot kritik?”, “Hangi uyarılar etkin?”"
+  }
+}

@@ -11,7 +11,7 @@ from typing import Literal
 from modules.agent import contract as agent
 from modules.dalila_conversation import choices, flow, gate, insight_events, match, memory, parse, render, tags
 from modules.dalila_conversation.contract import (
-    RANKED_TOP, ConverseReply, ConverseRequest, DialogueState, Outcome, ResumeRequest,
+    RANKED_TOP, RESTART_KEY, ConverseReply, ConverseRequest, DialogueState, Outcome, ResumeRequest,
 )
 from modules.dalila_conversation.spec import build_spec
 from modules.dalila_conversation.texts import DALILA_TEXTS, RANK_QUESTION, TEXTS
@@ -96,6 +96,30 @@ def _question(state: DialogueState, conversation_id: str, outcome: Outcome, *, a
     )
 
 
+def _zones_of(governorate_id: int) -> list:
+    """The zone buttons of a governorate, for the sentence reader; a data failure gives none."""
+    try:
+        return choices.zone_choices(governorate_id)
+    except Exception as exc:
+        log.warning("zones unavailable: %s", type(exc).__name__)
+        return []
+
+
+def _ambiguous(state: DialogueState, conversation_id: str, options: list) -> ConverseReply:
+    """Several buttons answer the sentence: ask with exactly those buttons (restart only at the zone step)."""
+    buttons = [*options, choices.restart_choice()] if state.step == "zone" else [*options]
+    return ConverseReply(
+        language=state.language,
+        conversation_id=conversation_id, step=state.step, text=TEXTS["ambiguous"][state.language],
+        tags=tags.for_reply(state, []), choices=buttons, outcome="restate", model_written=False,
+    )
+
+
+def _with_area(reply: ConverseReply, state: DialogueState) -> ConverseReply:
+    """The reply shows the area of the state being saved."""
+    return reply.model_copy(update={"requested_area": state.requested_area})
+
+
 def _unavailable(state: DialogueState, conversation_id: str) -> ConverseReply:
     """The data or the tool is not reachable: a code-written text, never an error to the visitor."""
     return ConverseReply(
@@ -134,7 +158,8 @@ def _ranked_by_code(state: DialogueState, conversation_id: str, *, ranking: Rank
             return state, _unavailable(state, conversation_id)
     ranked = render.ranked_views(ranking)
     count = ranking.candidates
-    state = state.model_copy(update={"shown_lot_ids": tuple(view.lot_id for view in ranked)})
+    state = state.model_copy(update={"shown_lot_ids": tuple(view.lot_id for view in ranked),
+                                     "shown_lot_numbers": tuple(view.lot_number for view in ranked)})
     if count == 0:
         text = render.code_text(state.language, "none_found")
     elif count < RANKED_TOP:
@@ -168,7 +193,8 @@ def _ranked(state: DialogueState, conversation_id: str) -> tuple[DialogueState, 
     if not isinstance(agent_ranking, RankingResult):
         agent_ranking = None
     ranked = render.ranked_views(ranking)
-    state = state.model_copy(update={"shown_lot_ids": tuple(view.lot_id for view in ranked)})
+    state = state.model_copy(update={"shown_lot_ids": tuple(view.lot_id for view in ranked),
+                                     "shown_lot_numbers": tuple(view.lot_number for view in ranked)})
     model_written = reply.outcome == "answered" and bool(reply.text.strip())
     intro = reply.text if model_written else render.code_text(state.language, "intro_fallback")
     if model_written:
@@ -267,9 +293,10 @@ def _turn(request: ConverseRequest, state: DialogueState, conversation_id: str,
     reply text follows the labels on the screen. Typed-text detection still converts Arabizi digits for parsing but
     does not change the language in that case. `None` keeps the stored or detected one.
 
-    At the governorate and zone steps typed text is matched exactly to a button (`match.typed_choice`). Text that
-    matches nothing and passes the learning capture is held as the pending term; a click at the same step then
-    records the pair. A spoken turn never holds a term and never records evidence.
+    At the governorate and zone steps a typed sentence is read by `match.read_slots` (governorate, zone, area, or the
+    ambiguous candidates) and applied by `flow.fill`; only what is missing is asked. A sentence that names nothing
+    and passes the learning capture is held as the pending term; a click at the same step then records the pair.
+    A spoken turn never holds a term and never records evidence.
     """
     if source == "speech":
         state = _cleared(state)
@@ -282,17 +309,22 @@ def _turn(request: ConverseRequest, state: DialogueState, conversation_id: str,
         if state.step != "area":
             if state.step not in ("governorate", "zone"):
                 return _cleared(state), _question(state, conversation_id, "restate")
-            found = match.typed_choice(request.text, _safe_choices(state), learning.published_synonyms)
-            if isinstance(found, match.Ambiguous):
-                state = _cleared(state)
-            elif found is not None:
-                try:
-                    return _advance(_cleared(flow.next_state(state, choice=found)), conversation_id)
-                except flow.TransitionRefused:
-                    state = _cleared(state)
-            else:
+            reading = match.read_slots(request.text, step=state.step, offered=_safe_choices(state),
+                                       zones_of=_zones_of, synonyms=learning.published_synonyms)
+            if not reading.found:
                 state = _pending_after_miss(state, request.text, source)
-            return state, _question(state, conversation_id, "restate")
+                return state, _question(state, conversation_id, "restate")
+            try:
+                moved = flow.fill(_cleared(state), governorate=reading.governorate, zone=reading.zone,
+                                  area=reading.area, area_unclear=reading.area_unclear,
+                                  sectors_offered=choices.sectors_offered())
+            except flow.TransitionRefused:
+                return _cleared(state), _question(state, conversation_id, "restate")
+            if reading.ambiguous:
+                return moved, _ambiguous(moved, conversation_id, list(reading.ambiguous))
+            if moved.step == "area" and reading.area_unclear:
+                return moved, _question(moved, conversation_id, "question", area_unclear=True)
+            return _advance(moved, conversation_id)
         area = parse.read_area(text)
         if area is None or area == parse.UNCLEAR:
             return _cleared(state), _question(state, conversation_id, "restate", area_unclear=True)
@@ -302,7 +334,13 @@ def _turn(request: ConverseRequest, state: DialogueState, conversation_id: str,
     if picked is None:
         return state, _question(state, conversation_id, "restate")
     try:
-        moved = flow.next_state(state, choice=picked, sectors_offered=choices.sectors_offered())
+        offered_sectors = choices.sectors_offered()
+        if picked.key == RESTART_KEY or state.step not in ("governorate", "zone"):
+            moved = flow.next_state(state, choice=picked, sectors_offered=offered_sectors)
+        elif state.step == "governorate":
+            moved = flow.fill(state, governorate=picked, sectors_offered=offered_sectors)
+        else:
+            moved = flow.fill(state, zone=picked, sectors_offered=offered_sectors)
     except flow.TransitionRefused:
         return state, _question(state, conversation_id, "restate")
     if source == "typed":
@@ -325,6 +363,7 @@ def resume(request: ResumeRequest) -> ConverseReply:
     except Exception as exc:
         log.warning("resume failed: %s", type(exc).__name__)
         reply = _unavailable(state, conversation_id)
+    reply = _with_area(reply, state)
     memory.save(request.device_id, reply.conversation_id, state)
     return reply
 
@@ -339,6 +378,7 @@ def converse(request: ConverseRequest, *, source: Source = "typed") -> ConverseR
         log.warning("turn failed: %s", type(exc).__name__)
         state, reply = DialogueState(language=state.language, script=state.script), _unavailable(state,
                                                                                                conversation_id)
+    reply = _with_area(reply, state)
     memory.save(request.device_id, reply.conversation_id, state)
     insight_events.publish_turn(before, state, reply, request.channel)  # after the save: a publishing failure cannot lose the state
     log.info("turn step=%s outcome=%s cards=%s model=%s", reply.step, reply.outcome, len(reply.ranked),

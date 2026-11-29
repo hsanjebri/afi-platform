@@ -5,12 +5,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("@/app/[locale]/(dalila)/dalila/actions", () => ({
   converse: vi.fn(),
   resume: vi.fn(),
-  INITIAL_TURN: { reply: null, error: null, text: "" },
 }));
 
 import { Conversation } from "@/components/dalila/conversation";
 import { resumeKept } from "@/components/dalila/resume";
-import type { AppLocale } from "@/i18n/routing";
 import {
   CONVERSATION_STORAGE_KEY,
   DEVICE_STORAGE_KEY,
@@ -48,10 +46,12 @@ function storage(initial: Record<string, string> = {}) {
   };
 }
 
-function render(locale: AppLocale): string {
+const PLACEHOLDER = fr.dalila.conversation.areaPlaceholder;
+
+function render(locale: "fr" | "ar", initialReply: Reply | null = null): string {
   return renderToStaticMarkup(
     <NextIntlClientProvider locale={intlLocale(locale)} messages={catalogues[locale] as never}>
-      <Conversation locale={locale} />
+      <Conversation locale={locale} initialReply={initialReply} />
     </NextIntlClientProvider>,
   );
 }
@@ -93,5 +93,18 @@ describe("the Dalila conversation screen", () => {
     const fresh = { ...REPLY, conversation_id: "fedcba9876543210fedcba9876543210" };
     await resumeKept({ storage: kept, deviceId: DEVICE, language: "fr", action: async () => ({ reply: fresh }) });
     expect(kept.getItem(CONVERSATION_STORAGE_KEY)).toBe(fresh.conversation_id);
+  });
+
+  it("the area composer takes typed text: no numeric keyboard, and a placeholder showing the request", () => {
+    const html = render("fr", REPLY);
+    const box = html.match(/<textarea[^>]*name="text"[^>]*>/)?.[0] ?? "";
+    expect(box).not.toBe("");
+    expect(box).not.toContain("inputMode");
+    expect(box).not.toContain("inputmode");
+    expect(box).toContain(`placeholder="${PLACEHOLDER.replace(/"/g, "&quot;")}"`);
+  });
+
+  it("shows no 'no lot matches' message at a question", () => {
+    expect(render("fr", REPLY)).not.toContain(fr.dalila.conversation.none);
   });
 });

@@ -6,7 +6,6 @@ import { describe, expect, it } from "vitest";
 
 import { datumTexts, rowCellsFromHtml } from "@/components/rassed/data-table";
 import { PlanGapChart } from "@/components/rassed/plan-gap-chart";
-import type { AppLocale } from "@/i18n/routing";
 import { PLAN_GAP_STEPS, type PlanGapRow, type PlanGapStep, type PlanGaps } from "@/lib/rassed-dashboard";
 
 const STEP_ROWS: PlanGapRow[] = [
@@ -46,7 +45,7 @@ const planGaps: PlanGaps = {
   ],
 };
 
-function render(locale: AppLocale, gaps: PlanGaps = planGaps, selected: PlanGapStep["step"] = "launch", current = {}) {
+function render(locale: "fr" | "ar", gaps: PlanGaps = planGaps, selected: PlanGapStep["step"] = "launch", current = {}) {
   const messages = JSON.parse(readFileSync(join(__dirname, "..", "messages", `${locale}.json`), "utf8"));
   const t = createTranslator({ locale, messages, namespace: "charts" });
   return renderToStaticMarkup(

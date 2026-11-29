@@ -169,9 +169,16 @@ POLICY: dict[tuple[str, str], Rule] = {
     ("POST", "/dalila/conversation/spoken"): PUBLIC,
     ("POST", "/voice/visitor/transcribe"): PUBLIC,
     ("DELETE", "/dalila/conversation/{conversation_id}"): PUBLIC,
+    # Dalila's free-text assistant: the visitor has no session; the device id keys the memory and a per-minute limit,
+    # the spoken turn also needs the voice notice version in its header
+    ("POST", "/dalila/assistant"): PUBLIC,
+    ("POST", "/dalila/assistant/spoken"): PUBLIC,
+    ("DELETE", "/dalila/assistant/{conversation_id}"): PUBLIC,
     # the public widget and its legacy route: the key and the origin are checked inside the module
     ("POST", "/dalila/widget/ask"): PUBLIC,
     ("OPTIONS", "/dalila/widget/ask"): PUBLIC,
+    ("POST", "/dalila/widget/spoken"): PUBLIC,
+    ("OPTIONS", "/dalila/widget/spoken"): PUBLIC,
     ("POST", "/carte/chatbot"): PUBLIC,
     ("OPTIONS", "/carte/chatbot"): PUBLIC,
     # the push-to-talk turn of the Director General's dock: audio in, a transcript out, nothing kept

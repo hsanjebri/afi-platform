@@ -51,7 +51,6 @@ import { InsightsDemandSupply } from "@/components/dalila/insights-demand-supply
 import { InsightsSectorTrends } from "@/components/dalila/insights-sector-trends";
 import { InsightsTrends } from "@/components/dalila/insights-trends";
 import { InsightsUnanswered } from "@/components/dalila/insights-unanswered";
-import type { AppLocale } from "@/i18n/routing";
 import {
   NOT_SHOWN,
   bandLabelKey,
@@ -68,6 +67,8 @@ import {
 } from "@/lib/dalila-insights";
 import ar from "@/messages/ar.json";
 import fr from "@/messages/fr.json";
+
+type TestLocale = "fr" | "ar";
 
 const cell = (day: string, value: string, n_events = 7): DalilaCell => ({ day, value, n_events, n_sessions: 5 });
 const zone = (zone_code: number, demand_searches: number | null, supply_lots: number): DemandSupplyRow => ({
@@ -112,14 +113,14 @@ function dashboard(over: Partial<DalilaDashboard> = {}): DalilaDashboard {
   };
 }
 
-async function renderPage(locale: AppLocale, payload: DalilaDashboard = dashboard()) {
+async function renderPage(locale: TestLocale, payload: DalilaDashboard = dashboard()) {
   state.locale = locale;
   state.payload = payload;
   state.fail = false;
   return renderToStaticMarkup(await Page({ searchParams: Promise.resolve({}) } as never));
 }
 
-const translator = (locale: AppLocale) =>
+const translator = (locale: TestLocale) =>
   createTranslator({ locale, messages: locale === "ar" ? ar : fr, namespace: "dalilaInsights" }) as never;
 
 beforeEach(() => {
@@ -168,7 +169,7 @@ describe("rates and unanswered", () => {
 });
 
 describe("sector view", () => {
-  const sector = (locale: AppLocale, data = dashboard().sector_trends, days: readonly string[] = []) =>
+  const sector = (locale: TestLocale, data = dashboard().sector_trends, days: readonly string[] = []) =>
     renderToStaticMarkup(<InsightsSectorTrends data={data} days={days} locale={locale} t={translator(locale)} />);
 
   it("sector_view_renders_labels_by_locale", () => {

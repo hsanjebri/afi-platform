@@ -14,6 +14,7 @@ import "../console-chat.css";
 import "../console-extra.css";
 import "../console-tools.css";
 import "../console-voice.css";
+import "../console-records.css";
 import "../console-files.css";
 
 // Latin text: Manrope (console refresh, team choice over the brand guide's Arial, which stays the

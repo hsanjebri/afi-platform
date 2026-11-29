@@ -5,15 +5,16 @@ import { describe, expect, it } from "vitest";
 
 import { DurationsChart } from "@/components/rassed/durations-chart";
 import { datumTexts, rowCellsFromHtml } from "@/components/rassed/data-table";
-import type { AppLocale } from "@/i18n/routing";
 import { intlLocale } from "@/lib/format";
 import type { StepDuration, StepDurations } from "@/lib/rassed-dashboard";
 
-function catalogue(locale: AppLocale) {
+type TestLocale = "fr" | "ar";
+
+function catalogue(locale: TestLocale) {
   return JSON.parse(readFileSync(new URL(`../messages/${locale}.json`, import.meta.url), "utf8"));
 }
 
-function translator(locale: AppLocale) {
+function translator(locale: TestLocale) {
   return createTranslator({
     locale: intlLocale(locale),
     messages: catalogue(locale),
@@ -41,7 +42,7 @@ const durations: StepDurations = {
   heading: { key: "durations.slowest", params: { step: "evaluation_report", median: 10, cases: 9 } },
 };
 
-function render(data: StepDurations, locale: AppLocale = "fr") {
+function render(data: StepDurations, locale: TestLocale = "fr") {
   return renderToStaticMarkup(<DurationsChart durations={data} locale={locale} t={translator(locale)} />);
 }
 
