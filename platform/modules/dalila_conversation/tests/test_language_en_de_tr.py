@@ -1,5 +1,6 @@
 """English, German and Turkish: the screen locale is accepted, kept, and wins over the typed text."""
 import re
+from types import SimpleNamespace
 
 import pytest
 
@@ -69,6 +70,14 @@ def test_an_unknown_latin_text_stays_french():
 
 def test_the_arabic_screen_still_rewrites_in_arabic_script(monkeypatch):
     stub_agent(monkeypatch)
+    calls = []
+
+    def rewrite(text, lang, script, **kwargs):   # no model offline: the rewrite itself is stubbed, its call is checked
+        calls.append((lang, script))
+        return SimpleNamespace(text="هذه أقرب المقاسم إلى طلبك.")
+
+    monkeypatch.setattr(service.language, "rewrite_reply", rewrite)
     state = DialogueState(step="area", governorate_id=10, zone_code=1)
     reply = ask(state, text="5000", language="ar")
-    assert reply.language == "ar" and re.search(r"[؀-ۿ]", reply.text) or reply.model_written is False
+    assert reply.language == "ar" and calls == [("ar", "Arab")]
+    assert re.search(r"[؀-ۿ]", reply.text)

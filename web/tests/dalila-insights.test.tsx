@@ -2,7 +2,22 @@ import { createTranslator } from "next-intl";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const state = vi.hoisted(() => ({ locale: "fr", payload: null as unknown, fail: false, calls: [] as string[] }));
+const state = vi.hoisted(() => ({
+  locale: "fr",
+  payload: null as unknown,
+  fail: false,
+  failPhaseTwo: false,
+  calls: [] as string[],
+}));
+const PHASE_TWO = {
+  day_from: "2026-11-01",
+  day_to: "2026-11-27",
+  min_sessions: 5,
+  journey: [],
+  language: [],
+  channel: { status: "not_collected", cells: [] },
+  incentives: { status: "not_collected", cells: [] },
+};
 
 vi.mock("next-intl/server", async () => {
   const { createTranslator } = await import("next-intl");
@@ -21,6 +36,10 @@ vi.mock("@/lib/api", () => {
     ApiUnavailable,
     apiGet: async (path: string) => {
       state.calls.push(path);
+      if (path.startsWith("/dashboard/dalila/phase-two")) {
+        if (state.fail || state.failPhaseTwo) throw new ApiUnavailable("down");
+        return PHASE_TWO;
+      }
       if (state.fail) throw new ApiUnavailable("down");
       return state.payload;
     },
@@ -98,6 +117,7 @@ const translator = (locale: AppLocale) =>
 
 beforeEach(() => {
   state.calls = [];
+  state.failPhaseTwo = false;
 });
 
 describe("fillGrid", () => {
@@ -179,14 +199,14 @@ describe("page", () => {
     expect(fr_html).not.toContain('dir="rtl"');
   });
 
-  it("calls_only_the_dalila_dashboard_route_and_passes_a_clean_window", async () => {
+  it("calls_only_the_two_dalila_routes_and_passes_a_clean_window", async () => {
     state.locale = "fr";
     state.payload = dashboard();
     state.fail = false;
     await Page({
       searchParams: Promise.resolve({ start: "2026-11-01", end: "not-a-date", extra: "x" }),
     } as never);
-    expect(state.calls).toEqual(["/dashboard/dalila?start=2026-11-01"]);
+    expect(state.calls).toEqual(["/dashboard/dalila?start=2026-11-01", "/dashboard/dalila/phase-two?day_from=2026-11-01"]);
   });
 
   it("shows_the_unavailable_notice_instead_of_zeros_when_the_api_is_down", async () => {
@@ -195,6 +215,33 @@ describe("page", () => {
     const html = renderToStaticMarkup(await Page({ searchParams: Promise.resolve({}) } as never));
     expect(html).toContain(fr.dalilaInsights.unavailableTitle);
     expect(html).not.toContain('data-testid="dalila-insights"');
+  });
+});
+
+describe("phase 2 on the page", () => {
+  it("renders_the_four_phase_two_views_after_the_first_four", async () => {
+    const html = await renderPage("fr");
+    for (const id of ["insights-journey", "insights-language", "insights-channel", "insights-incentives"])
+      expect(html).toContain(`data-testid="${id}"`);
+    expect(html.indexOf("insights-unanswered")).toBeLessThan(html.indexOf("insights-journey"));
+    expect(html).toContain('data-testid="incentives-not-collected"');
+  });
+
+  it("keeps_the_first_four_views_when_only_phase_two_is_down", async () => {
+    state.locale = "fr";
+    state.payload = dashboard();
+    state.fail = false;
+    state.failPhaseTwo = true;
+    const html = renderToStaticMarkup(await Page({ searchParams: Promise.resolve({}) } as never));
+    expect(html).toContain('data-testid="dalila-insights"');
+    expect(html).toContain('data-testid="phase-two-unavailable"');
+    expect(html).not.toContain('data-testid="insights-journey"');
+  });
+
+  it("ar_phase_two_renders_rtl_with_arabic_copy", async () => {
+    const html = await renderPage("ar");
+    expect(html).toContain('dir="rtl"');
+    expect(html).toContain(ar.dalilaInsights.phaseTwo.journey.title);
   });
 });
 

@@ -181,3 +181,14 @@ def test_resume_agent_failure_is_not_500(client, monkeypatch):
     with using(world()):
         response = client.post(RESUME, json={"device_id": DEVICE, "conversation_id": "d" * 32})
     assert response.status_code == 200 and response.json()["model_written"] is False
+
+
+@pytest.mark.parametrize("raw", ["https://x.test/?utm=1", "Web", "desktop", ""])
+def test_invalid_channel_422(client, raw):
+    response = client.post(URL, json={"device_id": DEVICE, "choice": "flow:restart", "channel": raw})
+    assert response.status_code == 422
+
+
+def test_channel_is_optional_for_an_old_client(client, world_used):
+    response = client.post(URL, json={"device_id": DEVICE, "choice": "flow:restart"})
+    assert response.status_code == 200

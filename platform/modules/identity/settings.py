@@ -1,4 +1,6 @@
 """identity settings: IDENTITY_* variables, read from the environment and the repo-root .env."""
+import base64
+import binascii
 from functools import lru_cache
 
 from pydantic import Field, SecretStr
@@ -7,6 +9,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from kernel.config import REPO_ROOT
 
 MIN_SESSION_REF_KEY_LENGTH = 32  # characters, after stripping
+TOTP_KEY_BYTES = 32
 
 
 class IdentitySettings(BaseSettings):
@@ -18,11 +21,26 @@ class IdentitySettings(BaseSettings):
     session_ttl_hours: int = Field(12, ge=1, le=168)
     invite_ttl_hours: int = Field(72, ge=1, le=720)
     cookie_secure: bool = True
-    invite_url: str = "http://localhost:3000/invitation"
+    invite_url: str = "http://localhost:3000/fr/invitation"
+    totp_key: SecretStr = SecretStr("")
+    lockout_minutes: int = Field(15, ge=1, le=1440)
+    challenge_ttl_minutes: int = Field(5, ge=1, le=15)
 
     @property
     def superadmin_configured(self) -> bool:
         return bool(self.superadmin_email.strip()) and bool(self.superadmin_password.get_secret_value().strip())
+
+    @property
+    def totp_key_bytes(self) -> bytes | None:
+        """The authenticator encryption key: urlsafe base64 (padding optional) of exactly 32 bytes, else None."""
+        text = self.totp_key.get_secret_value().strip()
+        if not text:
+            return None
+        try:
+            raw = base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+        except (binascii.Error, ValueError):
+            return None
+        return raw if len(raw) == TOTP_KEY_BYTES else None
 
 
 @lru_cache

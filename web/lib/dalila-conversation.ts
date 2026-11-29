@@ -79,6 +79,8 @@ export interface RequestBody {
   text?: string;
   choice?: string;
   language: Lang;
+  /** Closed arrival code (`Channel` in the API); this screen is the web channel. */
+  channel: "web";
 }
 
 /** As `ResumeRequest`: opening a kept conversation, no text and no button. */
@@ -135,7 +137,7 @@ export function buildRequest(input: {
   const text = (input.text ?? "").trim();
   const choice = (input.choice ?? "").trim();
   if ((text === "") === (choice === "")) return null;
-  const body: RequestBody = { device_id: input.deviceId, language: input.language };
+  const body: RequestBody = { device_id: input.deviceId, language: input.language, channel: "web" };
   if (input.conversationId !== null) body.conversation_id = input.conversationId;
   if (text !== "") {
     if (text.length > TEXT_MAX) return null;

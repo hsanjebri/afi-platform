@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 from kernel.events import Event
 from kernel.health import ModuleHealth
 from modules.audit.contract import ActorKind
-from modules.dalila_conversation.contract import INSIGHT_EVENTS
+from modules.dalila_conversation.contract import INSIGHT_EVENTS, Step
 from modules.identity.contract import Role
 
 SCHEMA = 'insights'  # PostgreSQL schema owned by this module
@@ -485,6 +485,60 @@ class DalilaDashboard(BaseModel):
     unanswered: Unanswered
 
 
+# ---- Dalila phase 2 (#40): journey, language, channel, incentives --------------------------------------------
+ViewStatus = Literal["ok", "not_collected"]
+# closed set of arrival channels; the emitter owns it (`dalila_conversation.contract.Channel`), kept equal by a test
+ChannelCode = Literal["web", "widget", "mobile", "unknown"]
+
+
+class DalilaJourneyStep(BaseModel):
+    """One released funnel cell of one day: sessions that reached `step` that day, never added across days.
+
+    `continuation` is the share that went on from the previous step the same day, `n_sessions[step] /
+    n_sessions[previous]`; None for the first step and whenever one of the two cells is not released.
+    """
+    step: Step
+    day: date
+    n_events: int = Field(ge=1)
+    n_sessions: int = Field(ge=MIN_SESSIONS)
+    continuation: float | None = None
+
+
+class DalilaLanguageCell(BaseModel):
+    language: Literal["fr", "ar"]
+    day: date
+    n_events: int = Field(ge=1)
+    n_sessions: int = Field(ge=MIN_SESSIONS)
+
+
+class DalilaChannelCell(BaseModel):
+    channel: ChannelCode
+    day: date
+    n_events: int = Field(ge=1)
+    n_sessions: int = Field(ge=MIN_SESSIONS)
+
+
+class DalilaChannelView(BaseModel):
+    status: ViewStatus                 # "not_collected": no event of the window carries the dimension yet
+    cells: list[DalilaChannelCell] = Field(default_factory=list)
+
+
+class DalilaIncentiveView(BaseModel):
+    """Incentive awareness is not collected: an empty list, never zeros, until an `incentive_seen` code exists."""
+    status: ViewStatus
+    cells: list[DalilaCell] = Field(default_factory=list)
+
+
+class DalilaPhaseTwoPayload(BaseModel):
+    day_from: date
+    day_to: date
+    min_sessions: int = MIN_SESSIONS
+    journey: list[DalilaJourneyStep]
+    language: list[DalilaLanguageCell]
+    channel: DalilaChannelView
+    incentives: DalilaIncentiveView
+
+
 def rassed_dashboard(filters: DashboardFilters, include_risk: bool) -> RassedDashboard:
     """Every series of the Rassed dashboard, from one load of the portfolio (risk simulated at most once)."""
     from modules.insights import service
@@ -539,6 +593,12 @@ def dalila_dashboard(day_from: date, day_to: date) -> DalilaDashboard:
     """The four Dalila views from the released nightly summaries; a window is at most 366 days (ValueError)."""
     from modules.insights import service
     return service.dalila_dashboard(day_from, day_to)
+
+
+def dalila_phase_two(day_from: date, day_to: date) -> DalilaPhaseTwoPayload:
+    """Journey, language, channel and incentive views from released cells only; a window is at most 366 days."""
+    from modules.insights import service
+    return service.dalila_phase_two(day_from, day_to)
 
 
 def resolve_dalila_window(start: date | None, end: date | None, now: datetime | None = None) -> tuple[date, date]:
