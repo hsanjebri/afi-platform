@@ -33,10 +33,16 @@ export function PenaltyChart({ chart, locale, t }: { chart: PenaltyExposure; loc
     </>
   );
   const bars = chart.bars;
+  const counts = t("charts.phaseTwo.penalties.counts", {
+    late: chart.late_contracts,
+    contracts: chart.contracts,
+    notComputable: chart.not_computable,
+  });
   if (bars.length === 0)
     return (
-      <figure className="phase-two-chart" data-testid="chart-penalties">
+      <figure className="phase-two-chart" data-testid="chart-penalties" data-dir={dir}>
         {head}
+        {chart.contracts > 0 && <p className="chart-notes">{counts}</p>}
       </figure>
     );
 
@@ -119,13 +125,7 @@ export function PenaltyChart({ chart, locale, t }: { chart: PenaltyExposure; loc
           );
         })}
       </svg>
-      <p className="chart-notes">
-        {t("charts.phaseTwo.penalties.counts", {
-          late: chart.late_contracts,
-          contracts: chart.contracts,
-          notComputable: chart.not_computable,
-        })}
-      </p>
+      <p className="chart-notes">{counts}</p>
       <p className="unit-note">{t("charts.phaseTwo.penalties.unitNote")}</p>
       <DataTable
         id="penalties-data"

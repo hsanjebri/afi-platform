@@ -84,4 +84,21 @@ describe("penalty chart", () => {
     expect(html).toContain(fr.charts.headings.penalties.empty);
     expect(html).toContain("simulé");
   });
+
+  it.each(["fr", "ar"] as const)("test_all_not_computable_keeps_the_counts_line_without_bars (%s)", (locale) => {
+    const html = render({ ...chart(), bars: [], contracts: 3, late_contracts: 0, capped_contracts: 0, not_computable: 3 }, locale);
+    const expected = translatorFor(locale)("charts.phaseTwo.penalties.counts", { late: 0, contracts: 3, notComputable: 3 });
+    expect(html).toContain(expected);
+    expect(html).not.toContain("<svg");
+    expect(html).not.toContain("bar-penalty");
+    expect(html).not.toContain("TND");
+    expect(html).not.toContain("د.ت");
+  });
+
+  it("test_no_contract_at_all_has_no_counts_line", () => {
+    const html = render({ ...chart(), bars: [], contracts: 0, late_contracts: 0, capped_contracts: 0, not_computable: 0, heading: { key: "penalties.empty", params: {} } });
+    expect(html).not.toContain("chart-notes");
+    expect(html).not.toContain("non calculables");
+    expect(html).toContain(fr.charts.headings.penalties.empty);
+  });
 });
