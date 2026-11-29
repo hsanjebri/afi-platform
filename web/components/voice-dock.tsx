@@ -1,21 +1,50 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
+import { ask } from "@/app/[locale]/(rassed)/rassed/briefing/actions";
+import { BriefingReply } from "@/components/rassed/briefing-reply";
+import type { AppLocale } from "@/i18n/routing";
 import { useRouter } from "@/i18n/navigation";
+import type { ReplyView } from "@/lib/briefing";
 import type { VoiceTransport } from "@/lib/voice-transport";
 import { grantVoiceConsent, hasVoiceConsent } from "@/lib/voice-consent";
-import { VOICE_COMMANDS, matchCommand, type VoiceCommand } from "@/lib/voice";
+import {
+  VOICE_COMMANDS,
+  isArabicScript,
+  questionFrom,
+  questionTopic,
+  routeSpeech,
+  type SpeechRoute,
+  type VoiceCommand,
+} from "@/lib/voice";
 import { ConsoleIcon } from "./console-icons";
 
 export type { VoiceTransport };
 
-type Phase = "idle" | "listening" | "thinking" | "heard" | "no_match" | "not_wired" | "opening";
+/** Tried when the first transcript names no command: French said to the ar-TN model comes back mangled. */
+export const SECOND_PASS_LOCALE = "fr-FR";
+
+type Phase =
+  | "idle"
+  | "listening"
+  | "thinking"
+  | "heard"
+  | "asking"
+  | "answered"
+  | "no_match"
+  | "unavailable"
+  | "not_wired"
+  | "opening";
+
 
 /** The Director General's voice button and panel: consent first, push to talk, commands that drive the screen. */
 export function VoiceDock({ transport = null }: { transport?: VoiceTransport | null }) {
   const t = useTranslations("voice");
+  const tb = useTranslations("briefing");
+  const locale = useLocale() as AppLocale;
   const router = useRouter();
+  const [answer, setAnswer] = useState<{ view: ReplyView; command: VoiceCommand | null } | null>(null);
   const [open, setOpen] = useState(false);
   const [consent, setConsent] = useState(false);
   const [phase, setPhase] = useState<Phase>("idle");
@@ -51,6 +80,7 @@ export function VoiceDock({ transport = null }: { transport?: VoiceTransport | n
     if (holding.current) return;
     holding.current = true;
     setHeard("");
+    setAnswer(null);
     setPhase("listening");
     if (transport) await transport.start();
   }
@@ -65,14 +95,46 @@ export function VoiceDock({ transport = null }: { transport?: VoiceTransport | n
     setPhase("thinking");
     const said = await transport.stop();
     if (!said) {
+      setPhase(transport.failed?.() ? "unavailable" : "no_match");
+      return;
+    }
+    // first pass: the ar-TN model (Tunisian Arabic, and French when it writes it well enough)
+    let route: SpeechRoute = routeSpeech(said);
+    let shown = said;
+    let french: string | null = null;
+    if (route.kind !== "open" && isArabicScript(said) && transport.again) {
+      // second pass, same clip, in French: the ar-TN model writes French as sounds in Arabic letters
+      french = await transport.again(SECOND_PASS_LOCALE);
+      const second = french ? routeSpeech(french) : null;
+      if (second?.kind === "open") {
+        route = second;
+        shown = french!;
+      }
+    }
+    if (route.kind === "open") {
+      setHeard(shown);
+      setPhase("heard");
+      run(route.command);
+      return;
+    }
+    const q = questionFrom(said, french, locale === "ar" ? "ar" : "fr");
+    const asked = routeSpeech(q.text);
+    setHeard(q.text);
+    if (asked.kind !== "ask") {
       setPhase("no_match");
       return;
     }
-    setHeard(said);
-    const command = matchCommand(said);
-    if (command) {
-      setPhase("heard");
-      run(command);
+    setPhase("asking");
+    const form = new FormData();
+    // a code-built topic when the question names one; otherwise the free question (needs the platform's model)
+    const topic = questionTopic(asked.question);
+    if (topic) form.set("topic", topic);
+    else form.set("question", asked.question);
+    form.set("locale", q.language);
+    const reply = await ask({ view: null, error: null, question: "" }, form);
+    if (reply.view) {
+      setAnswer({ view: reply.view, command: asked.command });
+      setPhase("answered");
     } else setPhase("no_match");
   }
 
@@ -81,8 +143,11 @@ export function VoiceDock({ transport = null }: { transport?: VoiceTransport | n
     listening: t("listening"),
     thinking: t("thinking"),
     heard: t("opening"),
+    asking: t("asking"),
+    answered: t("answerTitle"),
     opening: t("opening"),
     no_match: t("noMatch"),
+    unavailable: t("unavailable"),
     not_wired: t("notWired"),
   };
 
@@ -154,6 +219,17 @@ export function VoiceDock({ transport = null }: { transport?: VoiceTransport | n
                   <span>{t("youSaid")}</span> « {heard} »
                 </p>
               )}
+              {answer && (
+                <div className="voice-answer" aria-live="polite">
+                  <BriefingReply view={answer.view} t={tb} locale={locale} />
+                  {answer.command && (
+                    <button type="button" className="voice-command" onClick={() => run(answer.command!)}>
+                      <span className="voice-command-text">{t("openScreen")}</span>
+                      <span className="voice-command-hint">{t(`commandHints.${answer.command.id}`)}</span>
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
@@ -169,7 +245,7 @@ export function VoiceDock({ transport = null }: { transport?: VoiceTransport | n
                 </li>
               ))}
             </ul>
-            <p className="voice-note">{t("toConfirm")}</p>
+            <p className="voice-note">{t("askHint")}</p>
           </div>
         </section>
       )}

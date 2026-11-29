@@ -130,3 +130,39 @@ def test_nothing_is_logged_of_the_words(monkeypatch, caplog):
     caplog.set_level("DEBUG")
     assert talk().text == "MARKER-SECRET-WORDS"
     assert "MARKER-SECRET-WORDS" not in caplog.text
+
+
+# ---- a second recognition language for the same clip: French said by the DG is mangled by the ar-TN model ----
+
+def test_an_alternate_locale_is_sent_to_the_engine(monkeypatch):
+    log = patch_inference(monkeypatch)
+    patch_detect(monkeypatch, "fr")
+    voice.push_to_talk(wav(), actor=ACTOR, notice_version="v1", locale="fr-FR", settings=settings())
+    (request,) = log.transcribe_requests
+    assert request.language == "fr-FR"
+
+
+def test_the_main_locale_may_be_named(monkeypatch):
+    log = patch_inference(monkeypatch)
+    patch_detect(monkeypatch)
+    voice.push_to_talk(wav(), actor=ACTOR, notice_version="v1", locale="ar-TN", settings=settings())
+    assert log.transcribe_requests[0].language == "ar-TN"
+
+
+@pytest.mark.parametrize("locale", ["en-US", "fr-CA", "", "ar-TN; DROP"])
+def test_any_other_locale_is_refused_before_the_engine(monkeypatch, locale):
+    log = patch_inference(monkeypatch)
+    with pytest.raises(voice.UnsupportedLocale):
+        voice.push_to_talk(wav(), actor=ACTOR, notice_version="v1", locale=locale, settings=settings())
+    assert log.transcribe_requests == []
+
+
+def test_alternate_locales_follow_the_settings(monkeypatch):
+    log = patch_inference(monkeypatch)
+    patch_detect(monkeypatch)
+    voice.push_to_talk(wav(), actor=ACTOR, notice_version="v1", locale="en-GB",
+                       settings=settings(alternate_locales=("en-GB",)))
+    assert log.transcribe_requests[0].language == "en-GB"
+    with pytest.raises(voice.UnsupportedLocale):
+        voice.push_to_talk(wav(), actor=ACTOR, notice_version="v1", locale="fr-FR",
+                           settings=settings(alternate_locales=("en-GB",)))
