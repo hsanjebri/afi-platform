@@ -175,3 +175,24 @@ export async function apiPostBytes<T>(
   if (!res.ok) return { ok: false, status: res.status };
   return { ok: true, data: (await res.json()) as T };
 }
+
+/**
+ * PUT JSON to the platform API on the server and read the JSON answer. A refusal comes back as its status;
+ * status 0 means the API could not be reached.
+ */
+export async function apiPut<T>(path: string, body: unknown): Promise<PostResult<T>> {
+  const { url, headers } = await target(path);
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: "PUT",
+      cache: "no-store",
+      headers: { ...headers, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    return { ok: false, status: 0 };
+  }
+  if (!res.ok) return { ok: false, status: res.status };
+  return { ok: true, data: (await res.json()) as T };
+}
