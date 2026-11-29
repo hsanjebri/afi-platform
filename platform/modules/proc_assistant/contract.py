@@ -209,6 +209,13 @@ def brief(request: BriefingRequest, *, actor_id: str, actor_roles: Collection[st
     return service.brief(request, actor_id=actor_id, actor_roles=frozenset(actor_roles))
 
 
+def briefing_agent_spec(reply_language: str = "fr", *, can_read_risk: bool = False):
+    """The briefing agent exactly as `brief` routes with it (every route, no topic shortcut): the decision-model
+    benchmark builds its route requests from this spec (#24). Returns an agent `AgentSpec`."""
+    from modules.proc_assistant import briefing
+    return briefing.build_spec(reply_language, None, can_read_risk=can_read_risk)
+
+
 def health() -> ModuleHealth:
     """Module status: `ok` (the module holds no store)."""
     from modules.proc_assistant import service
