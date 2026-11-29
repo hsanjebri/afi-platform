@@ -27,7 +27,9 @@ from modules.agent.prompts import (
 )
 from modules.agent.tools import Binding, NeedsInput, ToolFailure, bind, invoke
 from modules.guards.contract import wrap_untrusted
-from modules.inference.contract import DecideRequest, GenerateRequest, Message
+from modules.inference.contract import (
+    DecideRequest, Decision, GenerateRequest, Message, applicable_threshold, meets,
+)
 
 _log = get_logger("agent")
 _TOKEN_RE = re.compile(TOKEN_PATTERN)
@@ -120,6 +122,8 @@ def _without_values(text: str) -> str:
 
 
 PROBE_TEXT = "question du visiteur"
+PROBE_PARAMETER = "parametre"
+MIN_DECISION_PROBABILITY = 0.5  # to_confirm: provisional floor until the registry holds a measured threshold
 
 
 def route_request(spec: AgentSpec, masked: str, level) -> DecideRequest:
@@ -155,6 +159,29 @@ def probe_route_request(spec: AgentSpec) -> DecideRequest:
     """The route request on a fixed probe, at a declared `public` level: its fingerprint ties a threshold
     to this spec's route prompt and route descriptions."""
     return route_request(spec, PROBE_TEXT, "public")
+
+
+def probe_bind_request(spec: AgentSpec) -> DecideRequest | None:
+    """The bind request on a fixed probe (first tool of the spec, fixed parameter and options, `public`): its
+    fingerprint ties a bind threshold to this spec's bind prompt and tool. None when the spec has no tool."""
+    if not spec.tools:
+        return None
+    return bind_request(spec, spec.tools[0], PROBE_PARAMETER, ["jeton", NONE_OPTION], PROBE_TEXT, "public")
+
+
+def accepts(probe: DecideRequest | None, decision: Decision) -> bool:
+    """Whether the pick is probable enough. An applicable registry threshold (measured, same model, same
+    prompt) decides; otherwise the provisional floor does. Equality is accepted; a failed lookup is no error."""
+    probabilities = getattr(decision, "probabilities", None)
+    if probabilities is None:  # a real Decision always carries them; with none there is nothing to judge
+        return True
+    try:
+        found = applicable_threshold(probe, decision) if probe is not None else None
+    except Exception:  # noqa: BLE001 - no usable threshold: the provisional floor decides
+        found = None
+    if found is not None:
+        return meets(decision, found)
+    return probabilities.get(decision.choice, 0.0) >= MIN_DECISION_PROBABILITY
 
 
 def build_graph(spec: AgentSpec, models: ModelPort):
@@ -202,6 +229,8 @@ def build_graph(spec: AgentSpec, models: ModelPort):
             chosen = next((r for r in spec.routes if r.description == decision.choice), None)
             if chosen is None:
                 return end("route", started, state, "unavailable", "unavailable", error="InvalidChoice", task=task)
+            if not accepts(probe_route_request(spec), decision):  # never route on a doubtful pick: ask instead
+                return end("route", started, state, "needs_input", "needs_input", error="LowConfidence", task=task)
         if chosen.reply is not None:
             text = pick(chosen.reply, request.language)
             if text is None or not _text_ok(text, state["table"]):
@@ -229,6 +258,8 @@ def build_graph(spec: AgentSpec, models: ModelPort):
                                                           request.level))
                 except Exception as exc:
                     raise _ModelFailed(type(exc).__name__) from None
+                if not accepts(probe_bind_request(spec), decision):
+                    return NONE_OPTION  # a doubtful pick binds nothing: code asks for the missing value
                 return decision.choice
 
             try:
