@@ -8,6 +8,14 @@ import { forecastRange, isIsoDate, type ForecastRange } from "@/lib/rassed-forec
 
 export const ASK_MAX = 500;
 
+/**
+ * Whether the dashboard shows "Interroger les données". The Director General's dashboard leaves it out (decision of
+ * the team, 2026-11-29): the DG reads the figures and the briefing; the other roles keep the box.
+ */
+export function showsAskData(roles: readonly string[]): boolean {
+  return !roles.includes("director_general");
+}
+
 export const METRIC_IDS = ["late_tenders", "open_tenders", "near_j120_lots", "avg_evaluation_days", "completion_forecast"] as const;
 export type MetricId = (typeof METRIC_IDS)[number];
 export const FILTER_NAMES = ["governorate", "zone", "procedure", "step", "period"] as const;
