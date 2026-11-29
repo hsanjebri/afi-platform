@@ -240,6 +240,12 @@ sc exec -T api python -m modules.dalila_ontology verify >/dev/null 2>"$LOG_FILE"
   { tail -n 5 "$LOG_FILE" || true; fail "ontology verify"; }
 pass
 
+# --- 5c. étude PDF -------------------------------------------------------------------------------------------
+step "study pdf"
+sc exec -T api python -m modules.dalila_study.tests.golden >/dev/null 2>"$LOG_FILE" ||
+  { tail -n 5 "$LOG_FILE" || true; fail "study pdf golden"; }
+pass
+
 # --- 6. refus ------------------------------------------------------------------------------------------------
 step "refusals"
 env_value() { grep -m1 "^$1=" .env.example | cut -d= -f2-; }

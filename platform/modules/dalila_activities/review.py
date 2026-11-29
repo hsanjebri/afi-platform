@@ -8,6 +8,7 @@ import hashlib
 import json
 import uuid
 from collections import defaultdict
+from collections.abc import Callable
 from datetime import UTC, datetime
 
 from modules.audit import contract as audit
@@ -22,6 +23,8 @@ from modules.dalila_activities.store import KEPT_STATES, ActivityStore, CurrentF
 from modules.dalila_activities.vocabulary import normalise
 
 MODULE = "dalila_activities"
+# Not a SHA-256: a fingerprint computed while the vocabulary could not be read matches no expected fingerprint.
+FINGERPRINT_UNAVAILABLE = "vocabulary_unavailable"
 _FINGERPRINT_ROW_FIELDS = ("id", "version", "kind", "activity_id", "other_activity_id", "status", "condition",
                            "document_id", "page", "quote")
 
@@ -44,9 +47,21 @@ def table_fingerprint(rows: list[ActivityRow], documents: list[DocumentRead], vo
     return hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
 
 
-def current_fingerprint_for(vocab: Vocabulary) -> CurrentFingerprint:
+def current_fingerprint_for(vocab: Vocabulary,
+                            current_vocabulary: Callable[[], Vocabulary] | None = None) -> CurrentFingerprint:
+    """The zone fingerprint, recomputed with the vocabulary as it is when the store asks.
+
+    With a provider, every call re-reads the configured vocabulary, so a change between the table read and `begin` or
+    between the audit and the activation yields a different fingerprint. A read failure yields `FINGERPRINT_UNAVAILABLE`,
+    which matches no expected fingerprint: the store's existing refusal path decides, never the old vocabulary."""
     def fingerprint(rows: list[ActivityRow], documents: list[DocumentRead]) -> str:
-        return table_fingerprint(rows, documents, vocab.fingerprint)
+        if current_vocabulary is None:
+            return table_fingerprint(rows, documents, vocab.fingerprint)
+        try:
+            current = current_vocabulary()
+        except (ValueError, OSError):
+            return FINGERPRINT_UNAVAILABLE
+        return table_fingerprint(rows, documents, current.fingerprint)
     return fingerprint
 
 
@@ -258,12 +273,13 @@ def _audit_abandoned(attempt: Confirmation) -> None:
 
 
 def confirm_zone(store: ActivityStore, directory: ZoneDirectory, vocab: Vocabulary, zone_code: int,
-                 expected_fingerprint: str, actor: Actor, accept_incomplete: bool = False) -> Confirmation:
+                 expected_fingerprint: str, actor: Actor, accept_incomplete: bool = False, *,
+                 current_vocabulary: Callable[[], Vocabulary] | None = None) -> Confirmation:
     if not directory.zone_exists(zone_code):
         raise ZoneNotFound(str(zone_code))
     unread_pages, unread_documents = _check_confirmable(
         store, directory, vocab, zone_code, expected_fingerprint, accept_incomplete)
-    fingerprint_of = current_fingerprint_for(vocab)
+    fingerprint_of = current_fingerprint_for(vocab, current_vocabulary)
     attempt = store.begin_confirmation(
         zone_code, expected_fingerprint, fingerprint_of, vocab.fingerprint, vocab.status, actor, accept_incomplete,
         unread_pages, unread_documents, uuid.uuid4().hex)

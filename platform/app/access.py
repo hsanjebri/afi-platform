@@ -49,6 +49,7 @@ POLICY: dict[tuple[str, str], Rule] = {
     ("GET", "/health"): PUBLIC,
     ("GET", "/ready"): PUBLIC,
     **{("GET", f"/health/{name}"): PUBLIC for name in _HEALTH_MODULES},
+    ("GET", "/dalila/study"): PUBLIC,  # anonymous visitors; no personal or confidential data
     ("GET", "/dalila/activities/zone"): ACTIVITY_READERS,
     ("GET", "/dalila/activities/check"): ACTIVITY_READERS,
     ("GET", "/dalila/activities/neighbour-check"): ACTIVITY_READERS,

@@ -228,3 +228,67 @@ def test_db_store_is_built_on_the_modules_own_engine(monkeypatch):
     finally:
         monkeypatch.undo()
         service._reset_for_tests()
+
+
+@pytest.fixture
+def vocabulary_file(monkeypatch, tmp_path, zone):
+    from modules.dalila_activities.settings import PACKAGED_CONFIG
+    import yaml
+
+    data = yaml.safe_load(PACKAGED_CONFIG.read_text(encoding="utf-8"))
+    chemical = next(entry for entry in data["entries"] if entry["id"] == "chemical")
+    textile = next(entry for entry in data["entries"] if entry["id"] == "textile_clothing")
+    chemical["terms"].append("plasturgie fictive")
+    path = tmp_path / "vocabulary.yaml"
+
+    def write():
+        path.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
+
+    write()
+    monkeypatch.setenv("DALILA_ACTIVITIES_CONFIG_FILE", str(path))
+    service.get_settings.cache_clear()
+    yield path, chemical, textile, write
+    service.get_settings.cache_clear()
+
+
+def test_http_vocabulary_change_stales_both_checks_and_zone_until_reconfirmed(monkeypatch, zone, vocabulary_file):
+    code, doc = zone
+    path, chemical, textile, write = vocabulary_file
+    client, _ = _admin(monkeypatch)
+    row = {"kind": "activity", "zone_code": code, "activity_id": "textile_clothing", "status": "allowed",
+           "quote": Q_TEXTILE, "page": 1, "document_id": doc.id}
+    assert client.post("/dalila/activities/rows", json=row).status_code == 200
+    adjacency = {**row, "kind": "adjacency", "activity_id": "chemical", "other_activity_id": "textile_clothing",
+                 "status": "forbidden", "quote": Q_CHEM}
+    assert client.post("/dalila/activities/rows", json=adjacency).status_code == 200
+    assert _confirm(client, code).status_code == 200
+    params = {"zone_code": code, "activity": "plasturgie fictive"}
+    before = client.get("/dalila/activities/check", params=params).json()
+    assert before["answer"] == "forbidden" and before["citations"][0]["quote"] == Q_CHEM
+    chemical["terms"].remove("plasturgie fictive")
+    textile["terms"].append("plasturgie fictive")
+    write()
+    for route, query in [("check", params), ("neighbour-check", {**params, "lot_id": 5})]:
+        result = client.get(f"/dalila/activities/{route}", params=query)
+        assert result.status_code == 200
+        body = result.json()
+        assert (body["answer"], body["reason"], body["stale_because"]) == (
+            "not_confirmed", "confirmation_stale", "vocabulary_changed")
+        assert not body.get("citations") and not body.get("findings")
+    table = client.get("/dalila/activities/zone", params={"zone_code": code}).json()
+    assert table["confirmation_current"] is False
+    assert table["pending_fingerprint"] != table["confirmation"]["fingerprint"]
+    assert _confirm(client, code).status_code == 200
+    after = client.get("/dalila/activities/check", params=params).json()
+    assert after["answer"] == "allowed" and after["citations"][0]["quote"] == Q_TEXTILE
+
+
+def test_http_invalid_vocabulary_fails_closed_without_echoing_content(monkeypatch, zone, vocabulary_file):
+    code, _ = zone
+    path, _, _, _ = vocabulary_file
+    client, _ = _admin(monkeypatch)
+    assert _confirm(client, code).status_code == 200
+    path.write_text("secret-marker: [invalid\n", encoding="utf-8")
+    response = client.get("/dalila/activities/check", params={"zone_code": code, "activity": "plasturgie fictive"})
+    assert (response.status_code, response.json()["detail"]) == (422, {"reason": "invalid_request"})
+    assert "secret-marker" not in response.text
