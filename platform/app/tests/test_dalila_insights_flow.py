@@ -159,7 +159,11 @@ def test_stored_event_rows_hold_no_text(engine):
         stored = [dict(r._mapping) for r in conn.execute(text("SELECT * FROM insights.events"))]
         summary = [tuple(r) for r in conn.execute(text("SELECT * FROM insights.daily_summary"))]
     assert len(stored) == 5 * (4 + 1)          # per visitor: four turns and one search
-    dump = json.dumps([stored, summary], default=str)
+    # no datetime values and no hex fingerprints in the dump: a microsecond or a hash could contain "4321" by chance
+    hexed = {"session_ref", "session_key_fp"}
+    plain = [{k: v for k, v in row.items() if k not in hexed and not isinstance(v, datetime)} for row in stored]
+    summary = [tuple(v for v in row if not isinstance(v, (datetime, date))) for row in summary]
+    dump = json.dumps([plain, summary], default=str)
     for forbidden in [SENTINEL, "4321", *[device(i) for i in range(5)], *cids]:
         assert forbidden not in dump
     assert all(row["session_ref"] and row["session_key_fp"] for row in stored)

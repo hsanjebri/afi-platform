@@ -50,10 +50,11 @@ def sectors_offered() -> bool:
 
 def sector_choices() -> list[ChoiceOption]:
     """One button per sector of the vocabulary in file order, "other", then restart; none when the list is empty."""
-    options = [_option(f"sector:{o.slug}", o.label_fr, o.label_ar, None) for o in tools.incentive_sector_options()]
+    options = [_named(f"sector:{o.slug}", o.label_fr, o.label_ar, None) for o in tools.incentive_sector_options()]
     if not options:
         return []
-    return [*options, _option(f"sector:{SECTOR_OTHER}", "Autre secteur", "قطاع آخر", None), restart_choice()]
+    return [*options, _option(f"sector:{SECTOR_OTHER}", fr="Autre secteur", ar="قطاع آخر", en="Other sector",
+                                         de="Anderer Sektor", tr="Diğer sektör", value=None), restart_choice()]
 
 
 def zone_choices(governorate_id: int | None) -> list[ChoiceOption]:

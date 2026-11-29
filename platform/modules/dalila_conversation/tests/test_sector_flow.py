@@ -14,7 +14,7 @@ def _offer(monkeypatch, *slugs):
 
 
 def _governorate(value=10):
-    return choices._option(f"governorate:{value}", "G", "غ", value)
+    return choices._option(f"governorate:{value}", fr="G", ar="غ", en="G", de="G", tr="G", value=value)
 
 
 def test_governorate_goes_to_zone_when_no_sector_offered():
@@ -29,14 +29,14 @@ def test_governorate_goes_to_sector_when_offered():
 
 def test_sector_choice_stores_code_and_goes_to_zone():
     state = DialogueState(step="sector", governorate_id=10)
-    after = flow.next_state(state, choice=choices._option("sector:sector_a", "A", "أ", None), sectors_offered=True)
+    after = flow.next_state(state, choice=choices._named("sector:sector_a", "A", "أ", None), sectors_offered=True)
     assert (after.step, after.sector_code, after.governorate_id) == ("zone", "sector_a", 10)
 
 
 def test_sector_step_refuses_a_zone_key():
     state = DialogueState(step="sector", governorate_id=10)
     with pytest.raises(flow.TransitionRefused):
-        flow.next_state(state, choice=choices._option("zone:3", "Z", "ز", 3), sectors_offered=True)
+        flow.next_state(state, choice=choices._named("zone:3", "Z", "ز", 3), sectors_offered=True)
     with pytest.raises(flow.TransitionRefused):
         flow.next_state(state, sectors_offered=True)
 
@@ -66,11 +66,14 @@ def test_no_sector_buttons_when_vocabulary_empty(monkeypatch):
     assert choices.choices_for(DialogueState(step="sector")) == []
 
 
-def test_sector_labels_in_both_languages(monkeypatch):
+def test_sector_labels_in_every_language(monkeypatch):
     _offer(monkeypatch, "sector_a")
     first, other, restart = choices.sector_choices()
-    assert first.labels == {"fr": "Secteur sector_a", "ar": "قطاع sector_a"}
-    assert other.labels == {"fr": "Autre secteur", "ar": "قطاع آخر"}
+    recorded_fr = "Secteur sector_a"          # recorded in French and Arabic only: Latin-script languages read the French
+    assert first.labels == {"fr": recorded_fr, "ar": "قطاع sector_a", "en": recorded_fr, "de": recorded_fr,
+                            "tr": recorded_fr}
+    assert other.labels == {"fr": "Autre secteur", "ar": "قطاع آخر", "en": "Other sector",
+                            "de": "Anderer Sektor", "tr": "Diğer sektör"}
     assert restart == restart_choice()
 
 
