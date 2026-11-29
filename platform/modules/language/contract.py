@@ -9,7 +9,7 @@ Models are reached through `modules.inference.contract` only.
 """
 from typing import Literal
 
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, Field, model_validator
 
 from kernel.data_levels import DataLevel
 from kernel.health import ModuleHealth
@@ -111,6 +111,16 @@ class DetectionReport(BaseModel):
     per_variety: dict[str, VarietyScore]  # VarietyCode keys, plus "none"
     per_kind: dict[str, VarietyScore]  # one group per item kind (plain, short, mixed_fr_matrix, ...)
     overall: VarietyScore
+    policy: AdoptionPolicy | None = None  # None on the code path
+    model_status_counts: dict[str, int] = Field(default_factory=dict)  # one count per ModelStatus seen
+
+
+class PolicyComparison(BaseModel):
+    kind: Literal["self_test"] = "self_test"  # never a product result
+    level: DataLevel | None
+    model_calls: dict[str, int]  # one status per item that needed a consult
+    code_only: DetectionReport
+    reports: dict[str, DetectionReport]  # one per ADOPTION_POLICIES member
 
 
 def detect(text: str, *, level: DataLevel | None = None, use_model: bool = True) -> Detection:
@@ -153,10 +163,32 @@ def rewrite_reply(reply: str, language: LanguageCode, script: Script, *,
                                  source_script=source_script, level=level)
 
 
-def evaluate_detection(items: list[LabelledText], *, use_model: bool = False) -> DetectionReport:
-    """Self-test accuracy of detection on labelled sentences; never a product result."""
+def evaluate_detection(items: list[LabelledText], *, use_model: bool = False,
+                       level: DataLevel | None = None) -> DetectionReport:
+    """Self-test accuracy of detection on labelled sentences; never a product result.
+
+    `level` is the data level of the items: only synthetic or public text may be labelled `public`.
+    """
     from modules.language import service
-    return service.evaluate_detection(items, use_model=use_model)
+    return service.evaluate_detection(items, use_model=use_model, level=level)
+
+
+def compare_adoption_policies(items: list[LabelledText], *, level: DataLevel | None = None) -> PolicyComparison:
+    """Every adoption policy on the same model answers (one consult per item); never a product result.
+
+    `level` is the data level of the items: only synthetic or public text may be labelled `public`.
+    """
+    from modules.language import service
+    return service.compare_adoption_policies(items, level=level)
+
+
+def select_adoption_policy(comparison: PolicyComparison) -> AdoptionPolicy:
+    """The written decision rule: most correct among policies adding no confident error and losing no variety.
+
+    `level` of the comparison is the level of its items: only synthetic or public text may be labelled `public`.
+    """
+    from modules.language import service
+    return service.select_adoption_policy(comparison)
 
 
 def health() -> ModuleHealth:

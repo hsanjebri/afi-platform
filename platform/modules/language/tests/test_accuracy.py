@@ -133,5 +133,29 @@ def test_reverse_cases_with_wrong_model(items, monkeypatch):
     monkeypatch.setattr(inference, "decide", decide)
     result = evaluate_detection(reverse, use_model=True)
     assert result.path == "code_and_model" and result.kind == "self_test"
+    assert result.model_status_counts and "blocked" not in result.model_status_counts
     for kind in ("mixed_fr_matrix", "mixed_aeb_matrix"):
         assert result.per_kind[kind].confident_errors == 0, (kind, result.per_kind[kind])
+
+
+def test_evaluate_detection_forwards_level(items, monkeypatch):
+    seen = []
+
+    def decide(request):
+        seen.append(request.messages[1].level)
+        usage = inference.CallUsage(provider="fake", model="fake-1", latency_ms=1, trace_id="t")
+        probabilities = {o: 1 / len(request.options) for o in request.options}
+        return inference.Decision(task="language.detect", choice=request.options[0],
+                                  probabilities=probabilities, usage=usage)
+
+    monkeypatch.setattr(inference, "decide", decide)
+    evaluate_detection(items, use_model=True, level="public")
+    assert seen and set(seen) == {"public"}
+    seen.clear()
+    evaluate_detection(items, use_model=True)
+    assert seen and set(seen) == {None}
+
+
+def test_evaluate_detection_rejects_unknown_level(items):
+    with pytest.raises(ValueError):
+        evaluate_detection(items[:3], use_model=True, level="secret")
