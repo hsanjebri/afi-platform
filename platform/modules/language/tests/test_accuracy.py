@@ -10,6 +10,7 @@ import pytest
 
 from modules.inference import contract as inference
 from modules.language.contract import LabelledText
+from modules.language.detection import DEFAULT_POLICY
 from modules.language.evaluation import evaluate_detection, target_status
 
 DATA = Path(__file__).parent / "data" / "labelled_sentences.jsonl"
@@ -159,3 +160,16 @@ def test_evaluate_detection_forwards_level(items, monkeypatch):
 def test_evaluate_detection_rejects_unknown_level(items):
     with pytest.raises(ValueError):
         evaluate_detection(items[:3], use_model=True, level="secret")
+
+
+def test_report_policy_is_the_default_only_when_the_model_is_used(items, monkeypatch):
+    def decide(request):
+        probabilities = {o: (0.99 if o == request.options[0] else 0.01) for o in request.options}
+        usage = inference.CallUsage(provider="fake", model="fake-1", latency_ms=1, trace_id="t")
+        return inference.Decision(task="language.detect", choice=request.options[0], probabilities=probabilities,
+                                  usage=usage)
+
+    monkeypatch.setattr(inference, "decide", decide)
+    sample = items[:5]
+    assert evaluate_detection(sample, use_model=True, level="public").policy == DEFAULT_POLICY
+    assert evaluate_detection(sample, use_model=False).policy is None

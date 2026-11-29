@@ -204,8 +204,13 @@ def test_decide_deadline_bounds():
     assert _pick(deadline_s=600).deadline_s == 600
 
 
-def test_decide_deadline_not_in_cache_key():
-    one, two = _pick(deadline_s=1.0), _pick(deadline_s=30.0)
-    assert one.model_dump_json(exclude={"known", "deadline_s"}) == two.model_dump_json(
-        exclude={"known", "deadline_s"})
-    assert one.model_dump_json() != two.model_dump_json()
+def test_decide_deadline_not_in_cache_key(tmp_path):
+    adapter = FakeAdapter()
+    rt = _rt(tmp_path, [fake_model("m1")], [_decide_task()], adapter=adapter,
+             cache=BoundedCache(MemoryCache(), breaker_s=10))
+    with use_runtime(rt):
+        first = decide(_pick(deadline_s=5.0))
+        second = decide(_pick(deadline_s=30.0))
+    assert [first.usage.cached, second.usage.cached] == [False, True]
+    assert len(adapter.calls) == 1
+    shutdown(rt, timeout_s=0.5)

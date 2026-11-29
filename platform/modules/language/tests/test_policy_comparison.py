@@ -5,6 +5,7 @@ from the text it was sent. The tables below are a regression record measured onc
 product result.
 """
 import json
+import threading
 from pathlib import Path
 
 import pytest
@@ -192,3 +193,53 @@ def test_pinned_tables(oracle, liar):
     assert _table(liar) == PINNED["liar"]
     assert select_adoption_policy(oracle) == PINNED_SELECTION["oracle"]
     assert select_adoption_policy(liar) == PINNED_SELECTION["liar"]
+
+
+def _same_scores(report, code_only):
+    return (report.overall, report.per_variety, report.per_kind) == (
+        code_only.overall, code_only.per_variety, code_only.per_kind)
+
+
+def test_personal_level_blocks_every_consult(items, monkeypatch):
+    # The real gate refuses personal data for every clearance (covered in the inference module); here the stand-in
+    # refuses the way the gate does, and records whether anything beyond the refusal was reached.
+    seen = []
+
+    def decide(request):
+        seen.append(request.messages[1].level)
+        raise inference.PolicyBlocked("language.detect", request.messages[1].level, "internal")
+
+    monkeypatch.setattr(inference, "decide", decide)
+    comparison = compare_adoption_policies(items, level="personal")
+    assert comparison.level == "personal"
+    assert seen and set(seen) == {"personal"}
+    assert set(comparison.model_calls) == {"blocked"} and comparison.model_calls["blocked"] == len(seen)
+    for policy in ADOPTION_POLICIES:
+        assert _same_scores(comparison.reports[policy], comparison.code_only), policy
+    assert select_adoption_policy(comparison) == "record_only"
+
+
+def test_all_timeouts_select_record_only(monkeypatch):
+    # every consult outlives a tiny budget; the stand-in waits on an event that is released afterwards, bounded
+    release = threading.Event()
+    calls = []
+
+    def decide(request):
+        calls.append(request)
+        release.wait(timeout=30)
+        raise RuntimeError("released")
+
+    monkeypatch.setattr(inference, "decide", decide)
+    monkeypatch.setattr(inference_port, "DETECT_BUDGET_S", 0.05)
+    two = [LabelledText(text="mkdj qsdf wxcv rtyu", variety="fr"),
+           LabelledText(text="wxcv rtyu mkdj qsdf", variety="fr")]  # fewer than the pool's slots: none is "busy"
+    try:
+        comparison = compare_adoption_policies(two, level="public")
+    finally:
+        release.set()
+    assert calls
+    assert comparison.model_calls == {"timeout": 2}
+    assert "used" not in comparison.model_calls
+    for policy in ADOPTION_POLICIES:
+        assert _same_scores(comparison.reports[policy], comparison.code_only), policy
+    assert select_adoption_policy(comparison) == "record_only"
