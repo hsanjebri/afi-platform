@@ -3,6 +3,7 @@
 The label of a sentence is known by construction (LABEL_OF_KIND), never decided by a model. A sentence about a
 catalogue rule always takes the rule's CitationState: when the rule is not active the sentence carries the flag
 and the status clause. Nothing here reads an amount, an awardee or an estimate of a tender."""
+import re
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
@@ -22,6 +23,7 @@ J120_RULE = "offer_validity_j120"
 LEGAL_VALIDITY_RULE = "offer_validity_legal_120"
 LEVEL = "confidential"
 SEARCH_K = 3
+OTHER_LANGUAGE_K = 2  # closest passages added from the other corpus language (the decree is Arabic only)
 EXCERPT_MAX = 1200
 
 LABEL_OF_KIND: dict[str, Label] = {
@@ -123,6 +125,9 @@ def _cut(value: str, limit: int = EXCERPT_MAX) -> str:
     if not value[limit].isspace() and " " in head:
         head = head.rsplit(" ", 1)[0]
     return head.rstrip() + " […]"
+
+
+_ARABIC = re.compile(r"[ء-ي]")
 
 
 def _source_order(lang: str) -> tuple[str, str]:
@@ -303,8 +308,19 @@ def article_facts(key: str, *, lang: str, as_of: date, ports: Ports) -> Facts:
 def search_facts(question: str, *, lang: str, ports: Ports) -> Facts:
     """The closest passages; the query is embedded at the confidential level."""
     facts = Facts()
+    # The question's own script decides the first corpus language, not the screen: an Arabic question asked on the
+    # French screen is searched in the Arabic texts. The other language adds its closest passages, so a French
+    # question still reaches the decree, which is loaded in Arabic only.
+    first = "ar" if _ARABIC.search(question) else _source_order(lang)[0]
+    second = "fr" if first == "ar" else "ar"
     try:
-        hits = ports.search(question, k=SEARCH_K, language=_source_order(lang)[0], level=LEVEL)
+        hits = ports.search(question, k=SEARCH_K, language=first, level=LEVEL)
+        seen = {(h.text_id, h.version, h.language, h.article) for h in hits}
+        try:
+            extra = ports.search(question, k=OTHER_LANGUAGE_K, language=second, level=LEVEL)
+        except SearchUnavailable:
+            extra = []
+        hits = [*hits, *(h for h in extra if (h.text_id, h.version, h.language, h.article) not in seen)]
     except SearchUnavailable:
         facts.sentences.append(_plain("search_unavailable", text("search_unavailable", lang)))
         return facts

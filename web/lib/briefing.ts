@@ -4,6 +4,7 @@
  * from the API and are never parsed, sorted or computed here.
  */
 import type { Role } from "./roles";
+import { logicalOrder } from "@/lib/arabic-order";
 
 export type BriefingOutcome =
   | "answered"
@@ -91,7 +92,7 @@ export function canPrepareSynthesis(roles: readonly Role[]): boolean {
 /** The question to send (trimmed), or why it cannot be sent. Length is counted in characters, as the API does. */
 export function cleanQuestion(raw: unknown): string | "empty" | "too_long" {
   if (typeof raw !== "string") return "empty";
-  const q = raw.trim();
+  const q = logicalOrder(raw.trim());
   if (q === "") return "empty";
   if ([...q].length > QUESTION_MAX) return "too_long";
   return q;

@@ -50,5 +50,5 @@ export async function ask(_previous: AskState, form: FormData): Promise<AskState
   });
   if (!result.ok) return { answer: null, error: askError(result.status), question, conversationId: held };
   if (!isAnswer(result.data)) return { answer: null, error: "unavailable", question, conversationId: held };
-  return { answer: result.data, error: null, question, conversationId: nextConversationId(held, result.data) };
+  return { answer: result.data, error: null, question: cleaned, conversationId: nextConversationId(held, result.data) };
 }
