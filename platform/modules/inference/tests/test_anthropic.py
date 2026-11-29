@@ -71,7 +71,7 @@ def test_chat_sends_exact_path_headers_and_body():
     assert "Authorization" not in call["headers"]
     assert json.loads(call["body"]) == {
         "model": "model-x", "messages": [{"role": "user", "content": PROMPT_MARKER}],
-        "max_tokens": 50, "temperature": 0.0, "stream": False}
+        "max_tokens": 50, "stream": False}
     assert (reply.text, reply.input_tokens, reply.output_tokens) == ("salut", 7, 3)
     assert reply.top_logprobs is None
 
@@ -82,16 +82,42 @@ def test_base_url_trailing_slash_is_normalised():
     assert http.calls[0]["url"] == BASE + "/v1/messages"
 
 
-def test_system_messages_are_hoisted_and_joined():
+def test_system_messages_are_sent_as_separate_blocks_never_joined():
     http = ScriptedHttp(ScriptedResponse(body=reply_body()))
-    messages = [ChatMessage(role="system", content="règle 1"), ChatMessage(role="user", content="q"),
-                ChatMessage(role="system", content="règle 2"), ChatMessage(role="assistant", content="a"),
+    messages = [ChatMessage(role="system", content="règle 1"), ChatMessage(role="system", content="  règle 2\n"),
+                ChatMessage(role="user", content="q"), ChatMessage(role="assistant", content="a"),
                 ChatMessage(role="user", content="q2")]
     adapter(http).chat(chat_call(messages=messages), budget())
     sent = _sent(http)
-    assert sent["system"] == "règle 1\n\nrègle 2"
+    assert sent["system"] == [{"type": "text", "text": "règle 1"}, {"type": "text", "text": "  règle 2\n"}]
     assert [m["role"] for m in sent["messages"]] == ["user", "assistant", "user"]
-    assert all(m["role"] != "system" for m in sent["messages"])
+
+
+def test_payload_carries_exactly_the_scanned_strings_in_order():
+    """The guards scan each message and all of them joined in order: the adapter may only send those
+    same strings, unmodified and in the same order, or it could rebuild a value the scan saw in pieces."""
+    contents = ["consigne A", "  consigne B ", "", "question\nsur deux lignes", "réponse", "suite"]
+    roles = ["system", "system", "system", "user", "assistant", "user"]
+    http = ScriptedHttp(ScriptedResponse(body=reply_body()))
+    adapter(http).chat(chat_call(messages=[ChatMessage(role=r, content=c) for r, c in zip(roles, contents)]),
+                       budget())
+    sent = _sent(http)
+    texts = [b["text"] for b in sent["system"]] + [m["content"] for m in sent["messages"]]
+    assert texts == contents
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_a_system_message_after_a_user_message_is_refused_before_any_io(stream):
+    # a name split across two system messages around a user message would be rebuilt by joining them
+    messages = [ChatMessage(role="system", content="Le nom est Karim"), ChatMessage(role="user", content="q"),
+                ChatMessage(role="system", content="Ben Salah")]
+    http = ScriptedHttp(ScriptedResponse(body=reply_body()))
+    with pytest.raises(ProviderError) as info:
+        if stream:
+            list(adapter(http).chat_stream(chat_call(messages=messages), budget(), stream_deadline=1.0))
+        else:
+            adapter(http).chat(chat_call(messages=messages), budget())
+    assert info.value.kind == "client" and http.calls == []
 
 
 def test_no_system_key_when_no_system_message():
@@ -110,13 +136,26 @@ def test_only_system_messages_is_refused_before_any_io():
 def test_request_options_reach_the_body_but_never_override_reserved_fields():
     http = ScriptedHttp(ScriptedResponse(body=reply_body()))
     hostile = {"model": "evil", "messages": [], "system": "evil", "max_tokens": 9999, "temperature": 2.0,
-               "stream": True, "top_k": 5}
+               "stream": True, "top_k": 5, "top_p": 0.5, "metadata": {"user_id": "u"}}
     adapter(http).chat(chat_call(request_options=hostile), budget())
     sent = _sent(http)
-    assert sent["top_k"] == 5
-    assert sent["model"] == "model-x" and sent["max_tokens"] == 50 and sent["temperature"] == 0.0
+    assert sent["metadata"] == {"user_id": "u"}
+    assert sent["model"] == "model-x" and sent["max_tokens"] == 50
     assert sent["stream"] is False and "system" not in sent
     assert sent["messages"][0]["content"] == PROMPT_MARKER
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_no_sampling_field_is_ever_sent(stream):
+    # current models refuse temperature, top_p and top_k with a 400, whatever the call asks for
+    chunks = [start(), text_delta("a"), STOP]
+    http = ScriptedHttp(ScriptedResponse(chunks=chunks) if stream else ScriptedResponse(body=reply_body()))
+    call = chat_call(temperature=0.7, request_options={"temperature": 1.0, "top_p": 0.9, "top_k": 3})
+    if stream:
+        list(adapter(http).chat_stream(call, budget(), stream_deadline=1.0))
+    else:
+        adapter(http).chat(call, budget())
+    assert not {"temperature", "top_p", "top_k"} & set(_sent(http))
 
 
 def test_top_logprobs_is_refused_before_any_io():
@@ -146,13 +185,23 @@ def test_reply_ignores_claimed_model_name():
 @pytest.mark.parametrize("content", [
     [], [{"type": "tool_use", "id": "t", "name": "f", "input": {}}],
     [{"type": "text", "text": "ok"}, {"type": "tool_use"}], [{"type": "text"}], [{"type": "text", "text": 5}],
-    [{"type": "thinking", "thinking": "x"}], ["plain"], "text", None, {"type": "text", "text": "x"},
+    [{"type": "thinking", "thinking": "x"}], [{"type": "thinking", "thinking": ""}, {"type": "text", "text": ""}],
+    [{"type": "redacted_thinking", "data": "x"}], ["plain"], "text", None, {"type": "text", "text": "x"},
 ])
 def test_reply_without_text_is_invalid_response(content):
     body = json.dumps({"content": content, "usage": {"input_tokens": 1, "output_tokens": 1}}).encode()
     with pytest.raises(ProviderError) as info:
         adapter(ScriptedHttp(ScriptedResponse(body=body))).chat(chat_call(), budget())
     assert info.value.kind == "invalid_response"
+
+
+def test_reply_skips_thinking_blocks_and_keeps_the_text():
+    # current models always think: a thinking block (empty text by default) comes before the answer
+    body = json.dumps({"content": [{"type": "thinking", "thinking": "", "signature": "s"},
+                                   {"type": "redacted_thinking", "data": "x"},
+                                   {"type": "text", "text": "Bon"}, {"type": "text", "text": "jour"}],
+                       "usage": {"input_tokens": 2, "output_tokens": 2}}).encode()
+    assert adapter(ScriptedHttp(ScriptedResponse(body=body))).chat(chat_call(), budget()).text == "Bonjour"
 
 
 @pytest.mark.parametrize("body", [b"", b"not json " + BODY_MARKER.encode(), b"[]", b'{"nope": 1}'])
@@ -247,10 +296,36 @@ def test_stream_stuck_before_text_never_extends():
     assert response.extensions == [] and response.closed
 
 
-def test_stream_with_only_message_stop_extends_once_at_the_end():
-    response = ScriptedResponse(chunks=[start(), STOP])
-    events = list(adapter(ScriptedHttp(response)).chat_stream(chat_call(), budget(), stream_deadline=5.0))
-    assert [e.done for e in events] == [True] and response.extensions == [5.0]
+def thinking_block() -> list[bytes]:
+    return [sse({"type": "content_block_start", "index": 0, "content_block": {"type": "thinking", "thinking": ""}}),
+            sse({"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": ""}}),
+            sse({"type": "content_block_delta", "index": 0, "delta": {"type": "signature_delta", "signature": "s"}}),
+            sse({"type": "content_block_stop", "index": 0})]
+
+
+@pytest.mark.parametrize("chunks", [
+    [start(), STOP],                                                     # nothing at all
+    [start(), *thinking_block(), usage_delta(), STOP],                   # thinking only (max_tokens spent)
+    [start(), sse({"type": "content_block_start", "content_block": {"type": "text", "text": ""}}),
+     text_delta(""), STOP],                                              # an empty text delta is no text
+])
+def test_stream_without_any_text_is_invalid_response_before_yielding(chunks):
+    response = ScriptedResponse(chunks=chunks)
+    yielded = []
+    with pytest.raises(ProviderError) as info:
+        for event in adapter(ScriptedHttp(response)).chat_stream(chat_call(), budget(), stream_deadline=5.0):
+            yielded.append(event)
+    assert info.value.kind == "invalid_response" and yielded == []  # nothing yielded: the chain falls back
+    assert response.extensions == [] and response.closed
+
+
+def test_stream_skips_thinking_and_yields_the_text():
+    chunks = [start(), *thinking_block(),
+              sse({"type": "content_block_start", "index": 1, "content_block": {"type": "text", "text": ""}}),
+              text_delta("Bon"), text_delta("jour"), usage_delta(4), STOP]
+    events = list(adapter(ScriptedHttp(ScriptedResponse(chunks=chunks))).chat_stream(
+        chat_call(), budget(), stream_deadline=5.0))
+    assert "".join(e.text or "" for e in events) == "Bonjour" and events[-1].done
 
 
 def test_stream_closes_the_response_when_abandoned():
@@ -314,7 +389,7 @@ def test_stream_malformed_event_is_invalid_response_without_echo():
 @pytest.mark.parametrize("status,kind", STATUS_BOUNDARIES)
 def test_status_boundaries(status, kind):
     chat_response = ScriptedResponse(status=status, body=reply_body())
-    stream_response = ScriptedResponse(status=status, chunks=[start(), STOP])
+    stream_response = ScriptedResponse(status=status, chunks=[start(), text_delta("a"), STOP])
     runs = (lambda: adapter(ScriptedHttp(chat_response)).chat(chat_call(), budget()),
             lambda: list(adapter(ScriptedHttp(stream_response)).chat_stream(
                 chat_call(), budget(), stream_deadline=1.0)))
@@ -388,7 +463,7 @@ def test_embed_refuses_without_http_call_and_never_invents_vectors():
 @pytest.mark.parametrize("require_local", [True, False])
 def test_require_local_is_passed_through(require_local):
     http = ScriptedHttp(ScriptedResponse(body=reply_body()),
-                        ScriptedResponse(chunks=[start(), STOP]))
+                        ScriptedResponse(chunks=[start(), text_delta("a"), STOP]))
     a = adapter(http)
     a.chat(chat_call(require_local=require_local), budget())
     list(a.chat_stream(chat_call(require_local=require_local), budget(), stream_deadline=1.0))
