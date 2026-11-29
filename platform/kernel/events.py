@@ -171,7 +171,7 @@ class EventBus:
                     where = (tb.tb_frame.f_code.co_filename, tb.tb_lineno) if tb else ("?", 0)
                     log.error(
                         "event handler failed: %s %s -> %s: %s at %s:%d",
-                        event.name, event.id, _handler_name(handler), type(exc).__name__, *where,
+                        name, event.id, _handler_name(handler), type(exc).__name__, *where,  # bounded name only
                     )
             if failed:
                 span.set_outcome("error")
