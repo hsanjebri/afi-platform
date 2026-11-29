@@ -10,6 +10,7 @@ from modules.voice.audio import wav_to_pcm
 from modules.voice.tests import fakes
 from modules.voice.tests.audio_gen import tone
 from modules.voice.settings import VoiceSettings
+from modules.voice.voices import load_voices
 from modules.voice.tests.fakes import (
     REPLY_TEXT,
     TRANSCRIPT_TEXT,
@@ -370,6 +371,19 @@ def test_synthesize_passes_provider_voices_for_product(monkeypatch, product, tap
     settings = VoiceSettings(_env_file=None)
     assert voice.synthesize("مرحبا", "aeb", level="internal", settings=settings, product=product) is not None
     assert log.speak_requests[-1].provider_voices == {"tapra": tapra}
+
+
+@pytest.mark.parametrize("product", [None, "rassed", "dalila"])
+@pytest.mark.parametrize("language", ["fr", "ar", "en"])
+def test_synthesize_passes_openai_voice_to_speak_request(monkeypatch, product, language):
+    log = patch_inference(monkeypatch)
+    settings = VoiceSettings(_env_file=None)
+    text = {"fr": "Bonjour", "ar": "مرحبا", "en": "Hello"}[language]
+    assert voice.synthesize(text, language, level="internal", settings=settings, product=product) is not None
+    choice = load_voices(product=product)[language]
+    request = log.speak_requests[-1]
+    assert request.voice == choice.voice
+    assert request.provider_voices == {"openai": choice.provider_voices["openai"]}
 
 
 def test_policy_blocked_speak_is_speech_unavailable(monkeypatch):
