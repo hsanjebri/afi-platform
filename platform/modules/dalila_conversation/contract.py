@@ -33,6 +33,11 @@ RESTART_KEY = "flow:restart"
 LANGUAGES: tuple[Lang, ...] = get_args(Lang)
 SCRIPTS: tuple[str, ...] = ("latin", "arabic")
 
+
+def list_languages() -> list[Lang]:
+    """The languages Dalila speaks, in display order. Read only: adding one is a code change with its labels."""
+    return list(LANGUAGES)
+
 # --- what the insights engine may learn from a turn: coded groups only, never the typed surface ---------------------
 AreaBand = Literal["lt_1000", "1000_4999", "5000_19999", "20000_99999", "ge_100000", "unknown"]
 AREA_BAND_EDGES: tuple[int, ...] = (1_000, 5_000, 20_000, 100_000)   # m2; team choice, `recommendation`: no source

@@ -14,6 +14,12 @@ from modules.dalila_conversation.contract import (
 router = APIRouter(prefix="/dalila/conversation", tags=["dalila_conversation"])
 
 
+@router.get("/languages", response_model=list[str])
+def languages() -> list[str]:
+    """The languages Dalila speaks (read only; for the admin console, which gates the role)."""
+    return list(contract.list_languages())
+
+
 @router.post("", response_model=ConverseReply)
 def converse(request: ConverseRequest) -> ConverseReply:
     """One turn of the guided request flow (public: the visitor has no session)."""
