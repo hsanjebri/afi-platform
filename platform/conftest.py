@@ -59,6 +59,8 @@ os.environ["SMTP_USER"] = ""
 os.environ["DALILA_ONTOLOGY_STORE"] = "memory"
 # nor conversation memory
 os.environ["CONVERSATION_STORE"] = "memory"
+# nor recorded calls (#21): the recorder keeps them in memory in the suite
+os.environ["INFERENCE_RECORDING_STORE"] = "memory"
 # nor Dalila's dialogue memory
 os.environ["DALILA_CONVERSATION_STORE"] = "memory"
 
