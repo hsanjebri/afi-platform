@@ -124,7 +124,8 @@
       },
       "modeLabel": "Conversation mode",
       "modeAssistant": "Free assistant",
-      "modeGuided": "Guided path"
+      "modeGuided": "Guided path",
+      "newConversation": "New conversation"
     },
     "conversation": {
       "title": "Find a plot",

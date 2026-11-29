@@ -114,7 +114,8 @@
       },
       "modeLabel": "Mode de conversation",
       "modeAssistant": "Assistant libre",
-      "modeGuided": "Parcours guidé"
+      "modeGuided": "Parcours guidé",
+      "newConversation": "Nouvelle conversation"
     },
     "conversation": {
       "title": "Trouver un terrain",

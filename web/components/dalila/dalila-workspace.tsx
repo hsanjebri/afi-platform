@@ -34,6 +34,7 @@ export function DalilaWorkspace({
     title: t("title"),
     placeholder: t("placeholder"),
     send: t("send"),
+    newConversation: t("newConversation"),
     counter: t("counter"),
     input: t("input"),
     you: t("you"),

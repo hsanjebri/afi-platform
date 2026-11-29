@@ -114,7 +114,8 @@
       },
       "modeLabel": "نمط المحادثة",
       "modeAssistant": "مساعدة حرّة",
-      "modeGuided": "مسار موجّه"
+      "modeGuided": "مسار موجّه",
+      "newConversation": "محادثة جديدة"
     },
     "conversation": {
       "title": "البحث عن أرض",

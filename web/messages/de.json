@@ -124,7 +124,8 @@
       },
       "modeLabel": "Gesprächsmodus",
       "modeAssistant": "Freie Assistentin",
-      "modeGuided": "Geführter Ablauf"
+      "modeGuided": "Geführter Ablauf",
+      "newConversation": "Neues Gespräch"
     },
     "conversation": {
       "title": "Ein Grundstück finden",
