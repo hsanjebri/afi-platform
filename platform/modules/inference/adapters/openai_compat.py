@@ -223,7 +223,7 @@ class OpenAICompatAdapter:
             choice = choices[0]
             message = choice["message"]
             text = message["content"]
-            if not isinstance(text, str):
+            if not isinstance(text, str) or text == "":
                 raise _invalid(status)
             counts = _usage_counts(data)
             top = _parse_logprobs(choice) if call.top_logprobs else None
@@ -257,6 +257,7 @@ class OpenAICompatAdapter:
             extended = False
             counts: tuple[int, int] | None = None
             done = False
+            has_text = False
             for data in self._sse_data(response, status):
                 if data == "[DONE]":
                     done = True
@@ -265,13 +266,14 @@ class OpenAICompatAdapter:
                 if usage is not None:
                     counts = usage
                 if text:
+                    has_text = True
                     if not extended:
                         # the per-attempt bound held until here: only now can the stream no
                         # longer fall back, so it may run to the whole-call deadline
                         response.extend_deadline(stream_deadline)
                         extended = True
                     yield StreamEvent(text=text)
-            if not done:
+            if not done or not has_text:
                 raise _invalid(status)
             if not extended:
                 response.extend_deadline(stream_deadline)
