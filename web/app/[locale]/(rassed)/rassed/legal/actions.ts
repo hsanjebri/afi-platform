@@ -23,6 +23,11 @@ export type AskState = {
 
 const INITIAL: AskState = { answer: null, error: null, question: "", conversationId: null };
 
+/** `AskRequest.language` accepts fr, ar and en only; every other locale is asked in French. */
+function legalLanguage(locale: string): "fr" | "ar" | "en" {
+  return locale === "ar" || locale === "en" ? locale : "fr";
+}
+
 /**
  * A person asks the legal assistant. The API answers with code-written sentences and notes from a
  * closed catalogue; nothing is written anywhere and nothing is decided (BF18).
@@ -43,7 +48,7 @@ export async function ask(_previous: AskState, form: FormData): Promise<AskState
 
   const result = await apiPost<unknown>("/assistant/ask", {
     question: cleaned,
-    language: locale,
+    language: legalLanguage(locale),
     tender: parsePositiveInt(form.get("tender")),
     lot: parsePositiveInt(form.get("lot")),
     ...(held ? { conversation_id: held } : {}),

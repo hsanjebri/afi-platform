@@ -4,6 +4,7 @@ import { InsightsDemandSupply } from "@/components/dalila/insights-demand-supply
 import { InsightsIncentives } from "@/components/dalila/insights-incentives";
 import { InsightsJourney } from "@/components/dalila/insights-journey";
 import { InsightsLanguage } from "@/components/dalila/insights-language";
+import { InsightsSectorTrends } from "@/components/dalila/insights-sector-trends";
 import { InsightsTrends } from "@/components/dalila/insights-trends";
 import { InsightsUnanswered } from "@/components/dalila/insights-unanswered";
 import { InsightsUnmet } from "@/components/dalila/insights-unmet";
@@ -69,7 +70,8 @@ export default async function DalilaInsights({ searchParams }: PageProps<"/[loca
       </section>
       <InsightsDemandSupply data={data.demand_supply} locale={locale} t={t} />
       <InsightsUnmet data={data.unmet_demand} days={days} zoneName={zoneName} locale={locale} t={t} />
-      <InsightsTrends data={data.sector_trends} days={days} locale={locale} t={t} />
+      <InsightsSectorTrends data={data.sector_trends} days={days} locale={locale} t={t} />
+      <InsightsTrends data={data.governorate_trends} days={days} locale={locale} t={t} />
       <InsightsUnanswered data={data.unanswered} locale={locale} t={t} />
       <section className="register-head insights-head" data-testid="insights-phase-two">
         <h2>{t("phaseTwo.title")}</h2>

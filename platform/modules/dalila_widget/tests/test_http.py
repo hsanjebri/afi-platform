@@ -196,7 +196,7 @@ def test_preflight_allowed_origin(env):
         assert r.status_code == 204
         assert r.headers["access-control-allow-origin"] == ORIGIN
         assert r.headers["access-control-allow-methods"] == "POST"
-        assert r.headers["access-control-allow-headers"] == "content-type, x-dalila-key"
+        assert r.headers["access-control-allow-headers"] == "content-type, x-dalila-key, x-voice-consent, x-device-id"
         assert r.headers["access-control-max-age"] == "600"
         assert r.headers["vary"] == "Origin"
 
@@ -251,8 +251,9 @@ def test_third_party_origin_end_to_end(env):
     assert r.status_code == 200 and r.headers["access-control-allow-origin"] == THIRD_PARTY
 
 
-def test_legacy_old_body_with_extra_fields(env):
+def test_legacy_old_body_with_extra_fields(env, monkeypatch):
     client, port = env
+    monkeypatch.setattr(service, "_default_port", lambda: port)
     issued = issue()
     r = post(client, issued.key, path="/carte/chatbot",
              json={"question": "Quelles zones ?", "lang": "xx", "session_id": "s-1", "user": "x", "history": []})

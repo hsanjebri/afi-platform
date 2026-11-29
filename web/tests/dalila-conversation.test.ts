@@ -169,6 +169,15 @@ describe("the screen reducer", () => {
     expect(next.reply).toEqual(REPLY);
   });
 
+  it("applyReply_accepts_sector_step", () => {
+    const next = applyReply(
+      { conversationId: null, step: "zone", reply: null },
+      { ...REPLY, step: "sector", outcome: "question" },
+    );
+    expect(next.step).toBe("sector");
+    expect(next.conversationId).toBe(REPLY.conversation_id);
+  });
+
   it("resets on a forgotten conversation", () => {
     const next = forgotten();
     expect(next.conversationId).toBeNull();

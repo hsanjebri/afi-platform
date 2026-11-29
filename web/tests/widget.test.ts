@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
 import {
   allElements,
+  bodyJson,
   FakeStyle,
   find,
   findAll,
@@ -306,6 +308,26 @@ describe("host element", () => {
     ["visibility", "visible"],
   ];
 
+  it("the stylesheet resets the inherited text properties on the widget root", () => {
+    const css = allElements(load().shadow()).filter((n) => n.tagName === "style")[0]!.textContent;
+    const rule = css.slice(css.indexOf(".dw-root{"), css.indexOf("}", css.indexOf(".dw-root{")));
+    for (const piece of ["all:initial", "letter-spacing:normal", "word-spacing:normal", "text-transform:none", "text-align:start", "white-space:normal", "line-height:", "font-family:", "font-size:", "font-style:", "font-weight:", "color:", "direction:"]) {
+      expect(rule).toContain(piece);
+    }
+  });
+
+  it("the host pins letter and word spacing against the page", () => {
+    const widget = load();
+    const host = widget.host();
+    host.style.setProperty("letter-spacing", "6px");
+    host.style.setProperty("word-spacing", "9px");
+    widget.flushObservers();
+    for (const [name, value] of [["letter-spacing", "normal"], ["word-spacing", "normal"]]) {
+      expect(host.style.getPropertyValue(name!)).toBe(value);
+      expect(host.style.getPropertyPriority(name!)).toBe("important");
+    }
+  });
+
   it("host_style_restored_after_page_changes_it", () => {
     const widget = load();
     const host = widget.host();
@@ -395,5 +417,348 @@ describe("script hygiene", () => {
     for (const name of ["dw-launcher", "dw-panel", "dw-messages", "dw-message", "dw-badge", "dw-sources", "dw-followups", "dw-form", "dw-input", "dw-send", "dw-error"]) {
       expect(present.has(name), name).toBe(true);
     }
+  });
+});
+
+const CONVERSATION = "0123456789abcdef0123456789abcdef";
+
+describe("conversation memory", () => {
+  it("sends the conversation id of answer 1 with question 2, and none with question 1", async () => {
+    const widget = load(async () => jsonResponse({ ...ANSWER, conversation_id: CONVERSATION }));
+    await ask(widget, "first");
+    await ask(widget, "second");
+    expect(bodyJson(widget.calls[0]!)).not.toHaveProperty("conversation_id");
+    expect(bodyJson(widget.calls[1]!).conversation_id).toBe(CONVERSATION);
+    expect(findAll(widget.shadow(), "dw-user").map((m) => m.textContent)).toEqual(["first", "second"]);
+    expect(findAll(widget.shadow(), "dw-bot")).toHaveLength(2);
+  });
+
+  it("keeps working against an answer without conversation_id", async () => {
+    const widget = load(async () => jsonResponse(ANSWER));
+    await ask(widget, "first");
+    await ask(widget, "second");
+    expect(bodyJson(widget.calls[1]!)).not.toHaveProperty("conversation_id");
+    expect(findAll(widget.shadow(), "dw-bot")).toHaveLength(2);
+  });
+
+  it("ignores a conversation id that is not 32 hex characters", async () => {
+    const widget = load(async () => jsonResponse({ ...ANSWER, conversation_id: "<script>" }));
+    await ask(widget, "first");
+    await ask(widget, "second");
+    expect(bodyJson(widget.calls[1]!)).not.toHaveProperty("conversation_id");
+  });
+
+  it("never writes the id to storage or cookies", () => {
+    const source = readFileSync(new URL("../public/widget.js", import.meta.url), "utf8");
+    expect(source).not.toMatch(/localStorage|sessionStorage|document\.cookie|indexedDB/);
+  });
+});
+
+describe("citations", () => {
+  const HOSTILE = "<img src=x onerror=alert(1)>";
+
+  it("renders title, link and excerpt as text, never as elements", async () => {
+    const widget = load(async () =>
+      jsonResponse({
+        ...ANSWER,
+        citations: [
+          { title: HOSTILE, url: "https://afi.example.test/page", excerpt: HOSTILE, label: "internal" },
+          { title: "No link", url: null, excerpt: "verbatim", label: "contractual" },
+        ],
+      }),
+    );
+    await ask(widget, "q");
+    const shadow = widget.shadow();
+    expect(allElements(shadow).filter((n) => n.tagName === "img")).toHaveLength(0);
+    const items = findAll(shadow, "dw-citation");
+    expect(items).toHaveLength(2);
+    expect(findAll(items[0]!, "dw-citation-title")[0]?.textContent).toBe(HOSTILE);
+    expect(findAll(items[0]!, "dw-citation-excerpt")[0]?.textContent).toBe(HOSTILE);
+    const link = allElements(items[0]!).find((n) => n.tagName === "a")!;
+    expect(link.getAttribute("href")).toBe("https://afi.example.test/page");
+    expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(allElements(items[1]!).filter((n) => n.tagName === "a")).toHaveLength(0);
+  });
+
+  it("does not make a link of a javascript: url", async () => {
+    const widget = load(async () =>
+      jsonResponse({ ...ANSWER, citations: [{ title: "t", url: "javascript:alert(1)", excerpt: "e", label: "internal" }] }),
+    );
+    await ask(widget, "q");
+    expect(allElements(widget.shadow()).filter((n) => n.tagName === "a")).toHaveLength(0);
+    expect(find(widget.shadow(), "dw-citation").textContent).toContain("t");
+  });
+
+  it("shows no citation block without citations and keeps the follow-up buttons", async () => {
+    const widget = load(async () => jsonResponse({ ...ANSWER, follow_ups: [{ label: "Next", question: "q2" }] }));
+    await ask(widget, "q");
+    expect(findAll(widget.shadow(), "dw-citations")).toHaveLength(0);
+    expect(findAll(widget.shadow(), "dw-followup")).toHaveLength(1);
+  });
+});
+
+describe("voice", () => {
+  const SPOKEN = { heard: "où sont les lots", answer: { ...ANSWER, conversation_id: CONVERSATION }, audio_b64: "QUJD", audio_mime: "audio/mpeg" };
+
+  function voice(fetch?: FetchImpl, media: { deny?: boolean; denyName?: string; sampleRate?: number } = {}): Loaded {
+    return loadWidget({ attributes: ATTRS, fetch, media });
+  }
+  function press(widget: Loaded): void {
+    find(widget.shadow(), "dw-mic").dispatch("pointerdown");
+  }
+  async function release(widget: Loaded): Promise<void> {
+    find(widget.shadow(), "dw-mic").dispatch("pointerup");
+    await widget.settle();
+  }
+  async function consented(widget: Loaded): Promise<void> {
+    press(widget);
+    find(widget.shadow(), "dw-consent-accept").dispatch("click");
+    await widget.settle();
+  }
+  async function talk(widget: Loaded, samples = [0.1, -0.1, 0.5, -0.5]): Promise<void> {
+    press(widget);
+    await widget.settle();
+    widget.pushSamples(samples);
+    await release(widget);
+  }
+
+  it("hides the mic and the consent panel without media support", () => {
+    const widget = load();
+    expect(findAll(widget.shadow(), "dw-mic")).toHaveLength(0);
+    expect(findAll(widget.shadow(), "dw-consent")).toHaveLength(0);
+    expect(findAll(widget.shadow(), "dw-input")).toHaveLength(1);
+  });
+
+  it("shows the mic when the browser can record", () => {
+    const widget = voice();
+    expect(findAll(widget.shadow(), "dw-mic")).toHaveLength(1);
+    expect(find(widget.shadow(), "dw-consent").getAttribute("data-open")).toBe("false");
+  });
+
+  it("records nothing before consent: the first press opens the notice", async () => {
+    const widget = voice(async () => jsonResponse(SPOKEN));
+    press(widget);
+    await widget.settle();
+    expect(find(widget.shadow(), "dw-consent").getAttribute("data-open")).toBe("true");
+    expect(find(widget.shadow(), "dw-consent").textContent).toContain("AFI");
+    expect(widget.micRequests).toBe(0);
+    expect(widget.calls).toHaveLength(0);
+    press(widget); // still no consent
+    expect(widget.micRequests).toBe(0);
+  });
+
+  it("a refusal records nothing and text still works", async () => {
+    const widget = voice(async () => jsonResponse(ANSWER));
+    press(widget);
+    find(widget.shadow(), "dw-consent-decline").dispatch("click");
+    expect(find(widget.shadow(), "dw-consent").getAttribute("data-open")).toBe("false");
+    press(widget);
+    expect(find(widget.shadow(), "dw-consent").getAttribute("data-open")).toBe("true");
+    expect(widget.micRequests).toBe(0);
+    await ask(widget, "typed");
+    expect(widget.calls).toHaveLength(1);
+    expect(widget.calls[0]!.url).toContain("/dalila/widget/ask");
+  });
+
+  it("after consent a press records, and the spoken request carries the four headers and a 16 kHz WAV", async () => {
+    const widget = voice(async () => jsonResponse(SPOKEN), { sampleRate: 16000 });
+    await consented(widget);
+    expect(widget.micRequests).toBe(0); // accepting does not start a recording
+    await talk(widget);
+    expect(widget.micRequests).toBe(1);
+    expect(widget.stoppedTracks).toBe(1);
+    expect(widget.calls).toHaveLength(1);
+    const call = widget.calls[0]!;
+    expect(call.url.startsWith("https://api.example.test/dalila/widget/spoken")).toBe(true);
+    expect(call.url).toContain("lang=fr");
+    expect(call.init.method).toBe("POST");
+    expect(call.init.credentials).toBe("omit");
+    const headers = call.init.headers as Record<string, string>;
+    expect(headers["content-type"]).toBe("audio/wav");
+    expect(headers["x-dalila-key"]).toBe("dlw_test_key");
+    expect(headers["x-voice-consent"]).toBe("v1");
+    expect(headers["x-device-id"]).toMatch(/^[0-9a-f]{32}$/);
+    const view = new DataView(call.init.body as ArrayBuffer);
+    const tag = (at: number) => String.fromCharCode(...[0, 1, 2, 3].map((i) => view.getUint8(at + i)));
+    expect([tag(0), tag(8), tag(36)]).toEqual(["RIFF", "WAVE", "data"]);
+    expect(view.getUint16(22, true)).toBe(1);
+    expect(view.getUint32(24, true)).toBe(16000);
+    expect(view.getUint16(34, true)).toBe(16);
+    expect(view.getUint32(40, true)).toBe(8); // four samples
+  });
+
+  it("downsamples a 48 kHz input to 16 kHz", async () => {
+    const widget = voice(async () => jsonResponse(SPOKEN), { sampleRate: 48000 });
+    await consented(widget);
+    await talk(widget, new Array(480).fill(0.25));
+    const view = new DataView(widget.calls[0]!.init.body as ArrayBuffer);
+    expect(view.getUint32(24, true)).toBe(16000);
+    expect(view.getUint32(40, true)).toBe(160 * 2);
+  });
+
+  it("shows what was heard as the visitor's message, then the answer, and plays the audio", async () => {
+    const widget = voice(async () => jsonResponse(SPOKEN));
+    await consented(widget);
+    await talk(widget);
+    expect(find(widget.shadow(), "dw-user").textContent).toBe("où sont les lots");
+    expect(find(widget.shadow(), "dw-text").textContent).toBe(ANSWER.text);
+    expect(widget.played).toEqual(["data:audio/mpeg;base64,QUJD"]);
+  });
+
+  it("answers without audio_b64 play nothing; a hostile mime is not played", async () => {
+    const widget = voice(async () => jsonResponse({ ...SPOKEN, audio_b64: null, audio_mime: null }));
+    await consented(widget);
+    await talk(widget);
+    expect(widget.played).toEqual([]);
+    expect(find(widget.shadow(), "dw-text").textContent).toBe(ANSWER.text);
+
+    const hostile = voice(async () => jsonResponse({ ...SPOKEN, audio_mime: 'audio/x"onerror=alert(1)' }));
+    await consented(hostile);
+    await talk(hostile);
+    expect(hostile.played).toEqual([]);
+  });
+
+  it("keeps the same device id and the conversation id across spoken and typed turns", async () => {
+    const widget = voice(async (url) => jsonResponse(url.includes("/spoken") ? SPOKEN : ANSWER));
+    await consented(widget);
+    await talk(widget);
+    await talk(widget);
+    const first = (widget.calls[0]!.init.headers as Record<string, string>)["x-device-id"];
+    expect((widget.calls[1]!.init.headers as Record<string, string>)["x-device-id"]).toBe(first);
+    expect(widget.calls[1]!.url).toContain(`conversation_id=${CONVERSATION}`);
+    await ask(widget, "typed");
+    expect(bodyJson(widget.calls[2]!).conversation_id).toBe(CONVERSATION);
+  });
+
+  it.each([428, 422, 503])("a %i shows the error and keeps the input working", async (status) => {
+    const widget = voice(async (url) => (url.includes("/spoken") ? jsonResponse({ error: "x" }, status) : jsonResponse(ANSWER)));
+    await consented(widget);
+    await talk(widget);
+    expect(find(widget.shadow(), "dw-error").textContent).toContain("voix");
+    expect((find(widget.shadow(), "dw-send") as { disabled: boolean }).disabled).toBe(false);
+    expect((find(widget.shadow(), "dw-mic") as { disabled: boolean }).disabled).toBe(false);
+    await ask(widget, "typed");
+    expect(find(widget.shadow(), "dw-error").textContent).toBe("");
+    expect(findAll(widget.shadow(), "dw-bot")).toHaveLength(1);
+  });
+
+  it("a malformed spoken reply shows the error and adds no message", async () => {
+    const widget = voice(async () => jsonResponse({ nope: true }));
+    await consented(widget);
+    await talk(widget);
+    expect(find(widget.shadow(), "dw-error").textContent).toContain("voix");
+    expect(findAll(widget.shadow(), "dw-message")).toHaveLength(0);
+  });
+
+  it("a blocked microphone shows the error and sends nothing", async () => {
+    const widget = voice(async () => jsonResponse(SPOKEN), { deny: true });
+    await consented(widget);
+    press(widget);
+    await widget.settle();
+    expect(find(widget.shadow(), "dw-error").textContent).toContain("voix");
+    expect(widget.calls).toHaveLength(0);
+    expect(find(widget.shadow(), "dw-mic").getAttribute("data-recording")).toBe("false");
+  });
+
+  it("sends nothing when no sample was recorded", async () => {
+    const widget = voice(async () => jsonResponse(SPOKEN));
+    await consented(widget);
+    press(widget);
+    await widget.settle();
+    await release(widget);
+    expect(widget.calls).toHaveLength(0);
+    expect(widget.stoppedTracks).toBe(1);
+  });
+
+  it("caps a turn at 30 s: the timer stops the recording and the clip is at most 30 s", async () => {
+    const widget = voice(async () => jsonResponse(SPOKEN), { sampleRate: 16000 });
+    await consented(widget);
+    press(widget);
+    await widget.settle();
+    widget.pushSamples(new Array(31 * 16000).fill(0.1));
+    expect(widget.timers.size).toBe(1);
+    widget.fireTimers();
+    await widget.settle();
+    expect(widget.calls).toHaveLength(1);
+    const view = new DataView(widget.calls[0]!.init.body as ArrayBuffer);
+    expect(view.getUint32(40, true)).toBe(30 * 16000 * 2);
+    expect(widget.stoppedTracks).toBe(1);
+  });
+
+  it("a press released before the microphone opens leaves nothing open", async () => {
+    const widget = voice(async () => jsonResponse(SPOKEN));
+    await consented(widget);
+    press(widget);
+    find(widget.shadow(), "dw-mic").dispatch("pointerup"); // before getUserMedia resolved
+    await widget.settle();
+    expect(widget.stoppedTracks).toBe(1);
+    expect(widget.calls).toHaveLength(0);
+  });
+
+  it("the keyboard works as push to talk", async () => {
+    const widget = voice(async () => jsonResponse(SPOKEN));
+    await consented(widget);
+    find(widget.shadow(), "dw-mic").dispatch("keydown", { key: " " });
+    await widget.settle();
+    widget.pushSamples([0.2, 0.2]);
+    find(widget.shadow(), "dw-mic").dispatch("keyup", { key: " " });
+    await widget.settle();
+    expect(widget.calls).toHaveLength(1);
+  });
+
+  it("a rate limit on the spoken route shows the rate message", async () => {
+    const widget = voice(async () => jsonResponse({}, 429));
+    await consented(widget);
+    await talk(widget);
+    expect(find(widget.shadow(), "dw-error").textContent).toBe("Trop de questions, réessayez dans quelques instants.");
+  });
+
+  it("shows a hint right after consent", async () => {
+    const widget = voice(async () => jsonResponse(SPOKEN));
+    expect(find(widget.shadow(), "dw-hint").textContent).toBe("");
+    await consented(widget);
+    expect(find(widget.shadow(), "dw-hint").textContent).toBe("Maintenez le bouton pour parler");
+    expect(find(widget.shadow(), "dw-error").textContent).toBe("");
+  });
+
+  it.each(["NotFoundError", "NotAllowedError", "NotReadableError"])("%s on the first press shows the unavailable message", async (denyName) => {
+    const widget = voice(async () => jsonResponse(SPOKEN), { deny: true, denyName });
+    await consented(widget);
+    press(widget);
+    await widget.settle();
+    expect(find(widget.shadow(), "dw-error").textContent).toBe("La voix n'est pas disponible pour le moment ; écrivez votre question.");
+    expect(find(widget.shadow(), "dw-hint").textContent).toBe("");
+  });
+
+  it("a 503 from the spoken route shows the unavailable message and typing keeps working", async () => {
+    const widget = voice(async (url) => (url.includes("/spoken") ? jsonResponse({ error: "x" }, 503) : jsonResponse(ANSWER)));
+    await consented(widget);
+    await talk(widget);
+    expect(find(widget.shadow(), "dw-error").textContent).toBe("La voix n'est pas disponible pour le moment ; écrivez votre question.");
+    await ask(widget, "typed");
+    expect(findAll(widget.shadow(), "dw-bot")).toHaveLength(1);
+  });
+});
+
+describe("zone given by name", () => {
+  it("sends zone_name for a zone name and nothing extra for an id", async () => {
+    const widget = load(async () => jsonResponse(ANSWER));
+    widget.dalila.setContext({ zone: "  Zone synthétique A " });
+    expect(widget.dalila.getContext().zone).toBe("Zone synthétique A");
+    await ask(widget, "Quels lots ?");
+    expect(bodyJson(widget.calls[0]!).context).toEqual({
+      zone_code: null, lot_id: null, language: "fr", zone_name: "Zone synthétique A",
+    });
+    widget.dalila.setContext({ zone: 12 });
+    await ask(widget, "Et ici ?");
+    expect(bodyJson(widget.calls[1]!).context).toEqual({ zone_code: 12, lot_id: null, language: "fr" });
+  });
+
+  it("ignores an empty or overlong zone name and keeps the zone it had", async () => {
+    const widget = load(async () => jsonResponse(ANSWER));
+    widget.dalila.setContext({ zone: "   " });
+    widget.dalila.setContext({ zone: "x".repeat(101) });
+    await ask(widget, "Quels lots ?");
+    expect(bodyJson(widget.calls[0]!).context).toEqual({ zone_code: 12, lot_id: null, language: "fr" });
   });
 });

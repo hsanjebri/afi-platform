@@ -10,7 +10,7 @@ from pydantic import ValidationError
 
 from modules.proc_rules import citations, integrity
 from modules.proc_rules.contract import (
-    IntegrityEvidence, IntegrityPurchase, OfferAmounts, OfferCount, abnormally_low_offer_check,
+    IntegrityEvidence, IntegrityPurchase, NotEvaluated, OfferAmounts, OfferCount, abnormally_low_offer_check,
     integrity_parameters, single_offer_check, split_purchase_check,
 )
 from modules.proc_rules.tests.helpers import catalogue_with, invented_corpus, real_catalogue, record
@@ -322,6 +322,13 @@ def test_inputs_reject_bidder_and_title_fields():
     with pytest.raises(ValidationError):
         IntegrityEvidence(signal="single_offer", threshold_name="max_offers", threshold_value="1",
                           compared_value="1", formula="x", title="Titre inventé")
+
+
+def test_estimate_not_per_lot_is_a_valid_reason():
+    entry = NotEvaluated(rule_id=LOW, subject_id="7.1", reason="estimate_not_per_lot")
+    assert entry.reason == "estimate_not_per_lot"
+    with pytest.raises(ValidationError):
+        NotEvaluated(rule_id=LOW, subject_id="7.1", reason="invented_reason")
 
 
 def test_integrity_module_imports_no_model():

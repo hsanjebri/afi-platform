@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 
 import { CommitteeLoadChart } from "@/components/rassed/committee-load-chart";
 import { datumTexts, rowCellsFromHtml } from "@/components/rassed/data-table";
-import type { AppLocale } from "@/i18n/routing";
 import fr from "@/messages/fr.json";
 import type { CommitteeLoad, CommitteeStatus, LoadPlan } from "@/lib/rassed-phase-two";
 
@@ -14,7 +13,7 @@ const hrefs = { optimised: "?plan=optimised", current_practice: "?plan=current" 
 
 function render(
   load: CommitteeLoad | null,
-  locale: AppLocale = "fr",
+  locale: "fr" | "ar" = "fr",
   plan: LoadPlan = "optimised",
   status: CommitteeStatus = "computed",
 ): string {

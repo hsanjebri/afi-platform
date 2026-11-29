@@ -40,11 +40,13 @@ def _j120_between(tenders, first: date, last: date) -> list[dict[str, Any]]:
             for lot in found]
 
 
-def build_weekly_fields(as_of: date) -> dict[str, Any]:
-    """Every field of the brief, from the contracts. Raises DraftRejected when the tender data is unavailable."""
+def build_weekly_fields(as_of: date, week_of: date) -> dict[str, Any]:
+    """Every field of the brief, from the contracts. The week holds `week_of` (the Tunis date of the run); every
+    figure is dated `as_of` (a pinned AS_OF, else the same day). Raises DraftRejected when the tender data is
+    unavailable."""
     from modules.insights import contract as insights
     from modules.proc_contracts import contract as contracts
-    week_start, week_end = week_bounds(as_of)
+    week_start, week_end = week_bounds(week_of)
     base = synthesis.build_fields(as_of)   # critical lots and alerts: the figures of the synthesis, not recomputed
     try:
         tenders = contracts.list_tenders()
@@ -68,12 +70,16 @@ def build_weekly_fields(as_of: date) -> dict[str, Any]:
         "expired_last_week_total": len(expired),
         "critical_total": base["critical_total"],
         "critical": base["critical"],
+        "uncomputed_total": base["uncomputed_total"],
+        "uncomputed": base["uncomputed"],
         "alerts_total": base["alerts_total"],
         "alerts_urgent": base["alerts_urgent"],
         "sessions_this_week": sessions,
         "committee_load_status": charts.committee_load_status,
-        "penalty_total": str(charts.penalties.total),
+        "penalty_contracts": charts.penalties.contracts,
+        "penalty_late_contracts": charts.penalties.late_contracts,
         "penalty_capped_contracts": charts.penalties.capped_contracts,
+        "penalty_not_computable": charts.penalties.not_computable,
         "committed_total": str(charts.budget.committed_total),
         "paid_total": str(charts.budget.paid_total),
         "budget_undated": charts.budget.undated,
@@ -84,15 +90,18 @@ def build_weekly_fields(as_of: date) -> dict[str, Any]:
 
 
 def weekly_brief(created_by: str = "system", now: datetime | None = None, store=None) -> Draft:
+    from kernel import clock
     from kernel.config import get_settings
     at = service._now(now)
-    as_of = get_settings().today()
-    fields = build_weekly_fields(as_of)
+    week_of = clock.tunis_date(at)             # the week follows the real Tunis clock
+    as_of = get_settings().as_of or week_of    # a pinned AS_OF only dates the facts
+    fields = build_weekly_fields(as_of, week_of)
     calculation = DraftCalculation(
         name="weekly_brief", version="1",
         inputs={"as_of": fields["as_of"], "week_start": fields["week_start"], "week_end": fields["week_end"]},
         output={"expiring_total": fields["expiring_total"], "expired_last_week_total": fields["expired_last_week_total"],
-                "critical_total": fields["critical_total"], "alerts_total": fields["alerts_total"]})
+                "critical_total": fields["critical_total"], "uncomputed_total": fields["uncomputed_total"],
+                "alerts_total": fields["alerts_total"]})
     target = f"weekly:{fields['week_start']}:{synthesis.fingerprint(fields)}"
     title = f"Note du lundi, semaine du {date.fromisoformat(fields['week_start']).strftime('%d/%m/%Y')} (projet à valider)"
     draft = service.create_draft("weekly_brief", target, title, fields, created_by=created_by,

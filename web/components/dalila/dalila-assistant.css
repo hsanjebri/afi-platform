@@ -1,0 +1,180 @@
+/* Dalila's free-text assistant. Layout only; colours come from the site tokens. Every selector starts with
+   .dalila-chat so nothing reaches Rassed's console chat, and nothing here reaches Dalila from Rassed. */
+
+.dalila-chat {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  min-height: 0;
+  max-width: 100%;
+}
+
+.dalila-chat .dalila-chat-head {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.dalila-chat .dalila-chat-head h2 {
+  margin: 0;
+  font-size: 1.1rem;
+  color: var(--afi-navy);
+}
+
+.dalila-chat .dalila-chat-decide,
+.dalila-chat .dalila-chat-caption {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--ink-soft);
+}
+
+.dalila-chat .dalila-chat-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.dalila-chat .dalila-chat-answer {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.dalila-chat .dalila-chat-text {
+  margin: 0;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+}
+
+.dalila-chat .dalila-chat-caption {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.dalila-chat .dalila-chat-simulated {
+  padding: 0 0.4rem;
+  border-radius: 999px;
+  background: var(--badge-navy-bg);
+  color: var(--afi-navy);
+}
+
+.dalila-chat .dalila-chat-blocks {
+  overflow-x: auto;
+  max-width: 100%;
+}
+
+.dalila-chat .dalila-chat-sources-title {
+  margin: 0;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+
+.dalila-chat .dalila-chat-study a {
+  color: var(--afi-teal);
+  font-weight: 600;
+}
+
+.dalila-chat .dalila-chat-choices {
+  margin: 0;
+}
+
+.dalila-chat .dalila-chat-choices .choice-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.dalila-chat .dalila-chat-welcome {
+  color: var(--ink-soft);
+}
+
+.dalila-chat .dalila-chat-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin: 0.5rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dalila-chat .dalila-chat-suggestions button {
+  padding: 0.35rem 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--white);
+  color: var(--ink);
+  cursor: pointer;
+  text-align: start;
+}
+
+.dalila-chat .dalila-chat-error {
+  margin: 0;
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.dalila-chat .dalila-chat-limit {
+  margin: 0;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.dalila-chat .dalila-chat-composer-wrap {
+  min-width: 0;
+}
+
+.dalila-chat .dalila-chat-composer {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.4rem;
+}
+
+.dalila-chat .dalila-chat-composer textarea {
+  width: 100%;
+  resize: none;
+}
+
+.dalila-chat .dalila-chat-composer .chat-tools {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+.dalila-chat .dalila-chat-new {
+  border: 0;
+  background: none;
+  padding: 0.25rem 0.5rem;
+  color: var(--afi-navy);
+  font: inherit;
+  font-size: 0.85rem;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.dalila-chat .dalila-chat-new:disabled {
+  color: var(--ink-soft);
+  cursor: default;
+  text-decoration: none;
+}
+
+@media (max-width: 640px) {
+  .dalila-chat {
+    gap: 0.5rem;
+  }
+
+  .dalila-chat .dalila-chat-suggestions button {
+    width: 100%;
+  }
+}
