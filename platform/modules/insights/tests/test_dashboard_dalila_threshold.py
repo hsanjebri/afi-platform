@@ -38,6 +38,7 @@ def test_every_view_applies_the_threshold(monkeypatch):
         row(D1, UNMET, "governorate_id", "10", sessions=held), row(D1, UNMET, "area_band", "unknown", sessions=held),
         row(D1, UNMET, "outcome", "none_found", sessions=held),
         row(D1, SEARCH, "governorate_id", "10", sessions=held), row(D1, SEARCH, "zone_code", "1", sessions=held),
+        row(D1, SEARCH, "sector", "sector_a", sessions=held),
         row(D1, TURN, "all", sessions=held), row(D1, TURN, "outcome", "restate", sessions=held),
     ])
     assert all_cells(dash) == []
@@ -90,17 +91,29 @@ def test_min_sessions_reported_is_5(monkeypatch):
 def test_the_dashboard_reads_only_through_breakdowns(monkeypatch):
     """The raw summary is never read by the dashboard: it calls `service.breakdowns` once per event it shows."""
     seen = []
+    sector_calls = []
+    returned = []
     real = service.breakdowns
+    real_sector = service.sector_breakdowns
 
     def spy(day_from, day_to, event_name=None, engine=None):
         seen.append(event_name)
-        return real(day_from, day_to, event_name, engine)
+        out = real(day_from, day_to, event_name, engine)
+        returned.extend(out)
+        return out
+
+    def spy_sector(*args, **kwargs):
+        sector_calls.append(args)
+        return real_sector(*args, **kwargs)
 
     use_summary(monkeypatch, [])
     use_supply(monkeypatch, zone(1))
     monkeypatch.setattr(service, "breakdowns", spy)
+    monkeypatch.setattr(service, "sector_breakdowns", spy_sector)
     insights.dalila_dashboard(DAY_FROM, DAY_TO)
     assert sorted(seen) == sorted([SEARCH, UNMET, TURN])
+    assert len(sector_calls) == 1
+    assert all(r.dimension != "sector" for r in returned)
 
 
 def test_window_366_ok_367_rejected(monkeypatch):
