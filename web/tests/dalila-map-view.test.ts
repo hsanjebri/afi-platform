@@ -204,15 +204,15 @@ describe("fan-out of coincident pins", () => {
   it("test_coincident_pins_fan_out_in_rank_order", () => {
     const ltr = view({ zoneLots: noFootprint, ranked: [ranked(1, 1, 1), ranked(2, 2, 1), ranked(3, 3, 1)] });
     expect(ltr.pins.map((p) => p.approximate)).toEqual([true, true, true]);
-    expect(ltr.pins.map((p) => p.offset)).toEqual([[-40, 0], [0, 0], [40, 0]]);
+    expect(ltr.pins.map((p) => p.offset)).toEqual([[-40, -26], [0, -26], [40, -26]]);
     const rtl = view({ zoneLots: noFootprint, ranked: [ranked(1, 1, 1), ranked(2, 2, 1), ranked(3, 3, 1)], locale: "ar" });
-    expect(rtl.pins.map((p) => p.offset)).toEqual([[40, 0], [0, 0], [-40, 0]]);
+    expect(rtl.pins.map((p) => p.offset)).toEqual([[40, -26], [0, -26], [-40, -26]]);
     // delivered out of order: offsets still follow rank
     const shuffled = view({ zoneLots: noFootprint, ranked: [ranked(3, 3, 1), ranked(1, 1, 1), ranked(2, 2, 1)] });
     expect(shuffled.pins.map((p) => [p.rank, p.offset[0]])).toEqual([[3, 40], [1, -40], [2, 0]]);
     // a lone pin
     const lone = view({ zoneLots: noFootprint, ranked: [ranked(1, 1, 1)] });
-    expect(lone.pins[0].offset).toEqual([0, 0]);
+    expect(lone.pins[0].offset).toEqual([0, -26]);
     const loneRtl = view({ zoneLots: noFootprint, ranked: [ranked(1, 1, 1)], locale: "ar" });
     expect(Object.is(loneRtl.pins[0].offset[0], -0)).toBe(false);
     // two exact pins sharing a footprint centre
@@ -221,6 +221,27 @@ describe("fan-out of coincident pins", () => {
       ranked: [ranked(1, 1, 1), ranked(2, 2, 1), ranked(3, 3, 1)],
     });
     expect(exact.pins.map((p) => p.offset)).toEqual([[-20, 0], [20, 0], [0, 0]]);
+  });
+
+  it("test_approximate_pins_are_lifted_exact_pins_are_not", () => {
+    const mixed = view({
+      zoneLots: new Map([[1, lots(1, [lot(1, [shape(10, 36)]), lot(2, []), lot(3, [])])]]),
+      ranked: [ranked(1, 1, 1), ranked(2, 2, 1), ranked(3, 3, 1)],
+    });
+    const byLot = new Map(mixed.pins.map((p) => [p.lot_id, p]));
+    expect(byLot.get(1)!.approximate).toBe(false);
+    expect(byLot.get(1)!.offset[1]).toBe(0);
+    expect(byLot.get(2)!.offset[1]).toBe(-26);
+    expect(byLot.get(3)!.offset[1]).toBe(-26);
+  });
+
+  it("test_rtl_mirrors_x_only_not_the_lift", () => {
+    const input = { zoneLots: noFootprint, ranked: [ranked(1, 1, 1), ranked(2, 2, 1)] };
+    const ltr = view(input).pins.map((p) => p.offset);
+    const rtl = view({ ...input, locale: "ar" }).pins.map((p) => p.offset);
+    expect(rtl.map((o) => o[0])).toEqual(ltr.map((o) => -o[0]));
+    expect(rtl.map((o) => o[1])).toEqual(ltr.map((o) => o[1]));
+    expect(rtl.map((o) => o[1])).toEqual([-26, -26]);
   });
 });
 

@@ -58,8 +58,30 @@
   border-radius: var(--radius-control);
 }
 
-.dalila-conversation .ranked-card p {
-  margin: 0 0 0.2rem;
+.dalila-conversation .ranked-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  margin-block-end: 0.35rem;
+}
+
+.dalila-conversation .ranked-card .ranked-rank {
+  min-inline-size: 0;
+  padding-inline: 0.6rem;
+}
+
+.dalila-conversation .ranked-card .ranked-lot {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.dalila-conversation .ranked-card .ranked-meta {
+  margin: 0 0 0.15rem;
+  color: var(--ink-soft);
+  font-size: 0.85rem;
 }
 
 .dalila-conversation .tag-list {
@@ -73,10 +95,7 @@
 
 .dalila-conversation .tag-chip {
   display: inline-block;
-  padding: 0.15rem 0.6rem;
-  border: 1px solid var(--plot-line);
-  border-radius: 999px;
-  font-size: 0.8rem;
+  padding-inline: 0.6rem;
 }
 
 .dalila-conversation .field {

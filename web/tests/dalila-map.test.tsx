@@ -312,4 +312,28 @@ describe("DalilaMap", () => {
     expect(loadLots).toHaveBeenCalledTimes(2);
     expect(lotsData().features.length).toBeGreaterThan(0);
   });
+
+  it("test_restart_clears_ranked_lots_and_refits_to_the_first_load_view", async () => {
+    const loadLots = vi.fn(async (code: number) => zoneLots(code, code === 1 ? [11, 12, 13] : [21]));
+    const seed = new Map<number, ZoneLotsResult>([[2, zoneLots(2, [21])]]);
+    await mount({ loadLots, loadMapLib: async () => ready(), initialZoneLots: seed });
+    await act(async () => fake.maps[0].fire("load"));
+    const features = () =>
+      (fake.maps[0].getSource("dalila-lots")!.data as { features: { properties: { zone_code: number } }[] }).features;
+    const initialFits = fake.maps[0].fitCalls.length;
+    const initialBounds = fake.maps[0].fitCalls[initialFits - 1]?.bounds;
+
+    await rerender({ ranked: THREE, loadLots, loadMapLib: async () => ready(), initialZoneLots: seed });
+    expect(features().filter((f) => f.properties.zone_code === 1)).toHaveLength(3);
+    expect(fake.maps[0].fitCalls.length).toBeGreaterThan(initialFits);
+    const rankedFits = fake.maps[0].fitCalls.length;
+
+    await rerender({ ranked: [], loadLots, loadMapLib: async () => ready(), initialZoneLots: seed });
+    expect(features().filter((f) => f.properties.zone_code === 1)).toHaveLength(0);
+    // the lots of the zone list stay
+    expect(features().filter((f) => f.properties.zone_code === 2)).toHaveLength(1);
+    const calls = fake.maps[0].fitCalls;
+    expect(calls.length).toBe(rankedFits + 1);
+    expect(calls[calls.length - 1].bounds).toEqual(initialBounds);
+  });
 });

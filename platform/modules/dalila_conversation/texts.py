@@ -62,7 +62,7 @@ TEXTS: Final[dict[str, dict[str, str]]] = {
     },
     "none_found": {
         "fr": "Aucun lot ne correspond à cette zone et à cette surface. Élargissez la zone ou recommencez.",
-        "ar": "لا يوجد أي قسط مطابق لهذه المنطقة وهذه المساحة. وسّعوا المنطقة أو ابدأوا من جديد.",
+        "ar": "لا توجد أي قطعة مطابقة لهذه المنطقة وهذه المساحة. وسّعوا المنطقة أو ابدأوا من جديد.",
     },
     "fewer_than_three": {
         "fr": "Seuls {n} lots correspondent à votre demande.",

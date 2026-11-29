@@ -37,6 +37,8 @@ export interface MapViewInput {
 }
 
 const FAN_STEP = 40;
+/** Approximate pins sit above the zone dot, which is drawn at the same stored point. */
+const APPROX_LIFT = 26;
 const POSITION_SCALE = 1e7;
 
 function inRange(lon: number, lat: number): boolean {
@@ -277,7 +279,7 @@ export function buildMapView(input: MapViewInput): MapView {
       .sort((a, b) => a.rank - b.rank)
       .forEach((pin, i) => {
         const x = (i - (n - 1) / 2) * FAN_STEP;
-        pin.offset = [x === 0 ? 0 : mirror ? -x : x, 0];
+        pin.offset = [x === 0 ? 0 : mirror ? -x : x, pin.approximate ? -APPROX_LIFT : 0];
       });
   }
 

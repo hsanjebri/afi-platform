@@ -8,7 +8,7 @@ type Translate = (key: string, values?: Record<string, string | number>) => stri
 export function TagChip({ tag, t }: { tag: Tag; t: Translate }) {
   const soon = tag.kind === "PDF";
   return (
-    <span className="tag-chip" data-kind={tag.kind} aria-disabled={soon ? true : undefined}>
+    <span className="tag-chip pv-chip" data-kind={tag.kind} aria-disabled={soon ? true : undefined}>
       {t(`tags.${tag.kind}`)} · {String(tag.ref)}
       {soon && <span className="tag-note"> · {t("pdfSoon")}</span>}
     </span>

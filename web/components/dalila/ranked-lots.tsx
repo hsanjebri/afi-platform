@@ -46,11 +46,15 @@ export function RankedLots({
       <ol className="ranked-list">
         {ranked.map((lot) => (
           <li key={lot.lot_id} className="ranked-card" data-lot={lot.lot_id}>
-            <p className="ranked-rank">{t("rankLabel", { rank: lot.rank })}</p>
-            <p className="ranked-lot">{t("lotLabel", { id: lot.lot_id })}</p>
-            <p>{lotName(lot, locale)}</p>
-            <p>{lot.area === null ? t("areaUnknown") : t("areaValue", { area: formatNumber(lot.area, locale) })}</p>
-            <p>
+            <div className="ranked-card-head" data-testid="dalila-card-head">
+              <span className="brief-lot ranked-rank">{t("rankLabel", { rank: lot.rank })}</span>
+              <h4 className="ranked-lot">{t("lotLabel", { id: lot.lot_id })}</h4>
+            </div>
+            <p className="ranked-meta">{lotName(lot, locale)}</p>
+            <p className="ranked-meta">
+              {lot.area === null ? t("areaUnknown") : t("areaValue", { area: formatNumber(lot.area, locale) })}
+            </p>
+            <p className="ranked-meta">
               {t("scoreValue", {
                 score: formatNumber(Number(lot.score), locale),
                 max: formatNumber(Number(lot.max_score), locale),

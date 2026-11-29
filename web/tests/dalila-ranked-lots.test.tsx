@@ -96,6 +96,20 @@ describe("RankedLots", () => {
     expect(render("ar", { ranked: THREE, candidates: 3 })).toContain("منطقة الميناء");
   });
 
+  it("puts the rank and the lot label in the head of each card, the rest below it", () => {
+    const html = render("fr", { ranked: THREE, candidates: 3 });
+    const cards = html.split('class="ranked-card"').slice(1);
+    expect(cards).toHaveLength(3);
+    cards.forEach((card, i) => {
+      const head = /<div class="ranked-card-head"[^>]*>(.*?)<\/div>/s.exec(card)?.[1] ?? "";
+      expect(head).toContain(`Rang ${i + 1}`);
+      expect(head).toContain(`Lot ${THREE[i].lot_id}`);
+      expect(head).toMatch(/<h4 class="ranked-lot">/);
+      expect(head).not.toContain("Zone du port");
+      expect(card.slice(card.indexOf("</div>"))).toContain("Zone du port");
+    });
+  });
+
   it("shows no price anywhere", () => {
     const html = render("fr", { ranked: THREE, candidates: 4 });
     expect(html.toLowerCase()).not.toContain("prix");
@@ -118,7 +132,7 @@ describe("TagChips", () => {
       { kind: "PDF", ref: 1002 },
     ];
     const html = render("fr", { tags });
-    expect(html.match(/class="tag-chip"/g)).toHaveLength(3);
+    expect(html.match(/class="tag-chip pv-chip"/g)).toHaveLength(3);
     expect(html.indexOf("ZONE")).toBeLessThan(html.indexOf("LOT"));
   });
 

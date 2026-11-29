@@ -50,6 +50,8 @@ export function DalilaMap({
   const containerRef = useRef<HTMLDivElement>(null);
   const cache = useRef<Map<number, ZoneLotsState>>(new Map(initialZoneLots ?? []));
   const mounted = useRef(true);
+  const rankedLoaded = useRef<Set<number>>(new Set());
+  const hadRanked = useRef(false);
   const [zoneLots, setZoneLots] = useState<Map<number, ZoneLotsState>>(() => new Map(cache.current));
   const [selectedZone, setSelectedZone] = useState<number | null>(null);
   const [engine, setEngine] = useState<MapEngine | null>(null);
@@ -79,6 +81,7 @@ export function DalilaMap({
   const pickZone = useCallback(
     (code: number) => {
       setSelectedZone(code);
+      rankedLoaded.current.delete(code);
       const state = cache.current.get(code);
       if (state === undefined || state.ok === false) fetchZone(code);
     },
@@ -98,8 +101,25 @@ export function DalilaMap({
     const codes = new Set<number>();
     for (const lot of ranked) if (lot.zone_code !== null) codes.add(lot.zone_code);
     if (selectedZone !== null) codes.add(selectedZone);
-    for (const code of codes) if (!cache.current.has(code)) fetchZone(code);
+    for (const code of codes) {
+      if (cache.current.has(code)) continue;
+      if (code !== selectedZone) rankedLoaded.current.add(code);
+      fetchZone(code);
+    }
   }, [ranked, selectedZone, fetchZone]);
+
+  // A restart empties the ranked list: drop the lots loaded for it; the fit key leaves its ranked value, so the view refits
+  useEffect(() => {
+    if (ranked.length > 0) {
+      hadRanked.current = true;
+      return;
+    }
+    if (!hadRanked.current) return;
+    hadRanked.current = false;
+    for (const code of rankedLoaded.current) cache.current.delete(code);
+    rankedLoaded.current.clear();
+    setZoneLots(new Map(cache.current));
+  }, [ranked]);
 
   const view = useMemo(
     () => buildMapView({ zones, zoneLots, ranked, selectedZone, locale }),
@@ -169,7 +189,7 @@ export function DalilaMap({
       {zones !== null && (
         <section className="dalila-map-zones" aria-label={t("zonesTitle")}>
           <h3>{t("zonesTitle")}</h3>
-          <ul>
+          <ul className="wi-chips">
             {view.zoneRows.map((row) => {
               const name = row.name ?? t("zoneName", { code: row.code });
               const selected = row.code === selectedZone;
@@ -177,6 +197,7 @@ export function DalilaMap({
                 <li key={row.code}>
                   <button
                     type="button"
+                    className={selected ? "wi-chip is-on" : "wi-chip"}
                     aria-pressed={selected}
                     data-zone={row.code}
                     onClick={() => pickZone(row.code)}

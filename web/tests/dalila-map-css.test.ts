@@ -63,3 +63,12 @@ describe("dalila-conversation.css", () => {
     expect(all).toMatch(/grid-row:\s*auto/);
   });
 });
+
+describe("dalila-map.css zone list", () => {
+  it("test_zone_list_has_no_bullets_and_a_pressed_rule", () => {
+    const list = rulesFor(".dalila-map-zones ul").join("\n");
+    expect(list).toMatch(/list-style:\s*none/);
+    expect(css).toMatch(/\.dalila-map-zones[^{]*\[aria-pressed="true"\]/);
+    expect(css).toMatch(/\.dalila-map-zones[^{]*:focus-visible/);
+  });
+});

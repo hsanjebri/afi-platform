@@ -50,7 +50,7 @@ def zone_choices(governorate_id: int | None) -> list[ChoiceOption]:
 
 def lot_choices(shown_lot_ids: tuple[int, ...]) -> list[ChoiceOption]:
     """One button per lot the reply showed, in rank order."""
-    return [_option(f"lot:{lot_id}", f"Lot {lot_id}", f"القسط {lot_id}", lot_id) for lot_id in shown_lot_ids]
+    return [_option(f"lot:{lot_id}", f"Lot {lot_id}", f"القطعة {lot_id}", lot_id) for lot_id in shown_lot_ids]
 
 
 def restart_choice() -> ChoiceOption:
