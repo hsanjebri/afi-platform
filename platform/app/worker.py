@@ -14,6 +14,7 @@ from kernel.config import get_settings
 from kernel.events import Event, bus
 from kernel.events_redis import RedisStreamConsumer
 from kernel.telemetry import get_logger
+from modules.dalila_learning.settings import get_learning_settings
 from modules.insights.contract import CAPTURED_EVENTS
 from modules.proc_watch.settings import get_watch_settings
 
@@ -152,3 +153,20 @@ def read_sources() -> dict:
     identifiers, never page text. A flagged page waits for a person (BF18)."""
     from modules.dalila_sources.contract import run_sources
     return run_sources("schedule").model_dump(mode="json")
+
+
+_learning = get_learning_settings()
+# read once at start: changing DALILA_LEARNING_HOUR or _MINUTE needs a worker restart
+celery.conf.beat_schedule["dalila-learning-night"] = {
+    "task": "dalila_learning.night_run", "schedule": crontab(hour=_learning.hour, minute=_learning.minute),
+}
+
+
+@celery.task(name="dalila_learning.night_run")
+def learning_night_run() -> dict:
+    """The learning loop's night (#35): synonyms visitors resolved become understood, behind the automatic checks
+    and the Dalila evaluation set. Safe to run twice; without a working evaluator nothing is published and the
+    next call retries. The report holds counts and dates, never a term."""
+    from app.learning.probe import DalilaMappingProbe
+    from modules.dalila_learning.contract import run_night
+    return run_night(evaluator=DalilaMappingProbe.from_sets()).model_dump(mode="json")

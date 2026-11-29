@@ -43,7 +43,7 @@ _HEALTH_MODULES = (
     "proc_execution", "proc_assistant", "dalila_data", "proc_watch",
     "dalila_sources",
     "dalila_activities", "dalila_ontology", "dalila_semantic", "dalila_conversation",
-    "dalila_widget",
+    "dalila_widget", "dalila_learning",
 )
 
 POLICY: dict[tuple[str, str], Rule] = {

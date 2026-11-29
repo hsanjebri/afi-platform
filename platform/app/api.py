@@ -57,6 +57,8 @@ MODULES = [
     "dalila_conversation",
     # Dalila (widget)
     "dalila_widget",
+    # Dalila (learning loop)
+    "dalila_learning",
 ]
 
 log = logging.getLogger(__name__)
