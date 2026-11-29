@@ -138,6 +138,8 @@ POLICY: dict[tuple[str, str], Rule] = {
     ("GET", "/dashboard/dalila"): DALILA_INSIGHT_READERS,
     ("GET", "/dashboard/dalila/phase-two"): DALILA_INSIGHT_READERS,
     ("GET", "/dashboard/rassed/phase-two"): READ_TENDERS,
+    ("GET", "/dashboard/rassed/forecast"): READ_TENDERS,
+    ("POST", "/dashboard/rassed/ask"): READ_TENDERS,
     # the briefing: reading roles; a reminder draft is decided inside the contract from the roles
     ("POST", "/assistant/briefing"): READ_TENDERS,
     # push to talk (#61): the Director General's voice commands and the dictation mic of the assistants
