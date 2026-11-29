@@ -35,11 +35,15 @@ async def _read_clip(request: Request) -> bytes:
     return bytes(body)
 
 
-async def _turn(clip: bytes, actor: str, notice_version: str | None) -> voice.PushToTalkReply:
+async def _turn(clip: bytes, actor: str, notice_version: str | None,
+                locale: str | None = None) -> voice.PushToTalkReply:
     try:
-        return await run_in_threadpool(voice.push_to_talk, clip, actor=actor, notice_version=notice_version)
+        return await run_in_threadpool(voice.push_to_talk, clip, actor=actor, notice_version=notice_version,
+                                       locale=locale)
     except voice.ConsentNotRecorded:
         raise HTTPException(428, "Consentement requis avant l'écoute.") from None
+    except voice.UnsupportedLocale:
+        raise HTTPException(422, "Langue de reconnaissance non acceptée.") from None
     except voice.UnsupportedAudio:
         raise HTTPException(415, "Format audio non accepté : WAV mono 16 bits à 8 ou 16 kHz attendu.") from None
     except voice.UtteranceTooLong:
@@ -52,13 +56,14 @@ async def _turn(clip: bytes, actor: str, notice_version: str | None) -> voice.Pu
 
 @router.post("/voice/transcribe", response_model=voice.PushToTalkReply)
 async def post_transcribe(request: Request,
-                          x_voice_consent: str | None = Header(None)) -> voice.PushToTalkReply:
+                          x_voice_consent: str | None = Header(None),
+                          x_voice_locale: str | None = Header(None)) -> voice.PushToTalkReply:
     """Transcribe one push-to-talk clip for the signed-in person. The text goes back to them only; the screen
     decides what it means (a command, or words for a text box they read before sending)."""
     user = getattr(request.state, "user", None)
     if user is None:
         raise HTTPException(401, "Session requise.")
-    return await _turn(await _read_clip(request), user.id, x_voice_consent)
+    return await _turn(await _read_clip(request), user.id, x_voice_consent, x_voice_locale)
 
 
 # ---- a Dalila visitor (#34): no session, a device id; each device is limited in calls per minute ----

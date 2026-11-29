@@ -1142,7 +1142,7 @@
     "open": "Commande vocale",
     "close": "Fermer",
     "title": "Assistant vocal",
-    "subtitle": "Parlez à Rassed : la commande ouvre l’écran voulu.",
+    "subtitle": "Parlez à Rassed : ouvrez un écran ou posez une question.",
     "status": "Service vocal en préparation",
     "statusBody": "Le micro sera branché sur le module vocal de la plateforme. En attendant, touchez une commande ci-dessous.",
     "consentTitle": "Avant de parler",
@@ -1155,22 +1155,35 @@
     "notWired": "Le service vocal n’est pas encore branché : touchez une commande ci-dessous.",
     "youSaid": "Vous avez dit",
     "noMatch": "Je n’ai pas reconnu de commande. Essayez l’une de celles-ci.",
+    "unavailable": "Le service vocal est indisponible pour le moment : touchez une commande ci-dessous.",
     "commandsTitle": "Ce que vous pouvez dire",
     "toConfirm": "Formulations à confirmer avec le document d’architecture.",
     "opening": "Ouverture de l’écran…",
     "commands": {
-      "at_risk": "« Quels marchés sont à risque ? »",
+      "at_risk": "« Ouvre le tableau de bord »",
       "alerts": "« Lis-moi les alertes »",
+      "sessions": "« Va aux séances »",
+      "projects": "« Montre les projets »",
+      "execution": "« Ouvre l’exécution »",
+      "legal": "« L’assistant juridique »",
       "briefing": "« Prépare le briefing »"
     },
     "commandHints": {
       "at_risk": "Tableau de bord et liste J120",
       "alerts": "Registre des alertes",
+      "sessions": "Séances de commission",
+      "projects": "Projets et dossiers",
+      "execution": "Exécution et pénalités",
+      "legal": "Questions sur le décret",
       "briefing": "Briefing DG et synthèse"
     },
     "holdQuestion": "Maintenez pour dicter votre question",
     "notWiredQuestion": "Dictée bientôt disponible : le service vocal de la plateforme n’est pas encore branché. Écrivez votre question.",
-    "emptyTurn": "Je n’ai rien entendu : réessayez ou écrivez votre question."
+    "emptyTurn": "Je n’ai rien entendu : réessayez ou écrivez votre question.",
+    "asking": "Je consulte Rassed…",
+    "answerTitle": "Réponse de Rassed",
+    "openScreen": "Ouvrir l’écran",
+    "askHint": "Ou posez une question : « Combien de lots sont critiques ? », « Quelles alertes sont en cours ? »"
   },
   "morning": {
     "title": "Point du matin",

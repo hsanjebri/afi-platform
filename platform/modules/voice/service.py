@@ -21,6 +21,7 @@ from modules.voice.audio import SPEECH_RATES, duration_ms, pcm_to_wav, wav_to_pc
 from modules.voice.contract import (
     PushToTalkReply,
     UnsupportedAudio,
+    UnsupportedLocale,
     UtteranceTooLong,
     AudioClip,
     Consent,
@@ -434,11 +435,13 @@ def _push_to_talk_consent(actor: str, notice_version: str, at: datetime) -> None
         raise ConsentNotRecorded("consent record not written") from None
 
 
-def push_to_talk(wav: bytes, *, actor: str, notice_version: str | None,
+def push_to_talk(wav: bytes, *, actor: str, notice_version: str | None, locale: str | None = None,
                  settings: VoiceSettings | None = None) -> PushToTalkReply:
     settings = settings or get_voice_settings()
     if not actor or notice_version != settings.consent_notice_version:
         raise ConsentNotRecorded("consent required")
+    if locale is not None and locale != settings.recognition_locale and locale not in settings.alternate_locales:
+        raise UnsupportedLocale("recognition language not accepted")
     try:
         pcm, rate = wav_to_pcm(wav)
     except ValueError:
@@ -450,7 +453,7 @@ def push_to_talk(wav: bytes, *, actor: str, notice_version: str | None,
         raise UtteranceTooLong("clip too long")
     _push_to_talk_consent(actor, notice_version, _now())
     transcript = transcribe(AudioClip(pcm=pcm, sample_rate=rate), level=settings.data_level,
-                            locale=settings.recognition_locale, settings=settings)
-    logger.info("push_to_talk audio_ms=%d language=%s heard=%s", ms, transcript.language,
-                bool(transcript.text.strip()))
+                            locale=locale or settings.recognition_locale, settings=settings)
+    logger.info("push_to_talk audio_ms=%d locale=%s language=%s heard=%s", ms, locale or settings.recognition_locale,
+                transcript.language, bool(transcript.text.strip()))
     return PushToTalkReply(text=transcript.text.strip(), language=transcript.language, audio_ms=ms)
