@@ -8,7 +8,7 @@ import logging
 from typing import Literal
 
 from modules.agent import contract as agent
-from modules.dalila_conversation import choices, flow, gate, insight_events, memory, parse, render, tags
+from modules.dalila_conversation import analysis_runner, choices, flow, gate, insight_events, memory, parse, render, tags
 from modules.dalila_conversation.contract import (
     RANKED_TOP, ConverseReply, ConverseRequest, DialogueState, Outcome, ResumeRequest,
 )
@@ -271,6 +271,7 @@ def converse(request: ConverseRequest) -> ConverseReply:
                                                                                                conversation_id)
     memory.save(request.device_id, reply.conversation_id, state)
     insight_events.publish_turn(before, state, reply)  # after the save: a publishing failure cannot lose the state
+    analysis_runner.submit_turn_analysis(request.text, reply.conversation_id)   # background, never awaited
     log.info("turn step=%s outcome=%s cards=%s model=%s", reply.step, reply.outcome, len(reply.ranked),
              reply.model_written)
     return reply

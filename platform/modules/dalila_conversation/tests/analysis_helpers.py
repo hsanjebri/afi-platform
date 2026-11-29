@@ -34,3 +34,11 @@ class FakeDecide:
 
 
 ALL_TASKS = list(analysis_options.TASKS.values())
+
+
+def fake_ref(conversation_id: str):
+    """Stands for the keyed reference of `identity` (its own tests cover the HMAC): stable per conversation."""
+    import hashlib
+
+    from modules.identity.contract import SessionRef
+    return SessionRef(ref=hashlib.sha256(("test:" + conversation_id).encode()).hexdigest(), key_fp="abcd1234")

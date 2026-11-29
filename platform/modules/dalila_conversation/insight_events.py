@@ -8,10 +8,10 @@ import logging
 
 from kernel.events import Event, bus
 from modules.dalila_conversation.contract import (
-    SEARCH_OUTCOMES, UNMET_OUTCOMES, ConverseReply, DialogueState, area_band,
+    SEARCH_OUTCOMES, TURN_ANALYSED, UNMET_OUTCOMES, ConverseReply, DialogueState, TurnAnalysis, area_band,
 )
 from modules.identity import contract as identity
-from modules.identity.contract import SessionRefKeyMissing
+from modules.identity.contract import SessionRef, SessionRefKeyMissing
 
 log = logging.getLogger("dalila_conversation")
 
@@ -59,3 +59,23 @@ def publish_turn(before: DialogueState, after: DialogueState, reply: ConverseRep
             bus.publish(event)
     except Exception as exc:
         log.warning("insight events not published: %s", type(exc).__name__)
+
+
+def analysis_ref(conversation_id: str) -> SessionRef | None:
+    """The keyed reference of the conversation for an analysed turn; None without a usable key or a valid id."""
+    try:
+        return identity.visitor_session_ref(conversation_id)
+    except (SessionRefKeyMissing, ValueError):
+        return None
+
+
+def publish_analysis(analysis: TurnAnalysis, ref: SessionRef) -> None:
+    """Publish the four codes of an analysed turn under the keyed session reference; never raises.
+
+    The payload holds the four codes and the session keys, nothing else: no text, no conversation id."""
+    try:
+        payload = analysis.model_dump() | {"session_ref": ref.ref, "session_key_fp": ref.key_fp,
+                                            "actor_kind": "user"}
+        bus.publish(Event(TURN_ANALYSED, payload, SOURCE))
+    except Exception as exc:
+        log.warning("analysis event not published: %s", type(exc).__name__)
