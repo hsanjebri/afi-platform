@@ -95,3 +95,20 @@ aucun modèle, worker, import ou rechargement YAML ne peut l'activer.
 - Aucun texte réel de décret ou de note ; les tests utilisent un texte inventé et étiqueté.
 - Aucune valeur produite par un modèle ; le 15 vient du catalogue, lu par le code.
 - Aucune réécriture du passé, aucune notification ni attribution déclenchée par une activation.
+
+## Écarts constatés à l'exécution
+- **Retour arrière d'audit** : le journal est en ajout seul ; si l'audit échoue, une ligne `deactivate` compensatoire
+  est ajoutée (la règle reste inactive) et `InternalDecisionNotAudited` est levée ; `repair_decision_audit` complète la piste.
+- **Instantané passé** (`snapshot_as_of`) : l'instant lu est la fin du jour demandé (`_instant_for`), jamais « maintenant » ;
+  le seuil est lu une fois par lot de lignes, pas par ligne.
+- **API** : les noms sont `INTERNAL_RULE_DECIDERS` (équivalent de `RULE_VALIDATORS`) et `LEGAL_RECORDERS` (notes et
+  amendements : administrateur juridique seul). Un compte de test nommé « Test User » est refusé comme identité machine :
+  les tests API créent une personne au nom réel.
+- **Écran** : la page est `rassed/rules/` avec `decide-form.tsx` et `actions.ts` à côté (motif des écrans voisins) au lieu de
+  `components/rassed/internal-rule-panel.tsx`. Les refus ne portent que le statut HTTP, le texte vient des messages fr/ar.
+  `RULE_FACTS.evaluation` vaut `null` et `SHOWN_FACTS` masque ce fait sur l'accueil et la connexion.
+- **Test SQL** : `test_internal_store_sql.py` couvre huit ajouts concurrents (ordre de commit strict), lecture à un instant
+  passé, triggers et « non migré » ; les deux validations concurrentes passent par ce même chemin d'ajout.
+- **kata** : le démon est inutilisable (version incompatible) ; aucune fiche n'a pu être créée ni fermée.
+- Risques restants : fenêtre de microsecondes entre l'horodatage SQL et le commit, drapeaux dérivés déjà persistés non
+  réécrits avant une nouvelle dérivation, une lecture de base par appel de `citation_state` pour une règle non pinée.
