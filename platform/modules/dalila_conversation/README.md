@@ -100,6 +100,30 @@ candidats, le modèle n'est pas appelé du tout.
 - **L'étiquette `PDF`** pointe sur la fiche du lot ; le fichier PDF n'est pas construit. L'écran l'affiche
   désactivée, avec « bientôt ».
 
+## Événements insights
+
+Chaque tour de `converse()` publie des événements sur le bus, **en codes uniquement** (`insight_events.py`). `resume()`
+et `forget()` ne publient rien.
+
+| Événement | Quand | Charge utile |
+|---|---|---|
+| `dalila_conversation.turn_completed` | chaque tour | `step`, `outcome`, `language` |
+| `dalila_conversation.search_completed` | le tour qui **entre** dans `ranked` avec une issue `ranked`, `fewer_than_three` ou `none_found` | `governorate_id`, `zone_code`, `area_band`, `outcome`, `candidates` |
+| `dalila_conversation.search_unmet` | idem, quand l'issue est `none_found` ou `fewer_than_three` | idem |
+
+Toutes portent `session_ref`, `session_key_fp` et `actor_kind="user"`. La session est
+`HMAC(SESSION_REF_KEY, "dalila:" + conversation_id)` (`identity.visitor_session_ref`) : stable pour une conversation,
+non liable entre conversations, jamais l'identifiant lui-même.
+
+- **Jamais publiés** : le texte tapé, la surface brute (seulement sa tranche `area_band`), `device_id`,
+  `conversation_id`. Les tranches (1 000 / 5 000 / 20 000 / 100 000 m²) sont un choix d'équipe, étiquette
+  `recommendation`.
+- Choisir un lot au pas `ranked` n'est pas une nouvelle recherche. Une recherche dont l'introduction est refusée par la
+  garde (`outcome="fallback"`) ou dont le classement est indisponible n'émet que `turn_completed`.
+- `SESSION_REF_KEY` absent ou trop court : l'événement part sans référence (il sera retenu par la règle des 5 sessions)
+  et un avertissement sans valeur est journalisé. Tout échec de publication est avalé : `converse()` ne lève jamais.
+- La capture et la règle de confidentialité sont dans `insights` ; le tableau de bord lit les résumés nocturnes.
+
 ## Réglages
 
 | Variable | Défaut | Rôle |

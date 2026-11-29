@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from kernel.events import Event
 from kernel.health import ModuleHealth
 from modules.audit.contract import ActorKind
+from modules.dalila_conversation.contract import INSIGHT_EVENTS
 from modules.identity.contract import Role
 
 SCHEMA = 'insights'  # PostgreSQL schema owned by this module
@@ -263,6 +264,7 @@ CAPTURED_EVENTS: tuple[str, ...] = (
     "proc_contracts.alert_acknowledged",
     "proc_contracts.alert_resolved",
     "proc_importers.import_completed",
+    *INSIGHT_EVENTS,                    # the coded Dalila conversation events (#36)
 )
 CaptureOutcome = Literal["stored", "duplicate", "ignored", "rejected"]
 
@@ -306,6 +308,71 @@ class SummaryRebuild(BaseModel):
     groups: int
 
 
+class DalilaCell(BaseModel):
+    """One released cell of the nightly summary: a (day, value) pair judged on its own against MIN_SESSIONS.
+
+    Only released cells exist. A held cell (fewer than MIN_SESSIONS sessions) and an empty one are both absent, so
+    the screen cannot tell them apart and shows "not shown" for either, never 0.
+    """
+    day: date
+    value: str
+    n_events: int = Field(ge=1)
+    n_sessions: int = Field(ge=MIN_SESSIONS)    # one day's distinct sessions; never summed across days
+
+
+class DemandSupplyRow(BaseModel):
+    zone_code: int
+    zone_name_fr: str | None
+    zone_name_ar: str | None
+    supply_lots: int = Field(ge=0)
+    supply_area_m2: int
+    supply_area_missing: int = Field(ge=0)
+    demand_searches: int | None         # sum of n_events of the released (day, zone) cells; None: none released
+    released_days: int = Field(ge=0)    # days with a released cell for this zone
+
+
+class DemandSupply(BaseModel):
+    supply_basis: Literal["all_lots_state_uninterpreted"] = "all_lots_state_uninterpreted"
+    rows: list[DemandSupplyRow]
+
+
+class UnmetDemand(BaseModel):
+    daily_total: list[DalilaCell]
+    by_zone: list[DalilaCell]
+    by_governorate: list[DalilaCell]
+    by_area_band: list[DalilaCell]
+    by_outcome: list[DalilaCell]
+
+
+class SectorTrends(BaseModel):
+    """The sector is not collected from visitors: the trend is by governorate until a product decision adds it."""
+    basis: Literal["governorate"] = "governorate"
+    sector_captured: Literal[False] = False
+    cells: list[DalilaCell]
+
+
+class UnansweredDay(BaseModel):
+    day: date
+    unanswered: int | None              # sum of the released restate / fallback cells of the day; None: none released
+    turns: int | None                   # events of the released "all turns" cell; None: not released
+    rate: float | None                  # unanswered / turns, only when both are released
+
+
+class Unanswered(BaseModel):
+    by_outcome: list[DalilaCell]
+    days: list[UnansweredDay]
+
+
+class DalilaDashboard(BaseModel):
+    day_from: date
+    day_to: date
+    min_sessions: int = MIN_SESSIONS
+    demand_supply: DemandSupply
+    unmet_demand: UnmetDemand
+    sector_trends: SectorTrends
+    unanswered: Unanswered
+
+
 def rassed_dashboard(filters: DashboardFilters, include_risk: bool) -> RassedDashboard:
     """Every series of the Rassed dashboard, from one load of the portfolio (risk simulated at most once)."""
     from modules.insights import service
@@ -346,6 +413,18 @@ def plan_vs_reality(filters: DashboardFilters) -> PlanGaps:
     """Annual plan months against actual months, per tender and step."""
     from modules.insights import service
     return service.plan_vs_reality(filters)
+
+
+def dalila_dashboard(day_from: date, day_to: date) -> DalilaDashboard:
+    """The four Dalila views from the released nightly summaries; a window is at most 366 days (ValueError)."""
+    from modules.insights import service
+    return service.dalila_dashboard(day_from, day_to)
+
+
+def resolve_dalila_window(start: date | None, end: date | None, now: datetime | None = None) -> tuple[date, date]:
+    """The (start, end) to read: a missing end is yesterday in Tunis, a missing start is 29 days before the end."""
+    from modules.insights import service
+    return service.resolve_dalila_window(start, end, now)
 
 
 def capture(event: Event) -> CaptureOutcome:

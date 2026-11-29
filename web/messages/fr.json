@@ -306,6 +306,78 @@
     "drafts": "Projets",
     "briefing": "Briefing DG"
   },
+  "dalilaNav": {
+    "label": "Écrans Dalila",
+    "conversation": "Conversation",
+    "insights": "Insights"
+  },
+  "dalilaInsights": {
+    "title": "Ce que demandent les visiteurs",
+    "lede": "Quatre vues construites par le code à partir des résumés nocturnes des conversations Dalila. Aucun chiffre, taux ou seuil n’est produit par un modèle.",
+    "window": "Du {from} au {to}",
+    "minSessions": "Une cellule n’est affichée que si au moins {min} sessions distinctes y contribuent.",
+    "notShown": "non affiché",
+    "notShownHint": "Une cellule retenue et une cellule vide se ressemblent : l’écran n’affiche jamais 0 à leur place.",
+    "unavailableTitle": "Les résumés ne sont pas disponibles",
+    "unavailableBody": "Le tableau de bord n’a pas pu être construit. Réessayez après la reconstruction nocturne.",
+    "zoneFallback": "Zone {code}",
+    "governorateLabel": "Gouvernorat {id}",
+    "dayColumn": "Jour",
+    "eventsUnit": "recherches",
+    "bands": {
+      "lt_1000": "Moins de 1 000",
+      "1000_4999": "1 000 à 4 999",
+      "5000_19999": "5 000 à 19 999",
+      "20000_99999": "20 000 à 99 999",
+      "ge_100000": "100 000 et plus",
+      "unknown": "Surface non précisée"
+    },
+    "bandsNote": "Tranches de surface : choix de l’équipe (recommandation), sans source. L’unité n’est pas documentée par l’AFI.",
+    "outcomes": {
+      "none_found": "Aucun lot trouvé",
+      "fewer_than_three": "Moins de trois lots",
+      "restate": "Question à reformuler",
+      "fallback": "Réponse de repli"
+    },
+    "demandSupply": {
+      "title": "Demande contre offre par zone",
+      "lede": "Recherches publiées par zone, face aux lots enregistrés dans la zone. L’ordre place l’écart le plus large en premier.",
+      "supplyBasis": "L’offre compte tous les lots enregistrés ; l’état du lot n’est pas interprété. Elle ne dit pas ce qui est encore disponible.",
+      "zone": "Zone",
+      "demand": "Recherches",
+      "lots": "Lots",
+      "area": "Surface enregistrée",
+      "areaMissing": "{count, plural, =0 {} one {dont # lot sans surface} other {dont # lots sans surface}}",
+      "areaNote": "Somme des surfaces telles qu’enregistrées, unité non documentée.",
+      "empty": "Aucune zone n’est enregistrée."
+    },
+    "unmet": {
+      "title": "Demande non satisfaite",
+      "lede": "Recherches qui n’ont rien trouvé ou moins de trois lots, par jour, zone, gouvernorat, tranche de surface et issue.",
+      "daily": "Total par jour",
+      "byZone": "Par zone",
+      "byGovernorate": "Par gouvernorat",
+      "byBand": "Par tranche de surface",
+      "byOutcome": "Par issue",
+      "empty": "Aucune cellule n’est affichée sur cette période."
+    },
+    "trends": {
+      "title": "Tendances par gouvernorat",
+      "lede": "Recherches publiées par gouvernorat et par jour.",
+      "sectorNotCaptured": "Secteur non encore demandé aux visiteurs : la tendance est donnée par gouvernorat.",
+      "empty": "Aucune cellule n’est affichée sur cette période."
+    },
+    "unanswered": {
+      "title": "Questions sans réponse",
+      "lede": "Tours où le guide n’a pas pu répondre (question à reformuler ou réponse de repli), face à tous les tours du jour.",
+      "unanswered": "Sans réponse",
+      "turns": "Tours",
+      "rate": "Taux",
+      "byOutcome": "Par issue",
+      "partial": "Une somme du jour peut ne couvrir que les cellules affichées.",
+      "empty": "Aucun jour n’est affiché sur cette période."
+    }
+  },
   "alerts": {
     "summary": "Résumé des alertes",
     "lede": "{pending, plural, one {# alerte attend} other {# alertes attendent}} une prise en compte, sur {open} ouvertes.",
