@@ -374,7 +374,7 @@
     "title": "Ce que demandent les visiteurs",
     "lede": "Quatre vues construites par le code à partir des résumés nocturnes des conversations Dalila. Aucun chiffre, taux ou seuil n’est produit par un modèle.",
     "window": "Du {from} au {to}",
-    "minSessions": "Une cellule n’est affichée que si au moins {min} sessions distinctes y contribuent.",
+    "minSessions": "Une ventilation n’est affichée que si chacune de ses catégories compte au moins {min} sessions distinctes ; sinon elle est masquée en entier pour ce jour (ventilation masquée : au moins une catégorie a moins de {min} sessions).",
     "notShown": "non affiché",
     "notShownHint": "Une cellule retenue et une cellule vide se ressemblent : l’écran n’affiche jamais 0 à leur place.",
     "unavailableTitle": "Les résumés ne sont pas disponibles",
