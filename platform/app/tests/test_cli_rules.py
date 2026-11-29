@@ -173,7 +173,14 @@ def test_rules_audit_repair_writes_missing_entries(monkeypatch, capsys):
 def test_no_http_route_confirms_a_rule():
     from app.api import app
     paths = app.openapi()["paths"]
-    assert {p: sorted(m) for p, m in paths.items() if p.startswith("/rules")} == {"/rules/penalty": ["get"]}
+    assert {p: sorted(m) for p, m in paths.items() if p.startswith("/rules")} == {
+        "/rules/penalty": ["get"],
+        "/rules/internal": ["get"],
+        "/rules/internal/{rule_id}/decisions": ["get"],
+        "/rules/internal/{rule_id}/validate": ["post"],
+        "/rules/internal/{rule_id}/deactivate": ["post"],
+        "/rules/internal/{rule_id}/undo": ["post"],
+    }
     # a zone activity table, not a legal rule, is confirmed there by a dalila_admin
     assert {p for p in paths if "confirm" in p} <= {"/dalila/activities/zone/confirm"}
 
