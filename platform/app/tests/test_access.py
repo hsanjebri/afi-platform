@@ -354,6 +354,8 @@ LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("DELETE", "/dalila/assistant/{conversation_id}"): "public",
     ("POST", "/dalila/widget/ask"): "public",
     ("OPTIONS", "/dalila/widget/ask"): "public",
+    ("POST", "/dalila/widget/spoken"): "public",
+    ("OPTIONS", "/dalila/widget/spoken"): "public",
     ("POST", "/carte/chatbot"): "public",
     ("OPTIONS", "/carte/chatbot"): "public",
     ("POST", "/voice/turns"): frozenset({"director_general"}),
