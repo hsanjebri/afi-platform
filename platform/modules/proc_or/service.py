@@ -10,12 +10,13 @@ import numpy as np
 from kernel.config import get_settings
 from modules.proc_contracts import contract as contracts
 from modules.proc_contracts.contract import PlanItem, TenderLot
+from modules.proc_or import assignment as assignment_solver
 from modules.proc_or import plan_schedule as plan_solver
 from modules.proc_or import scheduler
 from modules.proc_or.contract import (
     MAX_LOTS_PER_CALL, NEEDS_BOARD, OPEN_STATUSES, Assignment, CurrentPractice, DataAnomaly, LotDelta, LotRisk,
     LotRiskBatch, LotRiskFailure, LotRiskStep, LotRiskStepBatch, ObservedStepDurations, ORSettings, RunInfo, StepDurationSamples, SaveResult, ScheduleRequest,
-    MonthLoad, PlanScheduleRequest, PlanScheduleResult, PlanSlot, ProposalReason,
+    AssignmentRequest, AssignmentResult, MonthLoad, PersonLoad, WorkAssignment, PlanScheduleRequest, PlanScheduleResult, PlanSlot, ProposalReason,
     ScheduleResult, Session, SessionLoad, TenderRisk, WhatIfRequest,
     WhatIfResult,
 )
@@ -445,3 +446,45 @@ def plan_schedule(req: PlanScheduleRequest, items: list[PlanItem] | None = None)
                      "Proposition à valider par une personne : rien n'est appliqué par Rassed."],
         flags=flags, solver_status=sol.status, slots=slots, unscheduled=unscheduled, month_load=load,
         delayed_count=len(delayed), total_delay_months=sum(s.delay_months or 0 for s in delayed))
+
+
+# ---- workload assignment --------------------------------------------------------
+def assign_work(req: AssignmentRequest) -> AssignmentResult:
+    """Spread items over people under their capacity in days. A proposal, nothing is assigned."""
+    caps = [p.capacity_days for p in req.people]
+    sol = assignment_solver.solve([(i.id, i.effort_days) for i in req.items], caps, req.seed, req.solver_time_limit_s)
+    assignments, reasons, unassigned = [], [], []
+    for it in req.items:
+        k = sol.person_of[it.id]
+        flags = []
+        if k is None:
+            unassigned.append(it.id)
+            if it.effort_days > max(caps):
+                flags.append("exceeds_every_capacity")
+                text = (f"{it.id} : {it.effort_days} j dépassent la capacité de chaque personne "
+                        f"(maximum {max(caps)} j), non affecté.")
+                code = "exceeds_every_capacity"
+            else:
+                code = "capacity_exhausted"
+                text = f"{it.id} : {it.effort_days} j ne tiennent plus dans la capacité restante, non affecté."
+            reasons.append(ProposalReason(item_id=it.id, code=code, text=text))
+        else:
+            who = req.people[k]
+            reasons.append(ProposalReason(item_id=it.id, code="assigned", text=(
+                f"{it.id} : {it.effort_days} j confiés à {who.id} (charge {sol.loads[k]} j sur {who.capacity_days} j).")))
+        assignments.append(WorkAssignment(item_id=it.id, person_id=None if k is None else req.people[k].id,
+                                          effort_days=it.effort_days, flags=flags))
+    loads = [PersonLoad(person_id=p.id, capacity_days=p.capacity_days, load_days=sol.loads[i],
+                        utilisation=round(sol.loads[i] / p.capacity_days, 4) if p.capacity_days else 0.0)
+             for i, p in enumerate(req.people)]
+    any_assigned = len(unassigned) < len(req.items)
+    return AssignmentResult(
+        proposal_rule=("Servir le maximum d'effort, puis minimiser la charge de la personne la plus chargée ; "
+                       "à égalité, la première personne de la liste."),
+        explanation=reasons,
+        assumptions=["Capacités et charges fournies par la personne qui demande ; aucune donnée de personnel "
+                     "n'existe dans Rassed.",
+                     "Un poste est confié à une seule personne, sans fractionnement.",
+                     "Proposition à valider par une personne : rien n'est affecté par Rassed."],
+        flags=["unassigned_items"] if unassigned else [], solver_status=sol.status, assignments=assignments,
+        loads=loads, unassigned=unassigned, makespan_days=max(sol.loads) if any_assigned else None)

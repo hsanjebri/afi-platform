@@ -448,6 +448,54 @@ class PlanScheduleResult(ProposalMeta):
     total_delay_months: int
 
 
+class WorkItem(BaseModel):
+    id: str = Field(min_length=1, max_length=64)
+    effort_days: int = Field(ge=1)
+    due: date | None = None
+
+
+class Person(BaseModel):
+    id: str = Field(min_length=1, max_length=64)
+    capacity_days: int = Field(ge=0)
+
+
+class AssignmentRequest(BaseModel):
+    items: list[WorkItem] = Field(min_length=1)
+    people: list[Person] = Field(min_length=1)
+    seed: int = 42
+    solver_time_limit_s: float = Field(10.0, gt=0)
+
+    @model_validator(mode="after")
+    def _unique_ids(self) -> "AssignmentRequest":
+        if len({i.id for i in self.items}) != len(self.items):
+            raise ValueError("item ids must be unique")
+        if len({p.id for p in self.people}) != len(self.people):
+            raise ValueError("person ids must be unique")
+        return self
+
+
+class WorkAssignment(BaseModel):
+    item_id: str
+    person_id: str | None
+    effort_days: int
+    flags: list[str] = []
+
+
+class PersonLoad(BaseModel):
+    person_id: str
+    capacity_days: int
+    load_days: int
+    utilisation: float             # load / capacity, 0.0 when capacity is 0
+
+
+class AssignmentResult(ProposalMeta):
+    solver_status: str
+    assignments: list[WorkAssignment]
+    loads: list[PersonLoad]
+    unassigned: list[str]
+    makespan_days: int | None
+
+
 def _check_threshold(threshold: float) -> None:
     if not 0 < threshold <= 1:
         raise ValueError("threshold must be in (0, 1]")
@@ -548,6 +596,11 @@ def schedule(request: ScheduleRequest) -> ScheduleResult:
 def plan_schedule(request: PlanScheduleRequest, items: list[PlanItem] | None = None) -> PlanScheduleResult:
     from modules.proc_or import service
     return service.plan_schedule(request, items)
+
+
+def assign_work(request: AssignmentRequest) -> AssignmentResult:
+    from modules.proc_or import service
+    return service.assign_work(request)
 
 
 def what_if(request: WhatIfRequest) -> WhatIfResult:
