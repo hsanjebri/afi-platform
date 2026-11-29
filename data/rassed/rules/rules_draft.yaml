@@ -191,3 +191,23 @@ committee_routing: []   # no committee competence threshold is held yet; each fu
                         # A null min_ttc or max_ttc means no bound on that side; `categories: null` means the
                         # route holds for every category, including a case with no category; a list holds only
                         # for the categories it names. A route matches when the category and both bounds hold.
+
+# Documents to prepare before launching a tender, per nature (guided preparation, #161). AFI practice, not a
+# recorded legal rule: every article is null and every status to_confirm until a person has read the decree
+# and filled `citation.article` and `citation.version` for the document (then `status: active`).
+# Optional per document: `kind` (legal | contractual | internal | recommendation; defaults to the section's) and
+# `status`. A document with `kind: legal` must carry an article.
+preparation_documents:
+  id: preparation_documents
+  kind: recommendation
+  source: "AFI spec / practice: list to confirm with AFI (article per document)"
+  status: to_confirm
+  documents:
+    - {doc: avis_appel_offres, natures: [works, supplies, services, studies], citation: {text: decree, article: null}}
+    - {doc: cahier_clauses_administratives, natures: [works, supplies, services, studies], citation: {text: decree, article: null}}
+    - {doc: cahier_clauses_techniques, natures: [works, supplies, services, studies], citation: {text: decree, article: null}}
+    - {doc: bordereau_prix_detail_estimatif, natures: [works, supplies, services], citation: {text: decree, article: null}}
+    - {doc: termes_de_reference, natures: [studies], citation: {text: decree, article: null}}
+    - {doc: estimation_confidentielle, natures: [works, supplies, services, studies], citation: {text: decree, article: null}}
+    - {doc: inscription_plan_previsionnel, natures: [works, supplies, services, studies], citation: {text: decree, article: null}}
+    - {doc: engagement_credit_ligne_budgetaire, natures: [works, supplies, services, studies], citation: {text: decree, article: null}}

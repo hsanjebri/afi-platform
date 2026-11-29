@@ -654,7 +654,8 @@
     "suggestionHint3": "Procédure",
     "suggestionHint4": "Commission",
     "chipTender": "Marché",
-    "chipLot": "Lot"
+    "chipLot": "Lot",
+    "prepareButton": "Préparer ce marché pas à pas"
   },
   "seances": {
     "summary": "Plan des séances en chiffres",
@@ -909,7 +910,8 @@
       "penalty_letter": "Courrier de pénalité",
       "opening_checklist": "Liste de contrôle d’ouverture",
       "opening_minutes": "Procès-verbal d’ouverture",
-      "dg_synthesis": "Synthèse DG"
+      "dg_synthesis": "Synthèse DG",
+      "preparation_checklist": "Checklist de préparation d’un marché"
     },
     "action": {
       "created": "Préparé par la plateforme",
@@ -1159,5 +1161,104 @@
     "holdQuestion": "Maintenez pour dicter votre question",
     "notWiredQuestion": "Dictée bientôt disponible : le service vocal de la plateforme n’est pas encore branché. Écrivez votre question.",
     "emptyTurn": "Je n’ai rien entendu : réessayez ou écrivez votre question."
+  },
+  "preparation": {
+    "title": "Préparer un marché pas à pas",
+    "lede": "Répondez à quelques questions : la plateforme indique la procédure, les étapes datées et les documents à préparer. Rien n’est lancé, publié ni envoyé.",
+    "notAllowed": "Votre rôle ne permet pas d’utiliser la préparation guidée.",
+    "startLabel": "Décrivez votre besoin",
+    "startPlaceholder": "Ex. : acquérir 50 ordinateurs",
+    "start": "Commencer",
+    "given": "Ce que vous avez indiqué",
+    "correct": "Corriger",
+    "correcting": "Nouvelle valeur pour : {item}",
+    "skipped": "Non renseigné : {items}.",
+    "send": "Répondre",
+    "skip": "Je ne sais pas",
+    "cancel": "Annuler",
+    "facts": "Résultat",
+    "stepsTitle": "Étapes datées",
+    "docsTitle": "Documents à préparer",
+    "toConfirm": "à confirmer",
+    "createChecklist": "Créer le brouillon de checklist (projet à valider)",
+    "checklistHint": "Le brouillon reste un « projet à valider » : une personne le valide ou l’écarte.",
+    "checklistCreated": "Brouillon créé : projet à valider.",
+    "openDrafts": "Ouvrir les projets",
+    "checklistNotAllowed": "Votre rôle ne permet pas de créer le brouillon de checklist.",
+    "restart": "Recommencer",
+    "humansDecide": "La plateforme prépare, une personne décide : aucun lancement, publication, envoi ni attribution depuis cet écran.",
+    "choice": {
+      "yes": "Oui",
+      "no": "Non"
+    },
+    "errors": {
+      "invalid": "Cette demande n’a pas pu être lue.",
+      "forbidden": "Votre rôle ne permet pas cette action.",
+      "incomplete": "Des informations manquent encore pour créer le brouillon.",
+      "unavailable": "Données indisponibles pour le moment."
+    },
+    "natures": {
+      "works": "Travaux",
+      "supplies": "Fournitures",
+      "services": "Services",
+      "studies": "Études"
+    },
+    "items": {
+      "nature": "Nature du marché",
+      "it_marker": "Achat informatique ou télécom",
+      "amount": "Montant estimé TTC",
+      "quantity_lots": "Quantité et lots",
+      "delivery_date": "Date de livraison",
+      "planned_opening": "Ouverture prévue",
+      "budget_line": "Ligne budgétaire",
+      "in_plan": "Inscription au plan"
+    },
+    "steps": {
+      "publication": "Publication",
+      "commission_invitation": "Convocation de la commission",
+      "opening": "Ouverture des plis",
+      "evaluation": "Évaluation",
+      "approval": "Approbation",
+      "notification": "Notification",
+      "j60": "J60",
+      "j90": "J90",
+      "j120": "J120 (fin de validité des offres)"
+    },
+    "reasons": {
+      "no_uniform_period": "aucun délai uniforme fixé par le texte",
+      "inactive_until_afi_note": "règle interne inactive dans l’attente de la note de l’AFI",
+      "no_rule_in_catalogue": "aucune règle au catalogue",
+      "procedure_to_confirm": "procédure à confirmer",
+      "planned_opening_unknown": "ouverture prévue non renseignée",
+      "evaluation_start_unknown": "début de l’évaluation inconnu",
+      "unknown": "raison non précisée"
+    },
+    "stepFlags": {
+      "to_confirm": "à confirmer",
+      "inactive": "inactive",
+      "fictitious": "fictif",
+      "simulated": "simulé",
+      "boundary": "cas limite",
+      "holidays_unknown_for_year": "jours fériés de l’année non connus"
+    },
+    "docs": {
+      "avis_appel_offres": "Avis d’appel d’offres",
+      "cahier_clauses_administratives": "Cahier des clauses administratives",
+      "cahier_clauses_techniques": "Cahier des clauses techniques",
+      "bordereau_prix_detail_estimatif": "Bordereau des prix et détail estimatif",
+      "termes_de_reference": "Termes de référence",
+      "estimation_confidentielle": "Estimation confidentielle",
+      "inscription_plan_previsionnel": "Inscription au plan prévisionnel",
+      "engagement_credit_ligne_budgetaire": "Engagement de crédit sur la ligne budgétaire",
+      "unknown": "Document"
+    },
+    "problems": {
+      "unreadable": "Réponse illisible.",
+      "amount_ambiguous": "Montant ambigu.",
+      "amount_too_precise": "Montant trop précis (3 décimales au plus).",
+      "amount_not_positive": "Le montant doit être positif.",
+      "date_in_past": "Date dans le passé.",
+      "delivery_before_opening": "Livraison avant l’ouverture."
+    }
   }
 }

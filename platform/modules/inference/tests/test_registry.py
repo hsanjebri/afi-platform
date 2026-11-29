@@ -1,4 +1,5 @@
 import pytest
+import yaml
 
 from modules.inference.contract import UnknownTask
 from modules.inference.registry import REGISTRY_FILE, RegistryError, load_registry
@@ -14,8 +15,8 @@ def _load(tmp_path, models, tasks, allow_fake=True, **kw):
 def test_shipped_registry_loads_and_every_model_is_to_confirm():
     reg = load_registry(REGISTRY_FILE, allow_fake=False)
     assert [m.id for m in reg.list_models()] == [
-        "azure.stt", "azure.tts", "cohere.transcribe_ar", "lunaroute.chat", "lunaroute.embed", "ollama.bge-m3",
-        "ollama.chat", "tapra.tts"]
+        "anthropic.chat", "azure.stt", "azure.tts", "cohere.transcribe_ar", "lunaroute.chat", "lunaroute.embed",
+        "ollama.bge-m3", "ollama.chat", "openai.chat", "openai.embed", "openai.stt", "openai.tts", "tapra.tts"]
     assert {"proc.legal_qa", "proc.summarise", "dalila.route", "proc.embed", "retrieval.embed",
             "voice.transcribe", "voice.speak"} <= {
         t.task for t in reg.list_tasks()}
@@ -262,3 +263,151 @@ def test_tapra_model_cleared_confidential_is_rejected(tmp_path):
 def test_tapra_model_cleared_internal_is_accepted(tmp_path):
     reg = _load(tmp_path, [_tapra("internal")], [SPEAK_TASK], allow_fake=False)
     assert reg.chain("voice.speak")[0].clearance == "internal"
+
+
+FALLBACK_ROWS = ("anthropic.chat", "openai.chat", "openai.embed", "openai.stt", "openai.tts")
+
+
+def test_shipped_registry_has_anthropic_and_openai_rows_disabled_and_unreferenced():
+    reg = load_registry(REGISTRY_FILE, allow_fake=False)
+    for model_id in FALLBACK_ROWS:
+        spec = reg._models[model_id]
+        assert spec.spec.enabled is False, model_id
+        assert spec.to_confirm is True and spec.clearance == "internal", model_id
+        assert spec.spec.provider == model_id.split(".")[0]
+    named = {m.id for t in reg.list_tasks() for m in reg.chain(t.task)}
+    assert named.isdisjoint(FALLBACK_ROWS)
+    # the same on the raw file, so a task line cannot hide behind a changed chain helper
+    raw = yaml.safe_load(REGISTRY_FILE.read_text(encoding="utf-8"))
+    for task in raw["tasks"]:
+        assert not {task["model"], *task.get("fallbacks", [])} & set(FALLBACK_ROWS), task["task"]
+
+
+def test_shipped_fallback_rows_carry_the_documented_shape():
+    reg = load_registry(REGISTRY_FILE, allow_fake=False)
+    ops = {mid: reg._models[mid].spec.operations for mid in FALLBACK_ROWS}
+    assert ops == {"anthropic.chat": ["generate", "stream", "decide"],
+                   "openai.chat": ["generate", "stream", "decide"], "openai.embed": ["embed"],
+                   "openai.stt": ["transcribe"], "openai.tts": ["speak"]}
+    assert reg._models["anthropic.chat"].decide_mode == "verbalized"
+    assert reg._models["openai.chat"].decide_mode == "logprobs"
+    assert reg._models["openai.embed"].dimensions == 1536
+    assert all(reg._models[mid].name.startswith("to-confirm-") for mid in FALLBACK_ROWS)
+
+
+def _shipped_copy(tmp_path, *, enable: str, task: str, model: str):
+    raw = yaml.safe_load(REGISTRY_FILE.read_text(encoding="utf-8"))
+    for entry in raw["models"]:
+        if entry["id"] == enable:
+            entry["enabled"] = True
+    for entry in raw["tasks"]:
+        if entry["task"] == task:
+            entry["model"] = model
+    path = tmp_path / "switched.yaml"
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    return path, raw
+
+
+def test_shipped_registry_can_enable_anthropic_chat_with_default_adapters(tmp_path):
+    path, raw = _shipped_copy(tmp_path, enable="anthropic.chat", task="proc.summarise", model="anthropic.chat")
+    reg = load_registry(path, allow_fake=False)  # the default adapter set: a one-line task change is enough
+    assert [m.id for m in reg.chain("proc.summarise")] == ["anthropic.chat", "ollama.chat"]
+    assert reg._models["anthropic.chat"].spec.enabled is True
+    # the same edit with a provider no adapter serves is refused
+    for entry in raw["models"]:
+        if entry["id"] == "anthropic.chat":
+            entry["provider"] = "mistral"
+    bad = tmp_path / "unknown.yaml"
+    bad.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    with pytest.raises(RegistryError):
+        load_registry(bad, allow_fake=False)
+
+
+def test_shipped_registry_can_switch_a_task_to_openai_chat(tmp_path):
+    path, _ = _shipped_copy(tmp_path, enable="openai.chat", task="proc.summarise", model="openai.chat")
+    reg = load_registry(path, allow_fake=False)
+    assert reg.chain("proc.summarise")[0].provider == "openai"
+
+
+# the expected capability table, written out here and not read from the module under test
+SUPPORTED: dict[str, set[str]] = {
+    "lunaroute": {"generate", "stream", "decide", "embed"},
+    "ollama": {"generate", "stream", "decide", "embed"},
+    "fake": {"generate", "stream", "decide", "embed"},
+    "anthropic": {"generate", "stream", "decide"},
+    "openai": {"generate", "stream", "decide", "embed", "transcribe", "speak"},
+    "azure": {"transcribe", "speak"},
+    "cohere": {"transcribe"},
+    "tapra": {"speak"},
+}
+OPERATIONS = ("generate", "stream", "decide", "embed", "transcribe", "speak")
+
+
+@pytest.mark.parametrize("provider,operation", [(p, o) for p in SUPPORTED for o in OPERATIONS])
+def test_provider_operation_support_boundaries(tmp_path, provider, operation):
+    anchor = fake_model("anchor.chat")
+    model = {"id": "probe.model", "provider": provider, "name": "probe", "clearance": "internal",
+             "operations": [operation], "decide_mode": "verbalized", "dimensions": 8, "enabled": False}
+    task = {"task": "proc.legal_qa", "operation": "generate", "priority": "live", "model": "anchor.chat"}
+    path = write_registry(tmp_path, [anchor, model], [task])
+    if operation in SUPPORTED[provider]:
+        assert load_registry(path, allow_fake=True)._models["probe.model"].spec.operations == [operation]
+    else:
+        with pytest.raises(RegistryError, match=f"model 'probe.model': provider '{provider}' does not support "
+                                                f"'{operation}'"):
+            load_registry(path, allow_fake=True)
+
+
+def test_provider_support_covers_every_provider_and_operation():
+    assert len(SUPPORTED) * len(OPERATIONS) == 48
+    from modules.inference.registry import PROVIDER_OPERATIONS
+    assert {p: set(ops) for p, ops in PROVIDER_OPERATIONS.items()} == SUPPORTED
+
+
+def test_anthropic_embed_transcribe_and_speak_are_refused_and_openai_takes_all_five(tmp_path):
+    def model(provider, ops):
+        return {"id": "probe.model", "provider": provider, "name": "probe", "clearance": "internal",
+                "operations": ops, "enabled": False}
+
+    task = {"task": "proc.legal_qa", "operation": "generate", "priority": "live", "model": "anchor.chat"}
+    for op in ("embed", "transcribe", "speak"):
+        path = write_registry(tmp_path, [fake_model("anchor.chat"), {**model("anthropic", [op]), "dimensions": 8}], [task])
+        with pytest.raises(RegistryError, match="does not support"):
+            load_registry(path, allow_fake=True)
+    five = model("openai", ["generate", "embed", "transcribe", "speak"])
+    five["dimensions"] = 8
+    assert load_registry(write_registry(tmp_path, [fake_model("anchor.chat"), five], [task]), allow_fake=True)
+    path = write_registry(tmp_path, [fake_model("anchor.chat"), model("azure", ["generate"])], [task])
+    with pytest.raises(RegistryError, match="provider 'azure' does not support 'generate'"):
+        load_registry(path, allow_fake=True)
+
+
+def test_a_mixed_model_is_refused_for_its_one_unsupported_operation(tmp_path):
+    bad = {"id": "probe.model", "provider": "anthropic", "name": "probe", "clearance": "internal",
+           "operations": ["generate", "embed"], "decide_mode": "verbalized", "dimensions": 8, "enabled": False}
+    task = {"task": "proc.legal_qa", "operation": "generate", "priority": "live", "model": "probe.model"}
+    with pytest.raises(RegistryError, match="does not support 'embed'"):
+        load_registry(write_registry(tmp_path, [bad], [task]), allow_fake=False)
+
+
+def test_unsupported_operation_error_never_quotes_the_file(tmp_path):
+    marker = "SECRET-MARKER-do-not-leak"
+    bad = {"id": "probe.model", "provider": "anthropic", "name": marker, "clearance": "internal",
+           "operations": ["embed"], "dimensions": 8, "enabled": False}
+    task = {"task": "proc.legal_qa", "operation": "generate", "priority": "live", "model": "anchor.chat"}
+    with pytest.raises(RegistryError) as err:
+        load_registry(write_registry(tmp_path, [fake_model("anchor.chat"), bad], [task]), allow_fake=True)
+    assert marker not in str(err.value)
+
+
+def test_enabled_model_without_adapter_is_still_refused(tmp_path):
+    models = [http_model("m1", provider="anthropic", decide_mode="verbalized")]
+    path = write_registry(tmp_path, models, [TASK])
+    with pytest.raises(RegistryError, match="has no adapter"):
+        load_registry(path, allow_fake=False, adapter_providers=frozenset({"lunaroute"}))
+    assert load_registry(path, allow_fake=False, adapter_providers=frozenset({"anthropic"}))
+
+
+def test_unknown_provider_is_rejected(tmp_path):
+    with pytest.raises(RegistryError):
+        _load(tmp_path, [http_model("m1", provider="mistral")], [TASK], allow_fake=False)
