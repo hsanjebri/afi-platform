@@ -35,6 +35,16 @@ const PARAMS: Record<string, string[]> = {
   "watchlist.empty": [],
   "watchlist.onlyUndated": ["undated"],
   "watchlist.count": ["total", "shown", "undated"],
+  "committeeLoad.empty": [],
+  "committeeLoad.full": ["full", "sessions"],
+  "committeeLoad.room": ["sessions"],
+  "penalties.empty": [],
+  "penalties.capped": ["capped", "contracts"],
+  "penalties.uncapped": ["contracts"],
+  "budget.empty": [],
+  "budget.progress": ["paid_pct"],
+  "zones.empty": [],
+  "zones.progress": ["zones", "signed", "lots"],
 };
 const TEXT_PARAMS = new Set(["atMonth", "step"]);
 
@@ -73,7 +83,7 @@ describe("heading keys", () => {
     expect(literal, "HeadingKey = Literal[...] not found in contract.py").not.toBeNull();
     const keys = [...literal![1].matchAll(/"([A-Za-z.]+)"/g)].map((m) => m[1]);
     expect([...HEADING_KEYS]).toEqual(keys);
-    expect(keys).toHaveLength(19);
+    expect(keys).toHaveLength(29);
     expect(Object.keys(PARAMS).sort()).toEqual([...keys].sort());
   });
 

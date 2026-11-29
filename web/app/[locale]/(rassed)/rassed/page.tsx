@@ -1,8 +1,10 @@
 import { getLocale, getTranslations } from "next-intl/server";
+import { Suspense } from "react";
 import { DurationsChart } from "@/components/rassed/durations-chart";
 import { FilterBar } from "@/components/rassed/filter-bar";
 import { Ledger } from "@/components/rassed/ledger";
 import { OfferTimeline } from "@/components/rassed/offer-timeline";
+import { PhaseTwoSection } from "@/components/rassed/phase-two-section";
 import { PlanGapChart } from "@/components/rassed/plan-gap-chart";
 import { SignedChart } from "@/components/rassed/signed-chart";
 import { Watchlist } from "@/components/rassed/watchlist";
@@ -64,6 +66,9 @@ export default async function RassedDashboard({ searchParams }: PageProps<"/[loc
           <PlanGapChart planGaps={data.plan_gaps} step={step} locale={locale} current={raw} t={tCharts} />
         </div>
       </div>
+      <Suspense fallback={<p role="status">{tCharts("phaseTwo.loading")}</p>}>
+        <PhaseTwoSection query={query} raw={raw} />
+      </Suspense>
       <p className="dashboard-foot">{tDashboard("computed")}</p>
     </div>
   );

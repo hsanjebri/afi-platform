@@ -89,6 +89,30 @@ les valeurs sont des paramètres liés.
 - Les codes (état, nature, étape, gouvernorat) sont les entiers bruts de l'AFI, sans interprétation. Les lectures de
   commodités et de distances ne filtrent pas la visibilité : l'appelant passe des sujets déjà filtrés.
 
+## Base de connaissances du chatbot : export expurgé et relu
+
+`chatbot_knowledge` reste `personal` et n'est pas dans `EXPOSED_TABLES`. Seule sa projection expurgée **et relue**
+(`list_knowledge_redacted()`, niveau `confidential`) sort du module ; elle alimente la recherche de `dalila_semantic`
+(#177), jamais un modèle externe.
+
+- Lignes actives seulement : une ligne inactive est retenue (`inactive`) avant toute expurgation.
+- `question`, `reponse` et `mots_cles` passent par `guards.redact_personal_data`, avec comme noms connus les
+  `lot_holders.promoter` du dump (ils ne sortent pas du module). Une ligne que `guards` refuse, ou qui est vide une fois
+  expurgée (marqueurs `[PHONE]`, `[NAME]`… compris), est `refused` ; les autres continuent.
+- `guards` ne voit pas un nom nu inconnu (`Karim Ben Ali` seul). Le code seul ne promet donc pas « aucune donnée
+  personnelle » : une ligne n'est exportée que si une personne a inscrit son `id` et son `content_sha256` dans
+  `knowledge_review.json`, sous un bloc `ruling` (date, rôle, référence de la décision de l'AFI). Le fichier ne contient
+  jamais de texte, et part **vide** : fusionner ne publie rien.
+- Relire : `python -m modules.dalila_data knowledge-pending [--json]` liste les lignes actives non relues (texte
+  **expurgé**, empreinte, comptages par genre). La sortie est confidentielle. Copier l'`id` et l'empreinte des lignes
+  vérifiées dans le fichier, puis renseigner `ruling`.
+- `held` compte les lignes laissées de côté par raison : `inactive`, `pending_review`, `changed_since_review`, `refused`.
+  Surveiller `refused` : si `lot_holders.promoter` dépasse le budget de `guards` (`MAX_KNOWN_VALUES`), toutes les lignes
+  sont refusées sans autre erreur.
+- Un nouvel import qui change le texte ou les promoteurs change les empreintes : les lignes passent en
+  `changed_since_review`, la synchronisation suivante les retire de la recherche, et il faut les relire. C'est voulu.
+- Jamais lus : `source_log_id` (lien vers une conversation de visiteur), `created_by`, `nb_utilisations`.
+
 ## Tests
 
 - `pytest modules/dalila_data/tests/test_dump_layout.py -rs` : compare les définitions de tables du dump avec

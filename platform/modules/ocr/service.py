@@ -119,21 +119,21 @@ def read_scan(
     except OcrError as exc:
         error = exc
     except Exception as exc:
-        logger.warning("ocr read failed reference=%s class=%s", request.reference, type(exc).__name__)
+        logger.warning("ocr read failed class=%s", type(exc).__name__)
         error = None
     duration_ms = int((time.monotonic() - began) * 1000)
     if result is not None:
         logger.info(
-            "ocr read reference=%s format=%s pages=%d bytes=%d engine=%s confidence=%.1f duration_ms=%d",
-            request.reference, result.format, len(result.pages), len(request.content), result.engine,
+            "ocr read format=%s pages=%d bytes=%d engine=%s confidence=%.1f duration_ms=%d",
+            result.format, len(result.pages), len(request.content), result.engine,
             result.confidence, duration_ms,
         )
         return result
     if error is not None:
         code = getattr(error, "reason", None) or getattr(error, "step", None)
         logger.warning(
-            "ocr read refused reference=%s class=%s code=%s duration_ms=%d",
-            request.reference, type(error).__name__, code, duration_ms,
+            "ocr read refused class=%s code=%s duration_ms=%d",
+            type(error).__name__, code, duration_ms,
         )
         raise error
     raise OcrEngineFailed("tool_failed")
