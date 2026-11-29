@@ -30,7 +30,8 @@ supprimés ; au plus `LANGFUSE_PAYLOAD_TTL_HOURS` heures sinon.
 - Un nom ou une référence **non déclarés** comme connus dans la requête ne sont pas détectables : seuls les
   e-mails, téléphones et autres motifs sont repérés. Déclarer `known` reste la règle.
 - Les compteurs `dropped_rows` et `lost_rows` (événement `afi.meter.status`) sont **par processus** : ils
-  repartent à zéro au redémarrage et chaque processus (api, worker, voix) rapporte le sien.
+  repartent à zéro au redémarrage. L'export planifié rapporte seulement ceux du worker ; les pertes de l'API
+  et de la voix ne lui sont pas visibles.
 - Langfuse n'est jamais une dépendance des autres services : s'il est arrêté, les appels continuent, et la
   livraison reprend (fenêtre `LANGFUSE_LOOKBACK_HOURS`).
 
