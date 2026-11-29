@@ -132,6 +132,7 @@ class DecideRequest(_PrivateModel):
     options: list[str] = Field(min_length=2, max_length=26)  # labelled A..Z
     options_level: DataLevel | None = None  # None = unlabelled = confidential
     known: KnownValues | None = Field(None, repr=False)
+    deadline_s: float | None = Field(None, gt=0, le=600)  # optional cap on the whole call, in seconds
 
     @model_validator(mode="after")
     def _options_rules(self):
