@@ -447,6 +447,76 @@
       }
     }
   },
+  "integrity": {
+    "title": "إشارات النزاهة",
+    "lede": "إشارات يفحصها شخص، مستخرجة من قواعد التوصية في الفهرس. الأرقام تحسبها المنصة.",
+    "notAccusation": "إشارة للفحص وليست اتهامًا؛ لا إجراء تلقائي.",
+    "restricted": "هذه الصفحة مخصصة للإدارة العامة ولأعوان الصفقات.",
+    "back": "العودة إلى سجل التنبيهات",
+    "empty": "لا توجد إشارات نزاهة مفتوحة.",
+    "signal": {
+      "integrity_split_min": "تجزئة مشتريات تحت الحد الأدنى",
+      "integrity_split_max": "تجزئة مشتريات تحت الحد الأقصى",
+      "integrity_single_offer": "عرض وحيد",
+      "integrity_low_offer": "عرض منخفض بشكل غير عادي",
+      "unknown": "إشارة نزاهة"
+    },
+    "threshold": {
+      "article_50_min": "الحد الأدنى للفصل 50",
+      "article_50_max": "الحد الأقصى للفصل 50",
+      "max_offers": "أقصى عدد للعروض",
+      "min_ratio_to_estimate": "أدنى نسبة إلى التقدير",
+      "unknown": "الحد"
+    },
+    "rule": {
+      "integrity_split_purchase": "تجزئة المشتريات",
+      "integrity_single_offer": "عرض وحيد",
+      "integrity_abnormally_low_offer": "عرض منخفض بشكل غير عادي",
+      "unknown": "قاعدة نزاهة"
+    },
+    "thresholdValue": "قيمة الحد",
+    "comparedValue": "القيمة المقارَنة",
+    "estimate": "التقدير",
+    "category": "الصنف",
+    "members": "العناصر المعنية",
+    "planLine": "المخطط، السطر {n}",
+    "lot": "طلب العروض {n}، القسط {ref}",
+    "amount": "المبلغ",
+    "formula": "المقارنة",
+    "basis": "أساس الإشارة",
+    "legalRef": "الفصل {article} ({version})",
+    "reason": {
+      "rule_inactive": "القاعدة غير مفعّلة",
+      "category_unknown": "الصنف غير معروف",
+      "no_estimate": "التقدير غير متوفر",
+      "offer_count_unknown": "عدد العروض غير مقدَّم",
+      "procedure_unknown": "الإجراء غير معروف",
+      "not_competitive": "إجراء غير تنافسي",
+      "no_offer_amount": "مبلغ العرض غير متوفر",
+      "no_confirmed_estimate": "تقدير لم يؤكده شخص",
+      "estimate_shared": "تقدير مشترك بين عدة صفقات",
+      "lot_unsuccessful": "قسط غير مجدٍ",
+      "no_planned_month": "الشهر المبرمج غير متوفر",
+      "rule_invalid": "قاعدة غير صالحة في الفهرس",
+      "unknown": "سبب غير معروف"
+    },
+    "flag": {
+      "to_confirm": "في انتظار التأكيد",
+      "at_boundary_inclusivity_to_confirm": "المجموع على الحد تمامًا: شمول الحد في انتظار التأكيد",
+      "category_from_title": "الصنف مستنتج من العنوان",
+      "estimate_basis_to_confirm": "التقدير: أساس الأداء على القيمة المضافة في انتظار التأكيد",
+      "amount_basis_to_confirm": "المبلغ: أساس الأداء على القيمة المضافة في انتظار التأكيد",
+      "unknown": "للتحقق"
+    },
+    "coverage": {
+      "title": "تغطية القواعد",
+      "evaluated": "المقيَّمة",
+      "signals": "الإشارات",
+      "notEvaluated": "غير المقيَّمة",
+      "none": "تم تقييم كل العناصر.",
+      "count": "{reason}: {count} عنصر"
+    }
+  },
   "alerts": {
     "summary": "ملخص التنبيهات",
     "lede": "{pending, plural, zero {لا تنبيه ينتظر} one {تنبيه واحد ينتظر} two {تنبيهان ينتظران} few {# تنبيهات تنتظر} many {# تنبيهًا ينتظر} other {# تنبيه ينتظر}} الأخذ بعين الاعتبار، من أصل {open} مفتوحة.",
@@ -489,7 +559,8 @@
       "level_changed": "تغيير المستوى",
       "seen_again": "إعادة فتح التنبيه",
       "acknowledged": "الأخذ بعين الاعتبار",
-      "resolved": "إغلاق التنبيه"
+      "resolved": "إغلاق التنبيه",
+      "evidence_changed": "تحديث الإشارة"
     },
     "actor": {
       "system": "من طرف المنصة",
@@ -501,6 +572,7 @@
     "emptyResolvedTitle": "لا توجد تنبيهات مغلقة",
     "emptyResolvedBody": "ستظهر هنا التنبيهات التي تغلقها المزامنة اليومية.",
     "foot": "تُطلق المنصة التنبيهات وتغلقها كل صباح انطلاقًا من قواعد الفهرس. الأخذ بعين الاعتبار لا يرسل شيئًا ولا يصادق على شيء.",
+    "integrityLink": "إشارات النزاهة",
     "title": "سجل التنبيهات",
     "columns": {
       "tender": "طلب العروض",

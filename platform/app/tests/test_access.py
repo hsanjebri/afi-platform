@@ -24,7 +24,7 @@ from modules.identity.testing import (
 
 BUSINESS_ROUTES = [
     ("GET", "/tenders"), ("GET", "/alerts"), ("GET", "/tenders/{n}/alerts"), ("GET", "/alerts/stored"),
-    ("GET", "/alerts/{alert_id}/history"), ("POST", "/lots/{lot_id}/events"), ("GET", "/lots/{lot_id}/events"),
+    ("GET", "/alerts/integrity"), ("GET", "/alerts/{alert_id}/history"), ("POST", "/lots/{lot_id}/events"), ("GET", "/lots/{lot_id}/events"),
     ("POST", "/alerts/{alert_id}/acknowledge"), ("GET", "/tenders/{n}/risk"), ("POST", "/or/schedule"),
     ("POST", "/or/what-if"), ("POST", "/or/plan-schedule"), ("POST", "/or/assignments"), ("POST", "/or/payment-schedule"),
     ("GET", "/or/backtest"), ("GET", "/tenders/{n}/save"), ("GET", "/or/save"),
@@ -284,6 +284,7 @@ LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("GET", "/alerts"): _READ,
     ("GET", "/tenders/{n}/alerts"): _READ,
     ("GET", "/alerts/stored"): _READ,
+    ("GET", "/alerts/integrity"): frozenset({"procurement_officer", "director_general"}),
     ("GET", "/alerts/{alert_id}/history"): _READ,
     ("GET", "/lots/{lot_id}/events"): _READ,
     ("POST", "/lots/{lot_id}/events"): frozenset({"procurement_officer", "committee_secretariat"}),

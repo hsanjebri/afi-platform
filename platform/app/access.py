@@ -89,6 +89,7 @@ POLICY: dict[tuple[str, str], Rule] = {
     ("GET", "/alerts"): READ_TENDERS,
     ("GET", "/tenders/{n}/alerts"): READ_TENDERS,
     ("GET", "/alerts/stored"): READ_TENDERS,
+    ("GET", "/alerts/integrity"): frozenset({"procurement_officer", "director_general"}),
     ("GET", "/alerts/{alert_id}/history"): READ_TENDERS,
     ("GET", "/lots/{lot_id}/events"): READ_TENDERS,
     ("POST", "/lots/{lot_id}/events"): frozenset({"procurement_officer", "committee_secretariat"}),
