@@ -17,7 +17,7 @@ from modules.dalila_learning.contract import MAX_TERM_CHARS
 SCHEMA = None  # owns no tables: the dialogue state lives in a store, no table
 
 Lang = Literal["fr", "ar", "en", "de", "tr"]
-Step = Literal["governorate", "zone", "area", "ranked", "done"]
+Step = Literal["governorate", "sector", "zone", "area", "ranked", "done"]
 Channel = Literal["web", "widget", "mobile", "unknown"]   # closed set of arrival channels; never a raw string
 TagKind = Literal["ZONE", "LOT", "CHOIX", "PDF"]
 Outcome = Literal["question", "ranked", "fewer_than_three", "none_found", "restate", "fallback", "forgotten"]
@@ -30,6 +30,9 @@ MAX_CHOSEN_LOTS = 3
 MAX_REQUESTED_AREA = 10_000_000   # team choice, `recommendation`: no source states an upper bound
 RANKED_TOP = 3                    # equals `dalila_tools` tools.yaml `ranking.default_top` (asserted by a test)
 RESTART_KEY = "flow:restart"
+SECTOR_OTHER = "other"            # the "another sector" button; reserved in the catalogue vocabulary
+SECTOR_NOT_ASKED = "not_asked"    # what an event carries when the state holds no sector; reserved too
+SECTOR_CODE_PATTERN = r"^[a-z][a-z0-9_]{0,31}$"
 LANGUAGES: tuple[Lang, ...] = get_args(Lang)
 SCRIPTS: tuple[str, ...] = ("latin", "arabic")
 
@@ -59,6 +62,7 @@ class DialogueState(BaseModel):
 
     step: Step = "governorate"
     governorate_id: int | None = Field(default=None, ge=1)
+    sector_code: str | None = Field(default=None, pattern=SECTOR_CODE_PATTERN)
     zone_code: int | None = Field(default=None, ge=1)
     requested_area: int | None = Field(default=None, ge=1, le=MAX_REQUESTED_AREA)
     shown_lot_ids: tuple[int, ...] = Field(default=(), max_length=RANKED_TOP)
@@ -184,6 +188,12 @@ def area_band(area: int | None) -> AreaBand:
     return AREA_BANDS[bisect_right(AREA_BAND_EDGES, area)]
 
 
+def sector_step_active() -> bool:
+    """True when the incentive vocabulary lists at least one sector, so the flow asks the sector after the governorate."""
+    from modules.dalila_conversation import choices
+    return choices.sectors_offered()
+
+
 def converse(request: ConverseRequest) -> ConverseReply:
     """Run one turn of the guided flow; never raises for a model, tool or store failure."""
     from modules.dalila_conversation import service
@@ -218,4 +228,5 @@ def forget(device_id: str, conversation_id: str) -> None:
 def health() -> ModuleHealth:
     """Module status: `ok` (the state lives in a store, no schema of its own)."""
     return ModuleHealth(module="dalila_conversation", status="ok", db_schema=SCHEMA,
-                        details={"functions": ["converse", "resume", "forget", "converse_spoken", "area_band"]})
+                        details={"functions": ["converse", "resume", "forget", "converse_spoken", "area_band",
+                                     "sector_step_active"]})

@@ -5,7 +5,9 @@ Arabic, English, German and Turkish here; the dump has no governorate name colum
 (`config/governorates.yaml`, inferred from the zones of each code, `to_confirm`, #218), and a code without a name
 keeps the code as its label. Lot buttons never carry a value the screen did not show.
 """
-from modules.dalila_conversation.contract import MAX_CHOSEN_LOTS, RESTART_KEY, ChoiceOption, DialogueState
+from modules.dalila_conversation.contract import (
+    MAX_CHOSEN_LOTS, RESTART_KEY, SECTOR_OTHER, ChoiceOption, DialogueState,
+)
 from modules.dalila_tools import contract as tools
 
 ANY_ZONE_KEY = "zone:any"
@@ -39,6 +41,19 @@ def governorate_choices() -> list[ChoiceOption]:
                                    ar=f"ولاية {group.key}", en=f"Governorate {group.key}",
                                    de=f"Gouvernorat {group.key}", tr=f"Vilayet {group.key}", value=group.key))
     return options
+
+
+def sectors_offered() -> bool:
+    """True when the incentive vocabulary lists at least one sector."""
+    return bool(tools.incentive_sector_options())
+
+
+def sector_choices() -> list[ChoiceOption]:
+    """One button per sector of the vocabulary in file order, "other", then restart; none when the list is empty."""
+    options = [_option(f"sector:{o.slug}", o.label_fr, o.label_ar, None) for o in tools.incentive_sector_options()]
+    if not options:
+        return []
+    return [*options, _option(f"sector:{SECTOR_OTHER}", "Autre secteur", "قطاع آخر", None), restart_choice()]
 
 
 def zone_choices(governorate_id: int | None) -> list[ChoiceOption]:
@@ -81,6 +96,8 @@ def choices_for(state: DialogueState) -> list[ChoiceOption]:
     """The buttons of the current step; the surface step has no choice but the global restart."""
     if state.step == "governorate":
         return governorate_choices()
+    if state.step == "sector":
+        return sector_choices()
     if state.step == "zone":
         return [*zone_choices(state.governorate_id), restart_choice()]
     if state.step == "area":
