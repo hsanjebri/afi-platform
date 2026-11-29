@@ -11,7 +11,8 @@ from modules.dalila_assistant.references import NEEDS_INPUT_TEXT
 from modules.dalila_assistant.routes import places
 from modules.dalila_assistant.scope import REFUSAL
 from modules.dalila_assistant.tests.assistant_helpers import (  # noqa: F401 - `world` is a fixture
-    ACTIVITY_ZONE, DEVICE, GUIDED_ID, INJECTION, LISTED, NUMBERS, feature_concept, passage, ranked_reply, world)
+    ACTIVITY_ZONE, DEVICE, GOVERNORATES, GUIDED_ID, INJECTION, LISTED, NUMBERS, SECTORS, choices_reply, feature_concept,
+    passage, ranked_reply, sector_reply, world)
 from modules.dalila_conversation.contract import RESTART_KEY
 from modules.dalila_semantic.contract import KnowledgeResult
 from modules.guards import contract as guards
@@ -478,3 +479,80 @@ def test_an_activity_question_naming_a_zone_by_name_cites_its_document(world):
     assert world.activity.calls == [(1, text)]
     assert reply.route == "activity" and reply.outcome == "code_answer"
     assert [c.kind for c in reply.citations] == ["zone_document"]
+
+
+# --- a typed button label is that button ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("label, language", [("Industrie", "fr"), ("industrie", "fr"), ("الصناعة", "ar")])
+def test_a_typed_sector_label_advances_the_guided_flow_with_that_sector(world, label, language):
+    world.conversation.reply = sector_reply()
+    first = ask("Je cherche un terrain", language=language)
+    assert first.route == "find_land" and [c.key for c in first.choices] == list(SECTORS)
+    reply = ask(label, conversation_id=first.conversation_id, language=language)
+    request = world.conversation.requests[-1]
+    assert request.choice == "sector:industry" and request.text is None and request.conversation_id == GUIDED_ID
+    assert reply.route == "guided_choice" and reply.outcome == "guided"
+
+
+def test_a_label_in_another_language_is_the_same_button(world):
+    world.conversation.reply = sector_reply()
+    first = ask("Je cherche un terrain", language="fr")
+    ask("الخدمات", conversation_id=first.conversation_id, language="fr")
+    assert world.conversation.requests[-1].choice == "sector:services"
+
+
+def test_the_offered_choices_are_used_once(world):
+    world.conversation.reply = sector_reply()
+    first = ask("Je cherche un terrain")
+    world.conversation.reply = choices_reply("zone", {})
+    ask("Industrie", conversation_id=first.conversation_id)
+    state, _ = memory.begin(DEVICE, first.conversation_id)
+    assert state.offered_choices == ()
+    ask("Industrie", conversation_id=first.conversation_id)
+    assert world.conversation.requests[-1].choice is None
+
+
+def test_a_widget_visitor_typing_the_follow_up_label_does_not_loop(world):
+    from modules.dalila_widget.contract import ConversationRequest, PageContext
+    port = widget_port.AssistantWidgetPort()
+
+    def widget(question, conversation_id=None):
+        return port.answer(ConversationRequest(question=question, context=PageContext(language="fr"),
+                                               channel="widget", conversation_id=conversation_id))
+    world.conversation.reply = sector_reply()
+    first = widget("Je cherche un terrain")
+    follow_up = next(f for f in first.follow_ups if f.label == "Industrie")
+    assert follow_up.question == "Industrie"
+    world.conversation.reply = choices_reply("zone", {"zone:3": ("Zone A", "منطقة أ")})
+    second = widget(follow_up.question, first.conversation_id)
+    request = world.conversation.requests[-1]
+    assert request.choice == "sector:industry" and request.text is None
+    assert "Question de l'étape zone." in second.text and second.conversation_id == first.conversation_id
+
+
+def test_a_typed_governorate_label_at_the_governorate_step_still_works(world):
+    world.conversation.reply = choices_reply("governorate", GOVERNORATES)
+    first = ask("Je cherche un terrain")
+    reply = ask("Gabès", conversation_id=first.conversation_id)
+    request = world.conversation.requests[-1]
+    assert request.choice == "gov:10" and request.text is None
+    assert reply.outcome == "guided"
+
+
+def test_a_typed_zone_button_label_asks_the_lots_of_that_zone(world):
+    ontology_down(world)
+    first = ask("Quels lots dans la zone de Kasserine ?", language="fr")
+    assert [c.key for c in first.choices] == ["zoneq:61", "zoneq:62"]
+    reply = ask("Zone Sbeitla", conversation_id=first.conversation_id, language="fr")
+    assert reply.route == "zone_facts" and reply.focus.zone_code == 62
+
+
+def test_text_that_is_not_a_label_keeps_the_normal_path(world):
+    world.conversation.reply = sector_reply()
+    first = ask("Je cherche un terrain")
+    sent = len(world.conversation.requests)
+    reply = ask("1000", conversation_id=first.conversation_id)
+    request = world.conversation.requests[-1]
+    assert len(world.conversation.requests) == sent + 1
+    assert request.choice is None and request.text == "1000"
+    assert reply.route == "find_land"

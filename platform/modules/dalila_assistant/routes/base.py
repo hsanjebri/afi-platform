@@ -1,12 +1,23 @@
 """dalila_assistant internal shared types: the stored state, the routed call and the route definition protocol."""
-from typing import Protocol
+from typing import Protocol, get_args
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from modules.dalila_assistant.models import (
     MAX_FOCUS_LOTS, Block, Citation, Focus, Outcome, RouteName, Script, StudyLink)
 from modules.dalila_conversation.contract import (
-    CONVERSATION_ID_PATTERN, DEVICE_ID_PATTERN, Channel, ConverseReply, Lang, Step)
+    CHOICE_KEY_PATTERN, CONVERSATION_ID_PATTERN, DEVICE_ID_PATTERN, Channel, ConverseReply, Lang, Step)
+
+
+MAX_OFFERED_CHOICES = 30
+
+
+class OfferedChoice(BaseModel):
+    """One button the last reply offered: its key and its label strings (system text, never visitor text)."""
+    model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
+
+    key: str = Field(pattern=CHOICE_KEY_PATTERN)
+    labels: tuple[str, ...] = Field(default=(), max_length=len(get_args(Lang)))
 
 
 class AssistantState(BaseModel):
@@ -22,6 +33,7 @@ class AssistantState(BaseModel):
     last_route: RouteName | None = None
     language: Lang = "fr"
     script: Script = "latin"
+    offered_choices: tuple[OfferedChoice, ...] = Field(default=(), max_length=MAX_OFFERED_CHOICES)
 
 
 class RouteCall(BaseModel):
