@@ -78,3 +78,60 @@ def test_uncapped_and_empty_headings():
     empty = penalties_from([], exposure_of([]))
     assert empty.heading.key == "penalties.empty" and empty.bars == []
     assert (chart.basis, chart.label, chart.filters_apply) == ("sample", "simulé", False)
+
+
+def test_share_is_penalty_over_contract_value():
+    line = late_by(7, amount="300000")           # 300 a day: 2 100 over 300 000 = 0.70 %
+    bar = penalties_from([line], exposure_of([line])).bars[0]
+    assert bar.penalty == Decimal("2100")
+    assert bar.penalty_pct == (line.penalty * 100 / line.contract.amount_excl_vat).quantize(Decimal("0.01"))
+    assert bar.penalty_pct == Decimal("0.70")
+    odd = late_by(1, amount="3000000")           # 3 000 / 3 000 000 -> 0.10 ; rounding half up below
+    assert penalties_from([odd], exposure_of([odd])).bars[0].penalty_pct == Decimal("0.10")
+    rounded = late_by(1, amount="1600").model_copy(update={"penalty": Decimal("1"), "uncapped": Decimal("1")})
+    assert penalties_from([rounded], exposure_of([rounded])).bars[0].penalty_pct == Decimal("0.06")  # 0.0625 -> 0.06
+    half = late_by(1, amount="800").model_copy(update={"penalty": Decimal("1")})
+    assert penalties_from([half], exposure_of([half])).bars[0].penalty_pct == Decimal("0.13")        # 0.125 -> 0.13
+
+
+def test_cap_share_comes_from_proc_rules_not_a_constant():
+    line = late_by(10).model_copy(update={"cap": Decimal("123456")})
+    bar = penalties_from([line], exposure_of([line])).bars[0]
+    assert bar.cap_pct == Decimal("12.35")       # 123 456 / 1 000 000, not a fixed 5
+
+
+def test_capped_flag_is_copied_not_derived_from_shares():
+    base = late_by(10, amount="1000000")
+    line = base.model_copy(update={"penalty": Decimal("49999.999"), "uncapped": Decimal("49999.999"),
+                                   "cap": Decimal("50000"), "capped": False})
+    bar = penalties_from([line], exposure_of([line])).bars[0]
+    assert bar.penalty_pct == bar.cap_pct == Decimal("5.00")
+    assert bar.capped is False
+    flagged = line.model_copy(update={"capped": True})
+    assert penalties_from([flagged], exposure_of([flagged])).bars[0].capped is True
+
+
+def test_cap_boundary_days_49_50_51_shares():
+    below, at_cap, above = bar_for(49), bar_for(50), bar_for(51)
+    assert (below.penalty_pct, below.cap_pct) == (Decimal("4.90"), Decimal("5.00"))
+    assert at_cap.penalty_pct == at_cap.cap_pct == Decimal("5.00")
+    assert above.penalty_pct == above.cap_pct == Decimal("5.00")
+    assert above.uncapped_pct == Decimal("5.10")
+
+
+def test_zero_value_contract_is_not_computable_no_division():
+    zero = late_by(5, amount="0", ref="Z")
+    ok = late_by(5, ref="A")
+    chart = penalties_from([zero, ok], exposure_of([zero, ok]))
+    assert [bar.ref for bar in chart.bars] == ["A"]
+    assert chart.not_computable == 1 and chart.contracts == 2
+    only = penalties_from([zero], exposure_of([zero]))
+    assert only.bars == [] and only.not_computable == only.contracts == 1
+
+
+def test_late_count_excludes_on_time_contracts():
+    lines = [late_by(10, ref="A"), late_by(0, ref="B"), penalty_line(execution_contract("C", due=DUE + timedelta(days=400)))]
+    chart = penalties_from(lines, exposure_of(lines))
+    assert (chart.late_contracts, chart.contracts, chart.not_computable) == (1, 3, 0)
+    calm = [late_by(0, ref="A"), late_by(0, ref="B")]
+    assert penalties_from(calm, exposure_of(calm)).late_contracts == 0
