@@ -175,3 +175,11 @@ def test_replay_does_not_record_again(world):
         replay()
         assert rt.recorder.flush(5)
         assert len(recordings()) == 2 and rt.recorder.stats().queued == 2
+
+
+def test_replay_empty_selection_reads_nothing(world):
+    rt = world.runtime(world.registry(BASE_TASKS))
+    world.record(rt)
+    with use_runtime(rt):
+        report = replay(ids=[])
+    assert report.rows == [] and report.recordings == 0

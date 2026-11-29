@@ -762,9 +762,12 @@ def replay(ids=None, registry_path=None, limit: int = 100):
     """Replay recordings against `registry_path` (default: the registry in force) and compare."""
     from modules.inference import replay as replaying
     rt = runtime()
-    found = rt.recording_store.list(None, max(1, min(limit, 10_000)) if ids is None else 10_000)
-    if ids is not None:
-        wanted = set(ids)
-        found = [r for r in found if r.id in wanted]
+    if ids is not None and not ids:
+        found = []  # an explicit empty selection reads nothing
+    else:
+        found = rt.recording_store.list(None, max(1, min(limit, 10_000)) if ids is None else 10_000)
+        if ids is not None:
+            wanted = set(ids)
+            found = [r for r in found if r.id in wanted]
     found.sort(key=lambda r: r.id)
     return replaying.build_report(found, registry_path or rt.settings.registry_path, rt)
