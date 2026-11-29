@@ -23,3 +23,13 @@ export function voiceRequestProblem(request: Request): number | null {
   if (length !== null && (!/^\d+$/.test(length) || Number(length) > VOICE_MAX_BYTES)) return 413;
   return null;
 }
+
+/** DEVICE_ID_PATTERN of dalila_conversation: the device id a visitor's browser keeps. */
+export const DEVICE_ID = /^[A-Za-z0-9_-]{16,64}$/;
+
+/** The visitor route's checks (#34): the same as above, plus a well-formed device id. */
+export function visitorVoiceProblem(request: Request): number | null {
+  const problem = voiceRequestProblem(request);
+  if (problem) return problem;
+  return DEVICE_ID.test(request.headers.get("x-device-id") ?? "") ? null : 422;
+}

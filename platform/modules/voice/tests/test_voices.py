@@ -63,7 +63,8 @@ SHARED = {
                                                     ("dalila", "ar-TN-ReemNeural", "zeineb")])
 def test_shipped_tunisian_voice_per_product(product, tunisian, tapra):
     voices = load_voices(product=product)
-    assert voices == {**SHARED,
+    dalila_arabic = {"ar": VoiceChoice(locale="ar-TN", voice="ar-TN-ReemNeural")} if product == "dalila" else {}
+    assert voices == {**SHARED, **dalila_arabic,
                       "aeb": VoiceChoice(locale="ar-TN", voice=tunisian, provider_voices={"tapra": tapra})}
     assert voice_for("aeb", voices).voice == tunisian
     for language in ("de", "tr", "arq", "ayl", None):
@@ -147,3 +148,10 @@ def test_unknown_provider_key_rejected(tmp_path):
             "    provider_voices: {google: youssef}\n")
     with pytest.raises(ValidationError):
         load_voices(_file(tmp_path, body))
+
+
+def test_dalila_reads_arabic_replies_with_the_tunisian_voice():
+    voices = load_voices(product="dalila")
+    assert voice_for("ar", voices).voice == "ar-TN-ReemNeural" and voice_for("aeb", voices).voice == "ar-TN-ReemNeural"
+    assert voice_for("ar", load_voices()).voice == "ar-SA-ZariyahNeural"
+    assert voice_for("ar", load_voices(product="rassed")).voice == "ar-SA-ZariyahNeural"

@@ -5,13 +5,18 @@ import { VOICE_NOTICE_VERSION, clipFromChunks } from "./voice-wav";
 
 /** Where the browser sends a clip: the web server, which forwards it to the platform with the session. */
 export const VOICE_ROUTE = "/api/voice/transcribe";
+/** The same for a Dalila visitor (#34): no session, the device id in `x-device-id`. */
+export const VISITOR_VOICE_ROUTE = "/api/dalila/voice/transcribe";
 
 /**
  * The push-to-talk transport (#61): `start` opens the microphone, `stop` closes it and returns the transcript the
  * platform wrote (Cohere or Azure through the voice module), or null when nothing was heard or the service said no.
  * The audio is held in memory for the turn only; no browser recogniser is used.
  */
-export function createVoiceTransport(fetcher: typeof fetch = fetch): VoiceTransport {
+export function createVoiceTransport(
+  fetcher: typeof fetch = fetch,
+  { route = VOICE_ROUTE, headers = () => ({}) }: { route?: string; headers?: () => Record<string, string> } = {},
+): VoiceTransport {
   let stream: MediaStream | null = null;
   let context: AudioContext | null = null;
   let node: ScriptProcessorNode | null = null;
@@ -47,9 +52,9 @@ export function createVoiceTransport(fetcher: typeof fetch = fetch): VoiceTransp
       chunks = [];
       if (!clip) return null;
       try {
-        const res = await fetcher(VOICE_ROUTE, {
+        const res = await fetcher(route, {
           method: "POST",
-          headers: { "content-type": "audio/wav", "x-voice-consent": VOICE_NOTICE_VERSION },
+          headers: { ...headers(), "content-type": "audio/wav", "x-voice-consent": VOICE_NOTICE_VERSION },
           body: clip,
         });
         if (!res.ok) return null;
