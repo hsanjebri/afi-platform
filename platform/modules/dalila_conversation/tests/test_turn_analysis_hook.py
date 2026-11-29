@@ -1,5 +1,6 @@
 """The analysis hook of `converse`: background, bounded, codes only, and never able to change or delay a reply."""
 import json
+import socket
 import threading
 import time
 
@@ -14,7 +15,6 @@ from modules.dalila_conversation.contract import (
 from modules.dalila_conversation.tests.analysis_helpers import FakeDecide, fake_ref
 from modules.dalila_conversation.tests.conversation_helpers import DEVICE, stub_agent, using, world
 from modules.identity import contract as identity
-from modules.inference.tests.netaudit import NetworkAudit
 
 SENTINEL = "SENTINEL-TEXT-7731"
 EMAIL = "ali.ben@example.tn"
@@ -56,6 +56,21 @@ def install(analyse, queue_max: int = 32) -> AnalysisRunner:
     runner = AnalysisRunner(analyse=analyse, queue_max=queue_max)
     analysis_runner.reset(runner)
     return runner
+
+
+@pytest.fixture
+def network_calls(monkeypatch):
+    """Every name resolution and connection of any thread during the test (cross-module test helpers are not importable)."""
+    calls: list = []
+
+    def record(kind):
+        def watcher(*args, **kwargs):
+            calls.append((kind, args[:2]))
+            raise OSError("network closed in this test")
+        return watcher
+    monkeypatch.setattr(socket, "getaddrinfo", record("resolve"))
+    monkeypatch.setattr(socket.socket, "connect", lambda self, address: record("connect")(self, address))
+    return calls
 
 
 def stable(reply):
@@ -152,17 +167,16 @@ def test_decide_receives_redacted_text_only(world_used, monkeypatch):
     assert fake.requests[0].messages[1].content == "écrivez à [EMAIL] pour un terrain"
 
 
-def test_no_non_local_call(world_used, analysed):
+def test_no_non_local_call(world_used, analysed, network_calls):
     tried = []
 
     def real(text):
         tried.append(text)
         return turn_analysis.analyse_turn(text)
     runner = install(real)                                  # the shipped registry, no model configured in tests
-    with NetworkAudit() as audit:
-        turn(text="bonjour je cherche un terrain")
-        assert runner.wait_idle()
-    audit.assert_no_network()
+    turn(text="bonjour je cherche un terrain")
+    assert runner.wait_idle()
+    assert network_calls == []
     assert tried == ["bonjour je cherche un terrain"]       # the analysis really ran, over no network
     assert analysed == []                                   # no model reachable: a failure stores nothing
 
