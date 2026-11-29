@@ -664,7 +664,7 @@ class Alert(BaseModel):
     lot_id: str
     n: int
     lot_label: str                   # "AO 11, lot 2"
-    milestone: str                   # j60 | j120_minus_45 | j90 | j120 | control_commission_opinion
+    milestone: str                   # j60 | j120_minus_45 | j90 | j120 | control_commission_opinion | a rule id of art. 101 to 104
     due: date
     days_left: int
     level: AlertLevel
@@ -675,7 +675,14 @@ class Alert(BaseModel):
     audience: list[str]              # roles to inform (identity roles)
     message: str                     # French, for the screens
     flags: list[str] = []
-    legal_reference: LegalReference | None = None   # J120 alert only, and only when cited
+    trigger_entry: int | None = None   # entry that started an execution deadline; None for tender milestones
+    legal_reference: LegalReference | None = None   # J120 alert, or an execution alert whose rule is confirmed (article and version)
+
+
+def alert_key(alert: Alert) -> str:
+    """The stored identity of an alert. Consumers use this and never rebuild the key."""
+    from modules.proc_contracts import service
+    return service.alert_key(alert)
 
 
 def list_alerts(as_of: date | None = None, levels: list[AlertLevel] | None = None,
@@ -702,7 +709,7 @@ class AlertRejected(ValueError):
 class StoredAlert(BaseModel):
     """One row per (lot, milestone): the level moves inside the row, every change is in the history."""
     id: int | None = None
-    alert_key: str                   # "<lot_id>:<milestone>", stable across level changes
+    alert_key: str                   # "<lot_id>:<milestone>[:e<entry>]", stable across level changes
     lot_id: str
     n: int
     milestone: str
