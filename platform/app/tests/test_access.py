@@ -59,7 +59,8 @@ DALILA_MAP_ROUTES = [
 ]
 DALILA_INSIGHT_ROUTES = [("GET", "/dashboard/dalila")]
 SAMPLE_PARAMS = {"n": "1", "lot_id": "1.1", "alert_id": "abc", "event_id": "abc", "draft_id": "999", "ref": "S-404",
-                 "text_id": "fictif-x", "article": "1", "item_id": "999", "document_id": "999", "zone_code": "999"}
+                 "text_id": "fictif-x", "article": "1", "item_id": "999", "document_id": "999", "zone_code": "999",
+                 "module": "proc_or"}
 GUARDED = sorted(key for key, rule in POLICY.items() if rule != PUBLIC)
 NON_PUBLIC_NON_ADMIN = [key for key in GUARDED if key[1] not in ("/auth/me", "/auth/logout")]
 
@@ -225,7 +226,7 @@ _HEALTH = ("inference", "language", "voice", "retrieval", "guards", "identity", 
            "proc_importers", "proc_rules", "proc_legal", "proc_contracts", "proc_or", "proc_drafts",
            "proc_execution", "proc_assistant", "dalila_data", "proc_watch", "dalila_sources",
            "dalila_activities", "dalila_ontology", "dalila_semantic", "dalila_conversation",
-           "dalila_widget")
+           "dalila_widget", "admin_console")
 LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("GET", "/"): "public",
     ("GET", "/health"): "public",
@@ -248,6 +249,9 @@ LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("GET", "/auth/me"): "any_session",
     ("POST", "/auth/logout"): "any_session",
     ("POST", "/admin/invitations"): frozenset({"super_admin"}),
+    ("GET", "/admin/modules"): frozenset({"super_admin"}),
+    ("GET", "/admin/modules/{module}"): frozenset({"super_admin"}),
+    ("PUT", "/admin/modules/{module}/log-level"): frozenset({"super_admin"}),
     ("GET", "/tenders"): _READ,
     ("PUT", "/tenders/{n}/location"): frozenset({"procurement_officer"}),
     ("GET", "/tenders/{n}/location/history"): _READ,
