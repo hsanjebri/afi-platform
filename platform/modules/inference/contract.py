@@ -18,6 +18,8 @@ leaves AFI. Anthropic and OpenAI adapters are present and disabled in the regist
 """
 import hashlib
 from collections.abc import Iterator
+from datetime import datetime
+from decimal import Decimal
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
@@ -328,12 +330,47 @@ class ModelSpec(BaseModel):
     operations: list[Operation] = Field(min_length=1)
     enabled: bool = True
     request_options: dict[str, str | int | float | bool] = Field(default_factory=dict)  # merged into chat bodies
+    # simultaneous provider calls allowed on this model (None = no cap); `live_reserve` of them are kept for
+    # `live` calls, so a `background` (night) call may use at most `max_concurrent - live_reserve`
+    max_concurrent: int | None = Field(None, ge=1)
+    live_reserve: int = Field(1, ge=0)
 
     @model_validator(mode="after")
     def _external_clearance_cap(self):
         if self.provider not in LOCAL_PROVIDERS and not clearance_allows(EXTERNAL_MAX_CLEARANCE, self.clearance):
             raise ValueError(f"an external provider cannot be cleared above {EXTERNAL_MAX_CLEARANCE!r}")
         return self
+
+    @model_validator(mode="after")
+    def _reserve_within_cap(self):
+        if self.max_concurrent is not None and self.live_reserve > self.max_concurrent:
+            raise ValueError("live_reserve cannot exceed max_concurrent")
+        return self
+
+
+class CostLine(BaseModel):
+    """What one task spent on one model. Computed by code from the meter rows, never by a model.
+
+    `price_confirmed` is False when the registry still carries a placeholder price (zero, or marked to
+    confirm): the cost shown is then only as good as that price and is labelled « prix non confirmé »."""
+
+    task: str
+    model: str | None  # None: attempts that never reached a model (a policy refusal); nothing to price
+    calls: int
+    failures: int
+    busy: int  # attempts refused at the model's concurrency cap: they add no tokens and no cost
+    tokens_in: int
+    tokens_out: int
+    cost_usd: Decimal
+    price_confirmed: bool
+    price_note: str | None = None
+
+
+class CostReport(BaseModel):
+    lines: list[CostLine]
+    total_usd: Decimal
+    generated_at: datetime
+    since: datetime | None = None
 
 
 class InferenceError(RuntimeError):
@@ -430,6 +467,15 @@ def read_image(request: ReadImageRequest) -> ImageReading:
     """
     from modules.inference import service
     return service.read_image(request)
+
+
+def cost_report(since: datetime | None = None) -> CostReport:
+    """Cost per task and model from the meter, from `since` (inclusive) or from the start. Read only.
+
+    Amounts are `Decimal` USD computed by code from recorded rows and the registry's prices; a line whose
+    price is still a placeholder says so (`price_confirmed`)."""
+    from modules.inference import service
+    return service.cost_report(since)
 
 
 def list_tasks() -> list[TaskSpec]:

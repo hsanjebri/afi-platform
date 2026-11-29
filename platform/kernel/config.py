@@ -95,6 +95,12 @@ class InferenceSettings(BaseSettings):
     cache_timeout_s: float = Field(0.2, gt=0)
     cache_breaker_s: float = Field(30.0, gt=0)
 
+    # concurrency caps (#23): the shared limiter lives in Redis, with a per-process fallback
+    limiter_redis_enabled: bool = True
+    limiter_timeout_s: float = Field(0.2, gt=0)
+    limiter_breaker_s: float = Field(30.0, gt=0)
+    lease_margin_s: float = Field(5.0, gt=0)  # a lease outlives its call by this much, then expires by itself
+
     guards_timeout_s: float = Field(2.0, gt=0)
     guards_breaker_s: float = Field(30.0, ge=0)
     guards_workers: int = Field(4, ge=1, le=32)

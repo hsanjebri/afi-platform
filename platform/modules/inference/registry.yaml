@@ -1,4 +1,8 @@
 version: 1
+# Concurrency caps (#23): `max_concurrent` is per model and shared by every task that reaches it;
+# `live_reserve` of those places are kept for `live` calls, a `background` (night) call gets the rest.
+# The numbers are starting points to confirm with the key holder. Prices are still unconfirmed (0.0),
+# so the cost view labels them « prix non confirmé ».
 models:
   - id: lunaroute.chat
     provider: lunaroute
@@ -12,6 +16,8 @@ models:
     price_in_per_mtok: 0.0        # USD per million tokens: the price per token is still to confirm
     price_out_per_mtok: 0.0
     to_confirm: true
+    max_concurrent: 4
+    live_reserve: 1
   - id: lunaroute.embed
     provider: lunaroute
     name: to-confirm-embed
@@ -19,6 +25,8 @@ models:
     operations: [embed]
     dimensions: 1024
     to_confirm: true
+    max_concurrent: 4
+    live_reserve: 1
   - id: ollama.chat
     provider: ollama
     name: to-confirm-local-chat
@@ -26,6 +34,8 @@ models:
     operations: [generate, stream, decide]
     decide_mode: verbalized
     to_confirm: true
+    max_concurrent: 2
+    live_reserve: 1
   - id: ollama.bge-m3
     provider: ollama
     name: bge-m3
@@ -33,6 +43,8 @@ models:
     operations: [embed]
     dimensions: 1024
     to_confirm: true
+    max_concurrent: 2
+    live_reserve: 1
   - id: cohere.transcribe_ar
     provider: cohere
     name: cohere-transcribe-arabic-07-2026   # trial key: evaluation only, 5 requests a minute

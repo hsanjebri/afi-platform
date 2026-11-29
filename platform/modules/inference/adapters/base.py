@@ -17,7 +17,7 @@ from modules.inference.contract import Priority, _PrivateModel
 ErrorKind = Literal[
     "not_configured", "not_local", "tls", "connect", "timeout", "deadline", "rate_limited",
     "server", "auth", "client", "quota", "invalid_response", "unexpected",
-    "scan_refused", "guard_refused", "guard_unavailable", "guard_skipped", "unsupported",
+    "scan_refused", "guard_refused", "guard_unavailable", "guard_skipped", "unsupported", "busy",
 ]
 RETRYABLE: frozenset[str] = frozenset({"connect", "timeout", "rate_limited", "server"})
 
