@@ -1,5 +1,6 @@
 """Providers, spans and metrics owned by the kernel. No OpenTelemetry global provider is ever set."""
 import atexit
+import concurrent.futures.thread  # noqa: F401  (see the note above _STATE)
 import re
 import threading
 from collections.abc import Iterator, Mapping
@@ -119,6 +120,9 @@ def _build_state(service: str | None, span_exporter: SpanExporter | None, metric
     return state
 
 
+# The SDK providers re-read the process resource in an after-fork hook that submits to a thread pool. That
+# module reinitialises its own lock in a fork hook too, and hooks run in registration order: it is imported
+# above, before any provider exists, so its hook runs first and a forked pool process never inherits a held lock.
 # Before any configure call: no processor, nothing sampled, no reader.
 _STATE = _build_state(None, None, None, "none", "none")
 _lock = threading.Lock()
