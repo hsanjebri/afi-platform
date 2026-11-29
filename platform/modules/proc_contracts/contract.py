@@ -1,12 +1,16 @@
 """proc_contracts public contract: tender lots, annual plan items, life-cycle events, alerts."""
+from collections.abc import Sequence
 from datetime import date, datetime
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from pydantic import BaseModel
 
 from kernel.health import ModuleHealth
 from modules.audit.contract import ActorKind
 from modules.identity.contract import SessionRef
+
+if TYPE_CHECKING:
+    from modules.proc_contracts.notify import Notifier
 
 SCHEMA = "proc_contracts"
 
@@ -423,6 +427,13 @@ class AlertHistoryEntry(BaseModel):
     note: str | None = None          # French
 
 
+class AlertChange(BaseModel):
+    """One stored alert the day's sync raised or moved to a new level: what a morning message is about."""
+    alert: StoredAlert
+    action: Literal["raised", "level_changed"]
+    at: datetime
+
+
 class AlertSyncReport(BaseModel):
     as_of: date
     active: int                      # alerts active on as_of
@@ -471,6 +482,35 @@ class NotifyTestResult(BaseModel):
     reason: str | None = None        # not_configured | no_chat_for_role | HTTP 401 | ConnectError ...
 
 
+class FileSender(Protocol):
+    """Port: sends one file with a text caption to the chat configured for a role. Separate from `Notifier`,
+    which stays text-only."""
+    channel: str
+
+    def roles(self) -> frozenset[str]: ...
+    def send_document(self, role: str, filename: str, data: bytes, mime_type: str, caption: str) -> None: ...
+
+
+class BriefingDelivery(BaseModel):
+    """What happened to the morning briefing on its way to the roles. Never carries the text or the audio."""
+    configured: bool
+    channel: Literal["telegram"] = "telegram"
+    sent: list[str] = []             # roles reached
+    failed: dict[str, str] = {}      # role -> safe reason (class name / "HTTP 4xx"), never a token
+    kind: Literal["audio", "text", "none"] = "none"
+
+
+def send_briefing(text: str, roles: Sequence[str] = ("director_general",), *, audio: bytes | None = None,
+                  filename: str = "briefing.wav", mime_type: str = "audio/wav",
+                  sender: FileSender | None = None, notifier: "Notifier | None" = None) -> BriefingDelivery:
+    """Send the morning briefing to `roles`: the audio file with `text` as caption when audio is given, else
+    `text` alone. Not configured: `configured=False` and nothing is tried. Nothing else is sent; the caller
+    adds the BF18 sentence."""
+    from modules.proc_contracts import deliver
+    return deliver.send_briefing(text, roles, audio=audio, filename=filename, mime_type=mime_type,
+                                 sender=sender, notifier=notifier)
+
+
 def notify_alerts(as_of: date | None = None) -> NotificationReport:
     """Send one short French message per audience role for each alert the day's sync raised or moved
     to a new level; nothing for an alert only seen again, nothing twice for the same change. Each send
@@ -491,6 +531,13 @@ def list_stored_alerts(status: AlertStatus | None = None, level: AlertLevel | No
     """Stored alerts, unresolved and most severe first."""
     from modules.proc_contracts import service
     return service.list_stored_alerts(status, level, n)
+
+
+def alerts_changed_on(as_of: date) -> list[AlertChange]:
+    """Unresolved stored alerts whose day's sync wrote a system `raised` or `level_changed` row dated `as_of`:
+    the latest row per alert, most severe first, then due date, then lot id."""
+    from modules.proc_contracts import service
+    return service.alerts_changed_on(as_of)
 
 
 def get_alert_history(alert_id: int) -> list[AlertHistoryEntry]:

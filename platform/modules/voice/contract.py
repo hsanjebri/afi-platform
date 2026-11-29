@@ -16,7 +16,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from kernel.data_levels import DataLevel
 from kernel.health import ModuleHealth
 from modules.language.contract import LanguageCode
-from modules.voice.audio import SPEECH_RATES
+from modules.voice.audio import SPEECH_RATES, duration_ms, wav_to_pcm
 from modules.voice.settings import VoiceSettings, get_voice_settings
 from modules.voice.voices import Product, VoiceChoice
 
@@ -33,6 +33,7 @@ __all__ = [
     "TransportClosed", "open_session", "record_consent", "end_session", "record_revocation",
     "revoke_consent", "phase", "has_consent", "handle_utterance", "transcribe", "synthesize",
     "voice_for", "placeholder_responder", "notice_text", "run_room", "livekit_entrypoint", "health",
+    "wav_duration_ms",
 ]
 
 SCHEMA = None  # owns no tables
@@ -40,7 +41,7 @@ PLANNED: list[str] = []
 FUNCTIONS = [
     "open_session", "record_consent", "end_session", "record_revocation", "revoke_consent", "phase",
     "has_consent", "handle_utterance", "transcribe", "synthesize", "voice_for", "placeholder_responder",
-    "notice_text", "run_room", "livekit_entrypoint",
+    "notice_text", "run_room", "livekit_entrypoint", "wav_duration_ms",
 ]
 
 Phase = Literal["awaiting", "recording", "granted", "ended"]
@@ -290,6 +291,13 @@ def synthesize(text: str, language: LanguageCode | None, *, level: DataLevel | N
     (None: confidential). None when no voice is configured. Raises the inference errors."""
     from modules.voice import service
     return service.synthesize(text, language, level=level, settings=settings, product=product)
+
+
+def wav_duration_ms(data: bytes) -> int:
+    """Duration of a mono 16-bit RIFF WAV (rates in `WAV_READ_RATES`), in whole milliseconds rounded down.
+    Raises ValueError for anything else."""
+    pcm, rate = wav_to_pcm(data)
+    return duration_ms(pcm, rate)
 
 
 def voice_for(language: LanguageCode | None, settings: VoiceSettings | None = None, *,

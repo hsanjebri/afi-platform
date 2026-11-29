@@ -8,13 +8,16 @@
 """
 import unicodedata
 from collections.abc import Collection
+from datetime import date
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from kernel.health import ModuleHealth
-from modules.agent.contract import Step
+from modules.agent.contract import Fact, Step
+from modules.proc_contracts.contract import AlertLevel, BriefingDelivery
 from modules.proc_conversation.contract import CONVERSATION_ID_PATTERN
+from modules.proc_or.contract import SaveStatus
 
 SCHEMA = None  # the module holds no table
 
@@ -84,6 +87,108 @@ class BriefingReply(_AssistantModel):
 
 class AssistantError(Exception):
     """Base of the errors `brief` raises; it raises nothing else."""
+
+
+# ---- morning audio briefing (#88): facts by code, sentences by a French template ----
+class BriefingAlert(_AssistantModel):
+    """One alert the day's sync raised or moved, as the briefing may name it."""
+    lot_label: str                   # "AO 11, lot 2"
+    milestone: str                   # French label, e.g. "J120"
+    level: AlertLevel
+    action: Literal["raised", "level_changed"]
+    due: date
+    days_left: int
+    kind: Literal["legal", "contractual", "internal", "recommendation"]
+
+
+class BriefingLot(_AssistantModel):
+    """One critical lot as the briefing may name it; no amount, no bidder, no object."""
+    lot_id: str
+    lot_label: str
+    risk: float | None
+    risk_display: str
+    expired: bool
+    j120: date | None
+    days_left: int | None
+    simulated: bool
+
+
+class BriefingSave(_AssistantModel):
+    """The model's recommendation for the worst lot, labelled as such (never a decision)."""
+    status: SaveStatus
+    actions: list[str] = []          # SaveAction.description of options[0], or the alternatives
+    kind: Literal["recommendation"] = "recommendation"
+    label: Literal["simulé"] = "simulé"
+
+
+class MorningBriefingFacts(_AssistantModel):
+    as_of: date
+    new_alerts: list[BriefingAlert] = []
+    turned_critical: list[BriefingLot] = []
+    critical_total: int = 0
+    worst: BriefingLot | None = None
+    worst_save: BriefingSave | None = None
+    uncomputed_total: int = 0
+    risks_available: bool = True     # False: the risk computation raised, no risk figure in the text
+    save_available: bool = True      # False: save_tender raised, no recommendation in the text
+    label: Literal["simulé"] = "simulé"
+
+
+class MorningBriefing(_AssistantModel):
+    as_of: date
+    text: str
+    facts: MorningBriefingFacts
+    level: Literal["internal"] = "internal"     # the only level the TTS models are cleared for (D1)
+    est_seconds: int
+    truncated: bool = False
+    grounding_facts: list[Fact] = []            # every display the text may contain (tool facts)
+
+
+def gather_briefing_facts(as_of: date | None = None, *, settings=None) -> MorningBriefingFacts:
+    """Alerts changed today + critical lots + the worst lot and its save options, all from the contracts.
+    A risk or save failure leaves that section out; nothing is invented."""
+    from modules.proc_assistant import morning_briefing
+    return morning_briefing.gather_briefing_facts(as_of, settings=settings)
+
+
+def compose_morning_briefing(facts: MorningBriefingFacts) -> MorningBriefing:
+    """Pure: the French sentences from the facts, within the 900-character budget, with the grounding facts."""
+    from modules.proc_assistant import morning_briefing
+    return morning_briefing.compose_morning_briefing(facts)
+
+
+class BriefingAudio(_AssistantModel):
+    """One spoken briefing, held in memory. Never store it, log it or put it in a task result."""
+    audio: bytes = Field(repr=False)
+    mime_type: str
+    duration_ms: int
+    duration_ok: bool              # 45_000..75_000 ms
+
+
+class MorningBriefingReport(_AssistantModel):
+    """What the job did. Never the text and never the audio: the Celery result backend is Redis."""
+    as_of: date
+    chars: int
+    est_seconds: int
+    truncated: bool
+    audio: Literal["spoken", "refused", "no_voice", "failed"]
+    duration_ms: int | None = None
+    duration_ok: bool | None = None
+    delivery: BriefingDelivery | None = None
+
+
+def speak_morning_briefing(briefing: MorningBriefing) -> tuple[BriefingAudio | None, str]:
+    """Speak the briefing at `internal` (the only level the TTS models are cleared for): the audio and a status
+    in spoken | refused | no_voice | failed. Never raises."""
+    from modules.proc_assistant import morning_briefing
+    return morning_briefing.speak_morning_briefing(briefing)
+
+
+def run_morning_briefing(as_of: date | None = None, *, sender=None, notifier=None) -> MorningBriefingReport:
+    """Gather, compose, speak and deliver to the `director_general` role; text alone when speech is unavailable.
+    Internal information that decides nothing (BF18)."""
+    from modules.proc_assistant import morning_briefing
+    return morning_briefing.run_morning_briefing(as_of, sender=sender, notifier=notifier)
 
 
 class ReminderNotAllowed(AssistantError):

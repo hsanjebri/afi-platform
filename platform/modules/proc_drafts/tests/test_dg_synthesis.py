@@ -140,6 +140,10 @@ def test_threshold_boundary(s, world):
     assert draft.fields["open_lots"] == 4
 
 
+def test_synthesis_threshold_is_proc_or_threshold():
+    assert synthesis.CRITICAL_THRESHOLD is or_contract.CRITICAL_THRESHOLD
+
+
 def test_not_open_lots_are_ignored(s, world):
     world.risks = [lot_risk("1.1", 0.9, status="signed"), lot_risk("2.1", 0.9)]
     draft = make(s)

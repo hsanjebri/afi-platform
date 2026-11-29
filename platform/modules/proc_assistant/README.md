@@ -92,6 +92,27 @@ tâches sont déclarées sur `ollama.chat` sans repli. Aucun outil ne copie `awa
 Français, arabe et tunisien (réponse en écriture arabe). Une question en arabizi est convertie en écriture arabe
 avant le graphe. L'arabe de droite à gauche est l'affaire de l'écran (aucun écran ici).
 
+## Briefing audio du matin (60 s)
+
+`morning_briefing.py` bâtit chaque matin un texte français d'environ 60 secondes (900 caractères au plus,
+15 caractères par seconde) à partir des alertes changées le jour (`proc_contracts.alerts_changed_on`), des lots
+devenus critiques depuis la veille (recalcul de la veille sur `snapshot_as_of` avec la même graine) et du lot le
+plus exposé avec ses pistes de sauvetage (`proc_or.save_tender`).
+
+- **Aucun modèle.** Le texte vient d'un gabarit du code ; chaque affichage chiffré est enregistré comme fait
+  d'outil et `grounding_problems` vérifie le résultat dans les tests. Ni montant, ni soumissionnaire, ni offre,
+  ni estimation.
+- **D1 (à approuver par le propriétaire du dépôt) :** le texte part au TTS à `level="internal"`, le seul niveau
+  auquel les modèles TTS sont déclarés. À `confidential`, l'appel est toujours refusé.
+- **D6 :** livraison Telegram au rôle `director_general` ; le WAV part en `sendDocument` avec le texte en légende.
+  Si la parole est refusée ou indisponible, le texte seul part en `sendMessage`. Rien n'est conservé : ni texte
+  ni audio en base, dans Redis ou dans les journaux.
+- La tâche Celery `proc_assistant.morning_briefing` est enfilée à la fin de `proc_contracts.daily_alerts` avec la
+  date de la synchronisation ; elle ne peut pas tourner avant les alertes du jour. Un échec du briefing ne change
+  jamais le résultat de la synchronisation.
+- Le texte finit toujours par la phrase BF18 : information interne, aucune décision. Les pistes sont
+  « recommandation » et « simulé ».
+
 ## Risques résiduels
 
 - Les lexiques stricts rejetteront beaucoup de réponses naturelles d'un vrai modèle : la réponse du code les remplace, et on ne mesure pas ici la fréquence.
