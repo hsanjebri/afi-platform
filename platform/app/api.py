@@ -31,6 +31,7 @@ from modules.proc_conversation.adapters.http import router as conversation_route
 from modules.proc_legal_assistant.adapters.http import router as legal_assistant_router
 from modules.proc_contracts.adapters.http import router as contracts_router
 from modules.proc_drafts.adapters.http import router as drafts_router
+from modules.proc_evaluation.adapters.http import router as evaluation_router
 from modules.proc_execution.adapters.http import router as execution_router
 from modules.proc_legal.adapters.http import router as legal_router
 from modules.proc_or.adapters.http import router as or_router
@@ -85,6 +86,7 @@ app.add_exception_handler(RequestValidationError, redacted_validation_error)
 for _router in (identity_router, admin_console_router, contracts_router, or_router, rules_router, audit_router, drafts_router,
                 execution_router, legal_router, assistant_router, insights_router, watch_router,
                 dalila_sources_router, legal_assistant_router, study_router, preparation_router,
+                evaluation_router,
                 activities_router, conversation_router, dalila_conversation_router,
                 dalila_map_router, widget_router, voice_router, inference_router):
     app.include_router(_router, dependencies=[Depends(enforce_access)])

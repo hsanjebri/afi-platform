@@ -18,6 +18,8 @@ READ_TENDERS: frozenset[Role] = frozenset({
     "procurement_officer", "committee_secretariat", "evaluation_member", "technical", "finance", "director_general",
 })
 PLANNING: frozenset[Role] = frozenset({"procurement_officer", "committee_secretariat", "director_general"})
+# the committee compares offers (confidential); technical and finance do not
+EVALUATION_READERS: frozenset[Role] = PLANNING | frozenset({"evaluation_member"})
 # the trust gate (#50): who may word a draft, and who may validate or discard it (kept equal to proc_drafts by a test)
 DRAFT_EDITORS: frozenset[Role] = frozenset({"procurement_officer", "committee_secretariat", "director_general"})
 DRAFT_VALIDATORS: frozenset[Role] = frozenset({"procurement_officer", "director_general"})
@@ -101,6 +103,7 @@ POLICY: dict[tuple[str, str], Rule] = {
     ("POST", "/lots/{lot_id}/record/entries"): frozenset({"procurement_officer"}),
     ("GET", "/lots/{lot_id}/record/entries"): PLANNING,
     ("GET", "/lots/{lot_id}/record"): PLANNING,
+    ("GET", "/lots/{lot_id}/evaluation"): EVALUATION_READERS,
     ("GET", "/tenders/{n}/risk"): PLANNING,
     ("POST", "/or/schedule"): PLANNING,
     ("POST", "/or/what-if"): PLANNING,
