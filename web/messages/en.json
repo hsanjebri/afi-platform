@@ -120,12 +120,17 @@
         "unavailable": "The service is not answering right now. Try again in a moment.",
         "rate_limited": "Too many requests. Wait a moment before trying again.",
         "consent": "The microphone needs your consent: accept voice use, then try again.",
-        "voice": "The voice could not be processed. Type your question."
+        "voice": "The voice could not be processed. Type your question.",
+        "length": "Text too long: 500 characters at most. Please shorten your question.",
+        "mic_unavailable": "Microphone unavailable: please type your question.",
+        "voice_unavailable": "Voice unavailable: please type your question."
       },
       "modeLabel": "Conversation mode",
       "modeAssistant": "Free assistant",
       "modeGuided": "Guided path",
-      "newConversation": "New conversation"
+      "newConversation": "New conversation",
+      "intro": "Ask in your own words: Dalila answers with AFI's lots, zones and texts. Every value is calculated by code.",
+      "lengthLimit": "500-character limit reached."
     },
     "conversation": {
       "title": "Find a plot",

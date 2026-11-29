@@ -120,12 +120,17 @@
         "unavailable": "Der Dienst antwortet im Moment nicht. Versuchen Sie es gleich noch einmal.",
         "rate_limited": "Zu viele Anfragen. Warten Sie einen Moment.",
         "consent": "Das Mikrofon braucht Ihre Zustimmung: Stimmen Sie der Sprachnutzung zu und versuchen Sie es erneut.",
-        "voice": "Die Sprache konnte nicht verarbeitet werden. Schreiben Sie Ihre Frage."
+        "voice": "Die Sprache konnte nicht verarbeitet werden. Schreiben Sie Ihre Frage.",
+        "length": "Text zu lang: höchstens 500 Zeichen. Bitte kürzen Sie Ihre Frage.",
+        "mic_unavailable": "Mikrofon nicht verfügbar: bitte tippen Sie Ihre Frage.",
+        "voice_unavailable": "Sprache nicht verfügbar: bitte tippen Sie Ihre Frage."
       },
       "modeLabel": "Gesprächsmodus",
       "modeAssistant": "Freie Assistentin",
       "modeGuided": "Geführter Ablauf",
-      "newConversation": "Neues Gespräch"
+      "newConversation": "Neues Gespräch",
+      "intro": "Fragen Sie frei: Dalila antwortet mit den Grundstücken, Zonen und Texten der AFI. Jeder Wert wird vom Code berechnet.",
+      "lengthLimit": "Grenze von 500 Zeichen erreicht."
     },
     "conversation": {
       "title": "Ein Grundstück finden",

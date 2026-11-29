@@ -120,12 +120,17 @@
         "unavailable": "Hizmet şu anda yanıt vermiyor. Biraz sonra yeniden deneyin.",
         "rate_limited": "Çok fazla istek. Biraz bekleyip yeniden deneyin.",
         "consent": "Mikrofon onayınızı gerektirir: ses kullanımını kabul edip yeniden deneyin.",
-        "voice": "Ses işlenemedi. Sorunuzu yazın."
+        "voice": "Ses işlenemedi. Sorunuzu yazın.",
+        "length": "Metin çok uzun: en fazla 500 karakter. Lütfen sorunuzu kısaltın.",
+        "mic_unavailable": "Mikrofon kullanılamıyor: lütfen sorunuzu yazın.",
+        "voice_unavailable": "Ses kullanılamıyor: lütfen sorunuzu yazın."
       },
       "modeLabel": "Konuşma modu",
       "modeAssistant": "Serbest asistan",
       "modeGuided": "Rehberli akış",
-      "newConversation": "Yeni sohbet"
+      "newConversation": "Yeni sohbet",
+      "intro": "Sorularınızı serbestçe sorun: Dalila, AFI'nin arsaları, bölgeleri ve metinleriyle yanıt verir. Her değer kod tarafından hesaplanır.",
+      "lengthLimit": "500 karakter sınırına ulaşıldı."
     },
     "conversation": {
       "title": "Arsa bul",

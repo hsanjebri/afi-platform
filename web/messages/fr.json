@@ -110,12 +110,17 @@
         "unavailable": "Le service ne répond pas pour le moment. Réessayez dans un instant.",
         "rate_limited": "Trop de demandes. Patientez un instant avant de réessayer.",
         "consent": "Le micro nécessite votre accord : acceptez l’usage de la voix puis réessayez.",
-        "voice": "La voix n’a pas pu être traitée. Écrivez votre question."
+        "voice": "La voix n’a pas pu être traitée. Écrivez votre question.",
+        "length": "Texte trop long : 500 caractères au maximum. Raccourcissez votre question.",
+        "mic_unavailable": "Micro indisponible : écrivez votre question.",
+        "voice_unavailable": "Voix indisponible : écrivez votre question."
       },
       "modeLabel": "Mode de conversation",
       "modeAssistant": "Assistant libre",
       "modeGuided": "Parcours guidé",
-      "newConversation": "Nouvelle conversation"
+      "newConversation": "Nouvelle conversation",
+      "intro": "Posez vos questions en langage libre : Dalila répond avec les lots, les zones et les textes de l’AFI. Chaque valeur est calculée par le code.",
+      "lengthLimit": "Limite de 500 caractères atteinte."
     },
     "conversation": {
       "title": "Trouver un terrain",

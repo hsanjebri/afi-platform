@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useActionState, useEffect, useMemo, useRef, useState, type ClipboardEvent, type FormEvent } from "react";
 import { ChatComposer, type ChatComposerHandle } from "@/components/chat/chat-composer";
 import { ChatThread } from "@/components/chat/chat-thread";
 import { ChoiceButtons } from "@/components/dalila/choice-buttons";
@@ -26,11 +26,27 @@ import { conversationLanguage, deviceId, TEXT_MAX, type RankedLot } from "@/lib/
 import type { CitationLabel, ReplyBlock } from "@/lib/reply-blocks";
 import { hasVoiceConsent } from "@/lib/voice-consent";
 import { playReplyAudio } from "@/lib/voice-playback";
-import { createVoiceTransport, VISITOR_VOICE_ROUTE } from "@/lib/voice-transport";
+import { createVoiceTransport, VISITOR_VOICE_ROUTE, type VoiceTransport } from "@/lib/voice-transport";
 
 import "./dalila-assistant.css";
 
-export type DalilaAssistantError = "invalid" | "unavailable" | "rate_limited" | "consent" | "voice";
+export type DalilaAssistantError =
+  | "invalid"
+  | "unavailable"
+  | "rate_limited"
+  | "consent"
+  | "voice"
+  | "length"
+  | "mic_unavailable"
+  | "voice_unavailable";
+
+/** A failure kept in the thread, in the place of an answer: errors never vanish from the history. */
+type ErrorEntry = { error: DalilaAssistantError };
+type Entry = AssistantReply | ErrorEntry;
+
+function isErrorEntry(entry: Entry): entry is ErrorEntry {
+  return "error" in entry;
+}
 
 /** Every word the chat shows, translated by the host (the `dalila.assistant` messages); the chat reads no catalogue. */
 export interface DalilaAssistantLabels {
@@ -61,6 +77,8 @@ export interface DalilaAssistantLabels {
   /** The badge of a reply built on labelled sample data. */
   simulated: string;
   errors: Record<DalilaAssistantError, string>;
+  /** Shown while the box holds the 500 characters it accepts. */
+  lengthLimit: string;
 }
 
 export interface DalilaAssistantChatProps {
@@ -173,27 +191,62 @@ export function DalilaAssistantChat({
 }: DalilaAssistantChatProps) {
   const language = conversationLanguage(locale);
   const [state, action, pending] = useActionState(askAssistant, INITIAL_ASSISTANT_TURN);
-  const [turns, setTurns] = useState<ChatTurn<AssistantReply>[]>(initialTurns);
+  const [turns, setTurns] = useState<ChatTurn<Entry>[]>(initialTurns);
   const [conversationId, setConversationId] = useState<string | null>(
     initialTurns.length > 0 ? (initialTurns[initialTurns.length - 1].reply?.conversation_id ?? null) : null,
   );
   const [device, setDevice] = useState("");
   const [asked, setAsked] = useState("");
   const [speaking, setSpeaking] = useState<string | null>(null);
-  const [error, setError] = useState<DalilaAssistantError | null>(null);
+  const [atLimit, setAtLimit] = useState(false);
   const composer = useRef<ChatComposerHandle>(null);
   const deviceRef = useRef("");
   deviceRef.current = device;
   const askedRef = useRef("");
   askedRef.current = asked;
+  // A turn is in flight from the submit until its answer: a second submit meanwhile keeps its text in the box.
+  const inFlight = useRef(false);
+  const busyRef = useRef(false);
+  const failRef = useRef<(error: DalilaAssistantError, you?: string) => void>(() => {});
+  const voiceDown = useRef(false);
 
-  const transport = useMemo(
-    () =>
-      typeof window === "undefined"
-        ? null
-        : createVoiceTransport(fetch, { route: VISITOR_VOICE_ROUTE, headers: () => ({ "x-device-id": deviceRef.current }) }),
-    [],
-  );
+  const transport = useMemo((): VoiceTransport | null => {
+    if (typeof window === "undefined") return null;
+    // The platform's refusals and a network failure are told apart from "nothing heard" here, on the way through.
+    const watched: typeof fetch = async (...args) => {
+      try {
+        const res = await fetch(...args);
+        if (!res.ok) voiceDown.current = true;
+        return res;
+      } catch (e) {
+        voiceDown.current = true;
+        throw e;
+      }
+    };
+    const inner = createVoiceTransport(watched, {
+      route: VISITOR_VOICE_ROUTE,
+      headers: () => ({ "x-device-id": deviceRef.current }),
+    });
+    return {
+      async start() {
+        voiceDown.current = false;
+        try {
+          await inner.start();
+        } catch {
+          // No input device, permission refused, device busy: typing keeps working.
+          failRef.current("mic_unavailable");
+        }
+      },
+      async stop() {
+        const said = await inner.stop();
+        if (voiceDown.current) {
+          voiceDown.current = false;
+          failRef.current("voice_unavailable");
+        }
+        return said;
+      },
+    };
+  }, []);
 
   useEffect(() => {
     try {
@@ -205,6 +258,17 @@ export function DalilaAssistantChat({
       // Storage refused: the conversation lives for this page only.
     }
   }, []);
+
+  function fail(error: DalilaAssistantError, you = "") {
+    setTurns((current) => appendTurn<Entry>(current, you, { error }));
+  }
+  failRef.current = fail;
+
+  /** Puts a text back in the box and keeps the limit message in step with it. */
+  function restore(text: string) {
+    composer.current?.setText(text);
+    setAtLimit([...text].length >= TEXT_MAX);
+  }
 
   function received(you: string, reply: AssistantReply) {
     setTurns((current) => appendTurn(current, you, reply));
@@ -219,19 +283,19 @@ export function DalilaAssistantChat({
   }
 
   useEffect(() => {
+    inFlight.current = false;
     if (state.reply !== null) {
-      setError(null);
       received(askedRef.current, state.reply);
     } else if (state.error !== null) {
-      setError(state.error);
-      composer.current?.setText(state.text);
+      const tooLong = state.error === "invalid" && [...state.text].length > TEXT_MAX;
+      fail(tooLong ? "length" : state.error, askedRef.current);
+      restore(state.text);
     }
     setAsked("");
     // `received` reads refs and setters only; the action state is the one trigger
   }, [state]);
 
   async function onTranscript(said: string) {
-    setError(null);
     setSpeaking(said);
     const outcome = await runSpokenTurn(
       { said, deviceId: deviceRef.current, conversationId, language, heard: labels.heard },
@@ -239,8 +303,8 @@ export function DalilaAssistantChat({
     );
     if (outcome.ok) received(outcome.you, outcome.reply);
     else {
-      setError(outcome.error);
-      composer.current?.setText(outcome.restore);
+      fail(outcome.error, `${labels.heard} ${said}`);
+      restore(outcome.restore);
     }
     setSpeaking(null);
   }
@@ -260,11 +324,26 @@ export function DalilaAssistantChat({
     });
     setTurns(fresh.turns);
     setConversationId(fresh.conversationId);
-    setError(null);
-    composer.current?.setText("");
+    restore("");
   }
 
   const busy = pending || speaking !== null;
+  busyRef.current = busy;
+  // The composer's own form goes through here: while a turn is pending the typed text is put back, never dropped.
+  const submit = (form: FormData) => {
+    if (inFlight.current || busyRef.current) {
+      const typed = form.get("text");
+      if (typeof typed === "string" && typed !== "") setTimeout(() => restore(typed), 0);
+      return;
+    }
+    inFlight.current = true;
+    action(form);
+  };
+  const onPaste = (e: ClipboardEvent<HTMLDivElement>) => {
+    const box = e.target as HTMLTextAreaElement;
+    const pasted = e.clipboardData?.getData("text") ?? "";
+    if ([...(box.value ?? "")].length + [...pasted].length >= TEXT_MAX) setAtLimit(true);
+  };
   const hidden = { device_id: device, conversation_id: conversationId ?? "", language };
   const thinking = speaking !== null ? { you: `${labels.heard} ${speaking}` } : pending ? { you: asked } : false;
 
@@ -291,30 +370,42 @@ export function DalilaAssistantChat({
         <h2>{labels.title}</h2>
         <p className="dalila-chat-decide">{labels.humansDecide}</p>
       </header>
-      <ChatThread<AssistantReply>
+      <ChatThread<Entry>
         className="dalila-chat-thread"
         turns={turns}
         thinking={thinking}
         welcome={welcome}
         labels={{ you: labels.you, assistant: labels.assistant, thinking: labels.thinking }}
         renderAssistant={(turn) =>
-          turn.reply === null ? null : (
+          turn.reply === null ? null : isErrorEntry(turn.reply) ? (
+            <p className="dalila-chat-error" role="alert">
+              {labels.errors[turn.reply.error]}
+            </p>
+          ) : (
             <AssistantAnswer
               reply={turn.reply}
               labels={labels}
               hidden={hidden}
               pending={busy}
               action={action}
-              onChoice={setAsked}
+              onChoice={(label) => {
+                inFlight.current = true;
+                setAsked(label);
+              }}
             />
           )
         }
       />
-      {error !== null ? (
-        <p className="dalila-chat-error" role="alert">
-          {labels.errors[error]}
+      {atLimit ? (
+        <p className="dalila-chat-limit" role="status">
+          {labels.lengthLimit}
         </p>
       ) : null}
+      <div
+        className="dalila-chat-composer-wrap"
+        onInput={(e) => setAtLimit([...(e.target as HTMLTextAreaElement).value].length >= TEXT_MAX)}
+        onPaste={onPaste}
+      >
       <ChatComposer
         className="dalila-chat-composer"
         name="text"
@@ -329,13 +420,14 @@ export function DalilaAssistantChat({
             {labels.newConversation}
           </button>
         }
-        action={action}
+        action={submit}
         onSubmit={(text) => {
-          setError(null);
-          setAsked(text);
+          if (!inFlight.current) setAsked(text);
+          setAtLimit(false);
         }}
         composerRef={composer}
       />
+      </div>
     </section>
   );
 }
