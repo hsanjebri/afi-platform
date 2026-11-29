@@ -178,10 +178,16 @@ condition from one code table, `CLOSERS`:
 | `final_settlement_submission` | act | the lot's `payment_statement` final with `on >= started_on` |
 | `final_settlement_review` | act | the lot's `settlement_reviewed` with `on >= started_on` |
 
+- **As of.** Only entries with `on <= as_of` exist for the derivation, the same cutoff `build_record`
+  already applies (`contract_record.py:287`); supersession is then computed on that filtered set, as
+  `build_record` does. A trigger or closer dated after `as_of` is invisible, so a historical read shows the
+  deadline open (or overdue) as it was that day. The function applies the cutoff itself, so the alert path
+  gets it too.
 - **Root.** The root of a trigger entry is `resolve(of_entry)` when the entry is an `execution_event` with
-  an `of_entry`, otherwise the entry's own id. `resolve(id)` follows corrections (`superseded_by`) to the
-  current entry that replaced it. A closer matches when its resolved `of_entry` equals the deadline's root.
-  The earliest matching closer by `(on, id)` wins.
+  an `of_entry`, otherwise the entry's own id. `resolve(id)` (one helper, `resolve_entry_id`, added to
+  `contract_record.py` in U2 and reused here) follows corrections (`superseded_by`) to the current entry that
+  replaced it. A closer matches when its resolved `of_entry` equals the deadline's root. The earliest
+  matching closer by `(on, id)` wins.
 - **Fallback trigger.** If a root has no current `payment_order_received` event but has a `payment_ordered`
   event, the rules of `payment_order_received` start from the earliest `payment_ordered` with the flag
   `trigger_is_payment_order_date` (the art. 72 alert does the same with the submission date).
@@ -211,10 +217,28 @@ stored keys keep matching). `list_alerts` and `sync_alerts` both use one produce
 Execution alerts are produced whatever the lot status (a signed lot is exactly where they live).
 `legal_reference` is set only when the rule has both an article and a version (never today).
 `_resolution_note` answers execution milestones before the `signed` branch:
-"Échéance <label> respectée ou levée : alerte close."
+"Échéance <label> respectée ou levée : alerte close." `_message` looks labels up with
+`WHAT.get(milestone, milestone)` (today `WHAT[milestone]`, `service.py:593`), so a future catalogue rule
+without a label alerts with its rule id instead of raising `KeyError`. The stored-alert reader
+`_current_view` (`service.py:777-800`) keeps a stored legal reference only when `reading == "period"`
+(`:785`), which is right for the J120 legal rule but would drop a valid confirmed reference of the seven
+rules (they have no `reading`); for an execution milestone it accepts `reading in (None, "period")`, with
+the same active / article / version checks.
 
-**5. Labels** for the seven milestones in every table listed under Current state, French, Arabic and
-English, identical across tables (text in U5).
+`alert_key` is exported by `proc_contracts/contract.py` so that no consumer rebuilds it:
+`proc_assistant/tools.py:499` builds `f"{a.lot_id}:{a.milestone}"` today and would lose the stored id of
+execution alerts. The tender page keys alert rows by lot and milestone
+(`web/app/[locale]/(rassed)/rassed/ao/[n]/page.tsx:249`), a duplicate React key for two statements; it adds
+`trigger_entry` to the key.
+
+**5. Labels and the "à confirmer" qualification** for the seven milestones in every table listed under
+Current state, French, Arabic and English, identical across tables (text in U5a). Two outputs show an
+alert without its rule status today and would present an unconfirmed legal deadline unqualified: the
+morning briefing (`proc_assistant/morning_briefing.py:205-209` builds `BriefingAlert` without
+`rule_status`; `_alert_sentence` at `:87-107` names the milestone) and the reminder letter draft
+(`proc_drafts/service.py:238` `rule_kind` is the bare kind, rendered by `proc_drafts/documents.py:106-109`).
+Both append "à confirmer" when the alert's `rule_status` is `to_confirm`. This also qualifies the art. 72
+alert, which is equally unconfirmed.
 
 ### Rules this change guarantees (each has a test)
 
@@ -236,8 +260,18 @@ English, identical across tables (text in U5).
   only; its level is `internal`. Test: `test_record_levels.py` (existing parity) plus
   `test_deadline_has_no_amount_or_name` (field set assertion).
 - **R6 Stable alert identity.** Two deadlines of the same rule on one lot give two alerts with distinct keys;
-  keys of the five existing milestones are unchanged. Test:
-  `test_execution_alerts.py::test_two_statements_give_two_keys_and_old_keys_are_unchanged`.
+  keys of the five existing milestones are unchanged; every consumer gets the key from `contracts.alert_key`.
+  Tests: `test_execution_alerts.py::test_two_statements_give_two_keys_and_old_keys_are_unchanged`,
+  `proc_assistant/tests/test_execution_alert_labels.py::test_current_alerts_shows_the_stored_id_of_an_execution_alert`.
+- **R7 History.** A read at `as_of` ignores every entry dated after `as_of`. Test:
+  `test_execution_deadlines.py::test_historical_read_ignores_later_trigger_and_closer`.
+- **R8 One logical answer per statement.** Uniqueness of chain events is checked on the resolved root, so a
+  correction cannot open a second chain for the same statement. Test:
+  `test_record_execution_events.py::test_uniqueness_follows_corrections`.
+- **R9 Unconfirmed stays qualified everywhere.** Every output naming an execution alert (alert flags,
+  assistant line, morning briefing, reminder letter) says "à confirmer" while `rule_status` is `to_confirm`.
+  Tests: `test_execution_alert_labels.py::test_briefing_names_to_confirm`,
+  `proc_drafts/tests/test_reminder_to_confirm.py::test_reminder_letter_rule_kind_says_to_confirm`.
 
 ## Work units
 
@@ -268,8 +302,11 @@ not run the whole suite inside a unit). No unit installs anything.
 - **Depends on:** none
 - **Files:** `platform/modules/proc_contracts/contract.py`, `platform/modules/proc_contracts/contract_record.py`,
   `platform/modules/proc_contracts/adapters/sql.py`, `platform/modules/guards/levels.py`,
+  `platform/modules/proc_contracts/tests/test_record_levels.py`,
   `platform/modules/proc_contracts/tests/test_record_triggers.py`,
-  `platform/modules/proc_contracts/tests/test_record_execution_events.py` (new).
+  `platform/modules/proc_contracts/tests/test_record_execution_events.py` (new). Seven files, of which three
+  are one-line edits (`levels.py`, `test_record_levels.py`, `test_record_triggers.py`); kept in one unit
+  because they all change with the union.
 - **Change:**
   - `contract.py`: `ExecutionEventName = Literal[...]` (the nine names of the Approach table);
     `ExecutionEvent(_EntryBase)` with `kind: Literal["execution_event"] = "execution_event"`,
@@ -284,18 +321,23 @@ not run the whole suite inside a unit). No unit installs anything.
     `"payment_statements"` for every event except `delivery` (`"acceptances"`); add `execution_event` to
     `EXECUTION_KINDS` (rejected on an unsuccessful lot, flagged `before_signature`). Phase coverage
     (`:296-311`) must not count `execution_event` entries (an event never covers a phase on its own).
-    Validation, all raising `EntryRejected` with a French message and writing nothing: an event that needs
-    `of_entry` lacks it; an event that must not have one has it; `of_entry` is not a current entry of the
-    same lot or is not of an allowed kind/subkind (table in Approach); uniqueness per lot, corrections
-    excepted, of (`statement_accepted`, `of_entry`), (`payment_ordered`, `of_entry`),
-    (`payment_order_received`, `of_entry`), (`payment_made`, `of_entry`), and of `settlement_received` and
-    `settlement_reviewed`. `delivery`, `payment_refused` and `file_regularized` may repeat. Advisory flag
-    (nothing blocked) in `entry_flags`: `event_before_its_entry` when `on` is before the referenced entry's
-    `on` (same day is fine). `stage_of` is unchanged.
+    Add `resolve_entry_id(entries: list[RecordedEntry], entry_id: int) -> int`: follows the supersession map
+    (the one `current_entries` uses) to the current entry that replaced `entry_id`; returns `entry_id` when
+    it is current or unknown. Validation, all raising `EntryRejected` with a French message and writing
+    nothing: an event that needs `of_entry` lacks it; an event that must not have one has it; `of_entry` is
+    not a current entry of the same lot or is not of an allowed kind/subkind (table in Approach); uniqueness
+    per lot, corrections excepted, of (`statement_accepted`, root), (`payment_ordered`, root),
+    (`payment_order_received`, root), (`payment_made`, root), where root is
+    `resolve_entry_id(existing, of_entry)` for both the new and every existing event (R8), and of
+    `settlement_received` and `settlement_reviewed`. `delivery`, `payment_refused` and `file_regularized`
+    may repeat. Advisory flag (nothing blocked) in `entry_flags`: `event_before_its_entry` when `on` is
+    before the referenced entry's `on` (same day is fine). `stage_of` is unchanged.
   - `adapters/sql.py`: the row → entry mapping (`:220-240`) rebuilds `ExecutionEvent(**common,
     event=row["subkind"], of_entry=row["of_entry"])`; entry → row already writes `subkind` and `of_entry`.
     No migration (no CHECK constraint, `proc_contracts_0007_contract_record.py:30-38`).
   - `guards/levels.py:65-70`: add `"event"` to the `internal` names of `record_entry`.
+  - `test_record_levels.py:18`: `assert len(models) == 8` becomes `== 9` (the new model must still pass the
+    field-level loop below it).
   - `test_record_triggers.py`: replace any assertion that a final statement carries
     `provisional_statement_received` by `test_final_statement_has_no_trigger`; keep
     `test_every_trigger_exists_in_the_rule_catalogue`.
@@ -304,7 +346,11 @@ not run the whole suite inside a unit). No unit installs anything.
   `test_event_names_fit_the_subkind_column` (every name ≤ 24 characters);
   `test_payment_ordered_without_of_entry_is_rejected`; `test_delivery_with_of_entry_is_rejected`;
   `test_of_entry_on_another_lot_is_rejected`; `test_of_entry_of_wrong_kind_is_rejected` (a guarantee);
+  `test_of_entry_superseded_is_rejected`;
   `test_statement_accepted_on_an_advance_statement_is_rejected`; `test_second_payment_made_for_same_statement_is_rejected`;
+  `test_uniqueness_follows_corrections` (R8: accept statement S, correct S into S′, a second
+  `statement_accepted` on S′ is rejected; a correction of the first acceptance itself is accepted);
+  `test_resolve_entry_id_follows_two_corrections`;
   `test_two_refusals_for_same_statement_are_accepted`; `test_event_on_unsuccessful_lot_is_rejected`;
   `test_unconfirmed_event_is_rejected`; `test_future_event_is_rejected`;
   `test_event_before_its_entry_is_flagged_same_day_is_not`; `test_event_does_not_cover_a_phase`;
@@ -320,7 +366,8 @@ not run the whole suite inside a unit). No unit installs anything.
 ### U3: execution deadlines on the contract record
 
 - **Module:** `platform/modules/proc_contracts` (+ one line in `guards`)
-- **Depends on:** U1 (`rules_for_trigger`), U2 (`ExecutionEvent`, triggers, `contract.py`, `levels.py`)
+- **Depends on:** U1 (`rules_for_trigger`), U2 (`ExecutionEvent`, triggers, `resolve_entry_id`,
+  `contract.py`, `levels.py`)
 - **Files:** `platform/modules/proc_contracts/execution_deadlines.py` (new),
   `platform/modules/proc_contracts/contract.py`, `platform/modules/proc_contracts/contract_record.py`,
   `platform/modules/guards/levels.py`, `platform/modules/proc_contracts/tests/test_execution_deadlines.py` (new).
@@ -333,12 +380,14 @@ not run the whole suite inside a unit). No unit installs anything.
     `source: str`, `article: str | None`, `version: str | None`, `flags: list[str]`, `simulated: bool`.
     `ContractRecord` gains `deadlines: list[ExecutionDeadline] = []` (comment: computed on read, never stored).
   - `execution_deadlines.py`: `CLOSERS` table and `execution_deadlines(lot, entries, as_of, cat=None,
-    holidays=None) -> list[ExecutionDeadline]` exactly as Approach §3 (root, fallback, state, flags),
-    importing `proc_rules` only through `modules.proc_rules.contract`. Use `current_entries` and the
-    supersession map from `contract_record.py`; pass `cat` and `holidays` through to `rules_for_trigger`
-    and `deadline_for`. Sort by `(due is None, due, rule_id, trigger_entry)`.
-  - `contract_record.py`: `build_record` (`:284`) fills `deadlines=execution_deadlines(lot, all_entries, as_of)`.
-    Import the new module locally if a cycle appears (it imports helpers from `contract_record`).
+    holidays=None) -> list[ExecutionDeadline]` exactly as Approach §3 (as-of cutoff first, then
+    supersession, root, fallback, state, flags), importing `proc_rules` only through
+    `modules.proc_rules.contract`. Use `current_entries` and `resolve_entry_id` from `contract_record.py`;
+    pass `cat` and `holidays` through to `rules_for_trigger` and `deadline_for`. Sort by
+    `(due is None, due, rule_id, trigger_entry)`.
+  - `contract_record.py`: `build_record` (`:284`) fills `deadlines=execution_deadlines(lot, entries, as_of)`
+    with the already date-filtered `entries` of `:287` (the function filters again; both agree). Import the
+    new module locally if a cycle appears (it imports helpers from `contract_record`).
   - `guards/levels.py:81-85`: add `"deadlines"` to the `internal` names of `contract_record` (dates, ids and
     rule fields only).
 - **Tests:** `test_execution_deadlines.py`, pure calls on in-memory entries (build `RecordedEntry` values
@@ -346,10 +395,15 @@ not run the whole suite inside a unit). No unit installs anything.
   - `test_due_dates_match_deadline_for` (each of the seven rules, started on a fixed day);
   - `test_works_statement_8_days_boundary`: interim statement on D, `as_of = D+8` → `open`, `days_left 0`;
     `as_of = D+9` → `overdue`; `statement_accepted` on D+8 → `met`; on D+9 → `met_late`;
+  - `test_historical_read_ignores_later_trigger_and_closer` (R7: statement on D, acceptance on D+5; at
+    `as_of = D+3` the deadline is `open` with no closer and the `payment_order` deadline does not exist; a
+    statement dated D+4 does not appear at D+3);
   - `test_supplies_closed_by_acceptance_on_or_after_delivery` (acceptance the day before delivery does not
     close it; the same day does);
   - `test_payment_chain_statement_to_payment` (statement → accepted → ordered → order received → paid:
-    four deadlines, all `met`, roots equal to the statement id);
+    exactly three deadlines, `works_statement_acceptance`, `payment_order`, `payment_by_accountant`, all
+    `met`, all with `about_entry` equal to the statement id; no `trigger_is_payment_order_date` flag because
+    the receipt event exists);
   - `test_payment_order_received_falls_back_to_order_date_with_flag`;
   - `test_payment_order_flags_special_case_not_applied` (30 days, flag present);
   - `test_two_statements_have_independent_chains` (accepting statement 2 does not close statement 1);
@@ -368,7 +422,8 @@ not run the whole suite inside a unit). No unit installs anything.
   - `test_simulated_entry_marks_the_deadline_simulated`;
   - `test_deadline_has_no_amount_or_name` (R5: `ExecutionDeadline.model_fields` has no amount, bidder,
     note or recorded_by);
-  - `test_contract_record_carries_deadlines` (through `service.contract_record` on the in-memory repo).
+  - `test_contract_record_carries_deadlines` (through `service.contract_record` on the in-memory repo,
+    including a past `as_of`).
 - **Done when:** `cd platform && python -m pytest modules/proc_contracts modules/guards -q && lint-imports`.
 
 ### U4: execution alerts
@@ -380,15 +435,23 @@ not run the whole suite inside a unit). No unit installs anything.
   `platform/modules/proc_contracts/tests/test_execution_alerts.py` (new).
 - **Change:**
   - `contract.py`: `Alert` gains `trigger_entry: int | None = None` (the entry that started an execution
-    deadline); update the milestone comment (`:621`) and the `legal_reference` comment (`:632`).
-  - `service.py`: `WHAT` (`:570`) gains the seven rule ids with the French labels of U5;
-    `execution_alerts(lot, entries, as_of, policy) -> list[Alert]` per Approach §4 (message through
-    `_message`, flags = deadline flags + level flags, `audience = AUDIENCE[level]`, `legal_reference` only
-    when both article and version are set). One private producer `_alerts_for(repo, as_of, policy)` used by
-    `list_alerts` (`:650`, keep its filters and sort) and `sync_alerts` (`:704`), reading
-    `repo.list_entries()` once. `alert_key` (`:666`) appends `:e{trigger_entry}` only when set.
-    `_resolution_note` (`:676`) handles the seven milestones before the `signed` branch.
-    `lot_alerts` is unchanged.
+    deadline); update the milestone comment (`:621`), the `legal_reference` comment (`:632`) and the
+    `StoredAlert.alert_key` comment (`:659`). Export `def alert_key(alert: Alert) -> str` delegating to
+    `service.alert_key` (consumers must not rebuild keys).
+  - `service.py`:
+    - `WHAT` (`:570`) gains the seven rule ids with the French labels of U5a; `_message` (`:584-600`) uses
+      `WHAT.get(milestone, milestone)` in its three lookups.
+    - `execution_alerts(lot, entries, as_of, policy) -> list[Alert]` per Approach §4 (message through
+      `_message`, flags = deadline flags + level flags, `audience = AUDIENCE[level]`, `legal_reference` only
+      when both article and version are set, `trigger_entry` set).
+    - One private producer `_alerts_for(repo, as_of, policy)` used by `list_alerts` (`:650`, keep its
+      filters and sort) and `sync_alerts` (`:704`), reading `repo.list_entries()` once. `lot_alerts` is
+      unchanged.
+    - `alert_key` (`:666`) appends `:e{trigger_entry}` only when set.
+    - `_resolution_note` (`:676`) handles the seven milestones before the `signed` branch.
+    - `_current_view` (`:777-800`): for a stored alert whose milestone is one of the execution rule ids
+      (the `CLOSERS` keys), keep the legal reference when the state is active, article and version match and
+      `state.reading in (None, "period")`; the J120 branch keeps requiring `"period"`.
   - `notify.py:29-35`: add the seven French labels to `MILESTONE_FR`.
   - `README.md`: a short French section "Délais d'exécution (art. 101 à 104)": events, the closing table,
     `to_confirm` until confirmation, no route added.
@@ -397,22 +460,28 @@ not run the whole suite inside a unit). No unit installs anything.
   flag `to_confirm`, no `legal_reference`); `test_met_deadline_gives_no_alert`;
   `test_overdue_deadline_escalates_like_other_deadlines`; `test_window_alerts_only_until_due`;
   `test_two_statements_give_two_keys_and_old_keys_are_unchanged` (R6: a J120 alert key is still
-  `lot:j120`); `test_sync_raises_then_resolves_when_the_closing_event_is_recorded` (resolution note is the
-  execution one, not "Contrat signé"); `test_list_alerts_includes_execution_alerts_and_keeps_order`;
-  `test_alert_message_has_no_amount` ; `test_lot_alerts_unchanged_for_tender_milestones` (existing
-  `test_alerts.py` stays green untouched).
+  `lot:j120`; `contract.alert_key` equals `service.alert_key`); `test_sync_raises_then_resolves_when_the_closing_event_is_recorded`
+  (resolution note is the execution one, not "Contrat signé"); `test_list_alerts_includes_execution_alerts_and_keeps_order`;
+  `test_alert_message_has_no_amount`; `test_unlabelled_rule_alert_uses_rule_id` (a `cat` copy with an
+  extra rule on `delivery` whose window is open: the message contains the rule id, no `KeyError`);
+  `test_stored_execution_alert_keeps_a_confirmed_reference` (monkeypatch `rules.citation_state` /
+  `effective_status` to active, matching article and version, `reading=None`: `_current_view` keeps it;
+  with a mismatched version it drops it); `test_lot_alerts_unchanged_for_tender_milestones` (existing
+  `test_alerts.py` and `test_stored_alerts_citation.py` stay green untouched).
 - **Done when:** `cd platform && python -m pytest modules/proc_contracts -q && lint-imports`; then, still
-  module-level, `python -m pytest modules/insights modules/proc_drafts -q` (consumers of `list_alerts`).
+  module-level, `python -m pytest modules/insights -q` (consumer of `list_alerts`).
 
-### U5: milestone labels in proc_assistant and proc_drafts
+### U5a: labels and "à confirmer" in proc_drafts
 
-- **Module:** `platform/modules/proc_assistant`, `platform/modules/proc_drafts`
-- **Depends on:** none (label tables keyed by rule ids)
-- **Files:** `platform/modules/proc_assistant/labels.py`, `platform/modules/proc_assistant/tests/test_tools.py`,
-  `platform/modules/proc_drafts/synthesis.py`, `platform/modules/proc_drafts/service.py`.
-- **Change:** add the seven keys to `labels.MILESTONE` (`:52`, fr/ar/en), to `synthesis.MILESTONE_FR`
-  (`:45`, French identical to `labels.py`) and to `proc_drafts/service.py` `MILESTONE_LABEL` (`:214`, same
-  French). Update the pinned set in `test_tools.py:435` to the twelve keys. Labels:
+- **Module:** `platform/modules/proc_drafts`
+- **Depends on:** none (reads only existing `StoredAlert` fields)
+- **Files:** `platform/modules/proc_drafts/synthesis.py`, `platform/modules/proc_drafts/service.py`,
+  `platform/modules/proc_drafts/tests/test_reminder_to_confirm.py` (new).
+- **Change:** add the seven keys to `synthesis.MILESTONE_FR` (`:45`) and to `service.py` `MILESTONE_LABEL`
+  (`:214`), French text from the table below, identical to U5b. In `reminder_from_alert` (`:224-250`),
+  `"rule_kind"` becomes `RULE_KIND_LABEL[alert.kind] + ", à confirmer"` when `alert.rule_status ==
+  "to_confirm"` (unchanged otherwise, so the existing `"contractuel"` assertions at
+  `tests/test_service.py:20,201` and `tests/test_reset.py:32` still hold). Labels:
 
   | key | fr | ar | en |
   | --- | --- | --- | --- |
@@ -424,33 +493,68 @@ not run the whole suite inside a unit). No unit installs anything.
   | `final_settlement_submission` | établissement du décompte définitif (art. 104) | إعداد الكشف النهائي (الفصل 104) | drawing up the final settlement (art. 104) |
   | `final_settlement_review` | examen du décompte définitif par la commission (art. 104) | دراسة الكشف النهائي من قبل اللجنة (الفصل 104) | review of the final settlement by the commission (art. 104) |
 
-- **Tests:** existing `proc_assistant/tests/test_tools.py` (updated set), `proc_assistant/tests/test_labels_english.py`,
-  `platform/app/tests/test_dg_synthesis_parity.py` and `platform/app/tests/test_english_catalogues.py`
-  (unchanged files; they must stay green).
-- **Done when:** `cd platform && python -m pytest modules/proc_assistant modules/proc_drafts app/tests/test_dg_synthesis_parity.py app/tests/test_english_catalogues.py -q`.
+- **Tests:** `test_reminder_to_confirm.py`: `test_reminder_letter_rule_kind_says_to_confirm` (a stored
+  alert with `rule_status="to_confirm"`, `kind="legal"`, milestone `payment_order`, via the module's draft
+  store fake: `rule_kind` ends with "à confirmer", `milestone_label` is the French label);
+  `test_reminder_letter_of_an_active_rule_is_unqualified`.
+- **Done when:** `cd platform && python -m pytest modules/proc_drafts -q`. (`app/tests/test_dg_synthesis_parity.py`
+  goes green only once U5b lands; it is U5b's gate.)
 
-### U6: milestone labels on the alerts screen
+### U5b: labels, stored id and "à confirmer" in proc_assistant
+
+- **Module:** `platform/modules/proc_assistant`
+- **Depends on:** U4 (`contracts.alert_key`, `Alert.trigger_entry`), U5a (same French text, parity test)
+- **Files:** `platform/modules/proc_assistant/labels.py`, `platform/modules/proc_assistant/contract.py`,
+  `platform/modules/proc_assistant/morning_briefing.py`, `platform/modules/proc_assistant/tools.py`,
+  `platform/modules/proc_assistant/tests/test_tools.py`,
+  `platform/modules/proc_assistant/tests/test_execution_alert_labels.py` (new).
+- **Change:**
+  - `labels.py:52`: add the seven keys to `MILESTONE` (fr/ar/en from U5a's table).
+  - `contract.py:93-101`: `BriefingAlert` gains `rule_status: Literal["active", "to_confirm", "inactive"] =
+    "active"`.
+  - `morning_briefing.py`: `_alert_of` (`:205-209`) passes `rule_status=alert.rule_status`;
+    `_alert_sentence` (`:98-102`) appends " (à confirmer)" to the milestone display when
+    `alert.rule_status == "to_confirm"`.
+  - `tools.py:499`: `stored.get(contracts.alert_key(a))` instead of rebuilding `f"{a.lot_id}:{a.milestone}"`
+    (`contracts` is already the proc_contracts contract there).
+  - `tests/test_tools.py:435`: the pinned set becomes the twelve keys.
+- **Tests:** `test_execution_alert_labels.py`: `test_current_alerts_shows_the_stored_id_of_an_execution_alert`
+  (R6: monkeypatch `contracts.list_alerts` / `list_stored_alerts` with an execution alert whose key has the
+  `:e<id>` suffix; the line carries "alerte <id>"); `test_briefing_names_to_confirm` (R9: a raised change
+  with `rule_status="to_confirm"` gives a sentence containing "(à confirmer)"; an active J120 change does
+  not); `test_alert_line_labels_execution_milestone_in_three_languages`. Existing
+  `tests/test_morning_briefing_*.py`, `tests/test_labels_english.py`, `app/tests/test_dg_synthesis_parity.py`
+  and `app/tests/test_english_catalogues.py` stay green unchanged.
+- **Done when:** `cd platform && python -m pytest modules/proc_assistant app/tests/test_dg_synthesis_parity.py app/tests/test_english_catalogues.py -q && lint-imports`.
+
+### U6: milestone labels and row keys on the web
 
 - **Module:** `web/`
 - **Depends on:** none
-- **Files:** `web/messages/fr.json`, `web/messages/ar.json`, `web/tests/execution-milestones.test.ts` (new).
+- **Files:** `web/messages/fr.json`, `web/messages/ar.json`, `web/lib/dashboard.ts`,
+  `web/app/[locale]/(rassed)/rassed/ao/[n]/page.tsx`, `web/tests/execution-milestones.test.ts` (new).
 - **Change:** add `milestone.<key>` for the seven keys (next to `fr.json:186-191`), French and Arabic text
-  from U5. No component change: `alerts/page.tsx:63` already resolves `milestone.<key>`.
+  from U5a. `web/lib/dashboard.ts:47` `Alert` type gains `trigger_entry?: number | null`. The tender page
+  row key (`ao/[n]/page.tsx:249`) becomes `` `${a.lot_id}-${a.milestone}-${a.trigger_entry ?? ""}` ``. No
+  other component change: `alerts/page.tsx` keys rows by stored id (`:123`) and resolves `milestone.<key>`
+  (`:63`).
 - **Tests:** `execution-milestones.test.ts`: both catalogues define the seven keys, non-empty, Arabic in
   Arabic script (follow `web/tests/i18n.test.ts`).
-- **Done when:** `cd web && npx vitest run tests/execution-milestones.test.ts tests/i18n.test.ts` is green.
+- **Done when:** `cd web && npx vitest run tests/execution-milestones.test.ts tests/i18n.test.ts` is green
+  and `npx tsc --noEmit` passes.
 
 ## Dispatch waves
 
 | Wave | Units | Why these can run together |
 | --- | --- | --- |
-| 1 | U1, U2, U5, U6 | No dependency; files disjoint (proc_rules / proc_contracts+guards / proc_assistant+proc_drafts / web) |
-| 2 | U3 | Needs U1's `rules_for_trigger` and U2's entry kind; edits `contract.py`, `contract_record.py`, `levels.py` after U2 |
+| 1 | U1, U2, U5a, U6 | No dependency; files disjoint (proc_rules / proc_contracts+guards / proc_drafts / web) |
+| 2 | U3 | Needs U1's `rules_for_trigger` and U2's entry kind and `resolve_entry_id`; edits `contract.py`, `contract_record.py`, `levels.py` after U2 |
 | 3 | U4 | Needs U3's deadlines; edits `contract.py` and `service.py` after U3 |
+| 4 | U5b | Needs U4's exported `alert_key` and `Alert.trigger_entry`, and U5a's French labels for the parity test |
 
 ## Test strategy
 
-The spec is the two tables of the Approach (events and closers) plus rules R1 to R6; tests assert those,
+The spec is the two tables of the Approach (events and closers) plus rules R1 to R9; tests assert those,
 with boundaries at the due day (day 0 / due / due+1, met on due / due+1) for the 8, 15, 20, 30 and 90 day
 rules. Every due date is checked against `deadline_for` rather than restated, and `deadline_for` itself is
 already pinned by `proc_rules/tests/test_deadlines.py:105-111`. No test needs AFI's data: all use the
@@ -465,7 +569,9 @@ gate once at the end. The 5% penalty cap is not touched.
   (met), one day late (met_late).
 - Two interim statements: two independent chains, two alerts with distinct keys.
 - A statement corrected after events were recorded on it: events follow the correction; the old statement
-  starts nothing.
+  starts nothing; a second acceptance against the replacement is rejected (R8).
+- A historical read (`as_of` in the past): triggers and closers dated later are invisible (R7). A
+  correction whose `on` is not after `as_of` does apply to that read, as everywhere else in `build_record`.
 - A closer dated before its trigger: still closes, flagged `answered_before_trigger`.
 - `payment_ordered` without `payment_order_received`: payment-by-accountant counted from the order date,
   flagged.
@@ -476,7 +582,8 @@ gate once at the end. The 5% penalty cap is not touched.
 - An entry labelled "simulé": its deadlines carry `simulated=True` and `simulated_entry`.
 - The lot disappears from an import (entries kept without a foreign key, #56 D5): no lot, no alert.
 - An execution event on an unsuccessful lot: rejected (existing R5 of #56).
-- A future rule with one of these triggers and no closer: shown as a window, never escalated.
+- A future rule with one of these triggers and no closer: shown as a window, never escalated; its alert
+  message falls back to the rule id.
 
 ## Project rules
 
@@ -512,12 +619,16 @@ gate once at the end. The 5% penalty cap is not touched.
 - **Alerts** (new milestones, new optional `Alert.trigger_entry`, key suffix): consumers of `list_alerts`
   and stored alerts: `insights/dashboard_context.py:148` and `dashboard_timeline.py:86-93` (counts grow when
   execution alerts exist; synthetic test data has no record entries, so pinned counts do not move),
-  `platform/app/worker.py:205-222` (`daily_alerts`), `proc_assistant/tools.py:477-499`,
-  `proc_assistant/morning_briefing.py:83-102`, `proc_drafts/service.py:217-248` (reminder letter drafts:
-  a draft for a person to review, labelled by U5), `proc_drafts/synthesis.py:151`, `proc_contracts/notify.py:80`,
-  `GET /alerts`, `GET /tenders/{n}/alerts`, `GET /alerts/stored` (`http.py:98-160`), web alerts page
-  (`alerts/page.tsx:63`). `web/lib/alerts.ts` types `milestone: string`, so the extra JSON field is
-  harmless. `insights` watchlist milestones (`insights/contract.py:38`) are computed from opening dates and
+  `platform/app/worker.py:205-222` (`daily_alerts`), `proc_assistant/tools.py:477-499` (stored-id lookup
+  moved to `contracts.alert_key`, U5b), `proc_assistant/morning_briefing.py:87-107,205-209` (qualified "à
+  confirmer", U5b), `proc_drafts/service.py:224-250` and `proc_drafts/documents.py:106-109` (reminder letter
+  draft for a person to review, labelled and qualified by U5a), `proc_drafts/synthesis.py:151`,
+  `proc_contracts/notify.py:80`, `GET /alerts`, `GET /tenders/{n}/alerts`, `GET /alerts/stored`
+  (`http.py:98-160`; stored view `_current_view` keeps confirmed references, U4), web alerts page
+  (`alerts/page.tsx:63,123`, keyed by stored id) and tender page (`ao/[n]/page.tsx:249`, row key gains
+  `trigger_entry`, U6). `web/lib/alerts.ts:37` and `web/lib/dashboard.ts:47` type `milestone: string`.
+  The art. 72 alert also gains "à confirmer" in the briefing and the reminder letter, which is correct
+  (it is equally unconfirmed). `insights` watchlist milestones (`insights/contract.py:38`) are computed from opening dates and
   are unaffected.
 - **Schema:** no migration. `subkind` String(24) holds the event names (test in U2); alert keys stay well
   under `alert_key` String(64).
@@ -549,8 +660,9 @@ No `BLOCKING` question: the plan can be built without the decree text, and every
   existing rows keep their stored column value.
 - Coordination: other open PRs often edit `platform/app/tests/test_access.py`, `.env.example` and
   `README.md`; this plan touches none of them. It does edit `guards/levels.py`, `proc_assistant/labels.py`,
-  `proc_drafts/synthesis.py` and `web/messages/{fr,ar}.json`, which other features may also edit: expect
-  small rebase conflicts there.
+  `proc_assistant/morning_briefing.py`, `proc_assistant/tools.py`, `proc_drafts/synthesis.py`,
+  `proc_drafts/service.py`, `web/lib/dashboard.ts`, the tender page and `web/messages/{fr,ar}.json`, which
+  other features may also edit: expect small rebase conflicts there.
 - Open blocker issues: none (#56, #46, #73 and #79 are closed).
 
 ## Verification
@@ -579,8 +691,41 @@ No `BLOCKING` question: the plan can be built without the decree text, and every
 Filled in by the planner after the Codex audit and red team (`gpt-6.1-sol`, effort `max`), before anything
 is built.
 
-- **Audit verdict:** pending
-- **Red team verdict:** pending
-- **Raised and fixed:** pending
-- **Raised and rejected:** pending
-- **Could not be checked:** pending
+Round 1 (the only round: both verdicts were SOUND WITH FIXES). Every finding was checked against the code
+before acting; all seven distinct findings were real.
+
+- **Audit verdict:** SOUND WITH FIXES
+- **Red team verdict:** SOUND WITH FIXES
+- **Raised and fixed:**
+  - *`test_record_levels.py:18` pins eight entry models* (audit and red team): U2 now lists that test and
+    changes it to nine. U2 has seven files, three of them one-line edits; kept whole because all change
+    with the union.
+  - *Historical reads would see later facts* (audit and red team): Approach §3 now has an as-of cutoff
+    (`on <= as_of`, then supersession, as `build_record:287` does), applied inside the function so the alert
+    path gets it too; `build_record` passes its filtered entries. New rule R7 and
+    `test_historical_read_ignores_later_trigger_and_closer`.
+  - *Uniqueness on the raw `of_entry` can be bypassed by a correction* (red team): uniqueness is now checked
+    on the resolved root through `resolve_entry_id` (U2, reused by U3). New rule R8 and
+    `test_uniqueness_follows_corrections`; also `test_of_entry_superseded_is_rejected`.
+  - *Alert identity consumers* (audit and red team): `alert_key` is exported by the proc_contracts contract
+    (U4); `proc_assistant/tools.py:499` uses it (U5b); the tender page's React key adds `trigger_entry` and
+    the TS `Alert` type gains the optional field (U6).
+  - *"À confirmer" lost downstream* (audit and red team): `BriefingAlert` gains `rule_status` and the
+    briefing sentence qualifies the milestone (U5b); the reminder letter's `rule_kind` adds ", à confirmer"
+    (U5a). New rule R9 with a test in each module.
+  - *Stored view drops a confirmed reference* (audit): `_current_view` accepts `reading in (None, "period")`
+    for execution milestones (U4), with `test_stored_execution_alert_keeps_a_confirmed_reference`.
+  - *`WHAT[milestone]` raises for an unlabelled future rule* (audit): `_message` uses `.get` (U4), with
+    `test_unlabelled_rule_alert_uses_rule_id`.
+  - *Payment-chain test expected four deadlines* (audit): corrected to three
+    (`works_statement_acceptance`, `payment_order`, `payment_by_accountant`), no fallback flag.
+  - Units and waves re-derived: the old U5 split into U5a (proc_drafts, wave 1) and U5b (proc_assistant,
+    wave 4, after U4's `alert_key` and U5a's labels); U6 gains `web/lib/dashboard.ts` and the tender page.
+- **Raised and rejected:**
+  - Partly, red team: "later corrections can likewise replace the historical trigger". A correction dated
+    on or before `as_of` applies to that read; this is the existing semantics of `build_record` (entries
+    filtered by their fact date `on`, not by when they were recorded) and is kept for consistency. A
+    recorded-at cutoff would be a change to #56's read model, out of scope. Recorded under Edge cases.
+- **Could not be checked:** neither run could execute pytest, lint-imports or the web tests (no
+  environment), nor PostgreSQL; the legal readings stay unverified because the decree text is absent, and
+  remain `to_confirm` on every output.
