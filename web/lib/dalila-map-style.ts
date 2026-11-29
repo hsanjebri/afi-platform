@@ -64,8 +64,8 @@ function escapeHtml(text: string): string {
 
 /** The basemap from the environment: https URL with {z}, {x}, {y}, and an attribution of 1 to 300 characters (returned as HTML-escaped plain text). */
 export function parseBasemap(env: Record<string, string | undefined>): BasemapConfig | null {
-  const url = (env.DALILA_MAP_BASEMAP_URL ?? "").trim();
-  const attribution = (env.DALILA_MAP_BASEMAP_ATTRIBUTION ?? "").trim();
+  const url = (env.DALILA_MAP_BASEMAP_URL ?? env.MAP_BASEMAP_URL ?? "").trim();
+  const attribution = (env.DALILA_MAP_BASEMAP_ATTRIBUTION ?? env.MAP_BASEMAP_ATTRIBUTION ?? "").trim();
   if (!url || attribution.length < 1 || attribution.length > 300) return null;
   if (!["{z}", "{x}", "{y}"].every((p) => url.includes(p))) return null;
   let parsed: URL;

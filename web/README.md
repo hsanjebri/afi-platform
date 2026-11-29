@@ -71,7 +71,7 @@ sans requête vers un tiers. Deux variables, vides par défaut, activent un fond
 - `DALILA_MAP_BASEMAP_ATTRIBUTION` : mention d’attribution, obligatoire avec un fond.
 
 En local, les mettre dans `web/.env.local` (modèle : `.env.example`). Avec Docker Compose, les exporter ou les
-mettre dans le `.env` racine : le service `web` les reçoit (`${DALILA_MAP_BASEMAP_URL:-}`, vide par défaut).
+mettre dans le `.env` racine sous les noms `MAP_BASEMAP_URL` et `MAP_BASEMAP_ATTRIBUTION` : le service `web` les reçoit (`${MAP_BASEMAP_URL:-}`, vide par défaut ; le fichier compose principal ne nomme jamais Dalila).
 
 L’interface existe en cinq langues (fr, ar en RTL, en, de, tr). Quand un catalogue est partiel, les textes
 manquants retombent sur le français.
