@@ -1,16 +1,17 @@
 import contextvars
 
 from kernel.telemetry import current_request_id, request_scope
+from kernel.telemetry.tracing import get_state
 from kernel.telemetry.testing import captured_telemetry
 from modules.agent.isolation import run_isolated
 from opentelemetry import trace
 
 
 def test_request_id_and_trace_reach_graph_nodes():
-    tracer = trace.get_tracer("test")
     with captured_telemetry():
-        with request_scope() as request_id, tracer.start_as_current_span("outer") as outer:
+        with request_scope() as request_id, get_state().tracer.start_as_current_span("outer") as outer:
             outer_ctx = outer.get_span_context()
+            assert outer_ctx.is_valid and outer_ctx.trace_id != 0 and outer_ctx.span_id != 0
 
             def node() -> tuple[str | None, int, int]:
                 inner = trace.get_current_span().get_span_context()

@@ -6,6 +6,7 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import IO
 
 from kernel.telemetry.context import current_ids, current_request_id
@@ -17,9 +18,21 @@ _UVICORN = ("uvicorn", "uvicorn.error", "uvicorn.access")
 _service: str | None = None
 
 
+def _module_names() -> frozenset[str]:
+    root = Path(__file__).resolve().parents[2] / "modules"
+    try:
+        return frozenset(p.name for p in root.iterdir() if p.is_dir() and not p.name.startswith(("_", ".")))
+    except OSError:
+        return frozenset()
+
+
+_MODULE_NAMES = _module_names()  # read once, never per record
+
+
 def _is_platform(name: str) -> bool:
     """Platform loggers (constant templates, checked by a test) may print their template."""
-    return name.split(".", 1)[0] in ("afi", *_PLATFORM_ROOTS)
+    first = name.split(".", 1)[0]
+    return first in _OWN_LOGGERS or first in _MODULE_NAMES
 
 
 def _module_of(name: str) -> str:

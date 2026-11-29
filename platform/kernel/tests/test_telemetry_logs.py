@@ -220,3 +220,20 @@ def test_configure_logging_is_idempotent():
     assert not [h for h in logging.getLogger("afi").handlers if getattr(h, "_afi_telemetry", False)]
     logging.getLogger("app.bus").info("once")
     assert len(_lines(buf)) == 1
+
+
+def test_module_package_logger_without_prefix_keeps_template():
+    buf = _setup()
+    logging.getLogger("dalila_conversation").warning("turn refused code=%s", SENTINEL)
+    logging.getLogger("some_vendor_lib").warning("turn refused code=%s", SENTINEL)
+    first, second = _lines(buf)
+    assert first["message"] == "turn refused code=%s"
+    assert first["module"] == "dalila_conversation"
+    assert second["message"] is None
+    assert SENTINEL not in buf.getvalue()
+
+
+def test_module_directories_are_read_once():
+    assert "dalila_conversation" in logs_module._MODULE_NAMES
+    assert "proc_assistant" in logs_module._MODULE_NAMES
+    assert isinstance(logs_module._MODULE_NAMES, frozenset)

@@ -25,6 +25,9 @@ from kernel.telemetry.logs import configure_logging
 SERVICE_PATTERN = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 NAME_PATTERN = re.compile(r"^[a-z_][a-z0-9_]{0,63}$")
 TASK_PATTERN = re.compile(r"^[A-Za-z0-9_.-]{1,100}$")
+SAFE_TEXT_PATTERN = re.compile(r"^[A-Za-z0-9_.:/{}\- ]{1,200}$")
+REQUEST_ID_PATTERN = re.compile(r"^[0-9a-f]{32}$")
+ERROR_TYPE_PATTERN = re.compile(r"^[A-Za-z0-9_.<>]{1,200}$")
 METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"})
 OUTCOMES = frozenset({"ok", "error", "cancelled"})
 BUCKETS = (1, 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 30000)
@@ -203,6 +206,23 @@ def _bounded_value(key: str, value: object) -> object:
     return "invalid"
 
 
+def span_value(key: str, value: object) -> object | None:
+    """The bounded value a span attribute may carry, or None when the caller passed a non-scalar."""
+    if not isinstance(value, (str, int, float, bool)):
+        return None
+    if key in ("afi.module", "afi.operation", "afi.outcome", "http.request.method"):
+        return _bounded_value(key, value)
+    if key == "http.response.status_code":
+        return value if isinstance(value, int) and not isinstance(value, bool) and 100 <= value <= 599 else 0
+    if key in ("afi.task", "afi.event", "http.route"):
+        return value if isinstance(value, str) and SAFE_TEXT_PATTERN.match(value) else "invalid"
+    if key == "afi.request_id":
+        return value if isinstance(value, str) and REQUEST_ID_PATTERN.match(value) else "invalid"
+    if key == "error.type":
+        return value if isinstance(value, str) and ERROR_TYPE_PATTERN.match(value) else "invalid"
+    return "invalid"
+
+
 def record_measure(family: str, duration_ms: float, attributes: Mapping[str, object] | None = None) -> None:
     """Count one call and record its duration; keeps the family's keys with bounded values. Never raises."""
     try:
@@ -227,9 +247,10 @@ class SpanHandle:
     def set(self, key: str, value: object) -> None:
         if self._span is None or key not in SPAN_ATTRIBUTE_ALLOWLIST:
             return
-        if isinstance(value, (str, int, float, bool)):
+        bounded = span_value(key, value)
+        if bounded is not None:
             try:
-                self._span.set_attribute(key, value)
+                self._span.set_attribute(key, bounded)  # type: ignore[arg-type]
             except Exception:
                 pass
 
@@ -269,8 +290,8 @@ def operation_span(name: str, *, kind: SpanKind = SpanKind.INTERNAL,
     span: Span | None = None
     try:
         allowed = {
-            k: v for k, v in (attributes or {}).items()
-            if k in SPAN_ATTRIBUTE_ALLOWLIST and isinstance(v, (str, int, float, bool))
+            k: b for k, v in (attributes or {}).items()
+            if k in SPAN_ATTRIBUTE_ALLOWLIST and (b := span_value(k, v)) is not None
         }
         manager = _STATE.tracer.start_as_current_span(
             name, kind=kind, attributes=allowed, record_exception=False, set_status_on_exception=False

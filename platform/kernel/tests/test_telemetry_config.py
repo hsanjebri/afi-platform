@@ -252,3 +252,30 @@ def test_logs_carry_trace_id_of_current_span():
     assert len(lines) == 1
     assert ids[0] is not None
     assert (lines[0]["trace_id"], lines[0]["span_id"]) == ids
+
+
+def test_span_values_are_bounded_even_from_a_careless_caller():
+    raw = "SENTINEL 7f3a: user@example.test, x=1!"
+    with captured_telemetry() as cap:
+        with telemetry.operation_span(
+            "http", attributes={"afi.event": raw, "http.route": raw, "afi.request_id": raw}
+        ) as span:
+            span.set("afi.task", raw)
+            span.set("http.response.status_code", 99999)
+        with telemetry.operation_span("long", attributes={"http.route": "/" + "a" * 250}):
+            pass
+        with telemetry.operation_span("good", attributes={
+            "afi.event": "tender created", "http.route": "/tenders/{tender_id}", "afi.request_id": "a" * 32,
+        }):
+            pass
+        spans = cap.spans()
+        text = " ".join(text_of_span(s) for s in spans)
+    bad = dict(spans[0].attributes)
+    assert bad["afi.event"] == bad["http.route"] == bad["afi.request_id"] == bad["afi.task"] == "invalid"
+    assert bad["http.response.status_code"] == 0
+    assert "SENTINEL" not in text and "user@example.test" not in text
+    assert dict(spans[1].attributes)["http.route"] == "invalid"
+    assert dict(spans[2].attributes) == {
+        "afi.event": "tender created", "http.route": "/tenders/{tender_id}",
+        "afi.request_id": "a" * 32, "afi.outcome": "ok",
+    }
