@@ -95,6 +95,15 @@ def _guarded(op: str, work: Callable[[], _T]) -> _T:
     return result  # type: ignore[return-value]
 
 
+def value_matchable(value: str) -> bool:
+    """Whether a known value is long enough (after normalisation) for `redact` and `scan` to match it.
+
+    `detectors` skips a known value whose skeleton is shorter than 2 characters; a caller that must not
+    store text containing such a value uses this to learn that, because the skip is silent."""
+    from modules.guards.text import skeleton
+    return len(skeleton(value).text) >= 2
+
+
 def label_document(document_type: str) -> DataLevel:
     return _guarded("label_document", lambda: levels.label_document(document_type))
 
