@@ -2,7 +2,8 @@
 from collections.abc import Iterable
 
 from modules.proc_contracts.contract import (
-    AlertHistoryEntry, PlanItem, PlanLinkDecision, RecordedEvent, StoredAlert, TenderLocation, TenderLot,
+    AlertHistoryEntry, Bid, CommitteeSession, PhaseRejected, PlanItem, PlanLinkDecision, RecordedEvent, StoredAlert,
+    TenderLocation, TenderLot,
 )
 
 
@@ -15,6 +16,8 @@ class InMemoryRepository:
         self.history: list[AlertHistoryEntry] = []
         self.locations: list[TenderLocation] = []
         self.plan_links: list[PlanLinkDecision] = []
+        self.bids: list[Bid] = []
+        self.sessions: list[CommitteeSession] = []
 
     def list_lots(self) -> list[TenderLot]:
         return list(self.lots.values())
@@ -96,3 +99,22 @@ class InMemoryRepository:
         saved = decision.model_copy(update={"id": len(self.plan_links) + 1})
         self.plan_links.append(saved)
         return saved
+
+    # ---- bids and committee sessions (#68): append-only, kept by a re-import ----
+    def add_bid(self, bid: Bid) -> Bid:
+        saved = bid.model_copy(update={"id": len(self.bids) + 1})
+        self.bids.append(saved)
+        return saved
+
+    def list_bids(self, lot_id: str) -> list[Bid]:
+        return [b for b in self.bids if b.lot_id == lot_id]
+
+    def add_committee_session(self, session: CommitteeSession) -> CommitteeSession:
+        if any((s.body, s.number) == (session.body, session.number) for s in self.sessions):
+            raise PhaseRejected(f"la séance {session.number} de cet organe est déjà enregistrée")  # the unique index
+        saved = session.model_copy(update={"id": len(self.sessions) + 1})
+        self.sessions.append(saved)
+        return saved
+
+    def list_committee_sessions(self, lot_id: str | None = None) -> list[CommitteeSession]:
+        return [s for s in self.sessions if lot_id is None or lot_id in s.lot_ids]
