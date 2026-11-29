@@ -1,14 +1,17 @@
 """proc_contracts implementation: store choice, life-cycle events, alerts."""
 from datetime import UTC, date, datetime, time
+from decimal import Decimal
 from typing import Protocol
 
 from kernel.config import get_settings
 from kernel.events import Event, bus
 from kernel.health import ModuleHealth
 from modules.proc_contracts.contract import (
-    EVENT_ORDER, SCHEMA, SEVERITY, STEPS, Alert, AlertChange, AlertHistoryEntry, AlertLevel, AlertNotFound, AlertRejected, AlertStatus,
-    AlertSyncReport, AuditRepairReport, EventRejected, LegalReference, LifecycleEvent, LocationChange, LocationRejected,
-    LocationStatus, PlanItem, PlanLinkChange, PlanLinkDecision, PlanLinkRejected, PlanMatch, PlanMatchReport,
+    EVENT_ORDER, SCHEMA, SEVERITY, STEPS, Alert, AlertChange, AlertHistoryEntry, AlertLevel, AlertNotFound,
+    AlertRejected, AlertStatus, AlertSyncReport, AuditRepairReport, Bid, BidRecord, CommitteeSession,
+    CommitteeSessionRecord, ContractRecord, EntryRejected, EventRejected, LegalReference, LifecycleEvent,
+    LocationChange, LocationRejected, LocationStatus, PhaseRejected, PlanItem, PlanLine, PlanLineCheck,
+    PlanLinkChange, PlanLinkDecision, PlanLinkRejected, PlanMatch, PlanMatchReport, RecordEntry, RecordedEntry,
     RecordedEvent, StepGap, UnmatchedPlanLine, ReplaceReport, StepConflict, StoredAlert, TenderLocation, TenderLot,
     TenderStatus,
 )
@@ -16,6 +19,7 @@ from modules.audit import contract as audit
 from modules.audit.contract import ActorKind
 from modules.identity.contract import SessionRef
 from modules.proc_contracts import audit_trail
+from modules.proc_contracts import contract_record as cr
 from modules.proc_contracts import plan_matching as pm
 from modules.proc_contracts.locations import locate, normalise_field
 from modules.proc_rules import contract as rules
@@ -39,6 +43,12 @@ class Repository(Protocol):
     def add_location(self, location: TenderLocation) -> TenderLocation: ...
     def list_plan_links(self) -> list[PlanLinkDecision]: ...
     def add_plan_link(self, decision: PlanLinkDecision) -> PlanLinkDecision: ...
+    def add_bid(self, bid: Bid) -> Bid: ...
+    def list_bids(self, lot_id: str) -> list[Bid]: ...
+    def add_committee_session(self, session: CommitteeSession) -> CommitteeSession: ...
+    def list_committee_sessions(self, lot_id: str | None = None) -> list[CommitteeSession]: ...
+    def list_entries(self, lot_id: str | None = None) -> list[RecordedEntry]: ...
+    def add_entry(self, entry: RecordedEntry) -> RecordedEntry: ...
 
 
 def repository() -> Repository:
@@ -57,8 +67,10 @@ def replace_all(lots: list[TenderLot], plan: list[PlanItem], repo: Repository | 
         repo = SqlRepository()
     merged, reapplied, conflicts, orphans = reapply_recorded_steps(
         lots, repo.list_events(), as_of or get_settings().today())
-    counts = repo.replace_all(merged, plan)
-    return ReplaceReport(**counts, reapplied_steps=reapplied, conflicts=conflicts, orphan_events=orphans)
+    orphan_entries = sorted({e.entry.lot_id for e in repo.list_entries()} - {t.id for t in lots})
+    counts = repo.replace_all(merged, plan)         # never touches the events or the record entries
+    return ReplaceReport(**counts, reapplied_steps=reapplied, conflicts=conflicts, orphan_events=orphans,
+                         orphan_entries=orphan_entries)
 
 
 def reapply_recorded_steps(lots: list[TenderLot], events: list[RecordedEvent], as_of: date
@@ -237,12 +249,119 @@ def record_event(event: LifecycleEvent, as_of: date | None = None,
     saved = repo.apply_event(new, record)       # ReadOnlyStore on the JSON store
     bus.publish(Event("proc_contracts.step_recorded",
                       saved.model_dump(mode="json") | _session_keys(session, actor_kind), "proc_contracts"))
-    repair_audit_trail(repo, alert_ids=[], event_ids=[saved.id])
+    repair_audit_trail(repo, alert_ids=[], event_ids=[saved.id], entry_ids=[])
     return saved
 
 
 def list_events(lot_id: str | None = None, repo: Repository | None = None) -> list[RecordedEvent]:
     return (repo or repository()).list_events(lot_id)
+
+
+# ---- bids and committee sessions (#68) ---------------------------------------------
+def _check_phase_request(confirmed: bool, recorded_by: str, on: date, as_of: date, what: str) -> str:
+    """Checks that need no data: run before touching the store. Returns the stripped name of the person."""
+    if not confirmed:
+        raise PhaseRejected("confirmation humaine requise (BF18) : confirmed doit valoir true")
+    who = recorded_by.strip()
+    if not who:
+        raise PhaseRejected("recorded_by est obligatoire : qui confirme cet enregistrement ?")
+    if on > as_of:
+        raise PhaseRejected(f"date future ({on}) : la {what} ne peut pas être dans le futur")
+    return who
+
+
+def _known_lots(repo: Repository) -> dict[str, TenderLot]:
+    return {t.id: t for t in repo.list_lots()}
+
+
+def record_bid(record: BidRecord, as_of: date | None = None, repo: Repository | None = None, *,
+               session: SessionRef | None = None, actor_kind: ActorKind = "user",
+               now: datetime | None = None) -> Bid:
+    """Human action (BF18): stores one offer, then writes an audit entry that holds no offer data."""
+    as_of = as_of or get_settings().today()
+    who = _check_phase_request(record.confirmed, record.recorded_by, record.received_on, as_of, "date de réception")
+    repo = repo or repository()
+    lot = _known_lots(repo).get(record.lot_id)
+    if lot is None:
+        raise PhaseRejected(f"lot inconnu : {record.lot_id}")
+    if lot.opening is None:
+        raise PhaseRejected(f"la date d'ouverture de {lot.id} n'est pas enregistrée : "
+                            "une offre se reçoit avant l'ouverture des plis")
+    if record.received_on > lot.opening.date():
+        raise PhaseRejected(f"offre reçue le {record.received_on}, après l'ouverture du {lot.opening.date()}")
+    row = Bid(lot_id=lot.id, bidder_ref=record.bidder_ref, received_on=record.received_on,
+              amount_tnd=record.amount_tnd, recorded_by=who, recorded_at=now or datetime.now(UTC),
+              note=(record.note or "").strip() or None)
+    saved = repo.add_bid(row)                       # ReadOnlyStore on the JSON store
+    audit_trail.write(audit_trail.bid_event(saved, actor_kind))
+    return saved
+
+
+def list_bids(lot_id: str, repo: Repository | None = None) -> list[Bid]:
+    return sorted((repo or repository()).list_bids(lot_id), key=lambda b: b.id or 0)
+
+
+def record_committee_session(record: CommitteeSessionRecord, as_of: date | None = None,
+                             repo: Repository | None = None, *, session: SessionRef | None = None,
+                             actor_kind: ActorKind = "user", now: datetime | None = None) -> CommitteeSession:
+    """Human action (BF18): stores one committee session, then writes its audit entry."""
+    as_of = as_of or get_settings().today()
+    who = _check_phase_request(record.confirmed, record.recorded_by, record.held_on, as_of, "date de la séance")
+    repo = repo or repository()
+    known = _known_lots(repo)
+    unknown = [i for i in record.lot_ids if i not in known]
+    if unknown:
+        raise PhaseRejected("lot inconnu : " + ", ".join(unknown))
+    if any((s.body, s.number) == (record.body, record.number) for s in repo.list_committee_sessions()):
+        raise PhaseRejected(f"la séance {record.number} de cet organe est déjà enregistrée")
+    row = CommitteeSession(body=record.body, number=record.number, held_on=record.held_on,
+                           lot_ids=list(record.lot_ids), recorded_by=who, recorded_at=now or datetime.now(UTC),
+                           note=(record.note or "").strip() or None)
+    saved = repo.add_committee_session(row)         # ReadOnlyStore on the JSON store
+    audit_trail.write(audit_trail.committee_session_event(saved, actor_kind))
+    return saved
+
+
+def list_committee_sessions(lot_id: str | None = None, repo: Repository | None = None) -> list[CommitteeSession]:
+    return sorted((repo or repository()).list_committee_sessions(lot_id), key=lambda s: s.id or 0)
+# ---- the nine-phase contract record (#56) ------------------------------------------------
+def record_entry(entry: RecordEntry, as_of: date | None = None, repo: Repository | None = None, *,
+                 session: SessionRef | None = None, actor_kind: ActorKind = "user") -> RecordedEntry:
+    """Record a fact of the contract. Human-confirmed, append-only; nothing is sent, paid or approved (BF18)."""
+    as_of = as_of or get_settings().today()
+    cr.check_entry_request(entry, as_of)
+    repo = repo or repository()
+    lot = next((t for t in repo.list_lots() if t.id == entry.lot_id), None)
+    if lot is None:
+        raise EntryRejected(f"lot inconnu : {entry.lot_id}")
+    record = cr.apply_entry(lot, entry, repo.list_entries(lot.id), as_of, datetime.now(UTC))
+    saved = repo.add_entry(record)              # ReadOnlyStore on the JSON store
+    bus.publish(Event("proc_contracts.entry_recorded",
+                      cr.entry_payload(saved) | _session_keys(session, actor_kind), "proc_contracts"))
+    repair_audit_trail(repo, alert_ids=[], event_ids=[], location_ids=[], plan_link_ids=[], entry_ids=[saved.id])
+    return saved
+
+
+def list_entries(lot_id: str | None = None, repo: Repository | None = None) -> list[RecordedEntry]:
+    return cr.with_superseded(sorted((repo or repository()).list_entries(lot_id), key=lambda r: r.id or 0))
+
+
+def plan_line_of(lot: TenderLot, repo: Repository) -> PlanLine:
+    """The plan line the lot's tender carries out (a person's decision, else code's proposal), read-only."""
+    match = next((m for m in match_plan(repo).tenders if m.n == lot.n), None)
+    if match is None or match.plan_n is None:
+        return PlanLine(plan_n=None, status="unmatched")
+    line = next((p for p in repo.list_plan() if p.kind == "tender" and p.n == match.plan_n), None)
+    return PlanLine(plan_n=match.plan_n, status=match.status, object=line.object if line else None)
+
+
+def contract_record(lot_id: str, as_of: date | None = None, repo: Repository | None = None) -> ContractRecord:
+    as_of = as_of or get_settings().today()
+    repo = repo or repository()
+    lot = next((t for t in repo.list_lots() if t.id == lot_id), None)
+    if lot is None:
+        raise EntryRejected(f"lot inconnu : {lot_id}")
+    return cr.build_record(lot, repo.list_entries(lot_id), repo.list_events(lot_id), plan_line_of(lot, repo), as_of)
 
 
 # ---- tender location (#51) ---------------------------------------------------------
@@ -308,7 +427,7 @@ def set_tender_location(change: LocationChange, repo: Repository | None = None,
                          proposed_zone=hint.zone, proposed_governorate=hint.governorate,
                          validated_by=who, validated_at=now or datetime.now(UTC), note=note)
     saved = repo.add_location(row)                 # ReadOnlyStore on the JSON store
-    repair_audit_trail(repo, alert_ids=[], event_ids=[], location_ids=[saved.id], plan_link_ids=[])
+    repair_audit_trail(repo, alert_ids=[], event_ids=[], location_ids=[saved.id], plan_link_ids=[], entry_ids=[])
     return saved
 
 
@@ -345,6 +464,15 @@ def _tracked(lots: list[TenderLot]) -> list[pm.Tracked]:
 def _lines(plan: list[PlanItem]) -> list[pm.Line]:
     return [pm.Line(n=p.n, object=p.object, kind=pm.purchase_kind(p.object), zone=locate(p.object).zone,
                     estimate_kdt=p.estimated_cost_kdt) for p in plan if p.kind == "tender"]
+
+
+def find_plan_line(object_text: str, nature: str, estimate_ttc: Decimal | None = None,
+                   repo: Repository | None = None) -> PlanLineCheck:
+    """The plan line a purchase not yet tracked would carry out (see plan_matching.lookup)."""
+    plan = (repo or repository()).list_plan()
+    found = pm.lookup(_lines(plan), object_text, nature, float(estimate_ttc) if estimate_ttc is not None else None)
+    return PlanLineCheck(status=found.status, reason=found.reason, plan_n=found.plan, plan_label=found.label,  # type: ignore[arg-type]
+                         score=found.score, amount_gap=found.gap)
 
 
 def step_gaps(item: PlanItem, lots: list[TenderLot]) -> list[StepGap]:
@@ -429,7 +557,7 @@ def decide_plan_link(change: PlanLinkChange, repo: Repository | None = None,
                            decided_by=who, decided_at=now or datetime.now(UTC),
                            note=(change.note or "").strip() or None)
     saved = repo.add_plan_link(row)                 # ReadOnlyStore on the JSON store
-    repair_audit_trail(repo, alert_ids=[], event_ids=[], location_ids=[], plan_link_ids=[saved.id])
+    repair_audit_trail(repo, alert_ids=[], event_ids=[], location_ids=[], plan_link_ids=[saved.id], entry_ids=[])
     return saved
 
 
@@ -730,14 +858,15 @@ def acknowledge_alert(alert_id: int, by: str, note: str | None = None, repo: Rep
     [(saved, rows)] = repo.save_alerts_with_history([(alert.model_copy(update={"status": "acknowledged"}), [entry])])
     bus.publish(Event("proc_contracts.alert_acknowledged", _alert_payload(saved) | _session_keys(session, actor_kind),
                       "proc_contracts"))
-    repair_audit_trail(repo, alert_ids=[saved.id], event_ids=[], fresh_history_ids=frozenset(r.id for r in rows))
+    repair_audit_trail(repo, alert_ids=[saved.id], event_ids=[], entry_ids=[],
+                       fresh_history_ids=frozenset(r.id for r in rows))
     return _current_view(saved)
 
 
 # ---- audit trail ----------------------------------------------------------------------
 def repair_audit_trail(repo: Repository | None = None, *, alert_ids: list[int] | None = None,
                        event_ids: list[int] | None = None, location_ids: list[int] | None = None,
-                       plan_link_ids: list[int] | None = None,
+                       plan_link_ids: list[int] | None = None, entry_ids: list[int] | None = None,
                        fresh_history_ids: frozenset[int] | set[int] = frozenset()) -> AuditRepairReport:
     """Write the audit entries missing for committed history rows and recorded steps (None = all).
 
@@ -765,6 +894,10 @@ def repair_audit_trail(repo: Repository | None = None, *, alert_ids: list[int] |
         if link.id is None or (plan_link_ids is not None and link.id not in plan_link_ids):
             continue
         candidates.append((audit_trail.plan_link_key(link.id), lambda link=link: audit_trail.plan_link_event(link)))
+    for rec in sorted(repo.list_entries(), key=lambda r: r.id or 0):
+        if rec.id is None or (entry_ids is not None and rec.id not in entry_ids):
+            continue
+        candidates.append((audit_trail.entry_key(rec.id), lambda rec=rec: audit_trail.entry_event(rec)))
     existing = audit.existing_keys([k for k, _ in candidates]) if candidates else set()
     written = 0
     for key, build in candidates:

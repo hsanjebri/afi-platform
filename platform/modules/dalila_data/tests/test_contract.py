@@ -34,6 +34,13 @@ def test_levels_and_exposure():
         TABLE_LEVELS["zones"] = "public"  # type: ignore[index]
 
 
+def test_knowledge_level_is_confidential_and_raw_table_still_personal():
+    assert contract.KNOWLEDGE_LEVEL == "confidential"
+    assert TABLE_LEVELS["chatbot_knowledge"] == "personal"  # the raw table never changes level
+    assert "chatbot_knowledge" not in EXPOSED_TABLES
+    assert contract.KnowledgeEntry.model_fields["level"].default == "confidential"
+
+
 def test_source_setting(monkeypatch):
     monkeypatch.delenv("DALILA_SOURCE", raising=False)
     assert DalilaSettings(_env_file=None).source == "imported"

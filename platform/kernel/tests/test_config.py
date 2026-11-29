@@ -50,6 +50,7 @@ def test_shared_settings_have_no_product_prefix(isolated):
         "database_url", "redis_url", "events_transport", "events_stream", "events_maxlen", "audit_store", "as_of",
         "rassed", "inference", "drafts_store", "execution_store",
         "legal_store", "rules_store",
+        "log_level", "telemetry_traces", "telemetry_metrics",
     }
 
 

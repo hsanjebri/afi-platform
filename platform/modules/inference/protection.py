@@ -36,6 +36,7 @@ from datetime import datetime, timezone
 from typing import Any, Protocol, TypeVar
 
 from kernel.data_levels import DATA_LEVELS, DataLevel, ModelClearance, highest_level
+from kernel.telemetry import capture, restored
 from modules.guards.contract import (
     EgressRecord,
     GuardsError,
@@ -107,6 +108,16 @@ class ContractGuards:
 
 
 # -- the runner ----------------------------------------------------------------------------------
+
+
+def _in_carrier(fn: Callable[[], T], carrier: dict[str, str]) -> Callable[[], T]:
+    """Run `fn` under the caller's request id and trace ids only; no other context variable is carried."""
+
+    def run() -> T:
+        with restored(carrier):
+            return fn()
+
+    return run
 
 
 class _Job:
@@ -192,7 +203,7 @@ class GuardRunner:
         limit = self.limit(call_deadline, attempt_deadline)
         if limit <= 0:
             return "guard_unavailable", None
-        job = _Job(fn)
+        job = _Job(_in_carrier(fn, capture()))
         with self._lock:
             if self._closed or self._idle == 0:
                 self._counts["busy"] += 1

@@ -12,7 +12,6 @@ sent. Rules kept here: nothing is logged; no audio, text, key or header value is
 exception, which carries a kind and a status only.
 """
 import json
-import secrets
 from typing import Any
 
 from pydantic import SecretStr
@@ -24,7 +23,7 @@ from modules.inference.adapters.base import (
     TranscribeCall,
     TranscribeReply,
 )
-from modules.inference.adapters.openai_compat import _invalid, _status_error
+from modules.inference.adapters.http_wire import invalid, multipart, status_error
 from modules.inference.quota import MonthlyQuota
 
 COHERE_TRANSCRIBE_URL = "https://api.cohere.com/v2/audio/transcriptions"
@@ -48,22 +47,6 @@ def iso_language(locale: str | None) -> str | None:
         return None
     primary = locale.split("-", 1)[0].lower()
     return primary if len(primary) == 2 and primary.isascii() and primary.isalpha() else None
-
-
-def multipart(fields: dict[str, str], file_field: str, filename: str, mime: str, data: bytes) -> tuple[str, bytes]:
-    """A multipart/form-data body and its content type, with a random boundary absent from the parts."""
-    while True:
-        boundary = "afi-" + secrets.token_hex(16)
-        marker = boundary.encode()
-        if marker not in data and all(marker not in v.encode() for v in fields.values()):
-            break
-    parts: list[bytes] = []
-    for name, value in fields.items():
-        parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode())
-    parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{file_field}"; filename="{filename}"\r\n'
-                 f"Content-Type: {mime}\r\n\r\n".encode() + data + b"\r\n")
-    parts.append(f"--{boundary}--\r\n".encode())
-    return f"multipart/form-data; boundary={boundary}", b"".join(parts)
 
 
 class CohereTranscribeAdapter:
@@ -108,20 +91,20 @@ class CohereTranscribeAdapter:
             response.close()
             if status in (402, 429):
                 raise ProviderError("quota", status)
-            raise _status_error(status)
+            raise status_error(status)
         try:
             with response:
                 raw = response.read(MAX_JSON_BYTES)
         except ProviderError:
             raise
         except Exception:
-            raise _invalid(status) from None
+            raise invalid(status) from None
         try:
             payload: Any = json.loads(raw)
         except Exception:
-            raise _invalid() from None
+            raise invalid() from None
         if not isinstance(payload, dict) or not isinstance(payload.get("text"), str):
-            raise _invalid()
+            raise invalid()
         return TranscribeReply(text=payload["text"].strip(), language=call.language)
 
     def close(self) -> None:

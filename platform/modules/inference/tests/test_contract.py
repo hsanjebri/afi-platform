@@ -254,7 +254,7 @@ def test_known_defaults_to_none_and_task_spec_pseudonymise_defaults_false():
 def test_new_error_kinds_are_not_retryable():
     from modules.inference.adapters.base import RETRYABLE, ErrorKind, ProviderError
 
-    new = ("scan_refused", "guard_refused", "guard_unavailable", "guard_skipped")
+    new = ("scan_refused", "guard_refused", "guard_unavailable", "guard_skipped", "unsupported")
     assert set(new) <= set(get_args(ErrorKind))
     for kind in new:
         assert kind not in RETRYABLE

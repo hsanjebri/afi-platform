@@ -5,9 +5,11 @@ from pydantic import SecretStr
 
 from kernel.config import InferenceSettings, Settings
 from modules.inference import runtime as rtmod
+from modules.inference.adapters.anthropic import AnthropicAdapter
 from modules.inference.adapters.azure_speech import AzureSpeechAdapter
 from modules.inference.adapters.cohere_speech import CohereTranscribeAdapter
 from modules.inference.adapters.fake import FakeAdapter
+from modules.inference.adapters.openai import OpenAIAdapter
 from modules.inference.adapters.tapra_speech import TapraSpeechAdapter
 from modules.inference.cache import NullCache
 from modules.inference.meter import AsyncMeter, NullMeter
@@ -36,9 +38,12 @@ def isolated_default():
 def test_runtime_build_does_no_io():
     with NetworkAudit() as audit:
         rt = build_runtime(settings(lunaroute_base_url=FAKE_URL, lunaroute_api_key=FAKE_KEY,
-                                    ollama_base_url="http://127.0.0.1:1"))
+                                    ollama_base_url="http://127.0.0.1:1",
+                                    anthropic_base_url=FAKE_URL, anthropic_api_key=FAKE_KEY,
+                                    openai_base_url=FAKE_URL, openai_api_key=FAKE_KEY))
         describe(rt)
     audit.assert_no_network()
+    assert isinstance(rt.adapters["anthropic"], AnthropicAdapter) and isinstance(rt.adapters["openai"], OpenAIAdapter)
     shutdown(rt)
 
 
@@ -80,18 +85,45 @@ def test_cohere_configured_needs_key_and_never_shows_it():
 
 def test_adapters_follow_settings():
     plain = build_runtime(settings())
-    assert set(plain.adapters) == {"lunaroute", "ollama", "azure", "cohere", "tapra"}  # no fake
+    assert set(plain.adapters) == {"lunaroute", "ollama", "anthropic", "openai", "azure", "cohere", "tapra"}  # no fake
     with_fake = build_runtime(settings(allow_fake=True))
     assert isinstance(with_fake.adapters["fake"], FakeAdapter)
     keyed = build_runtime(settings(lunaroute_base_url=FAKE_URL, lunaroute_api_key=FAKE_KEY))
-    assert describe(plain)["providers_configured"] == {"lunaroute": False, "ollama": False, "azure": False,
-                                                              "cohere": False, "tapra": False, "fake": False}
+    assert describe(plain)["providers_configured"] == {
+        "lunaroute": False, "ollama": False, "anthropic": False, "openai": False, "azure": False,
+        "cohere": False, "tapra": False, "fake": False}
     assert describe(with_fake)["providers_configured"]["fake"] is True
     assert describe(keyed)["providers_configured"]["lunaroute"] is True
     no_key = build_runtime(settings(lunaroute_base_url=FAKE_URL))  # URL without key: loads, not configured
     assert describe(no_key)["providers_configured"]["lunaroute"] is False
     for rt in (plain, with_fake, keyed, no_key):
         shutdown(rt)
+
+
+def test_health_reports_anthropic_and_openai_unconfigured_without_key():
+    def configured(**kw):
+        return describe(build_runtime(settings(**kw)))["providers_configured"]
+
+    assert isinstance(build_runtime(settings()).adapters["anthropic"], AnthropicAdapter)
+    assert isinstance(build_runtime(settings()).adapters["openai"], OpenAIAdapter)
+    assert configured() == configured() and configured()["anthropic"] is False and configured()["openai"] is False
+    # a URL alone, a key alone and a blank key are not "configured"
+    assert configured(anthropic_base_url=FAKE_URL)["anthropic"] is False
+    assert configured(anthropic_api_key=FAKE_KEY)["anthropic"] is False
+    assert configured(anthropic_base_url=FAKE_URL, anthropic_api_key="   ")["anthropic"] is False
+    assert configured(openai_base_url=FAKE_URL)["openai"] is False
+    assert configured(openai_api_key=FAKE_KEY)["openai"] is False
+    assert configured(openai_base_url=FAKE_URL, openai_api_key="   ")["openai"] is False
+    both = configured(anthropic_base_url=FAKE_URL, anthropic_api_key=FAKE_KEY,
+                      openai_base_url=FAKE_URL, openai_api_key=FAKE_KEY)
+    assert both["anthropic"] is True and both["openai"] is True
+    only_anthropic = configured(anthropic_base_url=FAKE_URL, anthropic_api_key=FAKE_KEY)
+    assert only_anthropic["anthropic"] is True and only_anthropic["openai"] is False
+    rt = build_runtime(settings(anthropic_base_url=FAKE_URL, anthropic_api_key=FAKE_KEY,
+                                openai_base_url=FAKE_URL, openai_api_key=FAKE_KEY))
+    dumped = json.dumps(describe(rt)) + repr(rt.adapters["anthropic"]) + repr(rt.adapters["openai"])
+    assert FAKE_KEY not in dumped and "invalid-test-host" not in dumped
+    shutdown(rt)
 
 
 def test_cache_and_meter_follow_settings():
@@ -135,14 +167,16 @@ def test_shutdown_stops_the_meter_writer_thread():
 
 def test_describe_never_contains_url_or_key():
     rt = build_runtime(settings(lunaroute_base_url=FAKE_URL, lunaroute_api_key=SecretStr(FAKE_KEY),
-                                ollama_base_url="http://127.0.0.1:1", local_hosts="models.internal.test"))
+                                ollama_base_url="http://127.0.0.1:1", local_hosts="models.internal.test",
+                                anthropic_base_url=FAKE_URL, anthropic_api_key=SecretStr(FAKE_KEY),
+                                openai_base_url=FAKE_URL, openai_api_key=SecretStr(FAKE_KEY)))
     text = json.dumps(describe(rt))
     for secret in (FAKE_KEY, "invalid-test-host", "127.0.0.1", "models.internal.test", "8443"):
         assert secret not in text
     info = describe(rt)
     assert info["not_built"] == []
     # describe() exposes only a count of tasks, so the ids come from the registry the runtime was built with
-    assert info["tasks"] >= 5 and info["models"] == 8
+    assert info["tasks"] >= 5 and info["models"] == 13
     task_ids = {t.task for t in rt.registry.list_tasks()}
     assert {"proc.legal_qa", "proc.summarise", "dalila.route", "proc.embed", "retrieval.embed"} <= task_ids
     assert info["local_destinations"] == {"ollama": True}
