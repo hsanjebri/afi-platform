@@ -4,8 +4,10 @@ import { apiPost } from "@/lib/api";
 import {
   buildRequest,
   buildResume,
+  conversationLanguage,
   isReply,
   isSpokenReply,
+  type Lang,
   type Reply,
   type SpokenReply,
 } from "@/lib/dalila-conversation";
@@ -32,7 +34,7 @@ export async function converse(_previous: TurnState, form: FormData): Promise<Tu
   const body = buildRequest({
     deviceId: String(form.get("device_id") ?? ""),
     conversationId: typeof conversationId === "string" && conversationId !== "" ? conversationId : null,
-    language: form.get("language") === "ar" ? "ar" : "fr",
+    language: conversationLanguage(String(form.get("language") ?? "")),
     text: typeof text === "string" ? text : null,
     choice: typeof choice === "string" ? choice : null,
   });
@@ -58,7 +60,7 @@ export async function resume(_previous: TurnState, form: FormData): Promise<Turn
   const body = buildResume({
     deviceId: String(form.get("device_id") ?? ""),
     conversationId: typeof conversationId === "string" ? conversationId : null,
-    language: form.get("language") === "ar" ? "ar" : "fr",
+    language: conversationLanguage(String(form.get("language") ?? "")),
   });
   if (body === null) return { ...INITIAL_TURN, error: "invalid" };
   try {
@@ -80,7 +82,7 @@ export type SpokenState = { spoken: SpokenReply | null; error: "invalid" | "unav
 export async function converseSpoken(input: {
   deviceId: string;
   conversationId: string | null;
-  language: "fr" | "ar";
+  language: Lang;
   transcript: string;
 }): Promise<SpokenState> {
   const transcript = input.transcript.trim();
