@@ -11,7 +11,7 @@ from modules.dalila_tools.contract import DataChanged, DataNotImported
 from modules.identity.contract import has_any_role
 from modules.insights import contract
 from modules.insights.contract import (
-    RISK_READERS, DalilaDashboard, DashboardFilters, InsightsUnavailable, PhaseTwoCharts, RassedDashboard,
+    RISK_READERS, DalilaDashboard, DalilaPhaseTwoPayload, DashboardFilters, InsightsUnavailable, PhaseTwoCharts, RassedDashboard,
 )
 
 router = APIRouter(tags=["insights"])
@@ -39,6 +39,22 @@ def get_rassed_dashboard(
         raise HTTPException(422, str(exc)) from None
 
 
+@router.get("/dashboard/dalila", response_model=DalilaDashboard)
+def get_dalila_dashboard(
+    start: date | None = Query(None), end: date | None = Query(None),
+) -> DalilaDashboard:
+    """The four Dalila views over released summary cells only. Default window: 30 days ending yesterday (Tunis)."""
+    try:
+        start, end = contract.resolve_dalila_window(start, end)
+        return contract.dalila_dashboard(start, end)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    except InsightsUnavailable:
+        raise HTTPException(503, {"reason": "summaries_unavailable"}) from None
+    except DataNotImported:      # no supply to compare with: the screen is refused, never shown with invented zeros
+        raise HTTPException(503, {"reason": "data_not_imported"}) from None
+    except DataChanged:
+        raise HTTPException(503, {"reason": "data_changed"}) from None
 @router.get("/dashboard/rassed/phase-two", response_model=PhaseTwoCharts)
 def get_rassed_phase_two(
     request: Request,
@@ -59,19 +75,15 @@ def get_rassed_phase_two(
         raise HTTPException(422, str(exc)) from None
 
 
-@router.get("/dashboard/dalila", response_model=DalilaDashboard)
-def get_dalila_dashboard(
-    start: date | None = Query(None), end: date | None = Query(None),
-) -> DalilaDashboard:
-    """The four Dalila views over released summary cells only. Default window: 30 days ending yesterday (Tunis)."""
+@router.get("/dashboard/dalila/phase-two", response_model=DalilaPhaseTwoPayload)
+def get_dalila_phase_two(
+    day_from: date | None = Query(None), day_to: date | None = Query(None),
+) -> DalilaPhaseTwoPayload:
+    """Journey, language, channel and incentive views over released cells; same default window as phase 1."""
     try:
-        start, end = contract.resolve_dalila_window(start, end)
-        return contract.dalila_dashboard(start, end)
+        day_from, day_to = contract.resolve_dalila_window(day_from, day_to)
+        return contract.dalila_phase_two(day_from, day_to)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
     except InsightsUnavailable:
         raise HTTPException(503, {"reason": "summaries_unavailable"}) from None
-    except DataNotImported:      # no supply to compare with: the screen is refused, never shown with invented zeros
-        raise HTTPException(503, {"reason": "data_not_imported"}) from None
-    except DataChanged:
-        raise HTTPException(503, {"reason": "data_changed"}) from None

@@ -27,11 +27,23 @@
     "password": "Mot de passe",
     "submit": "Se connecter",
     "pending": "Connexion…",
-    "invalid": "Adresse e-mail ou mot de passe incorrect.",
+    "invalid": "Adresse e-mail ou mot de passe incorrect, ou compte temporairement verrouillé.",
     "unavailable": "Le service d'identification ne répond pas. Réessayez dans un instant.",
     "devTitle": "Mode développement : comptes de test",
     "devBody": "Mot de passe « dev » pour tous. Ce mode est refusé en production.",
-    "pitch": "Le suivi des appels d’offres de l’AFI : validité des offres, séances de commission, alertes avant expiration."
+    "pitch": "Le suivi des appels d’offres de l’AFI : validité des offres, séances de commission, alertes avant expiration.",
+    "invited": "Votre compte est prêt. Connectez-vous avec le mot de passe que vous venez de choisir.",
+    "codeTitle": "Code de vérification",
+    "codeIntro": "Saisissez le code à 6 chiffres affiché par votre application d'authentification.",
+    "code": "Code à 6 chiffres",
+    "codeSubmit": "Valider",
+    "codeInvalid": "Code incorrect. Vérifiez l'heure de votre téléphone et réessayez.",
+    "challengeExpired": "La vérification a expiré. Reprenez la connexion depuis le début.",
+    "enrolTitle": "Activer la double vérification",
+    "enrolIntro": "Ajoutez ce compte dans votre application d'authentification avec la clé ci-dessous, puis saisissez le code affiché.",
+    "enrolKey": "Clé de configuration",
+    "enrolOpenApp": "Ouvrir l'application d'authentification",
+    "authenticatorUnavailable": "La vérification par code est momentanément indisponible. Réessayez dans un instant."
   },
   "shell": {
     "nav": "Espaces",
@@ -416,6 +428,56 @@
       "byOutcome": "Par issue",
       "partial": "Une somme du jour peut ne couvrir que les cellules affichées.",
       "empty": "Aucun jour n’est affiché sur cette période."
+    },
+    "phaseTwo": {
+      "title": "Parcours, langue, canal et aides",
+      "lede": "Quatre vues de plus, construites par le code à partir des mêmes résumés nocturnes. Aucun chiffre ni taux n’est produit par un modèle.",
+      "notPublished": "non publié",
+      "notCollected": "non collecté",
+      "unavailableTitle": "Les vues de la phase 2 ne sont pas disponibles",
+      "unavailableBody": "Elles n’ont pas pu être construites. Les quatre premières vues restent valables.",
+      "journey": {
+        "title": "Parcours du visiteur",
+        "lede": "Sessions qui ont atteint chaque étape de la conversation, jour par jour. Entre parenthèses : la part qui a poursuivi depuis l’étape précédente le même jour.",
+        "step": "Étape",
+        "empty": "Aucune étape n’est publiée sur cette période.",
+        "note": "Les sessions d’un jour ne sont jamais additionnées à celles d’un autre jour. La poursuite n’est affichée que si les deux étapes sont publiées.",
+        "steps": {
+          "governorate": "Gouvernorat",
+          "zone": "Zone",
+          "area": "Surface",
+          "ranked": "Résultats",
+          "done": "Terminé"
+        }
+      },
+      "language": {
+        "title": "Langue de la conversation",
+        "lede": "Sessions par langue d’écran, jour par jour.",
+        "language": "Langue",
+        "empty": "Aucune langue n’est publiée sur cette période.",
+        "note": "L’origine géographique du visiteur n’est pas collectée : cette vue ne porte que sur la langue.",
+        "codes": {
+          "fr": "Français",
+          "ar": "Arabe"
+        }
+      },
+      "channel": {
+        "title": "Canal d’arrivée",
+        "lede": "Sessions par canal d’arrivée (site web, widget, mobile), jour par jour.",
+        "channel": "Canal",
+        "empty": "Aucun canal n’est publié sur cette période.",
+        "codes": {
+          "web": "Site web",
+          "widget": "Widget",
+          "mobile": "Mobile",
+          "unknown": "Canal inconnu"
+        }
+      },
+      "incentives": {
+        "title": "Connaissance des aides",
+        "lede": "Part des visiteurs qui ont vu les aides à l’investissement.",
+        "pending": "Aucune cellule n’est publiée sur cette période."
+      }
     }
   },
   "alerts": {
@@ -1143,7 +1205,8 @@
       "dg_synthesis": "Synthèse DG",
       "preparation_checklist": "Checklist de préparation d’un marché",
       "weekly_brief": "Note du lundi",
-      "formal_notice": "Mise en demeure"
+      "formal_notice": "Mise en demeure",
+      "dalila_weekly_brief": "Note Dalila du lundi"
     },
     "action": {
       "created": "Préparé par la plateforme",
@@ -1832,6 +1895,56 @@
       "notFound": "Introuvable sur la plateforme.",
       "forbidden": "Votre profil ne permet pas de préparer ce projet.",
       "unavailable": "La plateforme ne répond pas. Réessayez dans un instant."
+    }
+  },
+  "invitation": {
+    "title": "Activer votre compte",
+    "intro": "Choisissez votre mot de passe pour activer le compte créé par invitation.",
+    "displayName": "Nom affiché",
+    "password": "Mot de passe",
+    "passwordConfirm": "Confirmer le mot de passe",
+    "passwordHint": "12 caractères minimum.",
+    "submit": "Activer le compte",
+    "pending": "Activation…",
+    "missingToken": "Lien d'invitation incomplet. Demandez une nouvelle invitation.",
+    "expired": "Cette invitation a expiré ou a déjà été utilisée. Demandez une nouvelle invitation.",
+    "mismatch": "Les deux mots de passe ne sont pas identiques.",
+    "invalidInput": "Vérifiez les champs : le mot de passe doit contenir au moins 12 caractères.",
+    "exists": "Un compte existe déjà avec cette adresse e-mail.",
+    "unavailable": "Le service d'identification ne répond pas. Réessayez dans un instant."
+  },
+  "admin": {
+    "inviteTitle": "Inviter un agent",
+    "email": "Adresse e-mail",
+    "roles": "Rôles",
+    "submit": "Envoyer l'invitation",
+    "pending": "Envoi…",
+    "sent": "Invitation envoyée.",
+    "notConfigured": "L'envoi d'e-mails n'est pas configuré. Transmettez le lien ci-dessous à la personne invitée.",
+    "failed": "L'e-mail n'a pas pu être envoyé. Transmettez le lien ci-dessous à la personne invitée.",
+    "linkFallback": "Lien d'invitation",
+    "invalid": "Adresse e-mail ou rôles invalides.",
+    "exists": "Un compte existe déjà avec cette adresse e-mail.",
+    "unavailable": "Le service d'identification ne répond pas. Réessayez dans un instant.",
+    "signInsTitle": "Dernières connexions",
+    "signInsEmpty": "Aucune connexion enregistrée.",
+    "at": "Date",
+    "account": "Compte",
+    "unknownAccount": "Compte inconnu",
+    "outcome": "Résultat",
+    "locked": "Verrouillé",
+    "outcomes": {
+      "signed_in": "Connexion réussie",
+      "code_requested": "Code demandé",
+      "password_failed": "Mot de passe incorrect",
+      "code_failed": "Code incorrect",
+      "unknown_account": "Compte inconnu",
+      "inactive_account": "Compte désactivé",
+      "refused_locked": "Refusée : compte verrouillé",
+      "enrolled": "Double vérification activée",
+      "authenticator_unavailable": "Vérification par code indisponible",
+      "authenticator_reset": "Double vérification réinitialisée",
+      "signed_out": "Déconnexion"
     }
   }
 }

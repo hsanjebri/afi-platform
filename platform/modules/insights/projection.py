@@ -37,6 +37,7 @@ ACTOR_KINDS = frozenset(get_args(ActorKind))
 DALILA_STEPS = frozenset(get_args(dalila.Step))
 DALILA_OUTCOMES = frozenset(get_args(dalila.Outcome))
 DALILA_LANGUAGES = frozenset(dalila.LANGUAGES)
+DALILA_CHANNELS = frozenset(get_args(dalila.Channel))
 DALILA_AREA_BANDS = frozenset(dalila.AREA_BANDS)
 
 # a Dalila search event: where the visitor looked (catalogue codes), a coded band of the surface, and what came back
@@ -96,6 +97,7 @@ ALLOWLIST: dict[str, tuple[str | None, Kind | None, dict[str, tuple[str, Kind]]]
         "step": ("step", DALILA_STEPS),
         "outcome": ("outcome", DALILA_OUTCOMES),
         "language": ("language", DALILA_LANGUAGES),
+        "channel": ("channel", DALILA_CHANNELS),
     }),
     "dalila_conversation.search_completed": (None, None, dict(_DALILA_SEARCH)),
     "dalila_conversation.search_unmet": (None, None, dict(_DALILA_SEARCH)),
@@ -108,7 +110,7 @@ DIMENSIONS: dict[str, tuple[str, ...]] = {
     "proc_contracts.alert_acknowledged": ("milestone", "level"),
     "proc_contracts.alert_resolved": ("milestone",),
     "proc_importers.import_completed": (),
-    "dalila_conversation.turn_completed": ("step", "outcome", "language"),
+    "dalila_conversation.turn_completed": ("step", "outcome", "language", "channel"),
     "dalila_conversation.search_completed": ("governorate_id", "zone_code", "area_band", "outcome"),
     "dalila_conversation.search_unmet": ("governorate_id", "zone_code", "area_band", "outcome"),
 }

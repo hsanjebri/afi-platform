@@ -8,7 +8,7 @@ import logging
 
 from kernel.events import Event, bus
 from modules.dalila_conversation.contract import (
-    SEARCH_OUTCOMES, UNMET_OUTCOMES, ConverseReply, DialogueState, area_band,
+    SEARCH_OUTCOMES, UNMET_OUTCOMES, Channel, ConverseReply, DialogueState, area_band,
 )
 from modules.identity import contract as identity
 from modules.identity.contract import SessionRefKeyMissing
@@ -36,10 +36,12 @@ def is_search(before: DialogueState, reply: ConverseReply) -> bool:
     return before.step != "ranked" and reply.step == "ranked" and reply.outcome in SEARCH_OUTCOMES
 
 
-def build_events(before: DialogueState, after: DialogueState, reply: ConverseReply) -> list[Event]:
+def build_events(before: DialogueState, after: DialogueState, reply: ConverseReply,
+                 channel: Channel = "unknown") -> list[Event]:
     keys = _session_keys(reply.conversation_id)
     events = [Event(TURN_COMPLETED, {
         "step": reply.step, "outcome": reply.outcome, "language": after.language,
+        "channel": channel,
     } | keys, SOURCE)]
     if is_search(before, reply):
         search = {
@@ -52,10 +54,11 @@ def build_events(before: DialogueState, after: DialogueState, reply: ConverseRep
     return events
 
 
-def publish_turn(before: DialogueState, after: DialogueState, reply: ConverseReply) -> None:
+def publish_turn(before: DialogueState, after: DialogueState, reply: ConverseReply,
+                 channel: Channel = "unknown") -> None:
     """Publish the events of a finished turn; every failure is swallowed so the visitor never sees it."""
     try:
-        for event in build_events(before, after, reply):
+        for event in build_events(before, after, reply, channel):
             bus.publish(event)
     except Exception as exc:
         log.warning("insight events not published: %s", type(exc).__name__)
