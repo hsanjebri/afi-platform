@@ -66,7 +66,7 @@ from modules.inference.contract import (
 )
 from modules.inference import vision
 from modules.inference.decisions import InvalidDecision, choose, from_logprobs, from_verbalized, instruction, labels
-from modules.inference.gate import GateResult, gate
+from modules.inference.gate import GateResult, gate, only_model
 from modules.inference.meter import MeterRow, cost_usd
 from modules.inference.registry import ModelEntry
 from modules.inference.protection import Built, CallProtection, Prepared, is_local_destination, request_sources
@@ -507,11 +507,18 @@ def _task_policy(rt: Runtime, spec, request):
     return policy
 
 
-def _serve(request, operation: str):
+def _serve(request, operation: str, only: str | None = None):
+    """The call path. With `only`, the one named model serves: no fallback and no cache read or write."""
     rt = runtime()
     started_at = rt.clock()
     trace = uuid4().hex
     gated = _gate(rt, request, operation, trace)
+    if only is not None:
+        try:
+            gated = only_model(rt, gated, request, only)
+        except PolicyBlocked as exc:
+            _hand_refusal_to_meter(rt, exc, operation, trace)
+            raise
     spec = rt.registry.task(request.task)
     policy = _task_policy(rt, spec, request)
     deadline = started_at + policy.call_s
@@ -521,7 +528,8 @@ def _serve(request, operation: str):
                                               deadline)
 
     key = None
-    if operation not in ("transcribe", "speak") and not isinstance(rt.cache, NullCache) and protection.cache_allowed(
+    if only is None and operation not in ("transcribe", "speak") and not isinstance(
+            rt.cache, NullCache) and protection.cache_allowed(
             pre, operation, request.temperature if operation == "generate" else None):
         key = cache_key(operation=operation, fingerprint=rt.registry.fingerprint(request.task),
                         request_json=vision.cache_identity(request) if operation == "read_image"
@@ -565,6 +573,10 @@ def generate(request: GenerateRequest) -> GenerateResult:
 
 def decide(request: DecideRequest) -> Decision:
     return _serve(request, "decide")
+
+
+def decide_on(request: DecideRequest, model: str) -> Decision:
+    return _serve(request, "decide", only=model)
 
 
 def embed(request: EmbedRequest) -> EmbedResult:

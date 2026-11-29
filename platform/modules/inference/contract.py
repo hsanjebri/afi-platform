@@ -424,6 +424,19 @@ def decide(request: DecideRequest) -> Decision:
     return service.decide(request)
 
 
+def decide_on(request: DecideRequest, model: str) -> Decision:
+    """`decide` served by one named model of the task's chain, for measuring that model (the benchmark).
+
+    Crosses the same protection gate as `decide` (data level against the model's clearance, personal data
+    removed, outbound scan, egress record) and never loosens it: confidential data is refused for an external
+    model. No fallback is tried and the cache is neither read nor written. Not for production paths: a test
+    forbids calling it outside `inference` and `app.evaluation`. Raises UnknownTask, OperationMismatch,
+    PolicyBlocked, NoModelAvailable (also for a model that is not an enabled model of the task's chain).
+    """
+    from modules.inference import service
+    return service.decide_on(request, model)
+
+
 def threshold(task: str) -> DecisionThreshold | None:
     """The stored threshold block of a decide task (applicable or not), or None. Raises UnknownTask."""
     from modules.inference.runtime import runtime
