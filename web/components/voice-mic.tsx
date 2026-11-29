@@ -7,6 +7,7 @@ import type { VoiceTransport } from "./voice-dock";
 
 export const VOICE_CONSENT_KEY = "afi_voice_consent";
 
+export type MicPhase = Phase;
 type Phase = "idle" | "consent" | "listening" | "thinking" | "not_wired" | "empty";
 
 /**
@@ -18,10 +19,13 @@ export function VoiceMic({
   onTranscript,
   transport = null,
   disabled = false,
+  onPhase,
 }: {
   onTranscript: (text: string) => void;
   transport?: VoiceTransport | null;
   disabled?: boolean;
+  /** Told each time the mic changes phase (listening, thinking…), for a screen that reacts to it. */
+  onPhase?: (phase: MicPhase) => void;
 }) {
   const t = useTranslations("voice");
   const [phase, setPhase] = useState<Phase>("idle");
@@ -31,6 +35,10 @@ export function VoiceMic({
   useEffect(() => {
     setConsent(sessionStorage.getItem(VOICE_CONSENT_KEY) === "granted");
   }, []);
+
+  useEffect(() => {
+    onPhase?.(phase);
+  }, [phase, onPhase]);
 
   useEffect(() => {
     if (phase !== "not_wired" && phase !== "empty") return;

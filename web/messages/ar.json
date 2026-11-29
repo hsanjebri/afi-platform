@@ -98,7 +98,18 @@
         "PDF": "بطاقة PDF"
       },
       "humansDecide": "لا يتم أي حجز : شخص من الوكالة يقرّر.",
-      "voiceHeard": "قلت: «{text}»"
+      "voiceHeard": "قلت: «{text}»",
+      "welcomeTitle": "مرحبًا، أنا دليلة. أساعدك في إيجاد أرض صناعية.",
+      "statusReady": "جاهزة لمساعدتك",
+      "statusListening": "أستمع إليك…",
+      "statusThinking": "أبحث…",
+      "statusSpeaking": "أجيبك…",
+      "mascotLabel": "دليلة، مساعدة الوكالة العقارية الصناعية",
+      "composerLabel": "رسالتك إلى دليلة",
+      "placeholder": "اكتب لدليلة، أو اضغط مطوّلًا على الميكروفون للتحدث",
+      "placeholderArea": "المساحة المطلوبة، مثلًا 5000",
+      "spoken": "قيل بالصوت",
+      "name": "دليلة"
     }
   },
   "pages": {
