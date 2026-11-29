@@ -60,3 +60,8 @@ export async function keptLanguage(store: KeyValueStore): Promise<string | null>
 export async function rememberLanguage(store: KeyValueStore, lang: "fr" | "ar"): Promise<void> {
   await store.setItem(LANGUAGE_STORAGE_KEY, lang);
 }
+
+/** A refused consent (428) means the platform no longer has it: ask again. */
+export async function forgetConsent(store: KeyValueStore): Promise<void> {
+  await store.removeItem(CONSENT_STORAGE_KEY);
+}

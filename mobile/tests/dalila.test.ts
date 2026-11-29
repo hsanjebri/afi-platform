@@ -13,6 +13,7 @@ import {
   labelOf,
   newDeviceId,
   TEXT_MAX,
+  zoneName,
   DEVICE_ID_PATTERN,
 } from "../lib/dalila";
 import { CONVERSATION_ID, DEVICE_ID, rankedReply } from "./reply_helpers";
@@ -167,6 +168,15 @@ describe("state and labels", () => {
     const option = { key: "area:any", labels: { fr: "Peu importe", ar: "لا يهم" }, value: null };
     expect(labelOf(option, "fr")).toBe("Peu importe");
     expect(labelOf(option, "ar")).toBe("لا يهم");
+  });
+
+  it("zoneName gives the zone in the visitor's language and falls back to the other one", () => {
+    const [lot] = rankedReply().ranked;
+    expect(zoneName(lot, "fr")).toBe("Zone A");
+    expect(zoneName(lot, "ar")).toBe("المنطقة أ");
+    expect(zoneName({ ...lot, zone_name_ar: null }, "ar")).toBe("Zone A");
+    expect(zoneName({ ...lot, zone_name_fr: null }, "fr")).toBe("المنطقة أ");
+    expect(zoneName({ ...lot, zone_name_fr: null, zone_name_ar: null }, "fr")).toBe("");
   });
 
   it("newDeviceId draws 24 characters that match the API pattern", () => {

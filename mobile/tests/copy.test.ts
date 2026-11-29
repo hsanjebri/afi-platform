@@ -69,9 +69,9 @@ describe("isRtl", () => {
 describe("errorKey", () => {
   it("words every error the screen can show, and server errors read as unavailable", () => {
     const all: ScreenError[] = ["network", "invalid", "consent", "rate_limit", "too_long", "unsupported_audio",
-      "unavailable", "server", "permission", "config"];
+      "unavailable", "server", "permission", "config", "nothing_heard"];
     expect(all.map(errorKey)).toEqual(["errorNetwork", "errorInvalid", "errorConsent", "errorRateLimit",
-      "errorTooLong", "errorAudio", "errorUnavailable", "errorUnavailable", "errorPermission", "apiMissing"]);
+      "errorTooLong", "errorAudio", "errorUnavailable", "errorUnavailable", "errorPermission", "apiMissing", "nothingHeard"]);
     for (const error of all) {
       expect(COPY.fr[errorKey(error)].trim()).not.toBe("");
       expect(COPY.ar[errorKey(error)].trim()).not.toBe("");

@@ -4,6 +4,7 @@ import { CONVERSATION_ID, DEVICE_ID } from "./reply_helpers";
 import { memoryStore } from "./store_helpers";
 import {
   clear,
+  forgetConsent,
   CONVERSATION_STORAGE_KEY,
   deviceId,
   DEVICE_STORAGE_KEY,
@@ -80,6 +81,12 @@ describe("consent and language", () => {
     const store = memoryStore({ [CONSENT_STORAGE_KEY]: "v1", [CONVERSATION_STORAGE_KEY]: CONVERSATION_ID });
     await clear(store);
     expect(await keptConsent(store)).toBe("v1");
+  });
+
+  it("forgetConsent asks again at the next recording", async () => {
+    const store = memoryStore({ [CONSENT_STORAGE_KEY]: "v1" });
+    await forgetConsent(store);
+    expect(await keptConsent(store)).toBeNull();
   });
 
   it("keeps the language only when it is fr or ar", async () => {

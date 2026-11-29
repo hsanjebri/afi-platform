@@ -178,7 +178,7 @@ export function t(lang: Lang, key: CopyKey, values: Record<string, string | numb
 }
 
 /** The copy key that words an error the screen can show. Server errors read as unavailable. */
-export type ScreenError = ApiError | "permission" | "config";
+export type ScreenError = ApiError | "permission" | "config" | "nothing_heard";
 
 export function errorKey(error: ScreenError): CopyKey {
   switch (error) {
@@ -198,6 +198,8 @@ export function errorKey(error: ScreenError): CopyKey {
       return "errorPermission";
     case "config":
       return "apiMissing";
+    case "nothing_heard":
+      return "nothingHeard";
     case "unavailable":
     case "server":
       return "errorUnavailable";

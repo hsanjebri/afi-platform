@@ -203,6 +203,12 @@ export function labelOf(option: ChoiceOption, lang: Lang): string {
   return option.labels[lang] ?? option.labels.fr;
 }
 
+/** The recorded name of a lot's zone in the visitor's language, as data; the other language when one is missing. */
+export function zoneName(lot: RankedLot, lang: Lang): string {
+  const name = lang === "ar" ? (lot.zone_name_ar ?? lot.zone_name_fr) : (lot.zone_name_fr ?? lot.zone_name_ar);
+  return name ?? "";
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
