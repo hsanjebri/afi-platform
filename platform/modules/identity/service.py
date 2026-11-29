@@ -1,18 +1,26 @@
-"""identity implementation: accounts by invitation, sessions, roles, first-launch seed."""
+"""identity implementation: accounts by invitation, sessions, roles, first-launch seed and integrator keys."""
+import hmac
 import logging
 import re
 import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
 
+from modules.audit import contract as audit
 from modules.identity import passwords
 from modules.identity.contract import (
+    API_KEY_ID_LENGTH,
+    API_KEY_PREFIX,
     BUSINESS_ROLES,
     MAX_DISPLAY_NAME_LENGTH,
     MAX_EMAIL_LENGTH,
     AccountConflict,
+    ApiClient,
+    AuditUnavailable,
+    IntegratorPolicy,
     InvalidInput,
     Invitation,
+    IssuedApiKey,
     IssuedInvitation,
     NotAllowed,
     NotAuthenticated,
@@ -20,16 +28,20 @@ from modules.identity.contract import (
     SeedOutcome,
     SeedRefused,
     SessionGrant,
+    UnknownApiKey,
     User,
 )
-from modules.identity.repository import InvitationRecord, Repository, SessionRecord, UserRecord
+from modules.identity.repository import ApiKeyRecord, InvitationRecord, Repository, SessionRecord, UserRecord
 from modules.identity.settings import get_identity_settings
 
 log = logging.getLogger(__name__)
 
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_API_KEY_RE = re.compile(r"^dik_([0-9a-f]{12})_([A-Za-z0-9_-]{32,128})$")
 _BAD_CREDENTIALS = "Identifiants invalides."
 _BAD_SESSION = "Session absente ou expirée."
+_BAD_API_KEY = "Clé d'intégrateur invalide."
+_UNKNOWN_SECRET_HASH = passwords.hash_token("identity-unknown-key")  # spends one comparison for an unknown id
 
 
 def repository() -> Repository:
@@ -100,8 +112,73 @@ def logout(token: str, *, repo: Repository | None = None) -> None:
     (repo or repository()).delete_session(passwords.hash_token(token))
 
 
-def authenticate_api_key(key):
-    raise NotImplementedError("identity.authenticate_api_key is planned, not built yet")
+def authenticate_api_key(key: str | None, *, repo: Repository | None = None) -> ApiClient:
+    """Key id then constant-time secret check; unknown, revoked, inactive and policy-less keys share one error."""
+    repo = repo or repository()
+    match = _API_KEY_RE.match(key) if isinstance(key, str) else None
+    key_id, secret = (match.group(1), match.group(2)) if match else (None, None)
+    record = repo.get_api_key(key_id) if key_id else None
+    stored = record.secret_hash if record else _UNKNOWN_SECRET_HASH
+    matches = hmac.compare_digest(stored, passwords.hash_token(secret)) if secret else False
+    if (record is None or not matches or record.revoked_at is not None or not record.client.active
+            or record.client.policy is None):
+        raise NotAuthenticated(_BAD_API_KEY)
+    return record.client
+
+
+def _audit_api_key(action: str, *, key_id: str, actor: str, at: datetime, details: dict) -> None:
+    """Write the trail before the action; the event never holds the key or its hash."""
+    try:
+        audit.record(audit.AuditEvent(
+            dedupe_key=f"identity:{action}:{key_id}:{uuid.uuid4().hex}", at=at, actor=actor, actor_kind="user",
+            module="identity", action=action, target=f"identity:api_key:{key_id}", details=details,
+        ))
+    except Exception as exc:  # noqa: BLE001 - the type only: never the key or a connection string
+        log.warning("identity api key audit failed: action=%s key_id=%s error=%s", action, key_id, type(exc).__name__)
+        raise AuditUnavailable("Journal d'audit indisponible: l'action est refusée.") from None
+
+
+def issue_api_key(name: str, policy: IntegratorPolicy, *, issued_by: str, repo: Repository | None = None,
+                  now: datetime | None = None) -> IssuedApiKey:
+    """Issue a key for one integrator; the secret is random, returned once, and only its SHA-256 is stored."""
+    repo = repo or repository()
+    name = name.strip() if isinstance(name, str) else ""
+    if not 1 <= len(name) <= MAX_DISPLAY_NAME_LENGTH:
+        raise InvalidInput(f"Le nom de l'intégrateur doit contenir entre 1 et {MAX_DISPLAY_NAME_LENGTH} caractères.")
+    issued_by = issued_by.strip() if isinstance(issued_by, str) else ""
+    if not issued_by:
+        raise InvalidInput("L'identifiant de l'émetteur est requis.")
+    policy = policy if isinstance(policy, IntegratorPolicy) else IntegratorPolicy.model_validate(policy)
+    at = _now(now)
+    client = ApiClient(id=uuid.uuid4().hex[:API_KEY_ID_LENGTH], name=name, scopes=list(policy.scopes),
+                       policy=policy)
+    secret = secrets.token_urlsafe(32)  # 32 random bytes
+    _audit_api_key(
+        "identity.api_key_issued", key_id=client.id, actor=issued_by, at=at,
+        details={"client_label": name, "scopes": list(policy.scopes), "domains": list(policy.domains),
+                 "allow_no_origin": policy.allow_no_origin, "rate_per_minute": policy.rate_per_minute},
+    )
+    repo.add_api_key(ApiKeyRecord(client=client, secret_hash=passwords.hash_token(secret), issued_by=issued_by,
+                                  created_at=at))
+    log.info("identity api key issued: key_id=%s scopes=%s domains=%s rate_per_minute=%s", client.id,
+             ",".join(policy.scopes), len(policy.domains), policy.rate_per_minute)
+    return IssuedApiKey(client=client, key=f"{API_KEY_PREFIX}{client.id}_{secret}")
+
+
+def revoke_api_key(key_id: str, *, revoked_by: str, repo: Repository | None = None,
+                   now: datetime | None = None) -> None:
+    """Revoke right away; a second call for the same id changes nothing. An unknown id raises UnknownApiKey."""
+    repo = repo or repository()
+    record = repo.get_api_key(key_id)
+    if record is None:
+        raise UnknownApiKey("Clé d'intégrateur inconnue.")
+    if record.revoked_at is not None:
+        return
+    at = _now(now)
+    _audit_api_key("identity.api_key_revoked", key_id=key_id, actor=revoked_by, at=at,
+                   details={"client_label": record.client.name})
+    repo.revoke_api_key(key_id, now=at, by=revoked_by)
+    log.info("identity api key revoked: key_id=%s", key_id)
 
 
 def get_user(user_id: str, *, repo: Repository | None = None) -> User | None:

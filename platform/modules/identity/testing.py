@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 
 from modules.identity import contract, passwords, service
 from modules.identity.adapters.memory import MemoryRepository
-from modules.identity.contract import SESSION_COOKIE, Role, User
+from modules.identity.contract import SESSION_COOKIE, IntegratorPolicy, IssuedApiKey, Role, User
 from modules.identity.repository import UserRecord
 
 DEFAULT_PASSWORD = "correct-horse-battery"  # fake test value
@@ -42,3 +42,11 @@ def signed_in_client(app, monkeypatch, roles: list[Role]) -> tuple[TestClient, U
     client = TestClient(app, base_url="https://testserver")
     client.cookies.set(SESSION_COOKIE, grant.token)
     return client, user
+
+
+def issue_integrator_key(repo: MemoryRepository, *, name: str = "Integrator",
+                         policy: IntegratorPolicy | None = None,
+                         issued_by: str = "admin") -> IssuedApiKey:
+    """Issue one key in a test store; the audit goes to the suite's in-memory trail."""
+    return contract.issue_api_key(name, policy or IntegratorPolicy(domains=["integrator.example"]),
+                                  issued_by=issued_by, repo=repo)

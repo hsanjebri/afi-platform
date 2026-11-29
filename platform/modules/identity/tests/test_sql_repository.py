@@ -10,7 +10,7 @@ from kernel.testing import guarded_engine, temporary_database
 from modules.identity.adapters.sql import SchemaNotMigrated, SqlRepository
 from modules.identity.contract import AccountConflict, InvitationRejected
 from modules.identity.tests.repository_contract import (
-    RepositoryContract, invitation_record, redeem, session_record, sha, user_record,
+    RepositoryContract, api_key_record, invitation_record, redeem, session_record, sha, user_record,
 )
 
 pytestmark = [pytest.mark.integration,
@@ -73,6 +73,14 @@ class TestSqlRepository(RepositoryContract):
         for dump in dumps:
             assert raw_session not in dump and raw_invite not in dump
         assert hashes == {sha(raw_invite), sha(raw_session)}
+
+    def test_raw_api_key_table_holds_only_the_hash(self, repo, engine):
+        rec = api_key_record(secret="raw-api-secret-xyz")
+        repo.add_api_key(rec)
+        with engine.connect() as conn:
+            dump = str(conn.execute(text("SELECT t::text FROM identity.api_keys t")).fetchall())
+            stored = conn.execute(text("SELECT secret_hash FROM identity.api_keys")).scalar_one()
+        assert "raw-api-secret-xyz" not in dump and stored == rec.secret_hash
 
     def test_deleting_a_user_removes_the_sessions(self, repo, engine):
         repo.add_user(user_record())
@@ -140,7 +148,7 @@ def test_migration_round_trip(engine):
             "SELECT table_name FROM information_schema.tables WHERE table_schema = 'identity'")).scalars())
     assert tables == {"alembic_version"}
     migrations.upgrade(owners_=identity_owners(), engine=engine)
-    assert migrations.current(owners_=identity_owners(), engine=engine) == {"identity": "identity_0002"}
+    assert migrations.current(owners_=identity_owners(), engine=engine) == {"identity": "identity_0003"}
     assert repo.get_user("u0") is None
     repo.add_user(user_record("u0", "inviter@example.test"))
     assert repo.get_user("u0").user.email == "inviter@example.test"

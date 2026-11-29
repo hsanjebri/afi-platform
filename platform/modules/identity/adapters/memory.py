@@ -2,8 +2,8 @@
 import threading
 from datetime import datetime
 
-from modules.identity.contract import AccountConflict, InvitationRejected, User
-from modules.identity.repository import InvitationRecord, SessionRecord, UserRecord
+from modules.identity.contract import AccountConflict, InvitationRejected, UnknownApiKey, User
+from modules.identity.repository import ApiKeyRecord, InvitationRecord, SessionRecord, UserRecord
 
 
 class MemoryRepository:
@@ -12,6 +12,7 @@ class MemoryRepository:
         self._users: dict[str, UserRecord] = {}
         self._invitations: dict[str, InvitationRecord] = {}  # by token hash
         self._sessions: dict[str, SessionRecord] = {}  # by token hash
+        self._api_keys: dict[str, ApiKeyRecord] = {}  # by key id
 
     def _by_email(self, email: str) -> UserRecord | None:
         return next((r for r in self._users.values() if r.user.email == email), None)
@@ -84,3 +85,24 @@ class MemoryRepository:
             for h in expired:
                 del self._sessions[h]
             return len(expired)
+
+    # integrator API keys
+
+    def add_api_key(self, record: ApiKeyRecord) -> None:
+        with self._lock:
+            self._api_keys[record.client.id] = record
+
+    def get_api_key(self, key_id: str) -> ApiKeyRecord | None:
+        with self._lock:
+            return self._api_keys.get(key_id)
+
+    def revoke_api_key(self, key_id: str, *, now: datetime, by: str) -> ApiKeyRecord:
+        with self._lock:
+            rec = self._api_keys.get(key_id)
+            if rec is None:
+                raise UnknownApiKey("Clé d'intégrateur inconnue.")
+            if rec.revoked_at is not None:
+                return rec
+            revoked = rec.model_copy(update={"revoked_at": now, "revoked_by": by})
+            self._api_keys[key_id] = revoked
+            return revoked

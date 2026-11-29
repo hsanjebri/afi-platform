@@ -1,18 +1,30 @@
-"""identity: invite-only staff accounts, sessions and roles. API keys for integrators are still planned.
+"""identity: invite-only staff accounts, sessions, roles and integrator API keys.
 
-Staff accounts are created by invitation only. Integrators authenticate with API keys and have no
-account and no role. The super admin manages accounts only and sees no business data.
+Staff accounts are created by invitation only. Integrators authenticate with an API key carrying its own
+domain, scope and rate policy, and have no account and no role. The super admin manages accounts only and
+sees no business data. Keys are issued by CLI only, never by a route.
 """
+import re
 from datetime import datetime
-from typing import Literal, get_args
+from typing import TYPE_CHECKING, Literal, get_args
 
 from fastapi import Request
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
 
 from kernel.health import ModuleHealth
 
+if TYPE_CHECKING:
+    from modules.identity.repository import Repository
+
 SCHEMA = 'identity'  # PostgreSQL schema owned by this module
-PLANNED = ["authenticate_api_key"]
+PLANNED: list[str] = []  # no stub left: the API key authentication is built
+
+API_KEY_PREFIX = "dik_"
+API_KEY_ID_LENGTH = 12  # hex characters, before the secret
+MAX_DOMAINS = 20
+MAX_RATE_PER_MINUTE = 6000
+DEFAULT_SCOPES = ("conversation",)
+_DOMAIN_RE = re.compile(r"^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$")
 
 MIN_PASSWORD_LENGTH = 12  # inclusive, counted in characters
 MAX_PASSWORD_LENGTH = 256  # inclusive
@@ -36,6 +48,56 @@ def _check_roles(roles: list[Role]) -> list[Role]:
     if "super_admin" in roles and len(roles) > 1:
         raise ValueError("super_admin cannot be combined with another role")
     return roles
+
+
+def normalize_domain(value: str) -> str:
+    """A host name only: lower case, no scheme, no port, no trailing dot, no wildcard, no user info."""
+    if not isinstance(value, str):
+        raise ValueError("domain must be a string")
+    domain = value.strip().lower()
+    if not domain or "*" in domain or any(c.isspace() for c in domain):
+        raise ValueError("domain must be a host name without spaces or wildcard")
+    if "@" in domain:
+        raise ValueError("domain must not have user info")
+    if "://" in domain:
+        domain = domain.split("://", 1)[1]
+    domain = domain.split("/", 1)[0]
+    if domain.startswith("["):  # IPv6 literals are not domains of this policy
+        raise ValueError("domain must be a host name")
+    if ":" in domain:
+        domain = domain.rsplit(":", 1)[0]
+    domain = domain.rstrip(".")
+    if ".." in domain or not _DOMAIN_RE.match(domain):
+        raise ValueError("domain is invalid")
+    return domain
+
+
+class IntegratorPolicy(BaseModel):
+    """What one integrator key may do: allowed host names, rate, scopes. Frozen: a client never edits it."""
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    domains: list[str] = Field(min_length=1, max_length=MAX_DOMAINS)
+    allow_no_origin: bool = False  # server-side SDK: no browser Origin to check
+    rate_per_minute: int = Field(default=60, ge=1, le=MAX_RATE_PER_MINUTE)
+    scopes: list[str] = Field(default_factory=lambda: list(DEFAULT_SCOPES), min_length=1)
+
+    @field_validator("domains")
+    @classmethod
+    def _domains_rules(cls, domains: list[str]) -> list[str]:
+        normalized = [normalize_domain(domain) for domain in domains]
+        if len(set(normalized)) != len(normalized):
+            raise ValueError("duplicate domains")
+        return normalized
+
+    @field_validator("scopes")
+    @classmethod
+    def _scopes_rules(cls, scopes: list[str]) -> list[str]:
+        cleaned = [scope.strip() for scope in scopes]
+        if any(not re.fullmatch(r"[a-z][a-z0-9_]{0,31}", scope) for scope in cleaned):
+            raise ValueError("scope is invalid")
+        if len(set(cleaned)) != len(cleaned):
+            raise ValueError("duplicate scopes")
+        return cleaned
 
 
 class User(BaseModel):
@@ -70,6 +132,7 @@ class ApiClient(BaseModel):
     name: str
     scopes: list[str] = []
     active: bool = True
+    policy: IntegratorPolicy | None = None  # None refuses access: an old client without a policy fails closed
 
 
 class IdentityError(Exception):
@@ -98,6 +161,22 @@ class AccountConflict(IdentityError):
 
 class SeedRefused(IdentityError):
     """Bad super-admin configuration at startup."""
+
+
+class UnknownApiKey(IdentityError):
+    """Revocation of a key id that was never issued."""
+
+
+class AuditUnavailable(IdentityError):
+    """The audit trail could not be written, so the key action is refused."""
+
+
+class IssuedApiKey(BaseModel):
+    """Returned once by issue_api_key: the full key is never available again and never in a repr."""
+    model_config = ConfigDict(frozen=True)
+
+    client: ApiClient
+    key: str = Field(repr=False)  # a log line or an error must never replay it
 
 
 class SessionGrant(BaseModel):
@@ -133,10 +212,23 @@ def logout(token: str) -> None:
     return service.logout(token)
 
 
-def authenticate_api_key(key: str) -> ApiClient:
-    """Resolve an integrator API key to its client."""
+def issue_api_key(name: str, policy: IntegratorPolicy, *, issued_by: str,
+                  repo: "Repository | None" = None) -> IssuedApiKey:
+    """Issue one integrator key; the secret is shown once and only its hash is stored."""
     from modules.identity import service
-    return service.authenticate_api_key(key)
+    return service.issue_api_key(name, policy, issued_by=issued_by, repo=repo)
+
+
+def authenticate_api_key(key: str | None, *, repo: "Repository | None" = None) -> ApiClient:
+    """Resolve an integrator key to its client; NotAuthenticated for any bad, revoked or policy-less key."""
+    from modules.identity import service
+    return service.authenticate_api_key(key, repo=repo)
+
+
+def revoke_api_key(key_id: str, *, revoked_by: str, repo: "Repository | None" = None) -> None:
+    """Revoke a key immediately and idempotently. Raises UnknownApiKey for an id never issued."""
+    from modules.identity import service
+    return service.revoke_api_key(key_id, revoked_by=revoked_by, repo=repo)
 
 
 def get_user(user_id: str) -> User | None:

@@ -4,7 +4,17 @@ from typing import Protocol
 
 from pydantic import AwareDatetime, BaseModel
 
-from modules.identity.contract import Invitation, User
+from modules.identity.contract import ApiClient, Invitation, User
+
+
+class ApiKeyRecord(BaseModel):
+    """One integrator key as stored: the client, the policy and the SHA-256 of the secret only."""
+    client: ApiClient
+    secret_hash: str
+    issued_by: str
+    created_at: AwareDatetime
+    revoked_at: AwareDatetime | None = None
+    revoked_by: str | None = None
 
 
 class UserRecord(BaseModel):
@@ -55,3 +65,10 @@ class Repository(Protocol):
     def delete_session(self, token_hash: str) -> None: ...
 
     def delete_expired_sessions(self, now: datetime) -> int: ...
+
+    def add_api_key(self, record: ApiKeyRecord) -> None: ...
+
+    def get_api_key(self, key_id: str) -> ApiKeyRecord | None: ...
+
+    def revoke_api_key(self, key_id: str, *, now: datetime, by: str) -> ApiKeyRecord:
+        """Raises UnknownApiKey for a never-issued id. Idempotent: an already revoked key is returned unchanged."""

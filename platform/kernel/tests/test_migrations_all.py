@@ -39,7 +39,7 @@ EXPECTED_RELATIONS: dict[str, set[str]] = {
                     "import_issues"},
     "dalila_activities": {"alembic_version", "zone_locks", "documents", "pages", "activity_rows", "confirmations",
                           "confirmed_rows"},
-    "identity": {"alembic_version", "users", "invitations", "sessions"},
+    "identity": {"alembic_version", "users", "invitations", "sessions", "api_keys"},
     "inference": {"alembic_version", "calls"},
     "retrieval": {"alembic_version", "chunks"},
     "proc_legal": {"alembic_version", "texts", "versions", "version_languages", "articles"},

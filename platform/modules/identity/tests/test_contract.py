@@ -7,7 +7,6 @@ from modules.identity import contract
 from modules.identity.contract import *  # noqa: F403
 from modules.identity.settings import IdentitySettings, get_identity_settings
 
-ARGS = {"authenticate_api_key": ("k",)}
 FUTURE = datetime(2030, 1, 1, tzinfo=timezone.utc)
 
 
@@ -22,10 +21,11 @@ def _invitation(roles, expires_at=FUTURE):
 def test_health_reports_ok_without_touching_the_database():
     h = contract.health()
     assert h.module == "identity" and h.status == "ok" and h.db_schema == "identity"
-    assert h.details["planned"] == ["authenticate_api_key"]
+    assert h.details["planned"] == []
     assert isinstance(h.details["super_admin_configured"], bool)
     for fn in ("login", "authenticate", "logout", "invite", "accept_invitation", "ensure_super_admin",
-               "has_any_role", "current_user", "get_user", "has_role", "authenticate_api_key"):
+               "has_any_role", "current_user", "get_user", "has_role", "authenticate_api_key",
+               "issue_api_key", "revoke_api_key"):
         assert callable(getattr(contract, fn))
 
 
@@ -40,13 +40,6 @@ def test_health_reflects_the_super_admin_configuration(monkeypatch):
         assert contract.health().details["super_admin_configured"] is False
     finally:
         get_identity_settings.cache_clear()
-
-
-@pytest.mark.parametrize("fn", contract.PLANNED)
-def test_only_api_keys_are_still_a_stub(fn):
-    assert set(ARGS) == set(contract.PLANNED)
-    with pytest.raises(NotImplementedError):
-        getattr(contract, fn)(*ARGS[fn])
 
 
 def test_roles_are_the_architecture_roles():
@@ -107,7 +100,7 @@ def test_constants():
     assert (MIN_PASSWORD_LENGTH, MAX_PASSWORD_LENGTH) == (12, 256)  # noqa: F405
     assert (MAX_EMAIL_LENGTH, MAX_DISPLAY_NAME_LENGTH) == (254, 120)  # noqa: F405
     assert SESSION_COOKIE == "afi_session"  # noqa: F405
-    assert PLANNED == ["authenticate_api_key"]  # noqa: F405
+    assert PLANNED == []  # noqa: F405
 
 
 def test_errors_share_one_base():
