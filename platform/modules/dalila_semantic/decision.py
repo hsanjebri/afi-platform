@@ -1,4 +1,5 @@
-"""The closed-choice decision: a local model picks among options code built, accepted only at or above 0.5."""
+"""The closed-choice decision: a local model picks among options code built, accepted only at or above the
+registry's measured threshold when one applies, else 0.5 (provisional)."""
 import logging
 from collections.abc import Callable
 
@@ -8,7 +9,9 @@ from modules.dalila_ontology.contract import NAMESPACE, Concept
 from modules.dalila_semantic import catalogue, textprep
 from modules.dalila_semantic.contract import DECIDE_TASK, MAX_DECISION_ROUNDS, MIN_DECISION_PROBABILITY, NONE_OPTION, Reason
 from modules.dalila_semantic.ports import Ports
-from modules.inference.contract import DecideRequest, InferenceError, Message
+from modules.inference.contract import (
+    DecideRequest, Decision, InferenceError, Message, applicable_threshold, meets,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -82,6 +85,18 @@ def probe_request() -> DecideRequest:
     return build_request(PROBE_TEXT, candidates)
 
 
+def accepts(result: Decision, probability: float) -> bool:
+    """Whether the pick is probable enough. A threshold from the inference registry decides when it is applicable
+    (measured, on this model and this prompt); otherwise MIN_DECISION_PROBABILITY stands. Equality is accepted."""
+    try:
+        measured = applicable_threshold(probe_request(), result)
+    except Exception:  # noqa: BLE001 - no usable threshold is not an error: the provisional constant decides
+        measured = None
+    if measured is not None:
+        return meets(result, measured)
+    return probability >= MIN_DECISION_PROBABILITY
+
+
 def decide_rounds(prepared_text: str, candidates: list[Concept], ports: Ports,
                   ) -> tuple[list[tuple[Concept, float]], list[Concept], Reason | None]:
     """Up to MAX_DECISION_ROUNDS closed choices. Returns (accepted with probability, remaining, reason).
@@ -107,7 +122,7 @@ def decide_rounds(prepared_text: str, candidates: list[Concept], ports: Ports,
         if choice not in request.options:
             return accepted, remaining, "decision_uncertain"
         probability = result.probabilities.get(choice, 0.0)
-        if probability < MIN_DECISION_PROBABILITY:
+        if not accepts(result, probability):
             return accepted, remaining, "decision_uncertain"
         picked = remaining.pop(request.options.index(choice))
         accepted.append((picked, probability))

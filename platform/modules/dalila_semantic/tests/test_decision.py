@@ -1,11 +1,11 @@
 
 from modules.dalila_ontology.contract import NAMESPACE
 from modules.dalila_semantic import decision
-from modules.dalila_semantic.contract import DECIDE_TASK, NONE_OPTION
+from modules.dalila_semantic.contract import DECIDE_TASK, MIN_DECISION_PROBABILITY, NONE_OPTION
 from modules.dalila_semantic.tests.fakes import (
     FAKE_EMAIL, FAKE_PHONE, FakeDecider, concept, make_ports,
 )
-from modules.inference.contract import CallUsage, Decision, NoModelAvailable
+from modules.inference.contract import CallUsage, Decision, DecisionThreshold, NoModelAvailable
 
 _LOT = concept("Lot", fr="terrain")
 _PORT = concept("PortX", fr="port", kind="individual", class_iri=NAMESPACE + "Infrastructure")
@@ -24,13 +24,55 @@ def _run(script, candidates, redact=None):
     return decision.decide_rounds("texte visiteur", candidates, ports), decider
 
 
+def _effective_value() -> float:
+    """The acceptance value in force: the registry's when one is applicable, else the provisional constant."""
+    found = decision.applicable_threshold(decision.probe_request())
+    return found.value if found is not None else MIN_DECISION_PROBABILITY
+
+
+def _registry_says(monkeypatch, value, *, applicable=True):
+    """Stands in for inference's `applicable_threshold`: its own tests cover when a block applies."""
+    block = DecisionThreshold(value=value, model="ollama.chat", model_fingerprint="a" * 64,
+                              request_fingerprint="b" * 64, basis="measured", report="r-1", accepted=12)
+    monkeypatch.setattr(decision, "applicable_threshold", lambda request, result=None: block if applicable else None)
+
+
 def test_threshold_boundary():
-    (accepted, remaining, reason), _ = _run([_dec("terrain [Lot]", 0.5), _dec(NONE_OPTION, 0.9)], [_LOT, _PORT])
-    assert [(c.iri, p) for c, p in accepted] == [(_LOT.iri, 0.5)]
+    value = _effective_value()
+    (accepted, remaining, reason), _ = _run([_dec("terrain [Lot]", value), _dec(NONE_OPTION, 0.9)], [_LOT, _PORT])
+    assert [(c.iri, p) for c, p in accepted] == [(_LOT.iri, value)]
     assert reason is None and remaining == [_PORT]
-    (accepted, remaining, reason), _ = _run([_dec("terrain [Lot]", 0.4999)], [_LOT, _PORT])
+    (accepted, remaining, reason), _ = _run([_dec("terrain [Lot]", value - 1e-4)], [_LOT, _PORT])
     assert accepted == [] and reason == "decision_uncertain"
     assert remaining == [_LOT, _PORT]
+
+
+def test_registry_threshold_applied_when_measured(monkeypatch):
+    _registry_says(monkeypatch, 0.8)
+    (accepted, _, reason), _ = _run([_dec("terrain [Lot]", 0.7)], [_LOT, _PORT])  # fine for 0.5, not for 0.8
+    assert accepted == [] and reason == "decision_uncertain"
+    (accepted, _, reason), _ = _run([_dec("terrain [Lot]", 0.8), _dec(NONE_OPTION, 0.9)], [_LOT, _PORT])
+    assert [p for _, p in accepted] == [0.8] and reason is None
+    (accepted, _, reason), _ = _run([_dec("terrain [Lot]", 0.8 - 1e-4)], [_LOT, _PORT])
+    assert accepted == [] and reason == "decision_uncertain"
+
+
+def test_simulated_ignored(monkeypatch):
+    _registry_says(monkeypatch, 0.8, applicable=False)  # a simulated or stale block is never handed over
+    (accepted, _, reason), _ = _run([_dec("terrain [Lot]", MIN_DECISION_PROBABILITY), _dec(NONE_OPTION, 0.9)],
+                                    [_LOT, _PORT])
+    assert [p for _, p in accepted] == [MIN_DECISION_PROBABILITY] and reason is None
+    (accepted, _, reason), _ = _run([_dec("terrain [Lot]", MIN_DECISION_PROBABILITY - 1e-4)], [_LOT, _PORT])
+    assert accepted == [] and reason == "decision_uncertain"
+
+
+def test_failing_threshold_lookup_falls_back_to_the_constant(monkeypatch):
+    def broken(request, result=None):
+        raise RuntimeError("registry unavailable")
+
+    monkeypatch.setattr(decision, "applicable_threshold", broken)
+    (accepted, _, _), _ = _run([_dec("terrain [Lot]", 0.5), _dec(NONE_OPTION, 0.9)], [_LOT, _PORT])
+    assert len(accepted) == 1
 
 
 def test_none_option_accepts_nothing():
