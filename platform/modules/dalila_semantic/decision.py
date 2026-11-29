@@ -4,7 +4,7 @@ from collections.abc import Callable
 
 from pydantic import ValidationError
 
-from modules.dalila_ontology.contract import Concept
+from modules.dalila_ontology.contract import NAMESPACE, Concept
 from modules.dalila_semantic import catalogue, textprep
 from modules.dalila_semantic.contract import DECIDE_TASK, MAX_DECISION_ROUNDS, MIN_DECISION_PROBABILITY, NONE_OPTION, Reason
 from modules.dalila_semantic.ports import Ports
@@ -44,6 +44,17 @@ def options_for(candidates: list[Concept], redact: Callable[[str], str] | None =
     return options
 
 
+def build_request(prepared_text: str, candidates: list[Concept],
+                  redact: Callable[[str], str] | None = None) -> DecideRequest:
+    """The `decide` request production sends: used by every round and by the decision benchmark. With no
+    `redact` the text is taken as already free of personal data (a benchmark item is, by construction)."""
+    return _build_request(prepared_text, candidates, redact or _identity)
+
+
+def _identity(text: str) -> str:
+    return text
+
+
 def _build_request(prepared_text: str, candidates: list[Concept], redact: Callable[[str], str]) -> DecideRequest:
     options = options_for(candidates, redact)
     system = textprep.prepare_payload(SYSTEM_PROMPT, redact)
@@ -57,6 +68,18 @@ def _build_request(prepared_text: str, candidates: list[Concept], redact: Callab
                   Message(role="user", content=prepared_text, level="confidential")],
         options=options, options_level="internal",
     )
+
+
+PROBE_TEXT = "mots du visiteur"
+PROBE_LABELS = (("Lot", "terrain"), ("Zone", "zone"))
+
+
+def probe_request() -> DecideRequest:
+    """The production request on a fixed probe: its fingerprint ties a threshold to this prompt and these levels."""
+    candidates = [Concept(iri=NAMESPACE + name, kind="class", class_iri=None, pref_labels={"fr": label},
+                          alt_labels=[], zone_code=None, tool_kind=None, service_category=None, amenity_ids=[])
+                  for name, label in PROBE_LABELS]
+    return build_request(PROBE_TEXT, candidates)
 
 
 def decide_rounds(prepared_text: str, candidates: list[Concept], ports: Ports,
