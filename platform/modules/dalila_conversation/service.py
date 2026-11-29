@@ -10,7 +10,7 @@ from typing import Literal
 
 from modules.agent import contract as agent
 from modules.dalila_conversation import (
-    answers, choices, flow, gate, insight_events, match, memory, parse, render, route_free_text, tags,
+    answers, choices, draft_answer, flow, gate, insight_events, match, memory, parse, render, route_free_text, tags,
 )
 from modules.dalila_conversation.contract import (
     RANKED_TOP, ConverseReply, ConverseRequest, DialogueState, Outcome, ResumeRequest,
@@ -268,6 +268,11 @@ def _decide_port():
     return inference.decide
 
 
+def _generate_port():
+    """The generation port of the answer lead (the inference module's); tests replace it by a scripted one."""
+    return inference.generate
+
+
 def _out_of_scope(state: DialogueState, conversation_id: str) -> ConverseReply:
     return ConverseReply(
         language=state.language, conversation_id=conversation_id, step=state.step,
@@ -327,16 +332,25 @@ def _free_text(request: ConverseRequest, text: str, state: DialogueState, conver
 def _answered(intent: route_free_text.RoutedIntent, text: str, state: DialogueState,
               conversation_id: str) -> tuple[DialogueState, ConverseReply]:
     """The tool route of a sentence: the code answer, its citations and tags, the route kept in the state."""
+    question = intent.text or text
     answer = answers.build_answer(intent, state, text)
     if answer.outcome == "fallback":
         return state, _unavailable(state, conversation_id)
     moved = state.model_copy(update={
         "last_route": answer.route,
-        "focus_lot_id": answer.focus_lot_id if answer.focus_lot_id is not None else state.focus_lot_id})
+        "focus_lot_id": answer.focus_lot_id if answer.focus_lot_id is not None else state.focus_lot_id,
+        "chosen_lot_ids": (answer.chosen_lot_ids if answer.chosen_lot_ids is not None
+                           else state.chosen_lot_ids)})
+    final, written, problems = answer.text, False, []
+    lead = draft_answer.draft_lead(answer, question, moved.language, _generate_port())
+    if lead is not None:
+        checked, written, problems = gate.checked_text(lead, "", answer.facts, answer.citations, moved.language)
+        final = f"{checked}\n\n{answer.text}" if written else answer.text
     return moved, ConverseReply(
-        language=moved.language, conversation_id=conversation_id, step=moved.step, text=answer.text,
+        language=moved.language, conversation_id=conversation_id, step=moved.step, text=final,
         tags=tags.for_answer(moved, answer.lot_ids, answer.study_lot_id), choices=_safe_choices(moved),
-        outcome=answer.outcome, model_written=False, citations=list(answer.citations), route=answer.route,
+        outcome=answer.outcome, model_written=written, grounding_problems=problems,
+        citations=list(answer.citations), route=answer.route,
     )
 
 

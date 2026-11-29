@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from modules.agent.contract import Fact
 from modules.dalila_activities import contract as activities
 from modules.dalila_conversation.contract import (
-    MAX_QUOTE_CHARS, AnswerCitation, DialogueState, Outcome, Route, RuleKind,
+    MAX_CHOSEN_LOTS, MAX_QUOTE_CHARS, AnswerCitation, DialogueState, Outcome, Route, RuleKind,
 )
 from modules.dalila_conversation.free_texts import FREE_TEXTS
 from modules.dalila_conversation.route_free_text import RoutedIntent
@@ -41,6 +41,7 @@ class CodeAnswer(BaseModel):
     lot_ids: tuple[int, ...] = ()            # lots the answer talks about, for the map (#32)
     focus_lot_id: int | None = Field(default=None, ge=1)
     study_lot_id: int | None = Field(default=None, ge=1)   # a PDF tag is offered for this lot only
+    chosen_lot_ids: tuple[int, ...] | None = None          # the new list of chosen lots after a comparison, else None
     passages: tuple[str, ...] = ()           # untrusted excerpts a model may be shown (public ones only), as data
 
 
@@ -81,6 +82,10 @@ def _unavailable(route: Route, language: str) -> CodeAnswer:
 
 def _question(route: Route, key: str, language: str) -> CodeAnswer:
     return CodeAnswer(route=route, outcome="question", text=_t(key, language))
+
+
+def _refused(route: Route, key: str, language: str, **holes: object) -> CodeAnswer:
+    return CodeAnswer(route=route, outcome="refused", text=_t(key, language, **holes))
 
 
 def _no_source(route: Route, language: str, key: str = "no_source") -> CodeAnswer:
@@ -295,8 +300,43 @@ def _facts_of_zone(zone_code: int, language: str) -> CodeAnswer:
     return CodeAnswer(route="facts", outcome="answered", text=" ".join(lines), facts=tuple(facts.items))
 
 
+def _next_lot(state: DialogueState) -> CodeAnswer:
+    """« et le suivant ? »: the lot after the focus in the list shown (the first when none is focused)."""
+    shown = state.shown_lot_ids
+    if state.focus_lot_id in shown:
+        index = shown.index(state.focus_lot_id) + 1
+    else:
+        index = 0
+    if not shown or index >= len(shown):
+        return _refused("facts", "no_next", state.language)
+    return _facts_of_lot(shown[index], state.language)
+
+
+def _compare(intent: RoutedIntent, state: DialogueState) -> CodeAnswer:
+    """« compare avec le lot N »: only a lot of the list shown joins the chosen lots, at most MAX_CHOSEN_LOTS."""
+    language, lot = state.language, intent.lot_id
+    if lot is None:
+        return _question("facts", "need_lot", language)
+    if lot not in state.shown_lot_ids:
+        return _refused("facts", "compare_not_shown", language, lot=lot)
+    chosen = state.chosen_lot_ids
+    if lot not in chosen:
+        if len(chosen) >= MAX_CHOSEN_LOTS:
+            return _refused("facts", "compare_limit", language, max=MAX_CHOSEN_LOTS)
+        chosen = (*chosen, lot)
+    answer = _facts_of_lot(lot, language)
+    if answer.outcome != "answered":
+        return answer
+    lots = tuple(dict.fromkeys((*([state.focus_lot_id] if state.focus_lot_id else []), lot)))
+    return answer.model_copy(update={"chosen_lot_ids": chosen, "lot_ids": lots})
+
+
 def _facts(intent: RoutedIntent, state: DialogueState) -> CodeAnswer:
     language = state.language
+    if intent.relation == "next":
+        return _next_lot(state)
+    if intent.relation == "compare":
+        return _compare(intent, state)
     lot = intent.lot_id if intent.lot_id is not None else state.focus_lot_id
     if intent.lot_id is None and intent.zone_code is not None:
         return _facts_of_zone(intent.zone_code, language)

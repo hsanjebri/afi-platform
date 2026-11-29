@@ -11,3 +11,4 @@ def _no_model(request):
 @pytest.fixture(autouse=True)
 def _router_has_no_model(monkeypatch):
     monkeypatch.setattr(service, "_decide_port", lambda: _no_model)
+    monkeypatch.setattr(service, "_generate_port", lambda: _no_model)
