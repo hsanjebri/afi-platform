@@ -432,6 +432,22 @@ class DalilaCell(BaseModel):
     n_sessions: int = Field(ge=MIN_SESSIONS)    # one day's distinct sessions; never summed across days
 
 
+JourneyDimension = Literal["profile", "intent", "stage", "sentiment"]
+JOURNEY_DIMENSIONS: tuple[str, ...] = ("profile", "intent", "stage", "sentiment")
+
+
+class JourneySignalRow(BaseModel):
+    """One released cell of the investor journey (#43): sessions of one day whose analysed turns hold this value.
+
+    Judged on its own day against MIN_SESSIONS, never summed across days (a visitor seen on two days would count
+    twice). A value is a closed code of `dalila_conversation`, `unknown` included (a choice below the confidence
+    threshold). A held or empty cell is absent, never 0."""
+    day: date
+    dimension: JourneyDimension
+    value: str
+    n_sessions: int = Field(ge=MIN_SESSIONS)
+
+
 class DemandSupplyRow(BaseModel):
     zone_code: int
     zone_name_fr: str | None
@@ -539,6 +555,14 @@ def dalila_dashboard(day_from: date, day_to: date) -> DalilaDashboard:
     """The four Dalila views from the released nightly summaries; a window is at most 366 days (ValueError)."""
     from modules.insights import service
     return service.dalila_dashboard(day_from, day_to)
+
+
+def investor_journey_signals(day_from: date, day_to: date) -> list[JourneySignalRow]:
+    """Profile, intent, stage and sentiment of Dalila visitors per day, from released cells only (at least
+    MIN_SESSIONS distinct sessions on that day). The data the investor journey screen (#40) reads; a window is at
+    most 366 days (ValueError)."""
+    from modules.insights import service
+    return service.investor_journey_signals(day_from, day_to)
 
 
 def resolve_dalila_window(start: date | None, end: date | None, now: datetime | None = None) -> tuple[date, date]:
