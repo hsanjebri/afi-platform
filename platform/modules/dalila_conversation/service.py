@@ -23,7 +23,7 @@ log = logging.getLogger("dalila_conversation")
 Script = Literal["latin", "arabic"]
 
 _DETECTED: dict[str, tuple[str, str]] = {
-    "fr": ("fr", "latin"), "en": ("fr", "latin"),
+    "fr": ("fr", "latin"), "en": ("en", "latin"), "de": ("de", "latin"), "tr": ("tr", "latin"),
     "ar": ("ar", "arabic"), "aeb": ("ar", "arabic"), "arq": ("ar", "arabic"), "ayl": ("ar", "arabic"),
 }
 _QUESTIONS = {
@@ -85,6 +85,7 @@ def _question(state: DialogueState, conversation_id: str, outcome: Outcome, *, a
     key = "restate_area" if area_unclear else _QUESTIONS.get(state.step, "restate_choice")
     text = TEXTS[key][state.language] if not widen else TEXTS["none_found"][state.language]
     return ConverseReply(
+        language=state.language,
         conversation_id=conversation_id, step=state.step, text=text, tags=tags.for_reply(state, []),
         choices=_safe_choices(state, widen=widen), outcome=outcome, model_written=False,
     )
@@ -93,6 +94,7 @@ def _question(state: DialogueState, conversation_id: str, outcome: Outcome, *, a
 def _unavailable(state: DialogueState, conversation_id: str) -> ConverseReply:
     """The data or the tool is not reachable: a code-written text, never an error to the visitor."""
     return ConverseReply(
+        language=state.language,
         conversation_id=conversation_id, step=state.step, text=DALILA_TEXTS["unavailable"][state.language],
         tags=tags.for_reply(state, []), choices=_safe_choices(state), outcome="fallback", model_written=False,
     )
@@ -136,6 +138,7 @@ def _ranked_by_code(state: DialogueState, conversation_id: str, *, ranking: Rank
         text = render.code_text(state.language, "intro_fallback")
     effective = outcome or ("fallback" if count >= RANKED_TOP else _count_outcome(count))
     return state, ConverseReply(
+        language=state.language,
         conversation_id=conversation_id, step="ranked", text=text, tags=tags.for_reply(state, ranked),
         choices=_safe_choices(state, widen=count == 0), ranked=ranked, candidates=count, outcome=effective,
         model_written=False,
@@ -165,12 +168,13 @@ def _ranked(state: DialogueState, conversation_id: str) -> tuple[DialogueState, 
     intro = reply.text if model_written else render.code_text(state.language, "intro_fallback")
     if model_written:
         intro = _rewrite(intro, state)
-    problems = gate.gate_problems(intro, reply, ranking, agent_ranking) if model_written else []
+    problems = gate.gate_problems(intro, reply, ranking, agent_ranking, state.language) if model_written else []
     if problems:
         log.info("introduction refused: %s", ",".join(problems))
         intro, model_written = render.code_text(state.language, "intro_fallback"), False
     effective = "fallback" if problems else _count_outcome(count)
     return state, ConverseReply(
+        language=state.language,
         conversation_id=conversation_id, step="ranked", text=intro, tags=tags.for_reply(state, ranked),
         choices=_safe_choices(state, widen=count == 0), ranked=ranked, candidates=count, outcome=effective,
         model_written=model_written, grounding_problems=problems,
@@ -179,6 +183,7 @@ def _ranked(state: DialogueState, conversation_id: str) -> tuple[DialogueState, 
 
 def _done(state: DialogueState, conversation_id: str) -> tuple[DialogueState, ConverseReply]:
     return state, ConverseReply(
+        language=state.language,
         conversation_id=conversation_id, step="done", text=TEXTS["done"][state.language],
         tags=tags.for_reply(state, []), choices=_safe_choices(state), outcome="question", model_written=False,
     )
@@ -192,6 +197,7 @@ def _advance(state: DialogueState, conversation_id: str) -> tuple[DialogueState,
     if state.step == "area":
         # the surface is typed, not chosen: the only button is the global restart
         return state, ConverseReply(
+            language=state.language,
             conversation_id=conversation_id, step="area", text=TEXTS["question_area"][state.language],
             tags=tags.for_reply(state, []), choices=_safe_choices(state), outcome="question", model_written=False,
         )
@@ -199,6 +205,7 @@ def _advance(state: DialogueState, conversation_id: str) -> tuple[DialogueState,
     if not buttons:
         return state, _question(state, conversation_id, "none_found", widen=True)
     return state, ConverseReply(
+        language=state.language,
         conversation_id=conversation_id, step=state.step, text=TEXTS[_QUESTIONS[state.step]][state.language],
         tags=tags.for_reply(state, []), choices=buttons, outcome="question", model_written=False,
     )

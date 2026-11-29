@@ -8,7 +8,7 @@ from modules.dalila_conversation.contract import DialogueState
 from modules.dalila_conversation.tests.conversation_helpers import DEVICE, stub_agent, using, world
 
 URL = "/dalila/conversation"
-KEYS = {"conversation_id", "step", "text", "tags", "choices", "ranked", "candidates", "outcome", "model_written",
+KEYS = {"conversation_id", "step", "text", "language", "tags", "choices", "ranked", "candidates", "outcome", "model_written",
         "grounding_problems", "simulated"}
 VIEW_KEYS = {"rank", "lot_id", "zone_code", "zone_name_fr", "zone_name_ar", "area", "score", "max_score"}
 AREA_STATE = DialogueState(step="area", governorate_id=10, zone_code=1)
@@ -108,9 +108,39 @@ def test_post_with_language_ar_returns_arabic_text(client, world_used):
     assert response.json()["text"] == "في أي منطقة صناعية ؟"
 
 
-def test_post_with_unknown_language_422(client, world_used):
-    response = client.post(URL, json={"device_id": DEVICE, "choice": "flow:restart", "language": "en"})
+@pytest.mark.parametrize("language", ["ja", "FR", "fr-FR", ""])
+def test_post_with_unknown_language_422(client, world_used, language):
+    response = client.post(URL, json={"device_id": DEVICE, "choice": "flow:restart", "language": language})
     assert response.status_code == 422
+
+
+@pytest.mark.parametrize("language", ["en", "de", "tr"])
+def test_post_in_en_de_tr_answers_in_that_language(client, world_used, language):
+    from modules.dalila_conversation.texts import TEXTS
+    response = client.post(URL, json={"device_id": DEVICE, "choice": "governorate:10", "language": language})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["language"] == language and body["text"] == TEXTS["question_zone"][language]
+    assert set(body["choices"][0]["labels"]) == {"fr", "ar", "en", "de", "tr"}
+
+
+def test_en_de_tr_give_the_same_ranked_lots_as_french(client, world_used):
+    def ranked(language):
+        first = client.post(URL, json={"device_id": DEVICE, "choice": "governorate:10", "language": language}).json()
+        cid = first["conversation_id"]
+        client.post(URL, json={"device_id": DEVICE, "conversation_id": cid, "choice": "zone:1",
+                               "language": language})
+        last = client.post(URL, json={"device_id": DEVICE, "conversation_id": cid, "text": "5000",
+                                      "language": language}).json()
+        return last["language"], last["ranked"], last["candidates"], last["tags"], last["outcome"]
+
+    memory.reset()
+    french = ranked("fr")
+    for language in ("en", "de", "tr"):
+        memory.reset()
+        got = ranked(language)
+        assert got[0] == language and got[1:] == french[1:]
+        assert french[2] == 4 and len(french[1]) == 3
 
 
 def test_resume_without_session_allowed(client, world_used):
