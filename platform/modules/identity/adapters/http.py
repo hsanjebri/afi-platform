@@ -1,22 +1,31 @@
-"""identity HTTP adapter: login, logout, current user, invitations. Bodies are JSON and never logged."""
+"""identity HTTP adapter: login, authenticator codes, logout, current user, invitations, sign-in log. Bodies are JSON and never logged."""
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from modules.identity import contract, service
 from modules.identity.contract import (
+    CHALLENGE_COOKIE,
+    MAX_CODE_INPUT_LENGTH,
+    MAX_SIGN_IN_LOG_LIMIT,
     SESSION_COOKIE,
     AccountConflict,
+    AuthenticatorUnavailable,
+    ChallengeGrant,
+    ChallengeStep,
     InvalidInput,
+    InvitationDelivery,
     InvitationRejected,
     NotAllowed,
     NotAuthenticated,
     Role,
+    SessionGrant,
     SessionRef,
+    SignInOutcome,
     User,
 )
 from modules.identity.passwords import hash_token
@@ -34,6 +43,10 @@ class _Body(BaseModel):
 class LoginIn(_Body):
     email: str
     password: str
+
+
+class CodeIn(_Body):
+    code: str = Field(min_length=1, max_length=MAX_CODE_INPUT_LENGTH)
 
 
 class AcceptIn(_Body):
@@ -59,8 +72,30 @@ class InvitationOut(BaseModel):
     email: str
     roles: list[Role]
     expires_at: datetime
-    token: str
-    link: str
+    delivery: InvitationDelivery
+    token: str | None = None
+    link: str | None = None
+
+
+class ChallengeOut(BaseModel):
+    step: ChallengeStep
+    expires_at: AwareDatetime
+
+
+class EnrolmentOut(BaseModel):
+    secret: str
+    otpauth_uri: str
+    account: str
+    issuer: str
+
+
+class SignInEventOut(BaseModel):
+    id: str
+    at: AwareDatetime
+    user_id: str | None
+    email: str | None
+    outcome: SignInOutcome
+    account_locked: bool
 
 
 def _user_out(user: User) -> UserOut:
@@ -97,18 +132,92 @@ def require_user(request: Request) -> User:
     return user
 
 
-@router.post("/auth/login", response_model=UserOut)
-def login(body: LoginIn, response: Response) -> UserOut:
-    try:
-        grant = contract.login(body.email, body.password)
-    except NotAuthenticated:
-        raise HTTPException(401, "Identifiants invalides.") from None
+_BAD_CODE = "Code invalide ou connexion expirée."
+_UNAVAILABLE = "Codes d'authentification indisponibles : configuration à vérifier."
+
+
+def _no_store(response: Response) -> None:
+    response.headers["Cache-Control"] = "no-store"
+
+
+def _set_session(response: Response, grant: SessionGrant) -> None:
     settings = service.get_identity_settings()
     response.set_cookie(
         SESSION_COOKIE, grant.token, max_age=settings.session_ttl_hours * 3600, path="/",
         httponly=True, samesite="lax", secure=settings.cookie_secure,
     )
+
+
+def _finish_challenge(response: Response, grant: SessionGrant) -> UserOut:
+    _set_session(response, grant)
+    response.delete_cookie(CHALLENGE_COOKIE, path="/auth")
     return _user_out(grant.user)
+
+
+def _unavailable() -> HTTPException:
+    return HTTPException(503, _UNAVAILABLE, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/auth/login", response_model=UserOut, responses={202: {"model": ChallengeOut}})
+def login(body: LoginIn, response: Response) -> UserOut | JSONResponse:
+    _no_store(response)
+    try:
+        grant = contract.login(body.email, body.password)
+    except NotAuthenticated:
+        raise HTTPException(401, "Identifiants invalides.", headers={"Cache-Control": "no-store"}) from None
+    except AuthenticatorUnavailable:
+        raise _unavailable() from None
+    if isinstance(grant, ChallengeGrant):
+        settings = service.get_identity_settings()
+        out = JSONResponse(
+            status_code=202, content=jsonable_encoder(ChallengeOut(step=grant.step, expires_at=grant.expires_at)),
+            headers={"Cache-Control": "no-store"},
+        )
+        out.set_cookie(
+            CHALLENGE_COOKIE, grant.token, max_age=settings.challenge_ttl_minutes * 60, path="/auth",
+            httponly=True, samesite="lax", secure=settings.cookie_secure,
+        )
+        return out
+    _set_session(response, grant)
+    return _user_out(grant.user)
+
+
+@router.post("/auth/login/code", response_model=UserOut)
+def login_code(body: CodeIn, request: Request, response: Response) -> UserOut:
+    _no_store(response)
+    try:
+        grant = contract.verify_code(request.cookies.get(CHALLENGE_COOKIE, ""), body.code)
+    except NotAuthenticated:
+        raise HTTPException(401, _BAD_CODE, headers={"Cache-Control": "no-store"}) from None
+    except AuthenticatorUnavailable:
+        raise _unavailable() from None
+    return _finish_challenge(response, grant)
+
+
+@router.get("/auth/enrolment", response_model=EnrolmentOut)
+def get_enrolment(request: Request, response: Response) -> EnrolmentOut:
+    _no_store(response)
+    try:
+        enrolment = contract.enrolment(request.cookies.get(CHALLENGE_COOKIE, ""))
+    except NotAuthenticated:
+        raise HTTPException(401, _BAD_CODE, headers={"Cache-Control": "no-store"}) from None
+    except AuthenticatorUnavailable:
+        raise _unavailable() from None
+    return EnrolmentOut(
+        secret=enrolment.secret, otpauth_uri=enrolment.otpauth_uri, account=enrolment.account, issuer=enrolment.issuer,
+    )
+
+
+@router.post("/auth/enrolment", response_model=UserOut)
+def confirm_enrolment(body: CodeIn, request: Request, response: Response) -> UserOut:
+    _no_store(response)
+    try:
+        grant = contract.confirm_enrolment(request.cookies.get(CHALLENGE_COOKIE, ""), body.code)
+    except NotAuthenticated:
+        raise HTTPException(401, _BAD_CODE, headers={"Cache-Control": "no-store"}) from None
+    except AuthenticatorUnavailable:
+        raise _unavailable() from None
+    return _finish_challenge(response, grant)
 
 
 @router.post("/auth/logout", status_code=204)
@@ -150,9 +259,24 @@ def create_invitation(body: InviteIn, user: User = Depends(require_user)) -> Inv
     except AccountConflict as exc:
         raise HTTPException(409, str(exc)) from None
     inv = issued.invitation
+    sent = issued.delivery == "sent"
     return InvitationOut(
-        id=inv.id, email=inv.email, roles=inv.roles, expires_at=inv.expires_at, token=issued.token, link=issued.link,
+        id=inv.id, email=inv.email, roles=inv.roles, expires_at=inv.expires_at, delivery=issued.delivery,
+        token=None if sent else issued.token, link=None if sent else issued.link,
     )
+
+
+@router.get("/admin/sign-ins", response_model=list[SignInEventOut])
+def sign_in_log(
+    limit: int = Query(100, ge=1, le=MAX_SIGN_IN_LOG_LIMIT),
+    user_id: str | None = Query(None, pattern="^[0-9a-f]{32}$"),
+    user: User = Depends(require_user),
+) -> list[SignInEventOut]:
+    try:
+        events = contract.list_sign_ins(user.id, user_id=user_id, limit=limit)
+    except NotAllowed as exc:
+        raise HTTPException(403, str(exc)) from None
+    return [SignInEventOut(**e.model_dump()) for e in events]
 
 
 async def redacted_validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:

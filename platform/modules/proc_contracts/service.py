@@ -572,7 +572,17 @@ def plan_link_history(n: int, repo: Repository | None = None) -> list[PlanLinkDe
 # ---- alerts -----------------------------------------------------------------------
 CLOSED = ("signed", "unsuccessful", "not_launched")
 WHAT = {"j60": "J60", "j120_minus_45": "J120 − 45", "j90": "J90", "j120": "J120",
-        "control_commission_opinion": "l'avis de la commission de contrôle (art. 72, 20 jours)"}
+        "control_commission_opinion": "l'avis de la commission de contrôle (art. 72, 20 jours)",
+        "works_statement_acceptance": "acceptation du décompte provisoire (art. 101)",
+        "supplies_services_acceptance": "réception des fournitures ou services livrés (art. 101)",
+        "payment_refusal_notice": "notification d'un refus de paiement (art. 102)",
+        "payment_order": "ordonnancement du paiement (art. 103)",
+        "payment_by_accountant": "paiement par le comptable public (art. 103)",
+        "final_settlement_submission": "établissement du décompte définitif (art. 104)",
+        "final_settlement_review": "examen du décompte définitif par la commission (art. 104)"}
+EXECUTION_MILESTONES = ("works_statement_acceptance", "supplies_services_acceptance", "payment_refusal_notice",
+                        "payment_order", "payment_by_accountant", "final_settlement_submission",
+                        "final_settlement_review")   # the CLOSERS keys of execution_deadlines
 AUDIENCE = {"reminder": ["procurement_officer"], "due": ["procurement_officer"],
             "overdue": ["procurement_officer", "director_general"], "escalation": ["director_general"]}
 
@@ -594,11 +604,11 @@ def _message(label: str, milestone: str, level: str, d: int, due: date,
         text = (f"{label} : validité des offres expirée depuis {_plural(-d, 'jour')} "
                 f"(J120 le {when}), contrat non signé")
     elif d > 0:
-        text = f"{label} : {WHAT[milestone]} dans {_plural(d, 'jour')} ({when})"
+        text = f"{label} : {WHAT.get(milestone, milestone)} dans {_plural(d, 'jour')} ({when})"
     elif d == 0:
-        text = f"{label} : {WHAT[milestone]} aujourd'hui ({when})"
+        text = f"{label} : {WHAT.get(milestone, milestone)} aujourd'hui ({when})"
     else:
-        text = f"{label} : {WHAT[milestone]} dépassé de {_plural(-d, 'jour')} ({when})"
+        text = f"{label} : {WHAT.get(milestone, milestone)} dépassé de {_plural(-d, 'jour')} ({when})"
     if note:
         text += f" ({note})"
     if milestone == "j120" and d >= 0:
@@ -651,12 +661,50 @@ def lot_alerts(lot: TenderLot, as_of: date, policy: rules.AlertPolicy | None = N
     return out
 
 
+def execution_alerts(lot: TenderLot, entries: list[RecordedEntry], as_of: date,
+                     policy: rules.AlertPolicy | None = None) -> list[Alert]:
+    """Alerts for the deadlines of articles 101 to 104 that the lot's recorded entries started, whatever the lot
+    status (a signed lot is where they live). An act deadline alerts while open or overdue, a window only while
+    open. Information only: nothing is ordered, paid or notified."""
+    from modules.proc_contracts.execution_deadlines import execution_deadlines
+    policy = policy or rules.alert_policy()
+    label, out = lot_label(lot), []
+    for dl in execution_deadlines(lot, entries, as_of):
+        if dl.due is None or dl.state not in (("open", "overdue") if dl.obligation == "act" else ("open",)):
+            continue
+        r = rules.alert_level(dl.due, as_of, policy=policy)
+        if not r.value:
+            continue
+        d = r.details["days_left"]
+        legal = None
+        if dl.article and dl.version:
+            legal = LegalReference(rule_id=dl.rule_id, due=dl.due, kind=dl.kind, rule_status=dl.rule_status,
+                                   source=dl.source, article=dl.article, version=dl.version, flags=dl.flags)
+        out.append(Alert(
+            lot_id=lot.id, n=lot.n, lot_label=label, milestone=dl.rule_id, due=dl.due, days_left=d,
+            level=r.value, rule_id=dl.rule_id, kind=dl.kind, rule_status=dl.rule_status, source=dl.source,
+            audience=AUDIENCE[r.value], message=_message(label, dl.rule_id, r.value, d, dl.due),
+            flags=sorted(set(dl.flags + r.flags)), legal_reference=legal, trigger_entry=dl.trigger_entry))
+    return out
+
+
+def _alerts_for(repo: Repository, as_of: date, policy: rules.AlertPolicy, lots: list[TenderLot] | None = None,
+                ) -> list[Alert]:
+    """Tender alerts and execution alerts of every lot (entries read once)."""
+    by_lot: dict[str, list[RecordedEntry]] = {}
+    for rec in repo.list_entries():
+        by_lot.setdefault(rec.entry.lot_id, []).append(rec)
+    return [a for t in (repo.list_lots() if lots is None else lots)
+            for a in lot_alerts(t, as_of, policy) + execution_alerts(t, by_lot.get(t.id, []), as_of, policy)]
+
+
 def list_alerts(as_of: date | None = None, levels: list[AlertLevel] | None = None, n: int | None = None,
                 repo: Repository | None = None) -> list[Alert]:
     as_of = as_of or get_settings().today()
     policy = rules.alert_policy()
-    alerts = [a for t in (repo or repository()).list_lots() if n is None or t.n == n
-              for a in lot_alerts(t, as_of, policy) if levels is None or a.level in levels]
+    repo = repo or repository()
+    alerts = [a for a in _alerts_for(repo, as_of, policy, [t for t in repo.list_lots() if n is None or t.n == n])
+              if levels is None or a.level in levels]
     return sorted(alerts, key=lambda a: (SEVERITY[a.level], a.days_left, a.n, a.lot_id))
 
 
@@ -668,8 +716,10 @@ _ALERT_FIELDS = ("lot_id", "n", "milestone", "level", "due", "days_left", "rule_
 
 
 def alert_key(alert: Alert) -> str:
-    """Stable identity of an alert: the lot and the milestone (the level moves inside the row)."""
-    return f"{alert.lot_id}:{alert.milestone}"
+    """Stable identity of an alert: the lot and the milestone (the level moves inside the row); an execution
+    alert adds the entry that started it, so two deadlines of one rule on one lot stay apart."""
+    key = f"{alert.lot_id}:{alert.milestone}"
+    return key if alert.trigger_entry is None else f"{key}:e{alert.trigger_entry}"
 
 
 def _day_stamp(as_of: date) -> datetime:
@@ -682,6 +732,8 @@ def _resolution_note(alert: StoredAlert, lot: TenderLot | None) -> str:
         return "Signal d'intégrité plus constaté : clos."
     if lot is None:
         return "Lot absent des données : alerte close."
+    if alert.milestone in EXECUTION_MILESTONES:
+        return f"Échéance {WHAT.get(alert.milestone, alert.milestone)} respectée ou levée : alerte close."
     if lot.status == "signed":
         return "Contrat signé : alerte close."
     if lot.status == "unsuccessful":
@@ -722,7 +774,7 @@ def sync_alerts(as_of: date | None = None, repo: Repository | None = None, *,
         extra = [a for a in extra if a.family != "integrity"]
     lots = {t.id: t for t in repo.list_lots()}
     policy = rules.alert_policy()
-    deadline_active = [a for t in lots.values() for a in lot_alerts(t, as_of, policy)]
+    deadline_active = _alerts_for(repo, as_of, policy, list(lots.values()))
     active = deadline_active + list(extra)
     stamp = _day_stamp(as_of)
     entry = lambda action, note: AlertHistoryEntry(at=stamp, action=action, by=None, note=note)
@@ -826,7 +878,8 @@ def _current_view(alert: StoredAlert) -> StoredAlert:
     if ref is not None:
         try:
             state = rules.citation_state(ref.rule_id)
-            keep = (state.status == "active" and state.reading == "period"
+            readings = (None, "period") if alert.milestone in EXECUTION_MILESTONES else ("period",)
+            keep = (state.status == "active" and state.reading in readings
                     and state.article == ref.article and state.version == ref.version)
         except Exception:  # noqa: BLE001 - store, corpus or catalogue error: no reference
             keep = False

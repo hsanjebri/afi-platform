@@ -496,7 +496,7 @@ def current_alerts(language: str) -> BriefingOutput:
     except Exception:
         stored = {}
     shown, cut = alerts[:MAX_LINES], max(0, len(alerts) - MAX_LINES)
-    lines = [_alert_line(a, stored.get(f"{a.lot_id}:{a.milestone}"), language) for a in shown]
+    lines = [_alert_line(a, stored.get(contracts.alert_key(a)), language) for a in shown]
     if cut:
         lines.append(f"غير مدرجة : {cut} تنبيهات" if ar else
                      f"Not listed : {_plural_en(cut, 'alert', 'alerts')}" if en

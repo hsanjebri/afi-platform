@@ -13,7 +13,7 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from kernel.db import get_engine
 from modules.proc_contracts.contract import (
     SCHEMA, Acceptance, AlertHistoryEntry, Amendment, Bid, BidReceived, CommitteeSession, CommitteeSessionEntry,
-    EventRejected, GuaranteeLodged, GuaranteeReleased, PaymentStatement, PhaseRejected, PlanItem, PlanLinkDecision,
+    EventRejected, ExecutionEvent, GuaranteeLodged, GuaranteeReleased, PaymentStatement, PhaseRejected, PlanItem, PlanLinkDecision,
     RecordedEntry, RecordedEvent, ServiceOrder, StoredAlert, TenderLocation, TenderLot,
 )
 from modules.proc_contracts.contract_record import subkind_of
@@ -240,6 +240,8 @@ def _row_to_entry(row) -> RecordedEntry:
         entry = GuaranteeLodged(**common, guarantee=sub, amount=amount, reference=d.get("reference"))
     elif kind == "guarantee_release":
         entry = GuaranteeReleased(**common, of_entry=row["of_entry"])
+    elif kind == "execution_event":
+        entry = ExecutionEvent(**common, event=sub, of_entry=row["of_entry"])
     else:
         raise ValueError(f"unknown record entry kind: {kind}")
     return RecordedEntry(id=row["id"], entry=entry, n=row["n"], lot_label=row["lot_label"], phase=row["phase"],
