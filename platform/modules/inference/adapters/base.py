@@ -3,6 +3,7 @@
 Errors carry a kind and an optional status, never free text: no prompt, reply or key can leak
 through an exception message.
 """
+import threading
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -18,7 +19,10 @@ ErrorKind = Literal[
     "not_configured", "not_local", "tls", "connect", "timeout", "deadline", "rate_limited",
     "server", "auth", "client", "quota", "invalid_response", "unexpected",
     "scan_refused", "guard_refused", "guard_unavailable", "guard_skipped",
+    "busy", "preempted",
 ]
+# `busy` (queue wait over, no slot) is not retryable: the next model. `preempted` is handled by the
+# backend limiter (the call is queued again, no attempt used), never by RETRYABLE.
 RETRYABLE: frozenset[str] = frozenset({"connect", "timeout", "rate_limited", "server"})
 
 
@@ -53,6 +57,7 @@ class Budget:
     connect_s: float
     read_s: float
     deadline: float
+    abort: threading.Event | None = None  # set by the backend limiter to take the slot back (live call waiting)
 
     def remaining(self, now: float | None = None) -> float:
         return max(0.0, self.deadline - (time.monotonic() if now is None else now))

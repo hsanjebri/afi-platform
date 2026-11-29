@@ -155,3 +155,20 @@ def test_guards_settings_defaults_and_env(env):
     env.setenv("INFERENCE_GUARDS_TIMEOUT_S", "0")
     with pytest.raises(ValidationError):
         load()
+
+
+def test_concurrency_defaults_and_bounds(env):
+    s = load()
+    assert (s.backend_concurrency, s.backend_concurrency_overrides) == (0, {})
+    assert (s.queue_wait_max_s, s.background_hold_max_s) == (5, 30)
+    env.setenv("INFERENCE_BACKEND_CONCURRENCY", "1")
+    env.setenv("INFERENCE_BACKEND_CONCURRENCY_OVERRIDES", '{"ollama": 1, "lunaroute": 4}')
+    s = load()
+    assert s.backend_concurrency == 1 and s.backend_concurrency_overrides == {"ollama": 1, "lunaroute": 4}
+    for name, bad in (("INFERENCE_BACKEND_CONCURRENCY", "-1"), ("INFERENCE_QUEUE_WAIT_MAX_S", "0"),
+                      ("INFERENCE_BACKGROUND_HOLD_MAX_S", "0"),
+                      ("INFERENCE_BACKEND_CONCURRENCY_OVERRIDES", '{"ollama": 0}')):
+        env.setenv(name, bad)
+        with pytest.raises(ValidationError):
+            load()
+        env.delenv(name)

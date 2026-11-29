@@ -127,3 +127,12 @@ def test_close_stops_the_writer_thread():
     meter.close(2.0)
     # this meter's own writer: other tests in the same process may leave their meters running
     assert not writer.is_alive()
+
+
+def test_busy_preempted_kinds_recorded():
+    sink = MemorySink()
+    sink.write([row(outcome="failed", error_kind=k) for k in ("busy", "preempted")] + [row()])
+    assert sorted(r.error_kind or "" for r in sink.rows) == ["", "busy", "preempted"]
+    (t,) = sink.totals()
+    assert (t.calls, t.failures) == (3, 2)
+    assert max(len(k) for k in ("busy", "preempted")) <= 32  # the String(32) column

@@ -16,3 +16,15 @@ def test_retry_after_not_in_str():
     assert "12.5" not in str(exc) and "12.5" not in repr(exc)
     assert exc.args == ("rate_limited", 429)
     assert ProviderError("timeout").retry_after_s is None
+
+
+def test_busy_not_retryable():
+    assert "busy" in ErrorKind.__args__ and "preempted" in ErrorKind.__args__
+    assert ProviderError("busy").retryable is False
+    assert ProviderError("preempted").retryable is False
+    assert "busy" not in RETRYABLE and "preempted" not in RETRYABLE
+
+
+def test_budget_abort_default_none():
+    from modules.inference.adapters.base import Budget
+    assert Budget(1.0, 1.0, 2.0).abort is None
