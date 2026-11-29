@@ -3,6 +3,7 @@ from datetime import date
 
 from fastapi import APIRouter, HTTPException, Query
 
+from kernel import clock
 from modules.proc_or.contract import (
     AssignmentRequest, AssignmentResult, BacktestResult, ORSettings, PaymentScheduleRequest, PaymentScheduleResult,
     PlanScheduleRequest, PlanScheduleResult, SaveResult, ScheduleRequest, ScheduleResult, TenderRisk, WhatIfRequest,
@@ -77,5 +78,6 @@ def get_save_tender(n: int, threshold: float = Query(0.5, gt=0, le=1)) -> list[S
 
 @router.get("/or/save", response_model=list[SaveResult])
 def get_save_all(threshold: float = Query(0.5, gt=0, le=1)) -> list[SaveResult]:
-    """Every open lot at or above the threshold, with what would save it (or why nothing can)."""
-    return save_all(threshold)
+    """Every open lot at or above the threshold, with what would save it (or why nothing can), read at the
+    platform's facts date (Africa/Tunis)."""
+    return save_all(threshold, as_of=clock.facts_date())

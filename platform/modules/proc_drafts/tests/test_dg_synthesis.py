@@ -77,7 +77,7 @@ class World:
             failed=[SimpleNamespace(lot_id=x, error="RuntimeError") for x in lot_ids if x not in found],
             run_info=SimpleNamespace(as_of=AS_OF))
 
-    def save_all(self, threshold=0.5, settings=None):
+    def save_all(self, threshold=0.5, settings=None, as_of=None):
         if self.save_raises:
             raise RuntimeError("save failed")
         return self.saves

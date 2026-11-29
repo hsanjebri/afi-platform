@@ -13,6 +13,7 @@ import json
 from datetime import date, datetime
 from typing import TYPE_CHECKING, Any
 
+from kernel import clock
 from modules.proc_drafts import service
 from modules.proc_drafts.contract import Draft, DraftCalculation, DraftRejected
 from modules.proc_or import contract as or_contract
@@ -100,7 +101,7 @@ def _lot_sort_key(lot_id: str) -> tuple[int, int]:
     return (int(head) if head.isdigit() else 0, int(tail) if tail.isdigit() else 0)
 
 
-def _open_lots(or_contract, tenders) -> list[tuple[str, int, Any, str | None]]:
+def _open_lots(or_contract, tenders, as_of: date | None = None) -> list[tuple[str, int, Any, str | None]]:
     """(lot id, tender n, LotRisk or None, blocking step) for every open lot, from one `proc_or` call per chunk of
     at most MAX_LOTS_PER_CALL lots, in the briefing's order. A None risk marks a lot whose risk cannot be computed:
     a failing lot, or a failing chunk, affects only the lots it holds. All chunks share one portfolio and one date."""
@@ -110,7 +111,6 @@ def _open_lots(or_contract, tenders) -> list[tuple[str, int, Any, str | None]]:
             tender_of.setdefault(lot.id, lot.n)
     ids = sorted(tender_of, key=or_contract.lot_sort_key)
     opened: list[tuple[str, int, Any, str | None]] = []
-    as_of: date | None = None
     for start in range(0, len(ids), or_contract.MAX_LOTS_PER_CALL):
         chunk = ids[start:start + or_contract.MAX_LOTS_PER_CALL]
         answered: dict[str, Any] = {}
@@ -193,7 +193,7 @@ def build_fields(as_of: date) -> dict[str, Any]:
         tenders = contracts.list_tenders()
     except Exception:
         raise DraftRejected(UNAVAILABLE) from None
-    opened = _open_lots(or_contract, tenders)
+    opened = _open_lots(or_contract, tenders, as_of)
     open_total = len(opened)
     step_of = {lot_id: step for lot_id, _, risk, step in opened if risk is not None}
     computed = [risk for _, _, risk, _ in opened if risk is not None]
@@ -212,7 +212,7 @@ def build_fields(as_of: date) -> dict[str, Any]:
     note = ""
     if shown:
         try:
-            saved = {s.lot_id: s for s in or_contract.save_all(CRITICAL_THRESHOLD, OR_SETTINGS)}
+            saved = {s.lot_id: s for s in or_contract.save_all(CRITICAL_THRESHOLD, OR_SETTINGS, as_of=as_of)}
             recommendations = [_recommendation(saved[r.lot_id], _label(r.n, r.lot_id))
                                for r in shown if r.lot_id in saved]
         except Exception:
@@ -241,10 +241,9 @@ def fingerprint(fields: dict[str, Any]) -> str:
 
 
 def dg_synthesis(created_by: str = "system", now: datetime | None = None, store=None) -> Draft:
-    from kernel.config import get_settings
     from modules.proc_or import contract as or_contract
     at = service._now(now)
-    as_of = get_settings().today()
+    as_of = clock.tunis_date(at)   # the facts date: the Africa/Tunis day of `now`, not the server's
     fields = build_fields(as_of)
     settings = OR_SETTINGS or or_contract.ORSettings()
     calculation = DraftCalculation(

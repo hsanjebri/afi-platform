@@ -124,7 +124,7 @@ def test_tool_signatures_match_skeleton_convention(world, monkeypatch):
     """Each tool is called as `modules/agent/tools.py` does: `func(**{name: getattr(validated, name) ...})`."""
     world.risks = [risk_of(1, 0.7)]
     monkeypatch.setattr(or_contract, "save_tender", lambda n, threshold=0.5, settings=None: [])
-    monkeypatch.setattr(or_contract, "save_all", lambda threshold=0.5, settings=None: [])
+    monkeypatch.setattr(or_contract, "save_all", lambda threshold=0.5, settings=None, as_of=None: [])
     monkeypatch.setattr(or_contract, "schedule", lambda request: schedule_result([]))
     monkeypatch.setattr(or_contract, "what_if", lambda request: what_if_result([]))
     monkeypatch.setattr(contracts, "list_alerts", lambda *a, **k: [])
@@ -513,7 +513,7 @@ def test_save_line_carries_action_value(monkeypatch, lever, value, shown, fr_tex
 def test_save_action_missing_value_is_not_dropped(monkeypatch, lever, value, language):
     action = SaveAction(lever=lever, description="x")           # neither `on` nor `days`
     option = SaveOption(actions=[action], effort=1, risk=0.2)
-    monkeypatch.setattr(or_contract, "save_all", lambda threshold=0.5, settings=None: [save_result(options=[option])])
+    monkeypatch.setattr(or_contract, "save_all", lambda threshold=0.5, settings=None, as_of=None: [save_result(options=[option])])
     line = lines_of(tools.save_all_options(language=language))[0]
     assert labels.DATE_UNSPECIFIED[language] in line
 
@@ -537,7 +537,7 @@ def test_save_alternatives_are_recommendations(monkeypatch):
     assert lines[1] == "Recommandation (à confirmer) : Vérifier la prolongation (à confirmer). (AO 1)"
     assert lines_of(tools.save_tender_options(tender=1, language="ar"))[1].startswith("توصية للتأكيد (النص بالفرنسية) : ")
     monkeypatch.setattr(or_contract, "save_all",
-                        lambda threshold=0.5, settings=None: [save_result(n=k) for k in range(1, 14)])
+                        lambda threshold=0.5, settings=None, as_of=None: [save_result(n=k) for k in range(1, 14)])
     out = tools.save_all_options(language="fr")
     assert len(out.items) == MAX_LINES + 1 and out.items[-1].line == "Non listés : 3 lots"
     assert out.summary.startswith("13 lots examinés")
@@ -672,7 +672,7 @@ def test_outputs_carry_no_confidential_field(world, monkeypatch):
     monkeypatch.setattr(contracts, "list_alerts", lambda *a, **k: [alert(n=1, idx=1)])
     monkeypatch.setattr(contracts, "list_stored_alerts", lambda *a, **k: [])
     monkeypatch.setattr(or_contract, "save_tender", lambda n, threshold=0.5, settings=None: [save_result()])
-    monkeypatch.setattr(or_contract, "save_all", lambda threshold=0.5, settings=None: [save_result()])
+    monkeypatch.setattr(or_contract, "save_all", lambda threshold=0.5, settings=None, as_of=None: [save_result()])
     monkeypatch.setattr(or_contract, "schedule", lambda request: schedule_result([assignment(1)]))
     monkeypatch.setattr(or_contract, "what_if", lambda request: what_if_result([]))
     outputs = [tools.lots_at_risk(language="fr"), tools.tender_status(tender=1, language="fr"),
@@ -694,7 +694,7 @@ def _count_outputs(world, monkeypatch, language):
     monkeypatch.setattr(contracts, "list_alerts", lambda *a, **k: [])
     monkeypatch.setattr(or_contract, "save_tender", lambda n, threshold=0.5, settings=None: [save_result()])
     monkeypatch.setattr(or_contract, "save_all",
-                        lambda threshold=0.5, settings=None: [save_result(n=k) for k in range(1, 14)])
+                        lambda threshold=0.5, settings=None, as_of=None: [save_result(n=k) for k in range(1, 14)])
     monkeypatch.setattr(or_contract, "schedule", lambda request: schedule_result([assignment(1)]))
     monkeypatch.setattr(or_contract, "what_if", lambda request: what_if_result(
         [LotDelta(lot_id="1", n=1, old_risk=0.7, new_risk=0.3, delta=-0.4, saved=True)], saved=["1"]))
@@ -731,7 +731,7 @@ def test_arabic_alternative_is_labelled_french_recommendation(monkeypatch):
     text = "Vérifier la prolongation (à confirmer)."
     results = [save_result(n=1, status="cannot_save", alternatives=[text]),
                save_result(n=2, status="cannot_save", alternatives=[text])]      # identical texts, two lots
-    monkeypatch.setattr(or_contract, "save_all", lambda threshold=0.5, settings=None: results)
+    monkeypatch.setattr(or_contract, "save_all", lambda threshold=0.5, settings=None, as_of=None: results)
     prefix = "توصية للتأكيد (النص بالفرنسية) : "
     for language in ("ar", "aeb"):
         lines = [x for x in lines_of(tools.save_all_options(language=language)) if text in x]

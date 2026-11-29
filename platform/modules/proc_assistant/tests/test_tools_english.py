@@ -97,7 +97,7 @@ def keyed():
 
 
 def run_save(monkeypatch, result, language):
-    monkeypatch.setattr(or_contract, "save_all", lambda threshold=0.5, settings=None: [result])
+    monkeypatch.setattr(or_contract, "save_all", lambda threshold=0.5, settings=None, as_of=None: [result])
     return [i.line for i in tools.save_all_options(language=language).items]
 
 
