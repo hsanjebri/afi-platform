@@ -78,10 +78,10 @@ def _resolve_zone(parsed: Parsed) -> tuple[ZoneRef | None, list[str]]:
     return (resolved[0] if resolved else None), []
 
 
-def _too_many(parsed: Parsed) -> list[str]:
+def _too_many(parsed: Parsed, allowed: set[str]) -> list[str]:
     out: list[str] = []
     if len(parsed.metrics) > 1:
-        out += sorted(parsed.metrics)
+        out += sorted(m for m in parsed.metrics if m in allowed)
     if len(parsed.governorates) > 1:
         out += [_gov_name(c) for c in sorted(parsed.governorates)]
     for group in (parsed.procedures, parsed.steps):
@@ -110,7 +110,7 @@ def answer(question: str, include_risk: bool, as_of: date | None = None, setting
     if parsed.negations:
         return refuse("not_understood", list(parsed.negations), with_places=True)
     zone, zone_candidates = _resolve_zone(parsed)
-    many = list(parsed.ambiguous) + _too_many(parsed) + zone_candidates
+    many = list(parsed.ambiguous) + _too_many(parsed, {m.id for m in available}) + zone_candidates
     if zone is not None and zone.governorate is not None and parsed.governorates \
             and zone.governorate.code not in parsed.governorates:
         many += [zone.zone, zone.governorate.fr] + [_gov_name(c) for c in sorted(parsed.governorates)]
@@ -140,8 +140,10 @@ def answer(question: str, include_risk: bool, as_of: date | None = None, setting
         forecast = ask_metrics.forecast_metric(selected, all_lots, day, settings)
         return AskAnswer(
             status="answered" if forecast.forecast_lots else "no_data", as_of=day, metric=info, filters=filters,
-            lots=forecast.lots, forecast=forecast, label=forecast.label, available_metrics=available)
+            lots=forecast.lots if forecast.forecast_lots else None,
+            forecast=forecast if forecast.forecast_lots else None, label=forecast.label,
+            available_metrics=available)
     value, counted = _CALCULATED[info.id](selected, day)
     return AskAnswer(
         status="answered" if value is not None else "no_data", as_of=day, metric=info, filters=filters,
-        value=value, lots=counted, label=OBSERVED, available_metrics=available)
+        value=value, lots=counted if value is not None else None, label=OBSERVED, available_metrics=available)

@@ -179,12 +179,14 @@ def test_forecast_answer_matches_oracle():
     assert a.forecast.p50 == AS_OF.fromordinal(AS_OF.toordinal() + 28)
     assert a.forecast.label == a.label and a.forecast.forecast_lots == 1
     empty = ask_("prévision d'achèvement à Tunis", lots=lots, settings=settings)
-    assert empty.status == "no_data" and empty.forecast.p50 is None
+    assert empty.status == "no_data" and empty.lots is None and empty.forecast is None
+    assert empty.metric.id == "completion_forecast" and empty.filters.governorate.code == 1 and empty.as_of == AS_OF
 
 
 def test_mean_with_no_case_is_no_data():
     a = ask_("durée moyenne d'évaluation à Sfax")
-    assert a.status == "no_data" and a.value is None
+    assert a.status == "no_data" and a.value is None and a.lots is None and a.forecast is None
+    assert a.metric.id == "avg_evaluation_days" and a.filters.governorate.code == 20 and a.as_of == AS_OF
 
 
 def test_question_never_logged(caplog):
@@ -202,3 +204,24 @@ def test_ask_modules_import_no_model():
             names = ([a.name for a in node.names] if isinstance(node, ast.Import)
                      else [node.module or ""] if isinstance(node, ast.ImportFrom) else [])
             assert not any(n.startswith(("modules.inference", "modules.agent")) for n in names), name
+
+
+def test_too_many_metrics_hides_risk_ids_from_non_risk_reader():
+    q = "combien d'appels d'offres en retard et de lots proches de J120 à Sfax ?"
+    plain = ask_(q, include_risk=False)
+    assert plain.status == "ambiguous" and "near_j120_lots" not in plain.candidates
+    assert all(not x.risk for x in plain.available_metrics)
+    risk = ask_(q, include_risk=True)
+    assert {"late_tenders", "near_j120_lots"} <= set(risk.candidates)
+
+
+@pytest.mark.parametrize("question", [
+    "كم عدد طلبات العروض وما المتأخرة في صفاقس ؟",
+    "كم عدد طلبات العروض المتأخرة بما في صفاقس ؟",
+    "كم عدد طلبات العروض المتأخرة في صفاقس وما ؟",
+    "combien d'appels d'offres pas en retard à Sfax ?",
+])
+def test_prefixed_ma_and_bare_pas_get_no_number(question):
+    a = ask_(question)
+    assert a.status != "answered"
+    no_number(a)
