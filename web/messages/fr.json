@@ -66,6 +66,62 @@
     "expand": "Agrandir le menu"
   },
   "dalila": {
+    "assistant": {
+      "title": "Assistant Dalila",
+      "placeholder": "Posez votre question sur les terrains…",
+      "send": "Envoyer",
+      "counter": "caractères",
+      "input": "Votre question",
+      "you": "Vous",
+      "assistant": "Dalila",
+      "thinking": "Dalila réfléchit…",
+      "welcome": "Bonjour, je suis Dalila. Posez-moi une question sur les lots de l’AFI ou sur la procédure d’achat.",
+      "suggestion1": "Quels lots sont disponibles à Sfax ?",
+      "suggestion2": "Comment acheter un terrain de l’AFI ?",
+      "suggestion3": "Quelle surface faut-il pour un projet industriel ?",
+      "caption": {
+        "model": "Réponse rédigée par le modèle, faits calculés par le code",
+        "code": "Réponse établie par le code"
+      },
+      "ranked": {
+        "rank": "Rang",
+        "lot": "Lot",
+        "zone": "Zone",
+        "area": "Surface",
+        "score": "Score"
+      },
+      "citations": {
+        "title": "Sources",
+        "label": {
+          "legal": "Texte légal",
+          "contractual": "Contractuel",
+          "internal": "Règle interne",
+          "recommendation": "Recommandation"
+        },
+        "page": "p."
+      },
+      "study": "Fiche d’étude (PDF)",
+      "heard": "Vous avez dit :",
+      "humansDecide": "Aucune réservation n’est faite : une personne de l’AFI décide.",
+      "choices": "Vos choix",
+      "simulated": "simulé",
+      "errors": {
+        "invalid": "La demande n’a pas été comprise. Reformulez votre question.",
+        "unavailable": "Le service ne répond pas pour le moment. Réessayez dans un instant.",
+        "rate_limited": "Trop de demandes. Patientez un instant avant de réessayer.",
+        "consent": "Le micro nécessite votre accord : acceptez l’usage de la voix puis réessayez.",
+        "voice": "La voix n’a pas pu être traitée. Écrivez votre question.",
+        "length": "Texte trop long : 500 caractères au maximum. Raccourcissez votre question.",
+        "mic_unavailable": "Micro indisponible : écrivez votre question.",
+        "voice_unavailable": "Voix indisponible : écrivez votre question."
+      },
+      "modeLabel": "Mode de conversation",
+      "modeAssistant": "Assistant libre",
+      "modeGuided": "Parcours guidé",
+      "newConversation": "Nouvelle conversation",
+      "intro": "Posez vos questions en langage libre : Dalila répond avec les lots, les zones et les textes de l’AFI. Chaque valeur est calculée par le code.",
+      "lengthLimit": "Limite de 500 caractères atteinte."
+    },
     "conversation": {
       "title": "Trouver un terrain",
       "lede": "Choisissez un gouvernorat, une zone et une surface : Dalila classe les lots enregistrés par l’AFI. Chaque valeur est calculée par le code.",

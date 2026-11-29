@@ -102,15 +102,17 @@ type ReplyCitationsProps = {
   citations: ReplyCitationView[];
   /** Translated label of each citation label. */
   labels: Record<ReplyCitationView["label"], string>;
+  /** Translated short label before a page number; "p." when absent. */
+  pageLabel?: string;
 };
 
 /** Sources of a reply. Every field is shown as text, never as HTML. */
-export function ReplyCitations({ citations, labels }: ReplyCitationsProps) {
+export function ReplyCitations({ citations, labels, pageLabel }: ReplyCitationsProps) {
   if (citations.length === 0) return null;
   return (
     <ul className="reply-citations">
       {citations.map((c, i) => {
-        const place = [c.document, c.page !== null ? `p. ${c.page}` : null].filter(Boolean).join(", ");
+        const place = [c.document, c.page !== null ? `${pageLabel ?? "p."} ${c.page}` : null].filter(Boolean).join(", ");
         const legal = [c.article, c.version].filter(Boolean).join(" ");
         return (
           <li key={i}>

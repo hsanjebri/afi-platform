@@ -1,8 +1,19 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ChatThread } from "@/components/chat/chat-thread";
 import { ChatComposer } from "@/components/chat/chat-composer";
 import { appendTurn, resetTurns, shouldSendOnEnter, type ChatTurn } from "@/lib/chat";
+
+// While `spy.on` is set, the thread's effect and ref are captured so the scroll call can be read without a DOM.
+const spy = vi.hoisted(() => ({ on: false, effects: [] as Array<() => void>, scrollIntoView: undefined as unknown }));
+vi.mock("react", async (importOriginal) => {
+  const real = await importOriginal<typeof import("react")>();
+  return {
+    ...real,
+    useEffect: (fn: () => void, deps?: unknown[]) => (spy.on ? void spy.effects.push(fn) : real.useEffect(fn, deps)),
+    useRef: (initial?: unknown) => (spy.on ? { current: { scrollIntoView: spy.scrollIntoView } } : real.useRef(initial)),
+  };
+});
 
 const labels = { you: "You", assistant: "Dalila", thinking: "Thinking" };
 const turns: ChatTurn<string>[] = [
@@ -46,6 +57,28 @@ describe("ChatThread", () => {
     expect(render({ turns: [] })).toContain("WELCOME");
     expect(render()).not.toContain("WELCOME");
     expect(render({ turns: [], thinking: true })).not.toContain("WELCOME");
+  });
+
+  it("shows no visitor bubble for a turn without a question", () => {
+    const html = render({ turns: [{ id: 3, you: "", reply: "answer alone" }] });
+    expect(html).toContain("answer alone");
+    expect(html).not.toContain("chat-msg-you");
+    expect(render()).toContain("chat-msg-you");
+  });
+
+  it("scrolls the end of the thread into view with block nearest, so a panel does not move the page", () => {
+    const scroll = vi.fn();
+    spy.on = true;
+    spy.effects = [];
+    spy.scrollIntoView = scroll;
+    try {
+      render();
+      spy.effects.forEach((run) => run());
+    } finally {
+      spy.on = false;
+    }
+    expect(scroll).toHaveBeenCalledTimes(1);
+    expect(scroll).toHaveBeenCalledWith({ behavior: "smooth", block: "nearest" });
   });
 
   it("puts the className on the root next to chat-thread", () => {
