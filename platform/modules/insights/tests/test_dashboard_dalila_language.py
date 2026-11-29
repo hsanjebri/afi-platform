@@ -13,8 +13,9 @@ def lang(day, value, events=10, sessions=5):
 
 
 def test_five_released_four_withheld(monkeypatch):
-    cells = language(monkeypatch, [lang(D1, "fr", sessions=5), lang(D1, "ar", sessions=4)])
-    assert [(c.language, c.n_sessions) for c in cells] == [("fr", 5)]
+    assert language(monkeypatch, [lang(D1, "fr", sessions=5), lang(D1, "ar", sessions=4)]) == []
+    cells = language(monkeypatch, [lang(D1, "fr", sessions=5), lang(D1, "ar", sessions=5)])
+    assert [(c.language, c.n_sessions) for c in cells] == [("ar", 5), ("fr", 5)]
 
 
 def test_no_cross_day_sum(monkeypatch):

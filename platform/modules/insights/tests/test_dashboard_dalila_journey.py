@@ -14,9 +14,10 @@ def step(day, name, events=10, sessions=5):
     return row(day, TURN, "step", name, events=events, sessions=sessions)
 
 
-def test_five_sessions_released_four_withheld(monkeypatch):
-    cells = journey(monkeypatch, [step(D1, "governorate", sessions=5), step(D1, "zone", sessions=4)])
-    assert [(c.step, c.n_sessions) for c in cells] == [("governorate", 5)]
+def test_five_sessions_released_four_withholds_the_whole_day(monkeypatch):
+    assert journey(monkeypatch, [step(D1, "governorate", sessions=5), step(D1, "zone", sessions=4)]) == []
+    cells = journey(monkeypatch, [step(D1, "governorate", sessions=5), step(D1, "zone", sessions=5)])
+    assert [(c.step, c.n_sessions) for c in cells] == [("governorate", 5), ("zone", 5)]
 
 
 def test_missing_step_is_absent_not_zero(monkeypatch):
@@ -38,7 +39,7 @@ def test_continuation_rate_is_exact(monkeypatch):
 
 def test_continuation_none_when_the_previous_step_is_withheld(monkeypatch):
     cells = journey(monkeypatch, [step(D1, "governorate", sessions=4), step(D1, "zone", sessions=5)])
-    assert [(c.step, c.continuation) for c in cells] == [("zone", None)]
+    assert cells == []        # the zone cell is no longer released next to a withheld governorate cell
 
 
 def test_continuation_is_judged_per_day(monkeypatch):

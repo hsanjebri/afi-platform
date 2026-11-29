@@ -188,6 +188,23 @@ def project(event: Event) -> CapturedEvent | None:
         session_ref=session_ref, session_key_fp=session_key_fp, actor_kind=actor_kind, attrs=attrs)
 
 
-def visible(rows: Iterable[BreakdownRow], min_sessions: int = MIN_SESSIONS) -> list[BreakdownRow]:
-    """Rows that hold at least `min_sessions` distinct sessions; each row is judged on its own."""
-    return [r for r in rows if r.n_sessions >= min_sessions and r.n_sessions > 0]
+def release_whole(rows: Iterable[BreakdownRow], min_sessions: int = MIN_SESSIONS) -> list[BreakdownRow]:
+    """Whole-or-nothing release. A group is every row of one (day, event, dimension): it is released only when each of
+    its cells holds at least `min_sessions` distinct sessions and so does its residual cell (sessions with no value for
+    the dimension; absent, or with no session at all, counts as covered). One small cell withholds the whole group,
+    so no released cell, total or overlap lets a reader work a hidden cell out. `n_sessions` is only compared with the
+    threshold, never added or subtracted. The `all` row is a group of its own and keeps its own threshold. Residual
+    rows are never returned."""
+    kept = list(rows)
+    withheld: set[tuple[object, str, str]] = set()
+    for r in kept:
+        if r.dimension == "all":
+            continue
+        small = r.n_sessions < min_sessions
+        if r.value == RESIDUAL_VALUE and r.n_sessions == 0:
+            small = False
+        if small:
+            withheld.add((r.day, r.event_name, r.dimension))
+    return [r for r in kept
+            if r.value != RESIDUAL_VALUE and r.n_sessions >= min_sessions and r.n_sessions > 0
+            and (r.dimension == "all" or (r.day, r.event_name, r.dimension) not in withheld)]

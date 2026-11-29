@@ -11,13 +11,15 @@ from modules.insights.tests.dalila_dashboard_helpers import (
 )
 
 
-def test_4_sessions_hidden_5_shown(monkeypatch):
+def test_4_sessions_withholds_the_whole_group_5_shown(monkeypatch):
     dash = dashboard(monkeypatch, [
         row(D1, UNMET, "zone_code", "1", sessions=4),
         row(D1, UNMET, "zone_code", "2", sessions=5),
     ])
-    assert [(c.day, c.value) for c in dash.unmet_demand.by_zone] == [(D1, "2")]
-    assert dash.unmet_demand.by_zone[0].n_sessions == 5
+    assert dash.unmet_demand.by_zone == []                      # the 5 is not released next to a hidden 4
+    shown = dashboard(monkeypatch, [row(D1, UNMET, "zone_code", "1", sessions=5),
+                                    row(D1, UNMET, "zone_code", "2", sessions=5)])
+    assert [(c.day, c.value, c.n_sessions) for c in shown.unmet_demand.by_zone] == [(D1, "1", 5), (D1, "2", 5)]
 
 
 def test_zero_sessions_hidden_even_with_500_events(monkeypatch):
@@ -51,7 +53,7 @@ def test_total_released_while_subgroup_of_4_hidden(monkeypatch):
         row(D1, UNMET, "zone_code", "2", events=8, sessions=5),
     ])
     assert [c.n_events for c in dash.unmet_demand.daily_total] == [20]
-    assert [c.value for c in dash.unmet_demand.by_zone] == ["2"]      # zone 1 is absent, not 0
+    assert dash.unmet_demand.by_zone == []      # zone 1 (4 sessions) hides the group; zone 2 is not shown alone
 
 
 def test_no_cell_has_zero_events(monkeypatch):

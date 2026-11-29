@@ -148,4 +148,4 @@ def resolve_dalila_window(start: date | None, end: date | None, now: datetime | 
 def breakdowns(day_from: date, day_to: date, event_name: str | None = None,
                engine: Engine | None = None) -> list[BreakdownRow]:
     _check_window(day_from, day_to)
-    return projection.visible(sql_store.read_summary(engine or get_engine(), day_from, day_to, event_name))
+    return projection.release_whole(sql_store.read_summary(engine or get_engine(), day_from, day_to, event_name))
