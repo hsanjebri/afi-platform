@@ -1,8 +1,9 @@
 """dalila_conversation choices: every button is built by code from the lots that actually exist.
 
 `group_lots` is the only source: a governorate or a zone with no lot gets no button. Labels are written in French
-and Arabic here; the dump has no governorate name column, so the governorate label is the code itself (data gap
-stated in the README). Lot buttons never carry a value the screen did not show.
+and Arabic here; the dump has no governorate name column, so governorate names come from `dalila_tools`
+(`config/governorates.yaml`, inferred from the zones of each code, `to_confirm`, #218), and a code without a name
+keeps the code as its label. Lot buttons never carry a value the screen did not show.
 """
 from modules.dalila_conversation.contract import MAX_CHOSEN_LOTS, RESTART_KEY, ChoiceOption, DialogueState
 from modules.dalila_tools import contract as tools
@@ -17,11 +18,15 @@ def _option(key: str, fr: str, ar: str, value: int | None) -> ChoiceOption:
 def governorate_choices() -> list[ChoiceOption]:
     """One button per governorate that holds at least one visible lot, in code order."""
     grouping = tools.group_lots(by="governorate")
-    return [
-        _option(f"governorate:{group.key}", f"Gouvernorat {group.key}", f"ولاية {group.key}", group.key)
-        for group in grouping.groups
-        if group.key is not None and group.lot_count > 0
-    ]
+    names = tools.governorate_names()
+    options = []
+    for group in grouping.groups:
+        if group.key is None or group.lot_count == 0:
+            continue
+        name = names.get(group.key)
+        fr, ar = (name.name_fr, name.name_ar) if name else (f"Gouvernorat {group.key}", f"ولاية {group.key}")
+        options.append(_option(f"governorate:{group.key}", fr, ar, group.key))
+    return options
 
 
 def zone_choices(governorate_id: int | None) -> list[ChoiceOption]:
@@ -33,9 +38,11 @@ def zone_choices(governorate_id: int | None) -> list[ChoiceOption]:
     for group in grouping.groups:
         if group.key is None or group.lot_count == 0:
             continue
-        # `group_lots` exposes the French name only: the recorded name is shown as data, else a code-written label
-        options.append(_option(f"zone:{group.key}", group.zone_name_fr or f"Zone {group.key}",
-                               group.zone_name_fr or f"منطقة {group.key}", group.key))
+        # the recorded names are shown as data, each language falling back to the other, then to a code label
+        # (#219: the Arabic label is the Arabic name, so a derja speaker can say it)
+        fr = group.zone_name_fr or group.zone_name_ar or f"Zone {group.key}"
+        ar = group.zone_name_ar or group.zone_name_fr or f"منطقة {group.key}"
+        options.append(_option(f"zone:{group.key}", fr, ar, group.key))
     if options:
         options.append(_option(ANY_ZONE_KEY, "Toutes les zones", "كل المناطق", None))
     return options

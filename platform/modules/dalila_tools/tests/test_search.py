@@ -334,11 +334,11 @@ def test_group_by_each_key(by, expected):
     for group in grouping.groups:
         assert len(group.source.rows) == group.lot_count
         if by == "zone":
-            assert group.zone_name_fr == f"Zone {group.key}"
+            assert group.zone_name_fr == f"Zone {group.key}" and group.zone_name_ar == f"م {group.key}"
             assert (group.zone_source.table, group.zone_source.column, group.zone_source.value) == (
                 "zones", "code", str(group.key))
         else:
-            assert group.zone_name_fr is None and group.zone_source is None
+            assert group.zone_name_fr is None and group.zone_name_ar is None and group.zone_source is None
 
 
 def test_group_sums_only_known_areas():

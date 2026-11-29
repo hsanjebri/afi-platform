@@ -113,6 +113,8 @@ POLICY: dict[tuple[str, str], Rule] = {
     # the morning briefing (#88): delivered to the Director General, so read by that role only
     ("GET", "/assistant/morning-briefing"): frozenset({"director_general"}),
     ("GET", "/assistant/morning-briefing/audio"): frozenset({"director_general"}),
+    # push to talk (#61): the Director General's voice commands and the dictation mic of the assistants
+    ("POST", "/voice/transcribe"): READ_TENDERS,
     ("GET", "/watch/items"): WATCH_READERS,
     ("POST", "/watch/items/{item_id}/decision"): WATCH_VALIDATORS,
     ("GET", "/dalila/sources"): SOURCE_REVIEWERS,
@@ -126,6 +128,9 @@ POLICY: dict[tuple[str, str], Rule] = {
     # Dalila's guided conversation: the visitor is not signed in, so both routes are public
     ("POST", "/dalila/conversation"): PUBLIC,
     ("POST", "/dalila/conversation/resume"): PUBLIC,
+    # Dalila by voice (#34): a visitor has no session; the device id keys the consent and a per-minute limit
+    ("POST", "/dalila/conversation/spoken"): PUBLIC,
+    ("POST", "/voice/visitor/transcribe"): PUBLIC,
     ("DELETE", "/dalila/conversation/{conversation_id}"): PUBLIC,
     # the public widget and its legacy route: the key and the origin are checked inside the module
     ("POST", "/dalila/widget/ask"): PUBLIC,
