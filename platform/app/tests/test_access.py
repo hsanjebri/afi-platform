@@ -52,7 +52,8 @@ EXECUTION_ROUTES = [
 LEGAL_ROUTES = [
     ("GET", "/legal/texts"), ("GET", "/legal/texts/{text_id}/articles/{article}"), ("GET", "/legal/search"),
 ]
-ASSISTANT_ROUTES = [("POST", "/assistant/briefing"), ("POST", "/voice/transcribe")]
+ASSISTANT_ROUTES = [("POST", "/assistant/briefing"), ("POST", "/voice/transcribe"),
+                    ("GET", "/assistant/morning-briefing"), ("GET", "/assistant/morning-briefing/audio")]
 WATCH_ROUTES = [("GET", "/watch/items"), ("POST", "/watch/items/{item_id}/decision")]
 DALILA_SOURCES_ROUTES = [
     ("GET", "/dalila/sources"), ("GET", "/dalila/sources/runs"), ("GET", "/dalila/sources/documents"),
@@ -337,6 +338,8 @@ LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("POST", "/dashboard/rassed/ask"): _READ,
     ("POST", "/assistant/briefing"): _READ,
     ("POST", "/voice/transcribe"): _READ,
+    ("GET", "/assistant/morning-briefing"): {"director_general"},
+    ("GET", "/assistant/morning-briefing/audio"): {"director_general"},
     ("GET", "/watch/items"): frozenset({"legal_admin", "director_general", "procurement_officer"}),
     ("POST", "/watch/items/{item_id}/decision"): frozenset({"legal_admin"}),
     ("GET", "/dalila/sources"): frozenset({"dalila_admin"}),

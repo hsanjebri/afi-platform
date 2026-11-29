@@ -34,7 +34,7 @@ __all__ = [
     "TransportClosed", "open_session", "record_consent", "end_session", "record_revocation",
     "revoke_consent", "phase", "has_consent", "handle_utterance", "transcribe", "synthesize",
     "voice_for", "placeholder_responder", "notice_text", "run_room", "livekit_entrypoint", "health",
-    "wav_duration_ms", "push_to_talk", "UnsupportedAudio", "UtteranceTooLong", "PushToTalkReply",
+    "wav_duration_ms", "push_to_talk", "UnsupportedAudio", "UnsupportedLocale", "UtteranceTooLong", "PushToTalkReply",
     "PUSH_TO_TALK_CEILING", "PushToTalkResult", "clip_from_wav", "max_turn_bytes", "transcribe_turn",
 ]
 
@@ -243,6 +243,10 @@ class UnsupportedAudio(VoiceError):
     """The clip is not a mono 16-bit WAV at a rate the speech engines accept."""
 
 
+class UnsupportedLocale(VoiceError):
+    """A recognition language other than `recognition_locale` or one of `alternate_locales`."""
+
+
 class UtteranceTooLong(VoiceError):
     """The clip is longer than `max_utterance_s`."""
 
@@ -259,16 +263,19 @@ class TransportClosed(VoiceError):
     """The port is closed and refuses every delivery."""
 
 
-def push_to_talk(wav: bytes, *, actor: str, notice_version: str | None,
+def push_to_talk(wav: bytes, *, actor: str, notice_version: str | None, locale: str | None = None,
                  settings: VoiceSettings | None = None) -> PushToTalkReply:
     """One push-to-talk turn from the console (#61): consent first, then the clip is transcribed through
     inference at `VOICE_DATA_LEVEL` (unset: confidential, so refused for an external engine).
 
     The consent is the notice version the screen showed; it must equal `consent_notice_version`, and its
     record (one audit entry per person and day) must be written before any audio is processed. Raises
-    ConsentNotRecorded, UnsupportedAudio, UtteranceTooLong, or the inference errors. Nothing is kept."""
+    ConsentNotRecorded, UnsupportedAudio, UtteranceTooLong, or the inference errors. Nothing is kept.
+
+    `locale` asks for another recognition language for the same clip (a second pass when the first transcript
+    named no command); only `recognition_locale` and `alternate_locales` are accepted, else UnsupportedLocale."""
     from modules.voice import service
-    return service.push_to_talk(wav, actor=actor, notice_version=notice_version, settings=settings)
+    return service.push_to_talk(wav, actor=actor, notice_version=notice_version, locale=locale, settings=settings)
 
 
 def open_session(config: SessionConfig, *, responder: Responder, publisher: Publisher,
