@@ -28,6 +28,14 @@ _STATUS = {
     "rate_limited": 429, "limiter_unavailable": 503,
 }
 
+_REFUSALS = {
+    401: {"model": ErrorBody, "description": "no_key or bad_key"},
+    403: {"model": ErrorBody, "description": "wrong_domain, missing_origin or scope"},
+    429: {"model": ErrorBody, "description": "rate_limited with the code-computed Retry-After",
+          "headers": {"Retry-After": {"schema": {"type": "integer"}}}},
+    503: {"model": ErrorBody, "description": "limiter unavailable, or the answer could not be produced"},
+}
+
 
 def _key(credentials: HTTPAuthorizationCredentials | None) -> str | None:
     if credentials is None or credentials.scheme.lower() != "bearer":
@@ -58,7 +66,7 @@ def _unavailable(error: str = "answer_unavailable") -> JSONResponse:
     return JSONResponse(ErrorBody(error=error).model_dump(), status_code=503)
 
 
-@router.post("", response_model=ConverseReply)
+@router.post("", response_model=ConverseReply, responses=_REFUSALS)
 def converse(request: Request, body: ConverseRequest,
              credentials: HTTPAuthorizationCredentials | None = Depends(bearer)):
     """One turn for an integrator key."""
@@ -72,7 +80,7 @@ def converse(request: Request, body: ConverseRequest,
         return _unavailable()
 
 
-@router.post("/resume", response_model=ConverseReply)
+@router.post("/resume", response_model=ConverseReply, responses=_REFUSALS)
 def resume(request: Request, body: ResumeRequest,
            credentials: HTTPAuthorizationCredentials | None = Depends(bearer)):
     """The current step of a conversation this integrator owns; never calls the model."""
@@ -86,7 +94,7 @@ def resume(request: Request, body: ResumeRequest,
         return _unavailable()
 
 
-@router.delete("/{conversation_id}", status_code=204)
+@router.delete("/{conversation_id}", status_code=204, responses=_REFUSALS)
 def forget(request: Request, conversation_id: str = Path(pattern=CONVERSATION_ID_PATTERN),
            x_device_id: str = Header(pattern=DEVICE_ID_PATTERN),
            credentials: HTTPAuthorizationCredentials | None = Depends(bearer)):
@@ -108,6 +116,7 @@ def _frames(events: Iterator[StreamEvent]) -> Iterator[str]:
 
 
 @router.post("/stream", response_class=StreamingResponse, responses={
+    **_REFUSALS,
     200: {"content": {"text/event-stream": {}}, "description": "meta, delta, reply, done (or error)"},
 })
 def stream(request: Request, body: ConverseRequest,
