@@ -35,6 +35,12 @@ def test_out_of_bounds_or_charged_term_is_refused(term):
     assert _rows() == 0
 
 
+@pytest.mark.parametrize("term", ["a.b", '"alice"@example.test', "5dt"])
+def test_direct_capture_applies_the_full_capture_checks(term):
+    assert contract.record_evidence(term, CONCEPT, REF) is False
+    assert _rows() == 0
+
+
 def test_term_with_personal_data_is_refused(monkeypatch):
     from modules.dalila_learning import terms
     monkeypatch.setattr(terms, "guards_problem", lambda text: "guards_finding")

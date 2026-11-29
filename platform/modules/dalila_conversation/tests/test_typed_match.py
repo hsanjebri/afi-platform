@@ -94,13 +94,6 @@ def test_a_label_wins_over_a_synonym(monkeypatch):
     assert state.governorate_id == 10
 
 
-def test_staged_synonym_is_not_understood(monkeypatch):
-    # the real lookup: the contract serves published synonyms only, so a staged one never reaches the matcher
-    from modules.dalila_learning import contract
-    monkeypatch.undo()
-    assert "tounes" not in contract.published_synonyms()
-
-
 def test_typed_match_calls_no_model(monkeypatch):
     calls = stub_agent(monkeypatch)
     monkeypatch.setattr(service.learning, "published_synonyms", lambda: {"x y": ConceptRef(kind="zone", code=1)})

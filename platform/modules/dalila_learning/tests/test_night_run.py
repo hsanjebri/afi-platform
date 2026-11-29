@@ -228,6 +228,20 @@ def test_rejected_candidate_is_recorded_audited_and_not_retried(trail):
     assert all("bizerte" not in str(e.details) and "bizerte" not in e.target for e in trail.entries.values())
 
 
+def test_unavailable_evaluator_with_nothing_to_stage_completes_without_calling_it():
+    seed("bizerte")                                            # rejected: a label of another governorate
+    seed("sfa9s", n=4)                                         # below the conversation threshold
+    calls = []
+
+    def evaluator(view):
+        calls.append(dict(view))
+        return None
+    report = run(evaluator)
+    assert report.status == "completed" and report.published == 0 and report.rejected == 1
+    assert calls == []
+    assert statuses() == {"bizerte": "rejected"} and contract.published_synonyms() == {}
+
+
 def test_below_threshold_keeps_collecting():
     seed("sfa9s", n=4)
     report = run()
@@ -251,7 +265,7 @@ def test_publication_cap_boundary(count, published, deferred):
         assert name(10) not in statuses()                         # deferred: no record
 
 
-def test_cap_counts_every_synonym_published_that_day():
+def test_each_tunis_date_has_its_own_cap_and_a_completed_date_is_not_rerun():
     for i in range(7):
         seed(name(i) + "a")
     run()
@@ -261,6 +275,20 @@ def test_cap_counts_every_synonym_published_that_day():
         seed(name(i) + "b")
     later = run(now=NOW + timedelta(days=1))
     assert later.published == 5
+
+
+def test_undo_then_same_date_retry_never_exceeds_the_cap():
+    for i in range(10):
+        seed(name(i))
+    assert run().published == 10
+    contract.undo(_learning().published()[name(0)].id, by="agent", now=NOW)
+    assert _learning().published_on(DAY) == 10                # a withdrawn synonym still counts that day
+    for i in range(10, 13):
+        seed(name(i))
+    retry = run(now=NOW + timedelta(hours=1))                 # same Tunis date
+    assert retry.status == "already_ran"                        # the stored report of the date, nothing new
+    assert len(_learning().published()) == 9 and _learning().published_on(DAY) == 10
+    assert all(name(i) not in statuses() for i in range(10, 13))
 
 
 def test_crash_after_promotion_never_exceeds_the_cap():
@@ -408,6 +436,30 @@ def test_stale_worker_after_takeover_writes_nothing(trail):
     assert sorted(trail.entries) == outcome["decisions"]
     assert _learning().unaudited_decisions() == []
     assert len(rows) == 1
+
+
+def test_date_completed_between_the_check_and_the_claim_is_already_ran():
+    seed("sfa9s")
+    inner = _learning()
+    done: list = []
+
+    class Spy:
+        def __getattr__(self, attr):
+            target = getattr(inner, attr)
+            if attr != "claim":
+                return target
+
+            def claim(*a, **k):
+                done.append(run(now=NOW + timedelta(minutes=1)))      # another run completes the date first
+                return target(*a, **k)
+            return claim
+    evaluator = Recorder()
+    report = run(evaluator, store=Spy())
+    assert done[0].status == "completed" and done[0].published == 1
+    assert report.status == "already_ran" and report.published == 1
+    assert evaluator.views == []
+    assert statuses() == {"sfa9s": "published"}
+    assert inner.claim(DAY, NOW + timedelta(minutes=2), timedelta(minutes=60)) is not None    # claim was released
 
 
 def test_live_claim_blocks_a_second_run_without_evaluating():

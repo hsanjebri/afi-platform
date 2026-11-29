@@ -59,7 +59,8 @@ enregistrement. Au-delà du plafond de la date, les candidats sont reportés.
 
 Évaluation : l'évaluateur est un argument obligatoire. Score avant (vue publiée) et après (vue publiée + préparée) ;
 publication si `après >= avant`. Évaluateur indisponible (`None`) : la nuit est reportée (`deferred`), rien n'est
-publié.
+publié. Une nuit sans rien à préparer se termine sans appeler l'évaluateur : rien n'est jamais publié sans
+évaluation.
 
 Une seule exécution à la fois (verrou global avec jeton croissant ; toute écriture vérifie le jeton) ; un second
 passage la même nuit renvoie `already_ran`. Chaque appel commence par rejouer l'audit en attente, puis purge les

@@ -54,7 +54,7 @@ def record_evidence(term: str, concept: ConceptRef, conversation_ref: str) -> bo
         return False
     if not _CONVERSATION_REF.fullmatch(conversation_ref):
         return False
-    if terms.normalize_term(term) != term or terms.bounds_problem(term) or terms.guards_problem(term):
+    if terms.capture_term(term) != term:                  # charset, raw scan, normal form, bounds, normalized scan
         return False
     learning = store()
     if term in learning.blocked_terms():

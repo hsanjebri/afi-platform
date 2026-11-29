@@ -242,14 +242,26 @@ def run_night(*, evaluate: EvaluationPort, now: datetime | None = None, ports: N
         return NightReport(run_date=run_date, status=status, published=tally.published, rejected=tally.rejected,  # type: ignore[arg-type]
                            deferred=tally.deferred, purged=purged, audited=audited, reasons=dict(tally.reasons))
 
-    stored = learning.completed_report(run_date)                                                 # 3
-    if stored is not None:
+    def already_ran(stored: str) -> NightReport:
         return NightReport.model_validate(stored).model_copy(
             update={"status": "already_ran", "purged": purged, "audited": audited})
+
+    stored = learning.completed_report(run_date)                                                 # 3
+    if stored is not None:
+        return already_ran(stored)
 
     claim = learning.claim(run_date, moment, timedelta(minutes=settings.stale_run_minutes))      # 4
     if claim is None:
         return report("skipped_running")
+    try:
+        stored = learning.completed_report(run_date)       # another run may have completed the date since step 3
+    except Exception:
+        stored = None
+        learning.release(claim)
+        raise
+    if stored is not None:
+        learning.release(claim)
+        return already_ran(stored)
 
     tally = _Tally()
     try:
