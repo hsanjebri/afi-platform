@@ -15,11 +15,13 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 
 from kernel.config import InferenceSettings, Settings, get_settings
+from modules.inference.adapters.anthropic import AnthropicAdapter
 from modules.inference.adapters.azure_speech import AzureSpeechAdapter
 from modules.inference.adapters.base import Adapter
 from modules.inference.adapters.cohere_speech import CohereTranscribeAdapter
 from modules.inference.adapters.fake import FakeAdapter
 from modules.inference.adapters.http_client import GuardedHttpClient
+from modules.inference.adapters.openai import OpenAIAdapter
 from modules.inference.adapters.openai_compat import OpenAICompatAdapter
 from modules.inference.adapters.tapra_speech import TapraSpeechAdapter
 from modules.inference.cache import BoundedCache, NullCache, RedisCache
@@ -63,6 +65,7 @@ def build_runtime(
     inf = settings.inference
     registry = load_registry(inf.registry_path, allow_fake=inf.allow_fake)
     base_urls: dict[str, str | None] = {"lunaroute": inf.lunaroute_base_url, "ollama": inf.ollama_base_url,
+                                           "anthropic": inf.anthropic_base_url, "openai": inf.openai_base_url,
                                            "azure": None, "cohere": None, "tapra": None}
 
     if adapters is None:
@@ -74,6 +77,10 @@ def build_runtime(
             ),
             "ollama": OpenAICompatAdapter("ollama", inf.ollama_base_url, http, None, require_key=False),
         }
+        # fallback providers: built without I/O and off in the registry; with no URL or key they answer not_configured
+        adapters["anthropic"] = AnthropicAdapter(
+            "anthropic", inf.anthropic_base_url, http, inf.anthropic_api_key, require_key=True)
+        adapters["openai"] = OpenAIAdapter(inf.openai_base_url, http, inf.openai_api_key, require_key=True)
         adapters["azure"] = AzureSpeechAdapter(inf.azure_speech_region, http, inf.azure_speech_key)
         quota = MonthlyQuota("cohere", inf.cohere_monthly_calls, inf.cohere_reserve_calls, inf.cohere_use_reserve,
                              RedisCounter(settings.redis_url, socket_timeout_s=inf.cache_timeout_s),
@@ -192,6 +199,10 @@ def describe(rt: Runtime) -> dict:
             "lunaroute": bool(rt.base_urls.get("lunaroute") and s.lunaroute_api_key
                               and s.lunaroute_api_key.get_secret_value().strip()),
             "ollama": bool(rt.base_urls.get("ollama")),
+            "anthropic": bool(rt.base_urls.get("anthropic") and s.anthropic_api_key
+                              and s.anthropic_api_key.get_secret_value().strip()),
+            "openai": bool(rt.base_urls.get("openai") and s.openai_api_key
+                           and s.openai_api_key.get_secret_value().strip()),
             "azure": bool(s.azure_speech_region and s.azure_speech_key
                           and s.azure_speech_key.get_secret_value().strip()),
             "cohere": bool(s.cohere_api_key and s.cohere_api_key.get_secret_value().strip()),
