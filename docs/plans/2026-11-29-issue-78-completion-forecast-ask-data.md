@@ -3,7 +3,10 @@
 - **Issue:** #78 (labels `features`, `rassed`, `wave-3`; milestone Phase 2)
 - **Status:** Revised after Codex audit round 1 (both verdicts DO NOT IMPLEMENT), awaiting round 2
 - **Kind / product:** features · rassed
-- **Base:** `origin/main` at `79e5906` (includes #77's PR #240, merge `b3f2c7e`)
+- **Base:** `origin/main` at `0bc08ce` (includes #77's PR #240 and PR #253, which restored the insights
+  handlers and fixed the drafts parse error and the migration heads). Line numbers below were checked at
+  `79e5906`; between the two commits only `insights/adapters/http.py`, `web/lib/drafts.ts`, one
+  `proc_drafts` migration and a migrations test changed.
 - **Branch / worktree:** `issue-78-completion-forecast-ask-data`,
   `/mnt/c/Users/yager/Desktop/projects/hackathons/AFI-wt/issue-78-completion-forecast-ask-data`
 - **Modules touched:** `platform/modules/proc_or`, `platform/modules/insights`, `platform/app` (routes, access),
@@ -77,11 +80,9 @@ Evidence from the worktree at `79e5906`.
 - `dashboard_timeline.py` `build_summary`: `Summary.j120_expired` is shown to every dashboard reader;
   `dashboard_phase2.py:168` `zones_from` counts `expired` per zone for every reader.
 - `contract.py:488-499` `rassed_dashboard` and `rassed_phase_two` delegate lazily to their service modules.
-- `platform/modules/insights/adapters/http.py:1-34` holds **only** `GET /dashboard/rassed`. The
-  `/dashboard/rassed/phase-two` and `/dashboard/dalila` handlers were deleted by commit `1cd73a0` (a merge
-  fix-up of #165) while their POLICY rows remain (`app/access.py:121-122`), so
-  `app/tests/test_access.py::test_policy_covers_every_route_exactly` and the phase-two/Dalila API tests are
-  expected to fail on this base. Not caused by this issue; U0 restores them.
+- `platform/modules/insights/adapters/http.py:1-75` holds `GET /dashboard/rassed` (`:22`),
+  `GET /dashboard/dalila` (`:42`) and `GET /dashboard/rassed/phase-two` (`:58`), restored on main by
+  commit `7b64097` (PR #253) after `1cd73a0` had dropped the last two.
 
 **app / access**
 
@@ -367,22 +368,10 @@ The web mirrors these JSON shapes in `web/lib/rassed-forecast.ts` and `web/lib/r
 All Python paths are relative to `platform/`, web paths to `web/`. No unit installs anything or starts a
 service. No issue numbers in code or comments.
 
-### U0: restore the two dashboard handlers missing on main
+### U0: dropped
 
-- **Module:** `platform/modules/insights`
-- **Depends on:** none
-- **Files:** `modules/insights/adapters/http.py` (lines 1-34, whole file).
-- **Change:** first check `git log origin/main -- platform/modules/insights/adapters/http.py`: if main has
-  restored the handlers since `79e5906`, rebase and drop this unit. Otherwise restore `get_dalila_dashboard`
-  (`GET /dashboard/dalila`) and `get_rassed_phase_two` (`GET /dashboard/rassed/phase-two`) exactly as they
-  were before commit `1cd73a0` (`git show 1cd73a0^:platform/modules/insights/adapters/http.py`), fixing the
-  broken merge there: one module docstring ("the Rassed dashboard, its phase 2 charts and the Dalila
-  dashboard"), one import line for the insights models (`RISK_READERS, DalilaDashboard, DashboardFilters,
-  InsightsUnavailable, PhaseTwoCharts, RassedDashboard`), `from datetime import date`, the
-  `dalila_tools.contract` import of `DataChanged, DataNotImported`, and two blank lines between handlers.
-- **Tests:** existing `app/tests/test_api_rassed_phase2.py`, the Dalila dashboard API test, and
-  `app/tests/test_access.py::test_policy_covers_every_route_exactly` go from red to green.
-- **Done when:** `pytest app/tests/test_access.py app/tests/test_api_rassed_phase2.py -q` is green.
+The two dashboard handlers this unit restored are back on main (`7b64097`, PR #253); checked at the round 1
+rebase. Nothing to do.
 
 ### U1: proc_or completion forecast
 
@@ -668,8 +657,9 @@ service. No issue numbers in code or comments.
 ### U6: routes and access
 
 - **Module:** `platform/modules/insights` adapter and `platform/app`
-- **Depends on:** U0, U5 (and U4 through U5)
-- **Files:** `modules/insights/adapters/http.py` (append after the handlers U0 leaves), `app/access.py`
+- **Depends on:** U5 (and U4 through U5)
+- **Files:** `modules/insights/adapters/http.py` (extend the model import at lines 13-15 with
+  `AskAnswer, AskRequest, ZoneForecasts`; append the two handlers after line 75), `app/access.py`
   (two rows after line 122), `app/tests/test_access.py` (two rows after line 299 in `LITERAL_MATRIX`),
   `app/tests/test_api_rassed_forecast.py` (new), `app/tests/test_api_rassed_ask.py` (new).
 - **Change:** `GET /dashboard/rassed/forecast`, `response_model=ZoneForecasts`, same five query parameters
@@ -678,7 +668,7 @@ service. No issue numbers in code or comments.
   `contract.ask_data(body.question, include_risk=...)`; `ValueError` -> 422. POLICY rows
   `("GET", "/dashboard/rassed/forecast"): READ_TENDERS` and `("POST", "/dashboard/rassed/ask"): READ_TENDERS`;
   `LITERAL_MATRIX` rows with `_READ`. `len(LITERAL_MATRIX) == len(POLICY)` holds with both 2 larger than on
-  the base (U0 adds handlers, not rows).
+  the base.
 - **Tests:** fixtures give places through `object` text or `repo.add_location(...)` (see U4's note;
   `_use` monkeypatches `proc_contracts.service.repository`). `test_api_rassed_ask.py`, pattern of
   `app/tests/test_api_rassed_dashboard.py` (`_client`, `_use`):
@@ -784,12 +774,12 @@ service. No issue numbers in code or comments.
 
 | Wave | Units | Why these can run together |
 | --- | --- | --- |
-| 1 | U0, U1, U2, W1a, W1b | No dependency. Files: insights `adapters/http.py`; proc_or `contract.py`, `forecast.py`, test; insights `contract.py`, `ask_text.py`, two tests; web libs and two tests; the two message files. No overlap |
+| 1 | U1, U2, W1a, W1b | No dependency. Files: proc_or `contract.py`, `forecast.py`, test; insights `contract.py`, `ask_text.py`, two tests; web libs and two tests; the two message files. No overlap |
 | 2 | U3a, U3b, U4, W2, W3 | U3a/U3b need U2 (models, `ask_text`), U4 needs U1 and U2, W2/W3 need W1a and W1b. Each owns only new files |
 | 3 | U5, W4 | U5 needs U3a, U3b, U4; W4 needs W2, W3. Disjoint (insights vs web) |
-| 4 | U6 | Needs U0 (same `http.py`) and U5; owns `access.py`, `test_access.py` |
+| 4 | U6 | Needs U5; owns `insights/adapters/http.py`, `access.py`, `test_access.py` |
 
-Shared files and their single owner: `insights/adapters/http.py` U0 then U6 (ordered); `proc_or/contract.py`
+Shared files and their single owner: `insights/adapters/http.py` U6; `proc_or/contract.py`
 U1; `insights/contract.py` U2; `app/access.py`, `app/tests/test_access.py` U6; `web/messages/*.json` W1b;
 `page.tsx` W4. Not touched: `app/api.py` (the insights router is already included, `app/api.py:26`, `:82-86`),
 `app/worker.py` (in use by the parallel #35 build), `pyproject.toml`, `package.json`, any migration folder.
@@ -854,8 +844,8 @@ U1; `insights/contract.py` U2; `app/access.py`, `app/tests/test_access.py` U6; `
 - `insights.contract`: additive; `DashboardFilters`, `RassedDashboard`, `PhaseTwoCharts` and the
   `HeadingKey` literal unchanged, so `web/tests/dashboard-messages.test.ts` is unaffected.
 - Routes: two new rows in POLICY (`app/access.py:120-122` block) and `LITERAL_MATRIX`
-  (`app/tests/test_access.py:297-299` block); parametrised access tests pick them up. U0 restores two
-  handlers that `web/components/rassed/phase-two-section.tsx:21` and the Dalila insights page already call.
+  (`app/tests/test_access.py:297-299` block); parametrised access tests pick them up. The
+  phase 2 and Dalila handlers (restored on main) are left untouched; U6 only appends.
 - Roles: `READ_TENDERS` reach both routes; `RISK_READERS` get the forecast and the two risk metrics; others
   get `restricted`. `legal_admin`, Dalila roles: 403.
 - Events, jobs, schema: none. No table, no migration, no worker task (no conflict with #35 on
@@ -880,10 +870,8 @@ U1; `insights/contract.py` U2; `app/access.py`, `app/tests/test_access.py` U6; `
   (tracked under ops) measures the refusal rate.
 - Non-blocking: **Everything is "simulé" on real data**, because AFI has no signature dates (R2). This is the
   rule applied honestly, not a defect.
-- Non-blocking: **Base is red.** PR #253 (a `web/lib/drafts.ts` parse error and two `proc_drafts`
-  migration heads) is open; U0 fixes the two missing insights handlers. Checked again at the round 1 rebase:
-  origin/main has no commit after `79e5906` and `http.py` still has only `/dashboard/rassed`, so U0 stays.
-  `/implement-plan` re-checks before running U0.
+- Base: PR #253 is merged into the base (`0bc08ce`): the drafts parse error, the double migration head
+  and the missing insights handlers are fixed on main, so U0 was dropped.
 - Open blocker issues: none (#77 closed, PR #240 merged into the base).
 
 ## Verification
@@ -949,6 +937,8 @@ U1; `insights/contract.py` U2; `app/access.py`, `app/tests/test_access.py` U6; `
   two-lot case gives P10 `as_of + 28` only for the quantile of the run maximum; U4 and U5 reuse it. Metric
   tests use hand-worked literals, and `test_open_tenders_hand_count` was added.
 - *W1 touched six files* (audit minor): split into W1a (libs, tests) and W1b (messages).
+- *Rebase after round 1:* PR #253 merged the restored handlers (`7b64097`); U0 dropped, U6 now extends the
+  restored `http.py` (imports at lines 13-15, handlers after line 75), and wave 1 no longer holds U0.
 - *Ambiguous places* (ruling 4): the earlier "the governorate wins" tie-break was a guess; a span matching two
   entries is now `ambiguous` unless the person's own word (`zone`, `gouvernorat`, `منطقة`, `ولاية`) decides.
 
