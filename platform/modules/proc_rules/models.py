@@ -1,5 +1,6 @@
 """proc_rules models (re-exported by contract.py)."""
 from datetime import date
+from decimal import Decimal
 from typing import Literal
 
 from pydantic import BaseModel
@@ -63,3 +64,16 @@ class PreparationDocument(BaseModel):
     kind: DocumentKind
     status: str                      # the catalogue's declared status ("to_confirm" until a person confirmed it)
     flags: list[str]                 # holds "to_confirm" while the article or version is missing or not confirmed
+
+
+class EvaluationScreening(BaseModel):
+    """Parameters of the offer screening on the opening table, as the catalogue declares them."""
+    rule_id: str
+    low_ratio: Decimal               # an offer below low_ratio x the median of the others is flagged
+    high_ratio: Decimal              # an offer above high_ratio x the median of the others is flagged
+    min_offers: int                  # below this count no ratio is computed
+    kind: RuleKind
+    status: RuleStatus
+    article: str | None = None       # only when the rule is active and both article and version are filled
+    version: str | None = None
+    flags: list[str]                 # "to_confirm" until confirmed; "inactive" when the rule is inactive

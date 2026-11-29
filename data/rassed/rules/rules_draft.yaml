@@ -241,3 +241,15 @@ preparation_documents:
     - {doc: estimation_confidentielle, natures: [works, supplies, services, studies], citation: {text: decree, article: null}}
     - {doc: inscription_plan_previsionnel, natures: [works, supplies, services, studies], citation: {text: decree, article: null}}
     - {doc: engagement_credit_ligne_budgetaire, natures: [works, supplies, services, studies], citation: {text: decree, article: null}}
+
+# Screening of offers on the opening table (price ratio to the median of the other offers, minimum offers).
+# Not a deadline: kept out of the rule entries. Ratios are placeholders for AFI to confirm.
+evaluation_screening:
+  id: evaluation_screening
+  kind: recommendation
+  source: "Placeholder ratios for AFI to confirm; not a legal threshold"
+  status: to_confirm
+  citation: {text: decree, article: null}
+  low_ratio: "0.80"
+  high_ratio: "1.20"
+  min_offers: 3

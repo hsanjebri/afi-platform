@@ -2,6 +2,7 @@
 import hashlib
 import json
 import re
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
@@ -245,6 +246,12 @@ class Catalogue:
         return {e["id"]: e for e in items if isinstance(e, dict) and isinstance(e.get("id"), str)}
 
     @property
+    def evaluation_screening(self) -> dict[str, Any]:
+        """The offer-screening section; empty when the catalogue has none."""
+        value = self.data.get("evaluation_screening")
+        return value if isinstance(value, dict) else {}
+
+    @property
     def committee_routing(self) -> list[dict[str, Any]]:
         return list(self.data.get("committee_routing") or [])
 
@@ -319,6 +326,38 @@ def document_problems(section: dict[str, Any]) -> list[str]:
     return problems
 
 
+def screening_problems(section: dict[str, Any]) -> list[str]:
+    """Invalid values of the evaluation_screening section: ratios, minimum offers, kind, legal without article."""
+    if not section:
+        return []
+    problems: list[str] = []
+    ratios: dict[str, Decimal] = {}
+    for key in ("low_ratio", "high_ratio"):
+        try:
+            value = section.get(key)
+            if value is None or isinstance(value, bool):
+                raise InvalidOperation
+            ratios[key] = Decimal(str(value))
+            if not ratios[key].is_finite():
+                raise InvalidOperation
+        except (InvalidOperation, ValueError):
+            problems.append(f"evaluation_screening.{key} = {section.get(key)!r} is not a decimal")
+    low, high = ratios.get("low_ratio"), ratios.get("high_ratio")
+    if low is not None and not Decimal(0) < low < Decimal(1):
+        problems.append(f"evaluation_screening.low_ratio = {section.get('low_ratio')!r} is not in (0, 1)")
+    if high is not None and not high > Decimal(1):
+        problems.append(f"evaluation_screening.high_ratio = {section.get('high_ratio')!r} is not > 1")
+    n = section.get("min_offers")
+    if isinstance(n, bool) or not isinstance(n, int) or n < 3:
+        problems.append(f"evaluation_screening.min_offers = {n!r} is not an int >= 3")
+    kind = section.get("kind")
+    if kind not in DOCUMENT_KINDS:
+        problems.append(f"evaluation_screening.kind = {kind!r} is not one of {', '.join(DOCUMENT_KINDS)}")
+    if kind == "legal" and citation(section)[1] is None:
+        problems.append("evaluation_screening: a legal rule needs an article")
+    return problems
+
+
 def catalogue_problems(cat: Catalogue) -> list[str]:
     """Invalid (neither valid nor the placeholder) decree values and inverted bounds; never raises."""
     try:
@@ -350,6 +389,7 @@ def catalogue_problems(cat: Catalogue) -> list[str]:
             except Exception as exc:  # noqa: BLE001
                 problems.append(f"{rule_id}: unreadable entry ({exc})")
     problems += document_problems(cat.preparation_documents)
+    problems += screening_problems(cat.evaluation_screening)
     return problems
 
 
