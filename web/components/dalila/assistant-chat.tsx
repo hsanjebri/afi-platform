@@ -10,6 +10,7 @@ import { VoiceMic } from "@/components/voice-mic";
 import {
   askAssistant,
   askAssistantSpoken,
+  forgetAssistant,
 } from "@/app/[locale]/(dalila)/dalila/assistant-actions";
 import { appendTurn, type ChatTurn } from "@/lib/chat";
 import {
@@ -20,6 +21,7 @@ import {
   type AssistantReply,
   type RankedTableLabels,
 } from "@/lib/dalila-assistant";
+import { rankedForMap, runSpokenTurn, startNewConversation } from "@/lib/dalila-assistant-turn";
 import { conversationLanguage, deviceId, TEXT_MAX, type RankedLot } from "@/lib/dalila-conversation";
 import type { CitationLabel, ReplyBlock } from "@/lib/reply-blocks";
 import { hasVoiceConsent } from "@/lib/voice-consent";
@@ -49,6 +51,8 @@ export interface DalilaAssistantLabels {
   citations: { title: string; label: Record<CitationLabel, string>; page?: string };
   /** The study PDF link text. */
   study: string;
+  /** The button that forgets the conversation and starts a new one. */
+  newConversation: string;
   /** Shown before the words the platform heard, in the visitor's bubble. */
   heard: string;
   humansDecide: string;
@@ -180,7 +184,6 @@ export function DalilaAssistantChat({
   const composer = useRef<ChatComposerHandle>(null);
   const deviceRef = useRef("");
   deviceRef.current = device;
-  const rankedRef = useRef<RankedLot[]>([]);
   const askedRef = useRef("");
   askedRef.current = asked;
 
@@ -211,9 +214,8 @@ export function DalilaAssistantChat({
     } catch {
       // Storage refused: nothing to keep.
     }
-    const ranked = reply.guided?.ranked ?? rankedRef.current;
-    rankedRef.current = ranked;
-    onRankedChange?.(ranked);
+    const ranked = rankedForMap(reply);
+    if (ranked !== null) onRankedChange?.(ranked);
   }
 
   useEffect(() => {
@@ -231,27 +233,35 @@ export function DalilaAssistantChat({
   async function onTranscript(said: string) {
     setError(null);
     setSpeaking(said);
-    try {
-      const result = await askAssistantSpoken({
-        deviceId: deviceRef.current,
-        conversationId,
-        language,
-        transcript: said,
-        consent: hasVoiceConsent(window.sessionStorage),
-      });
-      if (result.spoken === null) {
-        setError(result.error ?? "voice");
-        composer.current?.setText(said);
-        return;
-      }
-      received(`${labels.heard} ${said}`, result.spoken.reply);
-      if (result.spoken.audio_b64 !== null) playReplyAudio(result.spoken.audio_b64, result.spoken.audio_mime);
-    } catch {
-      setError("voice");
-      composer.current?.setText(said);
-    } finally {
-      setSpeaking(null);
+    const outcome = await runSpokenTurn(
+      { said, deviceId: deviceRef.current, conversationId, language, heard: labels.heard },
+      { ask: askAssistantSpoken, hasConsent: () => hasVoiceConsent(window.sessionStorage), play: playReplyAudio },
+    );
+    if (outcome.ok) received(outcome.you, outcome.reply);
+    else {
+      setError(outcome.error);
+      composer.current?.setText(outcome.restore);
     }
+    setSpeaking(null);
+  }
+
+  async function onNewConversation() {
+    let storage: Pick<Storage, "setItem" | "removeItem"> = { setItem() {}, removeItem() {} };
+    try {
+      storage = window.localStorage;
+    } catch {
+      // Storage refused: nothing kept to forget.
+    }
+    const fresh = await startNewConversation({
+      deviceId: deviceRef.current,
+      conversationId,
+      forget: forgetAssistant,
+      storage,
+    });
+    setTurns(fresh.turns);
+    setConversationId(fresh.conversationId);
+    setError(null);
+    composer.current?.setText("");
   }
 
   const busy = pending || speaking !== null;
@@ -314,6 +324,11 @@ export function DalilaAssistantChat({
         voice={voice ? <VoiceMic onTranscript={onTranscript} transport={transport} disabled={busy} /> : undefined}
         labels={{ send: labels.send, counter: labels.counter, input: labels.input }}
         disabled={busy}
+        actions={
+          <button type="button" className="dalila-chat-new" onClick={onNewConversation} disabled={busy}>
+            {labels.newConversation}
+          </button>
+        }
         action={action}
         onSubmit={(text) => {
           setError(null);

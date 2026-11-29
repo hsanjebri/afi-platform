@@ -94,7 +94,7 @@ def _digit_free(text: str) -> bool:
 
 
 def choose_route(text: str, language: Lang) -> RouteName | None:
-    """The route the model picks for an uncertain question; `None` on « hors sujet » or on any failure.
+    """The route the model picks for an uncertain question; `"off_topic"` on « hors sujet », `None` on any failure.
 
     The text is redacted again here (idempotent), so no personal data reaches the decision even if a caller forgot.
     `language` is the reply language; the options are the French route descriptions whatever the language.
@@ -120,4 +120,6 @@ def choose_route(text: str, language: Lang) -> RouteName | None:
     except Exception as exc:  # the model, guards or a route module is down: the caller asks to rephrase
         log.warning("route decision failed: %s (language %s)", type(exc).__name__, language)
         return None
+    if decision.choice == prompts.OFF_TOPIC_OPTION:
+        return "off_topic"
     return by_option.get(decision.choice)

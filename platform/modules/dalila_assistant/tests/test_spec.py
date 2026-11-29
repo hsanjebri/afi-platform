@@ -165,9 +165,9 @@ def test_choose_route_maps_every_offered_route(models, route):
     assert spec.choose_route("question", "ar") == route
 
 
-def test_choose_route_gives_none_on_off_topic(models):
+def test_choose_route_gives_off_topic_on_the_off_topic_option(models):
     models.choice = "hors sujet"
-    assert spec.choose_route("quel temps fait-il ?", "fr") is None
+    assert spec.choose_route("quel temps fait-il ?", "fr") == "off_topic"
     assert len(models.decides) == 1
 
 

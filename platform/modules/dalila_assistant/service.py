@@ -7,7 +7,7 @@ Order of a turn (each step is code unless named):
 3. language: the reply language, its script and the grounding language, by code;
 4. scope: an off-topic question gets the code-written refusal and the guided shortcut, with no model call;
 5. route: the code router first; only when it is uncertain does the model pick among closed options
-   (`spec.choose_route`). No pick gives a code-written « please rephrase » with the guided shortcut;
+   (`spec.choose_route`). « Hors sujet » gives the refusal; no pick gives a code-written « please rephrase » with the guided shortcut;
 6. references against the memory (« le suivant », « ce lot »), then the route's one read-only tool;
 7. words: only a `model_words` route with a `code_answer` is worded by the model, and the draft is sent only when
    `gate.gate_problems` is empty. An Arabizi reply is drafted and gated in Arabic, then rewritten in Arabizi;
@@ -152,6 +152,10 @@ def _turn(request: AssistantRequest, state: AssistantState,
             reply = _code_reply(conversation_id, "unclear", "needs_input", REPHRASE[language], language,
                                 [find_land_shortcut()])
             return reply, turn_state.model_copy(update={"last_route": "unclear"})
+        if chosen == "off_topic":
+            reply = _code_reply(conversation_id, "off_topic", "off_topic", scope.REFUSAL[language], language,
+                                [find_land_shortcut()])
+            return reply, turn_state.model_copy(update={"last_route": "off_topic"})
         routed = _call_for(chosen, redacted, resolved.arabic_text, state)
     if isinstance(routed, routing.LotQuestion):
         # a typed lot number code cannot map to one lot: ask, with the lot number the visitor typed

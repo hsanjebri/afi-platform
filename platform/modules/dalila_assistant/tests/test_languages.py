@@ -33,11 +33,26 @@ def test_latin_languages_reply_in_their_own_language(text, lang):
     assert (resolved.reply_language, resolved.script, resolved.grounding_language) == (lang, "latin", lang)
 
 
-def test_requested_language_wins():
+def test_confident_detection_wins_over_the_requested_language():
     resolved = resolve("Quelles activités sont possibles dans la zone ?", "en")
-    assert (resolved.reply_language, resolved.script, resolved.grounding_language) == ("en", "latin", "en")
+    assert (resolved.reply_language, resolved.script, resolved.grounding_language) == ("fr", "latin", "fr")
+    resolved = resolve("chnowa 3andkom fil mantqa", "fr")
+    assert (resolved.reply_language, resolved.script, resolved.grounding_language) == ("ar", "latin", "arabizi")
+    resolved = resolve("ما هي الوثائق المطلوبة للقطعة؟", "fr")
+    assert (resolved.reply_language, resolved.script, resolved.grounding_language) == ("ar", "arabic", "ar")
     resolved = resolve("شنوة الطقس اليوم؟", "en")
-    assert resolved.reply_language == "en" and resolved.script == "latin"
+    assert resolved.reply_language == "ar" and resolved.script == "arabic"
+
+
+def test_requested_arabic_for_arabizi_keeps_latin_script():
+    resolved = resolve("chnowa 3andkom fil mantqa", "ar")
+    assert (resolved.reply_language, resolved.script, resolved.grounding_language) == ("ar", "latin", "arabizi")
+
+
+@pytest.mark.parametrize("text", ["Kasserine zone", "lot 12", "Zone"])
+def test_short_ambiguous_text_uses_the_requested_language(text):
+    resolved = resolve(text, "en")
+    assert (resolved.reply_language, resolved.script, resolved.grounding_language) == ("en", "latin", "en")
 
 
 def test_detection_failure_falls_back_to_french(monkeypatch):
