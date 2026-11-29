@@ -15,7 +15,7 @@ def test_every_entry_field_has_an_explicit_level():
     explicit = known_fields("record_entry")
     assert explicit, "guards knows no record_entry"
     models = entry_models()
-    assert len(models) == 8
+    assert len(models) == 9
     for model in models:
         missing = set(model.model_fields) - {"kind"} - explicit
         assert missing == set(), (model.__name__, missing)

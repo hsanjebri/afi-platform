@@ -13,6 +13,7 @@ export const DRAFT_KINDS = [
   "preparation_checklist",
   "weekly_brief",
   "formal_notice",
+  "dalila_weekly_brief",
 ] as const;
 export type DraftKind = (typeof DRAFT_KINDS)[number];
 export const DRAFT_STATUSES = ["pending", "validated", "discarded"] as const;
@@ -28,8 +29,9 @@ export const EDITABLE_FIELDS: Record<DraftKind, readonly string[]> = {
   opening_minutes: ["observations"],
   dg_synthesis: ["observations"],
   preparation_checklist: ["observations"],
-  "weekly_brief",
-  "formal_notice",
+  weekly_brief: ["observations"],
+  formal_notice: ["recipient", "supplier", "subject", "extra_paragraph"],
+  dalila_weekly_brief: ["observations"],
 };
 
 export const MAX_TEXT_LENGTH = 2000;
@@ -113,7 +115,8 @@ export function computedEntries(draft: Pick<Draft, "kind" | "fields">): [string,
   return Object.entries(draft.fields).filter(([k]) => !editable.has(k) && !k.startsWith("_"));
 }
 
-/** A computed value as short text lines: scalars as they are, objects as "key: value", lists one line per item. */
+/** A computed value as short text lines: scalars as they are, an object as its readable sentence (message,
+ * description…) or else "key: value", lists one line per item. */
 export function valueLines(value: unknown): string[] {
   if (value === null || value === undefined || value === "") return [];
   if (typeof value === "boolean") return [value ? "✓" : "✗"];
@@ -123,7 +126,26 @@ export function valueLines(value: unknown): string[] {
   return [String(value)];
 }
 
+/** Fields the platform writes for people to read, best first; when an object has one, that sentence is the line. */
+const READABLE_KEYS = ["message", "text", "description", "title"] as const;
+
+/** "2026-09-17" as "17/09/2026"; anything else unchanged. */
+function day(v: unknown): string {
+  return typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v.split("-").reverse().join("/") : String(v);
+}
+
 function inline(obj: Record<string, unknown>): string {
+  const lot = typeof obj.lot === "string" ? obj.lot : null;
+  for (const k of READABLE_KEYS) {
+    const v = obj[k];
+    if (typeof v !== "string" || v.trim() === "") continue;
+    const sentence = v.trim();
+    return lot && !sentence.startsWith(lot) ? `${lot} : ${sentence}` : sentence;
+  }
+  // a lot at risk (DG synthesis): its name, risk and J120, the figures the platform computed
+  if (lot && typeof obj.risk_display === "string") {
+    return [lot, obj.risk_display, obj.j120 ? `J120 ${day(obj.j120)}` : null].filter(Boolean).join(" · ");
+  }
   return Object.entries(obj)
     .filter(([, v]) => v !== null && v !== undefined && v !== "")
     .map(([k, v]) => `${k}: ${typeof v === "object" ? JSON.stringify(v) : String(v)}`)

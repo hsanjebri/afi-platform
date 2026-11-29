@@ -3,22 +3,23 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { BriefingReply } from "@/components/rassed/briefing-reply";
-import type { AppLocale } from "@/i18n/routing";
 import { replyView, type BriefingReply as Reply } from "@/lib/briefing";
 import { intlLocale } from "@/lib/format";
 import ar from "@/messages/ar.json";
 import fr from "@/messages/fr.json";
 
+type TestLocale = "fr" | "ar";
+
 const catalogues = { fr, ar } as const;
 
-function translator(locale: AppLocale) {
+function translator(locale: TestLocale) {
   return createTranslator({
     locale: intlLocale(locale),
     messages: catalogues[locale].briefing as never,
   }) as unknown as (key: string, values?: Record<string, number | string>) => string;
 }
 
-function render(locale: AppLocale, reply: Reply): string {
+function render(locale: TestLocale, reply: Reply): string {
   const view = replyView(reply);
   const body = renderToStaticMarkup(<BriefingReply view={view} t={translator(locale)} locale={locale} />);
   return locale === "ar" ? `<div dir="rtl">${body}</div>` : body;

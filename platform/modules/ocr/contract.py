@@ -1,14 +1,14 @@
-"""ocr: reads a scanned document (PNG, JPEG, TIFF, PDF) given as bytes, with Tesseract, inside the platform.
+"""ocr: reads a scanned document (PNG, JPEG, TIFF, PDF) given as bytes: Tesseract inside the platform, and for a public scan the platform's image reading.
 
 Guarantees (R1 to R9), one line each:
-- R1: no model call at any level; the module imports no model or network client
+- R1: no model call unless the effective level is public; then only through the platform's model gateway, from one file, and no other model or network client is imported
 - R2: scan bytes go only to local processes the platform starts (the OCR worker and three tools), never through a shell
-- R3: the engine is chosen by code from the declared level (always `tesseract`, nothing leaves the platform)
-- R4: every result records engine, engine version, languages and confidence; every page records its confidence
+- R3: the engine is chosen by code from the effective level (`vision` for public only, else `tesseract` and nothing leaves the platform); every vision failure falls back to Tesseract for that page, with its reason
+- R4: every result records engine, engine version, languages and confidence; every page records its engine, and its confidence (none for a vision page) and model
 - R5: a read is bounded in time (deadline and kill grace), memory and size; errors are documented (R5a to R5d)
 - R6: every file a read creates lives in a private temporary directory removed before the call returns
 - R7: no log record and no error carries scan content or metadata; errors carry codes and page numbers only
-- R8: OCR output is untrusted data: `trust="untrusted"`, text and measures only, wrapped by `for_model()`
+- R8: OCR output is untrusted data: `trust="untrusted"`, text and measures only, wrapped by `for_model()`; a vision page always needs review
 - R9: nothing is downloaded at run time; Tesseract (`ara`, `fra`) and Poppler are installed at build time
 
 The thresholds (`LOW_CONFIDENCE`, `ARABIC_SCRIPT_SHARE`, the limits) are internal rules, not legal ones.
@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 from pydantic_core import InitErrorDetails, PydanticCustomError
 
 from kernel.data_levels import DataLevel, effective_level, highest_level
@@ -29,7 +29,7 @@ from modules.guards import contract as guards
 
 SCHEMA = "ocr"  # PostgreSQL schema owned by this module (holds the version table only)
 
-OcrEngine = Literal["tesseract"]
+OcrEngine = Literal["tesseract", "vision"]
 OcrLanguage = Literal["ara", "fra"]
 ScanFormat = Literal["png", "jpeg", "tiff", "pdf"]
 Script = Literal["arabic", "latin", "mixed", "none"]
@@ -38,10 +38,14 @@ RejectReason = Literal[
 ]
 EngineFailure = Literal["tool_missing", "language_data_missing", "tool_failed", "unreadable_output"]
 TimeoutStep = Literal["probe", "pdfinfo", "pdftoppm", "tesseract", "deadline"]
+VisionFallback = Literal[
+    "vision_off", "refused", "unavailable", "timeout", "empty", "malformed", "image_too_large", "failed"
+]
 
 LOW_CONFIDENCE = 60.0  # internal rule: below this mean word confidence a page or document needs review
 ARABIC_SCRIPT_SHARE = Fraction(4, 5)  # internal rule: Arabic letters / all letters at or above this is "arabic"
 REQUIRED_LANGUAGES = ("ara", "fra")
+VISION_TASK = "ocr.read_page"  # registry task of the page-by-page vision read (public scans only)
 
 _MIB = 1024 * 1024
 
@@ -65,6 +69,8 @@ class OcrLimits:
     tesseract_timeout_s: float = 60
     deadline_s: float = 300
     kill_grace_s: float = 2
+    vision_image_bytes: int = 8 * _MIB
+    vision_timeout_s: float = 60.0
 
     @property
     def result_bytes(self) -> int:
@@ -128,18 +134,38 @@ class ScanRequest(_PrivateModel):
 class EngineRoute(BaseModel, frozen=True):
     engine: OcrEngine
     level: DataLevel
-    leaves_platform: Literal[False] = False
+    leaves_platform: bool = False
+
+    @model_validator(mode="after")
+    def _vision_only_when_public(self) -> EngineRoute:
+        if self.engine == "vision" and self.level != "public":
+            raise ValueError("the vision engine is for the public level only")
+        if self.leaves_platform != (self.engine == "vision"):
+            raise ValueError("leaves_platform is true exactly for the vision engine")
+        return self
 
 
 class OcrPage(_PrivateModel):
     number: int = Field(ge=1)
     text: str
-    confidence: float = Field(ge=0, le=100)
+    confidence: float | None = Field(ge=0, le=100)  # None for a page read by a model: none comes from it
     word_count: int = Field(ge=0)
     script: Script
     empty: bool
     truncated: bool
     needs_review: bool
+    engine: OcrEngine = "tesseract"
+    model: str | None = None
+    fallback: VisionFallback | None = None  # why a public page fell back to Tesseract
+
+    @model_validator(mode="after")
+    def _engine_fields_agree(self) -> OcrPage:
+        if self.engine == "vision":
+            if self.confidence is not None or not self.needs_review or not self.model or self.fallback:
+                raise ValueError("a vision page has a model, no confidence, no fallback and needs review")
+        elif self.confidence is None or self.model is not None:
+            raise ValueError("a tesseract page has a confidence and no model")
+        return self
 
 
 class OcrResult(_PrivateModel):
@@ -149,10 +175,24 @@ class OcrResult(_PrivateModel):
     level: DataLevel
     format: ScanFormat
     pages: list[OcrPage] = Field(min_length=1)
-    confidence: float = Field(ge=0, le=100)
+    confidence: float | None = Field(ge=0, le=100)  # None when every page was read by a model
     needs_review: bool
     trust: Literal["untrusted"] = "untrusted"
-    source: Literal["ocr:tesseract"] = "ocr:tesseract"
+    source: Literal["ocr:tesseract", "ocr:vision"] = "ocr:tesseract"
+    vision_task: str | None = None
+
+    @model_validator(mode="after")
+    def _engine_agrees_with_pages(self) -> OcrResult:
+        if self.source != f"ocr:{self.engine}":
+            raise ValueError("source must name the engine")
+        if self.engine == "tesseract":
+            if any(p.engine != "tesseract" or p.fallback for p in self.pages) or self.vision_task is not None:
+                raise ValueError("a tesseract result has tesseract pages, no fallback and no vision task")
+        elif self.level != "public" or self.vision_task != VISION_TASK:
+            raise ValueError("a vision result is public and names the vision task")
+        if any(p.engine == "vision" for p in self.pages) and not self.needs_review:
+            raise ValueError("a result with a vision page needs review")
+        return self
 
     def text(self) -> str:
         return "\n\f\n".join(p.text for p in self.pages)
@@ -161,7 +201,7 @@ class OcrResult(_PrivateModel):
         """Every page wrapped as untrusted data; personal data is the consumer's to redact first."""
         from modules.guards import contract as guards_contract
         return [
-            guards_contract.wrap_untrusted(p.text, source=f"ocr:{self.engine}:page:{p.number}") for p in self.pages
+            guards_contract.wrap_untrusted(p.text, source=f"ocr:{p.engine}:page:{p.number}") for p in self.pages
         ]
 
 
@@ -213,16 +253,20 @@ class OcrEngineFailed(OcrError):
 
 
 def route_engine(level: DataLevel | None, document_type: str | None = None) -> EngineRoute:
-    """Engine by code from the declared level: `tesseract` for every level, nothing leaves the platform.
+    """Engine by code from the effective level: `vision` only for `public`, else `tesseract` (nothing leaves).
     The level is the highest of the declared one and the document type's (unknown type: confidential)."""
     levels = [effective_level(level)]
     if document_type:
         levels.append(guards.label_document(document_type))
-    return EngineRoute(engine="tesseract", level=highest_level(levels))
+    effective = highest_level(levels)
+    if effective == "public":
+        return EngineRoute(engine="vision", level=effective, leaves_platform=True)
+    return EngineRoute(engine="tesseract", level=effective)
 
 
 def read_scan(request: ScanRequest) -> OcrResult:
-    """Read a scanned document with Tesseract; raises `ScanRejected`, `OcrEngineUnavailable`,
+    """Read a scanned document with Tesseract, or page by page with the platform's image reading when the
+    effective level is public (Tesseract is the fallback, never an error); raises `ScanRejected`, `OcrEngineUnavailable`,
     `OcrEngineFailed` or `OcrTimeout`, never anything carrying scan content."""
     from modules.ocr import service
     return service.read_scan(request)

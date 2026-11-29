@@ -182,6 +182,14 @@ def get_deadline(rule_id: str, cat: Catalogue | None = None) -> DeadlineRule:
                         rule=raw.get("rule"), **cited)
 
 
+def rules_for_trigger(trigger: str, cat: Catalogue | None = None) -> list[DeadlineRule]:
+    """Every catalogue deadline started by this trigger name, in catalogue order; [] when none matches."""
+    cat = cat or get_catalogue()
+    if not trigger:
+        return []
+    return [get_deadline(rule_id, cat) for rule_id, raw in cat.deadlines.items() if raw.get("trigger") == trigger]
+
+
 # ---- deadline counting: calendar and working days, holidays, suspensions (#46, #79) ----
 def is_working_day(d: date | datetime, holidays: HolidayCalendar | None = None) -> bool:
     """Monday to Friday, except Tunisian public holidays (holidays_tn.yaml, to_confirm)."""

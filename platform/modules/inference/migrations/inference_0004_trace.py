@@ -7,8 +7,8 @@ records a call id only after Langfuse answered 2xx, so a row that commits late i
 import sqlalchemy as sa
 from alembic import op
 
-revision = "inference_0003"
-down_revision = "inference_0002"
+revision = "inference_0004"
+down_revision = "inference_0003"
 branch_labels = None
 depends_on = None
 

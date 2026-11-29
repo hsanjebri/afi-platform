@@ -4,15 +4,16 @@ import { describe, expect, it } from "vitest";
 
 import { RankedLots } from "@/components/dalila/ranked-lots";
 import { TagChips } from "@/components/dalila/tag-chip";
-import type { AppLocale } from "@/i18n/routing";
-import type { RankedLot, Tag } from "@/lib/dalila-conversation";
+import type { Outcome, RankedLot, Tag } from "@/lib/dalila-conversation";
 import { intlLocale } from "@/lib/format";
 import ar from "@/messages/ar.json";
 import fr from "@/messages/fr.json";
 
+type TestLocale = "fr" | "ar";
+
 const catalogues = { fr, ar } as const;
 
-function translator(locale: AppLocale) {
+function translator(locale: TestLocale) {
   return createTranslator({
     locale: intlLocale(locale),
     messages: catalogues[locale].dalila.conversation as never,
@@ -32,12 +33,12 @@ const LOT = (rank: number, lotId: number, area: number | null = 5000): RankedLot
 
 const THREE = [LOT(1, 1002), LOT(2, 1004), LOT(3, 1003)];
 
-function render(locale: AppLocale, parts: { ranked?: RankedLot[]; candidates?: number | null; tags?: Tag[] }) {
+function render(locale: TestLocale, parts: { ranked?: RankedLot[]; candidates?: number | null; tags?: Tag[]; outcome?: Outcome }) {
   const t = translator(locale);
   const body = renderToStaticMarkup(
     <div>
       {parts.tags && <TagChips tags={parts.tags} t={t} />}
-      {parts.ranked && <RankedLots ranked={parts.ranked} candidates={parts.candidates ?? null} t={t} locale={locale} />}
+      {parts.ranked && <RankedLots ranked={parts.ranked} candidates={parts.candidates ?? null} outcome={parts.outcome ?? "ranked"} t={t} locale={locale} />}
     </div>,
   );
   return locale === "ar" ? `<div dir="rtl">${body}</div>` : body;
@@ -64,14 +65,49 @@ describe("RankedLots", () => {
   });
 
   it("says nothing matches for an empty ranking", () => {
-    const html = render("fr", { ranked: [], candidates: 0 });
+    const html = render("fr", { ranked: [], candidates: 0, outcome: "none_found" });
     expect(html).toContain(fr.dalila.conversation.none);
     expect(html).not.toContain("ranked-card");
+  });
+
+  it.each<Outcome>(["question", "restate", "ranked", "fewer_than_three"])(
+    "does not say nothing matches for an empty ranking while the outcome is %s",
+    (outcome) => {
+      const html = render("fr", { ranked: [], candidates: null, outcome });
+      expect(html).not.toContain(fr.dalila.conversation.none);
+      expect(html).not.toContain("dalila-no-lot");
+    },
+  );
+
+  it("says that only the first lots are ranked when more match than are shown", () => {
+    const html = render("fr", { ranked: THREE, candidates: 8 });
+    expect(html).toContain("8 lots correspondent à votre demande ; les 3 premiers sont classés ci-dessous.");
+    expect(html.match(/class="ranked-card"/g)).toHaveLength(3);
+  });
+
+  it("uses the plain count when every match is shown", () => {
+    const html = render("fr", { ranked: THREE, candidates: 3 });
+    expect(html).toContain("3 lots correspondent");
+    expect(html).not.toContain("premiers");
   });
 
   it("shows the recorded zone name in the visitor's language", () => {
     expect(render("fr", { ranked: THREE, candidates: 3 })).toContain("Zone du port");
     expect(render("ar", { ranked: THREE, candidates: 3 })).toContain("منطقة الميناء");
+  });
+
+  it("puts the rank and the lot label in the head of each card, the rest below it", () => {
+    const html = render("fr", { ranked: THREE, candidates: 3 });
+    const cards = html.split('class="ranked-card"').slice(1);
+    expect(cards).toHaveLength(3);
+    cards.forEach((card, i) => {
+      const head = /<div class="ranked-card-head"[^>]*>(.*?)<\/div>/s.exec(card)?.[1] ?? "";
+      expect(head).toContain(`Rang ${i + 1}`);
+      expect(head).toContain(`Lot ${THREE[i].lot_id}`);
+      expect(head).toMatch(/<h4 class="ranked-lot">/);
+      expect(head).not.toContain("Zone du port");
+      expect(card.slice(card.indexOf("</div>"))).toContain("Zone du port");
+    });
   });
 
   it("shows no price anywhere", () => {
@@ -84,7 +120,7 @@ describe("RankedLots", () => {
   it("renders the Arabic copy inside a right-to-left wrapper", () => {
     const html = render("ar", { ranked: THREE, candidates: 4, tags: [{ kind: "PDF", ref: 1002 }] });
     expect(html.startsWith('<div dir="rtl">')).toBe(true);
-    expect(html).toContain(ar.dalila.conversation.candidates.replace("{n}", "4"));
+    expect(html).toContain("4 قطع تطابق طلبكم؛ أول 3 قطع مرتّبة أدناه.");
   });
 });
 
@@ -96,7 +132,7 @@ describe("TagChips", () => {
       { kind: "PDF", ref: 1002 },
     ];
     const html = render("fr", { tags });
-    expect(html.match(/class="tag-chip"/g)).toHaveLength(3);
+    expect(html.match(/class="tag-chip pv-chip"/g)).toHaveLength(3);
     expect(html.indexOf("ZONE")).toBeLessThan(html.indexOf("LOT"));
   });
 

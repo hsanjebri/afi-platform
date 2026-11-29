@@ -1,12 +1,12 @@
 """The trust gate accepts the formal notice (« mise en demeure », #165): `ck_drafts_kind` lists eight kinds.
 
-The downgrade restores the six-kind check and deletes nothing, so it fails loudly while a formal_notice draft
+The downgrade restores the seven-kind check and deletes nothing, so it fails loudly while a formal_notice draft
 exists; those rows must be removed by a person first.
 """
 from alembic import op
 
 revision = "proc_drafts_0007"
-down_revision = "proc_drafts_0005"
+down_revision = "proc_drafts_0006"
 branch_labels = None
 depends_on = None
 

@@ -255,7 +255,7 @@ déclarer ses fonctions dans `contract.py`, l'ajouter à `MODULES` et au contrat
 | `proc_importers`, `proc_rules`, `proc_contracts` (AO, lots), `proc_or` | ✅ opérationnels, testés |
 | `proc_contracts` : étapes enregistrées et alertes J120 / art. 72 | ✅ opérationnels, testés |
 | `audit` | ✅ opérationnel, testé : journal en ajout seul (`audit.events`), voir ci-dessous |
-| `identity` | ✅ opérationnel, testé : comptes, invitations, sessions et rôles ; premier super administrateur créé au démarrage depuis `.env` |
+| `identity` | ✅ opérationnel, testé : comptes, invitations envoyées par e-mail (SMTP), sessions et rôles ; code d'authentification à 6 chiffres obligatoire pour les super administrateurs, blocage après 5 échecs, journal des connexions ; premier super administrateur créé au démarrage depuis `.env` ; réinitialisation de l'authentificateur : `python -m app.cli reset-authenticator --email <adresse>` |
 | `retrieval` | ✅ construit : indexation par morceaux, recherche hybride (vecteurs + texte intégral) avec sources, testé |
 | `proc_drafts` (sas de confiance, #50) | ✅ opérationnel, testé : projets « projet à valider », validation humaine, courriers Word remplis par le code, voir ci-dessous |
 | `proc_execution` (pénalités, #57 #58) | ✅ opérationnel, testé, sur **données d'exemple étiquetées « simulé »** : l'AFI n'a pas fourni de données d'exécution |
@@ -267,7 +267,7 @@ déclarer ses fonctions dans `contract.py`, l'ajouter à `MODULES` et au contrat
 | `dalila_sources` (lecteur de sources de Dalila) | ✅ construit, testé hors réseau : sources configurées seulement, barrière anti-injection, retrait des données personnelles avant indexation ; **un passage réel contre les vrais sites reste à faire par une personne** |
 | `dalila_activities` (activités autorisées et interdites d'une zone) | ✅ construit, testé sur documents inventés : lecture des cahiers des charges, lignes « à valider », confirmation par un `dalila_admin` au journal d'audit, deux contrôles cités ; **les 25 cahiers des charges ne sont pas dans le dépôt : lecture et vérification à la main par une personne restent à faire** |
 | `dalila_semantic` (compréhension des mots du visiteur, requêtes SPARQL validées, recherche de connaissances) | ✅ construit, testé hors modèles réels : index construit par `python -m modules.dalila_semantic sync`, modèles locaux uniquement, données personnelles retirées avant chaque appel de modèle ; la table de connaissances du dump est hors périmètre (#171) |
-| `ocr` | contrat typé et santé ; lecture des documents scannés par Tesseract dans la plateforme, arabe et français, dans un processus séparé borné en temps et en mémoire, aucun appel de modèle ; résultats « à vérifier » |
+| `ocr` | contrat typé et santé ; lecture des documents scannés par Tesseract dans la plateforme, arabe et français, dans un processus séparé borné en temps et en mémoire ; seuls les scans déclarés publics passent par un modèle de vision (désactivé par défaut), page par page, avec repli sur Tesseract en cas d'échec ; aucun autre niveau ne quitte la plateforme ; résultats « à vérifier » |
 | `dalila_conversation` (conversation guidée de Dalila, #30) | ✅ construit, testé : gouvernorat → zone → surface → trois lots classés, mémoire par appareil, étiquettes et boutons écrits par le code ; le modèle ne rédige qu'une introduction contrôlée. Pas de prix, pas de PDF, pas de question de secteur, voir `platform/modules/dalila_conversation/README.md` |
 | `guards`, `insights` | ébauches : contrat typé, `health()` = `stub` |
 | `mobile/` (#37) | application Expo de Dalila, iOS et Android, hors Docker : voir `mobile/README.md` |
@@ -357,7 +357,17 @@ des charges ne sont pas dans le dépôt. Détails, limites et suites : `platform
 | `IDENTITY_SESSION_TTL_HOURS` | durée de vie absolue d'une session, en heures (1 à 168) | `12` |
 | `IDENTITY_INVITE_TTL_HOURS` | durée de validité d'une invitation, en heures (1 à 720) | `72` |
 | `IDENTITY_COOKIE_SECURE` | `true` : cookie de session `Secure` ; `false` seulement en développement local sans HTTPS | `true` |
-| `IDENTITY_INVITE_URL` | adresse de la page d'acceptation ; le jeton est ajouté après `#` | `http://localhost:3000/invitation` |
+| `IDENTITY_INVITE_URL` | adresse de la page d'acceptation ; le jeton est ajouté après `#` | `http://localhost:3000/fr/invitation` |
+| `IDENTITY_TOTP_KEY` | clé de chiffrement des clés d'authentification des super administrateurs (base64 url-safe de 32 octets ; commande de génération dans `.env.example`) ; jamais versionnée ; absente ou invalide, la connexion d'un super administrateur répond 503, les autres rôles ne sont pas touchés | vide |
+| `IDENTITY_LOCKOUT_MINUTES` | durée du blocage d'un compte après 5 échecs consécutifs (mot de passe ou code), en minutes (1 à 1440) | `15` |
+| `IDENTITY_CHALLENGE_TTL_MINUTES` | durée de validité de l'étape code ou enrôlement après le mot de passe, en minutes (1 à 15) | `5` |
+| `SMTP_HOST` | serveur SMTP d'envoi des invitations (par exemple `smtp.example.test`) ; vide = invitations créées mais non envoyées | vide |
+| `SMTP_PORT` | port du serveur SMTP (1 à 65535) | `587` |
+| `SMTP_USER` | identifiant SMTP ; vide = pas d'authentification (refusé avec `SMTP_TLS=none`) | vide |
+| `SMTP_PASSWORD` | mot de passe SMTP ; jamais versionné | vide |
+| `SMTP_FROM` | adresse de l'expéditeur ; vide = invitations non envoyées | vide |
+| `SMTP_TLS` | `starttls`, `ssl` ou `none` | `starttls` |
+| `SMTP_TIMEOUT_SECONDS` | délai maximal d'une connexion ou d'un envoi, en secondes | `10` |
 
 `RASSED_DATABASE_URL`, `RASSED_REDIS_URL` et `RASSED_AS_OF` restent acceptés mais sont dépréciés ;
 le nom neutre l'emporte s'il est aussi défini.

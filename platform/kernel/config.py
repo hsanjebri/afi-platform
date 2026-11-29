@@ -95,6 +95,12 @@ class InferenceSettings(BaseSettings):
     cache_timeout_s: float = Field(0.2, gt=0)
     cache_breaker_s: float = Field(30.0, gt=0)
 
+    # concurrency caps (#23): the shared limiter lives in Redis, with a per-process fallback
+    limiter_redis_enabled: bool = True
+    limiter_timeout_s: float = Field(0.2, gt=0)
+    limiter_breaker_s: float = Field(30.0, gt=0)
+    lease_margin_s: float = Field(5.0, gt=0)  # a lease outlives its call by this much, then expires by itself
+
     guards_timeout_s: float = Field(2.0, gt=0)
     guards_breaker_s: float = Field(30.0, ge=0)
     guards_workers: int = Field(4, ge=1, le=32)
@@ -103,6 +109,14 @@ class InferenceSettings(BaseSettings):
     meter_queue_max: int = Field(10_000, ge=1)
     meter_flush_interval_s: float = Field(1.0, gt=0)
     meter_statement_timeout_ms: int = Field(2000, ge=1)
+
+    # Call recording (#21): on by default, in AFI's own database, redacted before storage.
+    recording_enabled: bool = True
+    recording_store: Literal["sql", "memory"] = "sql"
+    recording_queue_max: int = Field(10_000, ge=1)
+    recording_statement_timeout_ms: int = Field(2000, ge=1)
+    recording_retention_days: int = Field(30, ge=1)
+    replay_reports_dir: Path | None = None  # None = platform/reports/replay
 
     live_connect_s: float = Field(3, gt=0)
     live_read_s: float = Field(20, gt=0)

@@ -273,11 +273,18 @@ ADMIN_EMAIL="smoke-admin@example.com"
 USER_EMAIL="smoke-user@example.com"
 ADMIN_PW="$(od -An -tx1 -N16 /dev/urandom | tr -d ' \n')"
 USER_PW="$(od -An -tx1 -N16 /dev/urandom | tr -d ' \n')"
+TOTP_KEY="$(python3 -I -c 'import base64, os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())')"
 ENV_REL="../$(basename "$ENV_ABS")/phase-b.env"
 {
-  grep -v -e '^IDENTITY_SUPERADMIN_EMAIL=' -e '^IDENTITY_SUPERADMIN_PASSWORD=' .env.example
+  grep -v -e '^IDENTITY_SUPERADMIN_EMAIL=' -e '^IDENTITY_SUPERADMIN_PASSWORD=' -e '^IDENTITY_TOTP_KEY=' \
+    -e '^IDENTITY_INVITE_URL=' -e '^SMTP_' .env.example
   printf 'IDENTITY_SUPERADMIN_EMAIL=%s\n' "$ADMIN_EMAIL"
   printf 'IDENTITY_SUPERADMIN_PASSWORD=%s\n' "$ADMIN_PW"
+  printf 'IDENTITY_TOTP_KEY=%s\n' "$TOTP_KEY"
+  # same address as WEB in smoke_pages.py: the e-mailed link is fetched as is
+  printf 'IDENTITY_INVITE_URL=%s\n' 'http://web:3000/fr/invitation'
+  # the SMTP sink runs inside the api container during the smoke only; it is not a Compose service
+  printf 'SMTP_HOST=127.0.0.1\nSMTP_PORT=2525\nSMTP_TLS=none\nSMTP_FROM=smoke@example.test\n'
 } >"$ENV_ABS/phase-b.env"
 chmod 600 "$ENV_ABS/phase-b.env" 2>/dev/null || true
 AFI_ENV_FILE="$ENV_REL"
@@ -304,6 +311,7 @@ print(json.dumps({
     "texts": {
         "rassed": rassed_texts(fr),
         "ar_rassed": rassed_texts(ar),
+        "invitation": [fr["invitation"]["title"]],
         "dalila": [fr["dalila"]["conversation"]["title"]],  # the guided conversation screen (#30) replaced the placeholder
     },
 }))
@@ -318,14 +326,14 @@ printf '%s\n' "$pages_out" | grep -E '^(PASS|FAIL) ' || true
 if printf '%s\n' "$pages_out" | grep -q '^FAIL '; then
   fail "a product page check failed"
 fi
-[ "$(printf '%s\n' "$pages_out" | grep -c '^PASS ')" -eq 11 ] || fail "the page checks did not all run"
+[ "$(printf '%s\n' "$pages_out" | grep -c '^PASS ')" -eq 13 ] || fail "the page checks did not all run"
 pass
 
 # --- 8. journaux -----------------------------------------------------------------------------------------------
 step "logs"
 PATTERNS="$ENV_ABS/patterns"
 {
-  printf '%s\n' 'admin=' 'Randomly generated admin password' "$ADMIN_PW" "$USER_PW"
+  printf '%s\n' 'admin=' 'Randomly generated admin password' "$ADMIN_PW" "$USER_PW" "$TOTP_KEY"
   [ -z "$(env_value POSTGRES_PASSWORD)" ] || env_value POSTGRES_PASSWORD
 } >"$PATTERNS"
 sc logs --no-color >"$ENV_ABS/all.log" 2>&1 || true

@@ -184,6 +184,9 @@ services:
     image: afi-web:${AFI_IMAGE_TAG:-dev}
     environment:
       API_URL: http://api:8000
+      # the zone map basemap (neutral names on purpose, see test_stage_a_files)
+      MAP_BASEMAP_URL: ${MAP_BASEMAP_URL:-}
+      MAP_BASEMAP_ATTRIBUTION: ${MAP_BASEMAP_ATTRIBUTION:-}
       AUTH_MODE: api
       API_SESSION_COOKIE: ${API_SESSION_COOKIE:-afi_session}
       HOSTNAME: 0.0.0.0
