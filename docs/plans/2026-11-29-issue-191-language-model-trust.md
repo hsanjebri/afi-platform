@@ -268,22 +268,42 @@ always qualifies, since its answers are the code's.
   service already honours it (`service.py:470-472`), and the cache key already excludes it (`service.py:493`).
 - `call_decide` and `call_generate` pass `deadline_s = budget_s + DEADLINE_GRACE_S`, with
   `DEADLINE_GRACE_S = 0.5` (`to_confirm`).
-- The language module's own wait (`future.result(timeout=budget_s)`) stays the only source of the `timeout` status,
-  and it always expires first.
-- Why a grace period and not `deadline_s = budget_s`: inference reports an exhausted deadline as `NoModelAvailable`
-  (`modules/inference/service.py:462`). `_guarded` maps that to `unavailable` (`inference_port.py:44`). If the inner
-  deadline could fire first, an exhausted budget would be counted as `unavailable`, and the timeout rate would be
-  undercounted. The audit reproduced this race.
-- **Rule 1:** a call whose answer has not arrived within `budget_s` is reported `timeout`, never `unavailable`.
-- **Rule 2:** inference stops working on an abandoned call within `budget_s + DEADLINE_GRACE_S`, so the slot is freed
-  instead of being held for up to 60 s, and a run of timeouts can no longer turn into `busy`.
-- Tests:
+- **The timeout status is decided by timestamps, not by which wait loses a race.** Inference reports an exhausted
+  deadline as `NoModelAvailable` (`modules/inference/service.py:462`), and `_guarded` maps that to `unavailable`
+  (`inference_port.py:44`). Two orderings could therefore hide a timeout:
+  - the inner deadline fires first;
+  - the caller is delayed between submitting and waiting (`inference_port.py:56-62`), and finds a future that has
+    already failed.
+
+  `_run` closes both:
+  - It records `started = _now()` (`_now = time.monotonic`, a module-level name the tests can replace) just before
+    submitting.
+  - `_guarded` returns the time its call finished, `finished = _now()`, with the outcome.
+  - `_run` waits for at most `max(0, started + budget_s - _now())`.
+  - The outcome is `timeout` when the wait expires, or when `finished - started >= budget_s`, whatever the inner
+    outcome was. An answer that arrives at or after the budget is discarded, never adopted.
+  - Every other outcome keeps its status. `blocked` is decided by the gate before any provider call, and stays
+    `blocked` only when it finished inside the budget.
+- **Rule 1:** a call whose outcome was not known within `budget_s` of submission is reported `timeout`. It is never
+  `unavailable`, and never `used`.
+- **Rule 2:** once inference has built its runtime, it stops working on an abandoned call within
+  `budget_s + DEADLINE_GRACE_S`. The slot is freed instead of being held for up to 60 s, so a run of timeouts can no
+  longer turn into `busy`.
+
+  **Limit:** the deadline starts at `rt.clock()`, which is read after `runtime()` (`service.py:476-478`). So the
+  first call in a process, which builds the runtime lazily, can hold its slot for longer than the bound. This is a
+  one-time cost per process. Moving the start of the deadline before `runtime()` would change the inference module's
+  injectable-clock design, and is left out (see Out of scope).
+- Tests (all on a replaced `_now` or the inference fake clock; no wall-time assertion):
   - `test_decide_deadline_caps_the_call` (inference), with a fake clock, following `test_task_limits.py:117`;
   - `test_call_decide_passes_budget_plus_grace_as_deadline` and
     `test_call_generate_passes_budget_plus_grace_as_deadline` (language);
-  - `test_slow_call_then_no_model_available_is_timeout` (language). The stand-in blocks on an Event past a patched
-    budget of 0.2 s, then raises `inference.NoModelAvailable`. The status must be `timeout`. It follows the existing
-    pattern of `test_slow_call_returns_timeout_within_budget` and asserts no wall time.
+  - `test_failure_finished_after_budget_is_timeout`: the stand-in raises `inference.NoModelAvailable` while `_now`
+    reports `finished - started` equal to `budget_s`. This is the late-reading caller.
+  - `test_failure_finished_before_budget_stays_unavailable`: the same with `budget_s - 0.001`, the other side of the
+    boundary.
+  - `test_answer_finished_after_budget_is_timeout_not_used`;
+  - `test_slow_call_returns_timeout_within_budget`: the existing test, kept unchanged.
 - `DETECT_BUDGET_S` stays at 3.0 s. It bounds the extra delay that a low-confidence utterance adds to a voice turn,
   and voice is the only live caller of the model path (`modules/voice/service.py:210`).
 - **Intended timeout rate:** at most 5 % of detection consults, at the 3 s budget, on the manual real-model run.
@@ -346,6 +366,18 @@ always qualifies, since its answers are the code's.
   - `--out PATH` writes a per-call log with item id, offered options, choice, probabilities, status and latency. It
     contains no text.
   - It exits 2 without a key, like `tapra_live_check.py`.
+  - **Database prerequisite.** An external call needs the guards digest key and an egress write in PostgreSQL
+    (`modules/guards/store.py:269-277`). The key is created by migration
+    `modules/guards/migrations/guards_0002_mapping_and_egress.py`. Without it, every call ends `unavailable` before
+    reaching LunaRoute.
+    - The script takes `DATABASE_URL` from the environment the operator sets. It never loads it from `--env-file`,
+      so a run cannot write egress records into another checkout's database by accident.
+    - Before any model call, it calls `modules.guards.contract.health()`. Unless the status is `ok`, it prints the
+      error type and the hint "DATABASE_URL must point at a database migrated with `python -m kernel.migrations
+      upgrade`", and exits 4.
+  - **A run that did not measure the model is refused.** After the comparison, if `model_calls` holds any `blocked`
+    or `unavailable`, or no `used` at all, the script prints the counts and exits 5. `timeout` and `busy` are
+    allowed, because they are part of what is measured. Only a run that exits 0 may be recorded in the README.
 
 ## Work units
 
@@ -397,7 +429,8 @@ full suite** (the machine is short of memory): run only the files listed per uni
       - `_consult(analysis, text, level)` returns `(decision, status)`;
       - `_settle(analysis, decision, status, policy)` returns a `Detection`.
     - `detect(text, *, level=None, use_model=True)` keeps its signature and its behaviour for code-confident and
-      `use_model=False` texts. It calls `_settle(..., DEFAULT_POLICY)`.
+      `use_model=False` texts. It calls `_settle(..., DEFAULT_POLICY)`, reading the module global at call time, so a
+      test can replace it with `monkeypatch.setattr(detection, "DEFAULT_POLICY", ...)`.
     - Add these constants, each marked `# to_confirm`, with a one-line comment giving the reason (measured
       2026-11-28 on synthetic sentences):
       - `DEFAULT_POLICY: AdoptionPolicy = "guarded"`;
@@ -410,8 +443,17 @@ full suite** (the machine is short of memory): run only the files listed per uni
     - Update the module docstring: "strong code evidence is never overturned" stays, and add "a model's answer is
       never confident; it is adopted only among the code's top two candidates, and never into or out of arq or ayl".
 - **Tests:**
-  - **Update `test_detection_model.py`.** These tests pin today's confident adoption, and must now assert the new
-    default:
+  - **One test owns the shipped default.** `test_default_policy_is_guarded` is the only test that depends on which
+    policy ships. Every other test that exercises adoption names its policy:
+    - `test_detection_model.py` gets an autouse fixture that sets `detection.DEFAULT_POLICY` to `"guarded"`, so the
+      file describes guarded behaviour whatever ships. This covers its adoption tests, including `:58-64` and
+      `test_model_breaks_tie_within_cap` at `:108-114`.
+    - `test_adoption_policies.py` calls `_settle` with an explicit policy.
+
+    Switching the default after the real run therefore changes `DEFAULT_POLICY`, that one test, and the README, and
+    nothing else.
+  - **Update `test_detection_model.py`.** These tests pin today's confident adoption, and must now assert guarded
+    behaviour:
     - `test_model_choice_accepted_decided_by_model` (`:58`): confidence `0.5`, `low_confidence`, `decided_by ==
       "model"`;
     - the `agree` half of `test_disagreeing_model_never_yields_a_confident_result` (`:169`): language `fr`,
@@ -456,9 +498,15 @@ full suite** (the machine is short of memory): run only the files listed per uni
   - Add `DEADLINE_GRACE_S = 0.5  # to_confirm`.
   - In `call_decide` (`inference_port.py:72-85`), set `deadline_s=budget_s + DEADLINE_GRACE_S` on `DecideRequest`.
   - In `call_generate` (`inference_port.py:88-`), do the same on `GenerateRequest`.
-  - The deadline is longer than the wait on purpose. The language module's wait (`future.result(timeout=budget_s)`)
-    must expire first, so an exhausted budget is always reported `timeout`. Inference reports its own exhausted
-    deadline as `NoModelAvailable`, which `_guarded` maps to `unavailable` (`inference_port.py:44`).
+  - Classify by timestamps, exactly as Approach §4 states:
+    - add `_now = time.monotonic`;
+    - `_guarded` returns `(result, status, finished)`;
+    - `_run` records `started = _now()` just before `_POOL.submit`, and waits `max(0.0, started + budget_s - _now())`;
+    - it returns `(None, "timeout")` when the wait expires, or when `finished - started >= budget_s`, whatever the
+      inner outcome;
+    - otherwise it returns the inner `(result, status)`.
+
+    Keep the `busy` path, which is decided before submission, and the logging (class names only).
   - Keep `DETECT_BUDGET_S = 3.0`, and add a comment beside it: "intended timeout rate at most 5 % of detection
     consults; see README".
   - Update the module docstring (`inference_port.py:11`): inference now also stops an abandoned call, shortly after
@@ -468,10 +516,17 @@ full suite** (the machine is short of memory): run only the files listed per uni
   - `test_call_decide_passes_budget_plus_grace_as_deadline`;
   - `test_call_generate_passes_budget_plus_grace_as_deadline`;
   - `test_grace_is_positive`: `DEADLINE_GRACE_S > 0`;
-  - `test_slow_call_then_no_model_available_is_timeout`. Patch the budget to 0.2. The stand-in waits on a
-    `threading.Event` that the test sets after `call_decide` returns, and then raises
-    `inference.NoModelAvailable(...)`. Assert the status is `timeout`. Follow the pattern of the existing
-    `test_slow_call_returns_timeout_within_budget`.
+  - Replace `port._now` with a scripted clock: it returns `started`, then the values the test chooses. The stand-in
+    `decide` returns or raises immediately.
+    - `test_failure_finished_after_budget_is_timeout`: it raises `inference.NoModelAvailable`, and `finished -
+      started == budget_s`. Expect `(None, "timeout")`.
+    - `test_failure_finished_before_budget_stays_unavailable`: the same with `budget_s - 0.001`. Expect
+      `"unavailable"`.
+    - `test_answer_finished_after_budget_is_timeout_not_used`: it returns a decision, and `finished - started ==
+      budget_s`. Expect `(None, "timeout")`.
+    - `test_answer_finished_before_budget_is_used`.
+    - `test_blocked_finished_before_budget_stays_blocked`.
+  - Keep `test_slow_call_returns_timeout_within_budget` and the `busy` test unchanged.
 - **Done when:** `pytest modules/language/tests/test_inference_port.py modules/language/tests/test_detection_model.py -q`
   is green.
 
@@ -584,13 +639,17 @@ full suite** (the machine is short of memory): run only the files listed per uni
     - It sets `os.environ["INFERENCE_CACHE_ENABLED"] = "false"` before importing anything that builds the inference
       runtime.
     - It counts answers with `usage.cached`, and exits 3 when that count is above 0.
+    - It reads `DATABASE_URL` from the environment only. Before the run, it calls `modules.guards.contract.health()`,
+      and exits 4 with the migration hint unless the status is `ok`.
+    - After the comparison, it exits 5 when `model_calls` has any `blocked` or `unavailable`, or no `used`.
+    - Exit codes: 0 means recordable; 2 no key; 3 cached answer; 4 guards not ready; 5 the model was not measured.
     - It wraps `modules.inference.contract.decide` to time each call (`time.perf_counter`), and keeps the outcome and
       `usage.latency_ms`.
     - It calls `compare_adoption_policies(items, level="public")` and `select_adoption_policy`.
     - It prints the per-policy table (per variety for `aeb`, `arq` and `ayl`, plus overall), `model_calls`, the
       timeout rate against 5 %, latency p50 and p95 (`statistics.quantiles`), and the selected policy.
     - It never prints a key, a sentence or a model's raw text. It imports only `modules.language.contract`,
-      `modules.inference.contract`, `modules.language.inference_port` (for the budget override, which is acceptable
+      `modules.inference.contract`, `modules.guards.contract`, `modules.language.inference_port` (for the budget override, which is acceptable
       in a manual script outside the import contracts), and the standard library.
   - **The README** (French):
     - Update `README.md:16` for the new signature, and add the two new contract functions to the table.
@@ -610,7 +669,8 @@ full suite** (the machine is short of memory): run only the files listed per uni
     - Note that native-speaker review of the dialect sentences is still pending.
 - **Tests:** none collected (manual script, same as `tapra_live_check.py`). Check it with
   `python -m py_compile scripts/language_model_check.py`, then `python scripts/language_model_check.py` with no key:
-  it must exit 2 and print nothing secret.
+  it must exit 2 and print nothing secret. With a dummy key and `DATABASE_URL` pointing at an unreachable address, it
+  must exit 4 without any provider call.
 - **Done when:** both commands behave as stated, and `lint-imports` passes.
 
 ## Dispatch waves
@@ -631,7 +691,8 @@ full suite** (the machine is short of memory): run only the files listed per uni
   - `test_unlabelled_level_is_blocked_and_counted` fails today, because the report has no counts.
   - `test_evaluate_detection_forwards_level` fails today, because there is no parameter.
   - `test_call_decide_passes_budget_plus_grace_as_deadline` fails today, because there is no field.
-  - `test_slow_call_then_no_model_available_is_timeout` would fail if the inner deadline ever won the race.
+  - `test_failure_finished_after_budget_is_timeout` fails today, because a late `NoModelAvailable` is reported
+    `unavailable`.
 - **Fakes, not the network.** Every collected test uses either a monkeypatched `inference.decide` or the fake
   provider in a subprocess. No test reads `.env` or opens a socket to LunaRoute.
 - **The real model** is measured only by `scripts/language_model_check.py`, which is not collected.
@@ -721,7 +782,8 @@ full suite** (the machine is short of memory): run only the files listed per uni
 - Non-blocking: **the real-model confirmation of `guarded`** is a manual step (Verification 3) that needs the
   LunaRoute key, which only the dispatching session's machine holds. If `select_adoption_policy` picks a policy other
   than `guarded` on that run, the dispatching session changes `DEFAULT_POLICY` and `test_default_policy_is_guarded`
-  in the same branch, and records the table in the README. If the run cannot be made before merge, `guarded` ships:
+  in the same branch, and records the table in the README. Those are the only edits needed: every other adoption
+  test names its policy (U2). If the run cannot be made before merge, `guarded` ships:
   it is safe by construction against both measured failures. The README's "à mesurer" row then stays, and a
   follow-up issue tracks it.
 - Non-blocking: `UNTRUSTED_DIALECTS = {arq, ayl}` rests on 14 synthetic sentences per variety, measured once. It is
@@ -740,7 +802,10 @@ full suite** (the machine is short of memory): run only the files listed per uni
 3. **Manual real-model run** (the session holding the key, before merge if possible):
 
    ```bash
-   cd platform && python scripts/language_model_check.py --env-file <main checkout>/.env --out /tmp/lang-run.jsonl
+   cd platform
+   export DATABASE_URL=<a migrated database, e.g. the worktree's afi_issue191>
+   python -m kernel.migrations upgrade
+   python scripts/language_model_check.py --env-file <main checkout>/.env --out /tmp/lang-run.jsonl
    ```
 
    Record in the README:
@@ -762,6 +827,9 @@ full suite** (the machine is short of memory): run only the files listed per uni
 
 - Reducing decide latency: a shorter verbalized answer format, or connection reuse in the guarded HTTP client. This
   is a follow-up in `modules/inference`, needed if the manual run shows timeouts above 5 %.
+- Starting the inference deadline before the lazy `runtime()` build (`service.py:476-478`). The first call in a
+  process can hold its slot beyond `budget_s + DEADLINE_GRACE_S`, a one-time cost. Changing this touches the
+  inference module's injectable clock, so it is a follow-up.
 - Committing a real-model decision log as a replay fixture, and pinning the real-model table in CI. This is a
   follow-up once a log exists.
 - Changing the code-path lexicon to improve `ayl` (2/14) and `aeb` (7/14). The targets and floors in
@@ -837,3 +905,55 @@ None.
 - Real LunaRoute accuracy and latency: no live call was made. That is Verification step 3.
 - The code, tests and script themselves, which do not exist yet.
 - Native-speaker correctness of the dialect sentences.
+
+Round 2 (final), Codex `gpt-6.1-sol` at effort `max`.
+
+- **Audit verdict:** SOUND WITH FIXES.
+- **Red team verdict:** SOUND WITH FIXES.
+
+### Round 2: raised and fixed
+
+**1. Rule 2 ignored the runtime setup.** Audit major.
+
+- *What was wrong:* `_serve` reads `rt.clock()` only after `runtime()` (`service.py:476-478`). The first call, which
+  builds the runtime lazily, can therefore run past `budget_s + DEADLINE_GRACE_S`.
+- *Now:* Rule 2 is stated for a built runtime, and the first-call limit is written down. Moving the start of the
+  deadline into inference is listed under Out of scope, with the reason. `timeout` classification does not depend
+  on this, because of fix 2.
+
+**2. The grace period did not close the timeout race.** Red team major.
+
+- *What was wrong:* a caller delayed between submitting and waiting can find a future that already failed with
+  `NoModelAvailable`, and report it `unavailable`.
+- *Now:* `_run` classifies by timestamps.
+  - It records `started` before submitting, and `_guarded` returns `finished`.
+  - The outcome is `timeout` whenever the wait expires, or `finished - started >= budget_s`. A late answer is
+    discarded, never adopted.
+  - Boundary tests on a replaced `_now`, on both sides of `budget_s`, cover failures, answers and `blocked`.
+
+**3. Switching the default after the real run left conflicting tests.** Audit major.
+
+- *What was wrong:* the adoption tests in `test_detection_model.py` (`:58-64`, `:108-114`) would fail if the default
+  became `record_only`.
+- *Now:* `detect` reads `DEFAULT_POLICY` at call time. `test_detection_model.py` pins `"guarded"` with an autouse
+  fixture, and `test_default_policy_is_guarded` is the only test of the shipped default. The contingency edit is
+  that one constant, that one test, and the README.
+
+**4. The manual run had an undeclared database prerequisite.** Red team major.
+
+- *What was wrong:* external calls need the guards digest key and an egress write in PostgreSQL
+  (`modules/guards/store.py:269-277`). On an unmigrated database every call ends `unavailable`, and no rule refused
+  such a run.
+- *Now:*
+  - The prerequisite and the migration command are stated, and the script reads `DATABASE_URL` from the
+    environment only.
+  - It checks `guards.contract.health()` first, and exits 4 unless the status is `ok`.
+  - It refuses to report a run with any `blocked` or `unavailable`, or with no `used` (exit 5).
+
+### Round 2: raised and rejected
+
+None.
+
+### Round 2: could not be checked
+
+Unchanged from round 1: live LunaRoute accuracy and latency, the unbuilt code, and native-speaker review.
