@@ -38,6 +38,7 @@ const LABELS: DalilaAssistantLabels = {
     label: { legal: "légal", contractual: "contractuel", internal: "interne", recommendation: "recommandation" },
   },
   study: "Télécharger l'étude PDF",
+  newConversation: "Nouvelle conversation",
   heard: "Entendu :",
   humansDecide: "Une personne de l'AFI décide.",
   choices: "Raccourcis",
@@ -215,5 +216,10 @@ describe("DalilaAssistantChat", () => {
     const html = renderToStaticMarkup(<DalilaAssistantChat locale="fr" labels={LABELS} voice={false} />);
     expect(html).not.toContain("vmic");
     expect(html).toContain("dalila-chat-composer");
+  });
+
+  it("offers a new conversation button, labelled from props, that submits nothing", () => {
+    const html = renderToStaticMarkup(<DalilaAssistantChat locale="fr" labels={LABELS} voice={false} />);
+    expect(html).toMatch(/<button type="button"[^>]*>Nouvelle conversation<\/button>/);
   });
 });

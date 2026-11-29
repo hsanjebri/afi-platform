@@ -1,8 +1,9 @@
 """dalila_assistant languages: the reply language, its script and the grounding language, resolved by code.
 
 Detection runs without a model. Tunisian, Algerian and Libyan derja reply in Arabic; Tunisian written in Latin
-letters (Arabizi) replies in Arabic in Latin script, grounded with Arabizi number words. An explicit language
-asked by the page wins for the reply language. Any detection failure falls back to French.
+letters (Arabizi) replies in Arabic in Latin script, grounded with Arabizi number words. A confident detection
+wins for the reply language; the language asked by the page is used when detection fails or the text is too
+short or ambiguous. Without either, French.
 """
 import logging
 import re
@@ -39,14 +40,21 @@ class Resolved(BaseModel):
     arabic_text: str | None = None
 
 
+MIN_WORDS = 3   # a Latin text shorter than this, with a weak detector score, is too ambiguous to override the page
+
+
 def _detect(text: str) -> tuple[Lang | None, bool]:
-    """(detected reply language, is Arabizi); (None, False) on failure or when the text has no letter."""
+    """(detected reply language, is Arabizi); (None, False) on failure, no letter, or a too short ambiguous text."""
     try:
         detection = language.detect(text, level=TOOL_LEVEL, use_model=False)
     except Exception as exc:
         log.warning("language detection failed: %s", type(exc).__name__)
         return None, False
     if detection.language is None:
+        return None, False
+    sure = (not detection.low_confidence or detection.script == "Arab"
+            or (len(text.split()) >= MIN_WORDS and detection.confidence > 0))
+    if not sure:
         return None, False
     return _DETECTED.get(detection.language), detection.language == "aeb" and detection.script == "Latn"
 
@@ -60,10 +68,10 @@ def _arabic_letters(text: str) -> str | None:
 
 
 def resolve(text: str, requested: Lang | None = None) -> Resolved:
-    """The reply language (requested wins), its script and grounding language, and the Arabizi text in Arabic."""
+    """The reply language (detected wins, else requested), its script and grounding language, and the Arabizi text."""
     detected, arabizi = _detect(text)
     arabic_text = _arabic_letters(text) if arabizi else None
-    reply_language: Lang = requested or detected or DEFAULT_LANGUAGE
+    reply_language: Lang = detected or requested or DEFAULT_LANGUAGE
     if reply_language == "ar":
         if arabizi:
             return Resolved(reply_language="ar", script="latin", grounding_language="arabizi",

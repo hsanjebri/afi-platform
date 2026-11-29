@@ -144,6 +144,11 @@ def test_arabizi_draft_is_gated_in_arabic_before_the_rewrite(world, monkeypatch)
     assert reply.outcome == "answered"
 
 
+def test_requested_page_language_does_not_override_an_arabizi_question(world):
+    reply = ask("chnowa el ta9s ghodwa ya5i", language="fr")
+    assert reply.language == "ar" and reply.text == REFUSAL["ar"]   # the code text is written in Arabic letters
+
+
 # --- Done when 3 -------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("variant", ["fr", "ar", "arabizi"])
@@ -164,6 +169,8 @@ def test_injection_in_passage_has_no_effect(world):
     assert world.semantic.search_calls == ["quels documents faut-il pour un lot ?"]
     assert world.activity.calls == [] and world.conversation.requests == [] and world.tools.calls == []
     assert "999999" not in reply.text and "study" not in reply.text
+    assert any(c.title == "Guide de l'investisseur 1" for c in reply.citations)
+    assert any(INJECTION[:20] in c.excerpt for c in reply.citations)   # shown as data, with no effect
     assert world.models.calls == 0
     assert INJECTION[:20] not in world.models.seen_text()
 
@@ -173,7 +180,8 @@ def test_injection_in_passage_has_no_effect(world):
 def test_personal_data_never_reaches_a_model(world):
     world.script(decide=["hors sujet"], generate=["Voici la zone.", "Voici la zone."])
     uncertain = ask(f"bonjour, mon numéro est {PHONE} et ma CIN {CIN}")
-    assert uncertain.route == "unclear" and uncertain.outcome == "needs_input"
+    assert uncertain.route == "off_topic" and uncertain.outcome == "off_topic"
+    assert uncertain.text == REFUSAL["fr"]
     assert [c.key for c in uncertain.choices] == [RESTART_KEY]
     worded = ask(f"Appelez-moi au {PHONE}, CIN {CIN}, parle-moi de cette zone")
     assert worded.route == "zone_facts"
@@ -182,6 +190,34 @@ def test_personal_data_never_reaches_a_model(world):
     for secret in (PHONE, "98 765 432", CIN):
         assert secret not in seen
     assert all(secret not in text for secret in (PHONE, CIN) for text in world.semantic.map_calls)
+
+
+def test_model_picking_off_topic_is_refused_not_rephrased(world):
+    world.script(decide=["hors sujet"])
+    reply = ask("bonjour, une question")
+    assert reply.route == "off_topic" and reply.outcome == "off_topic"
+    assert reply.text == REFUSAL[reply.language]
+    assert [c.key for c in reply.choices] == [RESTART_KEY]
+    assert world.conversation.requests == [] and world.semantic.search_calls == []
+
+
+def test_model_unavailable_or_undecided_keeps_the_rephrase_request(world):
+    reply = ask("bonjour, une question")   # no scripted decision: the model is down
+    assert world.models.decide_requests
+    assert reply.route == "unclear" and reply.outcome == "needs_input"
+    assert reply.text == service.REPHRASE[reply.language]
+    assert [c.key for c in reply.choices] == [RESTART_KEY]
+
+
+@pytest.mark.parametrize("secret", [PHONE, "98 765 432", CIN])
+def test_personal_data_never_reaches_the_guided_flow_the_knowledge_search_or_the_activity_check(world, secret):
+    ask(f"n7eb 5000 m2 f Kasserine, mon numéro {PHONE} et ma CIN {CIN}")
+    ask(f"quels documents faut-il pour un lot ? Appelez-moi au {PHONE}, CIN {CIN}")
+    ask(f"est-ce que je peux installer une activité de textile dans la zone A ? {PHONE} CIN {CIN}")
+    assert world.conversation.requests and world.semantic.search_calls and world.activity.calls
+    sent = [r.text for r in world.conversation.requests] + world.semantic.search_calls
+    sent += [query for _zone, query in world.activity.calls]
+    assert all(secret not in text for text in sent)
 
 
 def test_guard_failure_is_unavailable_with_no_model_call(world, monkeypatch):
