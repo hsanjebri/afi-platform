@@ -130,7 +130,7 @@ def test_busy_writes_a_row_with_no_tokens_no_cost_and_is_not_a_failure(make):
     assert (row.model, row.attempt, row.input_tokens, row.output_tokens, row.cost_usd) == ("fake.a", 0, 0, 0, 0.0)
     assert row.error_kind == "busy"
     by_model = {t.model: t for t in totals_of(rows)}
-    assert by_model["fake.a"].failures == 0
+    assert by_model["fake.a"].failures == 0 and by_model["fake.a"].busy == 1
     assert [r.outcome for r in rows if r.model == "fake.b"] == ["ok"]
 
 

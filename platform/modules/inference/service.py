@@ -25,6 +25,7 @@ import logging
 import sys
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 from uuid import uuid4
@@ -42,6 +43,7 @@ from modules.inference.adapters.base import (
 )
 from modules.inference.cache import NullCache, cache_key, cacheable
 from modules.inference.contract import (
+    CostReport,
     SCHEMA,
     CallUsage,
     DecideRequest,
@@ -66,6 +68,7 @@ from modules.inference.contract import (
 )
 from modules.inference import vision
 from modules.inference.decisions import InvalidDecision, choose, from_logprobs, from_verbalized, instruction, labels
+from modules.inference.costs import build_cost_report
 from modules.inference.gate import GateResult, gate
 from modules.inference.meter import MeterRow, cost_usd
 from modules.inference.registry import ModelEntry
@@ -758,6 +761,11 @@ def read_image(request: ReadImageRequest) -> ImageReading:
 
 def speak(request: SpeakRequest) -> Speech:
     return _serve(request, "speak")
+
+
+def cost_report(since: datetime | None = None) -> CostReport:
+    rt = runtime()
+    return build_cost_report(rt.meter.totals(since), rt.registry, since, datetime.now(UTC))
 
 
 def list_tasks() -> list[TaskSpec]:

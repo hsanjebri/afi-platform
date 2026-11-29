@@ -12,6 +12,8 @@ import queue
 import threading
 import time
 from collections import defaultdict
+from collections.abc import Callable
+from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Literal, Protocol
 
@@ -54,8 +56,9 @@ class MeterRow(BaseModel):
 class MeterTotal(BaseModel):
     task: str
     model: str | None
-    calls: int
+    calls: int  # attempts that reached the provider or the policy; a `busy` refusal is not a call
     failures: int
+    busy: int = 0  # attempts refused because the model was at its concurrency cap: no tokens, no cost
     input_tokens: int
     output_tokens: int
     cost_usd: float
@@ -97,7 +100,9 @@ calls = sa.Table(
 class MeterSink(Protocol):
     def write(self, rows: list[MeterRow]) -> None: ...
 
-    def totals(self) -> list[MeterTotal]: ...
+    def totals(self, since: datetime | None = None) -> list[MeterTotal]:
+        """Totals per (task, model) over the rows recorded at or after `since` (all rows when None)."""
+        ...
 
 
 def totals_of(rows: list[MeterRow]) -> list[MeterTotal]:
@@ -106,13 +111,15 @@ def totals_of(rows: list[MeterRow]) -> list[MeterTotal]:
         groups[(row.task, row.model)].append(row)
     out = []
     for (task, model), items in sorted(groups.items(), key=lambda kv: (kv[0][0], kv[0][1] or "")):
+        served = [r for r in items if r.outcome != "busy"]
         out.append(MeterTotal(
-            task=task, model=model, calls=len(items),
+            task=task, model=model, calls=len(served),
             failures=sum(1 for r in items if r.outcome in FAILURE_OUTCOMES),
+            busy=len(items) - len(served),
             input_tokens=sum(r.input_tokens for r in items),
             output_tokens=sum(r.output_tokens for r in items),
             cost_usd=round(sum(r.cost_usd for r in items), 6),
-            mean_latency_ms=sum(r.latency_ms for r in items) / len(items),
+            mean_latency_ms=sum(r.latency_ms for r in served) / len(served) if served else 0.0,
         ))
     return out
 
@@ -120,21 +127,25 @@ def totals_of(rows: list[MeterRow]) -> list[MeterTotal]:
 class MemorySink:
     """Keeps rows in memory; for tests and for a deployment without a database."""
 
-    def __init__(self) -> None:
-        self._rows: list[MeterRow] = []
+    def __init__(self, now: Callable[[], datetime] = lambda: datetime.now(UTC)) -> None:
+        self._now = now
+        self._rows: list[tuple[datetime, MeterRow]] = []
         self._lock = threading.Lock()
 
     @property
     def rows(self) -> list[MeterRow]:
         with self._lock:
-            return list(self._rows)
+            return [row for _, row in self._rows]
 
     def write(self, rows: list[MeterRow]) -> None:
+        at = self._now()
         with self._lock:
-            self._rows.extend(rows)
+            self._rows.extend((at, row) for row in rows)
 
-    def totals(self) -> list[MeterTotal]:
-        return totals_of(self.rows)
+    def totals(self, since: datetime | None = None) -> list[MeterTotal]:
+        with self._lock:
+            kept = [row for at, row in self._rows if since is None or at >= since]
+        return totals_of(kept)
 
 
 class SqlSink:
@@ -154,22 +165,27 @@ class SqlSink:
         with self.engine.begin() as conn:
             conn.execute(sa.insert(calls), [r.model_dump() for r in rows])
 
-    def totals(self) -> list[MeterTotal]:
+    def totals(self, since: datetime | None = None) -> list[MeterTotal]:
         failed = sa.func.sum(sa.case((calls.c.outcome.in_(sorted(FAILURE_OUTCOMES)), 1), else_=0))
+        busy = sa.func.sum(sa.case((calls.c.outcome == "busy", 1), else_=0))
         stmt = (
             sa.select(
-                calls.c.task, calls.c.model, sa.func.count(), failed,
+                calls.c.task, calls.c.model, sa.func.count(), failed, busy,
                 sa.func.sum(calls.c.input_tokens), sa.func.sum(calls.c.output_tokens),
-                sa.func.sum(calls.c.cost_usd), sa.func.avg(calls.c.latency_ms),
+                sa.func.sum(calls.c.cost_usd),
+                sa.func.avg(sa.case((calls.c.outcome != "busy", calls.c.latency_ms))),
             )
             .group_by(calls.c.task, calls.c.model)
             .order_by(calls.c.task, calls.c.model)
         )
+        if since is not None:
+            stmt = stmt.where(calls.c.recorded_at >= since)
         with self.engine.connect() as conn:
             return [
-                MeterTotal(task=t, model=m, calls=n, failures=int(f), input_tokens=int(i), output_tokens=int(o),
-                           cost_usd=float(c), mean_latency_ms=float(a))
-                for t, m, n, f, i, o, c, a in conn.execute(stmt)
+                MeterTotal(task=t, model=m, calls=int(n) - int(b), failures=int(f), busy=int(b),
+                           input_tokens=int(i), output_tokens=int(o), cost_usd=float(c),
+                           mean_latency_ms=float(a) if a is not None else 0.0)
+                for t, m, n, f, b, i, o, c, a in conn.execute(stmt)
             ]
 
 
@@ -186,7 +202,7 @@ class NullMeter:
     def stats(self) -> dict[str, int]:
         return {"queued": 0, "written": 0, "dropped": 0, "lost": 0}
 
-    def totals(self) -> list[MeterTotal]:
+    def totals(self, since: datetime | None = None) -> list[MeterTotal]:
         return []
 
 
@@ -315,5 +331,5 @@ class AsyncMeter:
             return {"queued": self._queue.qsize(), "written": self._written,
                     "dropped": self._dropped, "lost": self._lost}
 
-    def totals(self) -> list[MeterTotal]:
-        return self._sink.totals()
+    def totals(self, since: datetime | None = None) -> list[MeterTotal]:
+        return self._sink.totals(since)

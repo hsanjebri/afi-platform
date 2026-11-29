@@ -18,6 +18,8 @@ leaves AFI. Anthropic and OpenAI adapters are present and disabled in the regist
 """
 import hashlib
 from collections.abc import Iterator
+from datetime import datetime
+from decimal import Decimal
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
@@ -346,6 +348,31 @@ class ModelSpec(BaseModel):
         return self
 
 
+class CostLine(BaseModel):
+    """What one task spent on one model. Computed by code from the meter rows, never by a model.
+
+    `price_confirmed` is False when the registry still carries a placeholder price (zero, or marked to
+    confirm): the cost shown is then only as good as that price and is labelled « prix non confirmé »."""
+
+    task: str
+    model: str | None  # None: attempts that never reached a model (a policy refusal); nothing to price
+    calls: int
+    failures: int
+    busy: int  # attempts refused at the model's concurrency cap: they add no tokens and no cost
+    tokens_in: int
+    tokens_out: int
+    cost_usd: Decimal
+    price_confirmed: bool
+    price_note: str | None = None
+
+
+class CostReport(BaseModel):
+    lines: list[CostLine]
+    total_usd: Decimal
+    generated_at: datetime
+    since: datetime | None = None
+
+
 class InferenceError(RuntimeError):
     """Base class for inference failures."""
 
@@ -440,6 +467,15 @@ def read_image(request: ReadImageRequest) -> ImageReading:
     """
     from modules.inference import service
     return service.read_image(request)
+
+
+def cost_report(since: datetime | None = None) -> CostReport:
+    """Cost per task and model from the meter, from `since` (inclusive) or from the start. Read only.
+
+    Amounts are `Decimal` USD computed by code from recorded rows and the registry's prices; a line whose
+    price is still a placeholder says so (`price_confirmed`)."""
+    from modules.inference import service
+    return service.cost_report(since)
 
 
 def list_tasks() -> list[TaskSpec]:

@@ -166,6 +166,9 @@ class Registry:
         spec = self.task(name)
         return [self._models[m] for m in (spec.model, *spec.fallbacks)]
 
+    def model(self, model_id: str) -> ModelEntry | None:
+        return self._models.get(model_id)
+
     def fingerprint(self, name: str) -> str:
         """Changes whenever the task or any model of its chain changes (cache keys depend on it)."""
         payload = {
