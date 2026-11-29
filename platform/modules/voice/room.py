@@ -287,9 +287,13 @@ class RoomSession:
         config = voice.SessionConfig(
             session_id=uuid.uuid4().hex, level=settings.data_level, recognition_locale=settings.recognition_locale,
             actor="livekit:" + hashlib.sha256(participant.encode("utf-8")).hexdigest()[:16], actor_kind="user",
-            product=settings.product)
+            product=settings.product, **self._session_options())
         self.session = voice.open_session(config, responder=self._responder, publisher=self._publisher,
                                           settings=settings)
+
+    def _session_options(self) -> dict[str, Any]:
+        """Extra `SessionConfig` fields; hands-free voice (#91) overrides this."""
+        return {}
 
     # ---- the turn ----
 
@@ -316,8 +320,9 @@ class RoomSession:
         logger.warning("room fatal error=%s", type(error).__name__)
         self._end("fatal")
 
-    def _end(self, reason: voice.EndReason) -> None:
-        """Synchronous and idempotent. The state is ENDED before anything else can run."""
+    def _end(self, reason: voice.EndReason, *, final: tuple[str, bytes] | None = None) -> None:
+        """Synchronous and idempotent. The state is ENDED before anything else can run. `final` replaces the
+        default farewell (hands-free voice sends `fallback_text` instead of `ended`)."""
         if self.state is State.ENDED:
             return
         self.state = State.ENDED
@@ -330,8 +335,7 @@ class RoomSession:
             self._segmenter.reset()
             for task in list(self._pending):
                 task.cancel()
-            final = None
-            if reason != "participant_left":
+            if final is None and reason != "participant_left":
                 language = "ar" if self._settings.recognition_locale.lower().startswith("ar") else "fr"
                 text = voice.notice_text("session_ended", language)
                 final = (TOPIC_STATUS, _encode({"type": "status", "state": "ended", "notice": "session_ended",
@@ -384,7 +388,11 @@ class RoomSession:
 async def run_room(room: voice.RoomPort, *, responder: voice.Responder | None = None,
                    settings: VoiceSettings | None = None) -> None:
     """Run one voice session until it ends or the transport closes. Waits on tasks only."""
-    sink = RoomSession(room, responder=responder, settings=settings)
+    await run_session(room, RoomSession(room, responder=responder, settings=settings))
+
+
+async def run_session(room: voice.RoomPort, sink: RoomSession) -> None:
+    """The run loop shared by `run_room` and the hands-free room (#91): attach, wait for the end, drain."""
     room.attach(sink)
     ended = asyncio.create_task(sink._ended.wait())
     closed = asyncio.create_task(room.wait_closed())
