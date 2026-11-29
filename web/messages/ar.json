@@ -1102,7 +1102,8 @@
       "opening_minutes": "محضر الفتح",
       "dg_synthesis": "ملخص المدير العام",
       "preparation_checklist": "قائمة التحقق لإعداد صفقة",
-      "weekly_brief": "مذكرة يوم الإثنين"
+      "weekly_brief": "مذكرة يوم الإثنين",
+            "formal_notice": "إنذار"
     },
     "action": {
       "created": "أعدّته المنصة",

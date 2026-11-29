@@ -35,7 +35,7 @@ DRAFT_ROUTES = [
 EXECUTION_ROUTES = [
     ("GET", "/execution/penalties"), ("GET", "/execution/exposure"),
     ("GET", "/execution/contracts/{ref}/deliveries"), ("POST", "/execution/contracts/{ref}/deliveries"),
-    ("POST", "/execution/contracts/{ref}/penalty-letter"),
+    ("POST", "/execution/contracts/{ref}/penalty-letter"), ("POST", "/execution/contracts/{ref}/formal-notice"),
     ("POST", "/execution/analysis"), ("GET", "/execution/contracts/{ref}/analysis"),
 ]
 LEGAL_ROUTES = [
@@ -288,6 +288,7 @@ LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("GET", "/execution/contracts/{ref}/deliveries"): _READ,
     ("POST", "/execution/contracts/{ref}/deliveries"): frozenset({"procurement_officer", "technical"}),
     ("POST", "/execution/contracts/{ref}/penalty-letter"): _PLAN,
+    ("POST", "/execution/contracts/{ref}/formal-notice"): _PLAN,
     ("POST", "/execution/analysis"): _READ | {"legal_admin"},
     ("GET", "/execution/contracts/{ref}/analysis"): _READ | {"legal_admin"},
     ("GET", "/legal/texts"): _READ | {"legal_admin"},
