@@ -46,6 +46,31 @@ Aucun import d'un autre module hors de son `contract.py` (`lint-imports`, aussi 
    `model_written=false` ; les cartes restent celles du code.
 9. Étiquettes, boutons, sauvegarde de l'état.
 
+## Phrase libre aux étapes gouvernorat et zone
+
+À ces deux étapes, une phrase tapée est lue par `match.read_slots` (code pur, aucun modèle, aucune similarité) puis
+appliquée par `flow.fill` : gouvernorat, puis zone de ce gouvernorat, puis surface. Seul ce qui manque est demandé.
+
+- Un nom ne correspond que par égalité de formes normales, sur n'importe quelle suite de mots consécutifs
+  (chiffres Arabizi 3/7/9 dans un mot latin, article et proclitiques arabes). Un nom partiel ne correspond pas.
+- Plusieurs boutons possibles : jamais de choix au hasard. Le texte `ambiguous` s'affiche avec exactement ces
+  boutons (plus « Recommencer » à l'étape zone), l'issue reste `restate`, les autres réponses sont gardées.
+- Surface dans la phrase : les mots de lieu sont retirés avant la lecture (un chiffre de zone n'est jamais une
+  surface) ; une unité autre que m² (hectares, ares, km...) rend la surface incertaine ; un nombre sans unité
+  n'est lu que s'il côtoie un lieu (« Kairwan 2026 » reste un échec, « 5000 » seul aussi) ; « 5000 m2 » seul est
+  une surface en attente.
+- Surface en attente : gardée dans `requested_area` à travers les boutons, effacée par « Recommencer ». Une
+  surface incertaine efface toujours l'ancienne : on ne classe jamais sur une valeur périmée.
+- `ConverseReply.requested_area` vient de l'état sauvegardé, posé au même endroit par `converse` et `resume`
+  (aussi après une réinitialisation sur erreur).
+- Une phrase qui ne nomme rien reste l'échec d'avant : terme en attente (capture d'apprentissage inchangée) puis
+  `restate`. Une phrase qui trouve quelque chose efface le terme en attente. Les tours vocaux ne gardent aucun
+  terme ; une transcription qui nomme un seul bouton reste ce bouton, une phrase entière dite est lue comme du
+  texte (surface en attente) : la lecture complète de la voix relève de #297.
+- Numéro de lot : le visiteur lit le numéro AFI (boutons, étiquettes `LOT`/`PDF`/`CHOIX`), jamais l'identifiant,
+  sauf si le lot n'a pas de numéro. L'état garde `shown_lot_numbers`, parallèle à `shown_lot_ids`, pour l'étape
+  `done` et la reprise.
+
 `resume` relit l'état, applique la langue de l'écran, redessine l'étape courante **sans appel de modèle**
 (`_advance`, `_done`, `_ranked_by_code` qui rafraîchit les lots affichés) puis sauvegarde (expiration glissante).
 Un identifiant inconnu ou expiré donne un état neuf avec un nouvel identifiant.

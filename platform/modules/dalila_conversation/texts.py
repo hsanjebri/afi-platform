@@ -89,6 +89,13 @@ TEXTS: Final[dict[str, dict[str, str]]] = {
         "de": "Ich habe die Fläche nicht verstanden: Geben Sie eine einzige ganze Zahl an, ohne Komma und ohne Hektar.",
         "tr": "Alanı anlayamadım: virgülsüz ve hektarsız, tek bir tam sayı yazın.",
     },
+    "ambiguous": {
+        "fr": "Plusieurs choix correspondent à votre message. Lequel voulez-vous ?",
+        "ar": "أكثر من اختيار يوافق رسالتك. أيّها تقصد؟",
+        "en": "Several choices match your message. Which one do you mean?",
+        "de": "Mehrere Auswahlmöglichkeiten passen zu Ihrer Nachricht. Welche meinen Sie?",
+        "tr": "Mesajınıza birden fazla seçenek uyuyor. Hangisini kastediyorsunuz?",
+    },
     "restate_choice": {
         "fr": "Choisissez une option parmi les boutons proposés.",
         "ar": "اختاروا أحد الخيارات المعروضة.",
