@@ -18,9 +18,9 @@ import { intlLocale } from "@/lib/format";
 import ar from "@/messages/ar.json";
 import fr from "@/messages/fr.json";
 
-const catalogues = { fr, ar } as const;
+const catalogues = { fr, ar } satisfies Partial<Record<AppLocale, typeof fr>>;
 
-function translator(locale: AppLocale) {
+function translator(locale: "fr" | "ar") {
   return createTranslator({
     locale: intlLocale(locale),
     messages: catalogues[locale].evaluation as never,
@@ -68,7 +68,7 @@ const table = (offers: OfferRow[], over: Partial<EvaluationTable> = {}): Evaluat
   ...over,
 });
 
-const render = (t: EvaluationTable, locale: AppLocale = "fr") =>
+const render = (t: EvaluationTable, locale: "fr" | "ar" = "fr") =>
   renderToStaticMarkup(<EvaluationTableView table={t} t={translator(locale)} />);
 
 const NOTICE = fr.evaluation.notice.replace(/'/g, "&#x27;");
