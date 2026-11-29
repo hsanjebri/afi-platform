@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from datetime import date
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 from pydantic import AliasChoices, Field, SecretStr, field_validator, model_validator
@@ -123,6 +123,13 @@ class InferenceSettings(BaseSettings):
     background_call_s: float = Field(600, gt=0)
     background_max_attempts: int = Field(3, ge=1)
     background_backoff_s: float = Field(2.0, gt=0)
+
+    # Per-backend concurrency (one backend = one provider key); live calls are served before background ones.
+    # 0 = unlimited (the previous behaviour). State is per process: api, worker and voice do not see each other.
+    backend_concurrency: int = Field(0, ge=0)
+    backend_concurrency_overrides: dict[str, Annotated[int, Field(ge=1)]] = Field(default_factory=dict)
+    queue_wait_max_s: float = Field(5, gt=0)  # longest a live call waits for a slot before `busy`
+    background_hold_max_s: float = Field(30, gt=0)  # attempt cap of a background call on a limited backend whose adapter cannot abort
 
     azure_speech_region: str | None = Field(
         None, validation_alias=AliasChoices("INFERENCE_AZURE_SPEECH_REGION", "AZURE_SPEECH_REGION"),

@@ -86,11 +86,50 @@ jeton de `lunaroute.chat` reste à confirmer (`to_confirm`).
 | `INFERENCE_METER` | `sql`, `memory` ou `off` | `sql` |
 | `INFERENCE_METER_QUEUE_MAX`, `_FLUSH_INTERVAL_S`, `_STATEMENT_TIMEOUT_MS` | file, rythme d'écriture, délai SQL | 10000, 1, 2000 |
 | `INFERENCE_LIVE_*`, `INFERENCE_BACKGROUND_*` | `CONNECT_S`, `READ_S`, `ATTEMPT_S`, `CALL_S`, `MAX_ATTEMPTS`, `BACKOFF_S` | live : 3, 20, 25, 60, 2, 0,25 ; background : 5, 90, 120, 600, 3, 2 |
+| `INFERENCE_BACKEND_CONCURRENCY` | appels simultanés par serveur (une clé fournisseur = un serveur) ; `0` = illimité (comportement d'avant) | `0` |
+| `INFERENCE_BACKEND_CONCURRENCY_OVERRIDES` | limite par fournisseur, JSON, valeurs ≥ 1 (ex. `{"ollama": 1}`) | `{}` |
+| `INFERENCE_QUEUE_WAIT_MAX_S` | attente maximale d'un appel `live` pour une place, puis `busy` (modèle suivant) | 5 |
+| `INFERENCE_BACKGROUND_HOLD_MAX_S` | plafond d'une tentative `background` sur un serveur limité dont l'adaptateur ne sait pas abandonner | 30 |
 | `TAPRA_API_KEY` | clé Tapra (secret), pour le contrôle réel des voix derja seulement | vide |
 
 Un fournisseur sans URL, ou sans clé quand elle est requise, n'est pas une erreur au démarrage : ses
 appels échouent avec le type `not_configured`, sans résolution de nom ni connexion, et le repli prend
 le relais. Un fournisseur sans adaptateur ne peut figurer dans le registre que désactivé.
+
+## Limite de concurrence par serveur (#245)
+
+Sans limite, un appel `background` en cours peut retarder une réponse `live` quand les deux partagent un
+serveur (un Ollama local qui traite une requête à la fois, par exemple). Avec
+`INFERENCE_BACKEND_CONCURRENCY` (ou une limite par fournisseur), `inference` garde un compteur par clé
+fournisseur et sert le `live` avant le `background`, avec trois règles (`backend_limiter.py`) :
+
+1. **Deux files.** Une place libérée va d'abord à l'appel `live` en attente ; un appel `background` n'est admis
+   que si aucun `live` n'attend. Une file seule ne suffit pas : avec une limite de 1 et un `background` déjà en
+   cours, le `live` attendrait quand même.
+2. **Préemption.** Un `live` qui trouve le serveur plein de `background` fait abandonner le `background` le plus
+   récent (un par `live` en attente, via `Budget.abort`). Le client HTTP le voit en moins de 20 ms, ferme la
+   connexion et l'appel s'arrête en `preempted`. Il est remis en file **sans consommer une tentative**, dans son
+   délai global `INFERENCE_BACKGROUND_CALL_S` ; un flux `live` continu peut donc le faire finir en `busy`.
+3. **Adaptateur sans abandon** (tout adaptateur hors `openai_compat` et `fake`, c'est-à-dire sans
+   `supports_abort`) : la préemption n'a pas d'effet, l'appel `background` est donc borné par
+   `INFERENCE_BACKGROUND_HOLD_MAX_S`. L'attente d'un `live` vaut au plus cette borne, et jamais plus que
+   `INFERENCE_QUEUE_WAIT_MAX_S`.
+
+L'attente d'une place est décomptée du délai de l'appel (`*_CALL_S`) : le budget d'une tentative est calculé
+**après** l'attente. Une attente sans place est une erreur `busy`, non réessayée : le modèle suivant prend le
+relais, comme pour toute autre erreur non réessayable. Une place est rendue dans tous les cas (erreur, exception
+quelconque) ; pour un flux, elle est gardée jusqu'à la fin, la fermeture ou la suppression du flux, jamais rendue
+au premier morceau.
+
+**Limite : l'état est par processus.** `api`, `worker` et `voice` ne se voient pas : avec trois processus et une
+limite de 1, un serveur peut recevoir trois appels. Un compteur partagé (Redis) est hors périmètre. Deux
+fournisseurs qui pointent vers le même hôte ne partagent pas non plus de limite. `health()` expose, par
+fournisseur limité, `running`, `waiting_live` et `waiting_background` (des compteurs, jamais un texte).
+
+Cette limite par serveur s'ajoute à la limite par modèle (`max_concurrent` et `live_reserve` du registre,
+`limiter.py`, #23) sans la remplacer : une tentative prend d'abord sa place sur le serveur (avec attente et
+préemption), puis sa place sur le modèle (refus immédiat en `busy`, le modèle suivant prend le relais). Un flux
+garde les deux jusqu'à sa fin.
 
 ## Voix derja Tapra (#197)
 

@@ -30,6 +30,7 @@ _TOKEN = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$")
 _FORBIDDEN_VALUE_CHARS = ("\r", "\n", "\0")
 _OWN_HEADERS = frozenset({"host", "content-length", "connection", "transfer-encoding"})
 _RECV_SIZE = 65_536
+_ABORT_POLL_S = 0.02  # how often a waiting call looks at its abort event
 MAX_KEPT_HEADER_CHARS = 64
 
 
@@ -65,9 +66,11 @@ def _check_text(value: str) -> None:
 class _Connection:
     """One socket, one deadline, one watchdog. Owns every wait."""
 
-    def __init__(self, sock: socket.socket, deadline: float, read_s: float):
+    def __init__(self, sock: socket.socket, deadline: float, read_s: float,
+                 abort: threading.Event | None = None):
         self.sock: socket.socket = sock
         self.deadline = deadline
+        self.abort = abort  # set by the backend limiter to take the slot back: ends the call as `preempted`
         self.read_s = read_s
         self.fired = threading.Event()
         self._timer: threading.Timer | None = None
@@ -124,6 +127,8 @@ class _Connection:
     # waiting
 
     def check_deadline(self) -> None:
+        if self.abort is not None and self.abort.is_set():
+            raise _error("preempted")
         if self.fired.is_set() or time.monotonic() >= self.deadline:
             raise _error("deadline")
 
@@ -131,9 +136,21 @@ class _Connection:
         """Wait until the socket is ready; `deadline` past the deadline, `timeout` past `limit`."""
         self.check_deadline()
         remaining = self.deadline - time.monotonic()
+        wait_s = min(limit, remaining)
         with selectors.DefaultSelector() as selector:
             selector.register(self.sock, events)
-            ready = selector.select(min(limit, remaining))
+            if self.abort is None:
+                ready = selector.select(wait_s)
+            else:  # an Event cannot wake a selector: poll it in short slices
+                end = time.monotonic() + wait_s
+                ready = []
+                while not ready and not self.abort.is_set():
+                    left = end - time.monotonic()
+                    if left <= 0:
+                        break
+                    ready = selector.select(min(left, _ABORT_POLL_S))
+        if self.abort is not None and self.abort.is_set():
+            raise _error("preempted")
         if self.fired.is_set() or time.monotonic() >= self.deadline:
             raise _error("deadline")
         if not ready:
@@ -296,6 +313,8 @@ class GuardedHttpClient:
              require_local: bool, read_headers: frozenset[str] = frozenset()) -> _Response:
         scheme, host, port, target = self._parse(url)
         header_list = self._headers(host, port, scheme, headers, body)
+        if budget.abort is not None and budget.abort.is_set():
+            raise _error("preempted")
         if budget.expired():
             raise _error("deadline")
         addresses = self._resolve(host, port, budget)
@@ -410,7 +429,7 @@ class GuardedHttpClient:
                 sock = _create_socket(family)
             except OSError:
                 continue
-            conn = _Connection(sock, budget.deadline, budget.read_s)
+            conn = _Connection(sock, budget.deadline, budget.read_s, budget.abort)
             try:
                 sock.setblocking(False)
                 sockaddr = (address, port, 0, 0) if family == socket.AF_INET6 else (address, port)
@@ -422,7 +441,7 @@ class GuardedHttpClient:
                 return conn
             except ProviderError as exc:
                 conn.close()
-                if exc.kind == "deadline":
+                if exc.kind in ("deadline", "preempted"):
                     raise
             except OSError:
                 conn.close()

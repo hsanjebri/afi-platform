@@ -25,6 +25,7 @@ from modules.inference.adapters.openai import OpenAIAdapter
 from modules.inference.adapters.openai_compat import OpenAICompatAdapter
 from modules.inference.adapters.tapra_speech import TapraSpeechAdapter
 from modules.inference.cache import BoundedCache, NullCache, RedisCache
+from modules.inference.backend_limiter import Limiters
 from modules.inference.limiter import Limiter, MemoryLimiter, RedisLeaseStore, RedisLimiter
 from modules.inference.locality import addresses_are_local, effective_clearance
 from modules.inference.meter import AsyncMeter, MemorySink, NullMeter, SqlSink
@@ -46,6 +47,7 @@ class Runtime:
     guards: GuardsPort
     guard_runner: GuardRunner
     scan_runner: GuardRunner
+    limiters: Limiters
     clock: Callable[[], float] = time.monotonic
     sleep: Callable[[float], None] = time.sleep
     limiter: Limiter = field(default_factory=MemoryLimiter)
@@ -60,6 +62,7 @@ def build_runtime(
     meter: AsyncMeter | NullMeter | None = None,
     guards: GuardsPort | None = None,
     limiter: Limiter | None = None,
+    limiters: Limiters | None = None,
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
 ) -> Runtime:
@@ -122,9 +125,12 @@ def build_runtime(
 
     guard_runner = GuardRunner(inf.guards_workers, inf.guards_timeout_s, inf.guards_breaker_s, clock)
     scan_runner = GuardRunner(inf.guards_workers, inf.guards_timeout_s, inf.guards_breaker_s, clock)
+    if limiters is None:
+        limiters = Limiters(inf.backend_concurrency, inf.backend_concurrency_overrides, clock)
     return Runtime(registry=registry, adapters=adapters, cache=cache, meter=meter, settings=inf,
                    base_urls=base_urls, guards=guards if guards is not None else ContractGuards(),
-                   guard_runner=guard_runner, scan_runner=scan_runner, clock=clock, sleep=sleep, limiter=limiter)
+                   guard_runner=guard_runner, scan_runner=scan_runner, limiters=limiters, clock=clock, sleep=sleep,
+                   limiter=limiter)
 
 
 _lock = threading.Lock()
@@ -233,5 +239,6 @@ def describe(rt: Runtime) -> dict:
         "meter_stats": rt.meter.stats(),
         "guards": rt.guard_runner.stats(),
         "guards_scan": rt.scan_runner.stats(),
+        "limiters": {provider: state.model_dump() for provider, state in rt.limiters.snapshot().items()},
         "not_built": list(NOT_BUILT),
     }

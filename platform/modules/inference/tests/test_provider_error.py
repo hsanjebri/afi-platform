@@ -18,6 +18,18 @@ def test_retry_after_not_in_str():
     assert ProviderError("timeout").retry_after_s is None
 
 
+def test_busy_not_retryable():
+    assert "busy" in ErrorKind.__args__ and "preempted" in ErrorKind.__args__
+    assert ProviderError("busy").retryable is False
+    assert ProviderError("preempted").retryable is False
+    assert "busy" not in RETRYABLE and "preempted" not in RETRYABLE
+
+
+def test_budget_abort_default_none():
+    from modules.inference.adapters.base import Budget
+    assert Budget(1.0, 1.0, 2.0).abort is None
+
+
 def test_unsupported_is_not_retryable():
     # a capability a provider will never have: retrying or falling back would only burn the budget
     assert "unsupported" in ErrorKind.__args__
