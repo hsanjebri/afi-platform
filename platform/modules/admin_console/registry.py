@@ -11,6 +11,7 @@ MODULE_NAMES: tuple[str, ...] = (
     "dalila_activities",
     "dalila_conversation",
     "dalila_data",
+    "dalila_learning",
     "dalila_ontology",
     "dalila_semantic",
     "dalila_sources",

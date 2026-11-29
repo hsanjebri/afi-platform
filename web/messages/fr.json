@@ -1450,7 +1450,19 @@
       "subject": "Objet du courrier",
       "extra_paragraph": "Paragraphe ajouté",
       "supplier": "Fournisseur",
-      "observations": "Observations"
+      "observations": "Observations",
+      "as_of": "Situation au",
+      "alerts": "Alertes",
+      "critical": "Lots critiques",
+      "open_lots": "Lots ouverts",
+      "not_listed": "Lots non détaillés",
+      "uncomputed": "Lots sans calcul",
+      "alerts_total": "Alertes au total",
+      "alerts_urgent": "Alertes urgentes",
+      "critical_total": "Lots critiques au total",
+      "recommendations": "Pistes (recommandation)",
+      "uncomputed_total": "Lots sans calcul au total",
+      "recommendations_note": "Note sur les pistes"
     }
   },
   "briefing": {
@@ -1577,7 +1589,7 @@
     "open": "Commande vocale",
     "close": "Fermer",
     "title": "Assistant vocal",
-    "subtitle": "Parlez à Rassed : la commande ouvre l’écran voulu.",
+    "subtitle": "Parlez à Rassed : ouvrez un écran ou posez une question.",
     "status": "Service vocal en préparation",
     "statusBody": "Le micro sera branché sur le module vocal de la plateforme. En attendant, touchez une commande ci-dessous.",
     "consentTitle": "Avant de parler",
@@ -1594,18 +1606,31 @@
     "toConfirm": "Formulations à confirmer avec le document d’architecture.",
     "opening": "Ouverture de l’écran…",
     "commands": {
-      "at_risk": "« Quels marchés sont à risque ? »",
+      "at_risk": "« Ouvre le tableau de bord »",
       "alerts": "« Lis-moi les alertes »",
-      "briefing": "« Prépare le briefing »"
+      "briefing": "« Prépare le briefing »",
+      "sessions": "« Va aux séances »",
+      "projects": "« Montre les projets »",
+      "execution": "« Ouvre l’exécution »",
+      "legal": "« L’assistant juridique »"
     },
     "commandHints": {
       "at_risk": "Tableau de bord et liste J120",
       "alerts": "Registre des alertes",
-      "briefing": "Briefing DG et synthèse"
+      "briefing": "Briefing DG et synthèse",
+      "sessions": "Séances de commission",
+      "projects": "Projets et dossiers",
+      "execution": "Exécution et pénalités",
+      "legal": "Questions sur le décret"
     },
     "holdQuestion": "Maintenez pour dicter votre question",
     "notWiredQuestion": "Dictée bientôt disponible : le service vocal de la plateforme n’est pas encore branché. Écrivez votre question.",
-    "emptyTurn": "Je n’ai rien entendu : réessayez ou écrivez votre question."
+    "emptyTurn": "Je n’ai rien entendu : réessayez ou écrivez votre question.",
+    "unavailable": "Le service vocal est indisponible pour le moment : touchez une commande ci-dessous.",
+    "asking": "Je consulte Rassed…",
+    "answerTitle": "Réponse de Rassed",
+    "openScreen": "Ouvrir l’écran",
+    "askHint": "Ou posez une question : « Combien de lots sont critiques ? », « Quelles alertes sont en cours ? »"
   },
   "preparation": {
     "title": "Préparer un marché pas à pas",
@@ -2096,5 +2121,21 @@
       "authenticator_reset": "Double vérification réinitialisée",
       "signed_out": "Déconnexion"
     }
+  },
+  "morning": {
+    "title": "Point du matin",
+    "subtitle": "Les alertes du jour, les lots devenus critiques et le lot le plus exposé, en une minute.",
+    "listen": "Écouter",
+    "pause": "Pause",
+    "loading": "Préparation de la voix…",
+    "unavailable": "La voix n'est pas disponible pour le moment. Le texte reste lisible ci-dessous.",
+    "frenchOnly": "Le point du matin est rédigé en français.",
+    "asOf": "Situation du {date}",
+    "seconds": "environ {n} s",
+    "critical": "Lots critiques",
+    "newAlerts": "Nouvelles alertes",
+    "turned": "Devenus critiques",
+    "simulated": "Risques simulés, écrits par le code. Aucune décision n'est prise.",
+    "empty": "Le point du matin n'a pas pu être préparé. Réessayez plus tard."
   }
 }
