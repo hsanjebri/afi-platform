@@ -694,3 +694,27 @@ def health() -> ModuleHealth:
     except Exception as exc:  # noqa: BLE001
         return ModuleHealth(module="inference", status="down", db_schema=SCHEMA,
                             details={"error": type(exc).__name__})
+
+
+# -- recordings ----------------------------------------------------------------------------------
+
+
+def recordings(since=None, limit: int = 1000):
+    """Recorded calls, newest first, already redacted."""
+    from modules.inference import recording_store
+    return recording_store.store().list(since, limit)
+
+
+def purge_recordings(now=None) -> int:
+    """Delete recordings past the retention window; runs whatever the recording setting."""
+    from datetime import UTC, datetime
+
+    from modules.inference import recording_store
+    moment = now or datetime.now(UTC)
+    days = runtime().settings.recording_retention_days
+    return recording_store.store().purge(recording_store.retention_cutoff(moment, days))
+
+
+def recording_stats():
+    """Queue, stored and dropped counts of this process's recorder."""
+    return runtime().recorder.stats()
