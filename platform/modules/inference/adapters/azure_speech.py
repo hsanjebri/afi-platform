@@ -35,7 +35,7 @@ from modules.inference.adapters.base import (
     TranscribeCall,
     TranscribeReply,
 )
-from modules.inference.adapters.openai_compat import _invalid, _status_error
+from modules.inference.adapters.http_wire import invalid, status_error
 
 AZURE_STT_RATES: frozenset[int] = frozenset({8000, 16000})  # to_confirm
 MAX_JSON_BYTES = 1_048_576
@@ -92,14 +92,14 @@ class AzureSpeechAdapter:
         status = response.status
         if not 200 <= status <= 299:
             response.close()
-            raise _status_error(status)
+            raise status_error(status)
         try:
             with response:
                 return response.read(max_bytes)
         except ProviderError:
             raise
         except Exception:
-            raise _invalid(status) from None
+            raise invalid(status) from None
 
     def transcribe(self, call: TranscribeCall, budget: Budget) -> TranscribeReply:
         region, secret = self._configured()
@@ -121,20 +121,20 @@ class AzureSpeechAdapter:
         try:
             payload: Any = json.loads(raw)
         except Exception:
-            raise _invalid() from None
+            raise invalid() from None
         if not isinstance(payload, dict):
-            raise _invalid()
+            raise invalid()
         status = payload.get("RecognitionStatus")
         if status in _NO_TEXT:
             return TranscribeReply(text="", language=locale)
         if status != "Success":
-            raise _invalid()
+            raise invalid()
         text = payload.get("DisplayText")
         if not isinstance(text, str):
-            raise _invalid()
+            raise invalid()
         ticks = payload.get("Duration", 0)
         if isinstance(ticks, bool) or not isinstance(ticks, int) or ticks < 0:
-            raise _invalid()
+            raise invalid()
         return TranscribeReply(text=text, language=locale, audio_ms=ticks // 10_000)
 
     def check_speak(self, language: str, voice: str | None) -> None:
@@ -158,7 +158,7 @@ class AzureSpeechAdapter:
                            ssml.encode("utf-8"), budget, require_local=call.require_local,
                            max_bytes=MAX_AUDIO_BYTES)
         if not audio.startswith(b"RIFF"):
-            raise _invalid()
+            raise invalid()
         return SpeakReply(audio=audio, mime_type="audio/wav")
 
     def close(self) -> None:

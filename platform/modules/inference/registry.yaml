@@ -61,6 +61,47 @@ models:
     operations: [speak]
     enabled: true
     to_confirm: true
+  # Fallback providers (#16): adapters exist, every line is off and no task names one. To use one, set
+  # `enabled: true` here and change the `model:` of a task, then restart. Names, prices and dimensions
+  # are to confirm with the key holder (no real model name is invented here).
+  - id: anthropic.chat
+    provider: anthropic
+    name: to-confirm-anthropic-chat   # model name and price to confirm
+    clearance: internal               # external provider: never above internal
+    operations: [generate, stream, decide]
+    decide_mode: verbalized           # the Messages API has no log probabilities
+    enabled: false
+    to_confirm: true
+  - id: openai.chat
+    provider: openai
+    name: to-confirm-openai-chat      # model name and price to confirm
+    clearance: internal
+    operations: [generate, stream, decide]
+    decide_mode: logprobs
+    enabled: false
+    to_confirm: true
+  - id: openai.embed
+    provider: openai
+    name: to-confirm-openai-embed     # model name and price to confirm
+    clearance: internal
+    operations: [embed]
+    dimensions: 1536                  # the default size of text-embedding-3-small, to confirm
+    enabled: false
+    to_confirm: true
+  - id: openai.stt
+    provider: openai
+    name: to-confirm-openai-stt       # model name and price to confirm
+    clearance: internal
+    operations: [transcribe]
+    enabled: false
+    to_confirm: true
+  - id: openai.tts
+    provider: openai
+    name: to-confirm-openai-tts       # model name and price to confirm
+    clearance: internal
+    operations: [speak]
+    enabled: false
+    to_confirm: true
 tasks:
   - {task: proc.legal_qa, operation: generate, priority: live, model: lunaroute.chat, fallbacks: [ollama.chat]}
   - {task: proc.summarise, operation: generate, priority: background, model: lunaroute.chat, fallbacks: [ollama.chat]}
