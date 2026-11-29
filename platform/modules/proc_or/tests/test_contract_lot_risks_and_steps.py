@@ -1,4 +1,3 @@
-from types import SimpleNamespace
 
 import pytest
 
@@ -29,7 +28,7 @@ ALL_IDS = ["1", "2.1", "2.2", "3", "4", "5", "6", "7"]
 @pytest.fixture
 def portfolio(monkeypatch):
     lots = _portfolio()
-    monkeypatch.setattr(service, "get_settings", lambda: SimpleNamespace(today=lambda: AS_OF))
+    monkeypatch.setattr("kernel.clock.facts_date", lambda now=None: AS_OF)
     monkeypatch.setattr(contracts, "list_tenders", lambda: lots)
     monkeypatch.setattr(contracts, "list_plan", lambda: [])
     return lots

@@ -19,7 +19,7 @@ SETTINGS = or_contract.ORSettings(n_runs=200, seed=42)
 def world(monkeypatch):
     tenders = [lot(1, "published", 1, opening=-120), lot(2, "published", 1, opening=-118)]
     monkeypatch.setattr(kernel.config, "get_settings", lambda: SimpleNamespace(today=lambda: AS_OF))
-    monkeypatch.setattr("modules.proc_or.service.get_settings", lambda: SimpleNamespace(today=lambda: AS_OF))
+    monkeypatch.setattr("kernel.clock.facts_date", lambda now=None: AS_OF)
     monkeypatch.setattr(contracts, "list_tenders", lambda *a, **k: tenders)
     monkeypatch.setattr(contracts, "list_alerts", lambda *a, **k: [])
     monkeypatch.setattr(contracts, "alerts_changed_on", lambda as_of: [])

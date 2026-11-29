@@ -7,7 +7,7 @@ from statistics import median
 
 import numpy as np
 
-from kernel.config import get_settings
+from kernel import clock
 from modules.proc_contracts import contract as contracts
 from modules.proc_contracts.contract import PlanItem, TenderLot
 from modules.proc_or import assignment as assignment_solver
@@ -75,7 +75,7 @@ def build_context(s: ORSettings, lots: list[TenderLot] | None = None, plan: list
                   as_of: date | None = None) -> Context:
     lots = contracts.list_tenders() if lots is None else lots
     plan = contracts.list_plan() if plan is None else plan
-    as_of = as_of or get_settings().today()
+    as_of = as_of or clock.facts_date()
     defaults = {}
     upd = {}
     if s.use_session_calendars:
@@ -310,7 +310,7 @@ def _schedule(ctx: Context, lot_ids: list[str] | None = None) -> ScheduleResult:
 
 
 def schedule(req: ScheduleRequest, ctx: Context | None = None) -> ScheduleResult:
-    return _schedule(ctx or build_context(req.settings), req.lot_ids)
+    return _schedule(ctx or build_context(req.settings, as_of=req.as_of), req.lot_ids)
 
 
 # ---- what-if ------------------------------------------------------------------
@@ -372,11 +372,12 @@ def save_tender(n: int, threshold: float, s: ORSettings, ctx: Context | None = N
             for t in ctx.lots if t.n == n]
 
 
-def save_all(threshold: float, s: ORSettings, ctx: Context | None = None) -> list[SaveResult]:
+def save_all(threshold: float, s: ORSettings, ctx: Context | None = None,
+             as_of: date | None = None) -> list[SaveResult]:
     """Every open lot at or above the threshold (expired lots included: nothing left to save), plus every
-    open lot whose risk could not be computed (status `missing_dates`)."""
+    open lot whose risk could not be computed (status `missing_dates`). Read at `as_of` (None = facts date)."""
     from modules.proc_or.save import save_lot
-    ctx = ctx or build_context(s)
+    ctx = ctx or build_context(s, as_of=as_of)
     out = []
     for t in ctx.lots:
         if t.status not in OPEN_STATUSES:
