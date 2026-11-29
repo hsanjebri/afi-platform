@@ -269,3 +269,40 @@ def test_session_in_two_cells_counted_in_both_and_leaves_no_residual(engine):
     assert summary(engine, "status_after", "opened") == (5, 5)
     assert summary(engine, "status_after", RESIDUAL_VALUE) is None
     assert summary(engine) == (10, 5)       # the total counts each session once
+
+
+def test_residual_never_released_and_withholds_below_5(engine):
+    """5 sessions in a cell next to 4 sessions with no value: the group is withheld; at 5 it is kept, minus the residual."""
+    capture_all(engine, [step_event(session(i), status_after="published") for i in range(5)]
+                + [step_event(session(10 + i), status_after=None) for i in range(4)])
+    rebuild(engine)
+    assert ("status_after", "published") not in released(engine)
+    capture_all(engine, [step_event(session(14), status_after=None)])
+    rebuild(engine)
+    got = released(engine)
+    assert got[("status_after", "published")].n_sessions == 5
+    assert not any(v == RESIDUAL_VALUE for _, v in got)
+
+
+def test_overlapping_memberships_whole_group_withheld_end_to_end(engine):
+    """Sessions 0-4 are in cells published and opened, session 5-8 only in opened (4 more): opened has 9, published 5,
+    and a third cell of 4 sessions overlaps the others. The whole status_after breakdown is withheld."""
+    capture_all(engine, [step_event(session(i), status_after="published") for i in range(5)]
+                + [step_event(session(i), status_after="opened") for i in range(9)]
+                + [step_event(session(i), status_after="signed") for i in range(4)])    # all inside the others
+    rebuild(engine)
+    got = released(engine)
+    assert not any(d == "status_after" for d, _ in got)
+    assert got[("all", "")].n_sessions == 9
+
+
+def test_5_5_4_against_14_sql_path(engine):
+    """Cells 5/5/4 with a total of 14 distinct sessions: the total is released, no cell of the breakdown is."""
+    capture_all(engine, [step_event(session(i), status_after="published") for i in range(5)]
+                + [step_event(session(5 + i), status_after="opened") for i in range(5)]
+                + [step_event(session(10 + i), status_after="signed") for i in range(4)])
+    rebuild(engine)
+    got = released(engine)
+    assert got[("all", "")].n_sessions == 14
+    assert not any(d == "status_after" for d, _ in got)
+    assert got[("step", "opening")].n_sessions == 14        # the single-cell step group is whole and large
