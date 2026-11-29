@@ -90,6 +90,23 @@ def ranked_reply(conversation_id: str = GUIDED_ID, language: str = "fr") -> Conv
                          model_written=True, grounding_problems=[], simulated=False)
 
 
+SECTORS = {"sector:industry": ("Industrie", "الصناعة"), "sector:services": ("Services", "الخدمات")}
+GOVERNORATES = {"gov:9": ("Kasserine", "القصرين"), "gov:10": ("Gabès", "قابس")}
+
+
+def choices_reply(step: str, options: dict[str, tuple[str, str]], conversation_id: str = GUIDED_ID) -> ConverseReply:
+    """A guided reply at `step` offering `options` (key -> French and Arabic label) as buttons."""
+    choices = [ChoiceOption(key=key, labels={"fr": fr, "ar": ar, "en": fr, "de": fr, "tr": fr}, value=None)
+               for key, (fr, ar) in options.items()]
+    return ConverseReply(conversation_id=conversation_id, step=step, text=f"Question de l'étape {step}.",
+                         language="fr", choices=choices, ranked=[], candidates=0, outcome="question",
+                         model_written=False, grounding_problems=[], simulated=False)
+
+
+def sector_reply() -> ConverseReply:
+    return choices_reply("sector", SECTORS)
+
+
 class FakeConversation:
     """`dalila_conversation.converse` and `forget`, recorded; `converse` answers with `reply`."""
 

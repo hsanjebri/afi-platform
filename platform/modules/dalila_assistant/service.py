@@ -26,7 +26,7 @@ from modules.dalila_assistant.models import (
     AssistantReply, AssistantRequest, ItemBlock, Outcome, RouteName, Script)
 from modules.dalila_assistant.routes import find_land
 from modules.dalila_assistant.routes.base import (
-    AssistantState, RouteCall, RouteContext, RouteDefinition, RouteResult)
+    MAX_OFFERED_CHOICES, AssistantState, OfferedChoice, RouteCall, RouteContext, RouteDefinition, RouteResult)
 from modules.dalila_conversation import contract as conversation
 from modules.dalila_conversation.contract import LANGUAGES, RESTART_KEY, ChoiceOption, Lang
 from modules.dalila_tools.contract import TOOL_LEVEL
@@ -106,11 +106,30 @@ def ask(request: AssistantRequest) -> AssistantReply:
         state, conversation_id = memory.begin(request.device_id, request.conversation_id)
         language = request.language or state.language
         reply, new_state = _turn(request, state, conversation_id)
+        new_state = new_state.model_copy(update={"offered_choices": _offered(reply.choices)})
     except Exception as exc:  # noqa: BLE001 - the visitor gets a code text, the log keeps the class only
         log.warning("assistant turn failed: %s", type(exc).__name__)
         return _code_reply(conversation_id, "unclear", "unavailable", UNAVAILABLE[language], language)
     memory.save(request.device_id, conversation_id, new_state)
     return reply
+
+
+def _offered(choices: list[ChoiceOption]) -> tuple[OfferedChoice, ...]:
+    """The buttons of a reply as keys and label strings (system text), bounded; the restart shortcut has its own path."""
+    kept = [OfferedChoice(key=choice.key, labels=tuple(dict.fromkeys(choice.labels.values())))
+            for choice in choices if choice.key != RESTART_KEY]
+    return tuple(kept[:MAX_OFFERED_CHOICES])
+
+
+def _offered_key(text: str, state: AssistantState) -> str | None:
+    """The key of the offered button whose label, in any language, is exactly this text (a widget visitor, or anyone,
+    who types a button's label); None when it names none or names two different buttons."""
+    typed = place_names.normalize(text).strip()
+    if not typed:
+        return None
+    keys = {choice.key for choice in state.offered_choices
+            if any(typed == place_names.normalize(label).strip() for label in choice.labels)}
+    return next(iter(keys)) if len(keys) == 1 else None
 
 
 def forget(device_id: str, conversation_id: str) -> None:
@@ -148,6 +167,15 @@ def _turn(request: AssistantRequest, state: AssistantState,
     resolved = languages.resolve(redacted, request.language)
     language = resolved.reply_language
     turn_state = state.model_copy(update={"language": language, "script": resolved.script})
+
+    typed_key = _offered_key(redacted, state)
+    if typed_key is not None:
+        # the visitor typed the label of a button the last reply offered: the turn is that button
+        if typed_key.startswith(place_names.ZONE_CHOICE_PREFIX):
+            return _zone_button_turn(request.model_copy(update={"text": None, "choice": typed_key,
+                                                                "language": language}), turn_state, conversation_id)
+        call = RouteCall(route="guided_choice", query=typed_key, zone_code=state.focus_zone_code)
+        return _run(request, turn_state, conversation_id, call, resolved, redacted=None)
 
     if scope.classify(redacted, resolved.arabic_text) == "off_topic":
         reply = _code_reply(conversation_id, "off_topic", "off_topic", scope.REFUSAL[language], language,

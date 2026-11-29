@@ -6,7 +6,7 @@ import pytest
 from pydantic import ValidationError
 
 from modules.dalila_assistant import memory
-from modules.dalila_assistant.routes.base import AssistantState
+from modules.dalila_assistant.routes.base import AssistantState, OfferedChoice
 from modules.dalila_assistant.settings import DalilaAssistantSettings, get_dalila_assistant_settings
 from modules.dalila_assistant.store import MemoryAssistantStore
 
@@ -152,6 +152,20 @@ def test_forget_removes():
     memory.forget(DEVICE, conversation_id)
     state, new_id = memory.begin(DEVICE, conversation_id)
     assert state == AssistantState() and new_id != conversation_id
+
+
+def test_offered_choices_round_trip_and_are_bounded():
+    offered = tuple(OfferedChoice(key=f"sector:s{i}", labels=("Industrie", "الصناعة")) for i in range(30))
+    state = _full_state().model_copy(update={"offered_choices": offered})
+    _, conversation_id = memory.begin(DEVICE, None)
+    memory.save(DEVICE, conversation_id, state)
+    loaded, found = memory.begin(DEVICE, conversation_id)
+    assert found == conversation_id and loaded == state and loaded.offered_choices == offered
+    assert AssistantState.model_validate_json(state.model_dump_json()) == state
+    with pytest.raises(ValidationError):
+        AssistantState(offered_choices=offered + (offered[0],))
+    with pytest.raises(ValidationError):
+        AssistantState.model_validate({"offered_choices": [{"key": "sector:a", "labels": [], "text": "x"}]})
 
 
 def test_state_refuses_text_fields():
