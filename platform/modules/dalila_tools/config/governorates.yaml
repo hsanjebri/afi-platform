@@ -1,0 +1,31 @@
+# Governorate names for the codes of the AFI dump (`zones.gouv_id`, 1 to 24) (#218).
+# The dump has no governorate table: each code is identified from the zones it holds (evidence below), so the
+# mapping is a team inference, `recommendation`, to be confirmed by AFI. The names are the official ones.
+# Data note for AFI: code 22 holds « Metlaoui », a town of Gafsa (code 8); the other zones of 22 are Tataouine's.
+version: 1
+status: to_confirm
+governorates:
+  - {code: 1, fr: Tunis, ar: تونس, evidence: [LA GOULETTE, Sidi Hsine El Sijoumi]}
+  - {code: 2, fr: Ariana, ar: أريانة, evidence: [ARIANA AEROPORT, KALAAT EL ANDALOUS]}
+  - {code: 3, fr: Ben Arous, ar: بن عروس, evidence: [BEN AROUS, MEGRINE]}
+  - {code: 4, fr: Manouba, ar: منوبة, evidence: [KSAR SAID, MORNAGUIA]}
+  - {code: 5, fr: Béja, ar: باجة, evidence: [BEJA Route AMDOUNE, Teboursouk]}
+  - {code: 6, fr: Bizerte, ar: بنزرت, evidence: [MATEUR, MENZEL BOURGUIBA]}
+  - {code: 7, fr: Gabès, ar: قابس, evidence: [GABES, Fjeij el Hamma]}
+  - {code: 8, fr: Gafsa, ar: قفصة, evidence: [GAFSA]}
+  - {code: 9, fr: Jendouba, ar: جندوبة, evidence: [JENDOUBA, Fernana]}
+  - {code: 10, fr: Kairouan, ar: القيروان, evidence: [KAIROUAN I, Oueslatia]}
+  - {code: 11, fr: Kasserine, ar: القصرين, evidence: [KASSERINE, Sbitla]}
+  - {code: 12, fr: Kébili, ar: قبلي, evidence: [KEBILI, BECHLI Kebili]}
+  - {code: 13, fr: Le Kef, ar: الكاف, evidence: [EL KEF, Jrisa EL Kef]}
+  - {code: 14, fr: Mahdia, ar: المهدية, evidence: [MAHDIA Rte Rjich, EL JEM]}
+  - {code: 15, fr: Médenine, ar: مدنين, evidence: [Ben Gerdane, Zarzis]}
+  - {code: 16, fr: Monastir, ar: المنستير, evidence: [MOKNINE, JAMMEL]}
+  - {code: 17, fr: Nabeul, ar: نابل, evidence: [GROMBALIA, BOUARGOUB et EXT.]}
+  - {code: 18, fr: Sidi Bouzid, ar: سيدي بوزيد, evidence: [Jelma Sidi Bouzid, Mazouna Sidi Bouzid]}
+  - {code: 19, fr: Siliana, ar: سليانة, evidence: [SILIANA I, BOUARADA]}
+  - {code: 20, fr: Sfax, ar: صفاقس, evidence: [Ghriba Sfax, POUDRIERE I]}
+  - {code: 21, fr: Sousse, ar: سوسة, evidence: [SOUSSE I, KALAA KEBIRA I]}
+  - {code: 22, fr: Tataouine, ar: تطاوين, evidence: [Tataouine el khabta, Bounamcha Tataouine]}
+  - {code: 23, fr: Tozeur, ar: توزر, evidence: [Tozeur Kastilia]}
+  - {code: 24, fr: Zaghouan, ar: زغوان, evidence: [ZAGHOUAN, ZRIBA 1]}
