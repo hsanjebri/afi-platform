@@ -8,9 +8,12 @@ const SCREENS: ReadonlyArray<{ href: string; key: string; icon: ConsoleIconName 
   { href: "/rassed", key: "dashboard", icon: "dashboard" },
   { href: "/rassed/alerts", key: "alerts", icon: "alerts" },
   { href: "/rassed/seances", key: "sessions", icon: "sessions" },
+  { href: "/rassed/preparation", key: "preparation", icon: "prepare" },
   { href: "/rassed/projets", key: "drafts", icon: "contract" },
+  { href: "/rassed/plan", key: "plan", icon: "plan" },
   { href: "/rassed/execution", key: "execution", icon: "execution" },
   { href: "/rassed/legal", key: "legal", icon: "legal" },
+  { href: "/rassed/veille", key: "watch", icon: "watch" },
   { href: "/rassed/briefing", key: "briefing", icon: "sparkle" },
 ];
 

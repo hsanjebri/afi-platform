@@ -351,3 +351,483 @@
   padding-block-start: 0.9rem;
   border-block-start: 1px solid #dfe5ec;
 }
+
+/* ---------- Shared page head (watch, plan) ---------- */
+.console .workspace :is(.watch, .pm) {
+  display: grid;
+  gap: 1.25rem;
+}
+
+.watch-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 1rem;
+  padding: 1.4rem 1.5rem;
+  border: 1px solid #e3e7ec;
+  border-radius: 14px;
+  background: var(--white);
+}
+
+.watch-head > div {
+  flex: 1;
+  min-width: 16rem;
+}
+
+.watch-head-icon {
+  display: grid;
+  place-items: center;
+  width: 3rem;
+  height: 3rem;
+  border-radius: 12px;
+  background: var(--badge-navy-bg);
+  color: var(--afi-navy);
+}
+
+.console .workspace .watch-head h2 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 1.35rem;
+  font-weight: 800;
+}
+
+.watch-head p {
+  margin: 0.3rem 0 0;
+  max-width: 80ch;
+  color: var(--ink-soft);
+  font-size: 0.88rem;
+  line-height: 1.55;
+}
+
+.console .workspace .watch-head .watch-digest {
+  align-self: center;
+  margin: 0;
+  padding: 0.45rem 0.85rem;
+  border-radius: 999px;
+  background: var(--canvas);
+  color: var(--ink);
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+/* filter tabs as a segmented control (same look as Projets) */
+.console .workspace .watch-filter {
+  display: flex;
+  gap: 0.4rem;
+  justify-self: start;
+  padding: 0.3rem;
+  border: 1px solid #e3e7ec;
+  border-radius: 10px;
+  background: var(--white);
+}
+
+.console .workspace .watch-filter a {
+  padding: 0.45rem 0.95rem;
+  border-radius: 7px;
+  color: var(--ink-soft);
+  font-size: 0.84rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.console .workspace .watch-filter a[aria-current="page"] {
+  background: var(--afi-navy);
+  color: var(--white);
+}
+
+.console .workspace .watch-empty {
+  display: grid;
+  justify-items: center;
+  gap: 0.5rem;
+  padding: 2.5rem 1.5rem;
+  border: 1px solid #e3e7ec;
+  border-radius: 14px;
+  background: var(--white);
+  text-align: center;
+}
+
+.console .workspace .watch-empty h3 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 1.05rem;
+}
+
+.watch-empty p {
+  max-width: 60ch;
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 0.86rem;
+}
+
+.watch-foot {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin: 0;
+  color: var(--ink-faint);
+  font-size: 0.78rem;
+}
+
+/* ---------- Watch items ---------- */
+.watch-list,
+.pm-list {
+  display: grid;
+  gap: 0.85rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.console .workspace :is(.watch-item, .pm-row) {
+  display: grid;
+  gap: 0.6rem;
+  padding: 1.1rem 1.3rem;
+  border: 1px solid #e3e7ec;
+  border-radius: 14px;
+  background: var(--white);
+  scroll-margin-block-start: 6rem;
+}
+
+.watch-item-head,
+.pm-row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+}
+
+.watch-status {
+  padding: 0.2rem 0.65rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.watch-status.status-pending,
+.watch-status.status-proposed {
+  background: var(--badge-orange-bg);
+  color: var(--badge-orange-fg);
+}
+
+.watch-status.status-accepted,
+.watch-status.status-confirmed {
+  background: var(--badge-green-bg);
+  color: var(--badge-green-fg);
+}
+
+.watch-status.status-rejected,
+.watch-status.status-none {
+  background: #eceff3;
+  color: var(--ink-soft);
+}
+
+.watch-status.status-unmatched {
+  background: var(--badge-red-bg);
+  color: var(--badge-red-fg);
+}
+
+.watch-ref {
+  color: var(--ink);
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.watch-date,
+.watch-seen {
+  color: var(--ink-faint);
+  font-size: 0.78rem;
+}
+
+.console .workspace .watch-item h3 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 1rem;
+  font-weight: 800;
+  line-height: 1.4;
+}
+
+.watch-excerpt {
+  margin: 0;
+  max-width: 90ch;
+  color: var(--ink-soft);
+  font-size: 0.86rem;
+  line-height: 1.55;
+}
+
+.watch-summary {
+  display: grid;
+  gap: 0.3rem;
+  padding: 0.75rem 0.9rem;
+  border-radius: 10px;
+  background: #f4f1fb;
+}
+
+.watch-summary-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  color: #5b3fa6;
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+
+.watch-summary p {
+  margin: 0;
+  color: var(--ink);
+  font-size: 0.86rem;
+  line-height: 1.55;
+}
+
+.watch-item-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.watch-source {
+  color: var(--afi-navy);
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.watch-decide,
+.pm-decide {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  padding-block-start: 0.6rem;
+  border-block-start: 1px solid #edf0f3;
+}
+
+.watch-decided,
+.watch-wait {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 0.82rem;
+}
+
+/* ---------- Plan ---------- */
+.pm-kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.85rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+@media (max-width: 52rem) {
+  .pm-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.pm-kpis li {
+  display: grid;
+  gap: 0.15rem;
+  padding: 1rem 1.15rem;
+  border: 1px solid #e3e7ec;
+  border-radius: 14px;
+  background: var(--white);
+}
+
+.pm-kpis strong {
+  font-size: 1.8rem;
+  font-weight: 800;
+  line-height: 1.1;
+}
+
+.pm-kpis span {
+  color: var(--ink-soft);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.pm-kpis .tone-navy strong { color: var(--afi-navy); }
+.pm-kpis .tone-green strong { color: var(--badge-green-fg); }
+.pm-kpis .tone-orange strong { color: var(--badge-orange-fg); }
+.pm-kpis .tone-red strong { color: var(--afi-red); }
+
+.console .workspace .pm-ao {
+  color: var(--afi-navy);
+  font-size: 1rem;
+  font-weight: 800;
+  text-decoration: none;
+}
+
+.pm-arrow {
+  color: var(--ink-faint);
+}
+
+html[dir="rtl"] .pm-arrow {
+  display: inline-block;
+  transform: scaleX(-1);
+}
+
+.pm-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--ink);
+  font-size: 0.92rem;
+  font-weight: 700;
+}
+
+.pm-score {
+  color: var(--ink-faint);
+  font-size: 0.74rem;
+  font-weight: 600;
+}
+
+.pm-delay {
+  padding: 0.2rem 0.6rem;
+  border-radius: 999px;
+  background: var(--badge-red-bg);
+  color: var(--badge-red-fg);
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.pm-object {
+  margin: 0;
+  color: var(--ink);
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
+.pm-meta {
+  margin: 0;
+  color: var(--ink-faint);
+  font-size: 0.78rem;
+}
+
+.pm-steps summary {
+  color: var(--afi-navy);
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.pm-steps .rec-table {
+  margin-block-start: 0.6rem;
+  border: 1px solid #edf0f3;
+}
+
+.pm-late {
+  color: var(--afi-red);
+  font-weight: 700;
+}
+
+.pm-other {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.pm-other label {
+  color: var(--ink-soft);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.console .workspace .pm-other input {
+  width: 5rem;
+  min-height: 2.6rem;
+  padding: 0 0.6rem;
+  border: 1px solid #dfe3e8;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 0.88rem;
+}
+
+.console .workspace .pm-orphans {
+  display: grid;
+  gap: 0.5rem;
+  padding: 1.2rem 1.4rem;
+  border: 1px solid #e3e7ec;
+  border-radius: 14px;
+  background: var(--white);
+}
+
+.console .workspace .pm-orphans h3 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 1rem;
+}
+
+.pm-orphans ul {
+  display: grid;
+  gap: 0.45rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pm-orphans li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.8rem;
+  padding: 0.6rem 0.8rem;
+  border-radius: 10px;
+  background: var(--canvas);
+  font-size: 0.86rem;
+}
+
+.pm-line-n {
+  color: var(--afi-navy);
+  font-weight: 800;
+}
+
+/* ---------- Préparer un marché (#161): the console's page head and full width, its own flow unchanged ---------- */
+.console .workspace .prep {
+  display: grid;
+  gap: 1.25rem;
+}
+
+.console .workspace .prep > .legal-bar {
+  padding: 1.4rem 1.5rem;
+  border: 1px solid #e3e7ec;
+  border-radius: 14px;
+  background: var(--white);
+}
+
+.console .workspace .prep > .legal-bar h2 {
+  font-size: 1.35rem;
+  font-weight: 800;
+}
+
+.console .workspace .prep-flow {
+  max-width: 64rem;
+  gap: 1.1rem;
+}
+
+.console .workspace .prep-flow > .panel {
+  padding: 1.4rem 1.5rem;
+  border: 1px solid #e3e7ec;
+  border-radius: 14px;
+  background: var(--white);
+}
+
+.console .workspace .prep-start :is(input, textarea) {
+  min-height: 3rem;
+  padding: 0 1rem;
+  border: 1px solid #dfe3e8;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 0.95rem;
+}
+
+.console .workspace .prep-start :is(input, textarea):focus-visible {
+  outline: 2px solid var(--afi-light-blue);
+  outline-offset: 1px;
+  border-color: var(--afi-navy);
+}
+
+.console .workspace .prep-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}

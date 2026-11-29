@@ -12,6 +12,9 @@ import {
   mdiBellOutline,
   mdiCalendar,
   mdiCalendarMonthOutline,
+  mdiCalendarCheckOutline,
+  mdiClipboardEditOutline,
+  mdiNewspaperVariantOutline,
   mdiCashMultiple,
   mdiChartLine,
   mdiCheckCircleOutline,
@@ -62,6 +65,9 @@ const PATHS = {
   info: mdiInformationOutline,
   menu: mdiMenu,
   mic: mdiMicrophone,
+  plan: mdiCalendarCheckOutline,
+  prepare: mdiClipboardEditOutline,
+  watch: mdiNewspaperVariantOutline,
 } as const;
 
 export type ConsoleIconName = keyof typeof PATHS;
