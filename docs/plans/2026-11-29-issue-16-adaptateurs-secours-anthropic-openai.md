@@ -403,3 +403,28 @@ Les tests `integration`/`redis` restent couverts par la CI (PostgreSQL et Redis 
   `PROVIDER_OPERATIONS` fera refuser un modèle valide au chargement ; le tableau paramétré U5 est le rappel.
 - **Voix OpenAI en liste fermée.** Une voix ajoutée par le fournisseur sera refusée jusqu'à mise à jour de
   `OPENAI_VOICES` ; c'est un choix assumé, documenté en limite connue, pas une découverte silencieuse.
+
+
+---
+
+## Écarts constatés à l'exécution (2026-11-29)
+
+- **U1 — préfixe `INFERENCE_*`.** Le plan affirmait que `INFERENCE_ANTHROPIC_*` reste ignoré. Mesuré : il est lu
+  (comme `INFERENCE_LIVE_CALL_S`), le nom sans préfixe l'emporte. La documentation et `.env.example` ne
+  promettent toujours que les quatre noms sans préfixe ; le test ne fige pas la forme préfixée.
+- **U2 — `http_wire.py`** porte aussi `invalid()` et `multipart()` (déplacé de `cohere_speech.py`), et `azure_speech`
+  et `cohere_speech` importent ces helpers au lieu de `openai_compat`. Aucun changement sur le fil.
+- **U3/U4 — helpers de test partagés** dans `tests/wire_helpers.py` (au lieu d'une copie dans chaque fichier) ;
+  `test_openai_compat.py` n'est pas touché. Un message `system` seul (aucun message utilisateur) est refusé en
+  `client` avant tout I/O par l'adaptateur Anthropic.
+- **U4 → U5 :** le test `test_openai_transcribe_and_speak_through_the_service_contract` atterrit avec U5, car il a
+  besoin de `openai` dans `DEFAULT_ADAPTER_PROVIDERS`.
+- **U5 :** le repère `info["models"] == 13` de `test_runtime.py` est mis à jour dans le commit U5 (il casse dès que le
+  registre change), pas dans U6.
+- **U6 :** les tests de porte sont paramétrés (URL distante, boucle locale, aucune) et un test refuse qu'une ligne
+  `anthropic`/`openai` soit déclarée au-dessus d'`internal`.
+- **U7 :** `build_runtime` des fixtures gagne `real_adapters=True` (le runtime construit lui-même ses adaptateurs),
+  utilisé par les tests de bascule, de fournisseur non configuré et de blocage confidentiel.
+- **Environnement de test :** les variables `LUNAROUTE_*`, `AZURE_SPEECH_*`, `COHERE_API_KEY`, `TAPRA_API_KEY`
+  exportées dans le shell font échouer des tests existants (`test_speech_service`, `test_runtime`) ; ils passent
+  avec ces variables retirées de l'environnement. Constaté aussi sur le commit de base.
