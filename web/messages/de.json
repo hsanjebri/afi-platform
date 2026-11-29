@@ -76,6 +76,62 @@
     "insights": "Insights"
   },
   "dalila": {
+    "assistant": {
+      "title": "Dalila-Assistentin",
+      "placeholder": "Stellen Sie Ihre Frage zu den Grundstücken…",
+      "send": "Senden",
+      "counter": "Zeichen",
+      "input": "Ihre Frage",
+      "you": "Sie",
+      "assistant": "Dalila",
+      "thinking": "Dalila denkt nach…",
+      "welcome": "Guten Tag, ich bin Dalila. Fragen Sie mich zu den Losen der AFI oder zum Kaufverfahren.",
+      "suggestion1": "Welche Lose sind in Sfax verfügbar?",
+      "suggestion2": "Wie kaufe ich ein AFI-Grundstück?",
+      "suggestion3": "Welche Fläche braucht ein Industrieprojekt?",
+      "caption": {
+        "model": "Antwort vom Modell formuliert, Fakten vom Code berechnet",
+        "code": "Antwort vom Code erstellt"
+      },
+      "ranked": {
+        "rank": "Rang",
+        "lot": "Los",
+        "zone": "Zone",
+        "area": "Fläche",
+        "score": "Punktzahl"
+      },
+      "citations": {
+        "title": "Quellen",
+        "label": {
+          "legal": "Rechtstext",
+          "contractual": "Vertraglich",
+          "internal": "Interne Regel",
+          "recommendation": "Empfehlung"
+        },
+        "page": "S."
+      },
+      "study": "Studienblatt (PDF)",
+      "heard": "Sie sagten:",
+      "humansDecide": "Es wird nichts reserviert: Eine Person der AFI entscheidet.",
+      "choices": "Ihre Auswahl",
+      "simulated": "simuliert",
+      "errors": {
+        "invalid": "Die Anfrage wurde nicht verstanden. Formulieren Sie Ihre Frage um.",
+        "unavailable": "Der Dienst antwortet im Moment nicht. Versuchen Sie es gleich noch einmal.",
+        "rate_limited": "Zu viele Anfragen. Warten Sie einen Moment.",
+        "consent": "Das Mikrofon braucht Ihre Zustimmung: Stimmen Sie der Sprachnutzung zu und versuchen Sie es erneut.",
+        "voice": "Die Sprache konnte nicht verarbeitet werden. Schreiben Sie Ihre Frage.",
+        "length": "Text zu lang: höchstens 500 Zeichen. Bitte kürzen Sie Ihre Frage.",
+        "mic_unavailable": "Mikrofon nicht verfügbar: bitte tippen Sie Ihre Frage.",
+        "voice_unavailable": "Sprache nicht verfügbar: bitte tippen Sie Ihre Frage."
+      },
+      "modeLabel": "Gesprächsmodus",
+      "modeAssistant": "Freie Assistentin",
+      "modeGuided": "Geführter Ablauf",
+      "newConversation": "Neues Gespräch",
+      "intro": "Fragen Sie frei: Dalila antwortet mit den Grundstücken, Zonen und Texten der AFI. Jeder Wert wird vom Code berechnet.",
+      "lengthLimit": "Grenze von 500 Zeichen erreicht."
+    },
     "conversation": {
       "title": "Ein Grundstück finden",
       "lede": "Wählen Sie ein Gouvernorat, eine Zone und eine Fläche: Dalila reiht die bei der AFI erfassten Lose. Jeder Wert wird vom Code berechnet.",

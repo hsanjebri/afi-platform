@@ -17,7 +17,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
-from modules.dalila_widget import contract
+from modules.dalila_widget import contract, spoken
 from modules.dalila_widget.models import (
     AccessRefused,
     ConversationRequest,
@@ -122,14 +122,15 @@ def _preflight(request: Request) -> Response:
         "Vary": "Origin",
         "Access-Control-Allow-Origin": allowed,
         "Access-Control-Allow-Methods": "POST",
-        "Access-Control-Allow-Headers": "content-type, x-dalila-key",
+        "Access-Control-Allow-Headers": "content-type, x-dalila-key, x-voice-consent, x-device-id",
         "Access-Control-Max-Age": "600",
     })
 
 
 def _widget_request(data: Any) -> ConversationRequest:
     body = WidgetRequest.model_validate(data)
-    return ConversationRequest(question=body.question, context=body.context, channel="widget")
+    return ConversationRequest(question=body.question, context=body.context, channel="widget",
+                               conversation_id=body.conversation_id)
 
 
 @router.post("/dalila/widget/ask")
@@ -140,6 +141,58 @@ async def widget_ask(request: Request) -> JSONResponse:
 
 @router.options("/dalila/widget/ask")
 def widget_ask_preflight(request: Request) -> Response:
+    return _preflight(request)
+
+
+@router.post("/dalila/widget/spoken")
+async def widget_spoken(request: Request, lang: str | None = None, conversation_id: str | None = None) -> JSONResponse:
+    """Widget voice turn: a WAV body, the voice notice version in `X-Voice-Consent`, a device id in `X-Device-Id`."""
+    origin = request.headers.get("origin")
+    try:
+        access = await run_in_threadpool(
+            contract.authorize, key=request.headers.get("x-dalila-key"), origin=origin, mode="widget")
+    except AccessRefused as refusal:
+        cors = _normalized(origin) if refusal.reason in _ORIGIN_CHECKED else None
+        return _respond("widget", _STATUS.get(refusal.reason, 503), refusal.reason, cors_origin=cors,
+                        retry_after=refusal.retry_after if refusal.reason == "rate_limited" else None)
+    except Exception as err:  # noqa: BLE001 - the type only: never the key, the origin or a connection string
+        logger.warning("dalila_widget authorize failed: error=%s", type(err).__name__)
+        return _respond("widget", 503, "store_unavailable")
+    cors = access.origin
+
+    def refuse(refusal: spoken.Refusal) -> JSONResponse:
+        return _respond("widget", refusal.status, refusal.reason, cors_origin=cors)
+
+    consent = request.headers.get("x-voice-consent")
+    early = spoken.check_headers(consent=consent, content_type=request.headers.get("content-type"))
+    if early is not None:
+        return refuse(early)
+    try:
+        wav = await _read_body(request, spoken.max_body_bytes())
+    except _BodyTooLarge:
+        return refuse(spoken.Refusal(413, "body_too_large"))
+    device_id = request.headers.get("x-device-id")
+    bad_device = spoken.check_device(device_id)
+    if bad_device is not None:
+        return refuse(bad_device)
+    try:
+        language, conversation = spoken.parse_query(lang, conversation_id)
+    except ValidationError:
+        return refuse(spoken.Refusal(422, "invalid_request"))
+    try:
+        outcome = await run_in_threadpool(
+            spoken.spoken_turn, wav, device_id=device_id, consent=consent, language=language,
+            conversation_id=conversation)
+    except Exception as err:  # noqa: BLE001 - the type only: never the audio, the transcript or the key
+        logger.warning("dalila_widget spoken failed: error=%s", type(err).__name__)
+        return _respond("widget", 503, "answer_unavailable", cors_origin=cors)
+    if isinstance(outcome, spoken.Refusal):
+        return refuse(outcome)
+    return _respond("widget", 200, None, payload=outcome, cors_origin=cors)
+
+
+@router.options("/dalila/widget/spoken")
+def widget_spoken_preflight(request: Request) -> Response:
     return _preflight(request)
 
 

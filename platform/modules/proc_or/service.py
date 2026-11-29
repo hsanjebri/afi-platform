@@ -310,7 +310,7 @@ def _schedule(ctx: Context, lot_ids: list[str] | None = None) -> ScheduleResult:
 
 
 def schedule(req: ScheduleRequest, ctx: Context | None = None) -> ScheduleResult:
-    return _schedule(ctx or build_context(req.settings), req.lot_ids)
+    return _schedule(ctx or build_context(req.settings, as_of=req.as_of), req.lot_ids)
 
 
 # ---- what-if ------------------------------------------------------------------
@@ -372,11 +372,12 @@ def save_tender(n: int, threshold: float, s: ORSettings, ctx: Context | None = N
             for t in ctx.lots if t.n == n]
 
 
-def save_all(threshold: float, s: ORSettings, ctx: Context | None = None) -> list[SaveResult]:
+def save_all(threshold: float, s: ORSettings, ctx: Context | None = None,
+             as_of: date | None = None) -> list[SaveResult]:
     """Every open lot at or above the threshold (expired lots included: nothing left to save), plus every
     open lot whose risk could not be computed (status `missing_dates`)."""
     from modules.proc_or.save import save_lot
-    ctx = ctx or build_context(s)
+    ctx = ctx or build_context(s, as_of=as_of)
     out = []
     for t in ctx.lots:
         if t.status not in OPEN_STATUSES:

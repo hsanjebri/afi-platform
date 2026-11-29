@@ -30,6 +30,11 @@ vi.mock("@/app/[locale]/(dalila)/dalila/actions", () => ({
   converseSpoken: vi.fn(),
   resume: vi.fn(),
 }));
+vi.mock("@/app/[locale]/(dalila)/dalila/assistant-actions", () => ({
+  askAssistant: vi.fn(),
+  askAssistantSpoken: vi.fn(),
+  forgetAssistant: vi.fn(),
+}));
 vi.mock("@/app/[locale]/(dalila)/dalila/map-actions", () => ({ loadZoneLots: vi.fn() }));
 vi.mock("maplibre-gl", () => ({
   get default() {
@@ -37,6 +42,7 @@ vi.mock("maplibre-gl", () => ({
   },
 }));
 
+import { askAssistant } from "@/app/[locale]/(dalila)/dalila/assistant-actions";
 import { converse } from "@/app/[locale]/(dalila)/dalila/actions";
 import Page from "@/app/[locale]/(dalila)/dalila/page";
 import { DalilaWorkspace } from "@/components/dalila/dalila-workspace";
@@ -105,7 +111,7 @@ function wrap(locale: AppLocale, node: ReactNode) {
 }
 
 function staticWorkspace(locale: AppLocale, props: { zones: ZoneMarker[] | null; initialReply?: Reply | null }) {
-  return renderToStaticMarkup(wrap(locale, <DalilaWorkspace locale={locale} basemap={null} {...props} />));
+  return renderToStaticMarkup(wrap(locale, <DalilaWorkspace locale={locale} basemap={null} initialMode="guided" {...props} />));
 }
 
 const SYNTAX = () => new SyntaxError("Unexpected end of JSON input");
@@ -157,6 +163,21 @@ describe.each(["fr", "ar"] as const)("workspace static render (%s)", (locale) =>
     expect(html.indexOf("dalila-conversation")).toBeLessThan(map);
   });
 
+  it("test_assistant_is_the_default_and_guided_is_one_click_away", () => {
+    const messages = (locale === "ar" ? ar : fr) as typeof fr;
+    const html = renderToStaticMarkup(
+      wrap(locale, <DalilaWorkspace locale={locale} basemap={null} zones={[zone(1)]} />),
+    );
+    const chat = html.indexOf("dalila-workspace-chat");
+    expect(html.indexOf("dalila-chat")).toBeGreaterThan(chat);
+    expect(html.indexOf("dalila-chat")).toBeLessThan(html.indexOf("dalila-workspace-map"));
+    expect(html).toContain(messages.dalila.assistant.title);
+    expect(html).toContain(messages.dalila.assistant.modeGuided);
+    // the guided flow is mounted too (so it keeps its state) but hidden
+    expect(html).toMatch(/data-mode="guided" hidden=""/);
+    expect(html).not.toMatch(/data-mode="assistant" hidden/);
+  });
+
   it("test_initial_ranked_lots_reach_the_map_list", () => {
     const html = staticWorkspace(locale, { zones: [zone(1)], initialReply: reply(THREE) });
     const list = html.slice(html.indexOf("dalila-map-ranked"));
@@ -199,6 +220,7 @@ describe("live ranked updates", () => {
             zones={[zone(1)]}
             basemap={null}
             initialReply={reply([])}
+            initialMode="guided"
             loadLots={async () => ({ ok: false, reason: "unavailable" })}
             loadMapLib={async () => ({ default: (state.fake as { lib: never }).lib })}
           />,
@@ -223,6 +245,117 @@ describe("live ranked updates", () => {
       container.querySelector<HTMLButtonElement>('p.field button[type="submit"]')!.click();
     });
     expect(rows()).toEqual(["21", "22"]);
+  });
+});
+
+describe("mode switch", () => {
+  it("test_switch_shows_the_guided_flow_and_back", async () => {
+    state.fake = createFakeMaplibre();
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(wrap("fr", <DalilaWorkspace locale="fr" zones={[zone(1)]} basemap={null} />));
+    });
+    const pane = (mode: string) => container.querySelector<HTMLElement>(`.dalila-workspace-pane[data-mode="${mode}"]`)!;
+    expect(container.querySelector(".dalila-chat")).not.toBeNull();
+    expect(pane("guided").hidden).toBe(true);
+    const button = (label: string) =>
+      [...container.querySelectorAll<HTMLButtonElement>(".dalila-workspace-modes button")].find(
+        (b) => b.textContent === label,
+      )!;
+    await act(async () => button(fr.dalila.assistant.modeGuided).click());
+    expect(pane("guided").hidden).toBe(false);
+    expect(pane("assistant").hidden).toBe(true);
+    await act(async () => button(fr.dalila.assistant.modeAssistant).click());
+    expect(pane("assistant").hidden).toBe(false);
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  it("test_both_modes_stay_mounted_so_each_keeps_its_state_and_the_map_its_list", async () => {
+    state.fake = createFakeMaplibre();
+    vi.mocked(askAssistant).mockResolvedValueOnce({
+      reply: {
+        conversation_id: KEPT,
+        route: "find_land",
+        outcome: "guided",
+        text: "Réponse de l'assistant",
+        language: "fr",
+        script: "latin",
+        model_written: false,
+        grounding_problems: [],
+        blocks: [],
+        citations: [],
+        guided: reply(THREE),
+        choices: [],
+        focus: { zone_code: null, lot_ids: [] },
+        study: null,
+        simulated: false,
+      },
+      error: null,
+      text: "",
+    });
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(wrap("fr", <DalilaWorkspace locale="fr" zones={[zone(1)]} basemap={null} loadLots={async () => ({ ok: false, reason: "unavailable" })} loadMapLib={async () => ({ default: (state.fake as { lib: never }).lib })} />));
+    });
+    const box = container.querySelector<HTMLTextAreaElement>(".dalila-chat textarea")!;
+    await act(async () => {
+      box.value = "un terrain";
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+      container.querySelector<HTMLButtonElement>(".dalila-chat .chat-send")!.click();
+    });
+    const rows = () => [...container.querySelectorAll(".dalila-map-ranked li")].map((li) => li.getAttribute("data-lot"));
+    expect(container.querySelector(".dalila-chat")!.textContent).toContain("Réponse de l'assistant");
+    expect(rows()).toEqual(["11", "12", "13"]);
+
+    const button = (label: string) =>
+      [...container.querySelectorAll<HTMLButtonElement>(".dalila-workspace-modes button")].find(
+        (b) => b.textContent === label,
+      )!;
+    await act(async () => button(fr.dalila.assistant.modeGuided).click());
+    const pane = (mode: string) => container.querySelector<HTMLElement>(`.dalila-workspace-pane[data-mode="${mode}"]`)!;
+    expect(pane("assistant").hidden).toBe(true);
+    expect(pane("guided").hidden).toBe(false);
+    expect(rows()).toEqual(["11", "12", "13"]);
+    // a guided reply with no ranking yet does not empty the list the assistant filled
+    vi.mocked(converse).mockResolvedValueOnce({ reply: reply([]), error: null, text: "" });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>(".dalila-conversation button[name=choice]")!.click();
+    });
+    expect(converse).toHaveBeenCalledTimes(1);
+    expect(rows()).toEqual(["11", "12", "13"]);
+    await act(async () => button(fr.dalila.assistant.modeAssistant).click());
+    expect(pane("assistant").hidden).toBe(false);
+    expect(pane("assistant").textContent).toContain("Réponse de l'assistant");
+    expect(rows()).toEqual(["11", "12", "13"]);
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  it("test_the_switch_shows_the_active_mode_and_the_intro_follows_it", async () => {
+    state.fake = createFakeMaplibre();
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(wrap("fr", <DalilaWorkspace locale="fr" zones={[zone(1)]} basemap={null} />));
+    });
+    const buttons = () => [...container.querySelectorAll<HTMLButtonElement>(".dalila-workspace-modes button")];
+    const intro = () => container.querySelector(".dalila-workspace-intro")!.textContent;
+    expect(buttons().map((b) => [b.getAttribute("aria-pressed"), b.dataset.active ?? null, b.style.background])).toEqual([
+      ["true", "true", "var(--fir)"],
+      ["false", null, "var(--white)"],
+    ]);
+    expect(intro()).toBe(fr.dalila.assistant.intro);
+    await act(async () => buttons()[1].click());
+    expect(buttons().map((b) => b.dataset.active ?? null)).toEqual([null, "true"]);
+    expect(intro()).toBe(fr.dalila.conversation.lede);
+    act(() => root.unmount());
+    container.remove();
   });
 });
 
@@ -254,7 +387,7 @@ describe("page", () => {
     const { tree, props } = await pageProps();
     expect(props.zones).toBeNull();
     const html = renderToStaticMarkup(wrap("fr", tree as ReactElement));
-    expect(html).toContain(fr.dalila.conversation.start);
+    expect(html).toContain(fr.dalila.assistant.title);
     expect(html).toContain(fr.dalila.map.zonesUnavailable);
   });
 
@@ -264,7 +397,7 @@ describe("page", () => {
     };
     const { tree, props } = await pageProps();
     expect(props.zones).toBeNull();
-    expect(renderToStaticMarkup(wrap("fr", tree as ReactElement))).toContain(fr.dalila.conversation.start);
+    expect(renderToStaticMarkup(wrap("fr", tree as ReactElement))).toContain(fr.dalila.assistant.title);
   });
 
   it("test_page_rethrows_next_control_flow_errors", async () => {

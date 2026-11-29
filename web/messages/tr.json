@@ -76,6 +76,62 @@
     "insights": "Insights"
   },
   "dalila": {
+    "assistant": {
+      "title": "Dalila asistanı",
+      "placeholder": "Arsalar hakkındaki sorunuzu yazın…",
+      "send": "Gönder",
+      "counter": "karakter",
+      "input": "Sorunuz",
+      "you": "Siz",
+      "assistant": "Dalila",
+      "thinking": "Dalila düşünüyor…",
+      "welcome": "Merhaba, ben Dalila. AFI parselleri veya satın alma usulü hakkında bana soru sorun.",
+      "suggestion1": "Sfax’ta hangi parseller var?",
+      "suggestion2": "AFI arsası nasıl satın alınır?",
+      "suggestion3": "Bir sanayi projesi için ne kadar alan gerekir?",
+      "caption": {
+        "model": "Yanıtı model yazdı, olguları kod hesapladı",
+        "code": "Yanıt kod tarafından hazırlandı"
+      },
+      "ranked": {
+        "rank": "Sıra",
+        "lot": "Parsel",
+        "zone": "Bölge",
+        "area": "Alan",
+        "score": "Puan"
+      },
+      "citations": {
+        "title": "Kaynaklar",
+        "label": {
+          "legal": "Hukuki metin",
+          "contractual": "Sözleşmesel",
+          "internal": "İç kural",
+          "recommendation": "Öneri"
+        },
+        "page": "s."
+      },
+      "study": "Etüt föyü (PDF)",
+      "heard": "Dediğiniz:",
+      "humansDecide": "Hiçbir rezervasyon yapılmaz: AFI’den bir kişi karar verir.",
+      "choices": "Seçimleriniz",
+      "simulated": "simüle",
+      "errors": {
+        "invalid": "İstek anlaşılmadı. Sorunuzu yeniden yazın.",
+        "unavailable": "Hizmet şu anda yanıt vermiyor. Biraz sonra yeniden deneyin.",
+        "rate_limited": "Çok fazla istek. Biraz bekleyip yeniden deneyin.",
+        "consent": "Mikrofon onayınızı gerektirir: ses kullanımını kabul edip yeniden deneyin.",
+        "voice": "Ses işlenemedi. Sorunuzu yazın.",
+        "length": "Metin çok uzun: en fazla 500 karakter. Lütfen sorunuzu kısaltın.",
+        "mic_unavailable": "Mikrofon kullanılamıyor: lütfen sorunuzu yazın.",
+        "voice_unavailable": "Ses kullanılamıyor: lütfen sorunuzu yazın."
+      },
+      "modeLabel": "Konuşma modu",
+      "modeAssistant": "Serbest asistan",
+      "modeGuided": "Rehberli akış",
+      "newConversation": "Yeni sohbet",
+      "intro": "Sorularınızı serbestçe sorun: Dalila, AFI'nin arsaları, bölgeleri ve metinleriyle yanıt verir. Her değer kod tarafından hesaplanır.",
+      "lengthLimit": "500 karakter sınırına ulaşıldı."
+    },
     "conversation": {
       "title": "Arsa bul",
       "lede": "Bir vilayet, bir bölge ve bir yüzölçümü seçin: Dalila, AFI'nin kayıtlı parsellerini sıralar. Her değer kod tarafından hesaplanır.",

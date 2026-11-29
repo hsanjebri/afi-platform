@@ -116,3 +116,30 @@ def test_governorate_and_zone_choices_clear_shown_lot_numbers():
     assert next_state(state, choice=ZONE).shown_lot_numbers == ()
     state = DialogueState(step="governorate", shown_lot_ids=(1,), shown_lot_numbers=("A1",))
     assert next_state(state, choice=GOV).shown_lot_numbers == ()
+
+
+# --- the sector step (#232) met by a typed sentence (#32) ---------------------------------------------------------
+
+def test_governorate_only_stops_at_the_sector_step_when_sectors_are_offered():
+    moved = fill(DialogueState(), governorate=GOV, sectors_offered=True)
+    assert (moved.step, moved.governorate_id, moved.sector_code) == ("sector", 41, None)
+
+
+def test_a_named_zone_skips_the_sector_step_without_assuming_a_sector():
+    moved = fill(DialogueState(), governorate=GOV, zone=ZONE, area=5000, sectors_offered=True)
+    assert (moved.step, moved.governorate_id, moved.sector_code, moved.zone_code, moved.requested_area) == \
+        ("ranked", 41, None, 7, 5000)
+
+
+def test_a_sentence_at_the_sector_step_keeps_the_pending_area_and_takes_a_zone():
+    state = fill(DialogueState(), governorate=GOV, area=3000, sectors_offered=True)
+    assert (state.step, state.requested_area) == ("sector", 3000)
+    moved = fill(state, zone=ZONE, sectors_offered=True)
+    assert (moved.step, moved.zone_code, moved.requested_area) == ("ranked", 7, 3000)
+
+
+def test_a_new_governorate_clears_the_shown_lot_numbers():
+    state = DialogueState(step="ranked", governorate_id=41, zone_code=7, requested_area=500,
+                          shown_lot_ids=(1, 2), shown_lot_numbers=("A1", "A2"))
+    moved = next_state(state.model_copy(update={"step": "governorate"}), choice=GOV, sectors_offered=True)
+    assert (moved.shown_lot_ids, moved.shown_lot_numbers) == ((), ())

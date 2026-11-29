@@ -27,7 +27,7 @@ export function ChatThread<T>({ className, turns, renderAssistant, thinking, wel
   const steps = typeof thinking === "object" ? thinking.steps : undefined;
 
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    endRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }, [turns.length, pending]);
 
   return (
@@ -36,9 +36,11 @@ export function ChatThread<T>({ className, turns, renderAssistant, thinking, wel
 
       {turns.map((turn) => (
         <div key={turn.id} className="chat-turn">
-          <div className="chat-msg chat-msg-you">
-            <p>{turn.you}</p>
-          </div>
+          {turn.you && (
+            <div className="chat-msg chat-msg-you">
+              <p>{turn.you}</p>
+            </div>
+          )}
           <div className="chat-msg chat-msg-assistant">
             <span className="chat-avatar" aria-hidden="true">
               {avatar}
