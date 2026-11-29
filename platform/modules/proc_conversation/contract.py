@@ -14,7 +14,7 @@ SCHEMA = "proc_conversation"  # reserved: the state lives in Redis, no table
 
 Assistant = Literal["briefing", "legal"]
 BriefingTopicRef = Literal["at_risk", "tender", "save_tender", "save_all", "schedule", "what_if", "alerts",
-                           "portfolio", "execution_status"]
+                           "portfolio", "execution_status", "tender_file"]
 LegalSectionRef = Literal["tender", "article", "procedure", "search"]
 NatureRef = Literal["works", "supplies", "services", "studies"]
 CategoryRef = Literal["works", "it_telecom_studies_and_supplies", "other_supplies_and_services", "other_studies"]

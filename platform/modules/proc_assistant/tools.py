@@ -709,3 +709,76 @@ def execution_status(language: str, exec_progress: str, exec_time: str, exec_fin
         return _out(_EXEC_TEXT["out_of_range"][lang], [])
     summary, lines = _exec_lines(a, language)
     return _out(summary, (notes + lines)[:MAX_LINES])
+
+
+# ---- tender file check: missing pieces and clauses (art. 29 and 30, #59) ----------------
+
+class TenderFileInput(BaseModel):
+    tender: int = Field(ge=1)
+    language: str
+
+
+_FILE_SUMMARY: dict[str, dict[str, str]] = {
+    "ok":        {"fr": "Dossier vérifié : toutes les pièces et clauses sont présentes.",
+                  "ar": "الملف مفحوص : جميع الوثائق والبنود موجودة.",
+                  "en": "File checked: all pieces and clauses are present."},
+    "missing":   {"fr": "{n} pièce(s)/clause(s) manquante(s) sur {total} requises pour ce marché.",
+                  "ar": "{n} وثيقة/بند ناقص(ة) من أصل {total} مطلوبة لهذه الصفقة.",
+                  "en": "{n} missing piece(s)/clause(s) out of {total} required for this tender."},
+    "unchecked": {"fr": "{n} pièce(s)/clause(s) non encore vérifiée(s) sur {total} requises.",
+                  "ar": "{n} وثيقة/بند لم يُفحص(ا) بعد من أصل {total} مطلوبة.",
+                  "en": "{n} piece(s)/clause(s) not yet checked out of {total} required."},
+    "empty":     {"fr": "Aucune pièce ou clause enregistrée dans le catalogue pour ce type de marché.",
+                  "ar": "لا توجد وثائق أو بنود مسجلة ��ي الفهرس لهذا النوع من الصفقات.",
+                  "en": "No pieces or clauses registered in the catalogue for this tender type."},
+    "not_found": {"fr": "Le marché {n} est introuvable.",
+                  "ar": "الصفقة {n} غير موجودة.",
+                  "en": "Tender {n} not found."},
+}
+
+_FILE_ITEM_PREFIX: dict[str, dict[str, str]] = {
+    "missing":   {"fr": "MANQUANT", "ar": "ناقص", "en": "MISSING"},
+    "present":   {"fr": "présent",  "ar": "موجود", "en": "present"},
+    "unchecked": {"fr": "non vérifié", "ar": "غير مفحوص", "en": "not checked"},
+}
+
+
+def tender_file_check(tender: int, language: str) -> BriefingOutput:
+    """List the AO file pieces (art. 29) and clauses (art. 30) that are missing or not yet checked.
+    The check is NEVER declared complete by this tool: only a person may validate completeness."""
+    lang = lang_of(language)
+    try:
+        report = contracts.tender_file_report(tender, language)
+    except Exception:
+        summary = _FILE_SUMMARY["not_found"][lang].format(n=tender)
+        return _out(summary, [])
+
+    total = len(report.items)
+    if total == 0:
+        return _out(_FILE_SUMMARY["empty"][lang], [])
+
+    n_missing = len(report.missing)
+    n_unchecked = len(report.unchecked)
+
+    if n_missing > 0:
+        summary = _FILE_SUMMARY["missing"][lang].format(n=n_missing, total=total)
+    elif n_unchecked > 0:
+        summary = _FILE_SUMMARY["unchecked"][lang].format(n=n_unchecked, total=total)
+    else:
+        summary = _FILE_SUMMARY["ok"][lang]
+
+    lines: list[str] = []
+    for item in report.items:
+        if item.present is None:
+            prefix = _FILE_ITEM_PREFIX["unchecked"][lang]
+        elif not item.present:
+            prefix = _FILE_ITEM_PREFIX["missing"][lang]
+        else:
+            prefix = _FILE_ITEM_PREFIX["present"][lang]
+        article_ref = f"art. {item.article}"
+        line = f"{item.label} ({article_ref}) : {prefix}"
+        if item.note:
+            line += f" — {item.note}"
+        lines.append(line)
+
+    return _out(summary, lines[:FACT_BUDGET])

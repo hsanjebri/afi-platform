@@ -167,6 +167,90 @@ deadlines:
     condition: "evaluation_days > 15"
     status: inactive_until_afi_note
 
+# Tender file check (#59): the pieces every AO file must hold (art. 29) and the clauses the tender
+# documents must carry (art. 30). status to_confirm until the consolidated decree text is read.
+# The check NEVER declares a file complete: it reports present/missing per piece; only a person
+# validates. `applies` narrows a piece by procedure (ordinary | simplified | framework).
+tender_file_requirements:
+  pieces:                        # art. 29: the documents of the AO file
+    - id: cahier_des_charges
+      label: {fr: "Cahier des charges et ses annexes", ar: "دفتر الشروط وملحقه", en: "Tender specifications and annexes"}
+      article: "29"
+      applies: [ordinary, simplified, framework]
+      status: to_confirm
+    - id: avis_appel_offres
+      label: {fr: "Avis d'appel d'offres", ar: "إعلان طلب العروض", en: "Call for tenders notice"}
+      article: "29"
+      applies: [ordinary, simplified, framework]
+      status: to_confirm
+    - id: reglement_consultation
+      label: {fr: "Règlement de consultation", ar: "مقرر الاستشارة", en: "Consultation regulations"}
+      article: "29"
+      applies: [ordinary, simplified, framework]
+      status: to_confirm
+    - id: modele_enveloppe
+      label: {fr: "Modèle de déclaration sur l'honneur et d'engagement", ar: "نموذج التصريح بالشرف والالتزام", en: "Declaration of honour and commitment template"}
+      article: "29"
+      applies: [ordinary, simplified, framework]
+      status: to_confirm
+    - id: projet_contrat
+      label: {fr: "Projet de contrat et ses annexes", ar: "مشروع العقد وملحقه", en: "Draft contract and annexes"}
+      article: "29"
+      applies: [ordinary, simplified, framework]
+      status: to_confirm
+    - id: planning_execution
+      label: {fr: "Calendrier ou planning prévisionnel d'exécution", ar: "الرزنامة أو البرنامج التقديري للتنفيذ", en: "Provisional execution schedule"}
+      article: "29"
+      applies: [ordinary, simplified, framework]
+      status: to_confirm
+    - id: modeles_caution
+      label: {fr: "Modèles de soumission et de caution", ar: "نماذج العرض والضمان", en: "Bid and guarantee templates"}
+      article: "29"
+      applies: [ordinary, simplified]
+      status: to_confirm
+    - id: pieces_techniques
+      label: {fr: "Dossier technique et plans", ar: "الملف التقني والتصاميم", en: "Technical file and plans"}
+      article: "29"
+      applies: [ordinary, simplified, framework]
+      status: to_confirm
+  clauses:                       # art. 30: the clauses the tender documents must carry
+    - id: clause_validite_offres
+      label: {fr: "Validité des offres (durée en jours)", ar: "صلاحية العروض (المدة بالأيام)", en: "Offer validity (duration in days)"}
+      article: "30"
+      applies: [ordinary, simplified, framework]
+      status: to_confirm
+    - id: clause_delai_execution
+      label: {fr: "Délai d'exécution", ar: "أجل التنفيذ", en: "Execution deadline"}
+      article: "30"
+      applies: [ordinary, simplified, framework]
+      status: to_confirm
+    - id: clause_criteres_evaluation
+      label: {fr: "Critères d'évaluation et leur pondération", ar: "معايير التقييم ووزنها", en: "Evaluation criteria and weighting"}
+      article: "30"
+      applies: [ordinary, simplified, framework]
+      status: to_confirm
+    - id: clause_penalites
+      label: {fr: "Pénalité de retard", ar: "غرامة التأخير", en: "Late penalty clause"}
+      article: "30"
+      applies: [ordinary, simplified, framework]
+      status: to_confirm
+    - id: clause_garantie
+      label: {fr: "Garantie de bonne exécution (caution définitive)", ar: "ضمان حسن التنفيذ", en: "Good execution guarantee"}
+      article: "30"
+      applies: [ordinary, simplified]
+      status: to_confirm
+    - id: clause_reception
+      label: {fr: "Modalités de réception et de contrôle", ar: "كيفيات الاستلام والمراقبة", en: "Reception and control terms"}
+      article: "30"
+      applies: [ordinary, simplified, framework]
+      status: to_confirm
+    - id: clause_montant_source
+      label: {fr: "Estimation du montant (source de financement)", ar: "تقدير المبلغ (مصدر التمويل)", en: "Amount estimate (funding source)"}
+      article: "30"
+      applies: [ordinary, simplified, framework]
+      status: to_confirm
+
+
 alert_levels:                       # internal parameters, not legal deadlines (spec section VI)
   reminder_days_before: 5
   levels: [reminder, due, overdue, escalation]

@@ -7,10 +7,11 @@ from kernel.events import Event, bus
 from kernel.health import ModuleHealth
 from modules.proc_contracts.contract import (
     EVENT_ORDER, SCHEMA, SEVERITY, STEPS, Alert, AlertHistoryEntry, AlertLevel, AlertNotFound, AlertRejected, AlertStatus,
-    AlertSyncReport, AuditRepairReport, EventRejected, LegalReference, LifecycleEvent, LocationChange, LocationRejected,
+    AlertSyncReport, AuditRepairReport, DocumentCheck, DocumentCheckChange, DocumentCheckItem,
+    DocumentCheckRejected, DocumentKind, EventRejected, LegalReference, LifecycleEvent, LocationChange, LocationRejected,
     LocationStatus, PlanItem, PlanLinkChange, PlanLinkDecision, PlanLinkRejected, PlanMatch, PlanMatchReport,
-    RecordedEvent, StepGap, UnmatchedPlanLine, ReplaceReport, StepConflict, StoredAlert, TenderLocation, TenderLot,
-    TenderStatus,
+    RecordedEvent, StepGap, TenderFileReport, UnmatchedPlanLine, ReplaceReport, StepConflict, StoredAlert,
+    TenderLocation, TenderLot, TenderStatus,
 )
 from modules.audit import contract as audit
 from modules.audit.contract import ActorKind
@@ -39,6 +40,8 @@ class Repository(Protocol):
     def add_location(self, location: TenderLocation) -> TenderLocation: ...
     def list_plan_links(self) -> list[PlanLinkDecision]: ...
     def add_plan_link(self, decision: PlanLinkDecision) -> PlanLinkDecision: ...
+    def list_document_checks(self, n: int | None = None) -> list[DocumentCheck]: ...
+    def add_document_check(self, check: DocumentCheck) -> DocumentCheck: ...
 
 
 def repository() -> Repository:
@@ -761,3 +764,75 @@ def health() -> ModuleHealth:
     except Exception as e:  # error type only: messages can carry connection strings
         return ModuleHealth(module="proc_contracts", status="down", db_schema=SCHEMA,
                             details={"source": source, "error": type(e).__name__})
+
+
+# ---- document file check: pieces and clauses (art. 29 and 30, #59) -------------------------
+
+def _catalogue_items(nature: str | None, language: str) -> list[DocumentCheckItem]:
+    """Required items from the catalogue for a given nature. All items when nature is unknown."""
+    from modules.proc_rules.adapters.yaml_catalogue import get_catalogue
+    cat = get_catalogue()
+    reqs = cat.data.get("tender_file_requirements", {})
+    lang = language if language in ("fr", "ar", "en") else "fr"
+    items: list[DocumentCheckItem] = []
+    for kind_key in ("pieces", "clauses"):
+        doc_kind: DocumentKind = "piece" if kind_key == "pieces" else "clause"
+        for entry in reqs.get(kind_key, []):
+            applies = entry.get("applies") or []
+            if nature and applies and nature not in applies:
+                continue
+            label_map = entry.get("label", {})
+            label = label_map.get(lang) or label_map.get("fr") or entry.get("id", "")
+            items.append(DocumentCheckItem(
+                item_id=entry["id"],
+                article=str(entry.get("article", "29" if doc_kind == "piece" else "30")),
+                kind=doc_kind,
+                label=label,
+                present=None,
+            ))
+    return items
+
+
+def record_document_check(change: DocumentCheckChange, *, session=None, actor_kind: ActorKind = "user") -> DocumentCheck:
+    """Append one piece/clause check for tender n. Never declares the file complete."""
+    if not change.confirmed:
+        raise DocumentCheckRejected("confirmed must be True (BF18)")
+    lots = [lot for lot in repository().list_lots() if lot.n == change.n]
+    if not lots:
+        raise DocumentCheckRejected(f"tender {change.n} not found")
+    record = DocumentCheck(
+        n=change.n,
+        item_id=change.item_id,
+        article=change.article,
+        kind=change.kind,
+        present=change.present,
+        note=change.note,
+        checked_by=change.checked_by,
+        checked_at=datetime.now(UTC),
+    )
+    return repository().add_document_check(record)
+
+
+def tender_file_report(n: int, language: str = "fr") -> TenderFileReport:
+    """Overlay catalogue requirements with recorded checks for tender n."""
+    lots = [lot for lot in repository().list_lots() if lot.n == n]
+    nature = lots[0].nature if lots else None
+    items = _catalogue_items(nature, language)
+    # latest check per item_id (append-only: last wins)
+    checks: dict[str, DocumentCheck] = {}
+    for chk in repository().list_document_checks(n=n):
+        checks[chk.item_id] = chk
+    result: list[DocumentCheckItem] = []
+    missing: list[str] = []
+    unchecked: list[str] = []
+    for item in items:
+        chk = checks.get(item.item_id)
+        if chk is None:
+            unchecked.append(item.item_id)
+            result.append(item)
+        else:
+            updated = item.model_copy(update={"present": chk.present, "note": chk.note})
+            result.append(updated)
+            if not chk.present:
+                missing.append(item.item_id)
+    return TenderFileReport(n=n, nature=nature, items=result, missing=missing, unchecked=unchecked)

@@ -263,7 +263,7 @@ def test_run_is_called_at_confidential_level(monkeypatch):
     [(spec, request)] = seen
     assert request.level == "confidential" and request.context == {"language": "fr", **NO_FIGURES}
     assert request.language == "fr" and request.question == QUESTION
-    assert spec.name == "briefing" and len(spec.routes) == 11
+    assert spec.name == "briefing" and len(spec.routes) == 12
     seen.clear()
     ask("ما هي الأقساط المعرضة للخطر ؟")
     [(_, request)] = seen

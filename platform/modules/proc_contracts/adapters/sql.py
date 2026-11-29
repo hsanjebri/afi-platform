@@ -12,8 +12,8 @@ from sqlalchemy.dialects.postgresql import JSONB
 
 from kernel.db import get_engine
 from modules.proc_contracts.contract import (
-    SCHEMA, AlertHistoryEntry, EventRejected, PlanItem, PlanLinkDecision, RecordedEvent, StoredAlert, TenderLocation,
-    TenderLot,
+    SCHEMA, AlertHistoryEntry, DocumentCheck, EventRejected, PlanItem, PlanLinkDecision,
+    RecordedEvent, StoredAlert, TenderLocation, TenderLot,
 )
 
 metadata = MetaData(schema=SCHEMA)
@@ -138,6 +138,20 @@ plan_links = Table(
     Column("decided_by", Text, nullable=False),
     Column("decided_at", DateTime(timezone=True), nullable=False),
     Column("note", Text),
+)
+
+# document file check: which pieces (art.29) and clauses (art.30) have been checked (#59): append-only
+tender_document_checks = Table(
+    "tender_document_checks", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("n", Integer, nullable=False, index=True),
+    Column("item_id", Text, nullable=False),
+    Column("article", Text, nullable=False),
+    Column("kind", Text, nullable=False),
+    Column("present", Boolean, nullable=False),
+    Column("note", Text),
+    Column("checked_by", Text, nullable=False),
+    Column("checked_at", DateTime(timezone=True), nullable=False),
 )
 
 
@@ -281,3 +295,19 @@ class SqlRepository:
             new_id = conn.execute(insert(plan_links).values(**decision.model_dump(exclude={"id"}))
                                   .returning(plan_links.c.id)).scalar_one()
         return decision.model_copy(update={"id": new_id})
+
+    # ---- document file checks (#59) ----
+    def list_document_checks(self, n: int | None = None) -> list[DocumentCheck]:
+        with _migrated(), self.engine.connect() as conn:
+            q = select(tender_document_checks).order_by(tender_document_checks.c.id)
+            if n is not None:
+                q = q.where(tender_document_checks.c.n == n)
+            return [DocumentCheck(**r) for r in conn.execute(q).mappings()]
+
+    def add_document_check(self, check: DocumentCheck) -> DocumentCheck:
+        with _migrated(), self.engine.begin() as conn:
+            new_id = conn.execute(
+                insert(tender_document_checks).values(**check.model_dump(exclude={"id"}))
+                .returning(tender_document_checks.c.id)
+            ).scalar_one()
+        return check.model_copy(update={"id": new_id})

@@ -11,7 +11,7 @@ from pydantic import BaseModel
 from modules.agent.contract import AgentSpec, Route, ToolSpec
 from modules.proc_assistant import tools
 from modules.proc_assistant.contract import BriefingTopic, ReplyLanguage
-from modules.proc_assistant.tools import BriefingOutput, ContextOnly, ExecutionInput, TenderInput, WhatIfInput
+from modules.proc_assistant.tools import BriefingOutput, ContextOnly, ExecutionInput, TenderInput, TenderFileInput, WhatIfInput
 
 # The execution route reads its figures from the context, filled by code from the question (#159)
 EXECUTION_CONTEXT = ("language", "exec_progress", "exec_time", "exec_financial", "exec_ref")
@@ -67,6 +67,11 @@ TOPIC_QUESTIONS: dict[str, dict[str, str]] = {
         "fr": "Quelle est la situation d'exécution de ce marché ?",
         "ar": "ما هي وضعية تنفيذ هذه الصفقة ؟",
         "en": "What is the execution status of this tender?",
+    },
+    "tender_file": {
+        "fr": "Quelles sont les pièces et clauses manquantes dans le dossier de ce marché ?",
+        "ar": "ما هي الوثائق والبنود الناقصة في ملف هذه الصفقة ؟",
+        "en": "What pieces and clauses are missing from this tender file?",
     },
 }
 
@@ -133,6 +138,11 @@ def _tool_specs() -> dict[str, ToolSpec]:
             "Analyse l'exécution d'un marché : avancement réalisé comparé au délai consommé, écart, projection, "
             "pénalité plafonnée et pistes ; les chiffres sont lus dans la question par le code.",
             tools.execution_status, ExecutionInput, EXECUTION_CONTEXT),
+        "tender_file": _tool(
+            "tender_file_check",
+            "Vérifie les pièces et clauses obligatoires du dossier d'un marché désigné par son numéro "
+            "(articles du décret). Signale ce qui manque ou n'a pas encore été vérifié. Ne déclare jamais le dossier complet.",
+            tools.tender_file_check, TenderFileInput),
     }
 
 
@@ -147,6 +157,8 @@ _ROUTE_DESCRIPTIONS = {
     "portfolio": "Questions sur l'état général du portefeuille des marchés ouverts, par statut.",
     "execution_status": ("Questions sur l'exécution d'un marché : avancement réalisé comparé au délai consommé ou "
                          "écoulé, retard d'exécution, ou un marché d'exemple désigné par sa référence."),
+    "tender_file": ("Questions sur les pièces et clauses obligatoires du dossier d'un marché désigné par son numéro "
+                    "(articles du décret) : ce qui manque ou n'a pas encore été vérifié."),
 }
 
 REMINDER_HELP = {

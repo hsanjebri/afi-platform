@@ -517,3 +517,75 @@ def snapshot_as_of(lots: list[TenderLot], as_of: date) -> list[TenderLot]:
     status and derived fields recomputed (backtests without look-ahead). Pure."""
     from modules.proc_contracts import service
     return service.snapshot_as_of(lots, as_of)
+
+# ---- document file check: pieces and clauses of the AO file (art. 29 and 30, #59) -----------
+# A file is NEVER declared complete by code: code signals what is missing; only a person may
+# draw a final conclusion. Every check is append-only: a correction adds a new row.
+
+DocumentKind = Literal["piece", "clause"]
+
+
+class DocumentCheckRejected(ValueError):
+    """The check breaks a rule (not confirmed, tender unknown...). Nothing was written."""
+
+
+class DocumentCheck(BaseModel):
+    """One recorded check: whether a required piece (art. 29) or clause (art. 30) is present."""
+    id: int | None = None
+    n: int                           # tender number
+    item_id: str                     # catalogue id, e.g. "cahier_des_charges"
+    article: str                     # "29" or "30"
+    kind: DocumentKind               # "piece" or "clause"
+    present: bool
+    note: str | None = None
+    checked_by: str                  # the person who recorded the check
+    checked_at: datetime
+
+
+class DocumentCheckChange(BaseModel):
+    """What a person records about one item of a tender's AO file. The agent prepares; a person decides."""
+    n: int
+    item_id: str
+    article: str
+    kind: DocumentKind
+    present: bool
+    checked_by: str
+    confirmed: bool = False          # must be True (BF18)
+    note: str | None = None
+
+
+class DocumentCheckItem(BaseModel):
+    """One required item from the catalogue and its check status (present / missing / not yet checked)."""
+    item_id: str
+    article: str                     # "29" or "30"
+    kind: DocumentKind
+    label: str                       # localised label from the catalogue
+    present: bool | None             # None when never checked
+    note: str | None = None
+
+
+class TenderFileReport(BaseModel):
+    """The file-check report for one tender. NEVER declares the file complete."""
+    n: int
+    nature: str | None               # "ordinary" | "simplified" | "framework" | None
+    items: list[DocumentCheckItem]   # all required items for this nature, with their check status
+    missing: list[str]               # item_ids of items recorded as absent
+    unchecked: list[str]             # item_ids never checked yet
+    # INVARIANT: missing and unchecked are never empty at the same time as "complete"
+    # This field is intentionally absent: code never declares a file complete.
+
+
+def record_document_check(change: DocumentCheckChange, *, session: SessionRef | None = None,
+                           actor_kind: ActorKind = "user") -> DocumentCheck:
+    """Record one piece or clause check for tender n. Appends a row (nothing is overwritten).
+    Raises DocumentCheckRejected or ReadOnlyStore."""
+    from modules.proc_contracts import service
+    return service.record_document_check(change, session=session, actor_kind=actor_kind)
+
+
+def tender_file_report(n: int, language: str = "fr") -> TenderFileReport:
+    """Read the catalogue requirements for tender n's nature and overlay the recorded checks.
+    Returns ALL required items with their status (present / missing / not yet checked).
+    Never declares the file complete."""
+    from modules.proc_contracts import service
+    return service.tender_file_report(n, language)

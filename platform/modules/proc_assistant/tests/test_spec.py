@@ -17,6 +17,7 @@ TOOL_OF_ROUTE = {
     "at_risk": "lots_at_risk", "tender": "tender_status", "save_tender": "save_tender_options",
     "save_all": "save_all_options", "schedule": "commission_schedule", "what_if": "what_if_evaluation",
     "alerts": "current_alerts", "portfolio": "open_portfolio", "execution_status": "execution_status",
+    "tender_file": "tender_file_check",
 }
 
 
@@ -41,7 +42,7 @@ def test_full_spec_routes_in_order():
 
 def test_the_nine_topics_map_to_routes():
     assert set(TOPICS) == set(TOOL_OF_ROUTE)
-    assert len(TOPICS) == 9
+    assert len(TOPICS) == 10
     assert {r.name for r in build_spec("fr").routes} >= set(TOPICS)
 
 
@@ -67,7 +68,7 @@ def test_no_tool_name_holds_a_forbidden_word():
 
 def test_every_tool_is_confidential_and_read_only():
     tools = build_spec("fr").tools
-    assert len(tools) == 9
+    assert len(tools) == 10
     for tool in tools:
         assert tool.level == "confidential"
         assert tool.effect == "read"

@@ -19,7 +19,7 @@ from modules.proc_conversation.contract import CONVERSATION_ID_PATTERN
 SCHEMA = None  # the module holds no table
 
 BriefingTopic = Literal["at_risk", "tender", "save_tender", "save_all", "schedule", "what_if", "alerts", "portfolio",
-                        "execution_status"]
+                        "execution_status", "tender_file"]
 ReplyLanguage = Literal["fr", "ar", "aeb", "en"]
 
 

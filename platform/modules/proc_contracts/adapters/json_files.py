@@ -69,3 +69,11 @@ class JsonRepository:
     def add_plan_link(self, decision: PlanLinkDecision) -> PlanLinkDecision:
         raise ReadOnlyStore("RASSED_TENDER_SOURCE=json est en lecture seule : "
                             "décider d'un lien avec le plan avec la base (RASSED_TENDER_SOURCE=db)")
+
+    # ---- document file checks: nothing stored without a database (#59) ----
+    def list_document_checks(self, n: int | None = None) -> list["DocumentCheck"]:
+        return []
+
+    def add_document_check(self, check: "DocumentCheck") -> "DocumentCheck":
+        raise ReadOnlyStore("RASSED_TENDER_SOURCE=json est en lecture seule : "
+                            "enregistrer une vérification de dossier nécessite la base (RASSED_TENDER_SOURCE=db)")

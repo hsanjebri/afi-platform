@@ -44,7 +44,7 @@ EXPECTED_RELATIONS: dict[str, set[str]] = {
     "retrieval": {"alembic_version", "chunks"},
     "proc_legal": {"alembic_version", "texts", "versions", "version_languages", "articles"},
     "proc_contracts": {"alembic_version", "tender_lots", "plan_items", "lifecycle_events", "alerts",
-                       "alert_history", "tender_locations", "plan_links"},
+                       "alert_history", "tender_locations", "plan_links", "tender_document_checks"},
     "proc_rules": {"alembic_version", "rule_confirmations"},
     "proc_drafts": {"alembic_version", "drafts", "draft_events"},
     "proc_execution": {"alembic_version", "deliveries"},
