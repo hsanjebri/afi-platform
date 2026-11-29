@@ -1,0 +1,353 @@
+/*
+ * Screens for backends merged without one: payments and delivery on Exécution (#57, #58), the regulatory watch
+ * (#54) and the plan matching (#52). Loaded after the other console sheets; same tokens, same card language.
+ */
+
+/* ---------- Exécution: two more totals, the uncovered flag in the table ---------- */
+.console .workspace .exec-kpis {
+  grid-template-columns: repeat(3, minmax(8.5rem, auto));
+}
+
+.kpi-teal {
+  --kpi-bg: var(--badge-blue-bg);
+  --kpi-fg: var(--badge-blue-fg);
+}
+
+.kpi-green {
+  --kpi-bg: var(--badge-green-bg);
+  --kpi-fg: var(--badge-green-fg);
+}
+
+.exec-uncovered {
+  display: block;
+  margin-block-start: 0.15rem;
+  color: var(--afi-red);
+  font-size: 0.7rem;
+  font-weight: 700;
+}
+
+/* ---------- Exécution: payments and delivery card ---------- */
+.console .workspace .rec {
+  display: grid;
+  gap: 1.1rem;
+  padding: 1.4rem 1.5rem;
+  border: 1px solid #e3e7ec;
+  border-radius: 14px;
+  background: var(--white);
+  scroll-margin-block-start: 6rem;
+}
+
+.rec-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.85rem;
+}
+
+.console .workspace .rec h3 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 1.1rem;
+  font-weight: 800;
+}
+
+.rec-head p {
+  margin: 0.2rem 0 0;
+}
+
+.rec-done {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0.65rem 0.9rem;
+  border-radius: 10px;
+  background: var(--badge-green-bg);
+  color: var(--badge-green-fg);
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+
+.rec-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.5rem;
+}
+
+@media (max-width: 60rem) {
+  .rec-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.rec-col {
+  display: grid;
+  align-content: start;
+  gap: 0.8rem;
+  padding: 1.1rem 1.2rem;
+  border-radius: 12px;
+  background: var(--canvas);
+}
+
+.console .workspace .rec h4 {
+  margin: 0;
+  color: var(--afi-navy);
+  font-size: 0.92rem;
+  font-weight: 800;
+}
+
+.rec-meter {
+  height: 8px;
+  border-radius: 8px;
+  background: #dfe5ec;
+  overflow: hidden;
+}
+
+.rec-meter span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--afi-navy);
+}
+
+.rec-figures {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.6rem;
+  margin: 0;
+}
+
+.rec-figures div {
+  padding: 0.6rem 0.75rem;
+  border-radius: 10px;
+  background: var(--white);
+}
+
+.rec-figures dt {
+  color: var(--ink-soft);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+.rec-figures dd {
+  margin: 0.15rem 0 0;
+  color: var(--ink);
+  font-size: 1rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.rec-figures .is-short dd {
+  color: var(--afi-red);
+}
+
+.rec-source {
+  display: inline-block;
+  margin-inline-start: 0.4rem;
+  padding: 0.1rem 0.45rem;
+  border-radius: 999px;
+  background: var(--badge-navy-bg);
+  color: var(--badge-navy-fg);
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+
+.rec-warn {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0.65rem 0.85rem;
+  border-radius: 10px;
+  background: var(--badge-red-bg);
+  color: var(--badge-red-fg);
+  font-size: 0.8rem;
+  line-height: 1.5;
+}
+
+.rec-warn .console-icon {
+  flex: none;
+  margin-block-start: 0.1rem;
+}
+
+.rec-table {
+  width: 100%;
+  border-collapse: collapse;
+  background: var(--white);
+  border-radius: 10px;
+  overflow: hidden;
+  font-size: 0.84rem;
+}
+
+.rec-table th {
+  padding: 0.5rem 0.75rem;
+  color: var(--ink-soft);
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-align: start;
+  border-block-end: 1px solid #e3e7ec;
+}
+
+.rec-table td {
+  padding: 0.5rem 0.75rem;
+  border-block-end: 1px solid #f0f2f5;
+}
+
+.rec-table tr:last-child td {
+  border-block-end: 0;
+}
+
+.rec-table .num {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
+/* the delivery form: open button, fields, review, confirm */
+.console .workspace :is(.rec-open, .rec-primary, .rec-secondary) {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: 0.45rem;
+  min-height: 2.6rem;
+  padding: 0 1.1rem;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 0.86rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.console .workspace :is(.rec-open, .rec-primary) {
+  border: 0;
+  background: var(--afi-navy);
+  color: var(--white);
+}
+
+.console .workspace .rec-secondary {
+  border: 1px solid var(--afi-navy);
+  background: var(--white);
+  color: var(--afi-navy);
+}
+
+.console .workspace :is(.rec-primary, .rec-secondary):disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.console .workspace .rec-link {
+  min-height: 2.6rem;
+  padding: 0 0.6rem;
+  border: 0;
+  background: none;
+  color: var(--ink-soft);
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.rec-form,
+.rec-letter {
+  display: grid;
+  gap: 0.7rem;
+}
+
+.rec-fields {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.rec-fields label {
+  margin-block-start: 0.35rem;
+  color: var(--ink);
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.console .workspace .rec-fields :is(input, textarea) {
+  min-height: 2.6rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid #dfe3e8;
+  border-radius: 6px;
+  background: var(--white);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.88rem;
+}
+
+.console .workspace .rec-fields :is(input, textarea):focus-visible {
+  outline: 2px solid var(--afi-light-blue);
+  outline-offset: 1px;
+  border-color: var(--afi-navy);
+}
+
+.rec-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.rec-confirm {
+  display: grid;
+  gap: 0.6rem;
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--afi-navy);
+  border-radius: 10px;
+  background: var(--white);
+}
+
+.rec-confirm p {
+  margin: 0;
+  color: var(--ink);
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
+.rec-confirm .rec-confirm-note {
+  color: var(--ink-soft);
+  font-weight: 500;
+}
+
+.rec-explain {
+  color: var(--ink-faint);
+  font-size: 0.76rem;
+  line-height: 1.5;
+}
+
+.rec-confirm .rec-explain {
+  font-weight: 500;
+}
+
+.rec-error {
+  margin: 0;
+  color: var(--afi-red);
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.rec-history summary {
+  color: var(--afi-navy);
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.rec-history ol {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0.5rem 0 0;
+  padding-inline-start: 1.2rem;
+  color: var(--ink-soft);
+  font-size: 0.8rem;
+}
+
+.rec-note {
+  color: var(--ink-faint);
+}
+
+.rec-letter-title {
+  margin-block-start: 0.5rem !important;
+  padding-block-start: 0.9rem;
+  border-block-start: 1px solid #dfe5ec;
+}

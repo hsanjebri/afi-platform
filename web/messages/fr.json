@@ -882,7 +882,61 @@
     "hintFinancial": "Facultatif : part du marché déjà payée",
     "examplesTitle": "Essayer un exemple",
     "example": "{p} % réalisé, {t} % du délai",
-    "exampleFin": "{p} % réalisé, {t} % du délai, {f} % payé"
+    "exampleFin": "{p} % réalisé, {t} % du délai, {f} % payé",
+    "records": {
+      "title": "Paiements et livraison : {ref}",
+      "lede": "Ce qui a été payé au titulaire, ce qui reste à payer, et la date de livraison réelle. Les montants sont calculés par la plateforme.",
+      "done": "Livraison enregistrée. La pénalité a été recalculée.",
+      "paymentsTitle": "Paiements",
+      "amount": "Montant du marché (HT)",
+      "paid": "Déjà payé",
+      "remaining": "Reste à payer",
+      "penalty": "Pénalité calculée",
+      "remainingKpi": "Reste à payer",
+      "uncoveredKpi": "Pénalités non couvertes",
+      "uncoveredShort": "dont {amount} non couverts",
+      "uncoveredLong": "{amount} de pénalité dépassent ce qui reste à payer : ce montant ne peut pas être retenu sur les paiements. La suite est à décider par l'AFI.",
+      "noPayments": "Aucun paiement enregistré pour ce marché.",
+      "paidOn": "Date",
+      "paymentAmount": "Montant (HT)",
+      "deliveryTitle": "Livraison",
+      "due": "Fin contractuelle",
+      "delivered": "Livraison réelle",
+      "notDelivered": "pas encore livrée",
+      "source": {
+        "sample": "donnée d'exemple",
+        "recorded": "saisie"
+      },
+      "recordDelivery": "Enregistrer la date de livraison",
+      "deliveredLabel": "Date de livraison réelle",
+      "noteLabel": "Note (facultative)",
+      "notePlaceholder": "Par exemple : procès-verbal de réception du …",
+      "review": "Vérifier",
+      "cancel": "Annuler",
+      "confirmTitle": "Confirmer la livraison",
+      "confirmText": "Enregistrer la livraison du marché {ref} le {date} ?",
+      "confirmExplain": "La plateforme recalcule la pénalité à partir de cette date. L'enregistrement est conservé avec votre nom ; rien n'est envoyé.",
+      "confirm": "Confirmer et enregistrer",
+      "saving": "Enregistrement…",
+      "back": "Modifier",
+      "cannotRecord": "Le service des marchés ou le service technique enregistre la date de livraison.",
+      "history": "Historique des saisies ({n})",
+      "letterTitle": "Courrier de pénalités",
+      "prepareLetter": "Préparer le courrier de pénalités",
+      "preparing": "Préparation…",
+      "letterExplain": "Un projet à valider est créé dans Projets. Rien n'est envoyé ni retenu.",
+      "noPenalty": "Pas de pénalité à ce jour : pas de courrier à préparer.",
+      "cannotLetter": "Le service des marchés, le secrétariat des commissions ou la Direction générale prépare ce courrier.",
+      "errors": {
+        "contract": "Marché introuvable dans les données d'exemple.",
+        "date": "La date n'est pas valide.",
+        "future": "La date de livraison ne peut pas être dans le futur.",
+        "rejected": "La plateforme a refusé cette saisie. Vérifiez la date.",
+        "forbidden": "Votre profil ne permet pas cette action.",
+        "notFound": "Ce marché n'existe pas.",
+        "unavailable": "La plateforme ne répond pas. Réessayez dans un instant."
+      }
+    }
   },
   "drafts": {
     "title": "Projets à valider",
@@ -1005,7 +1059,10 @@
       "subject": "Objet du courrier",
       "extra_paragraph": "Paragraphe ajouté",
       "supplier": "Fournisseur",
-      "observations": "Observations"
+      "observations": "Observations",
+      "paid": "Déjà payé",
+      "remaining_to_pay": "Reste à payer",
+      "beyond_remaining": "Non couvert par les paiements"
     }
   },
   "briefing": {
