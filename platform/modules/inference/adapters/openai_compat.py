@@ -120,6 +120,8 @@ def _parse_logprobs(choice: dict[str, Any]) -> list[dict[str, float]] | None:
 
 
 class OpenAICompatAdapter:
+    supports_abort = True  # the HTTP client watches `budget.abort` and ends the call with `preempted`
+
     def __init__(self, provider: str, base_url: str | None, http: HttpClient,
                  api_key: SecretStr | str | None = None, *, require_key: bool):
         self._provider = provider

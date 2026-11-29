@@ -108,3 +108,24 @@ def test_fake_opens_no_socket(monkeypatch):
     list(fake.chat_stream(_call(), _budget(), stream_deadline=0.0))
     fake.embed(EmbedCall(model_name="e", texts=["a"], dimensions=3, priority="live"), _budget())
     json.dumps(fake.calls[0][0])
+
+
+def test_call_with_abort_set_is_preempted_and_unset_abort_is_ignored():
+    import threading
+
+    from modules.inference.adapters.base import Budget, ChatCall, ChatMessage, ProviderError
+    from modules.inference.adapters.fake import FakeAdapter
+
+    call = ChatCall(model_name="m", messages=[ChatMessage(role="user", content="x")], max_tokens=5,
+                    temperature=0.0, priority="background")
+    abort = threading.Event()
+    adapter = FakeAdapter()
+    assert adapter.chat(call, Budget(1, 1, 10**12, abort)).text.startswith("fake-")
+    abort.set()
+    try:
+        adapter.chat(call, Budget(1, 1, 10**12, abort))
+    except ProviderError as exc:
+        assert exc.kind == "preempted"
+    else:
+        raise AssertionError("expected preempted")
+    assert FakeAdapter.supports_abort is True

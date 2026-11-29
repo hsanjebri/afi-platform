@@ -409,3 +409,40 @@ def test_default_post_reads_no_extra_headers(serve):
     server = serve(Respond(200, [(COST_HEADER, "0.034"), ("Retry-After", "7")], b"ok"))
     with post(server) as response:
         assert response.header(COST_HEADER) is None and response.header("retry-after") is None
+
+
+def test_abort_closes_socket_preempted(serve, monkeypatch):
+    """A set `Budget.abort` ends a call waiting on a silent server as `preempted`, well before its deadline,
+    and the socket is closed."""
+    closed: list[bool] = []
+    real_close = http_client._Connection.close
+    monkeypatch.setattr(http_client._Connection, "close",
+                        lambda self: (closed.append(True), real_close(self))[1])
+    abort = threading.Event()
+    threading.Timer(0.15, abort.set).start()
+    started = time.monotonic()
+    with pytest.raises(ProviderError) as info:
+        client().post(serve(Hang()).url + "/v1/chat", {}, b"{}",
+                      Budget(connect_s=30, read_s=30, deadline=time.monotonic() + 30, abort=abort),
+                      require_local=False)
+    assert info.value.kind == "preempted" and not info.value.retryable
+    assert 0.14 <= time.monotonic() - started < 2.0
+    assert closed
+
+
+def test_abort_already_set_opens_no_socket(serve, sockets_created):
+    abort = threading.Event()
+    abort.set()
+    with pytest.raises(ProviderError) as info:
+        client().post(serve(Hang()).url + "/v1/chat", {}, b"{}",
+                      Budget(connect_s=1, read_s=1, deadline=time.monotonic() + 5, abort=abort),
+                      require_local=False)
+    assert info.value.kind == "preempted" and sockets_created == []
+
+
+def test_abort_never_set_changes_nothing(serve):
+    abort = threading.Event()
+    with client().post(serve(Respond(200, body=b"fine")).url + "/v1/chat", {}, b"{}",
+                       Budget(connect_s=1, read_s=1, deadline=time.monotonic() + 5, abort=abort),
+                       require_local=False) as response:
+        assert response.read(100) == b"fine"
