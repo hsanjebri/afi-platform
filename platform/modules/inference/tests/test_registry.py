@@ -103,6 +103,42 @@ def test_refuses_unknown_field(tmp_path):
         _load(tmp_path, [http_model("m1")], [{**TASK, "base_url": "http://x"}], allow_fake=False)
 
 
+def _threshold(**over):
+    from modules.inference.tests.test_thresholds import block
+    return {"proc.pick": block(**over)}
+
+
+DECIDE = {"task": "proc.pick", "operation": "decide", "priority": "live", "model": "m1"}
+
+
+def test_threshold_on_generate_task_refused(tmp_path):
+    with pytest.raises(RegistryError, match="only a decide task"):
+        _load(tmp_path, [fake_model("m1")], [{**DECIDE, "operation": "generate"}], thresholds=_threshold())
+
+
+def test_threshold_unknown_task_refused(tmp_path):
+    with pytest.raises(RegistryError, match="unknown task"):
+        _load(tmp_path, [fake_model("m1")], [DECIDE], thresholds={"proc.ghost": _threshold()["proc.pick"]})
+
+
+def test_threshold_unknown_model_refused(tmp_path):
+    with pytest.raises(RegistryError, match="not in the task's chain"):
+        _load(tmp_path, [fake_model("m1"), fake_model("m2")], [DECIDE], thresholds=_threshold(model="m2"))
+    with pytest.raises(RegistryError, match="not in the task's chain"):
+        _load(tmp_path, [fake_model("m1")], [DECIDE], thresholds=_threshold(model="ghost"))
+
+
+def test_threshold_disabled_model_refused(tmp_path):
+    with pytest.raises(RegistryError, match="is disabled"):
+        _load(tmp_path, [fake_model("m1", enabled=False)], [DECIDE], thresholds=_threshold())
+
+
+def test_threshold_model_without_decide_mode_refused(tmp_path):
+    # the decide task's own chain check refuses it first: a threshold can never point at such a model
+    with pytest.raises(RegistryError, match="has no decide_mode"):
+        _load(tmp_path, [fake_model("m1", decide_mode=None)], [DECIDE], thresholds=_threshold())
+
+
 def test_error_never_echoes_the_offending_value(tmp_path):
     with pytest.raises(RegistryError) as err:
         _load(tmp_path, [http_model("m1", price_in_per_mtok="sk-fake-secret-value")], [TASK], allow_fake=False)

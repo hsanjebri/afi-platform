@@ -120,11 +120,58 @@ def test_record_only_never_adopts_but_records(monkeypatch):
         assert result.decided_by == "code" and result.language == "fr" and result.low_confidence
 
 
+def _effective_value() -> float:
+    """The acceptance value in force: the registry's when one is applicable, else the provisional constant."""
+    found = inference.applicable_threshold(detection.probe_decide_request())
+    return found.value if found is not None else detection.MODEL_ACCEPT_AT
+
+
 def test_probability_exactly_at_accept_threshold_is_considered(monkeypatch):
-    at = _run(monkeypatch, NO_EVIDENCE, "de", 0.5, "unguarded")
+    value = _effective_value()
+    at = _run(monkeypatch, NO_EVIDENCE, "de", value, "unguarded")
     assert at.model_status == "used" and at.language == "de"
-    below = _run(monkeypatch, NO_EVIDENCE, "de", 0.4999, "unguarded")
+    below = _run(monkeypatch, NO_EVIDENCE, "de", value - 1e-4, "unguarded")
     assert below.model_status == "rejected" and below.model_choice == "de" and below.language == "fr"
+
+
+def _registry_says(monkeypatch, value, *, applicable=True):
+    """Stands in for inference's `applicable_threshold`: its own tests cover when a block applies."""
+    block = inference.DecisionThreshold(value=value, model="ollama.chat", model_fingerprint="a" * 64,
+                                        request_fingerprint="b" * 64, basis="measured", report="r-1", accepted=12)
+    monkeypatch.setattr(inference, "applicable_threshold", lambda request, decision=None: block if applicable else None)
+
+
+def test_registry_threshold_070_rejects_065(monkeypatch):
+    _registry_says(monkeypatch, 0.7)
+    result = _run(monkeypatch, NO_EVIDENCE, "de", 0.65, "unguarded")  # 0.65 passes the old 0.5, not the measured 0.7
+    assert result.model_status == "rejected" and result.model_choice == "de" and result.language == "fr"
+
+
+def test_registry_threshold_070_accepts_070(monkeypatch):
+    _registry_says(monkeypatch, 0.7)
+    result = _run(monkeypatch, NO_EVIDENCE, "de", 0.7, "unguarded")
+    assert result.model_status == "used" and result.language == "de"
+    assert _run(monkeypatch, NO_EVIDENCE, "de", 0.7 - 1e-4, "unguarded").model_status == "rejected"
+
+
+def test_low_registry_threshold_is_followed_below_the_constant(monkeypatch):
+    _registry_says(monkeypatch, 0.3)
+    assert _run(monkeypatch, NO_EVIDENCE, "de", 0.4, "unguarded").model_status == "used"
+
+
+def test_no_applicable_threshold_uses_constant(monkeypatch):
+    _registry_says(monkeypatch, 0.7, applicable=False)  # a simulated or stale block is never handed over
+    assert _run(monkeypatch, NO_EVIDENCE, "de", detection.MODEL_ACCEPT_AT, "unguarded").model_status == "used"
+    assert _run(monkeypatch, NO_EVIDENCE, "de", 0.65, "unguarded").model_status == "used"
+    assert _run(monkeypatch, NO_EVIDENCE, "de", detection.MODEL_ACCEPT_AT - 1e-4, "unguarded").model_status == "rejected"
+
+
+def test_a_failing_threshold_lookup_falls_back_to_the_constant(monkeypatch):
+    def broken(request, decision=None):
+        raise RuntimeError("registry unavailable")
+
+    monkeypatch.setattr(inference, "applicable_threshold", broken)
+    assert _run(monkeypatch, NO_EVIDENCE, "de", 0.5, "unguarded").model_status == "used"
 
 
 def test_overruled_takes_precedence_over_not_trusted(monkeypatch):

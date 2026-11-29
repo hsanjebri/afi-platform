@@ -156,3 +156,21 @@ tasks:
   - {task: dalila.concept_decide, operation: decide, priority: live, model: ollama.chat, fallbacks: []}
   # off until a person enables a vision model above (every model of the chain is disabled)
   - {task: ocr.read_page, operation: read_image, priority: background, model: lunaroute.vision, fallbacks: [ollama.vision], max_attempts: 1}
+# Confidence thresholds of the decide tasks (#24), derived by code from benchmark reports. A block is applied
+# by a consumer only when basis is `measured` and both fingerprints still match; otherwise the consumer keeps
+# its own provisional constant. The blocks below are « simulé »: placeholders at the provisional value, never
+# applied. An operator replaces each with the block printed by `python -m app.evaluation.decide_benchmark
+# --live` (see eval/README.md); a model, prompt or option change makes the fingerprints stale on purpose.
+thresholds:
+  language.detect:
+    {value: 0.5, model: lunaroute.chat, model_fingerprint: 56f35ec4d209e48c5aaedc7d397d02f38bf48b3e0ce4508809839aa93d8f1bd0,
+     request_fingerprint: 15b09e3db2125ce713da08f7d02cee486e4890452d0f1019f08e633d2cfa4182,
+     basis: simulated, report: "simulated:not-run", accepted: 10}
+  dalila.concept_decide:
+    {value: 0.5, model: ollama.chat, model_fingerprint: 2fc3a08d5da632256696829288efe6c598b8dd7c76e1f5af974371b131ccfed9,
+     request_fingerprint: 76f5eefa618f8472c128e41eac42e28fba324ff005f6c8f161bde4e4256fd259,
+     basis: simulated, report: "simulated:not-run", accepted: 10}
+  proc.briefing_route:
+    {value: 0.5, model: ollama.chat, model_fingerprint: 2fc3a08d5da632256696829288efe6c598b8dd7c76e1f5af974371b131ccfed9,
+     request_fingerprint: 134d18dc59f1eb53a03d456680ffcad16f9d1f942a71eae30b9548c4f976985b,
+     basis: simulated, report: "simulated:not-run", accepted: 10}
