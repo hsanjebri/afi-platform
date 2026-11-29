@@ -60,7 +60,7 @@ def all_cells(dash: DalilaDashboard):
     """Every released cell of the payload, whatever the view."""
     un = dash.unmet_demand
     return [*un.daily_total, *un.by_zone, *un.by_governorate, *un.by_area_band, *un.by_outcome,
-            *dash.sector_trends.cells, *dash.unanswered.by_outcome]
+            *dash.sector_trends.cells, *dash.governorate_trends.cells, *dash.unanswered.by_outcome]
 
 
 def days(n: int, start: date = D1) -> list[date]:

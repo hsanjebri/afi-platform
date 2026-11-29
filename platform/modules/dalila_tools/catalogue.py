@@ -39,7 +39,10 @@ _LABELS_WITHOUT_REPO_FORMAT = ("internal", "contractual")
 # test them until a written mapping is cited and this guard is lifted (a conscious change, with its own issue).
 _FIELDS_NEEDING_AFI_MAPPING = ("zone.regional_development", "zone.zone_type")
 _TEXT_ID_RE = re.compile(TEXT_ID_PATTERN)
-_SECTOR_SLUG_RE = re.compile(r"[a-z][a-z0-9_]*")
+_SECTOR_SLUG_RE = re.compile(r"[a-z][a-z0-9_]{0,31}")
+# Codes the conversation and the dashboard use for "none of the listed sectors" and "sector not asked".
+_RESERVED_SECTORS = ("other", "not_asked")
+_LABEL_MAX = 60
 Kind = Literal["incentive", "qualification"]
 
 # field -> value type
@@ -94,10 +97,25 @@ def _normalise(condition: Condition) -> Condition:
     return Condition(field=field, op=op, value=value)
 
 
+class SectorLabels(_Model):
+    fr: str
+    ar: str
+
+    @field_validator("fr", "ar")
+    @classmethod
+    def _label_well_formed(cls, value: str) -> str:
+        value = value.strip()
+        if not 1 <= len(value) <= _LABEL_MAX:
+            raise ValueError(f"a sector label is 1 to {_LABEL_MAX} characters once stripped")
+        return value
+
+
 class Catalogue(_Model):
     status: str
     # The closed sector vocabulary: slugs written by a person from the sector list of the cited text, in file order.
     sectors: list[str] = []
+    # The French and Arabic label of every sector slug, written by the same person; shown as buttons by the conversation.
+    sector_labels: dict[str, SectorLabels] = {}
     # The unit of every amount written in a condition; required as soon as a condition tests the investment amount.
     amount_unit: Literal["TND"] | None = None
     entries: list[CatalogueEntry] = []
@@ -113,11 +131,21 @@ class Catalogue(_Model):
     @classmethod
     def _sectors_well_formed(cls, value: list[str]) -> list[str]:
         if any(_SECTOR_SLUG_RE.fullmatch(slug) is None for slug in value):
-            raise ValueError("each sector must be a slug of lowercase ASCII letters, digits and underscores, "
-                             "starting with a letter")
+            raise ValueError("each sector must be a slug of at most 32 lowercase ASCII letters, digits and "
+                             "underscores, starting with a letter")
         if len(set(value)) != len(value):
             raise ValueError("sectors must be unique")
         return value
+
+    @model_validator(mode="after")
+    def _sector_labels_match(self):
+        if any(slug in _RESERVED_SECTORS for slug in self.sectors):
+            raise ValueError(f"sectors: {' and '.join(_RESERVED_SECTORS)} are reserved slugs")
+        if any(slug not in self.sector_labels for slug in self.sectors):
+            raise ValueError("sector_labels: every sector needs a French and an Arabic label")
+        if any(slug not in self.sectors for slug in self.sector_labels):
+            raise ValueError("sector_labels: a label is given for a slug that is not in sectors")
+        return self
 
     @model_validator(mode="before")
     @classmethod

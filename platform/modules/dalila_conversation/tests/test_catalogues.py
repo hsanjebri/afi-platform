@@ -12,7 +12,7 @@ CATALOGUES = {**{f"DALILA_TEXTS.{k}": v for k, v in DALILA_TEXTS.items()},
 
 
 def test_the_catalogues_hold_fifteen_keys_and_a_question():
-    assert (len(DALILA_TEXTS), len(TEXTS), len(RANK_QUESTION)) == (6, 9, 5)
+    assert (len(DALILA_TEXTS), len(TEXTS), len(RANK_QUESTION)) == (6, 10, 5)
 
 
 @pytest.mark.parametrize("name", sorted(CATALOGUES))

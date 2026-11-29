@@ -548,10 +548,25 @@ class UnmetDemand(BaseModel):
     by_outcome: list[DalilaCell]
 
 
+class SectorLabel(BaseModel):
+    code: str
+    label_fr: str
+    label_ar: str
+
+
 class SectorTrends(BaseModel):
-    """The sector is not collected from visitors: the trend is by governorate until a product decision adds it."""
+    """Searches per sector code and day. R4: every cell has at least MIN_SESSIONS distinct sessions. R5: a day's cells
+    are the whole partition of that day's searches and appear only on a day where nothing is withheld in any other
+    Dalila view; otherwise the day has no sector cell. No total and no `all` cell; `n_sessions` is never summed.
+    `other` and `not_asked` are reserved codes labelled by the screen; `labels` are the current catalogue's."""
+    basis: Literal["sector"] = "sector"
+    sector_captured: bool = False
+    labels: list[SectorLabel] = []
+    cells: list[DalilaCell]
+
+
+class GovernorateTrends(BaseModel):
     basis: Literal["governorate"] = "governorate"
-    sector_captured: Literal[False] = False
     cells: list[DalilaCell]
 
 
@@ -574,6 +589,7 @@ class DalilaDashboard(BaseModel):
     demand_supply: DemandSupply
     unmet_demand: UnmetDemand
     sector_trends: SectorTrends
+    governorate_trends: GovernorateTrends = Field(default_factory=lambda: GovernorateTrends(cells=[]))
     unanswered: Unanswered
 
 
