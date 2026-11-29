@@ -1,13 +1,18 @@
-"""insights HTTP adapter: the Rassed dashboard, one typed route.
+"""insights HTTP adapter: the Rassed dashboard, its phase 2 charts and the Dalila dashboard, one typed route each.
 
 Roles are enforced by the API's permission table (app.access); the route reads the signed-in user from
 request.state.user only to decide whether risk figures may be served (RISK_READERS).
 """
+from datetime import date
+
 from fastapi import APIRouter, HTTPException, Query, Request
 
+from modules.dalila_tools.contract import DataChanged, DataNotImported
 from modules.identity.contract import has_any_role
 from modules.insights import contract
-from modules.insights.contract import RISK_READERS, DashboardFilters, RassedDashboard
+from modules.insights.contract import (
+    RISK_READERS, DalilaDashboard, DashboardFilters, InsightsUnavailable, PhaseTwoCharts, RassedDashboard,
+)
 
 router = APIRouter(tags=["insights"])
 
@@ -30,5 +35,41 @@ def get_rassed_dashboard(
     filters = DashboardFilters(start=start, end=end, zone=zone, procedure=procedure, directorate=directorate)
     try:
         return contract.rassed_dashboard(filters, include_risk=has_any_role(user, RISK_READERS))
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+
+
+@router.get("/dashboard/dalila", response_model=DalilaDashboard)
+def get_dalila_dashboard(
+    start: date | None = Query(None), end: date | None = Query(None),
+) -> DalilaDashboard:
+    """The four Dalila views over released summary cells only. Default window: 30 days ending yesterday (Tunis)."""
+    try:
+        start, end = contract.resolve_dalila_window(start, end)
+        return contract.dalila_dashboard(start, end)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    except InsightsUnavailable:
+        raise HTTPException(503, {"reason": "summaries_unavailable"}) from None
+    except DataNotImported:      # no supply to compare with: the screen is refused, never shown with invented zeros
+        raise HTTPException(503, {"reason": "data_not_imported"}) from None
+    except DataChanged:
+        raise HTTPException(503, {"reason": "data_changed"}) from None
+@router.get("/dashboard/rassed/phase-two", response_model=PhaseTwoCharts)
+def get_rassed_phase_two(
+    request: Request,
+    start: str | None = Query(None, max_length=_MAX),
+    end: str | None = Query(None, max_length=_MAX),
+    zone: str | None = Query(None, max_length=_MAX),
+    procedure: str | None = Query(None, max_length=_MAX),
+    directorate: str | None = Query(None, max_length=_MAX),
+) -> PhaseTwoCharts:
+    """The phase 2 charts on their own route: committee load runs a solver, so phase 1 never waits for it."""
+    user = getattr(request.state, "user", None)
+    if user is None:
+        raise HTTPException(401, "Session requise.")
+    filters = DashboardFilters(start=start, end=end, zone=zone, procedure=procedure, directorate=directorate)
+    try:
+        return contract.rassed_phase_two(filters, include_risk=has_any_role(user, RISK_READERS))
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
