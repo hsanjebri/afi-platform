@@ -147,6 +147,14 @@ Rules this plan guarantees, each with the test that fails if it is broken:
       separators. It normalizes each run under both decimal-separator readings, and compares the result with
       the forbidden set. That set is held as normalized `Decimal`s, so `9000`, `9000.00` and `9 000,000` match
       alike.
+    - *The forbidden set holds non-zero values only*, in every test. Zero penalties exist for on-time
+      contracts, and zero is a legitimate count everywhere.
+    - *Numeric leaves.* A "numeric leaf" is a JSON number, or a string that parses fully as a `Decimal`.
+    - *Integer leaves outside `penalties`* (zone, committee and budget counts) are not compared. This is safe
+      for two reasons:
+      - Pydantic serializes every `Decimal` field as a string. The test asserts this as a precondition on
+        `budget.committed_total`, so a money field cannot hide as a JSON integer without failing that check.
+      - Under `penalties`, the allowlist governs every numeric leaf.
   - **Tests:**
     - `app/tests/test_phase_two_confidentiality.py`: `::test_no_money_key_for_any_role`,
       `::test_penalty_numbers_are_only_allowlisted_shares_and_counts`,
@@ -158,14 +166,35 @@ Rules this plan guarantees, each with the test that fails if it is broken:
 - **R2 No model on these paths.** Building the phase 2 response and the weekly brief makes no inference call.
   - The existing `except Exception` blocks would swallow a raising stub (`dashboard_phase2.py:78`,
     `synthesis.py:115`). So the tests use a **recording spy**, not a stub that raises.
-  - The spy replaces every public function defined in `modules.inference.contract` (and in
-    `modules.inference.service`, if it exists) with one that appends to a list and then raises. Each test
-    asserts that the list is **empty**, whatever the response.
-  - A static companion test parses with `ast` every `.py` under `modules/insights`, `modules/proc_drafts` and
-    `modules/proc_execution`, tests excluded. It asserts that none imports `modules.inference`, `modules.agent`
-    or `modules.proc_assistant`. This catches a by-name import that the spy would miss.
-  - Tests: `test_phase_two_confidentiality.py::test_phase_two_never_calls_a_model`,
-    `::test_phase_two_modules_do_not_import_a_model_path`, `test_weekly_brief.py::test_brief_never_calls_a_model`.
+  - **The spy runs against the real builders.** The model-call tests do not use the test doubles. They run:
+    - the real `synthesis.build_fields`;
+    - the real `insights.rassed_phase_two`;
+    - the real `proc_or.schedule` (CP-SAT) and the real `proc_or` risk batch;
+    - the real `proc_execution` and `proc_rules` calculations.
+
+    They read the platform conftest's synthetic dataset. The only patches are the memory draft store and a
+    lowered solver time limit (`insights.dashboard_phase2.OR_SETTINGS`, `synthesis.OR_SETTINGS`).
+    `include_risk=True`, so the scheduler really runs.
+  - **The spy catches by-name imports.**
+    - The spy records the original public functions of `modules.inference.contract` (and of
+      `modules.inference.service`, if it exists).
+    - It then walks `sys.modules` and replaces every module attribute that `is` one of those originals with a
+      recorder. So a `from modules.inference.contract import generate` made at import time is caught as well.
+    - The recorder appends to a list and raises. Each test asserts that the list is **empty**, whatever the
+      response.
+  - **A static check covers the code on the path.** It parses with `ast` every non-test `.py` under
+    `modules/proc_or`, `modules/proc_execution`, `modules/proc_drafts` and `modules/proc_rules`, plus
+    `modules/insights/dashboard_phase2.py` and `modules/insights/contract.py`. It asserts that none of them
+    directly imports `modules.inference`, `modules.agent`, `modules.proc_assistant`, `modules.retrieval`,
+    `modules.voice` or `modules.language`, including imports inside function bodies.
+    - Every `ast` node is walked.
+    - It does not ban transitive imports, because those exist and are not called on this path:
+      `insights/contract.py:16` imports `dalila_conversation` constants, and `proc_rules/citations.py:13`
+      imports `proc_legal`, which imports `retrieval`. The runtime spy covers calls through them.
+  - Tests:
+    - `test_phase_two_confidentiality.py::test_phase_two_with_real_builders_never_calls_a_model`;
+    - `::test_path_modules_do_not_import_a_model_module`;
+    - `test_weekly_brief.py::test_brief_with_real_builders_never_calls_a_model`.
 - **R3 Shares, computed once.**
   - `*_pct = (amount / contract value × 100)`, quantized to 0.01 with `ROUND_HALF_UP`, from the `proc_rules`
     figures carried by `PenaltyLine`.
@@ -408,7 +437,13 @@ names do not catch renamed fields; the allowlist and the string scan do.
       them.
   - `::test_building_the_brief_logs_no_money`: `caplog` at DEBUG, with the same scan over every message and
     arg.
-  - `::test_brief_never_calls_a_model`: the R2 recording spy; its list is empty.
+  - `::test_brief_with_real_builders_never_calls_a_model`:
+    - no `World` doubles: the real `synthesis.build_fields`, the real `rassed_phase_two` and the real
+      `proc_or` schedule and risk batch run over the conftest synthetic dataset;
+    - the only patches are the memory store, the lowered `OR_SETTINGS` time limits and a fixed `now`;
+    - the R2 `sys.modules`-wide recording spy is installed, and its list must be empty;
+    - the test also asserts that `committee_load_status` was `computed` or `unavailable` after a real solve, not
+      `restricted`, so the scheduler really ran.
   - `test_weekly_brief_job.py::test_job_creates_a_pending_draft`: pinned to a fixed Monday.
 - **Done when:** `pytest modules/proc_drafts/tests app/tests/test_weekly_brief_job.py -q -k "not store_sql"`
   green, then `test_store_sql.py` against `afi_issue255`, then `lint-imports` green.
@@ -470,13 +505,17 @@ names do not catch renamed fields; the allowlist and the string scan do.
   - U10 (the route test no longer asserts money).
 - **Files:**
   - `platform/modules/insights/contract.py`, `platform/modules/insights/dashboard_phase2.py`
-  - `platform/modules/insights/tests/test_dashboard_penalty_exposure.py`
+  - `platform/modules/insights/tests/test_dashboard_penalty_exposure.py`,
+    `platform/modules/insights/tests/test_dashboard_phase_two.py`
   - `platform/app/tests/test_phase_two_confidentiality.py` (new)
 - **Change:**
   - Delete `PenaltyBar.penalty`, `uncapped`, `cap` and `PenaltyExposureChart.total`, and the code that fills
     them. The budget models are unchanged.
-  - Remove the insights test assertions on the deleted fields. `test_dashboard_phase_two.py` needs no change:
-    U3 does not touch it, and it asserts no penalty money (verify, and stop to report if it does).
+  - Remove the insights test assertions on the deleted fields.
+  - `test_dashboard_phase_two.py:50` asserts `charts.penalties.total == exposure.total`. Replace it with
+    `contracts == exposure.contracts` and `late_contracts == exposure.late_contracts`, keep the
+    `capped_contracts` and bar-order assertions, and grep the file for any other deleted field.
+  - No other unit touches this file.
   - The new test file extends the phase 1 `CONFIDENTIAL_KEYS` check to the phase 2 response:
     - it declares `CONFIDENTIAL_KEYS` (the phase 1 set) plus `PER_CONTRACT_MONEY_KEYS`;
     - it holds its own key walker, numeric-leaf allowlist walker and string-scanning number extractor, as
@@ -492,14 +531,24 @@ names do not catch renamed fields; the allowlist and the string scan do.
   - `test_no_contract_money_in_any_value_or_string`:
     - under `penalties`: no contract value, payment, penalty, uncapped penalty or cap, as a non-allowlisted
       value or inside any string;
-    - everywhere else: no per-contract penalty, uncapped penalty or cap;
-    - forbidden values come from `proc_execution.contract.penalty_lines` and `list_contracts` at test time.
+    - everywhere else: no per-contract penalty, uncapped penalty or cap, among string leaves (including
+      Decimal strings) and embedded numbers; integer count leaves are skipped, per R1;
+    - forbidden values are the **non-zero** figures from `proc_execution.contract.penalty_lines` and
+      `list_contracts` at test time;
+    - regression case: a compliant response whose penalty lines include zero penalties, and whose zone counts
+      include 0, passes.
   - `test_walkers_flag_planted_money`: the self-tests from R1.
   - `test_building_phase_two_logs_no_money`: `caplog` at DEBUG on the root logger during the request, with the
     string scan over every record's message and args. It forbids contract values, payments, penalties,
     uncapped penalties, caps and the response's budget totals.
-  - `test_phase_two_never_calls_a_model`: the R2 recording spy; the list is empty after the request.
-  - `test_phase_two_modules_do_not_import_a_model_path`: the R2 `ast` check.
+  - `test_phase_two_with_real_builders_never_calls_a_model`:
+    - GET the route as `director_general` (so `include_risk` is true), with neither `tenders.list_tenders` nor
+      `proc_or.schedule` patched: the real scheduler runs over the conftest synthetic dataset, with the lowered
+      `OR_SETTINGS`;
+    - the `sys.modules`-wide recording spy must record nothing;
+    - `committee_load_status` must not be `restricted`.
+  - `test_path_modules_do_not_import_a_model_module`: the R2 `ast` check, which covers `proc_or`,
+    `proc_execution`, `proc_drafts`, `proc_rules`, `insights/dashboard_phase2.py` and `insights/contract.py`.
   - On `0bc08ce`, the key and value tests fail, which proves the tests are real.
 - **Done when:** these are green:
   - `pytest modules/insights/tests app/tests/test_api_rassed_phase2.py app/tests/test_phase_two_confidentiality.py
@@ -512,12 +561,12 @@ names do not catch renamed fields; the allowlist and the string scan do.
 | Wave | Units | Why these can run together |
 | --- | --- | --- |
 | 1 | U1, U2, U7, U8, U9 | No dependency between them. Files are disjoint: U1 is insights contract, dashboard and penalty test; U2 is kernel clock; U7 is proc_drafts synthesis and its test; U8 is proc_or contract, service and test; U9 is proc_drafts documents and its test. All changes are additive, and old fields stay. |
-| 2 | U3, U4, U5, U10 | U3 needs U1 and U8. U4 needs U1, U2, U7 and U9. U5 needs U1. U10 needs U1 and U3's behaviour, but only through a patched schedule. Files are disjoint: U3 is insights dashboard and committee test; U4 is proc_drafts weekly, contract, its test and the job test; U5 is web; U10 is the route test. |
-| 3 | U6 | Removes the money fields once no consumer reads them. Its files follow U1 and U3 and do not overlap any wave 2 file. |
+| 2 | U3, U4, U5 | Dependencies: U3 needs U1 and U8; U4 needs U1, U2, U7 and U9; U5 needs U1. Files are disjoint: U3 = insights dashboard and committee test; U4 = proc_drafts weekly, contract, weekly test and job test; U5 = web. |
+| 3 | U10 | Needs U1 and U3, both earlier. It is alone because U6 depends on it. |
+| 4 | U6 | Needs U1, U3, U4, U5 and U10, all earlier. Removes the money fields once no consumer reads or asserts them. |
 
-U10's new route test depends on U3's code. Running U10 alongside U3 is safe because U10's file is disjoint, and
-the gate runs after the whole wave. If the coordinator prefers strict ordering, move U10 to wave 3 next to U6:
-they share no file.
+Strict rule: every dependency of a unit sits in an earlier wave, never in its own (decision-maker ruling after
+round 2).
 
 ## Test strategy
 
@@ -526,7 +575,7 @@ The spec is the #77 rulings and R1 to R7 above. Each rule has a named test that 
 | Rule | Test | Why it fails today |
 | --- | --- | --- |
 | R1 | The key and value tests | Per-contract amounts are in the response |
-| R2 | The spy and `ast` tests | Already true: they are regression guards |
+| R2 | The real-builder spy and `ast` tests | Already true: they are regression guards. They are proven live because a planted call (a recorder self-test that calls `inference.contract` through a by-name import) is recorded |
 | R3 | The share tests | No share field exists |
 | R4 | The parametrized solver-status test | `used=0` is reported as computed |
 | R5 | The `0/3` document test | "Aucun lot critique." is printed |
@@ -739,3 +788,31 @@ wave (see Dispatch waves).
 
 - U10 moves to wave 3, next to U6: a unit never shares a wave with a unit it depends on (U10 needs U3). U6 and U10
   share no file. Waves are now: 1 = U1, U2, U7, U8, U9; 2 = U3, U4, U5; 3 = U10, U6.
+
+### Codex round 2 (final), 2026-11-29
+
+- **Verdicts:**
+  - Red team: SOUND WITH FIXES.
+  - Audit: died on a network timeout. Its last partial message raised the same two model-proof points.
+  - Decision-maker: ruled on the waves.
+- **No round 3.** The plan goes to build after this section.
+
+| # | Raised by | Finding | Severity | Ruling | What changed |
+| --- | --- | --- | --- | --- | --- |
+| 8 | Red team, audit (partial) | The model proof skips the real builders. The weekly doubles replace synthesis and phase two (`test_weekly_brief.py:76`), the route tests patch the scheduler, and the `ast` scan excluded `proc_or`. A model call inside the real scheduler would escape both. | major | Accepted, top priority | The R2 tests now run the real `synthesis.build_fields`, `rassed_phase_two`, `proc_or` schedule and risk batch, and the `proc_execution` and `proc_rules` calculations, over the conftest synthetic dataset. Only the store, the solver time limit and `now` are patched, and they assert that the scheduler ran. The spy now replaces by identity across `sys.modules`, so by-name imports are caught too. The `ast` scan now covers `proc_or`, `proc_execution`, `proc_drafts`, `proc_rules`, `insights/dashboard_phase2.py` and `insights/contract.py`, and also bans `retrieval`, `voice` and `language`. |
+| 9 | Red team | The walker rejects legitimate zeros: zero penalties exist and zone counts can be 0. | major | Accepted | The forbidden set is non-zero in every test. Integer count leaves outside `penalties` are skipped; under `penalties` the allowlist governs. A precondition asserts that Decimals serialize as strings. A regression case shows a compliant response with zeros passes. |
+| 10 | Red team | U6 missed a consumer of a deleted field: `test_dashboard_phase_two.py:50` asserts `penalties.total`. | major | Accepted, checked | The file is added to U6's Files, with the replacement assertions. |
+| 11 | Red team, decision-maker | U10 shared a wave with U6, which depends on it. | major | Accepted | Waves are now 1 = U1, U2, U7, U8, U9; 2 = U3, U4, U5; 3 = U10; 4 = U6. |
+
+**Rejected in part (item 8):** banning model modules from the whole transitive import closure. A static
+closure computed at `0bc08ce` already reaches `modules.inference`, through two chains that are not called on
+these paths:
+- `insights.contract` → `dalila_conversation` (constants);
+- `proc_rules.citations` → `proc_legal` → `retrieval`.
+
+Such a ban would fail on unrelated code, so it would prove nothing. The direct-import scan plus the runtime spy
+over the real builders is the proof.
+
+**Fallback.** If the conftest dataset does not supply open lots for the real-builder tests, patch only
+`proc_contracts.contract.list_tenders` and `list_plan` with synthetic lots described by shape. Never patch a
+builder.
