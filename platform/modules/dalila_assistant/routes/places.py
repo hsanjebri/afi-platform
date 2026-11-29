@@ -2,6 +2,8 @@
 
 Each route reads the `dalila_tools` sheets (read only) and copies only the fields of `place_fields` (the public study
 PDF's fields). Tables, sentences and refusals are written by code; the model may only word the answer (checked later).
+People read AFI's lot number (with the zone when two lots share it), never the database lot id: that id stays in
+`RouteCall.lot_ids` and `focus.lot_ids`, and no output model given to the model carries it.
 """
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -214,6 +216,8 @@ def run_compare_lots(call: RouteCall, ctx: RouteContext) -> RouteResult:
 
     def names(lang: Lang) -> str:
         titles = [pf.lot_title(item, lang) for item in output.lots]
+        if len(set(titles)) < len(titles):   # the same number in two zones: the zone tells them apart
+            titles = [pf.lot_title(item, lang, with_zone=True) for item in output.lots]
         return _AND[lang].join([", ".join(titles[:-1]), titles[-1]])
 
     return RouteResult(

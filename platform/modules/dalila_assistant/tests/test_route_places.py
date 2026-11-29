@@ -189,6 +189,26 @@ def test_database_lot_id_is_never_shown_to_a_person(tools, route, call, focus, l
     assert result.focus.lot_ids == focus   # the id stays in focus only
 
 
+@pytest.mark.parametrize("route, call", [
+    ("lot_facts", {"lot_ids": (12,)}),
+    ("compare_lots", {"lot_ids": (12, 9)}),
+    ("next_lot", {}),
+])
+@pytest.mark.parametrize("language", ["fr", "ar", "en", "de", "tr"])
+def test_id_12_is_shown_as_its_number_05(monkeypatch, route, call, language):
+    """Database id 12 is AFI's lot « 05 » (id 9 is « B7 »): people read 05 and B7, never 12 or 9."""
+    fake = FakeTools(lots=(9, 12), numbers={12: "05", 9: "B7"})
+    monkeypatch.setattr(places, "_tools", fake)
+    result = run(route, language, state={"listed_lot_ids": (9, 12)}, **call)
+    assert result.outcome == "code_answer", result
+    people = [*result.code_text.values(), *(cell for row in table(result).rows for cell in row),
+              *table(result).columns, result.output.model_dump_json()]
+    assert any("05" in text for text in people)
+    for text in people:
+        assert not re.search(r"(?<!\d)(12|9)(?!\d)", text.replace("B7", "")), text
+    assert 12 in result.focus.lot_ids   # the id stays in focus only
+
+
 def test_name_failing_the_publication_filter_is_withheld(monkeypatch):
     fake = FakeTools()
     monkeypatch.setattr(places, "_tools", fake)
@@ -237,8 +257,10 @@ def test_comparing_three_lots_gives_three_columns(tools):
 def test_same_lot_number_in_two_zones_names_the_zone(monkeypatch):
     fake = FakeTools(numbers={LOT_IDS[0]: "05", LOT_IDS[1]: "05"})
     monkeypatch.setattr(places, "_tools", fake)
-    columns = table(run("compare_lots", lot_ids=LOT_IDS[:2])).columns
+    result = run("compare_lots", lot_ids=LOT_IDS[:2])
+    columns = table(result).columns
     assert columns[1] == columns[2] == "Lot 05 — Zone Bir El Bey"
+    assert "Lot 05 — Zone Bir El Bey" in result.code_text["fr"]   # the sentence names the zone too
 
 
 def test_a_fourth_lot_is_refused(tools):

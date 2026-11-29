@@ -17,6 +17,7 @@ Nothing else is ever copied: no price, no raw code, no facility or service name,
 Each output model is built field by field from that list, never from a dump of a sheet.
 """
 import re
+import unicodedata
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Literal
 
@@ -24,7 +25,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from modules.dalila_assistant.models import MAX_FOCUS_LOTS, MAX_TABLE_ROWS, TableBlock
 from modules.dalila_conversation.contract import Lang
-from modules.dalila_tools.contract import KindProximity, LotSheet, ProximityResult, ServiceLine, ZoneSheet
+from modules.dalila_tools.contract import (
+    KindProximity, LotFacts, LotSheet, ProximityResult, ServiceLine, ZoneSheet)
 from modules.guards.contract import GuardsError, redact_personal_data
 
 ZONE_FIELDS: tuple[str, ...] = (
@@ -149,9 +151,44 @@ def place_zone(sheet: ZoneSheet) -> PlaceZone:
 
 
 def place_lot(sheet: LotSheet) -> PlaceLot:
-    number = _clean(sheet.lot.lot_number)
+    return lot_of(sheet.lot)
+
+
+def lot_of(facts: LotFacts) -> PlaceLot:
+    """The person-facing lot from the tools' lot facts: AFI's lot number through the publication filter."""
+    number = _clean(facts.lot_number)
     masked = number is not None and not publishable(number)
-    return PlaceLot(lot_number=None if masked else number, number_masked=masked, area=sheet.lot.area)
+    return PlaceLot(lot_number=None if masked else number, number_masked=masked, area=facts.area)
+
+
+def lot_zone_name(facts: LotFacts, lang: Lang) -> str:
+    """The lot's zone name from the lot facts, as `zone_display` writes it; the zone code when no name may be shown."""
+    if facts.zone_code is None:
+        return LABELS["unknown"][lang]
+    name_fr, name_ar, masked = _publish_names(facts.zone_name_fr, facts.zone_name_ar)
+    zone = PlaceZone(code=facts.zone_code, name_fr=name_fr, name_ar=name_ar, name_masked=masked, sanitized=False,
+                     lot_count=0)
+    return zone_display(zone, lang)
+
+
+def lot_label(facts: LotFacts, lang: Lang, *, with_zone: bool = False) -> str:
+    """« Lot 05 », or « Lot 05 — Zone Nord » when the number alone is ambiguous. Never the database id."""
+    lot = lot_of(facts)
+    if lot.number_masked or lot.lot_number is None:
+        title = lot_display(lot, lang)
+    else:
+        title = LABELS["lot_number_of"][lang].format(number=lot.lot_number)
+    return f"{title} — {lot_zone_name(facts, lang)}" if with_zone else title
+
+
+_NUMBER_NOISE = re.compile(r"[\s\-_/.]+")
+
+
+def lot_number_key(value: str) -> str:
+    """A lot number as compared: casefolded, without spaces or separators, digit runs without leading zeros
+    (« 05 », « 5 » and « ٥ » are the same lot number; « A1 » and « a-1 » too)."""
+    folded = _NUMBER_NOISE.sub("", unicodedata.normalize("NFKC", value).casefold())
+    return re.sub(r"\d+", lambda m: str(int(m.group())), folded)
 
 
 def proximity(kinds: list[KindProximity]) -> list[PlaceDistance]:
@@ -228,6 +265,8 @@ LABELS: dict[str, dict[Lang, str]] = {
                       "de": "Parzelle {number}", "tr": "Parsel {number}"},
     "lot_unnumbered": {"fr": "Lot sans numéro", "ar": "قطعة دون رقم", "en": "Unnumbered plot",
                        "de": "Parzelle ohne Nummer", "tr": "Numarasız parsel"},
+    "lot_number_unavailable": {"fr": "numéro indisponible", "ar": "الرقم غير متوفر", "en": "number unavailable",
+                               "de": "Nummer nicht verfügbar", "tr": "numara mevcut değil"},
     "lot_masked": {"fr": "Lot (numéro masqué)", "ar": "القطعة (الرقم محجوب)", "en": "Plot (number withheld)",
                    "de": "Parzelle (Nummer verborgen)", "tr": "Parsel (numara gizlendi)"},
     "name_masked": {"fr": "nom masqué", "ar": "الاسم محجوب", "en": "name withheld", "de": "Name verborgen",
