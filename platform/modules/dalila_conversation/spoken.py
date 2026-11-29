@@ -109,11 +109,11 @@ def converse_spoken(request: SpokenRequest, *, converse, resume) -> SpokenReply:
                                        language=request.language))
     else:
         current = converse(ConverseRequest(device_id=request.device_id, choice=RESTART_KEY,
-                                           language=request.language))
+                                           language=request.language), evidence=False)
     key = match_choice(request.transcript, current.choices)
     turn = ConverseRequest(device_id=request.device_id, conversation_id=current.conversation_id,
                            language=request.language,
                            **({"choice": key} if key is not None else {"text": request.transcript}))
-    reply = converse(turn)
+    reply = converse(turn, evidence=False)   # a transcript is never evidence for the learning loop
     audio, mime = _speak(reply)
     return SpokenReply(reply=reply, matched_choice=key, audio_b64=audio, audio_mime=mime, spoken=audio is not None)

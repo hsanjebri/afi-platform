@@ -153,6 +153,13 @@ def run_night(*, evaluator: MappingProbe, on_date: date | None = None, now: date
     return night.run_night(evaluator=evaluator, on_date=on_date, now=now)
 
 
+def is_capturable(term_raw: str) -> bool:
+    """True when the raw text would pass the character set and the guards scan: a caller that must hold the text
+    for a few minutes (a pending term) keeps nothing else. Never raises."""
+    from modules.dalila_learning import service
+    return service.is_capturable(term_raw)
+
+
 def health() -> ModuleHealth:
     from modules.dalila_learning import service
     return service.health()

@@ -211,8 +211,34 @@ def _with_language(state: DialogueState, language: str | None) -> DialogueState:
     return state.model_copy(update={"language": language, "script": "arabic" if language == "ar" else "latin"})
 
 
-def _turn(request: ConverseRequest, state: DialogueState,
-          conversation_id: str) -> tuple[DialogueState, ConverseReply]:
+def _remember_typed_term(request: ConverseRequest, conversation_id: str) -> None:
+    """Keep a typed word that the flow did not understand, only when it could become evidence (learning loop)."""
+    try:
+        from modules.dalila_learning import contract as learning
+        if request.text is not None and learning.is_capturable(request.text):
+            memory.remember_term(request.device_id, conversation_id, request.text)
+    except Exception as exc:
+        log.warning("typed term not kept: %s", type(exc).__name__)
+
+
+def _capture_resolved_term(request: ConverseRequest, conversation_id: str, key: str) -> None:
+    """A zone button after a typed word: that pair is the learning loop's evidence. Never blocks the turn."""
+    try:
+        kind, _, code = key.partition(":")
+        if kind != "zone" or not code.isdigit():
+            return    # `zone:any`, governorates and lots name no concept
+        term = memory.take_term(request.device_id, conversation_id)
+        if term is None:
+            return
+        from modules.dalila_learning import contract as learning
+        learning.capture(term_raw=term, concept_iri=learning.concept_for_zone(int(code)),
+                         conversation_id=conversation_id, typed=True)
+    except Exception as exc:
+        log.warning("evidence not captured: %s", type(exc).__name__)
+
+
+def _turn(request: ConverseRequest, state: DialogueState, conversation_id: str,
+          evidence: bool = True) -> tuple[DialogueState, ConverseReply]:
     """One turn of the flow.
 
     `request.language` is the screen locale: when it is set, it is written into the state before the turn, so the
@@ -225,7 +251,10 @@ def _turn(request: ConverseRequest, state: DialogueState,
         if request.language is None and reply_language is not None and script is not None:
             state = state.model_copy(update={"language": reply_language, "script": script})
         if state.step != "area":
-            return state, _question(state, conversation_id, "restate")
+            reply = _question(state, conversation_id, "restate")
+            if evidence:
+                _remember_typed_term(request, conversation_id)
+            return state, reply
         area = parse.read_area(text)
         if area is None or area == parse.UNCLEAR:
             return state, _question(state, conversation_id, "restate", area_unclear=True)
@@ -238,7 +267,10 @@ def _turn(request: ConverseRequest, state: DialogueState,
         moved = flow.next_state(state, choice=picked)
     except flow.TransitionRefused:
         return state, _question(state, conversation_id, "restate")
-    return _advance(moved, conversation_id)
+    moved_reply = _advance(moved, conversation_id)
+    if evidence:
+        _capture_resolved_term(request, conversation_id, picked.key)
+    return moved_reply
 
 
 def resume(request: ResumeRequest) -> ConverseReply:
@@ -259,11 +291,14 @@ def resume(request: ResumeRequest) -> ConverseReply:
     return reply
 
 
-def converse(request: ConverseRequest) -> ConverseReply:
-    """One turn; a model, tool or store failure gives a code-written reply, never an exception."""
+def converse(request: ConverseRequest, *, evidence: bool = True) -> ConverseReply:
+    """One turn; a model, tool or store failure gives a code-written reply, never an exception.
+
+    `evidence=False` (a spoken turn) never feeds the learning loop: only typed words count.
+    """
     state, conversation_id = memory.begin(request.device_id, request.conversation_id)
     try:
-        state, reply = _turn(request, state, conversation_id)
+        state, reply = _turn(request, state, conversation_id, evidence)
     except Exception as exc:
         log.warning("turn failed: %s", type(exc).__name__)
         state, reply = DialogueState(language=state.language, script=state.script), _unavailable(state,

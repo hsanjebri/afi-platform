@@ -124,3 +124,11 @@ def test_a_store_failure_is_not_an_exception(monkeypatch, caplog):
         result = typed("lac2", 3, "c1")
     assert result == contract.CaptureResult(stored=False, reason="store_unavailable")
     assert "secret" not in caplog.text and "RuntimeError" in caplog.text
+
+
+def test_a_term_is_capturable_only_when_it_would_be_stored(monkeypatch):
+    assert contract.is_capturable("lac2") is True
+    assert contract.is_capturable("alice@example.test") is False
+    assert contract.is_capturable("x" * 65) is False
+    monkeypatch.setattr("modules.guards.contract.scan_outbound", lambda request: (_ for _ in ()).throw(OSError()))
+    assert contract.is_capturable("lac2") is False        # never raises

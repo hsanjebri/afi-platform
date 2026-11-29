@@ -35,9 +35,11 @@ class Flow:
         self.after = after or reply(step="zone", text="Quelle zone ?", choices=[])
         self.sent = []
         self.resumed = []
+        self.evidence = []
 
-    def converse(self, request):
+    def converse(self, request, *, evidence=True):
         self.sent.append(request)
+        self.evidence.append(evidence)
         return self.current if request.choice == RESTART_KEY else self.after
 
     def resume(self, request):

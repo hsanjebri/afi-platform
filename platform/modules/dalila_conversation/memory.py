@@ -103,5 +103,38 @@ def forget(device_id: str, conversation_id: str) -> None:
         return
     try:
         store().delete(full_key)
+        store().delete(f"term:{full_key}")
     except Exception as exc:
         _warn("delete", exc)
+
+
+def remember_term(device_id: str, conversation_id: str, term: str) -> None:
+    """Hold the last typed term of this conversation until the visitor picks a button (the learning loop's evidence).
+
+    It lives under its own `term:` key with the dialogue's idle expiry, never inside `DialogueState`, which holds
+    no text. A bad id or a store failure is ignored.
+    """
+    try:
+        full_key = key(device_id, conversation_id)
+    except ValueError:
+        return
+    try:
+        store().put(f"term:{full_key}", term, get_dalila_conversation_settings().ttl_s)
+    except Exception as exc:
+        _warn("put term", exc)
+
+
+def take_term(device_id: str, conversation_id: str) -> str | None:
+    """The pending term, removed by reading it: one typed word is evidence for one button at most."""
+    try:
+        full_key = f"term:{key(device_id, conversation_id)}"
+    except ValueError:
+        return None
+    try:
+        term = store().get(full_key)
+        if term is not None:
+            store().delete(full_key)
+    except Exception as exc:
+        _warn("take term", exc)
+        return None
+    return term

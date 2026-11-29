@@ -54,6 +54,14 @@ def capture(*, term_raw: str, concept_iri: str, conversation_id: str, typed: boo
     return CaptureResult(stored=added, reason="ok")
 
 
+def is_capturable(term_raw: str) -> bool:
+    try:
+        return checks.reject_term(term_raw) is None and checks.scan_clean(term_raw)
+    except Exception as exc:
+        log.warning("capturable check failed: %s", type(exc).__name__)
+        return False
+
+
 def lookup(term: str, *, staged_run: str | None = None) -> list[str]:
     from modules.dalila_ontology.contract import normalize_label
     try:

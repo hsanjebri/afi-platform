@@ -146,10 +146,14 @@ class SpokenReply(BaseModel):
     spoken: bool = False
 
 
-def converse(request: ConverseRequest) -> ConverseReply:
-    """Run one turn of the guided flow; never raises for a model, tool or store failure."""
+def converse(request: ConverseRequest, *, evidence: bool = True) -> ConverseReply:
+    """Run one turn of the guided flow; never raises for a model, tool or store failure.
+
+    A typed word the flow did not understand, followed by a zone button, is kept as evidence for the learning
+    loop (dalila_learning) after anonymisation; `evidence=False` (spoken turns) keeps nothing.
+    """
     from modules.dalila_conversation import service
-    return service.converse(request)
+    return service.converse(request, evidence=evidence)
 
 
 def resume(request: ResumeRequest) -> ConverseReply:
