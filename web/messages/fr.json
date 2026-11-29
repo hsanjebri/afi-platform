@@ -239,7 +239,14 @@
     "j120_minus_45": "J120 moins 45 jours",
     "j90": "Point J90",
     "j120": "Validité des offres (J120)",
-    "control_commission_opinion": "Avis de la commission (art. 72)"
+    "control_commission_opinion": "Avis de la commission (art. 72)",
+    "works_statement_acceptance": "acceptation du décompte provisoire (art. 101)",
+    "supplies_services_acceptance": "réception des fournitures ou services livrés (art. 101)",
+    "payment_refusal_notice": "notification d'un refus de paiement (art. 102)",
+    "payment_order": "ordonnancement du paiement (art. 103)",
+    "payment_by_accountant": "paiement par le comptable public (art. 103)",
+    "final_settlement_submission": "établissement du décompte définitif (art. 104)",
+    "final_settlement_review": "examen du décompte définitif par la commission (art. 104)"
   },
   "level": {
     "escalation": "À remonter",
