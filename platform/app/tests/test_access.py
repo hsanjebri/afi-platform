@@ -56,6 +56,10 @@ DALILA_MAP_ROUTES = [
     ("GET", "/dalila/zones"), ("GET", "/dalila/zones/{zone_code}"), ("GET", "/dalila/zones/{zone_code}/lots"),
     ("GET", "/dalila/lots/{lot_id}"),
 ]
+DALILA_API_ROUTES = [
+    ("POST", "/v1/dalila/conversation"), ("POST", "/v1/dalila/conversation/resume"),
+    ("DELETE", "/v1/dalila/conversation/{conversation_id}"), ("POST", "/v1/dalila/conversation/stream"),
+]
 SAMPLE_PARAMS = {"n": "1", "lot_id": "1.1", "alert_id": "abc", "event_id": "abc", "draft_id": "999", "ref": "S-404",
                  "text_id": "fictif-x", "article": "1", "item_id": "999", "document_id": "999", "zone_code": "999"}
 GUARDED = sorted(key for key, rule in POLICY.items() if rule != PUBLIC)
@@ -72,7 +76,7 @@ def test_policy_covers_every_route_exactly():
     assert set(found) == set(POLICY) and len(found) == len(set(found))
     assert set(BUSINESS_ROUTES + IDENTITY_ROUTES + AUDIT_ROUTES + DRAFT_ROUTES + EXECUTION_ROUTES + LEGAL_ROUTES
                + ASSISTANT_ROUTES + WATCH_ROUTES + DALILA_SOURCES_ROUTES
-               + DALILA_ACTIVITIES_ROUTES + DALILA_MAP_ROUTES) <= set(found)
+               + DALILA_ACTIVITIES_ROUTES + DALILA_MAP_ROUTES + DALILA_API_ROUTES) <= set(found)
     assert {k for k in POLICY if k[1].startswith("/health/")} == {("GET", f"/health/{m}") for m in MODULES}
     assert _leaves(app.routes) <= {"/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc"}
 
@@ -194,7 +198,7 @@ _HEALTH = ("inference", "language", "voice", "retrieval", "guards", "identity", 
            "proc_importers", "proc_rules", "proc_legal", "proc_contracts", "proc_or", "proc_drafts",
            "proc_execution", "proc_assistant", "dalila_data", "proc_watch", "dalila_sources",
            "dalila_activities", "dalila_ontology", "dalila_semantic", "dalila_conversation",
-           "dalila_widget")
+           "dalila_widget", "dalila_api")
 LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("GET", "/"): "public",
     ("GET", "/health"): "public",
@@ -276,6 +280,10 @@ LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("OPTIONS", "/dalila/widget/ask"): "public",
     ("POST", "/carte/chatbot"): "public",
     ("OPTIONS", "/carte/chatbot"): "public",
+    ("POST", "/v1/dalila/conversation"): "public",
+    ("POST", "/v1/dalila/conversation/resume"): "public",
+    ("DELETE", "/v1/dalila/conversation/{conversation_id}"): "public",
+    ("POST", "/v1/dalila/conversation/stream"): "public",
 }
 LITERAL_ROLE_ROUTES = [
     key for key, rule in sorted(LITERAL_MATRIX.items()) if isinstance(rule, frozenset) and key[1] != "/admin/invitations"
@@ -284,7 +292,7 @@ LITERAL_ROLE_ROUTES = [
 
 def test_literal_matrix_equals_policy():
     assert set(ROLES) == _ALL_BUSINESS | {"super_admin"}
-    assert len(LITERAL_MATRIX) == len(POLICY) == 99 + 5  # main (#30 conversation) + dalila map (#198) routes; dalila widget: its public health route and 4 public routes (POST and OPTIONS on 2 paths)
+    assert len(LITERAL_MATRIX) == len(POLICY) == 104 + 5  # #38: the dalila_api health route and 4 public integrator routes; main (#30 conversation) + dalila map (#198) routes; dalila widget: its public health route and 4 public routes (POST and OPTIONS on 2 paths)
     assert set(LITERAL_MATRIX) == set(POLICY)
     for key, expected in LITERAL_MATRIX.items():
         assert POLICY[key] == expected, key

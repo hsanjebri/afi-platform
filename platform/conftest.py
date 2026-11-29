@@ -50,6 +50,8 @@ os.environ["DALILA_ONTOLOGY_STORE"] = "memory"
 os.environ["CONVERSATION_STORE"] = "memory"
 # nor Dalila's dialogue memory
 os.environ["DALILA_CONVERSATION_STORE"] = "memory"
+# the integrator API rate-limits in memory: no shared Redis bucket between test runs
+os.environ["DALILA_API_LIMITER"] = "memory"
 
 _REAL_SETTINGS = pytest.StashKey[object]()
 _SYNTHETIC_DIR = pytest.StashKey[Path]()
