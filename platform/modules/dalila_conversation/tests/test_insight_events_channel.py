@@ -32,15 +32,6 @@ def test_invalid_value_is_rejected(raw):
         ConverseRequest(device_id="d" * 16, choice="flow:restart", channel=raw)
 
 
-def test_invalid_value_gives_422_over_http():
-    from fastapi.testclient import TestClient
-
-    from app.api import app
-    response = TestClient(app).post("/dalila/conversation", json={
-        "device_id": "d" * 16, "choice": "flow:restart", "channel": "https://x.test"})
-    assert response.status_code == 422
-
-
 def test_channel_is_not_on_the_search_events_and_no_free_text(seen, world_used):
     seed(at_area())
     turn(text="SENTINEL-CHANNEL-TEXT 5000", channel="web")

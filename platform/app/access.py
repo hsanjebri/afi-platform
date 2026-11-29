@@ -37,6 +37,8 @@ DALILA_MAP_READERS: frozenset[Role] = frozenset({"dalila_admin", "afi_agent"})
 VOICE_USERS: frozenset[Role] = frozenset({"director_general"})
 # who reads the Dalila insights dashboard (#36): what visitors ask for; never PUBLIC, though the conversation is
 DALILA_INSIGHT_READERS: frozenset[Role] = frozenset({"dalila_admin", "afi_agent"})
+# who reads the Dalila Monday brief in the drafts queue (#40): the same readers; proc_drafts filters by kind
+DALILA_BRIEF_READERS: frozenset[Role] = DALILA_INSIGHT_READERS
 
 # the modules of app.api.MODULES (kept in step by a test): each has a public GET /health/{module}
 _HEALTH_MODULES = (
@@ -96,9 +98,9 @@ POLICY: dict[tuple[str, str], Rule] = {
     ("GET", "/rules/penalty"): READ_TENDERS | {"legal_admin"},
     ("GET", "/audit/events"): frozenset({"director_general"}),
     ("GET", "/audit/events/{event_id}"): frozenset({"director_general"}),
-    ("GET", "/drafts"): READ_TENDERS,
-    ("GET", "/drafts/{draft_id}"): READ_TENDERS,
-    ("GET", "/drafts/{draft_id}/document"): READ_TENDERS,
+    ("GET", "/drafts"): READ_TENDERS | DALILA_BRIEF_READERS,
+    ("GET", "/drafts/{draft_id}"): READ_TENDERS | DALILA_BRIEF_READERS,
+    ("GET", "/drafts/{draft_id}/document"): READ_TENDERS | DALILA_BRIEF_READERS,
     ("POST", "/drafts/reminders"): DRAFT_EDITORS,
     ("POST", "/drafts/opening-checklists"): DRAFT_EDITORS,
     ("POST", "/drafts/opening-minutes"): DRAFT_EDITORS,
