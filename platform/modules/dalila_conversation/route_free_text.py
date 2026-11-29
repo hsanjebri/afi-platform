@@ -134,8 +134,14 @@ _ACTIVITY_FR_EN = re.compile(
 _ACTIVITY_VERB = re.compile(
     r"(?:installer|implanter|exercer|open|install|run)\s+(?:une\s+|un\s+|a\s+|an\s+|l['’]\s*)?"
     r"(?:activit\w*\s+)?(?:de\s+|d['’]\s*|du\s+|of\s+)?(.+?)(?=\s+(?:dans|a|à|en|in|at|zone)\b|[?!.]|$)")
+_ACTIVITY_EN_PRE = re.compile(r"\b(?:a|an|the)\s+([\w-]+(?:\s[\w-]+)?)\s+(?:activity|activities)\b")
 _ACTIVITY_AR = re.compile(r"(?:نشاط|نشاطا)\s+(?:ال)?(.+?)(?=\s+(?:في|ب|فى)\s|[?!.؟]|$)")
 _STOP = frozenset({"une", "un", "la", "le", "les", "de", "du", "des", "a", "an", "the", "of"})
+# a phrase that starts with one of these is a verb or a ruling word, not the name of an activity
+_NOT_AN_ACTIVITY = frozenset(fold(word) for word in (
+    "sont", "est", "etait", "peut", "peuvent", "autorisee", "autorisees", "autorise", "autorises", "interdite",
+    "interdites", "interdit", "interdits", "permise", "permises", "possible", "possibles", "are", "is", "allowed",
+    "forbidden", "permitted", "can", "may", "مسموح", "مسموحه", "ممنوع", "ممنوعه", "هي", "هل"))
 
 
 def read_area(text: str) -> tuple[int | None, bool]:
@@ -210,12 +216,12 @@ def read_lot(text: str) -> int | None:
 def read_activity(text: str) -> str | None:
     """The activity named in the sentence, in the visitor's words, cut at the zone; None when none is named."""
     folded = " ".join(text.translate(_DIGITS).casefold().split())
-    for pattern in (_ACTIVITY_AR, _ACTIVITY_FR_EN, _ACTIVITY_VERB):
+    for pattern in (_ACTIVITY_AR, _ACTIVITY_EN_PRE, _ACTIVITY_FR_EN, _ACTIVITY_VERB):
         match = pattern.search(folded)
         if match:
             words = [word for word in match.group(1).split() if word not in _STOP]
             candidate = " ".join(words).strip(" ?!.،؟")
-            if candidate:
+            if candidate and fold(words[0]) not in _NOT_AN_ACTIVITY:
                 return candidate[:200]
     return None
 

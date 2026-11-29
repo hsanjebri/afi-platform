@@ -53,3 +53,25 @@ def scripted_router(monkeypatch, choice: str, probability: float = 0.9) -> list:
 
     monkeypatch.setattr(service, "_decide_port", lambda: decide)
     return seen
+
+
+def activity_answer(answer: str = "allowed", *, zone_code: int = 5, query: str = "textile", confirmation_id: int | None = 7,
+                    stale_because: str | None = None, quote: str = "Les activités textiles sont admises.", page: int = 3,
+                    conditions: list[str] | None = None, candidates: list[str] | None = None, cite: bool = True):
+    """An `ActivityAnswer` as `dalila_activities.check_activity` returns it."""
+    from modules.dalila_activities import contract as activities
+
+    citations = [activities.Citation(zone_document_id=1, document_id=2, file_name="cahier_zone_a.pdf", sha256="ab" * 32,
+                                     page=page, quote=quote)] if cite else []
+    return activities.ActivityAnswer(zone_code=zone_code, query=query, activity_id="textile" if answer != "unknown" else None,
+                                     answer=answer, stale_because=stale_because, conditions=conditions or [],
+                                     citations=citations, candidates=candidates or [], confirmation_id=confirmation_id)
+
+
+def passage(*, title: str = "Guide de l'investisseur", excerpt: str = "Le dossier comprend la demande et le plan.",
+            citation: dict | None = None, level: str = "public", document_id: str = "knowledge/1"):
+    from modules.dalila_semantic import contract as semantic
+
+    return semantic.KnowledgePassage(collection="dalila_knowledge", document_id=document_id, source="afi.example",
+                                     title=title, excerpt=excerpt, level=level,
+                                     citation=citation if citation is not None else {"page": 4, "version": "2026-01", "kind": "internal"})

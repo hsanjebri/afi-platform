@@ -10,7 +10,7 @@ from typing import Literal
 
 from modules.agent import contract as agent
 from modules.dalila_conversation import (
-    choices, flow, gate, insight_events, match, memory, parse, render, route_free_text, tags,
+    answers, choices, flow, gate, insight_events, match, memory, parse, render, route_free_text, tags,
 )
 from modules.dalila_conversation.contract import (
     RANKED_TOP, ConverseReply, ConverseRequest, DialogueState, Outcome, ResumeRequest,
@@ -319,8 +319,25 @@ def _free_text(request: ConverseRequest, text: str, state: DialogueState, conver
     if intent.route == "out_of_scope":
         return state, _out_of_scope(state, conversation_id)
     if intent.route == "find_land":
-        return _find_land(intent, state, conversation_id)
-    return state, _unavailable(state, conversation_id)   # the other routes are answered by `answers` (next unit)
+        moved, reply = _find_land(intent, state, conversation_id)
+        return moved, reply.model_copy(update={"route": "find_land"})
+    return _answered(intent, text, state, conversation_id)
+
+
+def _answered(intent: route_free_text.RoutedIntent, text: str, state: DialogueState,
+              conversation_id: str) -> tuple[DialogueState, ConverseReply]:
+    """The tool route of a sentence: the code answer, its citations and tags, the route kept in the state."""
+    answer = answers.build_answer(intent, state, text)
+    if answer.outcome == "fallback":
+        return state, _unavailable(state, conversation_id)
+    moved = state.model_copy(update={
+        "last_route": answer.route,
+        "focus_lot_id": answer.focus_lot_id if answer.focus_lot_id is not None else state.focus_lot_id})
+    return moved, ConverseReply(
+        language=moved.language, conversation_id=conversation_id, step=moved.step, text=answer.text,
+        tags=tags.for_answer(moved, answer.lot_ids, answer.study_lot_id), choices=_safe_choices(moved),
+        outcome=answer.outcome, model_written=False, citations=list(answer.citations), route=answer.route,
+    )
 
 
 def _turn(request: ConverseRequest, state: DialogueState, conversation_id: str,

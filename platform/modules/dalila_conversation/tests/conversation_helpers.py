@@ -65,6 +65,36 @@ class FakeReads:
         self.amenity_calls.append((list(zone_codes), None if amenity_ids is None else list(amenity_ids)))
         return []
 
+    # the sheet reads (#297): a recorded zone and lot, and nothing recorded about outlines, amenities, documents,
+    # indicators or services, so the facts tell what is missing instead of inventing it
+    def get_zone(self, code):
+        return next((found for found in self.zones if found.code == code), None)
+
+    def get_lot(self, lot_id):
+        return next((found for found in self.lots if found.lot_id == lot_id), None)
+
+    def list_lots(self, zone_code=None, *, state_codes=None):
+        return sorted((found for found in self.lots if zone_code is None or found.zone_code == zone_code),
+                      key=lambda found: found.lot_id)
+
+    def zone_outline(self, code):
+        return None
+
+    def zone_amenities(self, zone_code):
+        return []
+
+    def zone_documents(self, zone_code):
+        return []
+
+    def zone_indicators(self, zone_code):
+        return None
+
+    def zone_service_distances(self, zone_codes, categories=None):
+        return []
+
+    def lot_service_distances(self, lot_ids, categories=None):
+        return []
+
 
 def world() -> FakeReads:
     """Two governorates: 10 holds a zone with four lots and a zone with two, 20 holds a zone with three."""
