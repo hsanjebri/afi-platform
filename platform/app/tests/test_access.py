@@ -57,7 +57,7 @@ DALILA_MAP_ROUTES = [
     ("GET", "/dalila/zones"), ("GET", "/dalila/zones/{zone_code}"), ("GET", "/dalila/zones/{zone_code}/lots"),
     ("GET", "/dalila/lots/{lot_id}"),
 ]
-DALILA_INSIGHT_ROUTES = [("GET", "/dashboard/dalila")]
+DALILA_INSIGHT_ROUTES = [("GET", "/dashboard/dalila"), ("GET", "/dashboard/dalila/phase-two")]
 SAMPLE_PARAMS = {"n": "1", "lot_id": "1.1", "alert_id": "abc", "event_id": "abc", "draft_id": "999", "ref": "S-404",
                  "text_id": "fictif-x", "article": "1", "item_id": "999", "document_id": "999", "zone_code": "999"}
 GUARDED = sorted(key for key, rule in POLICY.items() if rule != PUBLIC)
@@ -274,9 +274,9 @@ LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("GET", "/rules/penalty"): _READ | {"legal_admin"},
     ("GET", "/audit/events"): frozenset({"director_general"}),
     ("GET", "/audit/events/{event_id}"): frozenset({"director_general"}),
-    ("GET", "/drafts"): _READ,
-    ("GET", "/drafts/{draft_id}"): _READ,
-    ("GET", "/drafts/{draft_id}/document"): _READ,
+    ("GET", "/drafts"): _READ | {"dalila_admin", "afi_agent"},  # Dalila Monday brief readers (#40)
+    ("GET", "/drafts/{draft_id}"): _READ | {"dalila_admin", "afi_agent"},  # Dalila Monday brief readers (#40)
+    ("GET", "/drafts/{draft_id}/document"): _READ | {"dalila_admin", "afi_agent"},  # Dalila Monday brief readers (#40)
     ("POST", "/drafts/reminders"): _PLAN,
     ("POST", "/drafts/opening-checklists"): _PLAN,
     ("POST", "/drafts/opening-minutes"): _PLAN,
@@ -297,6 +297,7 @@ LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("GET", "/legal/search"): _READ | {"legal_admin"},
     ("GET", "/dashboard/rassed"): _READ,
     ("GET", "/dashboard/dalila"): frozenset({"dalila_admin", "afi_agent"}),
+    ("GET", "/dashboard/dalila/phase-two"): frozenset({"dalila_admin", "afi_agent"}),
     ("GET", "/dashboard/rassed/phase-two"): _READ,
     ("POST", "/assistant/briefing"): _READ,
     ("POST", "/voice/transcribe"): _READ,
