@@ -106,3 +106,12 @@ def test_spoken_port_sees_the_redacted_transcript():
     seen = port.requests[0]
     assert "123 456" not in seen.transcript and "zone" in seen.transcript
     assert seen.conversation_id == CID and seen.consent_version == "v1"
+
+
+def test_page_context_may_carry_a_zone_name_but_no_other_unknown_field():
+    body = WidgetRequest.model_validate({"question": "q", "context": {"zone_name": "Zone synthétique A"}})
+    assert body.context.zone_name == "Zone synthétique A" and body.context.zone_code is None
+    with pytest.raises(ValidationError):
+        WidgetRequest.model_validate({"question": "q", "context": {"zone_name": "x" * 101}})
+    with pytest.raises(ValidationError):
+        WidgetRequest.model_validate({"question": "q", "context": {"zone": "A"}})

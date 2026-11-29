@@ -21,6 +21,7 @@ class _Frozen(BaseModel):
 
 class PageContext(_Frozen):
     zone_code: PositiveId | None = None
+    zone_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)] | None = None
     lot_id: PositiveId | None = None
     language: Language = "fr"
 

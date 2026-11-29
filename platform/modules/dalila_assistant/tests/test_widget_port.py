@@ -1,14 +1,16 @@
 """The widget's conversation port answered by the assistant: conversation id round trip, focus seeded once from
 the page context, citations, guided shortcuts as follow-ups (lot number, never the database id), spoken turn."""
 import re
+import time
 
 import pytest
 
-from modules.dalila_assistant import contract, memory, widget_port
+from modules.dalila_assistant import contract, memory, place_names, routing, widget_port
 from modules.dalila_assistant.models import (
     AssistantReply, Citation, ItemBlock, ParagraphBlock, SpokenAssistantReply, TableBlock)
 from modules.dalila_assistant.routes.base import AssistantState
 from modules.dalila_assistant.store import MemoryAssistantStore
+from modules.dalila_assistant.tests.assistant_helpers import FakePlaceNames
 from modules.dalila_assistant.tests.test_route_places import lot_sheet
 from modules.dalila_conversation.contract import ChoiceOption
 from modules.dalila_tools.contract import SubjectNotFound
@@ -48,6 +50,8 @@ class FakeAssistant:
 def assistant(monkeypatch):
     store = MemoryAssistantStore()
     monkeypatch.setattr(memory, "store", lambda: store)
+    monkeypatch.setattr(place_names, "tools", FakePlaceNames())
+    place_names.reset()
     fake = FakeAssistant()
     monkeypatch.setattr(contract, "ask", fake)
     return fake
@@ -189,3 +193,50 @@ def test_spoken_turn(monkeypatch):
     assert result.answer.conversation_id == request.conversation_id
     assert result.answer.text == "Bonjour." and result.answer.citations[0].title == "T"
     assert (result.audio_b64, result.audio_mime) == ("QUJD", "audio/mpeg")
+
+
+# --- the page context zone: validated by code, never a slow call ----------------------------------------------------
+
+def _timed(**context):
+    started = time.monotonic()
+    answer = ask(**context)
+    return answer, time.monotonic() - started
+
+
+def test_a_context_zone_name_is_resolved_by_code(assistant):
+    _, elapsed = _timed(zone_name="Zone synthétique A")
+    assert assistant.states[0].focus_zone_code == 1 and elapsed < 2
+    ask(zone_name="zone C")
+    assert assistant.states[1].focus_zone_code == 3
+
+
+def test_an_unknown_context_zone_name_is_ignored(assistant):
+    answer, elapsed = _timed(zone_name="SYNTH-SENTINEL-ZZZ")
+    assert assistant.states[0].focus_zone_code is None and elapsed < 2
+    assert HEX32.match(answer.conversation_id)
+
+
+def test_a_governorate_with_several_zones_is_no_context_zone(assistant):
+    ask(zone_name="Kasserine")
+    assert assistant.states[0].focus_zone_code is None
+
+
+def test_an_unknown_context_zone_code_is_ignored(assistant):
+    _, elapsed = _timed(zone_code=99999)
+    assert assistant.states[0].focus_zone_code is None and elapsed < 2
+
+
+def test_a_failing_zone_lookup_never_fails_the_turn(assistant, monkeypatch):
+    def boom(code):
+        raise RuntimeError("tools down")
+    monkeypatch.setattr(place_names, "zone_by_code", boom)
+    answer = ask(zone_code=3)
+    assert assistant.states[0].focus_zone_code is None and HEX32.match(answer.conversation_id)
+
+
+def test_a_slow_ontology_mapping_never_holds_the_turn(monkeypatch):
+    monkeypatch.setattr(routing, "MAP_TIMEOUT_S", 0.2)
+    monkeypatch.setattr(routing.dalila_semantic, "map_concepts", lambda text, *, variety=None: time.sleep(3))
+    started = time.monotonic()
+    assert routing.named_zone("Zone synthétique A") is None
+    assert time.monotonic() - started < 1.5

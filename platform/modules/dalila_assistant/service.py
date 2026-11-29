@@ -154,7 +154,9 @@ def _turn(request: AssistantRequest, state: AssistantState,
                             [find_land_shortcut()])
         return reply, turn_state.model_copy(update={"last_route": "off_topic"})
 
-    routed = routing.classify(redacted, resolved.arabic_text, state, None)
+    routed = _shortcut_call(redacted, state)
+    if routed is None:
+        routed = routing.classify(redacted, resolved.arabic_text, state, None)
     if routed == "uncertain":
         chosen = spec.choose_route(redacted, language)
         if chosen is None:
@@ -179,6 +181,21 @@ def _turn(request: AssistantRequest, state: AssistantState,
                             shortcut)
         return reply, turn_state.model_copy(update={"last_route": routed.route})
     return _run(request, turn_state, conversation_id, routed, resolved, redacted=redacted)
+
+
+def _shortcut_call(text: str, state: AssistantState) -> RouteCall | None:
+    """The text of a guided shortcut button (the widget sends the label as a question): it restarts the guided flow,
+    or starts it, rather than being read as a question about a zone."""
+    typed = place_names.normalize(text).strip()
+    for labels in (ZONE_LABELS, FIND_LAND_LABELS):
+        for lang, label in labels.items():
+            if typed != place_names.normalize(label).strip():
+                continue
+            if state.guided_conversation_id is not None and state.guided_step not in find_land.FINISHED_STEPS \
+                    and state.guided_step is not None:
+                return RouteCall(route="guided_choice", query=RESTART_KEY, zone_code=state.focus_zone_code)
+            return RouteCall(route="find_land", query=FIND_LAND_LABELS[lang], zone_code=state.focus_zone_code)
+    return None
 
 
 def _zone_button_turn(request: AssistantRequest, state: AssistantState,

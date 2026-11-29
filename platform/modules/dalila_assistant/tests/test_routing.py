@@ -379,3 +379,23 @@ def test_an_unknown_name_is_no_named_zone(no_ontology):
 
 def test_a_governorate_is_not_a_zone_for_routes_without_one(no_ontology):
     assert route_of("n7eb 5000 m2 f Kasserine").route == "find_land"
+
+
+# --- a pending guided step takes what is typed as its answer ---------------------------------------------------------
+
+@pytest.mark.parametrize("text", ["1000", "Kasserine", "mille mètres", "غدا"])
+def test_a_pending_guided_step_takes_the_typed_answer(calls, text):
+    call = route_of(text, guided_step="area", guided_conversation_id="a" * 32, focus_zone_code=FOCUS_ZONE)
+    assert call.route == "find_land" and call.query == text and call.zone_code == FOCUS_ZONE
+    assert calls["seen"] == []
+
+
+@pytest.mark.parametrize("step", [None, "ranked", "done"])
+def test_without_a_pending_step_the_same_text_stays_uncertain(calls, step):
+    assert routing.classify("1000", None, state(guided_step=step), None) == "uncertain"
+
+
+def test_an_activity_question_mid_step_keeps_its_own_route(calls):
+    call = route_of("est-ce que je peux installer une activité de textile dans la zone A ?",
+                    guided_step="area", guided_conversation_id="a" * 32)
+    assert call.route == "activity"
