@@ -7,7 +7,8 @@ from fastapi import APIRouter, Header, Path, Response
 
 from modules.dalila_conversation import contract
 from modules.dalila_conversation.contract import (
-    CONVERSATION_ID_PATTERN, DEVICE_ID_PATTERN, ConverseReply, ConverseRequest, ResumeRequest,
+    CONVERSATION_ID_PATTERN, DEVICE_ID_PATTERN, ConverseReply, ConverseRequest, ResumeRequest, SpokenReply,
+    SpokenRequest,
 )
 
 router = APIRouter(prefix="/dalila/conversation", tags=["dalila_conversation"])
@@ -17,6 +18,13 @@ router = APIRouter(prefix="/dalila/conversation", tags=["dalila_conversation"])
 def converse(request: ConverseRequest) -> ConverseReply:
     """One turn of the guided request flow (public: the visitor has no session)."""
     return contract.converse(request)
+
+
+@router.post("/spoken", response_model=SpokenReply)
+def spoken(request: SpokenRequest) -> SpokenReply:
+    """One spoken turn (public): the words the screen already showed, matched to a button or read as typed text,
+    and the reply spoken in Dalila's voice when the engines allow it."""
+    return contract.converse_spoken(request)
 
 
 @router.post("/resume", response_model=ConverseReply)

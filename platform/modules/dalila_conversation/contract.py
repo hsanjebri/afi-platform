@@ -126,6 +126,26 @@ class ConverseReply(BaseModel):
     simulated: bool = False
 
 
+class SpokenRequest(BaseModel):
+    """A spoken turn (#34): the words the voice module heard, already shown to the visitor."""
+    model_config = ConfigDict(extra="forbid")
+
+    device_id: str = Field(pattern=DEVICE_ID_PATTERN)
+    conversation_id: str | None = Field(default=None, pattern=CONVERSATION_ID_PATTERN)
+    transcript: str = Field(min_length=1, max_length=MAX_TEXT_CHARS)
+    language: Literal["fr", "ar"] | None = None
+
+
+class SpokenReply(BaseModel):
+    """The turn's reply, the button the words matched (None: they went in as typed text) and the spoken reply."""
+
+    reply: ConverseReply
+    matched_choice: str | None = None
+    audio_b64: str | None = None   # the spoken reply (WAV), base64; None when it could not be spoken
+    audio_mime: str | None = None
+    spoken: bool = False
+
+
 def converse(request: ConverseRequest) -> ConverseReply:
     """Run one turn of the guided flow; never raises for a model, tool or store failure."""
     from modules.dalila_conversation import service
@@ -142,6 +162,13 @@ def resume(request: ResumeRequest) -> ConverseReply:
     return service.resume(request)
 
 
+def converse_spoken(request: SpokenRequest) -> SpokenReply:
+    """A spoken turn: the transcript matched to an offered button (else typed text), the normal turn, then the
+    reply spoken in Dalila's voice at level `public`. A failed synthesis leaves a text reply; never raises for it."""
+    from modules.dalila_conversation import spoken
+    return spoken.converse_spoken(request, converse=converse, resume=resume)
+
+
 def forget(device_id: str, conversation_id: str) -> None:
     """Erase the dialogue state of this device and conversation; unknown keys are ignored."""
     from modules.dalila_conversation import memory
@@ -151,4 +178,4 @@ def forget(device_id: str, conversation_id: str) -> None:
 def health() -> ModuleHealth:
     """Module status: `ok` (the state lives in a store, no schema of its own)."""
     return ModuleHealth(module="dalila_conversation", status="ok", db_schema=SCHEMA,
-                        details={"functions": ["converse", "resume", "forget"]})
+                        details={"functions": ["converse", "resume", "forget", "converse_spoken"]})
