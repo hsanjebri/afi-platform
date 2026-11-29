@@ -352,6 +352,8 @@ class ZoneMap(BaseModel):
     as_of: date
     governorates: list[GovernorateProgress]      # sorted by -lots, governorate (None last)
     unlocated: int                               # selected lots with zone None and governorate None
+    validated: int                               # lots whose location a person validated
+    proposed: int                                # lots whose location code proposed, not yet validated
     applied: AppliedFilters
     basis: ChartBasis = "tracking"
     heading: Heading

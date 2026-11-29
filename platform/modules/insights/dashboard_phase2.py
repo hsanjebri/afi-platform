@@ -206,8 +206,9 @@ def zones_from(lots: list[TenderLot], filters: DashboardFilters, as_of: date) ->
                                                         "lots": len(selected)})
     applied = AppliedFilters(**filters.model_dump(), lots_total=len(lots), lots_selected=len(selected),
                              undated_excluded=undated_excluded)
-    return ZoneMap(as_of=as_of, governorates=governorates, unlocated=unlocated, applied=applied,
-                   heading=heading)
+    return ZoneMap(as_of=as_of, governorates=governorates, unlocated=unlocated,
+                   validated=sum(entry.validated for entry in governorates),
+                   proposed=sum(entry.proposed for entry in governorates), applied=applied, heading=heading)
 
 
 def rassed_phase_two(filters: DashboardFilters, include_risk: bool,

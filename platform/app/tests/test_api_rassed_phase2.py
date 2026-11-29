@@ -56,6 +56,7 @@ def test_reader_gets_four_charts_with_numbers(monkeypatch):
         Decimal("5085000"), Decimal("3332000"))
     zones = body["zones"]
     assert zones["basis"] == "tracking" and "label" not in zones and zones["unlocated"] == 1
+    assert (zones["validated"], zones["proposed"]) == (1, 1)
     assert {g["governorate"]: g["lots"] for g in zones["governorates"]} == {"تونس": 1, "بنزرت": 1}
 
 

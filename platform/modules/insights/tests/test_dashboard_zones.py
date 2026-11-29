@@ -25,6 +25,7 @@ def test_validated_and_proposed_counted():
     entry = by_name(chart, BIZERTE)
     assert (entry.lots, entry.validated, entry.proposed) == (3, 1, 2)
     assert (entry.zones[0].zone, entry.zones[0].lots, entry.zones[0].validated, entry.zones[0].proposed) == ("Z1", 3, 1, 2)
+    assert (chart.validated, chart.proposed) == (1, 2)
     assert (chart.heading.key, chart.heading.params) == ("zones.progress", {"zones": 1, "signed": 0, "lots": 3})
 
 
