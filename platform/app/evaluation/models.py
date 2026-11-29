@@ -27,14 +27,14 @@ from pydantic import (
 FORMAT = "afi-eval/1"
 
 Task = Literal[
-    "fact_exact", "no_answer", "speech_transcription", "legal_citation", "calculation"
+    "fact_exact", "no_answer", "speech_transcription", "legal_citation", "calculation", "decide"
 ]
 Product = Literal["dalila", "rassed"]
 Mode = Literal["auto", "self-test"]
 
 TASKS_BY_PRODUCT: dict[str, tuple[str, ...]] = {
-    "dalila": ("fact_exact", "no_answer", "speech_transcription"),
-    "rassed": ("legal_citation", "calculation"),
+    "dalila": ("fact_exact", "no_answer", "speech_transcription", "decide"),
+    "rassed": ("legal_citation", "calculation", "decide"),
 }
 
 SET_ID_PATTERN = re.compile(r"^[a-z0-9]+(\.[a-z0-9_-]+)+$")
@@ -386,7 +386,27 @@ class CalcItem(_Item):
         return self
 
 
-Item = FactItem | NoAnswerItem | LegalItem | CalcItem | SpeechItem
+class DecideItem(_Item):
+    """One closed choice for the decision-model benchmark: the text a person would write, the options code
+    would offer and the one that is right. Only public or internal text: a confidential item never leaves."""
+
+    text: StrictStr
+    level: Literal["public", "internal"]
+    options: list[StrictStr] = Field(min_length=2, max_length=26)
+    expected: StrictStr
+
+    @model_validator(mode="after")
+    def _check_choice(self) -> DecideItem:
+        if not self.text.strip():
+            raise ValueError("text ne doit pas être vide")
+        if len(set(self.options)) != len(self.options):
+            raise ValueError("options en double")
+        if self.expected not in self.options:
+            raise ValueError("expected doit être l'une des options")
+        return self
+
+
+Item = FactItem | NoAnswerItem | LegalItem | CalcItem | SpeechItem | DecideItem
 
 ITEM_MODELS: dict[str, type[_Item]] = {
     "fact_exact": FactItem,
@@ -394,6 +414,7 @@ ITEM_MODELS: dict[str, type[_Item]] = {
     "legal_citation": LegalItem,
     "calculation": CalcItem,
     "speech_transcription": SpeechItem,
+    "decide": DecideItem,
 }
 
 
