@@ -35,7 +35,8 @@ drafts = Table(
     Column("decision_note", Text),
     CheckConstraint("status IN ('pending', 'validated', 'discarded')", name="ck_drafts_status"),
     CheckConstraint("kind IN ('reminder_letter', 'penalty_letter', 'opening_checklist', 'opening_minutes', "
-                    "'dg_synthesis')", name="ck_drafts_kind"),
+                    "'dg_synthesis', 'preparation_checklist', 'weekly_brief', 'formal_notice')",
+                    name="ck_drafts_kind"),
     Index("ix_drafts_status_id", "status", "id"),
     Index("ix_drafts_target", "target"),
     Index("uq_drafts_one_pending", "kind", "target", unique=True, postgresql_where=text("status = 'pending'")),

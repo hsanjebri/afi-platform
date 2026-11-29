@@ -6,8 +6,8 @@ Agentic. Un seul monolithe Python modulaire (`platform/`) sert deux produits :
 - **Rassed** : co-pilote marchés publics. Suit chaque appel d'offres, alerte avant l'expiration des
   offres (J120), explique la réglementation avec citations, calcule les pénalités et utilise la
   recherche opérationnelle pour dire à la Direction générale quoi traiter en premier.
-- **Dalila** : produit de l'équipe partageant la même plateforme (modules communs, application
-  mobile et widget développés par les coéquipiers).
+- **Dalila** : produit de l'équipe partageant la même plateforme (modules communs ; l'application
+  mobile Expo est dans `mobile/`, le widget est développé par les coéquipiers).
 
 > **Règles d'or**
 > - Les faits viennent du code, les choix des modèles de décision, les mots du LLM : délais,
@@ -37,7 +37,8 @@ platform/              monolithe Python 3.12 / FastAPI (Dalila + Rassed)
     proc_or/           chemin critique, risque d'expiration (Monte Carlo), ordonnanceur, « et si »
   scripts/or_demo.py   démo RO (AO 10, 11, 12)
 web/app/(rassed)/      écrans Next.js de Rassed ; (dalila)/ et (admin)/ réservés
-mobile/  widget/       espaces réservés (coéquipiers)
+mobile/                application Expo de Dalila (iOS et Android, hors Docker), voir mobile/README.md
+widget/                espace réservé (coéquipiers)
 data/rassed/           données AFI : rules/ et scripts/ versionnés ; raw/, clean/, DATA_NOTES.md hors git
 data/dalila/           espace réservé (hors git)
 eval/                  jeux de test et scripts de métriques
@@ -200,6 +201,7 @@ Dans Docker, `data/rassed` est monté en lecture seule ; l'image ne contient que
 | POST | `/execution/contracts/{ref}/deliveries` | Date de livraison constatée par une personne, `{delivered, confirmed: true, note}` |
 | GET | `/execution/contracts/{ref}/deliveries` | Historique des dates enregistrées |
 | POST | `/execution/contracts/{ref}/penalty-letter` | Préparer le courrier de pénalités dans le sas de confiance (projet à valider) |
+| POST | `/execution/contracts/{ref}/formal-notice` | Préparer un projet de mise en demeure depuis l'analyse d'exécution (marché d'exemple non livré, en retard significatif ou critique) ; projet à valider, rien n'est envoyé |
 | POST | `/assistant/briefing` | Question du DG ou sujet (`{question, topic, language}`) : réponse dont les chiffres viennent du code ; ou `{reminder_alert_id}` pour préparer une relance (projet à valider, profils habilités) |
 
 ```bash
@@ -265,10 +267,11 @@ déclarer ses fonctions dans `contract.py`, l'ajouter à `MODULES` et au contrat
 | `dalila_sources` (lecteur de sources de Dalila) | ✅ construit, testé hors réseau : sources configurées seulement, barrière anti-injection, retrait des données personnelles avant indexation ; **un passage réel contre les vrais sites reste à faire par une personne** |
 | `dalila_activities` (activités autorisées et interdites d'une zone) | ✅ construit, testé sur documents inventés : lecture des cahiers des charges, lignes « à valider », confirmation par un `dalila_admin` au journal d'audit, deux contrôles cités ; **les 25 cahiers des charges ne sont pas dans le dépôt : lecture et vérification à la main par une personne restent à faire** |
 | `dalila_semantic` (compréhension des mots du visiteur, requêtes SPARQL validées, recherche de connaissances) | ✅ construit, testé hors modèles réels : index construit par `python -m modules.dalila_semantic sync`, modèles locaux uniquement, données personnelles retirées avant chaque appel de modèle ; la table de connaissances du dump est hors périmètre (#171) |
-| `ocr` | contrat typé et santé ; lecture des documents scannés par Tesseract dans la plateforme, arabe et français, dans un processus séparé borné en temps et en mémoire, aucun appel de modèle ; résultats « à vérifier » |
+| `ocr` | contrat typé et santé ; lecture des documents scannés par Tesseract dans la plateforme, arabe et français, dans un processus séparé borné en temps et en mémoire ; seuls les scans déclarés publics passent par un modèle de vision (désactivé par défaut), page par page, avec repli sur Tesseract en cas d'échec ; aucun autre niveau ne quitte la plateforme ; résultats « à vérifier » |
 | `dalila_conversation` (conversation guidée de Dalila, #30) | ✅ construit, testé : gouvernorat → zone → surface → trois lots classés, mémoire par appareil, étiquettes et boutons écrits par le code ; le modèle ne rédige qu'une introduction contrôlée. Pas de prix, pas de PDF, pas de question de secteur, voir `platform/modules/dalila_conversation/README.md` |
 | `guards`, `insights` | ébauches : contrat typé, `health()` = `stub` |
-| `web/`, `mobile/`, `widget/` | espaces réservés |
+| `mobile/` (#37) | application Expo de Dalila, iOS et Android, hors Docker : voir `mobile/README.md` |
+| `web/`, `widget/` | espaces réservés |
 
 **Données Dalila (`dalila_data`).** Le dump de la base Dalila se reconstruit en une commande, depuis la racine du dépôt :
 `sh docker/dalila/rebuild.sh`. Codes de sortie : `0` import terminé, `1` échec et rien n'a changé, `3` un autre import est

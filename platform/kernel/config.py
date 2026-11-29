@@ -78,6 +78,15 @@ class InferenceSettings(BaseSettings):
     lunaroute_base_url: str | None = Field(None, validation_alias=AliasChoices("LUNAROUTE_BASE_URL", "lunaroute_base_url"))
     lunaroute_api_key: SecretStr | None = Field(None, validation_alias=AliasChoices("LUNAROUTE_API_KEY", "lunaroute_api_key"))
     ollama_base_url: str | None = Field(None, validation_alias=AliasChoices("OLLAMA_BASE_URL", "ollama_base_url"))
+    # fallback providers (#16): present and disabled in the registry; the names carry no INFERENCE_ prefix
+    anthropic_base_url: str | None = Field(
+        None, validation_alias=AliasChoices("ANTHROPIC_BASE_URL", "anthropic_base_url"))
+    anthropic_api_key: SecretStr | None = Field(
+        None, validation_alias=AliasChoices("ANTHROPIC_API_KEY", "anthropic_api_key"))
+    openai_base_url: str | None = Field(
+        None, validation_alias=AliasChoices("OPENAI_BASE_URL", "openai_base_url"))
+    openai_api_key: SecretStr | None = Field(
+        None, validation_alias=AliasChoices("OPENAI_API_KEY", "openai_api_key"))
     local_hosts: str = ""  # comma-separated host names; read through local_host_names
     allow_fake: bool = False
 
@@ -85,6 +94,12 @@ class InferenceSettings(BaseSettings):
     cache_ttl_s: float = Field(86400, gt=0)
     cache_timeout_s: float = Field(0.2, gt=0)
     cache_breaker_s: float = Field(30.0, gt=0)
+
+    # concurrency caps (#23): the shared limiter lives in Redis, with a per-process fallback
+    limiter_redis_enabled: bool = True
+    limiter_timeout_s: float = Field(0.2, gt=0)
+    limiter_breaker_s: float = Field(30.0, gt=0)
+    lease_margin_s: float = Field(5.0, gt=0)  # a lease outlives its call by this much, then expires by itself
 
     guards_timeout_s: float = Field(2.0, gt=0)
     guards_breaker_s: float = Field(30.0, ge=0)
@@ -132,13 +147,14 @@ class InferenceSettings(BaseSettings):
     cohere_use_reserve: bool = False  # switch on for the demonstration day only
 
     @field_validator("registry_file", "lunaroute_base_url", "lunaroute_api_key", "ollama_base_url",
+                     "anthropic_base_url", "anthropic_api_key", "openai_base_url", "openai_api_key",
                      "azure_speech_region", "azure_speech_key", "cohere_api_key", "tapra_api_key",
                      mode="before")
     @classmethod
     def _empty_as_none(cls, v):
         return _blank_as_none(v)
 
-    @field_validator("lunaroute_base_url", "ollama_base_url")
+    @field_validator("lunaroute_base_url", "ollama_base_url", "anthropic_base_url", "openai_base_url")
     @classmethod
     def _plain_http_url(cls, v: str | None) -> str | None:
         if v is None:
@@ -192,6 +208,9 @@ class Settings(BaseSettings):
     legal_store: Literal["db", "memory"] = Field("db", validation_alias="LEGAL_STORE")
     rules_store: Literal["db", "memory"] = Field("db", validation_alias="RULES_STORE")
     as_of: date | None = Field(None, validation_alias=AliasChoices("AS_OF", "RASSED_AS_OF"))  # None = today
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = Field("INFO", validation_alias="AFI_LOG_LEVEL")
+    telemetry_traces: Literal["none", "console", "otlp"] = Field("none", validation_alias="AFI_TELEMETRY_TRACES")
+    telemetry_metrics: Literal["none", "console", "otlp"] = Field("none", validation_alias="AFI_TELEMETRY_METRICS")
     rassed: RassedSettings = Field(default_factory=RassedSettings)
     inference: InferenceSettings = Field(default_factory=InferenceSettings)
 
@@ -236,7 +255,6 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     for legacy, neutral in legacy_env_names(os.environ):
-        msg = f"{legacy} is deprecated, use {neutral}"
-        warnings.warn(msg, DeprecationWarning, stacklevel=2)
-        log.warning(msg)
+        warnings.warn(f"{legacy} is deprecated, use {neutral}", DeprecationWarning, stacklevel=2)
+        log.warning("%s is deprecated, use %s", legacy, neutral)
     return Settings()

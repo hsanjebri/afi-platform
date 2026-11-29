@@ -15,11 +15,12 @@ from tempfile import TemporaryDirectory
 from typing import Callable
 
 from kernel.health import ModuleHealth
-from modules.ocr import tesseract
+from modules.ocr import tesseract, vision
 from modules.ocr.contract import (
     DEFAULT_LIMITS,
     REQUIRED_LANGUAGES,
     SCHEMA,
+    VISION_TASK,
     OcrEngineFailed,
     OcrEngineUnavailable,
     OcrError,
@@ -92,6 +93,22 @@ def _read(
         answer = read_answer(workdir, limits.result_bytes)
         if isinstance(answer, WorkerError):
             raise to_exception(answer)
+        if route.engine == "vision":
+            outcome = vision.apply(
+                answer, level=route.level, languages=request.languages, workdir=workdir, limits=limits, began=began,
+            )
+            return OcrResult(
+                engine="vision",
+                engine_version=answer.engine_version,
+                languages=request.languages,
+                level=route.level,
+                format=fmt,
+                pages=outcome.pages,
+                confidence=outcome.confidence,
+                needs_review=outcome.needs_review,
+                source="ocr:vision",
+                vision_task=VISION_TASK,
+            )
         return OcrResult(
             engine=route.engine,
             engine_version=answer.engine_version,
@@ -102,6 +119,10 @@ def _read(
             confidence=answer.confidence,
             needs_review=answer.needs_review,
         )
+
+
+def _confidence_text(value: float | None) -> str:
+    return "n/a" if value is None else f"{value:.1f}"
 
 
 def read_scan(
@@ -119,21 +140,21 @@ def read_scan(
     except OcrError as exc:
         error = exc
     except Exception as exc:
-        logger.warning("ocr read failed reference=%s class=%s", request.reference, type(exc).__name__)
+        logger.warning("ocr read failed class=%s", type(exc).__name__)
         error = None
     duration_ms = int((time.monotonic() - began) * 1000)
     if result is not None:
         logger.info(
-            "ocr read reference=%s format=%s pages=%d bytes=%d engine=%s confidence=%.1f duration_ms=%d",
-            request.reference, result.format, len(result.pages), len(request.content), result.engine,
-            result.confidence, duration_ms,
+            "ocr read format=%s pages=%d bytes=%d engine=%s confidence=%s vision_pages=%d duration_ms=%d",
+            result.format, len(result.pages), len(request.content), result.engine,
+            _confidence_text(result.confidence), sum(page.engine == "vision" for page in result.pages), duration_ms,
         )
         return result
     if error is not None:
         code = getattr(error, "reason", None) or getattr(error, "step", None)
         logger.warning(
-            "ocr read refused reference=%s class=%s code=%s duration_ms=%d",
-            request.reference, type(error).__name__, code, duration_ms,
+            "ocr read refused class=%s code=%s duration_ms=%d",
+            type(error).__name__, code, duration_ms,
         )
         raise error
     raise OcrEngineFailed("tool_failed")

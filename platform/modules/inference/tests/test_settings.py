@@ -6,6 +6,7 @@ from kernel.config import REPO_ROOT, InferenceSettings, Settings
 FAKE_KEY = "fake-key-not-real-1234"
 ENV_NAMES = (
     "LUNAROUTE_API_KEY", "LUNAROUTE_BASE_URL", "OLLAMA_BASE_URL",
+    "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "OPENAI_API_KEY", "OPENAI_BASE_URL",
 )
 
 
@@ -49,6 +50,10 @@ def test_empty_values_count_as_absent(env):
     assert s.lunaroute_api_key is None
     assert s.lunaroute_base_url is None
     assert s.ollama_base_url is None
+    assert s.anthropic_api_key is None
+    assert s.anthropic_base_url is None
+    assert s.openai_api_key is None
+    assert s.openai_base_url is None
     assert s.registry_file is None
     # the values copied from .env.example parse
     template = REPO_ROOT / ".env.example"
@@ -66,6 +71,8 @@ def test_empty_values_count_as_absent(env):
         env.setenv(name, value)
     s = load()
     assert s.lunaroute_api_key is None and s.lunaroute_base_url is None and s.ollama_base_url is None
+    assert s.anthropic_api_key is None and s.anthropic_base_url is None
+    assert s.openai_api_key is None and s.openai_base_url is None
     assert s.local_host_names == ()
 
 
@@ -75,14 +82,12 @@ def test_empty_values_count_as_absent(env):
     "https://", "https://host.example:notaport",
 ])
 def test_base_url_rejects_userinfo_query_fragment_and_other_schemes(env, bad):
-    env.setenv("LUNAROUTE_BASE_URL", bad)
-    with pytest.raises(ValidationError) as exc:
-        load()
-    assert "pw" not in str(exc.value)
-    env.delenv("LUNAROUTE_BASE_URL")
-    env.setenv("OLLAMA_BASE_URL", bad)
-    with pytest.raises(ValidationError):
-        load()
+    for name in ("LUNAROUTE_BASE_URL", "OLLAMA_BASE_URL", "ANTHROPIC_BASE_URL", "OPENAI_BASE_URL"):
+        env.setenv(name, bad)
+        with pytest.raises(ValidationError) as exc:
+            load()
+        assert "pw" not in str(exc.value)
+        env.delenv(name)
 
 
 def test_http_urls_are_accepted_by_settings(env):
@@ -92,6 +97,37 @@ def test_http_urls_are_accepted_by_settings(env):
     s = load()
     assert s.lunaroute_base_url == "http://gateway.example.test/v1"
     assert s.ollama_base_url == "http://127.0.0.1:11434"
+
+
+def test_anthropic_and_openai_base_urls_are_accepted(env):
+    env.setenv("ANTHROPIC_BASE_URL", "https://anthropic.example.test")
+    env.setenv("OPENAI_BASE_URL", "https://openai.example.test/v1")
+    s = load()
+    assert s.anthropic_base_url == "https://anthropic.example.test"
+    assert s.openai_base_url == "https://openai.example.test/v1"
+
+
+@pytest.mark.parametrize("name,attr", [
+    ("ANTHROPIC_API_KEY", "anthropic_api_key"), ("OPENAI_API_KEY", "openai_api_key")])
+def test_anthropic_and_openai_keys_are_secret_and_absent_from_repr_and_dump(env, name, attr):
+    env.setenv(name, FAKE_KEY)
+    s = load()
+    key = getattr(s, attr)
+    assert key is not None and key.get_secret_value() == FAKE_KEY
+    top = Settings(_env_file=None)
+    for text in (repr(s), str(s), repr(top), str(top), repr(s.model_dump()), repr(top.model_dump()),
+                 s.model_dump_json(), top.model_dump_json()):
+        assert FAKE_KEY not in text
+
+
+def test_unprefixed_anthropic_and_openai_aliases(env):
+    # the documented names carry no INFERENCE_ prefix (same as LUNAROUTE_*)
+    env.setenv("ANTHROPIC_BASE_URL", "https://anthropic.example.test")
+    env.setenv("OPENAI_API_KEY", FAKE_KEY)
+    s = load()
+    assert s.anthropic_base_url == "https://anthropic.example.test"
+    assert s.openai_api_key is not None and s.openai_api_key.get_secret_value() == FAKE_KEY
+    assert s.anthropic_api_key is None and s.openai_base_url is None
 
 
 def test_local_hosts_parse_from_commas(env):

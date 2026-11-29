@@ -98,6 +98,26 @@ def test_insight_handlers_subscribed_before_consumer_and_removed_on_stop(monkeyp
     assert all(worker.capture_insight not in bus._handlers.get(n, []) for n in CAPTURED_EVENTS)
 
 
+def test_worker_subscribes_dalila_events(monkeypatch):
+    from modules.dalila_conversation.contract import INSIGHT_EVENTS
+
+    seen = _record_start(monkeypatch)
+    worker.start_event_consumer()
+    try:
+        for name in INSIGHT_EVENTS:
+            assert worker.capture_insight in seen["handlers"][name], name
+    finally:
+        worker.stop_event_consumer()
+    assert all(worker.capture_insight not in bus._handlers.get(n, []) for n in INSIGHT_EVENTS)
+
+
+def test_dalila_event_is_captured_not_ignored():
+    event = Event("dalila_conversation.search_unmet", {
+        "governorate_id": 10, "zone_code": 1, "area_band": "unknown", "outcome": "none_found", "candidates": 0,
+        "session_ref": None, "session_key_fp": None, "actor_kind": "user"}, "dalila_conversation")
+    assert insights.capture(event) == "stored"
+
+
 def test_worker_group_starts_at_stream_start(monkeypatch):
     real_start = event_bus.start_consumer
     seen = _record_start(monkeypatch)

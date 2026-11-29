@@ -1,5 +1,6 @@
 import hashlib
 import re
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -171,3 +172,16 @@ def test_missing_file_is_refused(tmp_path):
 def test_loader_uses_safe_load():
     source = Path(cfgmod.__file__).read_text(encoding="utf-8")
     assert re.search(r"yaml\.safe_load\(", source) and not re.search(r"yaml\.(?!safe_)load\(", source)
+
+
+def test_package_data_ships_catalogue_texts():
+    """A non-editable install must carry the texts: without them `current()` cannot resolve a citation."""
+    pyproject = Path(__file__).parents[3] / "pyproject.toml"
+    globs = tomllib.loads(pyproject.read_text(encoding="utf-8"))["tool"]["setuptools"]["package-data"][
+        "modules.dalila_tools"]
+    package = Path(cfgmod.__file__).parent
+    shipped = {path for pattern in globs for path in package.glob(pattern)}
+    assert package / "config" / "catalogue.yaml" in shipped
+    assert package / "config" / "tools.yaml" in shipped
+    assert set((package / "config" / "texts").glob("*.yaml")) <= shipped
+    assert "config/texts/*.yaml" in globs

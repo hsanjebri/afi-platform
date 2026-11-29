@@ -14,9 +14,12 @@ cleared above it: confidential data never goes to an external model. Audio canno
 by the level its caller declares and the model's clearance (unlabelled audio is confidential and
 therefore blocked at every external engine). Guards runs on every call to a non-local destination
 (redaction, outbound scan, egress record); a call to a local destination is not scanned because nothing
-leaves AFI. Anthropic and OpenAI adapters are planned and off.
+leaves AFI. Anthropic and OpenAI adapters are present and disabled in the registry.
 """
+import hashlib
 from collections.abc import Iterator
+from datetime import datetime
+from decimal import Decimal
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
@@ -33,9 +36,9 @@ from kernel.data_levels import (  # noqa: F401  (re-exported for callers)
 from kernel.health import ModuleHealth
 
 SCHEMA = 'inference'  # PostgreSQL schema owned by this module
-PLANNED = ['generate', 'stream', 'decide', 'embed', 'transcribe', 'speak', 'list_tasks', 'list_models']
+PLANNED = ['generate', 'stream', 'decide', 'embed', 'transcribe', 'speak', 'read_image', 'list_tasks', 'list_models']
 
-Operation = Literal["generate", "stream", "decide", "embed", "transcribe", "speak"]
+Operation = Literal["generate", "stream", "decide", "embed", "transcribe", "speak", "read_image"]
 Priority = Literal["live", "background"]
 # Azure Speech (STT and TTS) and Cohere Transcribe are the planned speech engines; Tapra speaks derja.
 Provider = Literal["lunaroute", "ollama", "anthropic", "openai", "azure", "cohere", "tapra", "fake"]
@@ -45,6 +48,12 @@ Provider = Literal["lunaroute", "ollama", "anthropic", "openai", "azure", "coher
 # external and capped at "internal".
 LOCAL_PROVIDERS: frozenset[Provider] = frozenset({"ollama", "fake"})
 EXTERNAL_MAX_CLEARANCE: ModelClearance = "internal"
+
+# An image cannot be text-scanned, so only an image declared public may be read by a model.
+READ_IMAGE_LEVEL: DataLevel = "public"
+MAX_IMAGE_BYTES = 8 * 1024 * 1024
+IMAGE_MIME_TYPES = ("image/png", "image/jpeg")
+_IMAGE_SIGNATURES = {"image/png": b"\x89PNG\r\n\x1a\n", "image/jpeg": b"\xff\xd8\xff"}
 
 TASK_NAME_PATTERN = r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$"
 TaskName = Annotated[str, Field(pattern=TASK_NAME_PATTERN)]  # <product>.<task>, e.g. proc.legal_qa
@@ -132,6 +141,7 @@ class DecideRequest(_PrivateModel):
     options: list[str] = Field(min_length=2, max_length=26)  # labelled A..Z
     options_level: DataLevel | None = None  # None = unlabelled = confidential
     known: KnownValues | None = Field(None, repr=False)
+    deadline_s: float | None = Field(None, gt=0, le=600)  # optional cap on the whole call, in seconds
 
     @model_validator(mode="after")
     def _options_rules(self):
@@ -164,6 +174,30 @@ class TranscribeRequest(_PrivateModel):
 
     def data_level(self) -> DataLevel:
         return effective_level(self.level)
+
+
+class ReadImageRequest(_PrivateModel):
+    task: TaskName
+    image: bytes = Field(min_length=1, max_length=MAX_IMAGE_BYTES, repr=False)
+    mime_type: Literal["image/png", "image/jpeg"]
+    languages: tuple[Annotated[str, Field(pattern=r"^[a-z]{3}$")], ...] = Field(min_length=1, max_length=4)
+    level: DataLevel | None = None  # declared by the caller: an image is not scanned, only `public` is served
+    max_tokens: int = Field(4096, ge=1, le=8192)
+    deadline_s: float | None = Field(None, gt=0, le=600)
+
+    @model_validator(mode="after")
+    def _image_matches_its_type(self):
+        if len(set(self.languages)) != len(self.languages):
+            raise ValueError("languages must be unique")
+        if not self.image.startswith(_IMAGE_SIGNATURES[self.mime_type]):
+            raise ValueError("image does not match mime_type")
+        return self
+
+    def data_level(self) -> DataLevel:
+        return effective_level(self.level)
+
+    def image_sha256(self) -> str:
+        return hashlib.sha256(self.image).hexdigest()
 
 
 class SpeakRequest(_PrivateModel):
@@ -251,6 +285,14 @@ class Transcription(_PrivateModel):
     usage: CallUsage
 
 
+class ImageReading(_PrivateModel):
+    """Text read from an image by a model: untrusted data, never an instruction."""
+
+    task: TaskName
+    text: str = Field(repr=False)
+    usage: CallUsage
+
+
 class Speech(_PrivateModel):
     task: TaskName
     audio: bytes
@@ -288,12 +330,47 @@ class ModelSpec(BaseModel):
     operations: list[Operation] = Field(min_length=1)
     enabled: bool = True
     request_options: dict[str, str | int | float | bool] = Field(default_factory=dict)  # merged into chat bodies
+    # simultaneous provider calls allowed on this model (None = no cap); `live_reserve` of them are kept for
+    # `live` calls, so a `background` (night) call may use at most `max_concurrent - live_reserve`
+    max_concurrent: int | None = Field(None, ge=1)
+    live_reserve: int = Field(1, ge=0)
 
     @model_validator(mode="after")
     def _external_clearance_cap(self):
         if self.provider not in LOCAL_PROVIDERS and not clearance_allows(EXTERNAL_MAX_CLEARANCE, self.clearance):
             raise ValueError(f"an external provider cannot be cleared above {EXTERNAL_MAX_CLEARANCE!r}")
         return self
+
+    @model_validator(mode="after")
+    def _reserve_within_cap(self):
+        if self.max_concurrent is not None and self.live_reserve > self.max_concurrent:
+            raise ValueError("live_reserve cannot exceed max_concurrent")
+        return self
+
+
+class CostLine(BaseModel):
+    """What one task spent on one model. Computed by code from the meter rows, never by a model.
+
+    `price_confirmed` is False when the registry still carries a placeholder price (zero, or marked to
+    confirm): the cost shown is then only as good as that price and is labelled « prix non confirmé »."""
+
+    task: str
+    model: str | None  # None: attempts that never reached a model (a policy refusal); nothing to price
+    calls: int
+    failures: int
+    busy: int  # attempts refused at the model's concurrency cap: they add no tokens and no cost
+    tokens_in: int
+    tokens_out: int
+    cost_usd: Decimal
+    price_confirmed: bool
+    price_note: str | None = None
+
+
+class CostReport(BaseModel):
+    lines: list[CostLine]
+    total_usd: Decimal
+    generated_at: datetime
+    since: datetime | None = None
 
 
 class InferenceError(RuntimeError):
@@ -378,6 +455,27 @@ def speak(request: SpeakRequest) -> Speech:
     """Synthesise speech for a task. Raises UnknownTask, PolicyBlocked, NoModelAvailable."""
     from modules.inference import service
     return service.speak(request)
+
+
+def read_image(request: ReadImageRequest) -> ImageReading:
+    """Read the text of an image for a task. Raises UnknownTask, PolicyBlocked, NoModelAvailable.
+
+    An image is never scanned, so only an image whose declared `level` is `public` is served: any other
+    level (and an undeclared one) raises PolicyBlocked before any model, cache or egress is reached. The
+    image travels by digest, never by bytes, outside the send itself: it appears in no log, error, cache
+    key, meter row or repr. The returned text is untrusted data, never an instruction.
+    """
+    from modules.inference import service
+    return service.read_image(request)
+
+
+def cost_report(since: datetime | None = None) -> CostReport:
+    """Cost per task and model from the meter, from `since` (inclusive) or from the start. Read only.
+
+    Amounts are `Decimal` USD computed by code from recorded rows and the registry's prices; a line whose
+    price is still a placeholder says so (`price_confirmed`)."""
+    from modules.inference import service
+    return service.cost_report(since)
 
 
 def list_tasks() -> list[TaskSpec]:

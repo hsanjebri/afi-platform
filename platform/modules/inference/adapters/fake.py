@@ -21,8 +21,8 @@ from collections.abc import Iterator
 from typing import get_args
 
 from modules.inference.adapters.base import (
-    Budget, ChatCall, ChatReply, EmbedCall, EmbedReply, ErrorKind, ProviderError, SpeakCall, SpeakReply,
-    StreamEvent, TranscribeCall, TranscribeReply,
+    Budget, ChatCall, ChatReply, EmbedCall, EmbedReply, ErrorKind, ImageCall, ImageReply, ProviderError, SpeakCall,
+    SpeakReply, StreamEvent, TranscribeCall, TranscribeReply,
 )
 
 _OPTION_LINE = re.compile(r"^\[([A-Z])\] ", re.MULTILINE)
@@ -151,6 +151,12 @@ class FakeAdapter:
 
     def check_speak(self, language: str, voice: str | None) -> None:
         return None
+
+    def read_image(self, call: ImageCall, budget: Budget) -> ImageReply:
+        self.calls.append(("read_image", call.model_name, budget, call.require_local))
+        kind, text = self._behaviour(call.model_name)
+        page = text if kind == "reply" else "fake page text"
+        return ImageReply(text=page, input_tokens=1, output_tokens=max(1, len(page.split())))
 
     def close(self) -> None:
         return None

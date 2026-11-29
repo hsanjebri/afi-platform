@@ -11,7 +11,7 @@ from collections import defaultdict
 from kernel.config import InferenceSettings, Settings
 from modules.inference.adapters.base import Budget, ChatCall, ChatReply, ProviderError
 from modules.inference.adapters.fake import FakeAdapter
-from modules.inference.limiter import Limiters
+from modules.inference.backend_limiter import Limiters
 from modules.inference.meter import AsyncMeter, MemorySink
 from modules.inference.runtime import build_runtime
 from modules.inference.tests.helpers import fake_model, write_registry

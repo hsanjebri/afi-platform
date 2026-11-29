@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from modules.inference.limiter import PASSTHROUGH, BackendLimiter, LimiterBusy, Limiters
+from modules.inference.backend_limiter import PASSTHROUGH, BackendLimiter, LimiterBusy, Limiters
 
 T = 5.0  # join / wait ceiling for a thing that must happen
 

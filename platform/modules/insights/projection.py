@@ -11,6 +11,7 @@ from typing import Any, get_args
 
 from kernel.events import Event
 from modules.audit.contract import ActorKind
+from modules.dalila_conversation import contract as dalila
 from modules.insights.contract import MIN_SESSIONS, BreakdownRow, CapturedEvent
 from modules.proc_contracts.contract import AlertLevel, AlertStatus, Step, TenderStatus
 
@@ -33,9 +34,23 @@ CHANGES = frozenset({"raised", "level_changed", "seen_again"})
 KINDS = frozenset({"legal", "contractual", "internal", "recommendation"})
 RULE_STATUSES = frozenset({"active", "to_confirm", "inactive"})
 ACTOR_KINDS = frozenset(get_args(ActorKind))
+DALILA_STEPS = frozenset(get_args(dalila.Step))
+DALILA_OUTCOMES = frozenset(get_args(dalila.Outcome))
+DALILA_LANGUAGES = frozenset(dalila.LANGUAGES)
+DALILA_AREA_BANDS = frozenset(dalila.AREA_BANDS)
 
-# event name -> (target field, target kind, {attr name: (source field, kind)})
-ALLOWLIST: dict[str, tuple[str, Kind, dict[str, tuple[str, Kind]]]] = {
+# a Dalila search event: where the visitor looked (catalogue codes), a coded band of the surface, and what came back
+_DALILA_SEARCH: dict[str, tuple[str, Kind]] = {
+    "governorate_id": ("governorate_id", "int"),
+    "zone_code": ("zone_code", "int"),
+    "area_band": ("area_band", DALILA_AREA_BANDS),
+    "outcome": ("outcome", DALILA_OUTCOMES),
+    "candidates": ("candidates", "int"),
+}
+
+# event name -> (target field, target kind, {attr name: (source field, kind)}); target None: the event has no target
+# (a visitor conversation has no identifier worth keeping: its keyed session reference is the only link)
+ALLOWLIST: dict[str, tuple[str | None, Kind | None, dict[str, tuple[str, Kind]]]] = {
     "proc_contracts.step_recorded": ("lot_id", "id", {
         "step": ("step", STEPS),
         "on": ("on", "date"),
@@ -77,6 +92,13 @@ ALLOWLIST: dict[str, tuple[str, Kind, dict[str, tuple[str, Kind]]]] = {
         "conflicts": ("conflicts", "int"),
         "orphan_events": ("orphan_events", "int"),
     }),
+    "dalila_conversation.turn_completed": (None, None, {
+        "step": ("step", DALILA_STEPS),
+        "outcome": ("outcome", DALILA_OUTCOMES),
+        "language": ("language", DALILA_LANGUAGES),
+    }),
+    "dalila_conversation.search_completed": (None, None, dict(_DALILA_SEARCH)),
+    "dalila_conversation.search_unmet": (None, None, dict(_DALILA_SEARCH)),
 }
 
 # event name -> the attr names a summary breaks down by (besides the total group)
@@ -86,6 +108,9 @@ DIMENSIONS: dict[str, tuple[str, ...]] = {
     "proc_contracts.alert_acknowledged": ("milestone", "level"),
     "proc_contracts.alert_resolved": ("milestone",),
     "proc_importers.import_completed": (),
+    "dalila_conversation.turn_completed": ("step", "outcome", "language"),
+    "dalila_conversation.search_completed": ("governorate_id", "zone_code", "area_band", "outcome"),
+    "dalila_conversation.search_unmet": ("governorate_id", "zone_code", "area_band", "outcome"),
 }
 
 _DROP: Any = object()
@@ -129,7 +154,9 @@ def project(event: Event) -> CapturedEvent | None:
     target_field, target_kind, attr_specs = spec
     payload = event.payload if isinstance(event.payload, dict) else {}
 
-    target: Any = _clean(payload.get(target_field), target_kind)
+    target: Any = _DROP
+    if target_field is not None and target_kind is not None:
+        target = _clean(payload.get(target_field), target_kind)
     target_id = None if target is _DROP else str(target)
 
     attrs: dict[str, str | int | bool] = {}

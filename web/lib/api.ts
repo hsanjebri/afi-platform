@@ -41,11 +41,20 @@ export type PostResult<T> = { ok: true; data: T } | { ok: false; status: number 
  * can say what happened; status 0 means the API could not be reached.
  */
 export async function apiPost<T>(path: string, body: unknown): Promise<PostResult<T>> {
+  return sendJson<T>("POST", path, body);
+}
+
+/** PUT JSON to the platform API on the server (a decision that replaces the current one), like apiPost. */
+export async function apiPut<T>(path: string, body: unknown): Promise<PostResult<T>> {
+  return sendJson<T>("PUT", path, body);
+}
+
+async function sendJson<T>(method: "POST" | "PUT", path: string, body: unknown): Promise<PostResult<T>> {
   const { url, headers } = await target(path);
   let res: Response;
   try {
     res = await fetch(url, {
-      method: "POST",
+      method,
       cache: "no-store",
       headers: { ...headers, "content-type": "application/json" },
       body: JSON.stringify(body),
@@ -55,6 +64,36 @@ export async function apiPost<T>(path: string, body: unknown): Promise<PostResul
   }
   if (!res.ok) return { ok: false, status: res.status };
   return { ok: true, data: (await res.json()) as T };
+}
+
+/**
+ * POST raw bytes (a push-to-talk WAV) to the platform API on the server, with the session forwarded and optional extra
+ * headers. Same result shape as `apiPost`: a refusal comes back as its status, 0 when the API could not be reached.
+ */
+export async function apiPostBinary<T>(
+  path: string,
+  body: ArrayBuffer,
+  contentType: string,
+  headers: Record<string, string> = {},
+): Promise<PostResult<T>> {
+  const dest = await target(path);
+  let res: Response;
+  try {
+    res = await fetch(dest.url, {
+      method: "POST",
+      cache: "no-store",
+      headers: { ...dest.headers, ...headers, "content-type": contentType },
+      body,
+    });
+  } catch {
+    return { ok: false, status: 0 };
+  }
+  if (!res.ok) return { ok: false, status: res.status };
+  try {
+    return { ok: true, data: (await res.json()) as T };
+  } catch {
+    return { ok: false, status: 502 };
+  }
 }
 
 export type BinaryResult =
