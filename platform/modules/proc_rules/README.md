@@ -80,7 +80,8 @@ aucun titre n'entre dans un détecteur, et aucun modèle n'est appelé : seuils,
 
 Quand une donnée manque, le détecteur ne se tait pas : il range le sujet dans `not_evaluated` avec la raison
 (`category_unknown`, `no_estimate`, `offer_count_unknown`, `procedure_unknown`, `not_competitive`,
-`no_offer_amount`, `no_confirmed_estimate`). Une règle `inactive` ne calcule rien (`rule_inactive`) ; une entrée
+`no_offer_amount`, `no_confirmed_estimate`, `estimate_shared`, `estimate_not_per_lot`, `lot_unsuccessful`,
+`no_planned_month`). Une règle `inactive` ne calcule rien (`rule_inactive`) ; une entrée
 du catalogue invalide (genre, citation, paramètre manquant ou hors limites) ne calcule rien non plus
 (`rule_invalid`).
 

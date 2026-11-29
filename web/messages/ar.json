@@ -663,6 +663,7 @@
       "no_offer_amount": "مبلغ العرض غير متوفر",
       "no_confirmed_estimate": "تقدير لم يؤكده شخص",
       "estimate_shared": "تقدير مشترك بين عدة صفقات",
+      "estimate_not_per_lot": "تقدير غير موزَّع حسب الحصة",
       "lot_unsuccessful": "قسط غير مجدٍ",
       "no_planned_month": "الشهر المبرمج غير متوفر",
       "rule_invalid": "قاعدة غير صالحة في الفهرس",
@@ -674,6 +675,7 @@
       "category_from_title": "الصنف مستنتج من العنوان",
       "estimate_basis_to_confirm": "التقدير: أساس الأداء على القيمة المضافة في انتظار التأكيد",
       "amount_basis_to_confirm": "المبلغ: أساس الأداء على القيمة المضافة في انتظار التأكيد",
+      "offer_count_to_confirm": "عدد العروض يتطلّب تأكيدًا",
       "unknown": "للتحقق"
     },
     "coverage": {

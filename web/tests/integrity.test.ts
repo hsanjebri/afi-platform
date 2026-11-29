@@ -51,7 +51,7 @@ describe("integrity messages", () => {
   });
 
   it("include every reason of the plan, rule_invalid among them", () => {
-    expect(NOT_EVALUATED_REASONS).toHaveLength(12);
+    expect(NOT_EVALUATED_REASONS).toHaveLength(13);
     expect(NOT_EVALUATED_REASONS).toContain("rule_invalid");
   });
 
