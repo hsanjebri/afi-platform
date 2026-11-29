@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 import pytest
 
 from modules.dalila_widget import service
-from modules.dalila_widget.limiter import MemoryLimiter
+from kernel.ratelimit import MemoryLimiter
 from modules.dalila_widget.models import AccessRefused
 from modules.dalila_widget.store import MemoryKeyStore
 

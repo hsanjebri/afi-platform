@@ -2,11 +2,10 @@ import uuid
 
 import pytest
 import redis
-from kernel.config import get_settings
-from kernel.testing import redis_available
 
-from modules.dalila_widget.limiter import MemoryLimiter, RedisLimiter
-from modules.dalila_widget.models import AccessRefused
+from kernel.config import get_settings
+from kernel.ratelimit import MemoryLimiter, RateLimitUnavailable, RedisLimiter
+from kernel.testing import redis_available
 
 START = 1_800_000_000 - (1_800_000_000 % 60)  # a window start
 
@@ -21,8 +20,8 @@ class Clock:
 
 @pytest.fixture(params=["memory", "redis"])
 def make(request):
-    """Returns make(clock) -> limiter and a unique key prefix per test; Redis keys are deleted afterwards."""
-    prefix = f"test:dalila_widget:{uuid.uuid4().hex}:"
+    """Returns make(clock) -> limiter; Redis keys are deleted afterwards."""
+    prefix = f"test:kernel:ratelimit:{uuid.uuid4().hex}:"
     if request.param == "redis" and not redis_available():
         pytest.skip("Redis not reachable (docker compose up -d redis)")
     url = get_settings().redis_url
@@ -85,6 +84,5 @@ def test_buckets_do_not_share_a_count(make):
 
 def test_redis_down_fails_closed():
     limiter = RedisLimiter("redis://127.0.0.1:1/0", Clock(START))
-    with pytest.raises(AccessRefused) as caught:
+    with pytest.raises(RateLimitUnavailable):
         limiter.hit("k1", 30)
-    assert caught.value.reason == "limiter_unavailable"
