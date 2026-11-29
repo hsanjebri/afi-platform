@@ -33,6 +33,14 @@ _MILLION = Decimal(1_000_000)
 _SIX_PLACES = Decimal("0.000001")
 
 
+class TracePayload(BaseModel):
+    """Redacted text that passed the trace gate (#20), or only the reason it did not. Never reaches `calls`."""
+
+    input_text: str | None = Field(None, repr=False)
+    output_text: str | None = Field(None, repr=False)
+    text_status: str
+
+
 class MeterRow(BaseModel):
     trace_id: str
     task: str
@@ -49,6 +57,7 @@ class MeterRow(BaseModel):
     cost_usd: float = Field(0.0, ge=0.0)
     latency_ms: int = Field(0, ge=0)
     fallback_used: bool = False
+    trace_text: TracePayload | None = Field(None, repr=False)  # held by the sink in trace_payloads, not in calls
 
 
 class MeterTotal(BaseModel):
@@ -91,6 +100,21 @@ calls = sa.Table(
     sa.Column("cost_usd", sa.Numeric(14, 6), nullable=False),
     sa.Column("fallback_used", sa.Boolean, nullable=False),
     sa.Index("ix_inference_calls_task_model_recorded_at", "task", "model", "recorded_at"),
+)
+
+# Frozen copy of `trace_payloads` as created by inference_0003: the only place text may sit, for a short time.
+trace_payloads = sa.Table(
+    "trace_payloads", metadata,
+    sa.Column("call_id", sa.BigInteger, sa.ForeignKey(f"{SCHEMA}.calls.id", ondelete="CASCADE"), primary_key=True),
+    sa.Column("input_text", sa.Text),
+    sa.Column("output_text", sa.Text),
+    sa.Column("text_status", sa.String(24), nullable=False),
+    sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
+)
+trace_deliveries = sa.Table(
+    "trace_deliveries", metadata,
+    sa.Column("call_id", sa.BigInteger, sa.ForeignKey(f"{SCHEMA}.calls.id", ondelete="CASCADE"), primary_key=True),
+    sa.Column("delivered_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
 )
 
 
@@ -152,7 +176,16 @@ class SqlSink:
         if not rows:
             return
         with self.engine.begin() as conn:
-            conn.execute(sa.insert(calls), [r.model_dump() for r in rows])
+            ids = conn.execute(
+                sa.insert(calls).returning(calls.c.id, sort_by_parameter_order=True),
+                [r.model_dump(exclude={"trace_text"}) for r in rows]).scalars().all()
+            payloads = [{"call_id": i, **r.trace_text.model_dump()} for i, r in zip(ids, rows) if r.trace_text]
+            if payloads:
+                try:
+                    with conn.begin_nested():  # a failed payload write never costs the meter rows
+                        conn.execute(sa.insert(trace_payloads), payloads)
+                except Exception as exc:  # noqa: BLE001
+                    log.warning("trace payloads not written: kind=%s count=%d", type(exc).__name__, len(payloads))
 
     def totals(self) -> list[MeterTotal]:
         failed = sa.func.sum(sa.case((calls.c.outcome.in_(sorted(FAILURE_OUTCOMES)), 1), else_=0))

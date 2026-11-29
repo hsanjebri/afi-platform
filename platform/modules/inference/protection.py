@@ -376,8 +376,19 @@ class CallProtection:
         self._refused_levels: list[DataLevel] = []
         self._refused_clearances: list[ModelClearance] = []
         self.in_chain_failed = False
+        # what each model was sent (None = local, unredacted) and answered; read only by the trace capture
+        self.sent: dict[str, Prepared | None] = {}
+        self.replies: dict[str, str] = {}
 
     # -- helpers
+
+    def known_for_trace(self) -> tuple[list[str], list[str]]:
+        """(known values other than persons, known persons) of the request, for the trace gate."""
+        bidders, persons, references = self._lists()
+        return [*bidders, *references], persons
+
+    def is_local_entry(self, entry: ModelEntry) -> bool:
+        return self._is_local(entry)
 
     def _lists(self) -> tuple[list[str], list[str], list[str]]:
         k = self._known
