@@ -12,8 +12,8 @@ from kernel.testing import guarded_engine, temporary_database
 from modules.identity.adapters.sql import SchemaNotMigrated, SqlRepository
 from modules.identity.contract import AccountConflict, InvitationRejected
 from modules.identity.tests.repository_contract import (
-    LOCK, NOW, RepositoryContract, challenge_record, enrolled_record, fail, invitation_record, lock, redeem,
-    session_record, sha, user_record,
+    LOCK, NOW, RepositoryContract, api_key_record, challenge_record, enrolled_record, fail, invitation_record,
+    lock, redeem, session_record, sha, user_record,
 )
 
 pytestmark = [pytest.mark.integration,
@@ -84,6 +84,14 @@ class TestSqlRepository(RepositoryContract):
         for dump in dumps:
             assert raw_session not in dump and raw_invite not in dump
         assert hashes == {sha(raw_invite), sha(raw_session)}
+
+    def test_raw_api_key_table_holds_only_the_hash(self, repo, engine):
+        rec = api_key_record(secret="raw-api-secret-xyz")
+        repo.add_api_key(rec)
+        with engine.connect() as conn:
+            dump = str(conn.execute(text("SELECT t::text FROM identity.api_keys t")).fetchall())
+            stored = conn.execute(text("SELECT secret_hash FROM identity.api_keys")).scalar_one()
+        assert "raw-api-secret-xyz" not in dump and stored == rec.secret_hash
 
     def test_deleting_a_user_removes_the_sessions(self, repo, engine):
         repo.add_user(user_record())

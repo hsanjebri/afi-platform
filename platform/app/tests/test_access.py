@@ -69,6 +69,10 @@ DALILA_MAP_ROUTES = [
     ("GET", "/dalila/zones"), ("GET", "/dalila/zones/{zone_code}"), ("GET", "/dalila/zones/{zone_code}/lots"),
     ("GET", "/dalila/lots/{lot_id}"),
 ]
+DALILA_API_ROUTES = [
+    ("POST", "/v1/dalila/conversation"), ("POST", "/v1/dalila/conversation/resume"),
+    ("DELETE", "/v1/dalila/conversation/{conversation_id}"), ("POST", "/v1/dalila/conversation/stream"),
+]
 DALILA_INSIGHT_ROUTES = [("GET", "/dashboard/dalila"), ("GET", "/dashboard/dalila/phase-two")]
 SAMPLE_PARAMS = {"n": "1", "lot_id": "1.1", "alert_id": "abc", "event_id": "abc", "draft_id": "999", "ref": "S-404",
                  "text_id": "fictif-x", "article": "1", "item_id": "999", "document_id": "999", "zone_code": "999",
@@ -87,7 +91,8 @@ def test_policy_covers_every_route_exactly():
     assert set(found) == set(POLICY) and len(found) == len(set(found))
     assert set(BUSINESS_ROUTES + IDENTITY_ROUTES + AUDIT_ROUTES + DRAFT_ROUTES + EXECUTION_ROUTES + LEGAL_ROUTES
                + ASSISTANT_ROUTES + WATCH_ROUTES + DALILA_SOURCES_ROUTES
-               + DALILA_ACTIVITIES_ROUTES + DALILA_MAP_ROUTES + DALILA_INSIGHT_ROUTES) <= set(found)
+               + DALILA_ACTIVITIES_ROUTES + DALILA_MAP_ROUTES + DALILA_API_ROUTES + DALILA_INSIGHT_ROUTES
+               ) <= set(found)
     assert {k for k in POLICY if k[1].startswith("/health/")} == {("GET", f"/health/{m}") for m in MODULES}
     assert _leaves(app.routes) <= {"/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc"}
 
@@ -249,7 +254,7 @@ _HEALTH = ("inference", "language", "voice", "retrieval", "guards", "identity", 
            "proc_importers", "proc_rules", "proc_legal", "proc_contracts", "proc_or", "proc_drafts",
            "proc_execution", "proc_assistant", "dalila_data", "proc_watch", "dalila_sources",
            "dalila_activities", "dalila_ontology", "dalila_semantic", "dalila_conversation",
-           "dalila_widget", "admin_console")
+           "dalila_widget", "dalila_api", "admin_console")
 LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("GET", "/"): "public",
     ("GET", "/health"): "public",
@@ -366,6 +371,10 @@ LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("POST", "/voice/turns"): frozenset({"director_general"}),
     ("POST", "/preparation"): _READ,
     ("POST", "/preparation/checklist"): _PLAN,
+    ("POST", "/v1/dalila/conversation"): "public",
+    ("POST", "/v1/dalila/conversation/resume"): "public",
+    ("DELETE", "/v1/dalila/conversation/{conversation_id}"): "public",
+    ("POST", "/v1/dalila/conversation/stream"): "public",
 }
 LITERAL_ROLE_ROUTES = [
     key for key, rule in sorted(LITERAL_MATRIX.items()) if isinstance(rule, frozenset) and key[1] not in ("/admin/invitations", "/admin/sign-ins")

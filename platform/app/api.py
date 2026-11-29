@@ -16,6 +16,7 @@ from kernel.telemetry import configure_telemetry
 from kernel.telemetry.asgi import TelemetryMiddleware, fastapi_kwargs
 from modules.audit.adapters.http import router as audit_router
 from modules.dalila_activities.adapters.http import router as activities_router
+from modules.dalila_api.adapters.http import router as dalila_api_router
 from modules.dalila_assistant import contract as dalila_assistant
 from modules.dalila_assistant.adapters.http import router as dalila_assistant_router
 from modules.dalila_conversation.adapters.http import router as dalila_conversation_router
@@ -64,6 +65,8 @@ MODULES = [
     "dalila_conversation",
     # Dalila (widget)
     "dalila_widget",
+    # Dalila (public integrator API)
+    "dalila_api",
     # admin console (runtime view of the other modules)
     "admin_console",
 ]
@@ -90,7 +93,8 @@ for _router in (identity_router, admin_console_router, contracts_router, or_rout
                 execution_router, legal_router, assistant_router, insights_router, watch_router,
                 dalila_sources_router, legal_assistant_router, study_router, preparation_router,
                 activities_router, conversation_router, dalila_conversation_router,
-                dalila_map_router, dalila_assistant_router, widget_router, voice_router, inference_router):
+                dalila_map_router, dalila_assistant_router, widget_router, voice_router, inference_router,
+                dalila_api_router):
     app.include_router(_router, dependencies=[Depends(enforce_access)])
 
 

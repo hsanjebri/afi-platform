@@ -35,6 +35,7 @@ dependencies = [
     "rdflib>=7.1,<8",
     "owlready2>=0.47,<1",       # HermiT; needs Java, present only in the platform image
     "pillow>=11.0",  # decode and re-encode scanned pages in the OCR worker
+    "mcp>=2.3,<3",   # the read-only Dalila MCP server (modules/dalila_api/adapters/mcp.py)
     "opentelemetry-api>=1.45.2,<2",  # kernel-owned providers, exporters off by default
     "opentelemetry-sdk>=1.45.2,<2",
     "opentelemetry-exporter-otlp-proto-http>=1.45.2,<2",
@@ -45,7 +46,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.2", "httpx>=0.27", "import-linter>=2.1", "trustme>=1.1"]
+dev = ["pytest>=8.2", "httpx>=0.27", "import-linter>=2.1", "trustme>=1.1",
+       "datamodel-code-generator==0.104.0"]  # regenerates the Python SDK models from the frozen spec (drift test)
 voice = ["livekit-agents>=1.0,<2"]  # the LiveKit agent worker (app.voice_agent); to_confirm
 
 [project.scripts]
@@ -104,6 +106,7 @@ modules = [
     "modules.dalila_conversation",
     "modules.dalila_learning",
     "modules.dalila_widget",
+    "modules.dalila_api",
     "modules.dalila_study",
     "modules.admin_console",
     "modules.dalila_assistant",

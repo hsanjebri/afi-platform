@@ -1,15 +1,28 @@
-"""dalila_widget rate limiters: fixed 60 s windows aligned on the epoch. A limiter that cannot answer refuses (fail closed)."""
+"""Shared fixed-window rate limiter: 60 s windows aligned on the epoch. A limiter that cannot answer refuses.
+
+The widget and the public integrator API share this implementation: one window definition, one fail-closed rule,
+one `retry_after` computed by code. Kernel code depends on no module.
+"""
 import math
 import threading
 from collections.abc import Callable
+from dataclasses import dataclass
 
 import redis
-
-from .models import AccessRefused, RateDecision
 
 WINDOW_SECONDS = 60
 _KEY_TTL_SECONDS = 120
 _TIMEOUT_SECONDS = 1.0
+
+
+class RateLimitUnavailable(RuntimeError):
+    """The limiter could not answer (Redis down): the caller refuses the request (fail closed)."""
+
+
+@dataclass(frozen=True)
+class RateDecision:
+    allowed: bool
+    retry_after: int | None = None
 
 
 def _window(now: float) -> tuple[int, int]:
@@ -38,7 +51,7 @@ class MemoryLimiter:
 
 
 class RedisLimiter:
-    def __init__(self, url: str, clock: Callable[[], float], prefix: str = "afi:dalila_widget:v1:rate:") -> None:
+    def __init__(self, url: str, clock: Callable[[], float], prefix: str = "afi:rate:v1:") -> None:
         self._clock = clock
         self._prefix = prefix
         self._client = redis.Redis.from_url(
@@ -54,5 +67,5 @@ class RedisLimiter:
             pipe.expire(key, _KEY_TTL_SECONDS)
             count = int(pipe.execute()[0])
         except redis.exceptions.RedisError as exc:
-            raise AccessRefused("limiter_unavailable") from exc
+            raise RateLimitUnavailable("rate limiter unavailable") from exc
         return _decide(count, limit, retry_after)

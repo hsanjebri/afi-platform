@@ -14,7 +14,7 @@ from modules.dalila_conversation import contract as conversation
 from modules.dalila_conversation.contract import ConverseReply
 from modules.dalila_widget import contract, service
 from modules.dalila_widget.adapters import http
-from modules.dalila_widget.limiter import MemoryLimiter
+from kernel.ratelimit import MemoryLimiter
 from modules.dalila_widget.store import MemoryKeyStore
 
 ORIGIN = "https://one.example"

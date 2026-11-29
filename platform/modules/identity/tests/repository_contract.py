@@ -16,9 +16,11 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from modules.identity.contract import AccountConflict, Invitation, InvitationRejected, User
+from modules.identity.contract import (
+    AccountConflict, ApiClient, IntegratorPolicy, Invitation, InvitationRejected, UnknownApiKey, User,
+)
 from modules.identity.repository import (
-    ChallengeRecord, InvitationRecord, SessionRecord, SignInEventRecord, UserRecord,
+    ApiKeyRecord, ChallengeRecord, InvitationRecord, SessionRecord, SignInEventRecord, UserRecord,
 )
 
 NOW = datetime(2030, 1, 1, 12, 0, tzinfo=UTC)
@@ -44,6 +46,15 @@ def invitation_record(token="raw-invite-token", email="b@example.test", roles=("
 def session_record(token="raw-session-token", uid="u1", expires_at=None) -> SessionRecord:
     return SessionRecord(token_hash=sha(token), user_id=uid, created_at=NOW,
                          expires_at=expires_at or NOW + timedelta(hours=12))
+
+
+def api_key_record(key_id="k1", name="Integrator", domains=("integrator.example",), *,
+                   rate_per_minute=60, allow_no_origin=False, scopes=("conversation",),
+                   secret="raw-api-secret") -> ApiKeyRecord:
+    policy = IntegratorPolicy(domains=list(domains), allow_no_origin=allow_no_origin,
+                              rate_per_minute=rate_per_minute, scopes=list(scopes))
+    client = ApiClient(id=key_id, name=name, scopes=list(scopes), policy=policy)
+    return ApiKeyRecord(client=client, secret_hash=sha(secret), issued_by="admin", created_at=NOW)
 
 
 LOCK = timedelta(minutes=15)
@@ -459,3 +470,31 @@ class RepositoryContract:
         (row,) = repo.list_sign_in_events(user_id=None, limit=10)
         assert row.user_id is None and row.email is None and row.outcome == "unknown_account"
         assert "@" not in row.model_dump_json()
+
+
+    # integrator keys
+
+    def test_api_key_add_and_get(self, repo):
+        rec = api_key_record()
+        repo.add_api_key(rec)
+        assert repo.get_api_key("k1") == rec
+        assert repo.get_api_key("never-issued") is None
+
+    def test_api_key_revoke_sets_the_fields_once(self, repo):
+        repo.add_api_key(api_key_record())
+        at = NOW + timedelta(hours=1)
+        revoked = repo.revoke_api_key("k1", now=at, by="admin")
+        assert revoked.revoked_at == at and revoked.revoked_by == "admin"
+        again = repo.revoke_api_key("k1", now=NOW + timedelta(hours=2), by="other")
+        assert again == revoked
+
+    def test_api_key_revoke_unknown_id_is_refused(self, repo):
+        with pytest.raises(UnknownApiKey):
+            repo.revoke_api_key("never-issued", now=NOW, by="admin")
+
+    def test_api_key_stores_only_the_hash(self, repo):
+        rec = api_key_record(secret="raw-api-secret-xyz")
+        repo.add_api_key(rec)
+        dump = repo.get_api_key("k1").model_dump_json()
+        assert "raw-api-secret-xyz" not in dump and rec.secret_hash in dump
+        assert repo.get_api_key("raw-api-secret-xyz") is None

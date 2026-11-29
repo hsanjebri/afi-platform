@@ -14,9 +14,12 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.exc import IntegrityError, ProgrammingError
 
 from kernel.db import get_engine
-from modules.identity.contract import SCHEMA, AccountConflict, InvitationRejected, SignInEvent, User
+from modules.identity.contract import (
+    SCHEMA, AccountConflict, ApiClient, IntegratorPolicy, Invitation, InvitationRejected, SignInEvent,
+    UnknownApiKey, User,
+)
 from modules.identity.repository import (
-    ChallengeRecord, FailureResult, InvitationRecord, SessionRecord, SignInEventRecord, UserRecord,
+    ApiKeyRecord, ChallengeRecord, FailureResult, InvitationRecord, SessionRecord, SignInEventRecord, UserRecord,
 )
 
 metadata = MetaData(schema=SCHEMA)
@@ -60,6 +63,22 @@ sessions = Table(
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("expires_at", DateTime(timezone=True), nullable=False),
     Index("ix_identity_sessions_user_id", "user_id"),
+)
+
+api_keys = Table(
+    "api_keys", metadata,
+    Column("id", String(12), primary_key=True),
+    Column("name", String(120), nullable=False),
+    Column("scopes", _JSON, nullable=False),
+    Column("domains", _JSON, nullable=False),
+    Column("allow_no_origin", Boolean, nullable=False, server_default=false()),
+    Column("rate_per_minute", Integer, nullable=False),
+    Column("secret_hash", String(64), nullable=False),
+    Column("active", Boolean, nullable=False, server_default=true()),
+    Column("issued_by", String(120), nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("revoked_at", DateTime(timezone=True)),
+    Column("revoked_by", String(120)),
 )
 
 sign_in_challenges = Table(
@@ -124,6 +143,14 @@ def _to_user_record(row) -> UserRecord:
         user=user, password_hash=row.password_hash, created_at=row.created_at, totp_secret=row.totp_secret,
         totp_enrolled_at=row.totp_enrolled_at, totp_last_step=row.totp_last_step,
         failed_sign_ins=row.failed_sign_ins, locked_until=row.locked_until)
+
+
+def _to_api_key_record(row) -> ApiKeyRecord:
+    policy = IntegratorPolicy(domains=list(row.domains), allow_no_origin=row.allow_no_origin,
+                              rate_per_minute=row.rate_per_minute, scopes=list(row.scopes))
+    client = ApiClient(id=row.id, name=row.name, scopes=list(row.scopes), active=row.active, policy=policy)
+    return ApiKeyRecord(client=client, secret_hash=row.secret_hash, issued_by=row.issued_by,
+                        created_at=row.created_at, revoked_at=row.revoked_at, revoked_by=row.revoked_by)
 
 
 def _insert_user(conn, rec: UserRecord) -> None:
@@ -333,3 +360,38 @@ class SqlRepository:
             query = query.where(sign_in_events.c.user_id == user_id)
         with _migrated(), self.engine.connect() as conn:
             return [SignInEvent(**row._mapping) for row in conn.execute(query)]
+
+    # integrator API keys
+
+    def add_api_key(self, record: ApiKeyRecord) -> None:
+        policy = record.client.policy
+        if policy is None:
+            raise ValueError("an API key is stored with its policy")
+        client = record.client
+        with _migrated(), self.engine.begin() as conn:
+            conn.execute(insert(api_keys), {
+                "id": client.id, "name": client.name, "scopes": list(client.scopes),
+                "domains": list(policy.domains), "allow_no_origin": policy.allow_no_origin,
+                "rate_per_minute": policy.rate_per_minute, "secret_hash": record.secret_hash,
+                "active": client.active, "issued_by": record.issued_by, "created_at": record.created_at,
+                "revoked_at": record.revoked_at, "revoked_by": record.revoked_by,
+            })
+
+    def get_api_key(self, key_id: str) -> ApiKeyRecord | None:
+        with _migrated(), self.engine.connect() as conn:
+            row = conn.execute(select(api_keys).where(api_keys.c.id == key_id)).first()
+            return _to_api_key_record(row) if row else None
+
+    def revoke_api_key(self, key_id: str, *, now: datetime, by: str) -> ApiKeyRecord:
+        with _migrated(), self.engine.begin() as conn:
+            row = conn.execute(
+                update(api_keys)
+                .where(api_keys.c.id == key_id, api_keys.c.revoked_at.is_(None))
+                .values(revoked_at=now, revoked_by=by)
+                .returning(api_keys)
+            ).first()
+            if row is None:
+                row = conn.execute(select(api_keys).where(api_keys.c.id == key_id)).first()
+            if row is None:
+                raise UnknownApiKey("Clé d'intégrateur inconnue.")
+            return _to_api_key_record(row)

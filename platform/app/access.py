@@ -50,7 +50,7 @@ _HEALTH_MODULES = (
     "proc_execution", "proc_assistant", "dalila_data", "proc_watch",
     "dalila_sources",
     "dalila_activities", "dalila_ontology", "dalila_semantic", "dalila_conversation",
-    "dalila_widget", "admin_console",
+    "dalila_widget", "dalila_api", "admin_console",
 )
 
 POLICY: dict[tuple[str, str], Rule] = {
@@ -180,6 +180,11 @@ POLICY: dict[tuple[str, str], Rule] = {
     ("OPTIONS", "/carte/chatbot"): PUBLIC,
     # the push-to-talk turn of the Director General's dock: audio in, a transcript out, nothing kept
     ("POST", "/voice/turns"): VOICE_USERS,
+    # the integrator API: the key, the origin, the scope and the rate are checked inside the module
+    ("POST", "/v1/dalila/conversation"): PUBLIC,
+    ("POST", "/v1/dalila/conversation/resume"): PUBLIC,
+    ("DELETE", "/v1/dalila/conversation/{conversation_id}"): PUBLIC,
+    ("POST", "/v1/dalila/conversation/stream"): PUBLIC,
 }
 
 

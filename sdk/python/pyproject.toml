@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dalila-client"
+version = "0.1.0"
+description = "Thin Python client for the Dalila public API (REST and Server-Sent Events)"
+requires-python = ">=3.12"
+dependencies = [
+    "httpx>=0.27",
+    "pydantic>=2.7",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["dalila_client*"]

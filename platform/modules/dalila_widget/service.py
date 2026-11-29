@@ -69,11 +69,11 @@ def limiter() -> RateLimiter:
     with _lock:
         if _memory_limiter is None:
             if get_settings().limiter == "memory":
-                from modules.dalila_widget.limiter import MemoryLimiter
+                from kernel.ratelimit import MemoryLimiter
                 _memory_limiter = MemoryLimiter(time.time)
             else:
                 from kernel.config import get_settings as platform_settings
-                from modules.dalila_widget.limiter import RedisLimiter
+                from kernel.ratelimit import RedisLimiter
                 _memory_limiter = RedisLimiter(platform_settings().redis_url, time.time)
         return _memory_limiter
 
