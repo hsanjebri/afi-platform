@@ -4,7 +4,6 @@ import { describe, expect, it } from "vitest";
 
 import { datumTexts, rowCellsFromHtml } from "@/components/rassed/data-table";
 import { OfferTimeline } from "@/components/rassed/offer-timeline";
-import type { AppLocale } from "@/i18n/routing";
 import { formatNumber, intlLocale } from "@/lib/format";
 import type {
   OfferTimeline as Series,
@@ -16,9 +15,11 @@ import type {
 import ar from "@/messages/ar.json";
 import fr from "@/messages/fr.json";
 
+type TestLocale = "fr" | "ar";
+
 const catalogues = { fr, ar } as const;
 
-function translator(locale: AppLocale) {
+function translator(locale: TestLocale) {
   return createTranslator({
     locale: intlLocale(locale),
     messages: catalogues[locale] as never,
@@ -123,7 +124,7 @@ const snapshot: SimulationSnapshot = {
 
 function render(
   s: Series,
-  locale: AppLocale = "fr",
+  locale: TestLocale = "fr",
   access: RiskAccess = "full",
   simulation: SimulationSnapshot | null = snapshot,
 ): string {

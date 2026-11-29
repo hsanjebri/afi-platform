@@ -3,14 +3,13 @@ import { describe, expect, it } from "vitest";
 
 import { rowCellsFromHtml } from "@/components/rassed/data-table";
 import { ZoneMap } from "@/components/rassed/zone-map";
-import type { AppLocale } from "@/i18n/routing";
 import fr from "@/messages/fr.json";
 import type { ZoneMapData } from "@/lib/rassed-phase-two";
 
 import { charts } from "./phase-two-fixture";
 import { translatorFor } from "./phase-two-render";
 
-const render = (map: ZoneMapData, locale: AppLocale = "fr") =>
+const render = (map: ZoneMapData, locale: "fr" | "ar" = "fr") =>
   renderToStaticMarkup(<ZoneMap map={map} locale={locale} t={translatorFor(locale)} />);
 
 const map = () => charts().zones;

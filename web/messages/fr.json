@@ -73,6 +73,7 @@
       "resuming": "Reprise de la conversation…",
       "choicesLabel": "Vos choix",
       "areaLabel": "Surface souhaitée",
+      "areaPlaceholder": "ex. 5000, ou « n7eb 5000 m2 »",
       "areaNote": "L’unité de surface n’est pas documentée par l’AFI : le classement compare les surfaces telles qu’enregistrées.",
       "send": "Envoyer",
       "errors": {
@@ -83,10 +84,15 @@
       "codeWritten": "Réponse établie par le code",
       "rankedTitle": "Lots classés",
       "candidates": "{n} lots correspondent à votre demande.",
+      "candidatesTop": "{n} lots correspondent à votre demande ; les {shown} premiers sont classés ci-dessous.",
       "none": "Aucun lot ne correspond à cette zone et à cette surface.",
       "rankLabel": "Rang {rank}",
       "lotLabel": "Lot {id}",
       "areaValue": "Surface {area}",
+      "requestedArea": "Surface demandée : {area}",
+      "freeTextLabel": "Ou écrivez votre demande",
+      "freeTextPlaceholder": "ex. « je cherche 5000 m2 à … »",
+      "freeTextNote": "Gouvernorat, zone et surface peuvent tenir en une phrase.",
       "areaUnknown": "Surface non enregistrée",
       "scoreValue": "Score {score} sur {max}",
       "tagsLabel": "Repères",
@@ -99,6 +105,62 @@
       },
       "humansDecide": "Aucune réservation n’est faite : une personne de l’AFI décide.",
       "voiceHeard": "Vous avez dit : « {text} »"
+    },
+    "map": {
+      "title": "Carte des zones et des lots",
+      "label": "Carte interactive des zones et des lots",
+      "unavailable": "La carte ne peut pas s’afficher pour le moment. La conversation et les listes restent utilisables.",
+      "zonesTitle": "Zones",
+      "zonesUnavailable": "La liste des zones n’est pas disponible pour le moment.",
+      "zoneName": "Zone {code}",
+      "showZoneLots": "Afficher les lots de {zone}",
+      "zonesNotPlaced": "{count, plural, one {# zone sans position enregistrée par l’AFI} other {# zones sans position enregistrée par l’AFI}}",
+      "loadingLots": "Chargement des lots de {zone}…",
+      "zoneLotsUnavailable": "Les lots de {zone} ne sont pas disponibles.",
+      "legendTitle": "Légende",
+      "legendNote": "Le code d’état est celui enregistré par l’AFI ; sa signification n’est pas documentée.",
+      "stateCode": "Code d’état {code}",
+      "stateOther": "Autres codes d’état",
+      "stateNone": "Sans code d’état",
+      "legendCount": "{count, plural, one {# lot} other {# lots}}",
+      "legendZone": "Zone (position enregistrée par l’AFI)",
+      "legendRanked": "Lot classé par Dalila : le numéro est son rang",
+      "legendApproximate": "Position approchée : point enregistré de la zone",
+      "rankedTitle": "Lots classés sur la carte",
+      "rankedEmpty": "Les lots classés par la conversation apparaîtront ici et sur la carte.",
+      "rankedItem": "Rang {rank} : lot {lot}",
+      "rankMarker": "Lot classé au rang {rank} : lot {lot}",
+      "approximate": "position approchée : point enregistré de la zone",
+      "notOnMap": {
+        "no_zone": "zone non indiquée : pas sur la carte",
+        "zone_unavailable": "zone indisponible : pas sur la carte",
+        "not_in_zone": "absent des lots de la zone : pas sur la carte",
+        "no_position": "aucune position enregistrée : pas sur la carte",
+        "loading": "chargement…"
+      },
+      "footprintStatus": {
+        "ok": "Tracé disponible",
+        "invalid": "Tracé invalide",
+        "missing": "Tracé absent",
+        "unparsable": "Tracé illisible",
+        "out_of_range": "Coordonnées hors plage"
+      },
+      "notDrawnTitle": "{count, plural, one {# lot sans tracé sur la carte} other {# lots sans tracé sur la carte}}",
+      "dataTitle": "Voir les lots en tableau",
+      "columns": {
+        "zone": "Zone",
+        "lot": "Lot",
+        "state": "Code d’état",
+        "footprint": "Tracé",
+        "rank": "Rang"
+      },
+      "notRanked": "—",
+      "controls": {
+        "zoomIn": "Zoom avant",
+        "zoomOut": "Zoom arrière",
+        "resetBearing": "Réorienter vers le nord",
+        "toggleAttribution": "Afficher les crédits de la carte"
+      }
     }
   },
   "pages": {

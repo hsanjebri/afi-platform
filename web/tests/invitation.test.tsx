@@ -12,7 +12,6 @@ vi.mock("next/navigation", () => ({ redirect: (to: string) => redirect(to) }));
 
 import { accept } from "@/app/[locale]/invitation/actions";
 import { InvitationForm, nextToken, tokenFromHash } from "@/app/[locale]/invitation/invitation-form";
-import type { AppLocale } from "@/i18n/routing";
 import { intlLocale } from "@/lib/format";
 import ar from "@/messages/ar.json";
 import fr from "@/messages/fr.json";
@@ -116,7 +115,7 @@ describe("accept", () => {
 });
 
 describe("InvitationForm (first render)", () => {
-  function render(locale: AppLocale): string {
+  function render(locale: "fr" | "ar"): string {
     return renderToStaticMarkup(
       <NextIntlClientProvider locale={intlLocale(locale)} messages={catalogues[locale] as never}>
         <InvitationForm locale={locale} />
