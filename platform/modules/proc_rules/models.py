@@ -48,3 +48,18 @@ class Suspension(BaseModel):
     def counts(self) -> bool:
         return bool((self.document or "").strip() and (self.validated_by or "").strip()
                     and self.start <= self.end)
+
+
+DocumentKind = Literal["legal", "contractual", "internal", "recommendation"]
+PREPARATION_NATURES = ("works", "supplies", "services", "studies")
+
+
+class PreparationDocument(BaseModel):
+    """A document to prepare before launching a tender, as the catalogue lists it for a nature."""
+    doc: str
+    natures: list[str]
+    article: str | None = None       # null until a person has read the decree for this document
+    version: str | None = None
+    kind: DocumentKind
+    status: str                      # the catalogue's declared status ("to_confirm" until a person confirmed it)
+    flags: list[str]                 # holds "to_confirm" while the article or version is missing or not confirmed

@@ -659,3 +659,23 @@ def snapshot_as_of(lots: list[TenderLot], as_of: date) -> list[TenderLot]:
     status and derived fields recomputed (backtests without look-ahead). Pure."""
     from modules.proc_contracts import service
     return service.snapshot_as_of(lots, as_of)
+
+
+# ---- plan lookup for a purchase not yet tracked (#161) --------------------------
+class PlanLineCheck(BaseModel):
+    """Is a purchase being prepared in the annual plan? Read only, internal; computed by code from the plan."""
+    status: Literal["found", "not_found", "to_decide", "plan_not_loaded"]
+    reason: Literal["matched", "no_line_of_this_kind", "below_similarity", "several_close_lines", "plan_empty"] | None = None
+    plan_n: int | None = None
+    plan_label: str | None = None
+    score: float | None = None
+    amount_gap: float | None = None   # |log(estimate / plan estimate)|, as plan_matching.amount_gap; None when unknown
+    label: Literal["internal"] = "internal"
+
+
+def find_plan_line(object_text: str, nature: str, estimate_ttc: Decimal | None = None) -> PlanLineCheck:
+    """Look the purchase up in the annual plan: found, not found, several close lines, or plan not loaded.
+
+    The estimate (confidential) is only compared with the plan's own estimates and never stored."""
+    from modules.proc_contracts import service
+    return service.find_plan_line(object_text, nature, estimate_ttc)

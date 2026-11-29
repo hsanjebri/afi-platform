@@ -29,6 +29,8 @@ READING_VALUES = ("period", "ceiling")
 _PROCEDURE_ID = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 CORPUS_TEXT_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")  # the corpus text id pattern (proc_legal)
 VALID_KINDS = ("legal", "contractual", "internal")
+DOCUMENT_KINDS = (*VALID_KINDS, "recommendation")  # a preparation document may also be a recommendation
+DOCUMENT_NATURES = ("works", "supplies", "services", "studies")
 
 
 def _valid_reading(v: Any) -> bool:
@@ -181,6 +183,12 @@ class Catalogue:
         return value if isinstance(value, str) and CORPUS_TEXT_ID.fullmatch(value) else None
 
     @property
+    def preparation_documents(self) -> dict[str, Any]:
+        """The documents-to-prepare section; empty when the catalogue has none."""
+        value = self.data.get("preparation_documents")
+        return value if isinstance(value, dict) else {}
+
+    @property
     def committee_routing(self) -> list[dict[str, Any]]:
         return list(self.data.get("committee_routing") or [])
 
@@ -227,6 +235,31 @@ class Catalogue:
         return self.data["alert_levels"]
 
 
+def document_problems(section: dict[str, Any]) -> list[str]:
+    """Invalid documents of the preparation section: no name, unknown nature or kind, a legal one without article."""
+    problems: list[str] = []
+    documents = section.get("documents")
+    if not isinstance(documents, list):
+        return ["preparation_documents: documents is not a list"] if section else []
+    for i, item in enumerate(documents):
+        if not isinstance(item, dict):
+            problems.append(f"preparation_documents.{i}: not a mapping")
+            continue
+        name = item.get("doc")
+        label = f"preparation_documents.{name if isinstance(name, str) and name else i}"
+        if not isinstance(name, str) or not name.strip():
+            problems.append(f"{label}: doc is missing")
+        natures = item.get("natures")
+        if not isinstance(natures, list) or not natures or any(n not in DOCUMENT_NATURES for n in natures):
+            problems.append(f"{label}: natures = {natures!r} is not a list of {', '.join(DOCUMENT_NATURES)}")
+        kind = item.get("kind", section.get("kind"))
+        if kind not in DOCUMENT_KINDS:
+            problems.append(f"{label}: kind = {kind!r} is not one of {', '.join(DOCUMENT_KINDS)}")
+        if kind == "legal" and citation(item)[1] is None:
+            problems.append(f"{label}: a legal document needs an article")
+    return problems
+
+
 def catalogue_problems(cat: Catalogue) -> list[str]:
     """Invalid (neither valid nor the placeholder) decree values and inverted bounds; never raises."""
     try:
@@ -248,6 +281,7 @@ def catalogue_problems(cat: Catalogue) -> list[str]:
                 problems += _entry_problems(rule_id, entry)
             except Exception as exc:  # noqa: BLE001
                 problems.append(f"{rule_id}: unreadable entry ({exc})")
+    problems += document_problems(cat.preparation_documents)
     return problems
 
 

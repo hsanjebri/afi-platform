@@ -3,6 +3,7 @@
 import { useActionState, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { useTranslations } from "next-intl";
 import { ConsoleIcon, type ConsoleIconName } from "@/components/console-icons";
+import { Link } from "@/i18n/navigation";
 import { VoiceMic } from "@/components/voice-mic";
 import { useVoiceTransport } from "@/components/voice-wired";
 import {
@@ -14,6 +15,7 @@ import {
   type Flag,
   type Label,
 } from "@/lib/assistant";
+import { preparationHref } from "@/lib/preparation";
 import { ask, type AskState } from "./actions";
 
 const INITIAL: AskState = { answer: null, error: null, question: "", conversationId: null };
@@ -58,11 +60,16 @@ function Avatar() {
 }
 
 /** One answer from the API, shown exactly as written: facts, sources, conflicts, notes. */
-function Answer({ answer, id }: { answer: AssistantAnswer; id: string }) {
+function Answer({ answer, id, question }: { answer: AssistantAnswer; id: string; question: string }) {
   const t = useTranslations("assistant");
   if (answer.outcome === "needs_input") {
     return <p className="answer-prompt">{answer.prompt}</p>;
   }
+  const prepare = answer.suggest === "preparation" && (
+    <p className="answer-prepare">
+      <Link href={preparationHref(question)}>{t("prepareButton")}</Link>
+    </p>
+  );
   return (
     <div className="answer-body">
       <h3 id={`${id}-facts`} className="answer-section-title">
@@ -140,6 +147,8 @@ function Answer({ answer, id }: { answer: AssistantAnswer; id: string }) {
           </ul>
         </>
       )}
+
+      {prepare}
 
       <div className="answer-meta">
         {answer.fictitious_corpus && <p role="note">{t("fictitious")}</p>}
@@ -263,7 +272,7 @@ export function AskForm({ locale }: { locale: string }) {
                     {t(`errors.${turn.error}`)}
                   </p>
                 ) : (
-                  turn.answer && <Answer answer={turn.answer} id={`${baseId}-${turn.id}`} />
+                  turn.answer && <Answer answer={turn.answer} id={`${baseId}-${turn.id}`} question={turn.question} />
                 )}
               </div>
             </div>

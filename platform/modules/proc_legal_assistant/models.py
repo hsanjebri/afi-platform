@@ -83,6 +83,18 @@ class AssistantAnswer(BaseModel):
     notes_status: Literal["selected", "none", "unavailable", "not_requested"] = "not_requested"
     remarks: list[str] = Field(default_factory=list)
     prompt: str | None = None
+    suggest: Literal["preparation"] | None = None  # read-only hint: the screen may offer the guided preparation
     fictitious_corpus: bool = False
     conversation_id: str | None = None
     level: Literal["confidential"] = "confidential"
+
+
+class ProcedureAnswer(BaseModel):
+    """The procedure and the commission for an amount, written by code from the catalogue (never by a model)."""
+    sentences: list[Sentence] = Field(default_factory=list)
+    citations: list[Citation] = Field(default_factory=list)
+    procedure_outcome: Literal["procedure", "to_confirm_by_person", "undetermined"]
+    procedure: str | None = None
+    committee: str | None = None
+    committee_undetermined: bool = False
+    boundary: bool = False

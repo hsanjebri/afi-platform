@@ -266,6 +266,87 @@ def _dg_synthesis(doc, f: dict) -> None:
         doc.add_paragraph(f["observations"])
 
 
+PREPARATION_SCOPE_NOTE = "Ce document ne lance, ne publie ni n'attribue aucun marché."
+TO_CONFIRM = "à confirmer"
+SIMULATED = "simulé"
+NATURE_FR = {"works": "travaux", "supplies": "fournitures", "services": "services", "studies": "études"}
+CATEGORY_FR = {"works": "travaux", "it_telecom_studies_and_supplies": "informatique, télécoms, études et fournitures",
+               "other_supplies_and_services": "autres fournitures et services", "other_studies": "autres études"}
+STEP_FR = {"publication": "Publication", "commission_invitation": "Convocation de la commission",
+           "opening": "Ouverture des plis", "evaluation": "Évaluation", "approval": "Approbation",
+           "notification": "Notification", "j60": "J60", "j90": "J90", "j120": "J120 (fin de validité des offres)"}
+REASON_FR = {
+    "no_uniform_period": "aucun délai uniforme fixé par le texte",
+    "inactive_until_afi_note": "règle interne inactive dans l'attente de la note de l'AFI",
+    "no_rule_in_catalogue": "aucune règle au catalogue",
+    "planned_opening_unknown": "date d'ouverture prévue non renseignée",
+    "holidays_unknown_for_year": "jours fériés de l'année non connus",
+    "procedure_to_confirm": "procédure à confirmer",
+}
+PLAN_CHECK_FR = {"found": "ligne trouvée au plan annuel", "not_found": "aucune ligne trouvée au plan annuel",
+                 "to_decide": "plusieurs lignes proches : à trancher par une personne",
+                 "plan_not_loaded": "plan annuel non chargé"}
+
+
+def _step_due(step: dict) -> str:
+    if step.get("due"):
+        text = _date_fr(step["due"])
+    else:
+        reason = REASON_FR.get(step.get("reason_if_none") or "", step.get("reason_if_none") or "")
+        text = f"{TO_CONFIRM} ({reason})" if reason else TO_CONFIRM
+    flags = step.get("flags") or []
+    if step.get("due"):
+        if any(f.startswith("holidays_unknown_for_year") for f in flags):
+            text += f" ({REASON_FR['holidays_unknown_for_year']})"
+        elif "to_confirm" in flags:
+            text += f" ({TO_CONFIRM})"  # a date from a rule or calendar nobody has confirmed yet
+    return f"{text} — {SIMULATED}" if "simulated" in flags else text
+
+
+def _preparation_checklist(doc, f: dict) -> None:
+    doc.add_paragraph("Liste de préparation d'un marché")
+    doc.add_paragraph(f"Situation au {_date_fr(f['as_of'])}")
+    doc.add_paragraph(f"Objet : {_held(f['object'])}")
+    doc.add_paragraph(f"Nature : {NATURE_FR.get(f['nature'], f['nature'])} ; catégorie : "
+                      f"{CATEGORY_FR.get(f['category'], f['category'])}")
+    doc.add_paragraph(f"Montant estimé TTC (confidentiel) : "
+                      f"{_money(f['estimated_ttc']) if f['estimated_ttc'] is not None else BLANK}")
+    doc.add_paragraph(f"Quantité : {_held(f['quantity'])} ; lots : {_held(f['lots'])}")
+    doc.add_paragraph(f"Livraison souhaitée : {_held_date(f['delivery_by'])}")
+    doc.add_paragraph(f"Ouverture des plis prévue : {_held_date(f['planned_opening'])}")
+    doc.add_paragraph(f"Ligne budgétaire : {_held(f['budget_line'])}")
+    declared = {True: "oui", False: "non", None: "non renseigné"}[f["in_plan_declared"]]
+    check = f["plan_check"]
+    verdict = PLAN_CHECK_FR.get(check["status"], check["status"]) if check else TO_CONFIRM
+    doc.add_paragraph(f"Inscrit au plan annuel : déclaré {declared} ; vérification : {verdict}")
+    doc.add_paragraph(f"Procédure : {f['procedure'] or TO_CONFIRM} ; commission compétente : "
+                      f"{f['committee'] or TO_CONFIRM}")
+    for citation in f["citations"]:
+        parts = [f"art. {citation['article']}" if citation.get("article") else f"article {TO_CONFIRM}"]
+        parts.append(f"version {citation['version']}" if citation.get("version") else f"version {TO_CONFIRM}")
+        parts.append(RULE_KIND_LABEL.get(citation.get("label", ""), citation.get("label", "")))
+        doc.add_paragraph(" — ".join(parts))
+    doc.add_paragraph("Plan des étapes")
+    table = doc.add_table(rows=1, cols=3)
+    for cell, name in zip(table.rows[0].cells, ("Étape", "Échéance", "Nature de la règle")):
+        cell.text = name
+    for step in f["steps"]:
+        values = (STEP_FR.get(step["step"], step["step"]), _step_due(step),
+                  RULE_KIND_LABEL.get(step.get("label", ""), step.get("label", "")))
+        for cell, value in zip(table.add_row().cells, values):
+            cell.text = value
+    doc.add_paragraph("Documents à préparer")
+    for item in f["documents"]:
+        where = (f"art. {item['article']}, version {item['version']}" if item.get("article") and item.get("version")
+                 else f"article {TO_CONFIRM}")
+        doc.add_paragraph(f"{item['title']} — {where} — {RULE_KIND_LABEL.get(item.get('label', ''), '')}")
+    if f["skipped"]:
+        doc.add_paragraph("Informations non renseignées : " + ", ".join(f["skipped"]))
+    doc.add_paragraph(PREPARATION_SCOPE_NOTE)
+    if f.get("observations"):
+        doc.add_paragraph(f["observations"])
+
+
 def build_docx(draft: Draft) -> bytes:
     doc = Document()
     doc.core_properties.author = "Rassed"
@@ -276,7 +357,8 @@ def build_docx(draft: Draft) -> bytes:
     _header(doc, draft)
     _banner(doc, draft)
     {"reminder_letter": _reminder, "penalty_letter": _penalty, "opening_checklist": _opening_checklist,
-     "opening_minutes": _opening_minutes, "dg_synthesis": _dg_synthesis}[draft.kind](doc, draft.fields)
+     "opening_minutes": _opening_minutes, "dg_synthesis": _dg_synthesis,
+     "preparation_checklist": _preparation_checklist}[draft.kind](doc, draft.fields)
     _banner(doc, draft)
     out = io.BytesIO()
     doc.save(out)

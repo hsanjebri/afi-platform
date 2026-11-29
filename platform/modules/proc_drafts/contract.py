@@ -2,9 +2,9 @@
 « projet à valider » until a qualified person validates, edits or discards it (BF18).
 
 Rules kept by this module:
-- Five kinds of draft exist: reminder_letter, penalty_letter, opening_checklist (the list the commission checks at the
-  offer-opening session), opening_minutes (the minutes of that session) and dg_synthesis (the one-page synthesis for
-  the Director General). Blanks are shown, never guessed.
+- Six kinds of draft exist: reminder_letter, penalty_letter, opening_checklist (the list the commission checks at the
+  offer-opening session), opening_minutes (the minutes of that session), dg_synthesis (the one-page synthesis for
+  the Director General) and preparation_checklist (the checklist of a tender being prepared, #161). Blanks are shown, never guessed.
 - A draft is filled by code from facts computed elsewhere (alerts, penalties, tenders). No model call is made here, so a
   confidential document is produced without any data leaving AFI.
 - A person may change only the wording fields of a draft (recipient, subject, an extra paragraph). Computed values
@@ -26,17 +26,19 @@ DRAFT_LABEL = "projet à valider"
 MAX_LIMIT = 500
 MAX_TEXT_LENGTH = 2000  # an editable wording field, in characters
 
-DraftKind = Literal["reminder_letter", "penalty_letter", "opening_checklist", "opening_minutes", "dg_synthesis"]
+DraftKind = Literal["reminder_letter", "penalty_letter", "opening_checklist", "opening_minutes", "dg_synthesis",
+                    "preparation_checklist"]
 DraftStatus = Literal["pending", "validated", "discarded"]
 DraftAction = Literal["created", "edited", "validated", "discarded"]
 
 DRAFT_KINDS: tuple[DraftKind, ...] = ("reminder_letter", "penalty_letter", "opening_checklist", "opening_minutes",
-                                      "dg_synthesis")
+                                      "dg_synthesis", "preparation_checklist")
 
 # identity role names (strings, as proc_contracts does for alert audiences)
 EDITOR_ROLES = frozenset({"procurement_officer", "committee_secretariat", "director_general"})
 VALIDATOR_ROLES = frozenset({"procurement_officer", "director_general"})
-# A synthesis holds risk scores: only these roles read one (a copy of the dashboard's risk readers, pinned by a test).
+# A synthesis holds risk scores and a preparation checklist the confidential estimate: only these roles read one
+# (a copy of the dashboard's risk readers, pinned by a test).
 SYNTHESIS_READER_ROLES = frozenset({"procurement_officer", "committee_secretariat", "director_general"})
 
 # The wording a person may change, per kind; every other field is computed by code and refused on edit.
@@ -46,6 +48,7 @@ EDITABLE_FIELDS: dict[DraftKind, frozenset[str]] = {
     "opening_checklist": frozenset({"observations"}),
     "opening_minutes": frozenset({"observations"}),
     "dg_synthesis": frozenset({"observations"}),
+    "preparation_checklist": frozenset({"observations"}),
 }
 # The facts both opening documents hold; a None value means "not held" and is shown as a blank.
 _OPENING_FACTS = frozenset({"tender_n", "tender_label", "reference", "object", "nature", "opening", "opening_time",
@@ -62,9 +65,15 @@ REQUIRED_FIELDS: dict[DraftKind, frozenset[str]] = {
     "dg_synthesis": frozenset({"as_of", "open_lots", "critical_total", "critical", "not_listed", "uncomputed_total",
                                "uncomputed", "alerts_total", "alerts_urgent", "alerts", "recommendations",
                                "recommendations_note"}),
+    # the estimate is confidential and the steps are computed: nothing but the observations is wording
+    "preparation_checklist": frozenset({"object", "nature", "category", "estimated_ttc", "quantity", "lots",
+                                        "delivery_by", "planned_opening", "budget_line", "in_plan_declared",
+                                        "plan_check", "procedure", "committee", "steps", "documents", "citations",
+                                        "skipped", "as_of"}),
 }
 # Kinds only some roles may read; a kind absent here keeps the roles of the route.
-KIND_READERS: dict[DraftKind, frozenset[str]] = {"dg_synthesis": SYNTHESIS_READER_ROLES}
+KIND_READERS: dict[DraftKind, frozenset[str]] = {"dg_synthesis": SYNTHESIS_READER_ROLES,
+                                                 "preparation_checklist": SYNTHESIS_READER_ROLES}
 
 
 def may_read(kind: DraftKind, roles) -> bool:
