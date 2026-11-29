@@ -4,6 +4,7 @@ import { useActionState, useEffect, useId, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { ConsoleIcon, type ConsoleIconName } from "@/components/console-icons";
 import { Link } from "@/i18n/navigation";
+import { useMascot } from "@/components/RassedMascot";
 import { ChatComposer, type ChatComposerHandle } from "@/components/chat/chat-composer";
 import { ChatThread } from "@/components/chat/chat-thread";
 import { VoiceMic } from "@/components/voice-mic";
@@ -193,6 +194,16 @@ export function AskForm({ locale }: { locale: string }) {
   };
 
   const empty = turns.length === 0 && !pending;
+
+  // Rassed (the mascot) follows the exchange: thinking while the request is in flight, explaining once the last
+  // answer cites an article, idle otherwise.
+  const mascot = useMascot();
+  const lastAnswer = turns.at(-1)?.reply?.answer ?? null;
+  const cites = lastAnswer !== null && lastAnswer.outcome !== "needs_input" && lastAnswer.citations.length > 0;
+  useEffect(() => {
+    mascot({ state: pending ? "thinking" : cites ? "explaining" : "idle" });
+    return () => mascot({ state: "idle" });
+  }, [mascot, pending, cites]);
 
   return (
     <div className={`chat${empty ? " is-empty" : ""}`}>
