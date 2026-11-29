@@ -1,9 +1,12 @@
+import base64
 import logging
+import secrets
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from modules.identity import passwords, service
+from kernel.mail import RecordingMailer
+from modules.identity import passwords, service, totp
 from modules.identity.adapters.memory import MemoryRepository
 from modules.identity.contract import (
     MAX_DISPLAY_NAME_LENGTH,
@@ -15,6 +18,7 @@ from modules.identity.contract import (
     NotAllowed,
     NotAuthenticated,
     SeedRefused,
+    ChallengeGrant,
 )
 from modules.identity.repository import UserRecord
 from modules.identity.settings import IdentitySettings
@@ -24,7 +28,11 @@ PASSWORD = "correct-horse-battery"  # fake test value
 ADMIN_PASSWORD = "admin-fake-password-1"  # fake test value
 
 
+TOTP_KEY = base64.urlsafe_b64encode(secrets.token_bytes(32)).decode("ascii")  # generated per run
+
+
 def make_settings(**kw) -> IdentitySettings:
+    kw.setdefault("totp_key", TOTP_KEY)
     return IdentitySettings(_env_file=None, **kw)
 
 
@@ -290,7 +298,8 @@ def test_seed_creates_then_exists(repo, monkeypatch):
     rec = repo.find_user_by_email("root@example.test")
     assert rec.user.roles == ["super_admin"] and rec.password_hash.startswith("$argon2id$")
     assert service.ensure_super_admin(now=NOW, repo=repo) == "exists"
-    assert service.login("root@example.test", ADMIN_PASSWORD, now=NOW, repo=repo).user.roles == ["super_admin"]
+    grant = service.login("root@example.test", ADMIN_PASSWORD, now=NOW, repo=repo)
+    assert isinstance(grant, ChallengeGrant) and grant.step == "enrol"
 
 
 def test_seed_is_idempotent(repo, monkeypatch):
@@ -573,11 +582,95 @@ def test_secrets_never_logged(repo, monkeypatch, caplog):
     attempt(service.accept_invitation, issued.token, "New", "weak-pw", now=NOW, repo=repo)
     service.accept_invitation(issued.token, "New", PASSWORD, now=NOW, repo=repo)
     attempt(service.accept_invitation, issued.token, "New", PASSWORD, now=NOW, repo=repo)
-    grant = service.login("root@example.test", ADMIN_PASSWORD, now=NOW, repo=repo)
+    challenge = service.login("root@example.test", ADMIN_PASSWORD, now=NOW, repo=repo)
     attempt(service.authenticate, "forged", now=NOW, repo=repo)
+    enrol = service.enrolment(challenge.token, now=NOW, repo=repo)
+    secret = totp.from_base32(enrol.secret)
+    attempt(service.confirm_enrolment, challenge.token, "123456", now=NOW, repo=repo)
+    grant = service.confirm_enrolment(challenge.token, totp.hotp(secret, totp.step_of(NOW)), now=NOW, repo=repo)
+    code = totp.hotp(secret, totp.step_of(NOW) + 1)
+    again = service.login("root@example.test", ADMIN_PASSWORD, now=NOW, repo=repo)
+    attempt(service.verify_code, again.token, "000000", now=NOW, repo=repo)
+    attempt(service.verify_code, again.token, code, now=NOW + timedelta(seconds=30), repo=repo)
+    monkeypatch.setattr(service, "mailer", lambda: RecordingMailer(fail=True))
+    failing = service.invite("late@example.test", ["finance"], root.id, now=NOW, repo=repo)
+    assert failing.delivery == "failed"
 
-    tokens = [issued.token, grant.token]
+    tokens = [issued.token, grant.token, challenge.token, again.token, failing.token, failing.link, issued.link]
+    secrets_seen += [enrol.secret, enrol.otpauth_uri, code, "123456", "000000"]
     assert errors
     for text in [caplog.text, *errors]:
-        for secret in secrets_seen + tokens:
-            assert secret not in text
+        for secret_text in secrets_seen + tokens:
+            assert secret_text not in text
+
+
+# delivery
+
+def _admin_with_settings(repo, monkeypatch):
+    add_admin(repo)
+    use_settings(monkeypatch, invite_url="https://example.test/invitation")
+
+
+def test_invitation_delivery_states(repo, monkeypatch):
+    _admin_with_settings(repo, monkeypatch)
+    monkeypatch.setattr(service, "mailer", lambda: None)
+    assert service.invite("a@example.test", ["finance"], "root", now=NOW, repo=repo).delivery == "not_configured"
+    rec = RecordingMailer()
+    monkeypatch.setattr(service, "mailer", lambda: rec)
+    issued = service.invite("  B@Example.TEST ", ["finance"], "root", now=NOW, repo=repo)
+    assert issued.delivery == "sent" and len(rec.sent) == 1
+    to, subject, body = rec.sent[0]
+    assert to == "b@example.test" and subject
+    assert issued.link in body and issued.invitation.expires_at.isoformat() in body
+    assert any(ch in body for ch in "مرحبا")
+    failing = RecordingMailer(fail=True)
+    monkeypatch.setattr(service, "mailer", lambda: failing)
+    late = service.invite("c@example.test", ["finance"], "root", now=NOW, repo=repo)
+    assert late.delivery == "failed"
+    assert service.accept_invitation(late.token, "C", PASSWORD, now=NOW, repo=repo).email == "c@example.test"
+
+
+def test_mailer_construction_error_is_failed(repo, monkeypatch):
+    _admin_with_settings(repo, monkeypatch)
+
+    def broken():
+        raise ValueError("bad settings")
+
+    monkeypatch.setattr(service, "mailer", broken)
+    issued = service.invite("a@example.test", ["finance"], "root", now=NOW, repo=repo)
+    assert issued.delivery == "failed"
+    assert service.accept_invitation(issued.token, "A", PASSWORD, now=NOW, repo=repo).email == "a@example.test"
+
+
+# sign-in log
+
+def test_list_sign_ins_requires_super_admin(repo):
+    add_admin(repo)
+    add_user(repo, "biz@example.test", ("finance",), uid="biz")
+    add_user(repo, "off@example.test", ("super_admin",), uid="off", active=False)
+    assert service.list_sign_ins("root", repo=repo) == []
+    for who in ("biz", "ghost", "off"):
+        with pytest.raises(NotAllowed):
+            service.list_sign_ins(who, repo=repo)
+
+
+def test_list_sign_ins_limit_bounds(repo):
+    add_admin(repo)
+    for limit in (0, 501, -1):
+        with pytest.raises(InvalidInput):
+            service.list_sign_ins("root", limit=limit, repo=repo)
+    for limit in (1, 500):
+        service.list_sign_ins("root", limit=limit, repo=repo)
+
+
+def test_list_sign_ins_newest_first_with_email(repo):
+    add_admin(repo)
+    add_user(repo)
+    service.login("user@example.test", PASSWORD, now=NOW, repo=repo)
+    with pytest.raises(NotAuthenticated):
+        service.login("user@example.test", "wrong-password-xx", now=NOW + timedelta(seconds=1), repo=repo)
+    rows = service.list_sign_ins("root", repo=repo)
+    assert [r.outcome for r in rows] == ["password_failed", "signed_in"]
+    assert rows[0].email == "user@example.test"
+    assert [r.outcome for r in service.list_sign_ins("root", limit=1, repo=repo)] == ["password_failed"]
+    assert service.list_sign_ins("root", user_id="nobody", repo=repo) == []

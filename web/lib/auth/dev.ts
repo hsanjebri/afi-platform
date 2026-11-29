@@ -27,6 +27,15 @@ export function devBackend(): AuthBackend {
       if (!found || found.password !== password) return { kind: "invalid" };
       return { kind: "ok", token: PREFIX + found.email, user: strip(found) };
     },
+    async verifyCode() {
+      return { kind: "invalid" };
+    },
+    async enrolment() {
+      return null;
+    },
+    async confirmEnrolment() {
+      return { kind: "invalid" };
+    },
     async me(token) {
       if (!token.startsWith(PREFIX)) return null;
       const found = find(token.slice(PREFIX.length));
