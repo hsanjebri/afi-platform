@@ -102,6 +102,7 @@ modules = [
     "modules.dalila_semantic",
     "modules.ocr",
     "modules.dalila_conversation",
+    "modules.dalila_learning",
     "modules.dalila_widget",
     "modules.dalila_study",
 ]

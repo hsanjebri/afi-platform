@@ -11,6 +11,7 @@ from typing import Literal, get_args
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from kernel.health import ModuleHealth
+from modules.dalila_learning.contract import MAX_TERM_CHARS
 
 
 SCHEMA = None  # owns no tables: the dialogue state lives in a store, no table
@@ -46,7 +47,13 @@ INSIGHT_EVENTS: tuple[str, ...] = (
 
 
 class DialogueState(BaseModel):
-    """What a device remembers: codes and references only, no text and no visitor word."""
+    """What a device remembers: codes and references only, no text and no visitor word.
+
+    One exception: `pending_term` holds at most one typed term, in its normal form, that passed the full learning
+    capture scan (strict character set, then the guards outbound scan on the raw and the normalized text). It is
+    kept only until the visitor's next turn at the same step (or the idle TTL) and cleared by every transition,
+    restart and spoken turn. Nothing else the visitor typed is ever kept.
+    """
     model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
 
     step: Step = "governorate"
@@ -57,6 +64,8 @@ class DialogueState(BaseModel):
     chosen_lot_ids: tuple[int, ...] = Field(default=(), max_length=MAX_CHOSEN_LOTS)
     language: Literal["fr", "ar"] = "fr"
     script: Literal["latin", "arabic"] = "latin"
+    pending_term: str | None = Field(default=None, max_length=MAX_TERM_CHARS)
+    pending_step: Literal["governorate", "zone"] | None = None
 
 
 class ChoiceOption(BaseModel):
@@ -193,7 +202,9 @@ def converse_spoken(request: SpokenRequest) -> SpokenReply:
     """A spoken turn: the transcript matched to an offered button (else typed text), the normal turn, then the
     reply spoken in Dalila's voice at level `public`. A failed synthesis leaves a text reply; never raises for it."""
     from modules.dalila_conversation import spoken
-    return spoken.converse_spoken(request, converse=converse, resume=resume)
+    from modules.dalila_conversation import service
+    return spoken.converse_spoken(request, converse=lambda turn: service.converse(turn, source="speech"),
+                                  resume=resume)
 
 
 def forget(device_id: str, conversation_id: str) -> None:

@@ -36,10 +36,13 @@ from kernel.telemetry import (
     record_measure,
     restored,
 )
+from modules.dalila_learning.contract import night_schedule
 from modules.insights.contract import CAPTURED_EVENTS
 from modules.proc_watch.settings import get_watch_settings
 
 log = get_logger("app.worker")
+
+_learning_hour, _learning_minute = night_schedule()
 
 celery = Celery("afi_platform", broker=get_settings().redis_url, backend=get_settings().redis_url)
 celery.conf.timezone = "Africa/Tunis"
@@ -52,6 +55,9 @@ celery.conf.beat_schedule = {
     # after the 07:00 alerts, so the brief counts the alerts of the day
     "rassed-weekly-brief": {"task": "proc_drafts.weekly_brief",
                             "schedule": crontab(day_of_week="mon", hour=7, minute=30)},
+    "dalila-learning-nightly": {
+        "task": "dalila_learning.night_run", "schedule": crontab(hour=_learning_hour, minute=_learning_minute),
+    },
     # after the 02:30 nightly summaries (which rebuild the last 7 days) and offset from the Rassed brief at 07:30
     "dalila-weekly-brief": {"task": "proc_drafts.dalila_weekly_brief",
                             "schedule": crontab(day_of_week="mon", hour=7, minute=45)},
@@ -303,3 +309,12 @@ def read_sources() -> dict:
     identifiers, never page text. A flagged page waits for a person (BF18)."""
     from modules.dalila_sources.contract import run_sources
     return run_sources("schedule").model_dump(mode="json")
+
+
+@celery.task(name="dalila_learning.night_run")
+def night_run() -> dict:
+    """The nightly learning run (app.dalila_learning_night.run): stage, evaluate, promote learned synonyms, on the
+    Africa/Tunis clock. Safe to run twice; it defers, publishing nothing, when the evaluation cannot run. The report
+    carries counts only. No autoretry: the next night, or a manual run, retries."""
+    from app.dalila_learning_night import run
+    return run().model_dump(mode="json")
