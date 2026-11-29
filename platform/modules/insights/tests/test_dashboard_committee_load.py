@@ -1,13 +1,16 @@
 """Committee load: one point per session, a capacity step, and a restricted reader who never runs the solver."""
-from modules.insights.dashboard_phase2 import committee_load_from, load_committee
-from modules.insights.tests.dashboard_helpers import run_info, session_load
+from modules.insights.dashboard_phase2 import committee_load_from, load_committee, rassed_phase_two
+import pytest
+
+from modules.insights.contract import DashboardFilters
+from modules.insights.tests.dashboard_helpers import AS_OF, run_info, session_load
 from modules.proc_or import contract as proc_or
 from modules.proc_or.contract import CurrentPractice, ORSettings, ScheduleResult
 
 
-def result(load, current=None) -> ScheduleResult:
+def result(load, current=None, status="OPTIMAL") -> ScheduleResult:
     return ScheduleResult(
-        solver_status="OPTIMAL", assignments=[], expired_count=0, expired_weight_kdt=0,
+        solver_status=status, assignments=[], expired_count=0, expired_weight_kdt=0,
         total_weighted_waiting=0, already_expired=[], session_load=list(load), run=run_info(),
         current_practice=None if current is None else CurrentPractice(
             assignments=[], expired_count=0, expired_weight_kdt=0, total_weighted_waiting=0,
@@ -60,14 +63,14 @@ def test_restricted_reader_never_runs_the_solver(monkeypatch):
     def refuse(request):
         raise AssertionError("a restricted reader must not run the solver")
     monkeypatch.setattr(proc_or, "schedule", refuse)
-    assert load_committee(False) == (None, "restricted")
+    assert load_committee(False, AS_OF) == (None, "restricted")
 
 
 def test_solver_failure_is_unavailable_not_500(monkeypatch):
     def down(request):
         raise RuntimeError("solver down")
     monkeypatch.setattr(proc_or, "schedule", down)
-    assert load_committee(True) == (None, "unavailable")
+    assert load_committee(True, AS_OF) == (None, "unavailable")
 
 
 def test_assumption_names_interval_and_capacity():
@@ -89,6 +92,39 @@ def test_or_settings_is_passed_to_the_solver(monkeypatch):
         return result([session_load("commission", 7, 5, 1)])
     monkeypatch.setattr(proc_or, "schedule", schedule)
     monkeypatch.setattr(dashboard_phase2, "OR_SETTINGS", settings)
-    chart, status = load_committee(True)
+    chart, status = load_committee(True, AS_OF)
     assert status == "computed" and chart is not None
     assert seen["settings"].solver_time_limit_s == 0.1
+
+
+@pytest.mark.parametrize("status", ["INFEASIBLE", "UNKNOWN", "MODEL_INVALID", "SOMETHING_ELSE"])
+def test_unsolved_status_is_unavailable_not_zero(monkeypatch, status):
+    zero_load = result([session_load("commission", 7, 5, 0)], status=status)
+    monkeypatch.setattr(proc_or, "schedule", lambda request: zero_load)
+    assert load_committee(True, AS_OF) == (None, "unavailable")
+
+
+def test_feasible_status_is_computed(monkeypatch):
+    feasible = result([session_load("commission", 7, 5, 1)], status="FEASIBLE")
+    monkeypatch.setattr(proc_or, "schedule", lambda request: feasible)
+    chart, status = load_committee(True, AS_OF)
+    assert status == "computed" and chart is not None
+
+
+def test_unsolved_status_reaches_phase_two_as_unavailable(monkeypatch):
+    unsolved = result([session_load("commission", 7, 5, 0)], status="INFEASIBLE")
+    monkeypatch.setattr(proc_or, "schedule", lambda request: unsolved)
+    charts = rassed_phase_two(DashboardFilters(), True, AS_OF)
+    assert charts.committee_load is None
+    assert charts.committee_load_status == "unavailable"
+
+
+def test_phase_two_passes_its_day_to_the_schedule(monkeypatch):
+    seen = {}
+
+    def schedule(request):
+        seen["as_of"] = request.as_of
+        return result([session_load("commission", 7, 5, 1)])
+    monkeypatch.setattr(proc_or, "schedule", schedule)
+    rassed_phase_two(DashboardFilters(), True, AS_OF)
+    assert seen["as_of"] == AS_OF

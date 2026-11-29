@@ -14,11 +14,13 @@ import {
   type PenaltyLine,
   type SampleContract,
 } from "@/lib/execution";
+import { canPrepareLetter, canRecordDelivery, paidShare, uncovered, type Delivery } from "@/lib/execution-records";
 import { formatDate } from "@/lib/format";
 import { PrepareDraft } from "@/components/prepare-draft";
 import { canPrepareDraft, formalNoticeEligible } from "@/lib/rassed-tools";
 import { currentUser } from "@/lib/session";
 import { prepareFormalNotice } from "../prepare-actions";
+import { DeliveryForm, PenaltyLetterButton } from "./record-forms";
 
 /** One-click scenarios for the empty state: typed figures only, analysed by the API like any other. */
 const EXAMPLES: ReadonlyArray<{ p: string; t: string; f?: string }> = [
@@ -87,6 +89,12 @@ export default async function ExecutionAnalysisScreen({ searchParams }: PageProp
   }
 
   const selected = query.mode === "ref" ? query.ref : null;
+  const roles = user?.roles ?? [];
+  const selectedLine = selected ? (lines.find((l) => l.contract.ref === selected) ?? null) : null;
+  const deliveries = selectedLine
+    ? await apiGet<Delivery[]>(`/execution/contracts/${selectedLine.contract.ref}/deliveries`).catch(() => null)
+    : null;
+  const done = (await searchParams).done === "delivery";
   const typed = query.mode === "typed" ? query : null;
   const pct = (v: string) => `${decimal(v, locale)} %`;
   const day = (iso: string) => formatDate(iso, locale);
@@ -128,6 +136,18 @@ export default async function ExecutionAnalysisScreen({ searchParams }: PageProp
                 <dt>{t("portfolio.capped")}</dt>
                 <dd>{exposure.capped_contracts}</dd>
               </div>
+              {exposure.remaining_to_pay !== undefined && (
+                <div className="kpi-teal">
+                  <dt>{t("records.remainingKpi")}</dt>
+                  <dd dir="ltr">{money(exposure.remaining_to_pay, locale)}</dd>
+                </div>
+              )}
+              {exposure.beyond_remaining !== undefined && (
+                <div className={uncovered({ beyond_remaining: exposure.beyond_remaining }) ? "kpi-red" : "kpi-green"}>
+                  <dt>{t("records.uncoveredKpi")}</dt>
+                  <dd dir="ltr">{money(exposure.beyond_remaining, locale)}</dd>
+                </div>
+              )}
             </dl>
           )}
         </div>
@@ -192,6 +212,9 @@ export default async function ExecutionAnalysisScreen({ searchParams }: PageProp
                     <td dir="ltr" className="num">
                       {money(l.penalty, locale)}
                       {l.capped && <span className="exec-capped"> {t("capped")}</span>}
+                      {l.beyond_remaining !== undefined && uncovered({ beyond_remaining: l.beyond_remaining }) && (
+                        <span className="exec-uncovered">{t("records.uncoveredShort", { amount: money(l.beyond_remaining, locale) })}</span>
+                      )}
                     </td>
                     <td className="exec-row-action">
                       {isSelected ? (
@@ -209,6 +232,19 @@ export default async function ExecutionAnalysisScreen({ searchParams }: PageProp
           </table>
         </div>
       </section>
+
+      {selectedLine && (
+        <Records
+          line={selectedLine}
+          deliveries={deliveries}
+          locale={locale}
+          t={t}
+          day={day}
+          done={done}
+          canRecord={canRecordDelivery(roles)}
+          canLetter={canPrepareLetter(roles)}
+        />
+      )}
 
       <div className="exec-grid">
         <div className="exec-side">
@@ -484,6 +520,170 @@ function Result({
 
       <p className="exec-foot">{t("foot")}</p>
     </>
+  );
+}
+
+/**
+ * Payments, delivery and the penalty letter for the selected contract (#57, #58): the amounts come from
+ * proc_execution; recording a delivery is confirmed by a person, the letter is a draft to validate.
+ */
+function Records({
+  line,
+  deliveries,
+  locale,
+  t,
+  day,
+  done,
+  canRecord,
+  canLetter,
+}: {
+  line: PenaltyLine;
+  deliveries: Delivery[] | null;
+  locale: "fr" | "ar";
+  t: T;
+  day: (iso: string) => string;
+  done: boolean;
+  canRecord: boolean;
+  canLetter: boolean;
+}) {
+  const c = line.contract;
+  const payments = c.payments ?? [];
+  const share = line.paid !== undefined ? paidShare(line.paid, c.amount_excl_vat) : null;
+  const short = line.beyond_remaining !== undefined && uncovered({ beyond_remaining: line.beyond_remaining });
+  const today = new Date().toISOString().slice(0, 10);
+  const hasPenalty = Number(line.penalty) > 0;
+
+  return (
+    <section id="exec-records" className="panel rec" aria-labelledby="rec-title">
+      <header className="rec-head">
+        <span className="exec-card-icon" aria-hidden="true">
+          <ConsoleIcon name="money" size={22} />
+        </span>
+        <div>
+          <h3 id="rec-title">
+            {t("records.title", { ref: c.ref })} <span className="sample-tag">{t("simulated")}</span>
+          </h3>
+          <p className="muted">{t("records.lede")}</p>
+        </div>
+      </header>
+
+      {done && (
+        <p className="rec-done" role="status">
+          <ConsoleIcon name="ok" size={18} /> {t("records.done")}
+        </p>
+      )}
+
+      <div className="rec-grid">
+        <div className="rec-col">
+          <h4>{t("records.paymentsTitle")}</h4>
+          {line.paid !== undefined && line.remaining_to_pay !== undefined && (
+            <>
+              <div className="rec-meter" aria-hidden="true">
+                <span style={{ inlineSize: `${share ?? 0}%` }} />
+              </div>
+              <dl className="rec-figures">
+                <div>
+                  <dt>{t("records.amount")}</dt>
+                  <dd dir="ltr">{money(c.amount_excl_vat, locale)}</dd>
+                </div>
+                <div>
+                  <dt>{t("records.paid")}</dt>
+                  <dd dir="ltr">{money(line.paid, locale)}</dd>
+                </div>
+                <div>
+                  <dt>{t("records.remaining")}</dt>
+                  <dd dir="ltr">{money(line.remaining_to_pay, locale)}</dd>
+                </div>
+                <div className={short ? "is-short" : undefined}>
+                  <dt>{t("records.penalty")}</dt>
+                  <dd dir="ltr">{money(line.penalty, locale)}</dd>
+                </div>
+              </dl>
+            </>
+          )}
+          {short && line.beyond_remaining !== undefined && (
+            <p className="rec-warn" role="note">
+              <ConsoleIcon name="warning" size={18} />
+              {t("records.uncoveredLong", { amount: money(line.beyond_remaining, locale) })}
+            </p>
+          )}
+          {payments.length === 0 ? (
+            <p className="muted">{t("records.noPayments")}</p>
+          ) : (
+            <table className="rec-table">
+              <thead>
+                <tr>
+                  <th scope="col">{t("records.paidOn")}</th>
+                  <th scope="col">{t("records.paymentAmount")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {payments.map((p, i) => (
+                  <tr key={`${p.paid_on}-${i}`}>
+                    <td>{day(p.paid_on)}</td>
+                    <td dir="ltr" className="num">
+                      {money(p.amount_excl_vat, locale)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+
+        <div className="rec-col">
+          <h4>{t("records.deliveryTitle")}</h4>
+          <dl className="rec-figures rec-figures-two">
+            <div>
+              <dt>{t("records.due")}</dt>
+              <dd>{day(c.due)}</dd>
+            </div>
+            <div>
+              <dt>{t("records.delivered")}</dt>
+              <dd>
+                {c.delivered ? day(c.delivered) : t("records.notDelivered")}
+                {c.delivered && c.delivered_source && (
+                  <span className="rec-source">{t(`records.source.${c.delivered_source}`)}</span>
+                )}
+              </dd>
+            </div>
+          </dl>
+          {canRecord ? (
+            <DeliveryForm contractRef={c.ref} locale={locale} today={today} />
+          ) : (
+            <p className="muted">{t("records.cannotRecord")}</p>
+          )}
+
+          {deliveries && deliveries.length > 0 && (
+            <details className="rec-history">
+              <summary>{t("records.history", { n: deliveries.length })}</summary>
+              <ol>
+                {deliveries.map((d, i) => (
+                  <li key={d.id ?? i}>
+                    <strong>{day(d.delivered)}</strong> · {d.recorded_by_name} · {day(d.recorded_at.slice(0, 10))}
+                    {d.note && (
+                      <span className="rec-note" lang="fr">
+                        {" "}
+                        « {d.note} »
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ol>
+            </details>
+          )}
+
+          <h4 className="rec-letter-title">{t("records.letterTitle")}</h4>
+          {!hasPenalty ? (
+            <p className="muted">{t("records.noPenalty")}</p>
+          ) : canLetter ? (
+            <PenaltyLetterButton contractRef={c.ref} locale={locale} />
+          ) : (
+            <p className="muted">{t("records.cannotLetter")}</p>
+          )}
+        </div>
+      </div>
+    </section>
   );
 }
 

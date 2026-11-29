@@ -24,6 +24,8 @@ jobs:
         working-directory: platform
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # the registry gate reads the base revision's registry.yaml (git show)
       - name: Start PostgreSQL and Redis
         working-directory: .
         run: docker compose up -d --wait postgres redis
@@ -38,6 +40,11 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: lint-imports
         if: matrix.shard == 1
+      # A registry change must be preceded by a replay report (#21)
+      - name: Registry gate
+        if: matrix.shard == 1 && github.event_name == 'pull_request'
+        working-directory: .
+        run: python platform/scripts/check_registry_reports.py --base-ref origin/${{ github.base_ref }}
       - name: Wait for PostgreSQL and Redis
         run: |
           for i in $(seq 1 30); do

@@ -1,0 +1,126 @@
+/* The Dalila conversation form is a single column. It must beat the legal assistant's grid rules in
+   app/console-kit.css (`.workspace .assistant > form ...`), so the child rule is one class stronger. */
+.workspace .assistant.dalila-conversation > form {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.75rem;
+}
+
+.workspace .assistant.dalila-conversation > form.panel > * {
+  grid-column: auto;
+  grid-row: auto;
+  justify-self: stretch;
+  align-self: auto;
+  inline-size: auto;
+  min-inline-size: 0;
+  margin-block: 0;
+  font-size: inherit;
+  color: inherit;
+}
+
+.workspace .assistant.dalila-conversation > form.panel > button {
+  align-self: flex-start;
+}
+
+.dalila-conversation .reply-text {
+  margin: 0;
+}
+
+.dalila-conversation .reply-caption {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 0.78rem;
+}
+
+.dalila-conversation .ranked {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.dalila-conversation .ranked-count {
+  margin: 0;
+  color: var(--ink-soft);
+}
+
+.dalila-conversation .ranked-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dalila-conversation .ranked-card {
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--plot-line);
+  border-radius: var(--radius-control);
+}
+
+.dalila-conversation .ranked-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  margin-block-end: 0.35rem;
+}
+
+.dalila-conversation .ranked-card .ranked-rank {
+  min-inline-size: 0;
+  padding-inline: 0.6rem;
+}
+
+.dalila-conversation .ranked-card .ranked-lot {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.dalila-conversation .ranked-card .ranked-meta {
+  margin: 0 0 0.15rem;
+  color: var(--ink-soft);
+  font-size: 0.85rem;
+}
+
+.dalila-conversation .tag-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dalila-conversation .tag-chip {
+  display: inline-block;
+  padding-inline: 0.6rem;
+}
+
+.dalila-conversation .field {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.35rem;
+  margin: 0;
+}
+
+.dalila-conversation .field input {
+  inline-size: 100%;
+}
+
+.dalila-conversation .field .field-note {
+  color: var(--ink-soft);
+  font-size: 0.78rem;
+}
+
+.dalila-conversation .field button {
+  align-self: flex-start;
+}
+
+.dalila-conversation .choice-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}

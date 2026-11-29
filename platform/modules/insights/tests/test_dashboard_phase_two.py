@@ -47,7 +47,8 @@ def test_figures_come_from_the_sample_contracts(sources):
     charts = insights.rassed_phase_two(DashboardFilters(), True, AS_OF)
     exposure = execution.exposure(AS_OF)
     assert charts.as_of == AS_OF and charts.penalties.as_of == AS_OF
-    assert charts.penalties.total == exposure.total
+    assert charts.penalties.contracts == exposure.contracts
+    assert charts.penalties.late_contracts == exposure.late_contracts
     assert charts.penalties.capped_contracts == exposure.capped_contracts
     assert [bar.ref for bar in charts.penalties.bars] == [x.contract.ref for x in execution.penalty_lines(AS_OF)]
     contracts = execution.list_contracts()

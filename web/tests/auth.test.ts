@@ -141,3 +141,88 @@ describe("API backend", () => {
     );
   });
 });
+
+describe("API backend: challenge", () => {
+  const challengeCookie = "afi_challenge=chal456; HttpOnly; Path=/auth; SameSite=Lax";
+  const session = "afi_session=tok123; HttpOnly; Path=/";
+  const backend = (fetchImpl: typeof fetch) => apiBackend("http://api", "afi_session", fetchImpl);
+
+  it("login 202 gives the challenge from the challenge cookie", async () => {
+    const body = { step: "code", expires_at: "2026-11-29T10:05:00Z" };
+    const result = await backend(async () => response(202, body, [challengeCookie])).login("a", "b");
+    expect(result).toEqual({ kind: "challenge", step: "code", challenge: "chal456", expiresAt: body.expires_at });
+  });
+
+  it("login 202 without the cookie, or with an unknown step, is unavailable", async () => {
+    const body = { step: "enrol", expires_at: "2026-11-29T10:05:00Z" };
+    expect(await backend(async () => response(202, body)).login("a", "b")).toEqual({ kind: "unavailable" });
+    expect(
+      await backend(async () => response(202, { ...body, step: "x" }, [challengeCookie])).login("a", "b"),
+    ).toEqual({ kind: "unavailable" });
+  });
+
+  it("verifyCode: ok, with the challenge cookie and the code in the request", async () => {
+    const fetchImpl = vi.fn(async () => response(200, USER, [session]));
+    const result = await backend(fetchImpl).verifyCode("chal456", "123456");
+    expect(result).toMatchObject({ kind: "ok", token: "tok123" });
+    const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("http://api/auth/login/code");
+    expect(init.method).toBe("POST");
+    expect((init.headers as Record<string, string>).cookie).toBe("afi_challenge=chal456");
+    expect(JSON.parse(init.body as string)).toEqual({ code: "123456" });
+  });
+
+  it.each([400, 401, 422])("verifyCode: %i is invalid", async (status) => {
+    expect(await backend(async () => response(status)).verifyCode("c", "1")).toEqual({ kind: "invalid" });
+  });
+
+  it.each([429, 503])("verifyCode: %i is unavailable", async (status) => {
+    expect(await backend(async () => response(status)).verifyCode("c", "1")).toEqual({ kind: "unavailable" });
+  });
+
+  it("verifyCode: a network failure is unavailable", async () => {
+    const down = async () => {
+      throw new TypeError("fetch failed");
+    };
+    expect(await backend(down).verifyCode("c", "1")).toEqual({ kind: "unavailable" });
+  });
+
+  it("enrolment: 200 is parsed, 401 is null, 500 throws", async () => {
+    const body = { secret: "ABCD", otpauth_uri: "otpauth://totp/x", account: "a@example.test", issuer: "AFI" };
+    const fetchImpl = vi.fn(async () => response(200, body));
+    expect(await backend(fetchImpl).enrolment("chal456")).toEqual({
+      secret: "ABCD",
+      otpauthUri: "otpauth://totp/x",
+      account: "a@example.test",
+      issuer: "AFI",
+    });
+    const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("http://api/auth/enrolment");
+    expect((init.headers as Record<string, string>).cookie).toBe("afi_challenge=chal456");
+    expect(await backend(async () => response(401)).enrolment("c")).toBeNull();
+    await expect(backend(async () => response(500)).enrolment("c")).rejects.toBeInstanceOf(AuthUnavailable);
+  });
+
+  it("confirmEnrolment: ok, posting to /auth/enrolment", async () => {
+    const fetchImpl = vi.fn(async () => response(200, USER, [session]));
+    expect(await backend(fetchImpl).confirmEnrolment("chal456", "654321")).toMatchObject({ kind: "ok" });
+    const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("http://api/auth/enrolment");
+    expect(JSON.parse(init.body as string)).toEqual({ code: "654321" });
+  });
+
+  it("honours a custom challenge cookie name", async () => {
+    const fetchImpl = async () => response(202, { step: "enrol", expires_at: "t" }, ["other_chal=zz"]);
+    const result = await apiBackend("http://api", "afi_session", fetchImpl, "other_chal").login("a", "b");
+    expect(result).toMatchObject({ kind: "challenge", challenge: "zz", step: "enrol" });
+  });
+});
+
+describe("dev accounts: challenge", () => {
+  it("never challenges and has nothing to enrol", async () => {
+    const dev = devBackend();
+    expect(await dev.verifyCode("c", "123456")).toEqual({ kind: "invalid" });
+    expect(await dev.confirmEnrolment("c", "123456")).toEqual({ kind: "invalid" });
+    expect(await dev.enrolment("c")).toBeNull();
+  });
+});

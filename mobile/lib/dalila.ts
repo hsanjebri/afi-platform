@@ -5,7 +5,7 @@
  */
 
 export type Lang = "fr" | "ar";
-export type Step = "governorate" | "zone" | "area" | "ranked" | "done";
+export type Step = "governorate" | "sector" | "zone" | "area" | "ranked" | "done";
 export type Outcome =
   | "question"
   | "ranked"
@@ -18,7 +18,7 @@ export type TagKind = "ZONE" | "LOT" | "CHOIX" | "PDF";
 /** The languages the platform's detector can report for a spoken clip (`LanguageCode`). */
 export type SpokenLanguage = "fr" | "ar" | "en" | "de" | "tr" | "aeb" | "arq" | "ayl";
 
-const STEPS: readonly Step[] = ["governorate", "zone", "area", "ranked", "done"];
+const STEPS: readonly Step[] = ["governorate", "sector", "zone", "area", "ranked", "done"];
 const OUTCOMES: readonly Outcome[] = [
   "question",
   "ranked",

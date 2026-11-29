@@ -2,6 +2,8 @@
 
 Every number comes from code. Cells arrive through `service.breakdowns`, which already holds back any group with
 fewer than MIN_SESSIONS sessions; this module never reads the raw summary and never turns an absent cell into 0.
+Sector cells come only from `service.sector_breakdowns` (`projection.release_sector`): a day's whole partition,
+and only on a day where nothing is withheld in any other Dalila view (R5).
 A cell is judged on its own day: `n_sessions` is never added across days (a visitor seen on two days would count
 twice), only `n_events` is summed, and only over released cells.
 """
@@ -10,11 +12,11 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 
-from modules.dalila_conversation.contract import UNANSWERED_OUTCOMES
+from modules.dalila_conversation.contract import UNANSWERED_OUTCOMES, sector_step_active
 from modules.dalila_tools import contract as tools
 from modules.insights.contract import (
-    BreakdownRow, DalilaCell, DalilaDashboard, DemandSupply, DemandSupplyRow, SectorTrends, Unanswered,
-    UnansweredDay, UnmetDemand,
+    BreakdownRow, DalilaCell, DalilaDashboard, DemandSupply, DemandSupplyRow, GovernorateTrends, SectorLabel,
+    SectorTrends, Unanswered, UnansweredDay, UnmetDemand,
 )
 
 SEARCH_COMPLETED = "dalila_conversation.search_completed"
@@ -97,8 +99,17 @@ def build_unmet(unmet: Sequence[BreakdownRow]) -> UnmetDemand:
         by_outcome=_cells(unmet, "outcome"))
 
 
-def build_trends(searches: Sequence[BreakdownRow]) -> SectorTrends:
-    return SectorTrends(cells=_cells(searches, "governorate_id"))
+def build_governorate_trends(searches: Sequence[BreakdownRow]) -> GovernorateTrends:
+    return GovernorateTrends(cells=_cells(searches, "governorate_id"))
+
+
+def build_sector_trends(sectors: Sequence[BreakdownRow]) -> SectorTrends:
+    """Released sector cells as they are (a code no longer in the vocabulary is still shown); no total, no `all`."""
+    return SectorTrends(
+        sector_captured=sector_step_active(),
+        labels=[SectorLabel(code=o.slug, label_fr=o.label_fr, label_ar=o.label_ar)
+                for o in tools.incentive_sector_options()],
+        cells=_cells(sectors, "sector"))
 
 
 def build_unanswered(turns: Sequence[BreakdownRow]) -> Unanswered:
@@ -117,13 +128,15 @@ def build_unanswered(turns: Sequence[BreakdownRow]) -> Unanswered:
 
 
 def build(day_from: date, day_to: date, rows: Mapping[str, Sequence[BreakdownRow]],
-          supply: Sequence[ZoneSupply]) -> DalilaDashboard:
-    """The whole payload from released rows per event name and the supply."""
+          supply: Sequence[ZoneSupply], sectors: Sequence[BreakdownRow] = ()) -> DalilaDashboard:
+    """The whole payload from released rows per event name, the released sector rows and the supply."""
     searches = [r for r in rows.get(SEARCH_COMPLETED, ()) if r.event_name == SEARCH_COMPLETED]
     unmet = [r for r in rows.get(SEARCH_UNMET, ()) if r.event_name == SEARCH_UNMET]
     turns = [r for r in rows.get(TURN_COMPLETED, ()) if r.event_name == TURN_COMPLETED]
     return DalilaDashboard(
         day_from=day_from, day_to=day_to,
         demand_supply=build_demand_supply(searches, supply),
-        unmet_demand=build_unmet(unmet), sector_trends=build_trends(searches),
+        unmet_demand=build_unmet(unmet), sector_trends=build_sector_trends(
+            [r for r in sectors if r.event_name == SEARCH_COMPLETED]),
+        governorate_trends=build_governorate_trends(searches),
         unanswered=build_unanswered(turns))

@@ -52,12 +52,19 @@ os.environ["DALILA_ACTIVITIES_STORE"] = "memory"
 # the suite never sends a real Telegram message, whatever a developer .env holds
 os.environ["TELEGRAM_BOT_TOKEN"] = ""
 os.environ["TELEGRAM_CHAT_IDS"] = ""
+# nor a real e-mail over SMTP, whatever a developer .env holds
+os.environ["SMTP_HOST"] = ""
+os.environ["SMTP_USER"] = ""
 # the suite never writes to a shared Fuseki
 os.environ["DALILA_ONTOLOGY_STORE"] = "memory"
 # nor conversation memory
 os.environ["CONVERSATION_STORE"] = "memory"
+# nor recorded calls (#21): the recorder keeps them in memory in the suite
+os.environ["INFERENCE_RECORDING_STORE"] = "memory"
 # nor Dalila's dialogue memory
 os.environ["DALILA_CONVERSATION_STORE"] = "memory"
+# nor Dalila's learning store
+os.environ["DALILA_LEARNING_STORE"] = "memory"
 
 _DEFAULT_TELEMETRY = _tracing.get_state()
 _REAL_SETTINGS = pytest.StashKey[object]()

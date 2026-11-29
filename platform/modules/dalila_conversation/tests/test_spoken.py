@@ -8,6 +8,7 @@ from modules.dalila_conversation import spoken
 from modules.dalila_conversation.contract import (
     RESTART_KEY, ChoiceOption, ConverseReply, SpokenRequest,
 )
+from modules.dalila_conversation.tests.conversation_helpers import labels
 from modules.voice import contract as voice
 
 DEVICE = "device-abcdefghijklmnop"
@@ -15,16 +16,17 @@ CID = "0123456789abcdef0123456789abcdef"
 
 
 def choice(key, fr, ar, value=1):
-    return ChoiceOption(key=key, labels={"fr": fr, "ar": ar}, value=value)
+    return ChoiceOption(key=key, labels=labels(fr, ar), value=value)
 
 
 GOVERNORATES = [choice("governorate:34", "Sfax", "صفاقس", 34), choice("governorate:51", "Sousse", "سوسة", 51),
                 choice("governorate:61", "Sidi Bouzid", "سيدي بوزيد", 61), choice(RESTART_KEY, "Recommencer", "من جديد", None)]
 
 
-def reply(step="governorate", text="Dans quel gouvernorat ?", choices=GOVERNORATES, outcome="question"):
-    return ConverseReply(conversation_id=CID, step=step, text=text, choices=list(choices), outcome=outcome,
-                         model_written=False)
+def reply(step="governorate", text="Dans quel gouvernorat ?", choices=GOVERNORATES, outcome="question",
+          language="fr"):
+    return ConverseReply(conversation_id=CID, step=step, text=text, language=language, choices=list(choices),
+                         outcome=outcome, model_written=False)
 
 
 class Flow:
@@ -86,12 +88,6 @@ def test_normalise_folds_arabic_and_accents():
     assert spoken.normalise("إِلَى «القيروان»، Mètres!") == "الي القيروان metres"
 
 
-@pytest.mark.parametrize("text,language", [("Dans quel gouvernorat ?", "fr"), ("في أي ولاية؟", "ar"),
-                                           ("Lot 12 : ٣ lots", "ar")])
-def test_reply_language_from_its_script(text, language):
-    assert spoken.reply_language(text) == language
-
-
 # ---- the turn ----
 
 def test_matched_words_send_the_button_and_the_reply_is_spoken(speech):
@@ -120,7 +116,7 @@ def test_no_conversation_starts_one_then_uses_the_words(speech):
 
 
 def test_arabic_reply_is_spoken_as_arabic(speech):
-    turn(Flow(after=reply(step="zone", text="أي منطقة؟", choices=[])), "صفاقس")
+    turn(Flow(after=reply(step="zone", text="أي منطقة؟", choices=[], language="ar")), "صفاقس")
     assert speech[0]["language"] == "ar" and speech[0]["product"] == "dalila"
 
 
@@ -145,7 +141,7 @@ def test_reply_longer_than_the_voice_limit_is_not_spoken(speech, monkeypatch):
 
 
 @pytest.mark.parametrize("field,value", [("device_id", "short"), ("conversation_id", "nope"),
-                                         ("transcript", ""), ("transcript", "x" * 501), ("language", "en")])
+                                         ("transcript", ""), ("transcript", "x" * 501), ("language", "ja")])
 def test_request_bounds(field, value):
     good = {"device_id": DEVICE, "conversation_id": CID, "transcript": "صفاقس", "language": "ar"}
     with pytest.raises(ValidationError):
@@ -154,7 +150,7 @@ def test_request_bounds(field, value):
 
 ZONES = [choice("zone:12", "Sidi Salem", "Sidi Salem", 12), choice("zone:13", "El Bustan", "El Bustan", 13),
          choice("zone:any", "Toutes les zones", "كل المناطق", None)]
-LOTS = [choice("lot:12", "Lot 12", "القسط 12", 12), choice("lot:13", "Lot 13", "القسط 13", 13)]
+LOTS = [choice("lot:12", "Lot 12", "القطعة 12", 12), choice("lot:13", "Lot 13", "القطعة 13", 13)]
 
 
 @pytest.mark.parametrize("said,key", [
@@ -167,7 +163,7 @@ def test_near_misses_of_recognition_still_match(said, key):
     assert spoken.match_choice(said, ZONES) == key
 
 
-@pytest.mark.parametrize("said,key", [("le lot 12", "lot:12"), ("القسط 13", "lot:13"), ("lot 14", None),
+@pytest.mark.parametrize("said,key", [("le lot 12", "lot:12"), ("القطعة 13", "lot:13"), ("lot 14", None),
                                       ("le lot douze", None)])
 def test_digits_of_a_label_must_be_said_exactly(said, key):
     assert spoken.match_choice(said, LOTS) == key

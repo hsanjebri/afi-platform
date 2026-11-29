@@ -1,4 +1,4 @@
-"""`investor_journey_signals`: per-day cells of the analysed turns, released only from 5 sessions, judged per day."""
+"""`investor_journey_signals`: per-day cells of the analysed turns, released whole or not at all (5 sessions a cell)."""
 from datetime import date
 
 import pytest
@@ -20,10 +20,14 @@ def cell(day, dimension, value, sessions):
     return row(day, EVENT, dimension, value, events=sessions, sessions=sessions)
 
 
-def test_4_sessions_hidden_5_shown(monkeypatch):
+def test_4_sessions_withholds_the_whole_profile_group(monkeypatch):
+    """A 4-session cell hides its whole (day, event, dimension) group: 5 cannot be told apart from the hidden 4."""
     out = signals(monkeypatch, [cell(D1, "profile", "company", 4), cell(D1, "profile", "individual", 5)])
     assert MIN_SESSIONS == 5
-    assert [(c.day, c.dimension, c.value, c.n_sessions) for c in out] == [(D1, "profile", "individual", 5)]
+    assert out == []
+    both = signals(monkeypatch, [cell(D1, "profile", "company", 5), cell(D1, "profile", "individual", 5)])
+    assert [(c.day, c.dimension, c.value, c.n_sessions) for c in both] == [
+        (D1, "profile", "company", 5), (D1, "profile", "individual", 5)]
 
 
 def test_floor_per_day_not_summed(monkeypatch):

@@ -11,9 +11,9 @@ from kernel.events import Event
 from modules.insights import projection
 from modules.insights import store as sql_store
 from modules.insights.contract import (
-    CAPTURED_EVENTS, BreakdownRow, CapturedEvent, CaptureOutcome, CaptureStore, DalilaDashboard, DashboardFilters,
-    JourneySignalRow, OfferTimeline, PlanGaps, RassedDashboard, SignedSeries, StepDurations, Summary, SummaryRebuild,
-    Watchlist,
+    CAPTURED_EVENTS, BreakdownRow, CapturedEvent, CaptureOutcome, CaptureStore, DalilaDashboard,
+    DalilaPhaseTwoPayload, DashboardFilters, JourneySignalRow, OfferTimeline, PlanGaps, RassedDashboard,
+    SignedSeries, StepDurations, Summary, SummaryRebuild, Watchlist,
 )
 
 log = logging.getLogger(__name__)
@@ -113,13 +113,22 @@ def rebuild_recent_summaries(days: int = 7, now: datetime | None = None,
 
 
 def dalila_dashboard(day_from: date, day_to: date, engine: Engine | None = None) -> DalilaDashboard:
-    """Reads only `breakdowns` (so only released cells) and the supply through dalila_tools' contract."""
+    """Reads only `breakdowns` (so only released cells), `sector_breakdowns` (the sector cells of the days the release
+    rule lets through) and the supply through dalila_tools' contract."""
     from modules.insights import dashboard_dalila
     _check_window(day_from, day_to)
     return dashboard_dalila.build(
         day_from, day_to,
         {name: breakdowns(day_from, day_to, name, engine) for name in dashboard_dalila.EVENTS},
-        dashboard_dalila.load_supply())
+        dashboard_dalila.load_supply(), sector_breakdowns(day_from, day_to, engine))
+
+
+def dalila_phase_two(day_from: date, day_to: date, engine: Engine | None = None) -> DalilaPhaseTwoPayload:
+    """Journey, language, channel and incentives; reads only `breakdowns`, so only released cells."""
+    from modules.insights import dashboard_dalila_phase2
+    _check_window(day_from, day_to)
+    turns = breakdowns(day_from, day_to, dashboard_dalila_phase2.TURN_COMPLETED, engine)
+    return dashboard_dalila_phase2.build(day_from, day_to, turns)
 
 
 def investor_journey_signals(day_from: date, day_to: date, engine: Engine | None = None) -> list[JourneySignalRow]:
@@ -148,3 +157,10 @@ def breakdowns(day_from: date, day_to: date, event_name: str | None = None,
                engine: Engine | None = None) -> list[BreakdownRow]:
     _check_window(day_from, day_to)
     return projection.visible(sql_store.read_summary(engine or get_engine(), day_from, day_to, event_name))
+
+
+def sector_breakdowns(day_from: date, day_to: date, engine: Engine | None = None) -> list[BreakdownRow]:
+    """The only way out for sector cells (not in the contract): the raw summary rows of all events of the window go
+    through `projection.release_sector`, so its condition (c) sees every Dalila view's rows."""
+    _check_window(day_from, day_to)
+    return projection.release_sector(sql_store.read_summary(engine or get_engine(), day_from, day_to, None))

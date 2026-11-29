@@ -8,10 +8,10 @@ from pydantic import BaseModel, ConfigDict, Field, create_model
 from modules.identity import contract as identity
 from modules.identity.contract import SessionRef, SessionRefKeyMissing, User
 from modules.proc_contracts.contract import (
-    Alert, AlertHistoryEntry, AlertLevel, AlertNotFound, AlertRejected, AlertStatus, ContractRecord, EntryRejected, EventRejected, LifecycleEvent, LocationChange, LocationRejected, LocationStatus, PlanLinkChange,
+    Alert, AlertHistoryEntry, AlertLevel, AlertNotFound, AlertRejected, AlertStatus, ContractRecord, EntryRejected, EventRejected, INTEGRITY_READERS, IntegrityView, LifecycleEvent, LocationChange, LocationRejected, LocationStatus, PlanLinkChange,
     PlanLinkDecision, PlanLinkRejected, PlanMatchReport, ReadOnlyStore, RecordedEntry, RecordedEvent, RecordEntry,
-    Step, StoredAlert, TenderLocation, TenderLot, TenderStatus, acknowledge_alert, contract_record,
-    decide_plan_link, get_alert_history, list_alerts, list_entries, list_events, list_stored_alerts, list_tenders,
+    Step, StoredAlert, TenderLocation, TenderLot, TenderStatus, acknowledge_alert, alert_family, contract_record,
+    decide_plan_link, get_alert_history, integrity_alerts, list_alerts, list_entries, list_events, list_stored_alerts, list_tenders,
     location_history, match_plan, plan_link_history, record_entry, record_event, set_tender_location,
 )
 
@@ -143,9 +143,22 @@ def get_stored_alerts(status: AlertStatus | None = None, level: AlertLevel | Non
     return list_stored_alerts(status, level, n)
 
 
-@router.get("/alerts/{alert_id}/history", response_model=list[AlertHistoryEntry], tags=["alerts"])
-def get_stored_alert_history(alert_id: int) -> list[AlertHistoryEntry]:
+@router.get("/alerts/integrity", response_model=IntegrityView, tags=["alerts"])
+def get_integrity_alerts(as_of: date | None = None) -> IntegrityView:
+    """Integrity signals to review (never an accusation) and what could be evaluated today, counts only.
+    Restricted to the officer and the director general by the access policy. Read only."""
     try:
+        return integrity_alerts(as_of)
+    except Exception as e:   # the builder failed: no partial coverage, the exception class only is logged
+        log.error("integrity view unavailable: %s", type(e).__name__)
+        raise HTTPException(503) from None
+
+
+@router.get("/alerts/{alert_id}/history", response_model=list[AlertHistoryEntry], tags=["alerts"])
+def get_stored_alert_history(alert_id: int, user: User = Depends(identity.current_user)) -> list[AlertHistoryEntry]:
+    try:
+        if alert_family(alert_id) == "integrity" and not INTEGRITY_READERS.intersection(user.roles):
+            raise AlertNotFound(f"alerte inconnue : {alert_id}")   # 404, so the row's existence is not confirmed
         return get_alert_history(alert_id)
     except AlertNotFound as e:
         raise HTTPException(404, str(e)) from e

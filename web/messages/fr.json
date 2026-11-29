@@ -27,11 +27,23 @@
     "password": "Mot de passe",
     "submit": "Se connecter",
     "pending": "Connexion…",
-    "invalid": "Adresse e-mail ou mot de passe incorrect.",
+    "invalid": "Adresse e-mail ou mot de passe incorrect, ou compte temporairement verrouillé.",
     "unavailable": "Le service d'identification ne répond pas. Réessayez dans un instant.",
     "devTitle": "Mode développement : comptes de test",
     "devBody": "Mot de passe « dev » pour tous. Ce mode est refusé en production.",
-    "pitch": "Le suivi des appels d’offres de l’AFI : validité des offres, séances de commission, alertes avant expiration."
+    "pitch": "Le suivi des appels d’offres de l’AFI : validité des offres, séances de commission, alertes avant expiration.",
+    "invited": "Votre compte est prêt. Connectez-vous avec le mot de passe que vous venez de choisir.",
+    "codeTitle": "Code de vérification",
+    "codeIntro": "Saisissez le code à 6 chiffres affiché par votre application d'authentification.",
+    "code": "Code à 6 chiffres",
+    "codeSubmit": "Valider",
+    "codeInvalid": "Code incorrect. Vérifiez l'heure de votre téléphone et réessayez.",
+    "challengeExpired": "La vérification a expiré. Reprenez la connexion depuis le début.",
+    "enrolTitle": "Activer la double vérification",
+    "enrolIntro": "Ajoutez ce compte dans votre application d'authentification avec la clé ci-dessous, puis saisissez le code affiché.",
+    "enrolKey": "Clé de configuration",
+    "enrolOpenApp": "Ouvrir l'application d'authentification",
+    "authenticatorUnavailable": "La vérification par code est momentanément indisponible. Réessayez dans un instant."
   },
   "shell": {
     "nav": "Espaces",
@@ -54,6 +66,62 @@
     "expand": "Agrandir le menu"
   },
   "dalila": {
+    "assistant": {
+      "title": "Assistant Dalila",
+      "placeholder": "Posez votre question sur les terrains…",
+      "send": "Envoyer",
+      "counter": "caractères",
+      "input": "Votre question",
+      "you": "Vous",
+      "assistant": "Dalila",
+      "thinking": "Dalila réfléchit…",
+      "welcome": "Bonjour, je suis Dalila. Posez-moi une question sur les lots de l’AFI ou sur la procédure d’achat.",
+      "suggestion1": "Quels lots sont disponibles à Sfax ?",
+      "suggestion2": "Comment acheter un terrain de l’AFI ?",
+      "suggestion3": "Quelle surface faut-il pour un projet industriel ?",
+      "caption": {
+        "model": "Réponse rédigée par le modèle, faits calculés par le code",
+        "code": "Réponse établie par le code"
+      },
+      "ranked": {
+        "rank": "Rang",
+        "lot": "Lot",
+        "zone": "Zone",
+        "area": "Surface",
+        "score": "Score"
+      },
+      "citations": {
+        "title": "Sources",
+        "label": {
+          "legal": "Texte légal",
+          "contractual": "Contractuel",
+          "internal": "Règle interne",
+          "recommendation": "Recommandation"
+        },
+        "page": "p."
+      },
+      "study": "Fiche d’étude (PDF)",
+      "heard": "Vous avez dit :",
+      "humansDecide": "Aucune réservation n’est faite : une personne de l’AFI décide.",
+      "choices": "Vos choix",
+      "simulated": "simulé",
+      "errors": {
+        "invalid": "La demande n’a pas été comprise. Reformulez votre question.",
+        "unavailable": "Le service ne répond pas pour le moment. Réessayez dans un instant.",
+        "rate_limited": "Trop de demandes. Patientez un instant avant de réessayer.",
+        "consent": "Le micro nécessite votre accord : acceptez l’usage de la voix puis réessayez.",
+        "voice": "La voix n’a pas pu être traitée. Écrivez votre question.",
+        "length": "Texte trop long : 500 caractères au maximum. Raccourcissez votre question.",
+        "mic_unavailable": "Micro indisponible : écrivez votre question.",
+        "voice_unavailable": "Voix indisponible : écrivez votre question."
+      },
+      "modeLabel": "Mode de conversation",
+      "modeAssistant": "Assistant libre",
+      "modeGuided": "Parcours guidé",
+      "newConversation": "Nouvelle conversation",
+      "intro": "Posez vos questions en langage libre : Dalila répond avec les lots, les zones et les textes de l’AFI. Chaque valeur est calculée par le code.",
+      "lengthLimit": "Limite de 500 caractères atteinte."
+    },
     "conversation": {
       "title": "Trouver un terrain",
       "lede": "Choisissez un gouvernorat, une zone et une surface : Dalila classe les lots enregistrés par l’AFI. Chaque valeur est calculée par le code.",
@@ -61,6 +129,7 @@
       "resuming": "Reprise de la conversation…",
       "choicesLabel": "Vos choix",
       "areaLabel": "Surface souhaitée",
+      "areaPlaceholder": "ex. 5000, ou « n7eb 5000 m2 »",
       "areaNote": "L’unité de surface n’est pas documentée par l’AFI : le classement compare les surfaces telles qu’enregistrées.",
       "send": "Envoyer",
       "errors": {
@@ -71,10 +140,15 @@
       "codeWritten": "Réponse établie par le code",
       "rankedTitle": "Lots classés",
       "candidates": "{n} lots correspondent à votre demande.",
+      "candidatesTop": "{n} lots correspondent à votre demande ; les {shown} premiers sont classés ci-dessous.",
       "none": "Aucun lot ne correspond à cette zone et à cette surface.",
       "rankLabel": "Rang {rank}",
       "lotLabel": "Lot {id}",
       "areaValue": "Surface {area}",
+      "requestedArea": "Surface demandée : {area}",
+      "freeTextLabel": "Ou écrivez votre demande",
+      "freeTextPlaceholder": "ex. « je cherche 5000 m2 à … »",
+      "freeTextNote": "Gouvernorat, zone et surface peuvent tenir en une phrase.",
       "areaUnknown": "Surface non enregistrée",
       "scoreValue": "Score {score} sur {max}",
       "tagsLabel": "Repères",
@@ -86,13 +160,119 @@
         "PDF": "Fiche PDF"
       },
       "humansDecide": "Aucune réservation n’est faite : une personne de l’AFI décide.",
+      "welcomeTitle": "Bonjour, je suis Dalila. Je vous aide à trouver un terrain industriel.",
+      "statusReady": "Prête à vous aider",
+      "statusListening": "Je vous écoute…",
+      "statusThinking": "Je cherche…",
+      "statusSpeaking": "Je vous réponds…",
+      "mascotLabel": "Dalila, l’assistante de l’AFI",
+      "composerLabel": "Votre message à Dalila",
+      "placeholder": "Écrivez à Dalila, ou maintenez le micro pour parler",
+      "spoken": "Dit à voix haute",
+      "name": "Dalila",
       "voiceHeard": "Vous avez dit : « {text} »"
+    },
+    "map": {
+      "title": "Carte des zones et des lots",
+      "label": "Carte interactive des zones et des lots",
+      "unavailable": "La carte ne peut pas s’afficher pour le moment. La conversation et les listes restent utilisables.",
+      "zonesTitle": "Zones",
+      "zonesUnavailable": "La liste des zones n’est pas disponible pour le moment.",
+      "zoneName": "Zone {code}",
+      "showZoneLots": "Afficher les lots de {zone}",
+      "zonesNotPlaced": "{count, plural, one {# zone sans position enregistrée par l’AFI} other {# zones sans position enregistrée par l’AFI}}",
+      "loadingLots": "Chargement des lots de {zone}…",
+      "zoneLotsUnavailable": "Les lots de {zone} ne sont pas disponibles.",
+      "legendTitle": "Légende",
+      "legendNote": "Le code d’état est celui enregistré par l’AFI ; sa signification n’est pas documentée.",
+      "stateCode": "Code d’état {code}",
+      "stateOther": "Autres codes d’état",
+      "stateNone": "Sans code d’état",
+      "legendCount": "{count, plural, one {# lot} other {# lots}}",
+      "legendZone": "Zone (position enregistrée par l’AFI)",
+      "legendRanked": "Lot classé par Dalila : le numéro est son rang",
+      "legendApproximate": "Position approchée : point enregistré de la zone",
+      "rankedTitle": "Lots classés sur la carte",
+      "rankedEmpty": "Les lots classés par la conversation apparaîtront ici et sur la carte.",
+      "rankedItem": "Rang {rank} : lot {lot}",
+      "rankMarker": "Lot classé au rang {rank} : lot {lot}",
+      "approximate": "position approchée : point enregistré de la zone",
+      "notOnMap": {
+        "no_zone": "zone non indiquée : pas sur la carte",
+        "zone_unavailable": "zone indisponible : pas sur la carte",
+        "not_in_zone": "absent des lots de la zone : pas sur la carte",
+        "no_position": "aucune position enregistrée : pas sur la carte",
+        "loading": "chargement…"
+      },
+      "footprintStatus": {
+        "ok": "Tracé disponible",
+        "invalid": "Tracé invalide",
+        "missing": "Tracé absent",
+        "unparsable": "Tracé illisible",
+        "out_of_range": "Coordonnées hors plage"
+      },
+      "notDrawnTitle": "{count, plural, one {# lot sans tracé sur la carte} other {# lots sans tracé sur la carte}}",
+      "dataTitle": "Voir les lots en tableau",
+      "columns": {
+        "zone": "Zone",
+        "lot": "Lot",
+        "state": "Code d’état",
+        "footprint": "Tracé",
+        "rank": "Rang"
+      },
+      "notRanked": "—",
+      "controls": {
+        "zoomIn": "Zoom avant",
+        "zoomOut": "Zoom arrière",
+        "resetBearing": "Réorienter vers le nord",
+        "toggleAttribution": "Afficher les crédits de la carte"
+      }
     }
   },
   "pages": {
     "rassed": "La veille J120, la fiche de chaque appel d’offres et le planning des séances s’afficheront ici.",
     "dalila": "Espace réservé à Dalila.",
-    "admin": "Comptes, invitations et rôles du personnel."
+    "admin": "Comptes, invitations et rôles du personnel.",
+    "adminModulesLink": "Modules de la plateforme : appels, erreurs, latence"
+  },
+  "adminModules": {
+    "title": "Modules de la plateforme",
+    "scope": "Portée : processus API uniquement (200 derniers appels en mémoire, remis à zéro au redémarrage). Le worker et la voix ne sont pas couverts.",
+    "failingCount": "{count} module(s) en panne",
+    "noneFailing": "Aucun module en panne parmi ceux qui ont reçu des appels.",
+    "unavailable": "L’API de la plateforme ne répond pas. Les modules s’afficheront dès qu’elle sera joignable.",
+    "module": "Module",
+    "status": "Statut",
+    "calls": "Appels",
+    "errors": "Erreurs",
+    "p95": "Latence p95",
+    "logLevel": "Niveau de log",
+    "apply": "Appliquer",
+    "applied": "Niveau de log modifié.",
+    "confirm": "Changer le niveau de log du module {module} en {level} ?",
+    "lastCalls": "Derniers appels",
+    "noCalls": "Aucun appel enregistré pour ce module.",
+    "operation": "Opération",
+    "outcome": "Résultat",
+    "duration": "Durée",
+    "endedAt": "Fin",
+    "requestId": "Identifiant de requête",
+    "statuses": {
+      "failing": "En panne",
+      "degraded": "Dégradé",
+      "unknown": "Inconnu",
+      "healthy": "Sain"
+    },
+    "outcomes": {
+      "ok": "Réussi",
+      "error": "Erreur",
+      "cancelled": "Annulé"
+    },
+    "levelErrors": {
+      "invalid": "Niveau ou module refusé.",
+      "forbidden": "Réservé au super administrateur.",
+      "unavailable": "L’API ne répond pas."
+    }
   },
   "areaHints": {
     "rassed": "Appels d’offres, délais et séances",
@@ -187,7 +367,14 @@
     "j120_minus_45": "J120 moins 45 jours",
     "j90": "Point J90",
     "j120": "Validité des offres (J120)",
-    "control_commission_opinion": "Avis de la commission (art. 72)"
+    "control_commission_opinion": "Avis de la commission (art. 72)",
+    "works_statement_acceptance": "acceptation du décompte provisoire (art. 101)",
+    "supplies_services_acceptance": "réception des fournitures ou services livrés (art. 101)",
+    "payment_refusal_notice": "notification d'un refus de paiement (art. 102)",
+    "payment_order": "ordonnancement du paiement (art. 103)",
+    "payment_by_accountant": "paiement par le comptable public (art. 103)",
+    "final_settlement_submission": "établissement du décompte définitif (art. 104)",
+    "final_settlement_review": "examen du décompte définitif par la commission (art. 104)"
   },
   "level": {
     "escalation": "À remonter",
@@ -304,7 +491,10 @@
     "sessions": "Séances",
     "execution": "Exécution",
     "drafts": "Projets",
-    "briefing": "Briefing DG"
+    "briefing": "Briefing DG",
+    "plan": "Plan annuel",
+    "watch": "Veille réglementaire",
+    "preparation": "Préparer un marché"
   },
   "dalilaNav": {
     "label": "Écrans Dalila",
@@ -315,7 +505,7 @@
     "title": "Ce que demandent les visiteurs",
     "lede": "Quatre vues construites par le code à partir des résumés nocturnes des conversations Dalila. Aucun chiffre, taux ou seuil n’est produit par un modèle.",
     "window": "Du {from} au {to}",
-    "minSessions": "Une cellule n’est affichée que si au moins {min} sessions distinctes y contribuent.",
+    "minSessions": "Une ventilation n’est affichée que si chacune de ses catégories compte au moins {min} sessions distinctes ; sinon elle est masquée en entier pour ce jour (ventilation masquée : au moins une catégorie a moins de {min} sessions).",
     "notShown": "non affiché",
     "notShownHint": "Une cellule retenue et une cellule vide se ressemblent : l’écran n’affiche jamais 0 à leur place.",
     "unavailableTitle": "Les résumés ne sont pas disponibles",
@@ -361,10 +551,19 @@
       "byOutcome": "Par issue",
       "empty": "Aucune cellule n’est affichée sur cette période."
     },
+    "sectorTrends": {
+      "title": "Tendances par secteur",
+      "lede": "Recherches publiées par secteur et par jour. Une journée n'est montrée que si rien n'est masqué ce jour-là dans les autres vues.",
+      "notCaptured": "Secteur non encore demandé aux visiteurs.",
+      "empty": "Aucune journée n'est affichée sur cette période.",
+      "codes": {
+        "other": "Autre secteur",
+        "not_asked": "Secteur non demandé"
+      }
+    },
     "trends": {
       "title": "Tendances par gouvernorat",
       "lede": "Recherches publiées par gouvernorat et par jour.",
-      "sectorNotCaptured": "Secteur non encore demandé aux visiteurs : la tendance est donnée par gouvernorat.",
       "empty": "Aucune cellule n’est affichée sur cette période."
     },
     "unanswered": {
@@ -376,6 +575,129 @@
       "byOutcome": "Par issue",
       "partial": "Une somme du jour peut ne couvrir que les cellules affichées.",
       "empty": "Aucun jour n’est affiché sur cette période."
+    },
+    "phaseTwo": {
+      "title": "Parcours, langue, canal et aides",
+      "lede": "Quatre vues de plus, construites par le code à partir des mêmes résumés nocturnes. Aucun chiffre ni taux n’est produit par un modèle.",
+      "notPublished": "non publié",
+      "notCollected": "non collecté",
+      "unavailableTitle": "Les vues de la phase 2 ne sont pas disponibles",
+      "unavailableBody": "Elles n’ont pas pu être construites. Les quatre premières vues restent valables.",
+      "journey": {
+        "title": "Parcours du visiteur",
+        "lede": "Sessions qui ont atteint chaque étape de la conversation, jour par jour. Entre parenthèses : la part qui a poursuivi depuis l’étape précédente le même jour.",
+        "step": "Étape",
+        "empty": "Aucune étape n’est publiée sur cette période.",
+        "note": "Les sessions d’un jour ne sont jamais additionnées à celles d’un autre jour. La poursuite n’est affichée que si les deux étapes sont publiées.",
+        "steps": {
+          "governorate": "Gouvernorat",
+          "sector": "Secteur",
+          "zone": "Zone",
+          "area": "Surface",
+          "ranked": "Résultats",
+          "done": "Terminé"
+        }
+      },
+      "language": {
+        "title": "Langue de la conversation",
+        "lede": "Sessions par langue d’écran, jour par jour.",
+        "language": "Langue",
+        "empty": "Aucune langue n’est publiée sur cette période.",
+        "note": "L’origine géographique du visiteur n’est pas collectée : cette vue ne porte que sur la langue.",
+        "codes": {
+          "fr": "Français",
+          "ar": "Arabe"
+        }
+      },
+      "channel": {
+        "title": "Canal d’arrivée",
+        "lede": "Sessions par canal d’arrivée (site web, widget, mobile), jour par jour.",
+        "channel": "Canal",
+        "empty": "Aucun canal n’est publié sur cette période.",
+        "codes": {
+          "web": "Site web",
+          "widget": "Widget",
+          "mobile": "Mobile",
+          "unknown": "Canal inconnu"
+        }
+      },
+      "incentives": {
+        "title": "Connaissance des aides",
+        "lede": "Part des visiteurs qui ont vu les aides à l’investissement.",
+        "pending": "Aucune cellule n’est publiée sur cette période."
+      }
+    }
+  },
+  "integrity": {
+    "title": "Signaux d’intégrité",
+    "lede": "Signaux à examiner par une personne, levés à partir des règles de recommandation du catalogue. Les chiffres sont calculés par la plateforme.",
+    "notAccusation": "Signal à examiner, pas une accusation ; aucune action automatique.",
+    "restricted": "Page réservée à la direction générale et aux agents des marchés.",
+    "back": "Retour au registre des alertes",
+    "empty": "Aucun signal d’intégrité ouvert.",
+    "signal": {
+      "integrity_split_min": "Achats fractionnés sous le seuil minimal",
+      "integrity_split_max": "Achats fractionnés sous le seuil maximal",
+      "integrity_single_offer": "Offre unique",
+      "integrity_low_offer": "Offre anormalement basse",
+      "unknown": "Signal d’intégrité"
+    },
+    "threshold": {
+      "article_50_min": "Seuil minimal de l’article 50",
+      "article_50_max": "Seuil maximal de l’article 50",
+      "max_offers": "Nombre d’offres maximal",
+      "min_ratio_to_estimate": "Rapport minimal à l’estimation",
+      "unknown": "Seuil"
+    },
+    "rule": {
+      "integrity_split_purchase": "Fractionnement d’achats",
+      "integrity_single_offer": "Offre unique",
+      "integrity_abnormally_low_offer": "Offre anormalement basse",
+      "unknown": "Règle d’intégrité"
+    },
+    "thresholdValue": "Valeur du seuil",
+    "comparedValue": "Valeur comparée",
+    "estimate": "Estimation",
+    "category": "Catégorie",
+    "members": "Éléments concernés",
+    "planLine": "Plan, ligne {n}",
+    "lot": "AO {n}, lot {ref}",
+    "amount": "Montant",
+    "formula": "Comparaison",
+    "basis": "Base du signal",
+    "legalRef": "Art. {article} ({version})",
+    "reason": {
+      "rule_inactive": "règle inactive",
+      "category_unknown": "catégorie inconnue",
+      "no_estimate": "estimation absente",
+      "offer_count_unknown": "nombre d’offres non fourni",
+      "procedure_unknown": "procédure inconnue",
+      "not_competitive": "procédure non concurrentielle",
+      "no_offer_amount": "montant d’offre absent",
+      "no_confirmed_estimate": "estimation non confirmée par une personne",
+      "estimate_shared": "estimation partagée par plusieurs marchés",
+      "estimate_not_per_lot": "estimation non ventilée par lot",
+      "lot_unsuccessful": "lot infructueux",
+      "no_planned_month": "mois prévu absent",
+      "rule_invalid": "règle invalide dans le catalogue",
+      "unknown": "raison inconnue"
+    },
+    "flag": {
+      "to_confirm": "à confirmer",
+      "at_boundary_inclusivity_to_confirm": "seuil atteint pile : inclusion à confirmer",
+      "category_from_title": "catégorie déduite du titre",
+      "estimate_basis_to_confirm": "estimation : base TTC à confirmer",
+      "amount_basis_to_confirm": "montant : base TTC à confirmer",
+      "offer_count_to_confirm": "nombre d’offres à confirmer",
+      "unknown": "à vérifier"
+    },
+    "coverage": {
+      "title": "Couverture des règles",
+      "evaluated": "Évalués",
+      "signals": "Signaux",
+      "notEvaluated": "Non évalués",
+      "none": "Tous les éléments ont été évalués.",
+      "count": "{reason} : {count}"
     }
   },
   "alerts": {
@@ -420,7 +742,8 @@
       "level_changed": "Niveau modifié",
       "seen_again": "Alerte rouverte",
       "acknowledged": "Prise en compte",
-      "resolved": "Alerte close"
+      "resolved": "Alerte close",
+      "evidence_changed": "Signal mis à jour"
     },
     "actor": {
       "system": "par la plateforme",
@@ -432,6 +755,7 @@
     "emptyResolvedTitle": "Aucune alerte close",
     "emptyResolvedBody": "Les alertes closes par la synchronisation quotidienne apparaîtront ici.",
     "foot": "Les alertes sont levées et closes chaque matin par la plateforme, à partir des règles du catalogue. Une prise en compte n’envoie rien et n’approuve rien.",
+    "integrityLink": "Signaux d’intégrité",
     "title": "Registre des alertes",
     "columns": {
       "tender": "Appel d’offres",
@@ -700,8 +1024,9 @@
         "penalty": "pénalité due (plafonnée)",
         "uncapped": "pénalité avant plafond",
         "cap": "plafond de ce contrat",
-        "total": "Total des pénalités dues : {total} TND",
-        "unitNote": "Une barre par contrat ; le repère marque le plafond propre à chaque contrat, calculé par la plateforme.",
+        "counts": "{late} en retard sur {contracts} contrats d’exemple ; {notComputable} non calculables",
+        "axis": "% de la valeur du contrat",
+        "unitNote": "Une barre par contrat, en % de sa valeur ; le repère marque le plafond propre à chaque contrat, calculé par la plateforme.",
         "states": {
           "on_time": "à temps",
           "in_progress": "en cours, dans les délais",
@@ -712,9 +1037,9 @@
           "contract": "Contrat",
           "state": "État",
           "daysLate": "Jours de retard",
-          "penalty": "Pénalité due",
-          "uncapped": "Avant plafond",
-          "cap": "Plafond",
+          "penalty": "Pénalité due (%)",
+          "uncapped": "Avant plafond (%)",
+          "cap": "Plafond (%)",
           "capped": "Plafonnée"
         }
       },
@@ -734,6 +1059,10 @@
       "zones": {
         "title": "Avancement par zone",
         "badge": "données de suivi AFI · zones proposées : {proposed} / validées : {validated}",
+        "legendFewer": "moins de lots",
+        "legendMore": "plus de lots",
+        "legendNone": "aucun lot suivi",
+        "mapSource": "Limites : © contributeurs OpenStreetMap (geoBoundaries), ODbL.",
         "mapLabel": "Carte des gouvernorats",
         "lots": "lots",
         "signed": "signés",
@@ -759,6 +1088,36 @@
         }
       },
       "loading": "Chargement de la phase 2…"
+    },
+    "forecast": {
+      "title": "Prévision de fin par zone",
+      "lede": "Pour chaque zone, la fourchette de dates de signature du dernier lot ouvert, tirée de simulations Monte Carlo sur les durées observées. Un lot aux dates manquantes ou incohérentes n’est pas prévu : il est compté à part.",
+      "governorate": "Gouvernorat",
+      "zone": "Zone",
+      "unlocated": "Non localisé",
+      "unset": "Non renseignée",
+      "openLots": "Lots ouverts",
+      "forecastLots": "Lots prévus",
+      "notForecast": "Lots non prévus",
+      "reasons": {
+        "not_open": "pas ouvert (signé, infructueux ou non lancé)",
+        "expired": "offre expirée (au-delà de J120)",
+        "missing_dates": "dates manquantes",
+        "out_of_order": "dates dans le désordre",
+        "inconsistent": "statut incohérent avec les dates",
+        "simulation_error": "erreur de simulation"
+      },
+      "p10": "P10 (optimiste)",
+      "p50": "P50 (médiane)",
+      "p90": "P90 (prudent)",
+      "thin": "Simulé : moins de 5 cas observés pour {steps}.",
+      "noOpenLots": "Aucun lot ouvert",
+      "noForecast": "Aucun lot prévu",
+      "empty": "Aucune zone pour ces filtres.",
+      "method": "{runs, plural, one {# tirage} other {# tirages}}, graine {seed}. P10, P50 et P90 : 10 %, 50 % et 90 % des tirages se terminent à cette date ou avant.",
+      "unavailableTitle": "Prévision indisponible",
+      "unavailableBody": "La prévision s’affichera dès que la plateforme répondra.",
+      "loading": "Chargement de la prévision…"
     }
   },
   "assistant": {
@@ -846,6 +1205,46 @@
     "chipTender": "Marché",
     "chipLot": "Lot",
     "prepareButton": "Préparer ce marché pas à pas"
+  },
+  "askData": {
+    "title": "Interroger les données",
+    "lede": "Posez une question en français ou en arabe. La réponse est un nombre calculé par le code parmi une liste fixe d’indicateurs, avec sa définition et sa date de calcul. Aucun modèle n’intervient.",
+    "label": "Votre question",
+    "placeholder": "Exemple : combien d’appels d’offres en retard à Sfax ?",
+    "submit": "Demander",
+    "pending": "Calcul en cours…",
+    "example": "Exemple : combien d’appels d’offres en retard à Sfax ?",
+    "value": "Résultat",
+    "definition": "Définition",
+    "asOf": "Au {date}",
+    "filters": "Filtres appliqués",
+    "filterNames": {
+      "governorate": "Gouvernorat",
+      "zone": "Zone",
+      "procedure": "Procédure",
+      "step": "Étape",
+      "period": "Période"
+    },
+    "available": "Indicateurs disponibles",
+    "governorates": "Gouvernorats connus",
+    "unknownTerms": "Termes non compris",
+    "candidates": "Possibilités",
+    "observed": "observé",
+    "status": {
+      "no_data": "Aucune donnée pour calculer cet indicateur avec ces filtres.",
+      "out_of_scope": "La question ne dit pas quel indicateur calculer. Voici les indicateurs disponibles.",
+      "not_understood": "Question non comprise en entier, donc aucun nombre. Voici les indicateurs disponibles.",
+      "unknown_place": "Lieu inconnu, donc aucun nombre. Voici les gouvernorats connus.",
+      "ambiguous": "Question ambiguë, donc aucun nombre. Précisez parmi les possibilités.",
+      "unsupported_filter": "Cet indicateur n’accepte pas l’un de ces filtres, donc aucun nombre.",
+      "restricted": "Cet indicateur est réservé aux rôles de planification."
+    },
+    "errors": {
+      "empty": "Écrivez une question.",
+      "tooLong": "La question est trop longue (500 caractères au plus).",
+      "unavailable": "Le service est indisponible, réessayez plus tard.",
+      "forbidden": "Votre rôle ne permet pas de poser cette question."
+    }
   },
   "seances": {
     "summary": "Plan des séances en chiffres",
@@ -1072,7 +1471,61 @@
     "hintFinancial": "Facultatif : part du marché déjà payée",
     "examplesTitle": "Essayer un exemple",
     "example": "{p} % réalisé, {t} % du délai",
-    "exampleFin": "{p} % réalisé, {t} % du délai, {f} % payé"
+    "exampleFin": "{p} % réalisé, {t} % du délai, {f} % payé",
+    "records": {
+      "title": "Paiements et livraison : {ref}",
+      "lede": "Ce qui a été payé au titulaire, ce qui reste à payer, et la date de livraison réelle. Les montants sont calculés par la plateforme.",
+      "done": "Livraison enregistrée. La pénalité a été recalculée.",
+      "paymentsTitle": "Paiements",
+      "amount": "Montant du marché (HT)",
+      "paid": "Déjà payé",
+      "remaining": "Reste à payer",
+      "penalty": "Pénalité calculée",
+      "remainingKpi": "Reste à payer",
+      "uncoveredKpi": "Pénalités non couvertes",
+      "uncoveredShort": "dont {amount} non couverts",
+      "uncoveredLong": "{amount} de pénalité dépassent ce qui reste à payer : ce montant ne peut pas être retenu sur les paiements. La suite est à décider par l'AFI.",
+      "noPayments": "Aucun paiement enregistré pour ce marché.",
+      "paidOn": "Date",
+      "paymentAmount": "Montant (HT)",
+      "deliveryTitle": "Livraison",
+      "due": "Fin contractuelle",
+      "delivered": "Livraison réelle",
+      "notDelivered": "pas encore livrée",
+      "source": {
+        "sample": "donnée d'exemple",
+        "recorded": "saisie"
+      },
+      "recordDelivery": "Enregistrer la date de livraison",
+      "deliveredLabel": "Date de livraison réelle",
+      "noteLabel": "Note (facultative)",
+      "notePlaceholder": "Par exemple : procès-verbal de réception du …",
+      "review": "Vérifier",
+      "cancel": "Annuler",
+      "confirmTitle": "Confirmer la livraison",
+      "confirmText": "Enregistrer la livraison du marché {ref} le {date} ?",
+      "confirmExplain": "La plateforme recalcule la pénalité à partir de cette date. L'enregistrement est conservé avec votre nom ; rien n'est envoyé.",
+      "confirm": "Confirmer et enregistrer",
+      "saving": "Enregistrement…",
+      "back": "Modifier",
+      "cannotRecord": "Le service des marchés ou le service technique enregistre la date de livraison.",
+      "history": "Historique des saisies ({n})",
+      "letterTitle": "Courrier de pénalités",
+      "prepareLetter": "Préparer le courrier de pénalités",
+      "preparing": "Préparation…",
+      "letterExplain": "Un projet à valider est créé dans Projets. Rien n'est envoyé ni retenu.",
+      "noPenalty": "Pas de pénalité à ce jour : pas de courrier à préparer.",
+      "cannotLetter": "Le service des marchés, le secrétariat des commissions ou la Direction générale prépare ce courrier.",
+      "errors": {
+        "contract": "Marché introuvable dans les données d'exemple.",
+        "date": "La date n'est pas valide.",
+        "future": "La date de livraison ne peut pas être dans le futur.",
+        "rejected": "La plateforme a refusé cette saisie. Vérifiez la date.",
+        "forbidden": "Votre profil ne permet pas cette action.",
+        "notFound": "Ce marché n'existe pas.",
+        "unavailable": "La plateforme ne répond pas. Réessayez dans un instant."
+      }
+    }
   },
   "drafts": {
     "title": "Projets à valider",
@@ -1103,7 +1556,8 @@
       "dg_synthesis": "Synthèse DG",
       "preparation_checklist": "Checklist de préparation d’un marché",
       "weekly_brief": "Note du lundi",
-      "formal_notice": "Mise en demeure"
+      "formal_notice": "Mise en demeure",
+      "dalila_weekly_brief": "Note Dalila du lundi"
     },
     "action": {
       "created": "Préparé par la plateforme",
@@ -1197,7 +1651,22 @@
       "subject": "Objet du courrier",
       "extra_paragraph": "Paragraphe ajouté",
       "supplier": "Fournisseur",
-      "observations": "Observations"
+      "observations": "Observations",
+      "as_of": "Situation au",
+      "alerts": "Alertes",
+      "critical": "Lots critiques",
+      "open_lots": "Lots ouverts",
+      "not_listed": "Lots non détaillés",
+      "uncomputed": "Lots sans calcul",
+      "alerts_total": "Alertes au total",
+      "alerts_urgent": "Alertes urgentes",
+      "critical_total": "Lots critiques au total",
+      "recommendations": "Pistes (recommandation)",
+      "uncomputed_total": "Lots sans calcul au total",
+      "recommendations_note": "Note sur les pistes",
+      "paid": "Déjà payé",
+      "remaining_to_pay": "Reste à payer",
+      "beyond_remaining": "Non couvert par les paiements"
     }
   },
   "briefing": {
@@ -1324,7 +1793,7 @@
     "open": "Commande vocale",
     "close": "Fermer",
     "title": "Assistant vocal",
-    "subtitle": "Parlez à Rassed : la commande ouvre l’écran voulu.",
+    "subtitle": "Parlez à Rassed : ouvrez un écran ou posez une question.",
     "status": "Service vocal en préparation",
     "statusBody": "Le micro sera branché sur le module vocal de la plateforme. En attendant, touchez une commande ci-dessous.",
     "consentTitle": "Avant de parler",
@@ -1341,18 +1810,31 @@
     "toConfirm": "Formulations à confirmer avec le document d’architecture.",
     "opening": "Ouverture de l’écran…",
     "commands": {
-      "at_risk": "« Quels marchés sont à risque ? »",
+      "at_risk": "« Ouvre le tableau de bord »",
       "alerts": "« Lis-moi les alertes »",
-      "briefing": "« Prépare le briefing »"
+      "briefing": "« Prépare le briefing »",
+      "sessions": "« Va aux séances »",
+      "projects": "« Montre les projets »",
+      "execution": "« Ouvre l’exécution »",
+      "legal": "« L’assistant juridique »"
     },
     "commandHints": {
       "at_risk": "Tableau de bord et liste J120",
       "alerts": "Registre des alertes",
-      "briefing": "Briefing DG et synthèse"
+      "briefing": "Briefing DG et synthèse",
+      "sessions": "Séances de commission",
+      "projects": "Projets et dossiers",
+      "execution": "Exécution et pénalités",
+      "legal": "Questions sur le décret"
     },
     "holdQuestion": "Maintenez pour dicter votre question",
     "notWiredQuestion": "Dictée bientôt disponible : le service vocal de la plateforme n’est pas encore branché. Écrivez votre question.",
-    "emptyTurn": "Je n’ai rien entendu : réessayez ou écrivez votre question."
+    "emptyTurn": "Je n’ai rien entendu : réessayez ou écrivez votre question.",
+    "unavailable": "Le service vocal est indisponible pour le moment : touchez une commande ci-dessous.",
+    "asking": "Je consulte Rassed…",
+    "answerTitle": "Réponse de Rassed",
+    "openScreen": "Ouvrir l’écran",
+    "askHint": "Ou posez une question : « Combien de lots sont critiques ? », « Quelles alertes sont en cours ? »"
   },
   "preparation": {
     "title": "Préparer un marché pas à pas",
@@ -1791,6 +2273,219 @@
       "missingData": "Il manque des données (démarrage ou avancement) pour préparer ce projet.",
       "notFound": "Introuvable sur la plateforme.",
       "forbidden": "Votre profil ne permet pas de préparer ce projet.",
+      "unavailable": "La plateforme ne répond pas. Réessayez dans un instant."
+    }
+  },
+  "invitation": {
+    "title": "Activer votre compte",
+    "intro": "Choisissez votre mot de passe pour activer le compte créé par invitation.",
+    "displayName": "Nom affiché",
+    "password": "Mot de passe",
+    "passwordConfirm": "Confirmer le mot de passe",
+    "passwordHint": "12 caractères minimum.",
+    "submit": "Activer le compte",
+    "pending": "Activation…",
+    "missingToken": "Lien d'invitation incomplet. Demandez une nouvelle invitation.",
+    "expired": "Cette invitation a expiré ou a déjà été utilisée. Demandez une nouvelle invitation.",
+    "mismatch": "Les deux mots de passe ne sont pas identiques.",
+    "invalidInput": "Vérifiez les champs : le mot de passe doit contenir au moins 12 caractères.",
+    "exists": "Un compte existe déjà avec cette adresse e-mail.",
+    "unavailable": "Le service d'identification ne répond pas. Réessayez dans un instant."
+  },
+  "admin": {
+    "inviteTitle": "Inviter un agent",
+    "email": "Adresse e-mail",
+    "roles": "Rôles",
+    "submit": "Envoyer l'invitation",
+    "pending": "Envoi…",
+    "sent": "Invitation envoyée.",
+    "notConfigured": "L'envoi d'e-mails n'est pas configuré. Transmettez le lien ci-dessous à la personne invitée.",
+    "failed": "L'e-mail n'a pas pu être envoyé. Transmettez le lien ci-dessous à la personne invitée.",
+    "linkFallback": "Lien d'invitation",
+    "invalid": "Adresse e-mail ou rôles invalides.",
+    "exists": "Un compte existe déjà avec cette adresse e-mail.",
+    "unavailable": "Le service d'identification ne répond pas. Réessayez dans un instant.",
+    "signInsTitle": "Dernières connexions",
+    "signInsEmpty": "Aucune connexion enregistrée.",
+    "at": "Date",
+    "account": "Compte",
+    "unknownAccount": "Compte inconnu",
+    "outcome": "Résultat",
+    "locked": "Verrouillé",
+    "outcomes": {
+      "signed_in": "Connexion réussie",
+      "code_requested": "Code demandé",
+      "password_failed": "Mot de passe incorrect",
+      "code_failed": "Code incorrect",
+      "unknown_account": "Compte inconnu",
+      "inactive_account": "Compte désactivé",
+      "refused_locked": "Refusée : compte verrouillé",
+      "enrolled": "Double vérification activée",
+      "authenticator_unavailable": "Vérification par code indisponible",
+      "authenticator_reset": "Double vérification réinitialisée",
+      "signed_out": "Déconnexion"
+    }
+  },
+  "morning": {
+    "title": "Point du matin",
+    "subtitle": "Les alertes du jour, les lots devenus critiques et le lot le plus exposé, en une minute.",
+    "listen": "Écouter",
+    "pause": "Pause",
+    "loading": "Préparation de la voix…",
+    "unavailable": "La voix n'est pas disponible pour le moment. Le texte reste lisible ci-dessous.",
+    "frenchOnly": "Le point du matin est rédigé en français.",
+    "asOf": "Situation du {date}",
+    "seconds": "environ {n} s",
+    "critical": "Lots critiques",
+    "newAlerts": "Nouvelles alertes",
+    "turned": "Devenus critiques",
+    "simulated": "Risques simulés, écrits par le code. Aucune décision n'est prise.",
+    "empty": "Le point du matin n'a pas pu être préparé. Réessayez plus tard."
+  },
+  "watch": {
+    "title": "Veille réglementaire",
+    "lede": "Les avis relevés sur le portail officiel, en attente de l'administrateur juridique. Rien n'est appliqué au corpus ni aux règles sans décision d'une personne.",
+    "digest": "Dernier passage le {date} : {n, plural, =0 {aucun nouvel avis} one {# nouvel avis} other {# nouveaux avis}}",
+    "doneAccepted": "Avis retenu. Le corpus et les règles ne changent pas tant qu'une personne ne les met pas à jour.",
+    "doneRejected": "Avis écarté.",
+    "filterLabel": "Filtrer les avis",
+    "filter": {
+      "pending": "À valider",
+      "accepted": "Retenus",
+      "rejected": "Écartés",
+      "all": "Tous"
+    },
+    "status": {
+      "pending": "à valider",
+      "accepted": "retenu",
+      "rejected": "écarté"
+    },
+    "emptyPending": "Aucun avis en attente",
+    "empty": "Aucun avis dans cette liste",
+    "emptyBody": "La veille lit le portail officiel à intervalles réguliers. Elle est désactivée par défaut : l'administrateur de la plateforme l'active. Les avis relevés apparaîtront ici.",
+    "noDate": "date non lue",
+    "summaryLabel": "Résumé rédigé par un modèle, à valider",
+    "changes": "Changements relevés ({n})",
+    "changeField": {
+      "reference": "Référence",
+      "published_on_text": "Date",
+      "title": "Titre"
+    },
+    "seen": "Relevé le {date}",
+    "source": "Voir la source",
+    "waitsForLegal": "En attente de l'administrateur juridique.",
+    "decided": "Décidé par {who} le {date}.",
+    "accept": "Retenir",
+    "reject": "Écarter",
+    "confirmAccept": "Retenir l'avis « {title} » ?",
+    "confirmReject": "Écarter l'avis « {title} » ?",
+    "acceptExplain": "Retenir note que l'avis concerne l'AFI. Le corpus juridique et les règles ne changent pas tout seuls.",
+    "rejectExplain": "L'avis reste dans l'historique avec votre décision.",
+    "noteLabel": "Note (facultative)",
+    "confirmAcceptButton": "Confirmer : retenir",
+    "confirmRejectButton": "Confirmer : écarter",
+    "saving": "Enregistrement…",
+    "cancel": "Annuler",
+    "foot": "La veille relève, une personne décide. Accepter un avis n'applique rien au corpus ni aux règles.",
+    "forbiddenTitle": "Accès réservé",
+    "forbiddenBody": "La veille réglementaire est lue par l'administrateur juridique, la Direction générale et le service des marchés.",
+    "unavailableTitle": "Veille indisponible",
+    "unavailableBody": "La plateforme ne répond pas. Réessayez dans un instant.",
+    "errors": {
+      "invalid": "Décision non valide.",
+      "forbidden": "Seul l'administrateur juridique peut décider d'un avis.",
+      "notFound": "Cet avis n'existe plus.",
+      "conflict": "Cet avis a déjà été décidé.",
+      "tooLong": "La note est trop longue.",
+      "notAudited": "Décision enregistrée mais journal indisponible : renvoyez la même décision.",
+      "unavailable": "La plateforme ne répond pas. Réessayez dans un instant."
+    }
+  },
+  "plan": {
+    "title": "Plan annuel et suivi",
+    "lede": "Chaque appel d'offres suivi et la ligne du plan annuel qu'il réalise. La plateforme propose un lien à partir du type, de la zone, du titre et du montant ; une personne le confirme. Le mois prévu est comparé au mois réel pour chaque étape.",
+    "kpi": {
+      "tracked": "AO suivis",
+      "confirmed": "Liens confirmés",
+      "toDecide": "À décider",
+      "orphanLines": "Lignes du plan sans AO"
+    },
+    "done": "Décision enregistrée pour l'AO {n}.",
+    "filterLabel": "Filtrer les appels d'offres",
+    "filter": {
+      "to_decide": "À décider",
+      "confirmed": "Décidés",
+      "all": "Tous"
+    },
+    "emptyToDecide": "Tous les liens ont été décidés par une personne.",
+    "empty": "Aucun appel d'offres dans cette liste.",
+    "tender": "AO {n}",
+    "line": "Ligne {plan} du plan",
+    "noLineShort": "pas de ligne du plan",
+    "score": "titre proche à {v} %",
+    "status": {
+      "proposed": "proposé",
+      "unmatched": "sans ligne trouvée",
+      "confirmed": "confirmé",
+      "none": "sans ligne (confirmé)"
+    },
+    "delay": "jusqu'à {n} mois de retard",
+    "kind": {
+      "works": "Travaux",
+      "study": "Étude",
+      "supervision": "Suivi et contrôle",
+      "supplies_services": "Fournitures et services"
+    },
+    "reason": {
+      "no_plan_line_of_this_kind": "le plan n'a pas de ligne de ce type",
+      "no_plan_line_in_this_zone": "pas de ligne du plan dans cette zone",
+      "titles_too_different": "titres trop différents",
+      "plan_line_taken": "les lignes proches portent déjà d'autres AO",
+      "no_plan_line_confirmed": "une personne a confirmé qu'il n'y a pas de ligne"
+    },
+    "stepsTitle": "Prévu et réel, étape par étape",
+    "step": "Étape",
+    "planned": "Prévu",
+    "actual": "Réel",
+    "gap": "Écart",
+    "notTracked": "non suivi",
+    "monthsLate": "{n} mois",
+    "onTime": "à temps",
+    "stepName": {
+      "prepare_specifications": "Préparation du cahier des charges",
+      "publish": "Publication",
+      "open_offers": "Ouverture des plis",
+      "purchasing_commission": "Commission d'achat",
+      "send_to_markets_commission": "Envoi à la commission des marchés",
+      "markets_commission_answer": "Avis de la commission des marchés",
+      "notify": "Notification",
+      "publish_results": "Publication des résultats",
+      "start_works": "Démarrage"
+    },
+    "confirmProposal": "Confirmer la ligne {plan}",
+    "otherLine": "Autre ligne",
+    "useLine": "Choisir",
+    "noLine": "Cet AO n'a pas de ligne du plan",
+    "confirmLink": "L'AO {n} réalise la ligne {plan} du plan annuel ?",
+    "confirmNone": "L'AO {n} n'a pas de ligne dans le plan annuel ?",
+    "confirmExplain": "La décision est enregistrée avec votre nom. Les décisions précédentes restent dans l'historique.",
+    "noteLabel": "Note (facultative)",
+    "confirm": "Confirmer",
+    "saving": "Enregistrement…",
+    "cancel": "Annuler",
+    "waitsForOfficer": "En attente du service des marchés.",
+    "orphansTitle": "Lignes du plan sans appel d'offres",
+    "orphansLede": "Ces achats sont au plan annuel, mais aucun appel d'offres suivi ne les réalise encore.",
+    "foot": "Les {n} consultations du plan ne sont pas dans le tableau de suivi et ne sont pas comparées. La proposition vient du code ; la décision appartient au service des marchés.",
+    "forbiddenTitle": "Accès réservé",
+    "forbiddenBody": "Votre profil ne permet pas de lire le plan annuel.",
+    "unavailableTitle": "Plan indisponible",
+    "unavailableBody": "La plateforme ne répond pas. Réessayez dans un instant.",
+    "errors": {
+      "invalid": "Numéro de ligne non valide.",
+      "forbidden": "Seul le service des marchés décide des liens avec le plan.",
+      "rejected": "La plateforme a refusé ce lien (ligne inconnue ou déjà prise).",
+      "readOnly": "Les données sont en lecture seule pour le moment.",
       "unavailable": "La plateforme ne répond pas. Réessayez dans un instant."
     }
   }

@@ -16,6 +16,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from kernel.db import get_engine
 from modules.insights.contract import SCHEMA, SUMMARY_TZ, BreakdownRow, CapturedEvent, InsightsUnavailable, SummaryRebuild
+from modules.insights.projection import RESIDUAL_VALUE
 
 metadata = MetaData(schema=SCHEMA)
 
@@ -94,6 +95,9 @@ def _insert_groups(conn: Connection, day_from: date, day_to: date,
             parts.append(
                 f"SELECT day, name, CAST(:d{i}_{j} AS text), attrs ->> :d{i}_{j}, session_ref, session_key_fp "
                 f"FROM ev WHERE name = :n{i} AND attrs ->> :d{i}_{j} IS NOT NULL")
+            parts.append(    # the residual cell: sessions with no value for this dimension (coverage, never shown)
+                f"SELECT day, name, CAST(:d{i}_{j} AS text), '{RESIDUAL_VALUE}', session_ref, session_key_fp "
+                f"FROM ev WHERE name = :n{i} AND attrs ->> :d{i}_{j} IS NULL")
     sql = f"""
         WITH ev AS (
             SELECT name, (at AT TIME ZONE '{SUMMARY_TZ}')::date AS day, session_ref, session_key_fp, attrs

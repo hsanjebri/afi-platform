@@ -46,7 +46,7 @@ _JOINER_APOSTROPHES = frozenset("'’ʼ‘`´ʹ")
 _ELISION_LETTERS = frozenset("cdjlmnst")
 _BIDI_CONTROLS = frozenset("\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
 _RISK_WINDOW = 6
-_LANGUAGES = ("fr", "en", "ar", "aeb", "arabizi")
+_LANGUAGES = ("fr", "en", "ar", "aeb", "arabizi", "de", "tr")
 
 
 def _is_separator(ch: str) -> bool:
@@ -180,9 +180,11 @@ def _arabizi_number(word: str) -> bool:
 def is_number_word(word: str, language: str | None = None) -> bool:
     """Is this single word a number written in words (a quantity word)?
 
-    `language` is one of `fr`, `en`, `ar`, `aeb` (Arabic and Tunisian are the same stem check), `arabizi`, or
-    None for any. A Latin word is looked up in the French and English lists and in the Arabizi stems; an
-    Arabic-script word goes through the Arabic stemmer (including the duals of counted nouns)."""
+    `language` is one of `fr`, `en`, `ar`, `aeb` (Arabic and Tunisian are the same stem check), `arabizi`, `de`,
+    `tr`, or None for any shared language. A Latin word is looked up in the French and English lists and in the
+    Arabizi stems; German and Turkish words are read only when their language is named, because `ein` and `on`
+    are ordinary French and English words. An Arabic-script word goes through the Arabic stemmer (including the
+    duals of counted nouns)."""
     if language is not None and language not in _LANGUAGES:
         raise ValueError(f"unknown language {language!r}")
     if is_arabic_script(word):
@@ -191,6 +193,10 @@ def is_number_word(word: str, language: str | None = None) -> bool:
     if language in (None, "fr") and key in lexicon.NUMBER_WORDS_FR:
         return True
     if language in (None, "en") and key in lexicon.NUMBER_WORDS_EN:
+        return True
+    if language == "de" and key in lexicon.NUMBER_WORDS_DE:
+        return True
+    if language == "tr" and key in lexicon.NUMBER_WORDS_TR:
         return True
     return language in (None, "arabizi") and _arabizi_number(key)
 
@@ -351,16 +357,21 @@ def _window_hit(first: _Info, second: _Info) -> bool:
     return second.en_count and not (first.number or first.vague or first.adjacent or first.counted_quantifier)
 
 
-def word_problems(segment: str) -> list[str]:
+def word_problems(segment: str, language: str | None = None) -> list[str]:
     """Problem kinds found in the words of a text segment: `number_word`, `vague_quantity`, `count_article`,
-    `measured_claim`; sorted, unique. Neighbours are taken across separators only."""
+    `measured_claim`; sorted, unique. Neighbours are taken across separators only.
+
+    `language` scopes the number-word check: German and Turkish words are read for `de`/`tr` only, and every
+    other check stays shared. None keeps the historical French, English, Arabic and Arabizi verdicts."""
+    if language is not None and language not in _LANGUAGES:
+        raise ValueError(f"unknown language {language!r}")
     text = unicodedata.normalize("NFC", segment)
     words = split_words(text)
     infos = [_info(word) for word, _, _ in words]
     problems: set[str] = set()
     for i, info in enumerate(infos):
         after = _neighbours(text, words, i, 2)
-        if info.number:
+        if info.number or (language in ("de", "tr") and is_number_word(words[i][0], language)):
             problems.add(NUMBER_WORD)
         if after and f"{info.key} {infos[after[0]].key}" in lexicon.NUMBER_BIGRAMS:
             problems.add(NUMBER_WORD)
@@ -404,7 +415,7 @@ def word_problems(segment: str) -> list[str]:
                 problems.add(COUNT_ARTICLE)
     for joined in _joined_forms(text, words):
         info = _info(joined)
-        if info.number:
+        if info.number or (language in ("de", "tr") and is_number_word(joined, language)):
             problems.add(NUMBER_WORD)
         if info.vague:
             problems.add(VAGUE_QUANTITY)

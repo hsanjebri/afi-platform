@@ -19,7 +19,8 @@ YESTERDAY = date(2026, 11, 27)
 SEARCH = "dalila_conversation.search_completed"
 UNMET = "dalila_conversation.search_unmet"
 TURN = "dalila_conversation.turn_completed"
-TOP_KEYS = {"day_from", "day_to", "min_sessions", "demand_supply", "unmet_demand", "sector_trends", "unanswered"}
+TOP_KEYS = {"day_from", "day_to", "min_sessions", "demand_supply", "unmet_demand", "sector_trends",
+            "governorate_trends", "unanswered"}
 
 
 def _row(day, event, dimension="all", value="", events=10, sessions=5):
@@ -76,7 +77,7 @@ def test_dalila_admin_gets_payload(monkeypatch, summary):
     assert r.status_code == 200, r.text
     body = r.json()
     assert set(body) == TOP_KEYS and body["min_sessions"] == 5
-    assert body["demand_supply"]["rows"][0]["demand_searches"] == 12     # zone 2 (4 sessions) is not counted
+    assert body["demand_supply"]["rows"][0]["demand_searches"] is None   # zone 2 (4 sessions) withholds the whole zone breakdown: zone 1 is not shown alone
     assert body["sector_trends"]["sector_captured"] is False
     assert body["unmet_demand"]["daily_total"][0]["n_events"] == 3
     day = body["unanswered"]["days"][0]
