@@ -8,7 +8,7 @@ import logging
 
 from kernel.events import Event, bus
 from modules.dalila_conversation.contract import (
-    SEARCH_OUTCOMES, UNMET_OUTCOMES, Channel, ConverseReply, DialogueState, area_band,
+    SEARCH_OUTCOMES, SECTOR_NOT_ASKED, UNMET_OUTCOMES, Channel, ConverseReply, DialogueState, area_band,
 )
 from modules.identity import contract as identity
 from modules.identity.contract import SessionRefKeyMissing
@@ -38,6 +38,7 @@ def is_search(before: DialogueState, reply: ConverseReply) -> bool:
 
 def build_events(before: DialogueState, after: DialogueState, reply: ConverseReply,
                  channel: Channel = "unknown") -> list[Event]:
+    """The sector of a search is a catalogue code, `other` or `not_asked`, never text: every search carries one."""
     keys = _session_keys(reply.conversation_id)
     events = [Event(TURN_COMPLETED, {
         "step": reply.step, "outcome": reply.outcome, "language": after.language,
@@ -46,6 +47,7 @@ def build_events(before: DialogueState, after: DialogueState, reply: ConverseRep
     if is_search(before, reply):
         search = {
             "governorate_id": after.governorate_id, "zone_code": after.zone_code,
+            "sector": after.sector_code or SECTOR_NOT_ASKED,
             "area_band": area_band(after.requested_area), "outcome": reply.outcome, "candidates": reply.candidates,
         } | keys
         events.append(Event(SEARCH_COMPLETED, search, SOURCE))
