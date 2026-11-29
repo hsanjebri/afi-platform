@@ -26,6 +26,10 @@ def test_advance_statement_has_no_trigger(repo):
     assert record(repo, statement(statement="advance")).trigger is None
 
 
+def test_final_statement_has_no_trigger(repo):
+    assert record(repo, statement(statement="final")).trigger is None
+
+
 def test_final_acceptance_carries_final_acceptance(repo):
     assert record(repo, acceptance(acceptance="final")).trigger == "final_acceptance"
     assert record(repo, acceptance(acceptance="provisional")).trigger == "acceptance"

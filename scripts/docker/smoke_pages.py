@@ -5,16 +5,28 @@ Ce fichier est envoyé sur l'entrée standard de `python -` dans le conteneur ap
 commande. Il n'affiche que des lignes PASS et FAIL, jamais un jeton, un mot de passe ou un cookie.
 `rendered_has_marker` est importable par chemin : le code d'exécution est sous `if __name__ == "__main__"`.
 """
+import email
 import json
+import re
+import socketserver
 import sys
+import threading
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from email import policy
 from html.parser import HTMLParser
+from urllib.parse import urlsplit
 
 API = "http://127.0.0.1:8000"
 WEB = "http://web:3000"
 TIMEOUT_S = 10
+SINK_HOST = "127.0.0.1"
+SINK_PORT = 2525
+INBOX_WAIT_S = 10
+INVITATION_PATH = "/fr/invitation"
 IGNORED = frozenset({"script", "style", "template"})
 VOID = frozenset({"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"})
 
@@ -217,18 +229,119 @@ def _request(url: str, *, body: dict | None = None, cookie: str | None = None, f
         return exc.code, exc.headers, exc.read().decode("utf-8", "replace")
 
 
-def _session_cookie(headers) -> str | None:
+def _cookie_named(headers, wanted: str) -> str | None:
     for value in headers.get_all("Set-Cookie") or []:
         pair = value.split(";", 1)[0]
-        name, _, token = pair.partition("=")
-        if name == "afi_session" and token:
+        name, _, content = pair.partition("=")
+        if name == wanted and content:
             return pair
     return None
 
 
-def _login(email: str, password: str) -> str | None:
-    status, headers, _ = _request(f"{API}/auth/login", body={"email": email, "password": password})
+def _session_cookie(headers) -> str | None:
+    return _cookie_named(headers, "afi_session")
+
+
+def _login(email_address: str, password: str) -> str | None:
+    status, headers, _ = _request(f"{API}/auth/login", body={"email": email_address, "password": password})
     return _session_cookie(headers) if status == 200 else None
+
+
+def _login_super_admin(email_address: str, password: str) -> str | None:
+    """Password step (202 with a challenge cookie), first-time enrolment, then the code that opens the session."""
+    from modules.identity import totp  # imported here: only the api container has the platform on its path
+
+    status, headers, body = _request(f"{API}/auth/login", body={"email": email_address, "password": password})
+    challenge = _cookie_named(headers, "afi_challenge")
+    if status != 202 or challenge is None:
+        return None
+    try:
+        step = json.loads(body)["step"]
+    except (ValueError, KeyError, TypeError):
+        return None
+    if step != "enrol":
+        return None
+    status, _, body = _request(f"{API}/auth/enrolment", cookie=challenge)
+    if status != 200:
+        return None
+    try:
+        key = totp.from_base32(json.loads(body)["secret"])
+    except (ValueError, KeyError, TypeError):
+        return None
+    code = totp.hotp(key, totp.step_of(datetime.now(timezone.utc)))
+    status, headers, _ = _request(f"{API}/auth/enrolment", body={"code": code}, cookie=challenge)
+    return _session_cookie(headers) if status in (200, 201) else None
+
+
+class _SinkHandler(socketserver.StreamRequestHandler):
+    """Just enough SMTP to receive the invitation e-mail: no authentication, no TLS."""
+
+    def _say(self, line: str) -> None:
+        self.wfile.write(line.encode() + b"\r\n")
+
+    def handle(self):
+        self._say("220 smoke sink")
+        while True:
+            line = self.rfile.readline()
+            if not line:
+                return
+            verb = line.decode("ascii", "replace").strip().upper()[:4]
+            if verb == "DATA":
+                self._say("354 go ahead")
+                lines = []
+                while True:
+                    chunk = self.rfile.readline()
+                    if not chunk or chunk in (b".\r\n", b".\n"):
+                        break
+                    lines.append(chunk[1:] if chunk.startswith(b"..") else chunk)
+                self.server.messages.append(b"".join(lines))
+                self._say("250 queued")
+            elif verb == "QUIT":
+                self._say("221 bye")
+                return
+            else:
+                self._say("250 ok")
+
+
+class _Sink(socketserver.ThreadingTCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+    def __init__(self, address):
+        super().__init__(address, _SinkHandler)
+        self.messages: list[bytes] = []
+
+
+def _body_text(raw) -> str:
+    message = email.message_from_bytes(raw if isinstance(raw, bytes) else raw.encode(), policy=policy.default)
+    part = message.get_body(preferencelist=("plain", "html"))
+    return part.get_content() if part is not None else ""
+
+
+def _recipient_matches(raw, address: str) -> bool:
+    message = email.message_from_bytes(raw if isinstance(raw, bytes) else raw.encode(), policy=policy.default)
+    return address.lower() in str(message.get("To", "")).lower()
+
+
+def _wait_for_invitation(inbox, address: str) -> str | None:
+    """The one message to the invited address, within INBOX_WAIT_S; returns its body text."""
+    deadline = time.monotonic() + INBOX_WAIT_S
+    while True:
+        mine = [raw for raw in inbox() if _recipient_matches(raw, address)]
+        if len(mine) == 1:
+            return _body_text(mine[0])
+        if len(mine) > 1 or time.monotonic() >= deadline:
+            return None
+        time.sleep(0.2)
+
+
+def _invitation_link(text: str) -> str | None:
+    """The e-mailed URL that points at the invitation page of the web app (same host and port as WEB), or None."""
+    prefix = f"{WEB}{INVITATION_PATH}#"
+    for url in re.findall(r"https?://[^\s<>\"']+", text):
+        if url.startswith(prefix) and len(url) > len(prefix):
+            return url
+    return None
 
 
 def _check(name: str, ok: bool, reason: str = "") -> bool:
@@ -236,10 +349,24 @@ def _check(name: str, ok: bool, reason: str = "") -> bool:
     return ok
 
 
-def run(config: dict) -> bool:
+def run(config: dict, *, inbox=None) -> bool:
+    sink = None
+    if inbox is None:
+        sink = _Sink((SINK_HOST, SINK_PORT))
+        threading.Thread(target=sink.serve_forever, daemon=True).start()
+        inbox = lambda: list(sink.messages)  # noqa: E731
+    try:
+        return _run(config, inbox)
+    finally:
+        if sink is not None:
+            sink.shutdown()
+            sink.server_close()
+
+
+def _run(config: dict, inbox) -> bool:
     texts = config["texts"]
-    admin_cookie = _login(config["admin_email"], config["admin_password"])
-    if not _check("sign-in super admin", admin_cookie is not None, "login refused"):
+    admin_cookie = _login_super_admin(config["admin_email"], config["admin_password"])
+    if not _check("sign-in super admin", admin_cookie is not None, "login or enrolment refused"):
         return False
 
     status, _, body = _request(
@@ -247,18 +374,31 @@ def run(config: dict) -> bool:
         body={"email": config["user_email"], "roles": ["procurement_officer", "dalila_admin"]},
         cookie=admin_cookie,
     )
-    token = None
-    if status == 201:
-        try:
-            token = json.loads(body)["token"]
-        except (ValueError, KeyError):
-            token = None
-    if not _check("invitation created", token is not None, f"status {status}"):
+    try:
+        answer = json.loads(body) if status == 201 else {}
+    except ValueError:
+        answer = {}
+    delivered = isinstance(answer, dict) and answer.get("delivery") == "sent" \
+        and answer.get("token") is None and answer.get("link") is None
+    if not _check("invitation created", delivered, f"status {status} or delivery not sent, or a link was returned"):
+        return False
+
+    text = _wait_for_invitation(inbox, config["user_email"])
+    link = _invitation_link(text) if text is not None else None
+    if not _check("invitation e-mail received", link is not None,
+                  "no single message, or no link to the invitation page of the web app"):
+        return False
+    page_url, _, invitation_secret = link.partition("#")
+
+    status, _, html = _request(page_url, follow=False)
+    if not _check("invitation page served",
+                  status == 200 and rendered_has_marker(html, "invitation-page", texts["invitation"]),
+                  f"status {status} or marker and title absent from the rendered body"):
         return False
 
     status, _, _ = _request(
         f"{API}/auth/invitations/accept",
-        body={"token": token, "display_name": "Smoke User", "password": config["user_password"]},
+        body={"token": invitation_secret, "display_name": "Smoke User", "password": config["user_password"]},
     )
     if not _check("invitation accepted", status == 201, f"status {status}"):
         return False

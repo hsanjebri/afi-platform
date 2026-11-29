@@ -265,6 +265,7 @@ def test_no_function_returns_the_mapping():
         "label_fields": DataLevel,  # noqa: F405
         "known_fields": frozenset[str],
         "payload_digest": str,
+        "value_matchable": bool,
         "health": contract.ModuleHealth,
     }
     assert set(expected) == public
