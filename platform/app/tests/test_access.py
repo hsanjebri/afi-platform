@@ -309,6 +309,7 @@ LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("OPTIONS", "/dalila/widget/ask"): "public",
     ("POST", "/carte/chatbot"): "public",
     ("OPTIONS", "/carte/chatbot"): "public",
+    ("POST", "/voice/turns"): frozenset({"director_general"}),
 }
 LITERAL_ROLE_ROUTES = [
     key for key, rule in sorted(LITERAL_MATRIX.items()) if isinstance(rule, frozenset) and key[1] != "/admin/invitations"
@@ -317,7 +318,7 @@ LITERAL_ROLE_ROUTES = [
 
 def test_literal_matrix_equals_policy():
     assert set(ROLES) == _ALL_BUSINESS | {"super_admin"}
-    assert len(LITERAL_MATRIX) == len(POLICY) == 99 + 5 + 1 + 2 + 1  # main (#30, #198) + dalila widget (5) + voice push to talk (#61) + Dalila by voice (#34): 2 + dalila study (#42): 1 public route
+    assert len(LITERAL_MATRIX) == len(POLICY) == 99 + 5 + 1 + 2 + 1 + 1  # main (#30, #198) + dalila widget (5) + voice push to talk (#61) + Dalila by voice (#34): 2 + dalila study (#42): 1 public route + push-to-talk turn of the DG (#61): /voice/turns
     assert set(LITERAL_MATRIX) == set(POLICY)
     for key, expected in LITERAL_MATRIX.items():
         assert POLICY[key] == expected, key
