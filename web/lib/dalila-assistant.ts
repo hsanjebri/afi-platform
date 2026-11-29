@@ -259,3 +259,6 @@ export function rankedTable(reply: AssistantReply, labels: RankedTableLabels): R
     }),
   };
 }
+
+/** The empty state of an assistant turn (kept out of the "use server" actions file, which may export only async functions). */
+export const INITIAL_ASSISTANT_TURN = { reply: null, error: null, text: "" } as const;

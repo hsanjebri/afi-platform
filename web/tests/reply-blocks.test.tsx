@@ -114,3 +114,13 @@ describe("isCitation url scheme", () => {
     expect(isCitation({ ...base, url: "data:text/html,x" })).toBe(false);
   });
 });
+
+describe("ReplyCitations page label", () => {
+  const c = { kind: "zone_document", title: "T", url: null, document: "Cahier", page: 4, article: null,
+    version: null, excerpt: "e", fetched_at: null, label: "legal" } as const;
+  const labels = { legal: "L", contractual: "C", internal: "I", recommendation: "R" };
+  it("uses p. by default and the given label otherwise", () => {
+    expect(renderToStaticMarkup(<ReplyCitations citations={[c]} labels={labels} />)).toContain("Cahier, p. 4");
+    expect(renderToStaticMarkup(<ReplyCitations citations={[c]} labels={labels} pageLabel="ص." />)).toContain("Cahier, ص. 4");
+  });
+});
