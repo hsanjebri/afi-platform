@@ -53,10 +53,17 @@ def _call_key(call: ChatCall) -> bytes:
 
 
 class FakeAdapter:
+    supports_abort = True  # it never blocks; a call that starts after `budget.abort` is set is refused
+
     def __init__(self, script: dict[str, list[str]] | None = None):
         self._script = {name: list(steps) for name, steps in (script or {}).items()}
         self._position: dict[str, int] = {}
         self.calls: list[tuple[str, str, Budget, bool]] = []
+
+    @staticmethod
+    def _check_abort(budget: Budget) -> None:
+        if budget.abort is not None and budget.abort.is_set():
+            raise ProviderError("preempted")
 
     def _next(self, model_name: str) -> str:
         steps = self._script.get(model_name)
@@ -92,6 +99,7 @@ class FakeAdapter:
 
     def chat(self, call: ChatCall, budget: Budget) -> ChatReply:
         self.calls.append(("chat", call.model_name, budget, call.require_local))
+        self._check_abort(budget)
         kind, text = self._behaviour(call.model_name)
         key = _call_key(call)
         tokens = len(call.messages)
@@ -110,6 +118,7 @@ class FakeAdapter:
 
     def chat_stream(self, call: ChatCall, budget: Budget, *, stream_deadline: float) -> Iterator[StreamEvent]:
         self.calls.append(("chat_stream", call.model_name, budget, call.require_local))
+        self._check_abort(budget)
         kind, text = self._behaviour(call.model_name)
         whole = text if kind == "reply" else f"fake-{_call_key(call).hex()[:16]}"
         third = max(1, len(whole) // 3)
@@ -120,6 +129,7 @@ class FakeAdapter:
 
     def embed(self, call: EmbedCall, budget: Budget) -> EmbedReply:
         self.calls.append(("embed", call.model_name, budget, call.require_local))
+        self._check_abort(budget)
         kind, _ = self._behaviour(call.model_name)
         vectors = []
         for text in call.texts:
@@ -129,11 +139,13 @@ class FakeAdapter:
 
     def transcribe(self, call: TranscribeCall, budget: Budget) -> TranscribeReply:
         self.calls.append(("transcribe", call.model_name, budget, call.require_local))
+        self._check_abort(budget)
         kind, text = self._behaviour(call.model_name)
         return TranscribeReply(text=text if kind == "reply" else "fake transcript", language=call.language)
 
     def speak(self, call: SpeakCall, budget: Budget) -> SpeakReply:
         self.calls.append(("speak", call.model_name, budget, call.require_local))
+        self._check_abort(budget)
         self._behaviour(call.model_name)
         return SpeakReply(audio=_silent_wav(), mime_type="audio/wav")
 

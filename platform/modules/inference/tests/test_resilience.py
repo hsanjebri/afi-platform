@@ -171,7 +171,7 @@ def test_policy_for_reads_live_and_background_settings():
     s = InferenceSettings(live_call_s=61, live_attempt_s=30, background_call_s=700, background_backoff_s=3.0,
                           background_max_attempts=4)
     assert policy_for("live", s) == ClassPolicy(3, 20, 30, 61, 2, 0.25)
-    assert policy_for("background", s) == ClassPolicy(5, 90, 120, 700, 4, 3.0)
+    assert policy_for("background", s) == ClassPolicy(5, 90, 120, 700, 4, 3.0, "background")
 
 
 def test_policy_for_unknown_priority_fails_closed():

@@ -74,7 +74,8 @@ from modules.inference.meter import MeterRow, cost_usd
 from modules.inference.registry import ModelEntry
 from modules.inference.recording import Capture
 from modules.inference.protection import Built, CallProtection, Prepared, is_local_destination, request_sources
-from modules.inference.resilience import Attempt, policy_for, run_chain
+from modules.inference.limiter import LimiterBusy, Slot
+from modules.inference.resilience import Attempt, SlotLike, policy_for, run_chain
 from modules.inference.runtime import Runtime, describe, runtime
 
 MAX_TOP_LOGPROBS = 20  # OpenAI-compatible APIs cap top_logprobs here
@@ -568,6 +569,25 @@ def _task_policy(rt: Runtime, spec, request):
     return policy
 
 
+def _acquirer(rt: Runtime, priority: str) -> Callable[[ModelEntry, str, float], Slot]:
+    """The slot taker `run_chain` calls before each attempt: the backend is the model's provider key.
+
+    A live call waits at most `queue_wait_max_s` (and never past the call's deadline); a background call
+    waits up to the call's deadline. `busy` when no slot came in time. A background call on a backend
+    whose adapter cannot abort carries the `background_hold_max_s` bound."""
+
+    def acquire(model: ModelEntry, _priority: str, deadline: float) -> Slot:
+        wait_until = deadline if priority == "background" else min(deadline, rt.clock() + rt.settings.queue_wait_max_s)
+        can_abort = getattr(rt.adapters.get(model.provider), "supports_abort", False)
+        hold = None if can_abort else rt.settings.background_hold_max_s
+        try:
+            return rt.limiters.acquire(model.provider, priority, wait_until, hold_max_s=hold)  # type: ignore[arg-type]
+        except LimiterBusy:
+            raise ProviderError("busy") from None
+
+    return acquire
+
+
 def _serve(request, operation: str):
     rt = runtime()
     started_at = rt.clock()
@@ -604,7 +624,7 @@ def _serve(request, operation: str):
     attempt = _limited(rt, spec, _ATTEMPTS[operation](rt, request, spec, gated, protection, build))
     outcome = run_chain(eligible, attempt, policy,
                         started_at=started_at, model_id=lambda m: m.id, provider=lambda m: m.provider,
-                        clock=rt.clock, sleep=rt.sleep)
+                        clock=rt.clock, sleep=rt.sleep, acquire=_acquirer(rt, spec.priority))
     done: _Done | None = outcome.value
     if done is None or outcome.served_by is None:
         raise _fail(rt, protection, outcome, by_id, spec, operation, level, trace, started_at)
@@ -652,8 +672,10 @@ class _ChunkStream:
     closes the provider stream and records the call."""
 
     def __init__(self, rt: Runtime, spec: TaskSpec, level, trace: str, started_at: float, deadline: float,
-                 served: ModelEntry, attempt_no: int, source: Iterator, first, lease, request=None) -> None:
+                 served: ModelEntry, attempt_no: int, source: Iterator, first, lease, slot: SlotLike,
+                 request=None) -> None:
         self._lease = lease  # the place on the model, held until the stream ends one way or another
+        self._slot = slot  # held until the stream ends, is closed or is dropped; never freed at the first chunk
         self._rt, self._spec, self._level, self._trace = rt, spec, level, trace
         self._request = request
         self._text: list[str] = []
@@ -683,6 +705,7 @@ class _ChunkStream:
     def _end(self) -> None:
         self._finished = True
         _close(self._source)
+        self._slot.release()
         self._lease.release()
 
     def _interrupt(self, kind: str) -> StreamInterrupted:
@@ -777,14 +800,20 @@ def stream(request: GenerateRequest) -> Iterator[StreamChunk]:
         return source, first, lease
 
     outcome = run_chain(eligible, attempt, policy, started_at=started_at, model_id=lambda m: m.id,
-                        provider=lambda m: m.provider, clock=rt.clock, sleep=rt.sleep)
+                        provider=lambda m: m.provider, clock=rt.clock, sleep=rt.sleep,
+                        acquire=_acquirer(rt, spec.priority), adopt=lambda value, slot: (*value, slot))
     if outcome.value is None or outcome.served_by is None:
         raise _fail(rt, protection, outcome, by_id, spec, "stream", gated.level, trace, started_at)
     _record_attempts(rt, [a for a in outcome.attempts if a.error_kind != "guard_skipped"], by_id, spec, "stream",
                      gated.level, trace, None, skip_ok=True)
-    source, first, lease = outcome.value
-    return _ChunkStream(rt, spec, gated.level, trace, started_at, deadline, outcome.served_by,
-                        outcome.attempts[-1].attempt, source, first, lease, request)
+    source, first, lease, slot = outcome.value
+    try:
+        return _ChunkStream(rt, spec, gated.level, trace, started_at, deadline, outcome.served_by,
+                            outcome.attempts[-1].attempt, source, first, lease, slot, request)
+    except BaseException:
+        slot.release()
+        lease.release()
+        raise
 
 
 # -- the rest ------------------------------------------------------------------------------------

@@ -25,7 +25,7 @@ from modules.inference.adapters.openai import OpenAIAdapter
 from modules.inference.adapters.openai_compat import OpenAICompatAdapter
 from modules.inference.adapters.tapra_speech import TapraSpeechAdapter
 from modules.inference.cache import BoundedCache, NullCache, RedisCache
-from modules.inference.limiter import Limiter, MemoryLimiter, RedisLeaseStore, RedisLimiter
+from modules.inference.limiter import Limiter, Limiters, MemoryLimiter, RedisLeaseStore, RedisLimiter
 from modules.inference.locality import addresses_are_local, effective_clearance
 from modules.inference.meter import AsyncMeter, MemorySink, NullMeter, SqlSink
 from modules.inference.protection import ContractGuards, GuardRunner, GuardsPort
@@ -48,6 +48,7 @@ class Runtime:
     guards: GuardsPort
     guard_runner: GuardRunner
     scan_runner: GuardRunner
+    limiters: Limiters
     recording_store: RecordingStore
     recorder: AsyncRecorder | DisabledRecorder
     clock: Callable[[], float] = time.monotonic
@@ -63,6 +64,7 @@ def build_runtime(
     cache: BoundedCache | NullCache | None = None,
     meter: AsyncMeter | NullMeter | None = None,
     guards: GuardsPort | None = None,
+    limiters: Limiters | None = None,
     recorder: AsyncRecorder | DisabledRecorder | None = None,
     recording_store: RecordingStore | None = None,
     limiter: Limiter | None = None,
@@ -135,9 +137,12 @@ def build_runtime(
                     if inf.recording_enabled else DisabledRecorder())
     guard_runner = GuardRunner(inf.guards_workers, inf.guards_timeout_s, inf.guards_breaker_s, clock)
     scan_runner = GuardRunner(inf.guards_workers, inf.guards_timeout_s, inf.guards_breaker_s, clock)
+    if limiters is None:
+        limiters = Limiters(inf.backend_concurrency, inf.backend_concurrency_overrides, clock)
     return Runtime(registry=registry, adapters=adapters, cache=cache, meter=meter, settings=inf,
                    base_urls=base_urls, guards=guards, guard_runner=guard_runner, scan_runner=scan_runner,
-                   recording_store=recording_store, recorder=recorder, clock=clock, sleep=sleep, limiter=limiter)
+                   recording_store=recording_store, recorder=recorder, limiters=limiters, clock=clock, sleep=sleep,
+                   limiter=limiter)
 
 
 _lock = threading.Lock()
@@ -252,5 +257,6 @@ def describe(rt: Runtime) -> dict:
         "recording_stats": rt.recorder.stats().model_dump(),
         "guards": rt.guard_runner.stats(),
         "guards_scan": rt.scan_runner.stats(),
+        "limiters": {provider: state.model_dump() for provider, state in rt.limiters.snapshot().items()},
         "not_built": list(NOT_BUILT),
     }
