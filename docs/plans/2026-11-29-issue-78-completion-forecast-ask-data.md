@@ -1,7 +1,8 @@
 # Rassed: completion forecast and ask the data
 
 - **Issue:** #78 (labels `features`, `rassed`, `wave-3`; milestone Phase 2)
-- **Status:** Revised after Codex audit round 1 (both verdicts DO NOT IMPLEMENT), awaiting round 2
+- **Status:** Revised after Codex audit rounds 1 and 2; round 2 closed by the binding ruling on the issue
+  (no third Codex round); ready for `/implement-plan`
 - **Kind / product:** features · rassed
 - **Base:** `origin/main` at `0bc08ce` (includes #77's PR #240 and PR #253, which restored the insights
   handlers and fixed the drafts parse error and the migration heads). Line numbers below were checked at
@@ -133,11 +134,19 @@ Rules (each has a test in U1):
   `expired` (`as_of > j120.date()`, same rule as `is_expired`) > `missing_dates` (no `opening`, or a step of
   `STEPS` between `opening` and the last dated step has no date, or `simulate_lot` returns `None`) >
   `out_of_order` (two present dates, consecutive in `STEPS` order, where the later step is strictly earlier;
-  equal dates are allowed) > `inconsistent` (status in `OPEN_STATUSES` while `signature_date` is set, or a
-  simulation result without a `signature_date` entry). Skipped lots are counted, never guessed.
-- **R1b Bad data never crashes the forecast:** the per-lot simulation result is checked before use, never
-  indexed blindly; one bad lot is counted under its reason and the rest of its group is still forecast. The
-  only exceptions `completion_forecast` raises are R5's input errors.
+  equal dates are allowed) > `inconsistent` (the status does not match its dates: the step the status
+  implies has no date, or a later step has one; implied steps: `published` and `opened` -> `opening`,
+  `under_evaluation` -> `sent_for_evaluation`, `evaluated` -> `evaluation_report`, `at_commission` ->
+  `commission_submission`, `approved_waiting_signature` -> `board_date`; the same reading as
+  `derive_status`, `proc_contracts/service.py:118-135`; or a simulation result without a `signature_date`
+  entry) > `simulation_error` (any exception raised while simulating that lot). Skipped lots are counted,
+  never guessed.
+- **R1b Bad data never crashes the forecast, whatever the cause (ruling after round 2):** each lot's
+  classification, `lot_uniforms` and `simulate_lot` run inside one per-lot guard (`try` / `except
+  Exception`); an exception makes that lot `simulation_error`, and the rest of its group is still forecast.
+  The result is checked before use, never indexed blindly. The only exceptions `completion_forecast` raises
+  are R5's input errors, checked before any lot is simulated. Nothing about the failing lot is logged beyond
+  its id and the exception type.
 - **R2 Thin means simulé:** a forecast lot's remaining steps are `STEPS[k+1:]` (`k` from `lot_state`). If any
   remaining step of any forecast lot in the group has fewer than `THIN_SAMPLES` (5) observed samples, the
   group is `simulated=True`, `label="simulé"`, and `thin_steps` lists those steps in `STEPS` order. Exactly 5
@@ -193,12 +202,18 @@ through the existing `select_lots`. `DashboardFilters` is not changed.
   (governorate, zone, procedure, step, period), a no-op phrase (`ce jour`, `aujourd hui`, `actuellement`,
   `حاليا`, `الان`), or a fixed function word (`ask_vocab.FUNCTION_WORDS_FR` / `_AR`: interrogatives,
   articles, prepositions, auxiliaries such as `combien, de, d, des, du, le, la, les, l, y, a, t, il, est,
-  sont, en, au, aux, dans, pour, quel, quelle, nombre, كم, عدد, هل, ما, هو, هي, في, من, على, الى, التي,
-  يوجد, توجد, هناك, قداش`). Negations (`pas, ne, non, sans, aucun, غير, ليس, لا, بدون`) are never function
-  words. **Any token left over means the question is not answered**: status `unknown_place` when every
+  sont, en, au, aux, dans, pour, quel, quelle, nombre, كم, عدد, هل, هو, هي, في, من, على, الى, التي,
+  يوجد, توجد, هناك, قداش`, and `ما` **only as the first word** of the question). **Any token left over means the question is not answered**: status `unknown_place` when every
   leftover token directly follows a place word (`a` (à), `au`, `aux`, `dans`, `gouvernorat`, `region`,
   `wilaya`, `ville`, `zone`, `في`, `ولايه`, `منطقه`), otherwise `not_understood`; both carry the leftover
   terms as written, the reader's available metrics, the 24 governorates, and no number.
+- **Any negation means no number (ruling after round 2).** A fixed list of negation and exclusion words,
+  anywhere in the question, gives `not_understood` with the metric list, the negation word(s) in
+  `unknown_terms`, and no number, before any other check: French `ne`, `n` (from `n'`), `pas`, `sans`,
+  `sauf`, `hors`, `excepte` (folded `excepté`), `non`, `aucun`, `aucune`, `ni`; Arabic `لا`, `ليس`, `ليست`,
+  `غير`, `بدون`, `عدا`, `باستثناء`, `سوى`, `لم`, `لن`, and `ما` in any position except the first word.
+  Every variant of a token is checked (so `وبدون`, `بغير` count). Negation words are never function words
+  and never part of a phrase.
 - **Metric phrases, not keywords.** A metric is recognised only by one of its phrases, stored in
   `ask_catalogue.py` next to its definition. Phrases are matched on the token sequence with function words
   skipped, as contiguous runs. `late_tenders` needs a tender noun and a lateness word together
@@ -210,7 +225,14 @@ through the existing `select_lots`. `DashboardFilters` is not changed.
 - **Never a guess on places.** A token or span matching two different vocabulary entries at the same
   variant rank (a governorate and a zone, two zones, a zone and a procedure) gives `ambiguous` with the
   candidates, unless the word right before it is `zone` / `منطقه` (then the zone) or `gouvernorat` /
-  `ولايه` (then the governorate). Two different governorates, zones, procedures, steps or periods named,
+  `ولايه` (then the governorate).
+- **A zone is a place inside a governorate (ruling after round 2).** A zone is identified by
+  `ZoneRef(governorate, governorate_text, zone)`: the governorate's code when the lot's governorate text
+  resolves (`geo.resolve_governorate`), otherwise the raw governorate text, plus the zone value. One zone name
+  carried by lots of two governorates gives two `ZoneRef`s; a question naming that zone is `ambiguous`
+  unless it also names a governorate that leaves exactly one of them. A named governorate that leaves none
+  is `ambiguous` too, with the zone's real governorates as candidates. Lots of two governorates are never
+  counted under one zone name. Two different governorates, zones, procedures, steps or periods named,
   or two different metric phrases, also give `ambiguous`.
 
 Rules (each has a test):
@@ -246,7 +268,8 @@ Rules (each has a test):
 `observed_step_durations` (after line 427):
 
 ```python
-ForecastSkip = Literal["not_open", "expired", "missing_dates", "out_of_order", "inconsistent"]
+ForecastSkip = Literal["not_open", "expired", "missing_dates", "out_of_order", "inconsistent",
+                       "simulation_error"]
 MAX_FORECAST_LOTS = 1000
 
 class GroupForecast(BaseModel):
@@ -302,9 +325,14 @@ class MetricInfo(BaseModel):
     filters: list[FilterName]
     risk: bool
 
+class ZoneRef(BaseModel):
+    zone: str
+    governorate: GovernorateRef | None          # when the lots' governorate text resolves
+    governorate_text: str | None                # raw text otherwise (None: lots carry no governorate)
+
 class AskFilters(BaseModel):
     governorate: GovernorateRef | None = None
-    zone: str | None = None
+    zone: ZoneRef | None = None
     procedure: str | None = None
     step: StageStep | None = None
     start: str | None = None                    # YYYY-MM
@@ -383,8 +411,9 @@ rebase. Nothing to do.
   validate ids (R5); `ctx = service.build_context(s, lots=lots, plan=[], as_of=as_of)`; for each distinct
   id, classify per R1 (implement the gap, order and status checks in `forecast.py`, do not change
   `lot_state` or `simulate_lot`); simulate each remaining lot once with `lot_uniforms(lot, s.seed, s.n_runs)`
-  and `simulate_lot(lot, ctx.as_of, ctx.settings, ctx.samples, ctx.cal, u)`; a `None` result is
-  `missing_dates`, a result without `"signature_date"` in `days` is `inconsistent` (R1b); keep
+  and `simulate_lot(lot, ctx.as_of, ctx.settings, ctx.samples, ctx.cal, u)`, classification and simulation
+  together inside the per-lot guard of R1b (`except Exception` -> `simulation_error`); a `None` result is
+  `missing_dates`, a result without `"signature_date"` in `days` is `inconsistent`; keep
   `days["signature_date"]` (cache per lot, a lot may sit in several groups); per group, `np.max` across its
   forecast lots' arrays, `np.quantile(arr, [0.1, 0.5, 0.9], method="lower")`, date =
   `as_of + timedelta(days=int(q))`; thin per R2 from `ctx.samples` and `THIN_SAMPLES`;
@@ -404,10 +433,15 @@ rebase. Nothing to do.
   - `test_oracle_group_is_quantile_of_run_maximum`: group `{A, B}` gives `p10 == p50 == p90 == as_of + 28`,
     because both lots draw 5 only with probability 1/25 < 0.10. Taking the maximum of the per-lot quantiles
     would give `p10 == as_of + 8`, so this test separates the two methods.
+  - Sample counting follows `durations.py:24-25`: a transition counts only when **both** its dates are
+    present, so removing one date removes the samples on both sides of it.
   - `test_five_cases_per_step_is_not_simulated`: the oracle history (5 samples for `board_date` and
     `signature_date`): `simulated is False`, `label is None`, `thin_steps == []`.
-  - `test_four_cases_on_one_step_is_simulated`: drop one history lot's `board_date`, so `board_date` has 4
-    samples: `simulated is True`, `label == "simulé"`, `thin_steps == ["board_date"]`.
+  - `test_four_cases_on_one_step_is_simulated`: drop `commission_submission` (not `board_date`) from one
+    history lot whose board gap is 25 days. That removes one `commission_submission` sample (not a remaining
+    step of lot A) and one `board_date` sample; `signature_date` keeps 5. Assert
+    `observed_samples["board_date"] == 4`, `observed_samples["signature_date"] == 5`, `simulated is True`,
+    `label == "simulé"`, `thin_steps == ["board_date"]`.
   - `test_thin_step_already_passed_does_not_label`: thin `sent_for_evaluation` while the open lot is past it.
   - `test_missing_opening_is_not_forecast`, `test_gap_between_dated_steps_is_not_forecast`
     (`sent_for_evaluation` missing, `evaluation_report` set), `test_out_of_order_dates_are_not_forecast`
@@ -415,6 +449,14 @@ rebase. Nothing to do.
   - `test_open_status_with_signature_date_is_not_forecast_and_zone_still_forecast` (ruling 6): group
     `{A, C}` where C has status `at_commission` and ordered dates through `signature_date`: no exception,
     `not_forecast == {"inconsistent": 1}`, `forecast_lots == 1`, and the quantiles equal `test_oracle_single_lot`.
+  - `test_approved_waiting_signature_without_board_date_is_inconsistent` (ruling after round 2): status
+    `approved_waiting_signature`, contiguous ordered dates through `commission_submission`, no `board_date`:
+    counted `inconsistent`, the rest of the group forecast; and `test_status_behind_its_dates_is_inconsistent`
+    (status `opened` with `board_date` set).
+  - `test_lot_raising_inside_simulation_is_counted` (ruling after round 2): lot `n=-1`, otherwise eligible,
+    so `lot_uniforms` raises `ValueError`: no exception escapes, `not_forecast == {"simulation_error": 1}`,
+    the group's other lot A is forecast with the oracle dates; a second case monkeypatches `simulate_lot` to
+    raise `RuntimeError` for one id.
   - `test_expired_and_not_open_are_counted_apart`: a lot one day past J120 is `expired`, a lot exactly on
     J120 is forecast, a signed lot is `not_open`; a signed lot with no opening is `not_open` (precedence).
   - `test_empty_group_has_no_dates`: a group whose only lot is skipped, and a group with an empty id list,
@@ -503,20 +545,21 @@ rebase. Nothing to do.
   @dataclass(frozen=True)
   class Vocabulary:
       governorates: tuple[tuple[tuple[str, ...], int], ...]   # (term, code)
-      zones: tuple[tuple[tuple[str, ...], str], ...]          # (term, zone value)
+      zones: tuple[tuple[tuple[str, ...], ZoneRef], ...]      # (term, zone); a term may repeat
       procedures: tuple[tuple[tuple[str, ...], str], ...]     # (term, nature value)
 
   @dataclass(frozen=True)
   class Parsed:
       metrics: frozenset[MetricId]
       governorates: frozenset[int]
-      zones: frozenset[str]
+      zone_terms: tuple[frozenset[ZoneRef], ...]  # per matched zone span, every ZoneRef it names
       procedures: frozenset[str]
       steps: frozenset[StageStep]
       periods: frozenset[tuple[str, str]]       # (start, end) YYYY-MM
       leftovers: tuple[str, ...]                # unconsumed tokens, as written
       leftovers_after_place_word: bool          # every leftover follows a place word
       ambiguous: tuple[str, ...]                # candidate labels of a span matching two entries
+      negations: tuple[str, ...]                # negation or exclusion words found, as written
 
   def parse(question: str, vocab: Vocabulary, as_of: date) -> Parsed: ...
   ```
@@ -540,7 +583,12 @@ rebase. Nothing to do.
     `test_unknown_place_arabic_attached` ("... المتأخرة بباريس": leftover `بباريس`).
   - `test_attached_known_place` ("... المتأخرة بصفاقس" gives Sfax), `test_beja_as_written_and_attached`
     (`باجة` and `بباجة` give Béja).
-  - `test_negation_is_a_leftover` ("... qui ne sont pas en retard ...", "... غير المتأخرة ...").
+  - `test_negations_are_found` (parametrised, every word of both lists, plus "كم عدد طلبات العروض التي ما هي
+    متأخرة في صفاقس؟", "كم عدد طلبات العروض المتأخرة التي ما هي في صفاقس؟", "appels d'offres en retard sauf à
+    Sfax", "combien d'appels d'offres qui ne sont pas en retard à Sfax ?", "... بدون ...", "... وبدون ..."):
+    `negations` non-empty; `test_ma_first_word_is_not_a_negation` ("ما هو عدد ...": `negations == ()`).
+  - `test_same_zone_name_two_governorates_kept_apart` (vocabulary with one term mapping to two `ZoneRef`s:
+    `zone_terms == (frozenset({ref1, ref2}),)`).
   - `test_noop_phrases_are_consumed` ("à ce jour", "حاليا").
   - `test_span_matching_governorate_and_zone_is_ambiguous` (a synthetic zone value whose term equals a
     governorate name) and `test_zone_keyword_disambiguates` ("zone ..." / "منطقة ...").
@@ -549,7 +597,7 @@ rebase. Nothing to do.
   - `test_tender_noun_with_step_is_open_tenders` ("combien d'appels d'offres en cours d'évaluation à Sfax ?"),
     `test_tender_noun_alone_is_leftover` ("combien d'appels d'offres à Sfax ?").
   - `test_period_month_and_year` (French and Arabic month names; "en 2026").
-  - `test_negations_are_not_function_words` (set intersection is empty).
+  - `test_negations_are_not_function_words` (set intersection is empty; `ما` is handled by position).
 - **Done when:** `pytest modules/insights/tests/test_ask_parse.py -q` is green.
 
 ### U4: zone forecast view
@@ -558,8 +606,9 @@ rebase. Nothing to do.
 - **Depends on:** U1 (`completion_forecast`), U2 (models)
 - **Files:** `modules/insights/dashboard_forecast.py` (new), `modules/insights/tests/test_dashboard_forecast.py`
   (new).
-- **Change:** `rassed_forecast(filters, include_risk, as_of=None, settings=None)`: `validate_filters`;
-  `day = as_of or get_settings().today()`; `all_lots = contracts.list_tenders()`;
+- **Change:** `rassed_forecast(filters, include_risk, as_of=None, settings=None, lots=None)`:
+  `validate_filters`; `day = as_of or get_settings().today()`;
+  `all_lots = contracts.list_tenders() if lots is None else lots`;
   `selected, undated = select_lots(all_lots, filters)`; group by `(lot.governorate, lot.zone or UNSET)`
   (lots with neither: governorate `None`, zone `UNSET`); if not `include_risk`, return
   `risk_access="restricted"`, `zones=[]`, `n_runs=None`, `seed=None` **without calling proc_or**. Otherwise
@@ -568,17 +617,14 @@ rebase. Nothing to do.
   Zones sorted by governorate then zone (Python string order). `ORSettings` default unless a module-level
   `OR_SETTINGS` is set (tests lower `n_runs`, as `dashboard_phase2` does). `thin_threshold` from the result, `None`
   when restricted.
-  **Fixture locations (audit round 1):** `proc_contracts.list_tenders` replaces every lot's `zone` and
-  `governorate` (`platform/modules/proc_contracts/service.py:379-396`, `with_location`): a validated row
-  wins as a whole, otherwise `locate(lot.object)`. So a lot built with `governorate=...` and put in
-  `InMemoryRepository` comes back with `None`. Tests that go through `list_tenders` give each lot its place
-  either through its `object` text, using the markers of `proc_contracts/locations.py:13-14`
-  (`... ولاية صفاقس`, `... بالمنطقة الصناعية <name> ...`), or through a validated row
-  `repo.add_location(TenderLocation(...))` (`adapters/memory.py:90`; fields in
-  `proc_contracts/contract.py:375-395`). Each fixture uses both routes at least once, with an Arabic and a
-  French governorate text. Pure functions receive lots directly and keep the helper's `governorate=`.
-- **Tests** (`modules/insights/tests/dashboard_helpers.py` `lot(...)`, `InMemoryRepository`,
-  `OR_SETTINGS` set to U1's oracle settings):
+  **Fixtures (ruling after round 2):** insights tests build lots only with
+  `modules/insights/tests/dashboard_helpers.py` `lot(...)` (a `TenderLot` from `proc_contracts.contract`)
+  and pass them in through the `lots=` parameter of the function under test; they import no module internal
+  (no `proc_contracts.service`, no `adapters.memory`), so the import-linter contract
+  (`platform/pyproject.toml:85-107`) holds for tests too. The location path through `list_tenders` is
+  exercised in U6's app tests only.
+- **Tests** (`dashboard_helpers.lot(...)` passed through `lots=`, `OR_SETTINGS` set to U1's oracle
+  settings):
   `test_zone_oracle` (one zone holding U1's lots A and B, the history lots signed elsewhere: the zone's
   `p10 == p50 == p90 == as_of + 28`; a second zone holding only A: `p10 == as_of + 8`, `p50 == as_of + 28`);
   `test_restricted_reader_gets_no_zone_and_no_simulation` (monkeypatch `completion_forecast` to raise);
@@ -586,7 +632,8 @@ rebase. Nothing to do.
   `test_zone_filter_matching_nothing_gives_no_zone`; `test_four_vs_five_history_cases_propagates_label`;
   `test_bad_lot_counted_and_zone_still_forecast` (one out-of-order lot and one open lot with a
   `signature_date` beside lot A: `not_forecast == {"out_of_order": 1, "inconsistent": 1}`, dates as the
-  oracle); `test_location_comes_from_object_and_validated_row`.
+  oracle); `test_raising_lot_counted_and_zone_still_forecast` (a lot with `n=-1` beside lot A:
+  `{"simulation_error": 1}`, oracle dates); `test_same_zone_name_in_two_governorates_stays_two_zones`.
 - **Done when:** `pytest modules/insights/tests/test_dashboard_forecast.py -q` is green.
 
 ### U5: metric computations and the answer
@@ -596,30 +643,31 @@ rebase. Nothing to do.
 - **Files:** `modules/insights/ask_metrics.py` (new), `modules/insights/ask.py` (new),
   `modules/insights/tests/test_ask_metrics.py` (new), `modules/insights/tests/test_ask.py` (new).
 - **Change:** `ask_metrics.py` (the catalogue and phrases are U3b's `ask_catalogue.py`):
-  `select(lots, filters: AskFilters)` applying zone, procedure and period through
-  `select_lots(DashboardFilters(start, end, zone, procedure))`, then governorate by
-  `geo.resolve_governorate(lot.governorate) == code`, then step by `lot.status == step`; one pure function
+  `select(lots, filters: AskFilters)` applying procedure and period through
+  `select_lots(DashboardFilters(start, end, procedure=procedure))`, then governorate by
+  `geo.resolve_governorate(lot.governorate) == code`, then the zone by its whole `ZoneRef` (zone value equal
+  and governorate code equal, or raw governorate text equal when the ref has no code), then step by
+  `lot.status == step`; one pure function
   per metric taking `(lots, as_of)` and returning `(value, lots_counted)`, as defined in the Approach table;
   `forecast_metric(selected, all_lots, as_of, settings)` calling `proc_or.completion_forecast` with one group.
-  `ask.py` `answer(question, include_risk, as_of=None, settings=None)`: `day`; `all_lots = list_tenders()`;
-  build `Vocabulary` from `geo.governorate_terms()`, the distinct non-empty `zone` values (`ask_text.term`,
-  plus the term with a leading `منطقه صناعيه` / `zone industrielle` removed when at least one token
-  remains, plus `ZONE_ALIASES`) and the distinct `nature` values; `parse`; then in this order:
-  `parsed.ambiguous`, or more than one metric, governorate, zone, procedure, step or period -> `ambiguous`
-  with `candidates`; leftovers -> `unknown_place` if `leftovers_after_place_word` else `not_understood`
+  `ask.py` `answer(question, include_risk, as_of=None, settings=None, lots=None)`: `day`;
+  `all_lots = list_tenders() if lots is None else lots`;
+  build `Vocabulary` from `geo.governorate_terms()`, the distinct `ZoneRef`s of the lots with a zone (term
+  from `ask_text.term(zone)`, plus the term with a leading `منطقه صناعيه` / `zone industrielle` removed when
+  at least one token remains, plus `ZONE_ALIASES`; one term may map to several `ZoneRef`s) and the distinct
+  `nature` values; `parse`; then in this order: `parsed.negations` -> `not_understood`;
+  `parsed.ambiguous`, or more than one metric, governorate, procedure, step or period, or a zone term whose
+  `ZoneRef`s are not narrowed to exactly one by the named governorate -> `ambiguous` with `candidates`; leftovers -> `unknown_place` if `leftovers_after_place_word` else `not_understood`
   (with `unknown_terms` and the 24 governorates); no metric -> `out_of_scope`; risk metric and not
   `include_risk` -> `restricted`; a parsed filter the metric does not accept -> `unsupported_filter`; else
   compute. `available_metrics = ask_catalogue.available(include_risk)` on every status. `label` per R9.
   Never log the question.
-  **Fixture locations (audit round 1):** `proc_contracts.list_tenders` replaces every lot's `zone` and
-  `governorate` (`platform/modules/proc_contracts/service.py:379-396`, `with_location`): a validated row
-  wins as a whole, otherwise `locate(lot.object)`. So a lot built with `governorate=...` and put in
-  `InMemoryRepository` comes back with `None`. Tests that go through `list_tenders` give each lot its place
-  either through its `object` text, using the markers of `proc_contracts/locations.py:13-14`
-  (`... ولاية صفاقس`, `... بالمنطقة الصناعية <name> ...`), or through a validated row
-  `repo.add_location(TenderLocation(...))` (`adapters/memory.py:90`; fields in
-  `proc_contracts/contract.py:375-395`). Each fixture uses both routes at least once, with an Arabic and a
-  French governorate text. Pure functions receive lots directly and keep the helper's `governorate=`.
+  **Fixtures (ruling after round 2):** insights tests build lots only with
+  `modules/insights/tests/dashboard_helpers.py` `lot(...)` (a `TenderLot` from `proc_contracts.contract`)
+  and pass them in through the `lots=` parameter of the function under test; they import no module internal
+  (no `proc_contracts.service`, no `adapters.memory`), so the import-linter contract
+  (`platform/pyproject.toml:85-107`) holds for tests too. The location path through `list_tenders` is
+  exercised in U6's app tests only.
 - **Tests** (ruling 5: expected numbers are written as literals computed by hand from a small fixture
   described in a comment, plus, for the done-when, a direct comprehension):
   - `test_ask_metrics.py`, a six-tender fixture whose expected values are worked out in the test's comment:
@@ -632,7 +680,7 @@ rebase. Nothing to do.
     `test_governorate_filter_by_code` (lot texts `صفاقس`, `ولاية صفاقس`, `Sfax` all counted, an
     unresolvable text never counted); `test_step_filter`; `test_period_filter`.
   - `test_ask.py`: `test_done_when_french_equals_direct_count` and `test_done_when_arabic_equals_direct_count`
-    (fixture through `InMemoryRepository` with locations as above; assert the hand literal **and** the
+    (fixture passed through `lots=`; assert the hand literal **and** the
     direct comprehension: status in the six open statuses, `opening` and `j120` set, `as_of > j120`,
     governorate resolving to Sfax, distinct `n`; `status == "answered"`, `metric.id == "late_tenders"`,
     `metric.definition_fr` equal to the catalogue text, `as_of`);
@@ -647,7 +695,14 @@ rebase. Nothing to do.
     `test_risk_metric_restricted_for_non_risk_reader` (monkeypatch `completion_forecast` to raise; asks the
     near-J120 and forecast phrases for Sfax); `test_unsupported_filter` (mean evaluation with a step);
     `test_two_governorates_ambiguous`; `test_place_matching_two_entries_ambiguous` (a zone value equal to a
-    governorate name); `test_forecast_answer_matches_oracle` (U1's oracle lots placed in Sfax:
+    governorate name); `test_same_zone_name_two_governorates_is_ambiguous` (two synthetic zones with the same
+    name in two governorates: the zone alone gives `ambiguous` with both candidates and no number; the zone
+    with one governorate named answers that governorate's count only, equal to a hand literal);
+    `test_negation_gives_no_number` (parametrised: "كم عدد طلبات العروض التي ما هي متأخرة في صفاقس؟",
+    "كم عدد طلبات العروض المتأخرة التي ما هي في صفاقس؟", "combien d'appels d'offres en retard sauf à Sfax ?",
+    "combien d'appels d'offres qui ne sont pas en retard à Sfax ?": `not_understood`, `value is None`,
+    the negation in `unknown_terms`); `test_ma_as_first_word_is_answered` ("ما هو عدد طلبات العروض المتأخرة في
+    صفاقس ؟" gives the done-when count); `test_forecast_answer_matches_oracle` (U1's oracle lots placed in Sfax:
     `forecast.p50 == as_of + 28`, `label` from the forecast); `test_question_never_logged` (caplog at DEBUG,
     the question text absent); `test_ask_modules_import_no_model` (AST over `ask.py`, `ask_parse.py`,
     `ask_vocab.py`, `ask_catalogue.py`, `ask_metrics.py`, `ask_text.py`, `geo.py`: no import of
@@ -669,8 +724,14 @@ rebase. Nothing to do.
   `("GET", "/dashboard/rassed/forecast"): READ_TENDERS` and `("POST", "/dashboard/rassed/ask"): READ_TENDERS`;
   `LITERAL_MATRIX` rows with `_READ`. `len(LITERAL_MATRIX) == len(POLICY)` holds with both 2 larger than on
   the base.
-- **Tests:** fixtures give places through `object` text or `repo.add_location(...)` (see U4's note;
-  `_use` monkeypatches `proc_contracts.service.repository`). `test_api_rassed_ask.py`, pattern of
+- **Tests:** app tests may use the existing pattern (`app/tests/test_api_rassed_dashboard.py:20-25`:
+  `InMemoryRepository`, `_use` monkeypatching `proc_contracts.service.repository`). `list_tenders` replaces
+  each lot's `zone` and `governorate` (`proc_contracts/service.py:379-396`, `with_location`): a validated row
+  wins as a whole, otherwise `locate(lot.object)`. So each fixture lot gets its place through its `object`
+  text, with the markers of `proc_contracts/locations.py:13-14` (`... ولاية صفاقس`,
+  `... بالمنطقة الصناعية <name> ...`), or through `repo.add_location(TenderLocation(...))`
+  (`adapters/memory.py:90`, fields at `proc_contracts/contract.py:375-395`); both routes at least once, with
+  an Arabic and a French governorate text. `test_api_rassed_ask.py`, pattern of
   `app/tests/test_api_rassed_dashboard.py` (`_client`, `_use`):
   `test_done_when_french_route` and `test_done_when_arabic_route` (risk reader and a non-risk reader such as
   `evaluation_member` both get the direct count; the response carries `metric.definition_fr`,
@@ -689,7 +750,7 @@ rebase. Nothing to do.
 - **Files:** `web/lib/rassed-forecast.ts` (new), `web/lib/rassed-ask.ts` (new),
   `web/tests/rassed-forecast.test.ts` (new), `web/tests/rassed-ask.test.ts` (new).
 - **Change:** TS types mirroring `ZoneForecasts`, `ZoneForecast`, `ForecastRange`, `AskAnswer`,
-  `MetricInfo`, `AskFilters`, `GovernorateRef`; hand-written validators `parseForecast(raw): ZoneForecasts | null`
+  `MetricInfo`, `AskFilters`, `ZoneRef`, `GovernorateRef`; hand-written validators `parseForecast(raw): ZoneForecasts | null`
   and `parseAskAnswer(raw): AskAnswer | null` in the style of `web/lib/rassed-phase-two.ts` (unknown status,
   skip reason or metric id -> `null`; a status other than `answered` and `no_data` carrying a `value` ->
   `null`); `ASK_MAX = 500` and `cleanAskQuestion(raw): string | "empty" | "too_long"`;
@@ -707,7 +768,7 @@ rebase. Nothing to do.
 - **Change:** same keys in both files, every Arabic value containing Arabic script (P10/P50/P90 written with
   an Arabic gloss). `charts.forecast` = `title, lede, governorate, zone, unlocated, unset, openLots,
   forecastLots, notForecast, reasons.not_open, reasons.expired, reasons.missing_dates, reasons.out_of_order,
-  reasons.inconsistent, p10, p50, p90, thin, noOpenLots, noForecast, empty, method, unavailableTitle,
+  reasons.inconsistent, reasons.simulation_error, p10, p50, p90, thin, noOpenLots, noForecast, empty, method, unavailableTitle,
   unavailableBody, loading`; top-level `askData` = `title, lede, label, placeholder, submit, pending, example,
   value, definition, asOf, filters, filterNames.governorate, filterNames.zone, filterNames.procedure,
   filterNames.step, filterNames.period, available, governorates, unknownTerms, candidates, observed,
@@ -791,7 +852,8 @@ U1; `insights/contract.py` U2; `app/access.py`, `app/tests/test_access.py` U6; `
   not by calling `ask_metrics`.
 - Commands, from `platform/`: `lint-imports`, `pytest modules/proc_or modules/insights app -q`, then
   `pytest -q`. From `web/`: `npx vitest run`, `npm run typecheck`, `npm run build`.
-- No test needs AFI data: lots come from the existing `lot(...)` builders and `InMemoryRepository`; the
+- No test needs AFI data: lots come from the existing `lot(...)` builders (passed through `lots=` in
+  insights tests, through `InMemoryRepository` in app tests only); the
   session-wide synthetic dataset (`platform/conftest.py`) is unaffected. No `afi_data` test is added.
 - Monte Carlo tests fix `seed=42`. The forecast's values are checked against U1's hand-computed oracle
   (two-valued bootstrap, fixed signature delay, no session calendars), whose expected dates follow from
@@ -800,7 +862,9 @@ U1; `insights/contract.py` U2; `app/access.py`, `app/tests/test_access.py` U6; `
 - Metric tests compare against literals worked out by hand from small fixtures, plus a direct
   comprehension for the done-when; neither calls `ask_metrics`.
 - Parser tests cover the ruling's leftover cases in both languages ("retard de paiement", "en retard à
-  Paris", "بباريس") and the Arabic acceptance question as written.
+  Paris", "بباريس"), the round 2 negation sentences, and the Arabic acceptance question as written.
+- Insights tests take lots through a `lots=` parameter and import only contracts; the repository and
+  location path is tested in `app/tests` only, as the existing dashboard tests do.
 - Manual / browser: the forecast table and the ask box in fr and ar at narrow width (RTL), and a non-risk
   role (`evaluation_member`) seeing "restricted".
 
@@ -820,7 +884,12 @@ U1; `insights/contract.py` U2; `app/access.py`, `app/tests/test_access.py` U6; `
   qualifier (`de paiement`, `في الدفع`), an unrelated noun (`factures`, `montant total`), a negation.
 - A bare lateness word without a tender noun; a tender noun alone; a tender noun with a step.
 - One name matching a governorate and a zone (ambiguous unless a zone or governorate word precedes).
-- A lot with an open status and a `signature_date` (inconsistent, counted, the zone still forecast).
+- A lot with an open status and a `signature_date`, an `approved_waiting_signature` lot with no
+  `board_date`, an `opened` lot with a `board_date` (all `inconsistent`); a lot with `n=-1` whose simulation
+  raises (`simulation_error`); in every case the rest of the zone is still forecast.
+- Negation anywhere (`pas`, `sauf`, `غير`, `ما` after the first word), `ما` as the first word (answered).
+- One zone name in two governorates (ambiguous unless a governorate narrows it to one).
+- The four-case thin fixture removes a date that feeds only one remaining step (`durations.py:24-25`).
 - A question with no metric phrase; a risk metric asked by a non-risk reader; a mean with no case.
 - A question of 500 vs 501 characters; whitespace only.
 
@@ -955,3 +1024,54 @@ U1; `insights/contract.py` U2; `app/access.py`, `app/tests/test_access.py` U6; `
 - Not re-audited yet: the revised parser rules and the oracle arithmetic (the planner derived the oracle
   from `simulate.py:70-124` and `simulate.py:24-26`; U1 must confirm it against the code, never by printing
   the output and copying it).
+
+### Round 2 (Codex `gpt-6.1-sol`, effort `max`), the last Codex round
+
+- **Audit verdict:** DO NOT IMPLEMENT ("the revised parser still permits numbers answering a different
+  question").
+- **Red team verdict:** DO NOT IMPLEMENT ("the specified parser can still discard a negation and return a
+  count answering the opposite question").
+- **Closure:** the decision-maker's "Ruling after audit round 2" on the issue gives each finding a definite
+  rule; it closes round 2 **without a third Codex round**. The spec audit after the build checks every rule
+  below against its named test.
+
+**Raised and fixed**
+
+- *Arabic negation is discarded* (both, blocker): `ما`, `هي`, `التي` were function words, so "كم عدد طلبات
+  العروض التي ما هي متأخرة في صفاقس؟" would have returned the positive late count. Now a fixed negation and
+  exclusion list (fr and ar, `ما` anywhere but the first word) gives `not_understood` and no number before
+  any other check, and `ما` left the function words. Tests: U3b `test_negations_are_found`,
+  `test_ma_first_word_is_not_a_negation`; U5 `test_negation_gives_no_number`,
+  `test_ma_as_first_word_is_answered`.
+- *Identically named zones lose their ambiguity* (both, blocker/major): the vocabulary used distinct zone
+  strings. Zones are now `ZoneRef(governorate, governorate_text, zone)` in the contract, the vocabulary and
+  the selection; a shared name is `ambiguous` unless a named governorate narrows it to one. Tests: U3b
+  `test_same_zone_name_two_governorates_kept_apart`, U5 `test_same_zone_name_two_governorates_is_ambiguous`,
+  U4 `test_same_zone_name_in_two_governorates_stays_two_zones`.
+- *Bad-lot isolation misses exceptions* (red team major, reproduced with `n=-1` in `lot_uniforms`): each
+  lot's classification and simulation now run inside one per-lot guard; any exception is
+  `simulation_error`. Test: U1 `test_lot_raising_inside_simulation_is_counted`, U4
+  `test_raising_lot_counted_and_zone_still_forecast`.
+- *Other inconsistent statuses remain forecastable* (audit major): `inconsistent` now covers any status whose
+  implied step has no date or which is behind a dated later step (same reading as `derive_status`). Tests:
+  U1 `test_approved_waiting_signature_without_board_date_is_inconsistent`,
+  `test_status_behind_its_dates_is_inconsistent`.
+- *Planned fixtures violate module boundaries* (audit major): insights tests no longer use
+  `InMemoryRepository` or the location loading path; U4 and U5 take `lots=` and tests pass contract-built
+  lots. The repository path stays in `app/tests` (U6), where the existing dashboard tests already use it.
+- *The four-case assertion is wrong* (both): `durations.py:24-25` needs both dates of a transition, so
+  removing a `board_date` made two steps thin. The fixture now removes a `commission_submission`, which
+  leaves `board_date` at 4 and `signature_date` at 5, and the test asserts both counts. Both runs confirmed
+  the main oracle (`[8, 28, 28]` for one lot, `[28, 28, 28]` for two).
+
+**Raised and rejected**
+
+- None.
+
+**Could not be checked**
+
+- Both runs: the new parser, routes and UI at runtime (not built); full suites, web builds, Docker and
+  browser checks (their setup writes files or starts services). Both ran focused existing tests and
+  `lint-imports`, passing, and found no same-wave file overlap and no unit over five files.
+- The round 2 changes themselves were not re-audited by Codex (closed by ruling). The build's spec audit
+  checks them against the named tests above.
