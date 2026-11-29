@@ -41,7 +41,7 @@ Les originaux ne sont pas versionnés. Pour les traiter, une personne :
 `python -m modules.dalila_activities status --zone N` affiche un résumé en JSON (documents lus, lignes par état,
 empreinte, confirmation en cours, pages non lues, statut du vocabulaire). `extract` écrit une ligne JSON par document
 (résultat, pages, pages non lues, lignes proposées, phrases écartées par raison), sans nom de fichier ni texte. Code de
-sortie : `0` tout lu, `1` un document a échoué, `2` refus ou usage (zone ou document inconnu, dossier non configuré).
+sortie : `0` opération réussie (sans garantir que toutes les pages sont lues), `1` un document a échoué, `2` refus ou usage (zone ou document inconnu, dossier non configuré).
 
 ## Noms de fichiers et formats
 
@@ -105,6 +105,12 @@ d'AFI la remplace **sans changement de code** : modifier ce fichier ou pointer `
 autre. Les identifiants sont des clés stables ; changer le fichier change son empreinte et rend périmées les confirmations
 existantes. Le statut du vocabulaire au moment de la confirmation est enregistré avec elle.
 
+Le fichier configuré est relu à chaque opération, sans cache fondé sur ses métadonnées. Un fichier absent, invalide,
+illisible ou trop volumineux provoque un refus et une santé dégradée, sans réutiliser l'ancien vocabulaire. Seul le
+contenu canonique compte : un commentaire ne rend pas une confirmation périmée. La comparaison porte sur le contenu
+courant : restaurer A après A → B → A peut réactiver une confirmation de A. Un changement immédiatement après une
+lecture peut être vu à l'opération suivante. Le chemin configuré lui-même reste fixé pour la durée du processus.
+
 ## Limites connues
 
 - **Indices en français seulement** ; aucun indice arabe n'est écrit.
@@ -129,3 +135,18 @@ existantes. Le statut du vocabulaire au moment de la confirmation est enregistr�
   d'inférence qui prend une image).
 - F3. Des lignes proposées par un modèle de décision pour les phrases que les motifs écartent.
 - F4. Traiter les vrais cahiers des charges et vérifier les zones de démonstration à la main.
+
+## Traitement réel et vérification humaine
+
+Avant traitement, obtenir de l'AFI la liste des 25 documents, les zones de démonstration et leur correspondance avec
+les enregistrements `cahier_charges`. Conserver originaux et inventaire hors Git. Dans un environnement non productif,
+vérifier les noms finaux uniques, chemins et formats, puis lancer `extract --zone N` et `status --zone N` depuis
+`platform/`. Rapprocher les documents attendus, versions, pages lues et non lues et phrases écartées ; un code 0 ne
+garantit pas que toutes les pages sont lues. Ne pas masquer les écarts par `accept_incomplete`.
+
+Un `dalila_admin` humain compare chaque page et clause pertinente des zones de démonstration avec le tableau : omissions,
+statuts, conditions, voisinage, pages et citations exactes. Il corrige ou rejette les propositions et confirme lui-même
+l'empreinte relue. Consigner hors dépôt l'identité, la date, les versions, les pages, les écarts et la référence d'audit.
+Vérifier aussi les contrôles cités, l'indétermination sans activité voisine et `no_rule`, qui ne prouve pas la compatibilité.
+La relecture des mêmes octets ne réextrait pas les pages : une éventuelle réextraction exige une procédure distincte qui
+préserve citations et confirmations. Le seuil actuel de 20 caractères conserve les pages de 19 caractères non lues sans OCR.
