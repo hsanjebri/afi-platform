@@ -25,7 +25,17 @@ ALLOWED_SCRIPTS: dict[LanguageCode, tuple[Script, ...]] = {
     "fr": ("Latn",), "en": ("Latn",), "de": ("Latn",), "tr": ("Latn",),
     "ar": ("Arab",), "arq": ("Arab",), "ayl": ("Arab",), "aeb": ("Arab", "Latn")}
 ModelStatus = Literal["not_needed", "not_allowed", "used", "rejected", "overruled",
-                      "unavailable", "blocked", "timeout", "busy"]
+                      "unavailable", "blocked", "timeout", "busy", "not_trusted"]
+# How a model's answer is adopted when the code is not confident:
+#   record_only: the choice is recorded in model_choice and never adopted.
+#   unguarded:   adopted whenever the basic checks pass (the measured baseline; can add confident errors).
+#   keep_low:    adopted, but the confidence stays below the confident line.
+#   top_two:     adopted only when the choice is among the code's two best candidates.
+#   no_arq_ayl:  never adopted into or out of Algerian (arq) or Libyan (ayl).
+#   guarded:     top_two, no_arq_ayl and keep_low together (the default).
+AdoptionPolicy = Literal["record_only", "unguarded", "keep_low", "top_two", "no_arq_ayl", "guarded"]
+ADOPTION_POLICIES: tuple[AdoptionPolicy, ...] = (
+    "record_only", "guarded", "top_two", "no_arq_ayl", "keep_low", "unguarded")  # tie-break order: adopts least first
 RewriteReason = Literal["rewritten", "same_language", "too_long", "empty_reply", "unavailable", "blocked",
                         "timeout", "busy", "empty_output", "unchanged_output", "facts_changed",
                         "wrong_script", "length_out_of_bounds", "wrong_language"]

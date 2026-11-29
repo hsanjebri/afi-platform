@@ -263,6 +263,8 @@ tourne en CI. `test_guarantees_sql.py` et `test_guards_wiring_sql.py` (vraie bas
 - Pas de prise en charge d'un proxy ; HTTP/1.1 seulement, une connexion par requête.
 - Les budgets de temps sont des estimations, réglables par les variables `INFERENCE_LIVE_*` et
   `INFERENCE_BACKGROUND_*`.
+  Une requête `generate` ou `decide` peut aussi fixer `deadline_s` (0 à 600 s), un plafond sur l'appel entier
+  qui ne dépasse jamais le budget de la classe et n'entre pas dans la clé du cache.
 - Les textes générés et les probabilités d'une décision sont des sorties de modèle : jamais une
   échéance, une pénalité, un montant, un seuil ni un score de risque, et un choix ne remplace jamais la
   confirmation d'une personne.

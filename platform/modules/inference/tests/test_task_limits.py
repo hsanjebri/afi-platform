@@ -1,10 +1,11 @@
 """Local-only tasks, the per-task attempt limit and the request's own deadline. Fake values only."""
 import pytest
+from pydantic import ValidationError
 
 from kernel.config import InferenceSettings, Settings
 from modules.inference.adapters.fake import FakeAdapter
 from modules.inference.cache import BoundedCache, MemoryCache
-from modules.inference.contract import GenerateRequest, Message, NoModelAvailable, generate
+from modules.inference.contract import DecideRequest, GenerateRequest, Message, NoModelAvailable, decide, generate
 from modules.inference.gate import gate
 from modules.inference.registry import RegistryError, load_registry
 from modules.inference.runtime import build_runtime, shutdown, use_runtime
@@ -151,3 +152,60 @@ def test_deadline_is_not_in_the_cache_key(tmp_path):
     assert [first.usage.cached, second.usage.cached, third.usage.cached] == [False, True, True]
     assert len(adapter.calls) == 1
     shutdown(rt, timeout_s=0.5)
+
+
+def _pick(**kw):
+    return DecideRequest(task="proc.d", messages=[Message(role="user", content="x", level="public")],
+                         options=["a", "b"], options_level="public", **kw)
+
+
+def _decide_task():
+    return _task("proc.d", operation="decide")
+
+
+def test_decide_deadline_caps_the_call(tmp_path):
+    class Clock:
+        t = 0.0
+
+        def __call__(self):
+            return self.t
+
+        def sleep(self, s):
+            self.t += s
+
+    clock = Clock()
+    starts = []
+
+    class Timed(FakeAdapter):
+        def chat(self, call, budget):
+            starts.append(clock.t)
+            return super().chat(call, budget)
+
+    started_at = clock.t
+    rt = _rt(tmp_path, [fake_model("m1")], [_decide_task()], adapter=Timed({"m1": ["fail:server"]}), clock=clock,
+             sleep=clock.sleep, background_backoff_s=1.0, background_call_s=60.0, background_attempt_s=1.0)
+    with use_runtime(rt), pytest.raises(NoModelAvailable):
+        decide(_pick(deadline_s=2.0))
+    assert len(starts) == 2 and all(t < started_at + 2.0 for t in starts)
+    assert clock.t <= started_at + 2.0
+
+    clock.t = 100.0
+    starts.clear()
+    with use_runtime(rt), pytest.raises(NoModelAvailable):
+        decide(_pick())  # no deadline_s: the class's three attempts
+    assert len(starts) == 3
+    shutdown(rt, timeout_s=0.5)
+
+
+def test_decide_deadline_bounds():
+    for bad in (0, 601):
+        with pytest.raises(ValidationError):
+            _pick(deadline_s=bad)
+    assert _pick(deadline_s=600).deadline_s == 600
+
+
+def test_decide_deadline_not_in_cache_key():
+    one, two = _pick(deadline_s=1.0), _pick(deadline_s=30.0)
+    assert one.model_dump_json(exclude={"known", "deadline_s"}) == two.model_dump_json(
+        exclude={"known", "deadline_s"})
+    assert one.model_dump_json() != two.model_dump_json()
