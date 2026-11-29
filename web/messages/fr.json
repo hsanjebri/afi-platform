@@ -104,7 +104,47 @@
   "pages": {
     "rassed": "La veille J120, la fiche de chaque appel d’offres et le planning des séances s’afficheront ici.",
     "dalila": "Espace réservé à Dalila.",
-    "admin": "Comptes, invitations et rôles du personnel."
+    "admin": "Comptes, invitations et rôles du personnel.",
+    "adminModulesLink": "Modules de la plateforme : appels, erreurs, latence"
+  },
+  "adminModules": {
+    "title": "Modules de la plateforme",
+    "scope": "Portée : processus API uniquement (200 derniers appels en mémoire, remis à zéro au redémarrage). Le worker et la voix ne sont pas couverts.",
+    "failingCount": "{count} module(s) en panne",
+    "noneFailing": "Aucun module en panne parmi ceux qui ont reçu des appels.",
+    "unavailable": "L’API de la plateforme ne répond pas. Les modules s’afficheront dès qu’elle sera joignable.",
+    "module": "Module",
+    "status": "Statut",
+    "calls": "Appels",
+    "errors": "Erreurs",
+    "p95": "Latence p95",
+    "logLevel": "Niveau de log",
+    "apply": "Appliquer",
+    "applied": "Niveau de log modifié.",
+    "confirm": "Changer le niveau de log du module {module} en {level} ?",
+    "lastCalls": "Derniers appels",
+    "noCalls": "Aucun appel enregistré pour ce module.",
+    "operation": "Opération",
+    "outcome": "Résultat",
+    "duration": "Durée",
+    "endedAt": "Fin",
+    "requestId": "Identifiant de requête",
+    "statuses": {
+      "failing": "En panne",
+      "degraded": "Dégradé",
+      "unknown": "Inconnu",
+      "healthy": "Sain"
+    },
+    "outcomes": {
+      "ok": "Réussi",
+      "error": "Erreur",
+      "cancelled": "Annulé"
+    },
+    "levelErrors": {
+      "invalid": "Niveau ou module refusé.",
+      "forbidden": "Réservé au super administrateur.",
+      "unavailable": "L’API ne répond pas."
+    }
   },
   "areaHints": {
     "rassed": "Appels d’offres, délais et séances",
