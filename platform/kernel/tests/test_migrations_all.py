@@ -55,6 +55,7 @@ EXPECTED_RELATIONS: dict[str, set[str]] = {
                "pseudonym_issue_entries", "egress_log", "digest_key"},
     "insights": {"alembic_version", "events", "daily_summary"},
     "dalila_sources": {"alembic_version", "sources", "documents", "decisions", "runs", "run_items"},
+    "dalila_learning": {"alembic_version", "evidence", "synonyms", "decisions", "runs", "night_lock"},
     "dalila_semantic": {"alembic_version", "concept_index", "knowledge_index"},
     "dalila_widget": {"alembic_version", "site_keys", "site_key_origins"},
     "public": set(),
