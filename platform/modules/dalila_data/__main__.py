@@ -1,10 +1,13 @@
 """Command line of the AFI dump import: `rebuild`, `drop-staging`, `report`.
 
 Exit codes: 0 committed (or done), 1 failed and the Dalila tables are unchanged, 3 another import holds the lock.
-Output holds table names, issue kinds and counts only, never a row value or a database URL.
+Output holds table names, issue kinds and counts only, never a row value or a database URL. The one exception is
+`knowledge-pending`, which prints the *redacted* text of the knowledge rows a person still has to review; its output is
+confidential and never raw.
 """
 import argparse
 import hashlib
+import json
 import os
 import sys
 from collections.abc import Callable
@@ -134,6 +137,32 @@ def _report(engine: Engine) -> int:
     return EXIT_OK
 
 
+def _knowledge_pending(engine: Engine, args: argparse.Namespace) -> int:
+    from modules.dalila_data import service
+    from modules.dalila_data.adapters.knowledge import KnowledgeSchemaSource
+    try:
+        result = service.classify_knowledge(adapter=KnowledgeSchemaSource(engine))
+    except Exception as exc:  # never print the text: only the kind of failure
+        print(f"knowledge-pending failed: {type(exc).__name__}", file=sys.stderr)
+        return EXIT_FAILED
+    rows = [{"id": p.id, "reason": p.reason, "content_sha256": p.content_sha256, "removed": p.removed,
+             "question": p.question, "answer": p.answer, "keywords": p.keywords} for p in result.pending]
+    if args.json:
+        print(json.dumps({"held": result.held, "pending": rows}, ensure_ascii=False))
+        return EXIT_OK
+    print("CONFIDENTIAL: redacted text of the rows waiting for review; copy only the id and content_sha256")
+    for row in rows:
+        removed = ",".join(f"{kind}={count}" for kind, count in sorted(row["removed"].items())) or "none"
+        print(f"row {row['id']} {row['reason']} sha256={row['content_sha256']} removed={removed}")
+        print(f"  question: {row['question']}")
+        print(f"  answer: {row['answer']}")
+        if row["keywords"]:
+            print(f"  keywords: {row['keywords']}")
+    for reason, count in sorted(result.held.items()):
+        print(f"held {reason} {count}")
+    return EXIT_OK
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m modules.dalila_data")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -142,7 +171,11 @@ def main(argv: list[str] | None = None) -> int:
     rebuild.add_argument("--keep-staging", action="store_true", help="do not drop the staging schema afterwards")
     drop = commands.add_parser("drop-staging", help="remove the staging schema")
     report = commands.add_parser("report", help="print the counts of the last import")
-    for sub in (rebuild, drop, report):
+    pending = commands.add_parser(
+        "knowledge-pending",
+        help="CONFIDENTIAL: list the active knowledge rows not yet reviewed, with their redacted text and hash")
+    pending.add_argument("--json", action="store_true", help="the same listing as one JSON document")
+    for sub in (rebuild, drop, report, pending):
         sub.add_argument("--database-url", default=None, help="default: DATABASE_URL")
     args = parser.parse_args(argv)
     try:
@@ -155,6 +188,8 @@ def main(argv: list[str] | None = None) -> int:
             return _locked(engine, lambda: _rebuild(engine, args))
         if args.command == "drop-staging":
             return _locked(engine, lambda: _drop_staging(engine, args))
+        if args.command == "knowledge-pending":
+            return _knowledge_pending(engine, args)
         return _report(engine)
     finally:
         engine.dispose()

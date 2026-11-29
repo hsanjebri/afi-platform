@@ -122,3 +122,56 @@ def test_service_as_organisational_unit_is_not_a_nature():
 def test_services_unambiguous_forms():
     assert detect_nature("un marché de services de nettoyage") == "services"
     assert detect_nature("prestations de services") == "services"
+
+
+JURY_FR = "L'AFI souhaite acquérir 50 ordinateurs. Aide-moi à préparer ce marché."
+JURY_AR = "تريد الوكالة شراء 50 حاسوبا. ساعدني على إعداد هذه الصفقة."
+
+
+@pytest.mark.parametrize("question", [
+    "acquérir des licences", "L'AFI veut acquérir un véhicule", "il faut acheter du mobilier", "un achat de mobilier",
+    "des achats de mobilier", "des ordinateurs", "du matériel informatique", "des équipements de bureau",
+    "to purchase furniture", "we are buying chairs", "50 computers", "50 laptops",
+    "شراء أثاث", "لشراء أثاث", "اقتناء معدات", "50 حواسيب", "٥٠ حاسوب", "تجهيزات مكتبية", "نشري كمبيوترات",
+])
+def test_supplies_words(question):
+    assert detect_nature(question) == "supplies"
+
+
+def test_ordinateurs_is_it():
+    assert detect_it("acquérir 50 ordinateurs") is True
+    assert detect_it("des ordinateurs portables et des imprimantes") is True
+    assert detect_it("des postes de travail") is True
+
+
+def test_hawasib_is_it():
+    assert detect_it("شراء 50 حاسوبا") is True
+    assert detect_it("شراء حواسيب") is True
+
+
+def test_achat_and_travaux_stays_none():
+    assert detect_nature("achat et pose de carrelage, travaux de peinture") is None
+
+
+def test_goods_nouns_never_override_a_named_nature():
+    assert detect_nature("travaux d'équipement") == "works"
+    assert detect_nature("des prestations de maintenance des ordinateurs") == "services"
+    assert detect_nature("une étude sur le matériel informatique") == "studies"
+
+
+def test_matériel_alone_is_not_a_nature():
+    assert detect_nature("matériel de chantier") is None
+
+
+def test_service_des_achats_names_nothing():
+    assert detect_nature("le service des achats") is None
+    assert detect_nature("les services des achats") is None
+    assert detect_nature("le service des achats demande des travaux") == "works"
+
+
+def test_jury_sentence_is_it_supplies():
+    for question in (JURY_FR, JURY_AR):
+        assert detect_nature(question) == "supplies"
+        assert detect_it(question) is True
+        assert resolve(question).category == "it_telecom_studies_and_supplies"
+        assert category_of(detect_nature(question), detect_it(question)) == "it_telecom_studies_and_supplies"

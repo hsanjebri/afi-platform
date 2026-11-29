@@ -59,6 +59,14 @@ class TestSqlRepository(RepositoryContract):
         repo.add_user(user_record("u0", "inviter@example.test"))  # the inviter the shared helpers name (foreign key)
         return repo
 
+    @pytest.fixture
+    def empty_repo(self, engine):
+        return SqlRepository(engine)
+
+    def stored_user_count(self, repo):
+        with repo.engine.connect() as conn:
+            return conn.execute(text("SELECT count(*) FROM identity.users")).scalar_one()
+
     def test_raw_tables_hold_only_hashes(self, repo, engine):
         raw_session, raw_invite = "raw-session-token-xyz", "raw-invite-token-xyz"
         repo.add_user(user_record())

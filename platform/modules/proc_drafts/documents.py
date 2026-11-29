@@ -266,6 +266,230 @@ def _dg_synthesis(doc, f: dict) -> None:
         doc.add_paragraph(f["observations"])
 
 
+PREPARATION_SCOPE_NOTE = "Ce document ne lance, ne publie ni n'attribue aucun marché."
+TO_CONFIRM = "à confirmer"
+SIMULATED = "simulé"
+NATURE_FR = {"works": "travaux", "supplies": "fournitures", "services": "services", "studies": "études"}
+CATEGORY_FR = {"works": "travaux", "it_telecom_studies_and_supplies": "informatique, télécoms, études et fournitures",
+               "other_supplies_and_services": "autres fournitures et services", "other_studies": "autres études"}
+STEP_FR = {"publication": "Publication", "commission_invitation": "Convocation de la commission",
+           "opening": "Ouverture des plis", "evaluation": "Évaluation", "approval": "Approbation",
+           "notification": "Notification", "j60": "J60", "j90": "J90", "j120": "J120 (fin de validité des offres)"}
+REASON_FR = {
+    "no_uniform_period": "aucun délai uniforme fixé par le texte",
+    "inactive_until_afi_note": "règle interne inactive dans l'attente de la note de l'AFI",
+    "no_rule_in_catalogue": "aucune règle au catalogue",
+    "planned_opening_unknown": "date d'ouverture prévue non renseignée",
+    "holidays_unknown_for_year": "jours fériés de l'année non connus",
+    "procedure_to_confirm": "procédure à confirmer",
+}
+PLAN_CHECK_FR = {"found": "ligne trouvée au plan annuel", "not_found": "aucune ligne trouvée au plan annuel",
+                 "to_decide": "plusieurs lignes proches : à trancher par une personne",
+                 "plan_not_loaded": "plan annuel non chargé"}
+
+
+def _step_due(step: dict) -> str:
+    if step.get("due"):
+        text = _date_fr(step["due"])
+    else:
+        reason = REASON_FR.get(step.get("reason_if_none") or "", step.get("reason_if_none") or "")
+        text = f"{TO_CONFIRM} ({reason})" if reason else TO_CONFIRM
+    flags = step.get("flags") or []
+    if step.get("due"):
+        if any(f.startswith("holidays_unknown_for_year") for f in flags):
+            text += f" ({REASON_FR['holidays_unknown_for_year']})"
+        elif "to_confirm" in flags:
+            text += f" ({TO_CONFIRM})"  # a date from a rule or calendar nobody has confirmed yet
+    return f"{text} — {SIMULATED}" if "simulated" in flags else text
+
+
+def _preparation_checklist(doc, f: dict) -> None:
+    doc.add_paragraph("Liste de préparation d'un marché")
+    doc.add_paragraph(f"Situation au {_date_fr(f['as_of'])}")
+    doc.add_paragraph(f"Objet : {_held(f['object'])}")
+    doc.add_paragraph(f"Nature : {NATURE_FR.get(f['nature'], f['nature'])} ; catégorie : "
+                      f"{CATEGORY_FR.get(f['category'], f['category'])}")
+    doc.add_paragraph(f"Montant estimé TTC (confidentiel) : "
+                      f"{_money(f['estimated_ttc']) if f['estimated_ttc'] is not None else BLANK}")
+    doc.add_paragraph(f"Quantité : {_held(f['quantity'])} ; lots : {_held(f['lots'])}")
+    doc.add_paragraph(f"Livraison souhaitée : {_held_date(f['delivery_by'])}")
+    doc.add_paragraph(f"Ouverture des plis prévue : {_held_date(f['planned_opening'])}")
+    doc.add_paragraph(f"Ligne budgétaire : {_held(f['budget_line'])}")
+    declared = {True: "oui", False: "non", None: "non renseigné"}[f["in_plan_declared"]]
+    check = f["plan_check"]
+    verdict = PLAN_CHECK_FR.get(check["status"], check["status"]) if check else TO_CONFIRM
+    doc.add_paragraph(f"Inscrit au plan annuel : déclaré {declared} ; vérification : {verdict}")
+    doc.add_paragraph(f"Procédure : {f['procedure'] or TO_CONFIRM} ; commission compétente : "
+                      f"{f['committee'] or TO_CONFIRM}")
+    for citation in f["citations"]:
+        parts = [f"art. {citation['article']}" if citation.get("article") else f"article {TO_CONFIRM}"]
+        parts.append(f"version {citation['version']}" if citation.get("version") else f"version {TO_CONFIRM}")
+        parts.append(RULE_KIND_LABEL.get(citation.get("label", ""), citation.get("label", "")))
+        doc.add_paragraph(" — ".join(parts))
+    doc.add_paragraph("Plan des étapes")
+    table = doc.add_table(rows=1, cols=3)
+    for cell, name in zip(table.rows[0].cells, ("Étape", "Échéance", "Nature de la règle")):
+        cell.text = name
+    for step in f["steps"]:
+        values = (STEP_FR.get(step["step"], step["step"]), _step_due(step),
+                  RULE_KIND_LABEL.get(step.get("label", ""), step.get("label", "")))
+        for cell, value in zip(table.add_row().cells, values):
+            cell.text = value
+    doc.add_paragraph("Documents à préparer")
+    for item in f["documents"]:
+        where = (f"art. {item['article']}, version {item['version']}" if item.get("article") and item.get("version")
+                 else f"article {TO_CONFIRM}")
+        doc.add_paragraph(f"{item['title']} — {where} — {RULE_KIND_LABEL.get(item.get('label', ''), '')}")
+    if f["skipped"]:
+        doc.add_paragraph("Informations non renseignées : " + ", ".join(f["skipped"]))
+    doc.add_paragraph(PREPARATION_SCOPE_NOTE)
+    if f.get("observations"):
+        doc.add_paragraph(f["observations"])
+
+
+FORMAL_NOTICE_BASIS = "Base : clauses du marché (contractuel). Seuils d'analyse internes, à valider par l'AFI."
+FORMAL_NOTICE_RECOMMENDED = "L'analyse d'exécution recommande de préparer une mise en demeure."
+FORMAL_NOTICE_REQUESTED = ("Ce courrier est préparé à la demande d'une personne ; l'analyse recommande d'abord "
+                           "un planning de rattrapage.")
+FORMAL_NOTICE_NO_DEDUCTION = "Ce courrier n'opère aucune retenue."
+FORMAL_NOTICE_CLOSING = "Ce courrier est un projet : Rassed n'envoie rien ; une personne le signe et l'envoie."
+NOT_COMPUTABLE = "non calculable"
+
+
+def _pct_fr(value) -> str:
+    return str(value).replace(".", ",") + " %"
+
+
+def _days(n: int) -> str:
+    return f"{n} jour{'s' if n > 1 else ''}"
+
+
+def _notice_exposure(exposure: dict) -> list[str]:
+    """The indicative penalty, as the analysis computed it. A penalty that cannot be computed is never shown as 0."""
+    if exposure.get("penalty") is None:
+        return [str(exposure["message"])]
+    lines = [f"À titre indicatif, si le retard projeté se confirmait ({_days(int(exposure['days']))}), la pénalité "
+             f"serait estimée à {_money(exposure['penalty'])}"
+             + (" (plafonnée à 5 %)" if exposure.get("capped") else "") + " (simulé). " + FORMAL_NOTICE_NO_DEDUCTION]
+    if exposure.get("formula"):
+        lines.append(f"Calcul : {exposure['formula']}")
+    return lines
+
+
+def _formal_notice(doc, f: dict) -> None:
+    doc.add_paragraph(f"À : {f.get('supplier') or 'Titulaire du marché'}")
+    doc.add_paragraph(f"Copie : {f.get('recipient') or 'Service des marchés'}")
+    doc.add_paragraph(f"Objet : {f.get('subject') or 'Mise en demeure'}")
+    if f.get("sample"):
+        doc.add_paragraph("Données d'exécution d'exemple (simulé) : ce courrier sert de démonstration.")
+    doc.add_paragraph(f"Mise en demeure — marché {f['contract_ref']} ({f['tender_label']})")
+    doc.add_paragraph("Madame, Monsieur,")
+    delay = f["projected_delay_days"]
+    past = f["days_past_end"]
+    end = _date_fr(f["contractual_end"])
+    if past is not None:
+        end += f" (dépassée de {_days(int(past))})" if past else " (non dépassée ou échéance aujourd'hui)"
+    table = doc.add_table(rows=0, cols=2)
+    for label, value in (
+        ("Situation au", _date_fr(f["as_of"])),
+        ("Délai consommé", _pct_fr(f["time_consumed"])),
+        ("Avancement physique", _pct_fr(f["physical_progress"])),
+        ("Écart (délai − avancement)", f"{str(f['gap_points']).replace('.', ',')} points"),
+        ("Situation", f"{f['status_label']} — {f['status_rule']}"),
+        ("Fin contractuelle", end),
+        ("Retard projeté", NOT_COMPUTABLE if delay is None else _days(int(delay))),
+        ("Fin projetée", NOT_COMPUTABLE if not f["projected_end"] else _date_fr(f["projected_end"])),
+    ):
+        cells = table.add_row().cells
+        cells[0].text, cells[1].text = label, value
+    for line in _notice_exposure(f["exposure"]):
+        doc.add_paragraph(line)
+    doc.add_paragraph(FORMAL_NOTICE_RECOMMENDED if f["recommended"] else FORMAL_NOTICE_REQUESTED)
+    doc.add_paragraph(f"Nous vous demandons de nous remettre un planning de rattrapage daté dans un délai de "
+                      f"{BLANK} jours.")
+    for rec in f["recommendations"]:
+        doc.add_paragraph(f"{rec['text']} (recommandation)")
+    doc.add_paragraph(FORMAL_NOTICE_BASIS)
+    doc.add_paragraph(str(f["threshold_note"]))
+    if f.get("extra_paragraph"):
+        doc.add_paragraph(f["extra_paragraph"])
+    doc.add_paragraph(FORMAL_NOTICE_CLOSING)
+    doc.add_paragraph("Veuillez agréer, Madame, Monsieur, l'expression de nos salutations distinguées.")
+
+
+WEEKLY_SCOPE_NOTE = ("Note préparée par code chaque lundi. Les lignes « simulé » reposent sur des contrats d'exemple "
+                     "ou sur un calendrier supposé : ce ne sont pas des données de l'AFI. Rien n'est envoyé ni "
+                     "signé sans validation par une personne.")
+SESSION_KIND_FR = {"commission": "commission", "board": "conseil d'administration"}
+
+
+def _dash(value) -> str:
+    """A figure nobody holds is shown as a dash, never guessed."""
+    return "—" if value is None or value == "" else str(value)
+
+
+def _expiry_lines(doc, title: str, rows: list[dict], total: int, empty: str) -> None:
+    doc.add_paragraph(title)
+    if not rows:
+        doc.add_paragraph(empty)
+        return
+    table = doc.add_table(rows=1, cols=2)
+    for cell, name in zip(table.rows[0].cells, ("Lot", "J120")):
+        cell.text = name
+    for row in rows:
+        for cell, value in zip(table.add_row().cells, (_dash(row.get("lot")), _date_fr(row.get("j120")))):
+            cell.text = value
+    if total > len(rows):
+        doc.add_paragraph(_more(total - len(rows)))
+
+
+def _weekly_brief(doc, f: dict) -> None:
+    sample, simulated = _dash(f.get("sample_label")), _dash(f.get("simulated_label"))
+    doc.add_paragraph(f"Semaine {_dash(f.get('iso_week'))} : du {_date_fr(f.get('week_start'))} au "
+                      f"{_date_fr(f.get('week_end'))} (situation au {_date_fr(f.get('as_of'))}).")
+    _expiry_lines(doc, "Offres qui expirent cette semaine", f.get("expiring_this_week") or [],
+                  f.get("expiring_total") or 0, "Aucune offre n'expire cette semaine.")
+    _expiry_lines(doc, "Offres expirées la semaine passée", f.get("expired_last_week") or [],
+                  f.get("expired_last_week_total") or 0, "Aucune offre n'a expiré la semaine passée.")
+    doc.add_paragraph(f"Lots critiques (risque simulé : {simulated})")
+    doc.add_paragraph(f"Lots critiques : {_dash(f.get('critical_total'))} ; alertes en cours : "
+                      f"{_dash(f.get('alerts_total'))} dont urgentes : {_dash(f.get('alerts_urgent'))}.")
+    critical = f.get("critical") or []
+    if critical:
+        table = doc.add_table(rows=1, cols=4)
+        for cell, name in zip(table.rows[0].cells, ("Lot", "Risque", "J120", "Étape bloquante")):
+            cell.text = name
+        for lot in critical:
+            risk = _dash(lot.get("risk_display")) + (" — offres expirées" if lot.get("expired") else "")
+            values = (_dash(lot.get("lot")), risk, _date_fr(lot.get("j120")), _dash(lot.get("step")))
+            for cell, value in zip(table.add_row().cells, values):
+                cell.text = value
+    else:
+        doc.add_paragraph("Aucun lot critique.")
+    doc.add_paragraph(f"Séances de la semaine (calendrier supposé, {simulated})")
+    sessions = f.get("sessions_this_week") or []
+    if f.get("committee_load_status") != "computed":
+        doc.add_paragraph("Charge des séances non calculée.")
+    elif not sessions:
+        doc.add_paragraph("Aucune séance cette semaine dans le calendrier supposé.")
+    for session in sessions:
+        full = " — complète" if session.get("full") else ""
+        doc.add_paragraph(f"{SESSION_KIND_FR.get(session.get('kind'), _dash(session.get('kind')))} le "
+                          f"{_date_fr(session.get('date'))} : {_dash(session.get('used'))} dossier(s) pour une "
+                          f"capacité de {_dash(session.get('capacity'))}{full}")
+    doc.add_paragraph(f"Pénalités et budget (contrats d'exemple, {sample})")
+    total = f.get("penalty_total")
+    doc.add_paragraph(f"Pénalités de retard : {'—' if total is None else _money(total)}, dont "
+                      f"{_dash(f.get('penalty_capped_contracts'))} contrat(s) au plafond de 5 %.")
+    committed, paid = f.get("committed_total"), f.get("paid_total")
+    doc.add_paragraph(f"Engagé : {'—' if committed is None else _money(committed)} ; payé : "
+                      f"{'—' if paid is None else _money(paid)} ; contrats sans date de démarrage : "
+                      f"{_dash(f.get('budget_undated'))}.")
+    doc.add_paragraph("Observations")
+    doc.add_paragraph(f.get("observations") or "—")
+    doc.add_paragraph(WEEKLY_SCOPE_NOTE)
+
+
 def build_docx(draft: Draft) -> bytes:
     doc = Document()
     doc.core_properties.author = "Rassed"
@@ -276,7 +500,9 @@ def build_docx(draft: Draft) -> bytes:
     _header(doc, draft)
     _banner(doc, draft)
     {"reminder_letter": _reminder, "penalty_letter": _penalty, "opening_checklist": _opening_checklist,
-     "opening_minutes": _opening_minutes, "dg_synthesis": _dg_synthesis}[draft.kind](doc, draft.fields)
+     "opening_minutes": _opening_minutes, "dg_synthesis": _dg_synthesis,
+     "preparation_checklist": _preparation_checklist, "weekly_brief": _weekly_brief,
+     "formal_notice": _formal_notice}[draft.kind](doc, draft.fields)
     _banner(doc, draft)
     out = io.BytesIO()
     doc.save(out)

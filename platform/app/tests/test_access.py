@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from app.access import ANY_SESSION, POLICY, PUBLIC, _inner_routes, api_routes, enforce_access
 from app.api import MODULES, app
 from modules.identity import contract
-from modules.identity.contract import ROLES, SESSION_COOKIE, SeedRefused
+from modules.identity.contract import MIN_PASSWORD_LENGTH, ROLES, SESSION_COOKIE, SeedRefused
 from modules.identity.settings import get_identity_settings
 from modules.identity.testing import DEFAULT_PASSWORD, add_account, sign_in, signed_in_client, use_memory_identity
 
@@ -20,6 +20,7 @@ BUSINESS_ROUTES = [
     ("POST", "/or/what-if"), ("GET", "/or/backtest"), ("GET", "/tenders/{n}/save"), ("GET", "/or/save"),
     ("GET", "/rules/penalty"), ("PUT", "/tenders/{n}/location"), ("GET", "/tenders/{n}/location/history"),
     ("GET", "/plan/matching"), ("PUT", "/tenders/{n}/plan-link"), ("GET", "/tenders/{n}/plan-link/history"),
+    ("POST", "/lots/{lot_id}/record/entries"), ("GET", "/lots/{lot_id}/record/entries"), ("GET", "/lots/{lot_id}/record"),
 ]
 IDENTITY_ROUTES = [
     ("POST", "/auth/login"), ("POST", "/auth/logout"), ("GET", "/auth/me"), ("POST", "/auth/invitations/accept"),
@@ -34,7 +35,7 @@ DRAFT_ROUTES = [
 EXECUTION_ROUTES = [
     ("GET", "/execution/penalties"), ("GET", "/execution/exposure"),
     ("GET", "/execution/contracts/{ref}/deliveries"), ("POST", "/execution/contracts/{ref}/deliveries"),
-    ("POST", "/execution/contracts/{ref}/penalty-letter"),
+    ("POST", "/execution/contracts/{ref}/penalty-letter"), ("POST", "/execution/contracts/{ref}/formal-notice"),
     ("POST", "/execution/analysis"), ("GET", "/execution/contracts/{ref}/analysis"),
 ]
 LEGAL_ROUTES = [
@@ -56,6 +57,7 @@ DALILA_MAP_ROUTES = [
     ("GET", "/dalila/zones"), ("GET", "/dalila/zones/{zone_code}"), ("GET", "/dalila/zones/{zone_code}/lots"),
     ("GET", "/dalila/lots/{lot_id}"),
 ]
+DALILA_INSIGHT_ROUTES = [("GET", "/dashboard/dalila")]
 SAMPLE_PARAMS = {"n": "1", "lot_id": "1.1", "alert_id": "abc", "event_id": "abc", "draft_id": "999", "ref": "S-404",
                  "text_id": "fictif-x", "article": "1", "item_id": "999", "document_id": "999", "zone_code": "999"}
 GUARDED = sorted(key for key, rule in POLICY.items() if rule != PUBLIC)
@@ -72,7 +74,7 @@ def test_policy_covers_every_route_exactly():
     assert set(found) == set(POLICY) and len(found) == len(set(found))
     assert set(BUSINESS_ROUTES + IDENTITY_ROUTES + AUDIT_ROUTES + DRAFT_ROUTES + EXECUTION_ROUTES + LEGAL_ROUTES
                + ASSISTANT_ROUTES + WATCH_ROUTES + DALILA_SOURCES_ROUTES
-               + DALILA_ACTIVITIES_ROUTES + DALILA_MAP_ROUTES) <= set(found)
+               + DALILA_ACTIVITIES_ROUTES + DALILA_MAP_ROUTES + DALILA_INSIGHT_ROUTES) <= set(found)
     assert {k for k in POLICY if k[1].startswith("/health/")} == {("GET", f"/health/{m}") for m in MODULES}
     assert _leaves(app.routes) <= {"/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc"}
 
@@ -160,6 +162,35 @@ def test_startup_seeds_super_admin(monkeypatch):
     assert sum("super_admin" in rec.user.roles for rec in repo._users.values()) == 1
 
 
+def test_startup_proceeds_with_weak_password_when_super_admin_exists(monkeypatch):
+    repo = use_memory_identity(monkeypatch)
+    monkeypatch.setenv("IDENTITY_SUPERADMIN_EMAIL", "root@example.test")
+    monkeypatch.setenv("IDENTITY_SUPERADMIN_PASSWORD", DEFAULT_PASSWORD)
+    get_identity_settings.cache_clear()
+    with TestClient(app, base_url="https://testserver"):
+        pass
+    monkeypatch.setenv("IDENTITY_SUPERADMIN_PASSWORD", "x" * (MIN_PASSWORD_LENGTH - 1))
+    get_identity_settings.cache_clear()
+    with TestClient(app, base_url="https://testserver") as client:
+        assert client.get("/health").status_code == 200
+        sign_in(client, "root@example.test", DEFAULT_PASSWORD)
+        assert client.get("/auth/me").json()["roles"] == ["super_admin"]
+    assert sum("super_admin" in rec.user.roles for rec in repo._users.values()) == 1
+
+
+def test_startup_refuses_weak_password_without_super_admin(monkeypatch):
+    repo = use_memory_identity(monkeypatch)
+    weak = "x" * (MIN_PASSWORD_LENGTH - 1)
+    monkeypatch.setenv("IDENTITY_SUPERADMIN_EMAIL", "root@example.test")
+    monkeypatch.setenv("IDENTITY_SUPERADMIN_PASSWORD", weak)
+    get_identity_settings.cache_clear()
+    with pytest.raises(SeedRefused) as exc:
+        with TestClient(app):
+            pass
+    assert weak not in str(exc.value)
+    assert not repo._users
+
+
 def test_startup_without_configuration_starts(monkeypatch, caplog):
     def boom(*a, **k):
         raise AssertionError("repository touched")
@@ -200,6 +231,7 @@ LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("GET", "/health"): "public",
     ("GET", "/ready"): "public",
     **{("GET", f"/health/{m}"): "public" for m in _HEALTH},
+    ("GET", "/dalila/study"): "public",
     ("GET", "/dalila/activities/zone"): frozenset({"dalila_admin", "afi_agent"}),
     ("GET", "/dalila/activities/check"): frozenset({"dalila_admin", "afi_agent"}),
     ("GET", "/dalila/activities/neighbour-check"): frozenset({"dalila_admin", "afi_agent"}),
@@ -229,6 +261,9 @@ LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("GET", "/lots/{lot_id}/events"): _READ,
     ("POST", "/lots/{lot_id}/events"): frozenset({"procurement_officer", "committee_secretariat"}),
     ("POST", "/alerts/{alert_id}/acknowledge"): frozenset({"procurement_officer", "director_general"}),
+    ("POST", "/lots/{lot_id}/record/entries"): frozenset({"procurement_officer"}),
+    ("GET", "/lots/{lot_id}/record/entries"): _PLAN,
+    ("GET", "/lots/{lot_id}/record"): _PLAN,
     ("GET", "/tenders/{n}/risk"): _PLAN,
     ("POST", "/or/schedule"): _PLAN,
     ("POST", "/or/what-if"): _PLAN,
@@ -253,12 +288,15 @@ LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("GET", "/execution/contracts/{ref}/deliveries"): _READ,
     ("POST", "/execution/contracts/{ref}/deliveries"): frozenset({"procurement_officer", "technical"}),
     ("POST", "/execution/contracts/{ref}/penalty-letter"): _PLAN,
+    ("POST", "/execution/contracts/{ref}/formal-notice"): _PLAN,
     ("POST", "/execution/analysis"): _READ | {"legal_admin"},
     ("GET", "/execution/contracts/{ref}/analysis"): _READ | {"legal_admin"},
     ("GET", "/legal/texts"): _READ | {"legal_admin"},
     ("GET", "/legal/texts/{text_id}/articles/{article}"): _READ | {"legal_admin"},
     ("GET", "/legal/search"): _READ | {"legal_admin"},
     ("GET", "/dashboard/rassed"): _READ,
+    ("GET", "/dashboard/dalila"): frozenset({"dalila_admin", "afi_agent"}),
+    ("GET", "/dashboard/rassed/phase-two"): _READ,
     ("POST", "/assistant/briefing"): _READ,
     ("POST", "/voice/transcribe"): _READ,
     ("GET", "/watch/items"): frozenset({"legal_admin", "director_general", "procurement_officer"}),
@@ -279,6 +317,9 @@ LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("OPTIONS", "/dalila/widget/ask"): "public",
     ("POST", "/carte/chatbot"): "public",
     ("OPTIONS", "/carte/chatbot"): "public",
+    ("POST", "/voice/turns"): frozenset({"director_general"}),
+    ("POST", "/preparation"): _READ,
+    ("POST", "/preparation/checklist"): _PLAN,
 }
 LITERAL_ROLE_ROUTES = [
     key for key, rule in sorted(LITERAL_MATRIX.items()) if isinstance(rule, frozenset) and key[1] != "/admin/invitations"
@@ -287,7 +328,7 @@ LITERAL_ROLE_ROUTES = [
 
 def test_literal_matrix_equals_policy():
     assert set(ROLES) == _ALL_BUSINESS | {"super_admin"}
-    assert len(LITERAL_MATRIX) == len(POLICY) == 99 + 5 + 1 + 2  # main (#30, #198) + dalila widget (5) + voice push to talk (#61) + Dalila by voice (#34): 2
+    assert len(LITERAL_MATRIX) == len(POLICY)
     assert set(LITERAL_MATRIX) == set(POLICY)
     for key, expected in LITERAL_MATRIX.items():
         assert POLICY[key] == expected, key

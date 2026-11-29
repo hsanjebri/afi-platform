@@ -753,3 +753,46 @@ def test_done_when_derja_reply_spoken_by_tapra_with_azure_off(tmp_path, caplog):
     lines = [r.getMessage() for r in caplog.records if r.name == "modules.inference.metrics"]
     assert any("speak_cost" in line and "cost_tnd=0.034" in line and "balance_tnd=1.966" in line
                for line in lines)
+
+
+def test_openai_transcribe_and_speak_through_the_service_contract(tmp_path):
+    """The OpenAI adapter behind the real service: guards, egress record and meter, a fake server for the wire."""
+    from modules.inference.adapters.openai import OpenAIAdapter
+
+    audio_out = silent_wav()
+
+    def handler(request):
+        if request.path == "/v1/audio/transcriptions":
+            return Respond(200, [("Content-Type", "application/json")], json.dumps({"text": TRANSCRIPT}).encode())
+        if request.path == "/v1/audio/speech":
+            return Respond(200, [("Content-Type", "audio/wav")], audio_out)
+        return Respond(404)
+
+    models = [
+        {"id": "openai.stt", "provider": "openai", "name": "stt-name", "clearance": "internal",
+         "operations": ["transcribe"], "enabled": True},
+        {"id": "openai.tts", "provider": "openai", "name": "tts-name", "clearance": "internal",
+         "operations": ["speak"], "enabled": True},
+    ]
+    tasks = [
+        {"task": "voice.transcribe", "operation": "transcribe", "priority": "live", "model": "openai.stt"},
+        {"task": "voice.speak", "operation": "speak", "priority": "live", "model": "openai.tts"},
+    ]
+    guards = MemoryGuards()
+    with FakeHTTPServer(handler) as server:
+        http = GuardedHttpClient(is_local=lambda host, addresses: True)
+        openai = OpenAIAdapter(server.url + "/v1", http, SecretStr("sk-fake-test-key-0123456789"))
+        with speech_runtime(tmp_path, models=models, tasks=tasks, guards=guards,
+                            adapters={"openai": openai}) as world:
+            heard = transcribe(stt())
+            said = speak(SpeakRequest(task="voice.speak", text=SPOKEN, language="fr-FR", voice="alloy",
+                                      level="internal"))
+            rows = world.rows()
+    assert heard.text == TRANSCRIPT
+    assert said.audio == audio_out and said.mime_type == "audio/wav"
+    assert (said.usage.provider, said.usage.model, said.usage.fallback_used) == ("openai", "openai.tts", False)
+    assert [r.path for r in server.requests] == ["/v1/audio/transcriptions", "/v1/audio/speech"]
+    assert json.loads(server.requests[1].body)["voice"] == "alloy"
+    assert server.requests[0].headers["authorization"] == "Bearer sk-fake-test-key-0123456789"
+    assert {r.model for r in guards.records} == {"openai.stt", "openai.tts"}
+    assert [r.outcome for r in rows] == ["ok", "ok"]

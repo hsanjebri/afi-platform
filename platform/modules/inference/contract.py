@@ -14,7 +14,7 @@ cleared above it: confidential data never goes to an external model. Audio canno
 by the level its caller declares and the model's clearance (unlabelled audio is confidential and
 therefore blocked at every external engine). Guards runs on every call to a non-local destination
 (redaction, outbound scan, egress record); a call to a local destination is not scanned because nothing
-leaves AFI. Anthropic and OpenAI adapters are planned and off.
+leaves AFI. Anthropic and OpenAI adapters are present and disabled in the registry.
 """
 from collections.abc import Iterator
 from typing import Annotated, Literal

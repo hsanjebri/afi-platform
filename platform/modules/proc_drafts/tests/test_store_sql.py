@@ -16,7 +16,7 @@ from modules.proc_contracts import contract as contracts
 from modules.proc_drafts import service
 from modules.proc_drafts.adapters import sql
 from modules.proc_drafts.adapters.sql import SqlDraftStore
-from modules.proc_drafts.contract import DRAFT_KINDS, SCHEMA, Actor, DraftCalculation, DraftRejected
+from modules.proc_drafts.contract import DRAFT_KINDS, REQUIRED_FIELDS, SCHEMA, Actor, DraftCalculation, DraftRejected
 from modules.proc_drafts.tests.test_service import reminder_fields
 from modules.proc_rules import contract as rules
 
@@ -141,6 +141,13 @@ def test_kind_check_matches_draft_kinds(engine):
     assert _quoted_kinds(str(declared.sqltext)) == set(DRAFT_KINDS)
 
 
+def test_weekly_brief_kind_accepted_by_check(s):
+    fields = {name: None for name in REQUIRED_FIELDS["weekly_brief"]} | {"observations": ""}
+    draft = service.create_draft("weekly_brief", "weekly:2026-11-23:abc", "Note du lundi", fields, now=NOW, store=s)
+    assert draft.kind == "weekly_brief"
+    assert s.get(draft.id).kind == "weekly_brief"
+
+
 @pytest.mark.parametrize("kind", ["opening_checklist", "opening_minutes"])
 def test_opening_kinds_round_trip(kind, s, monkeypatch):
     lots = [contracts.TenderLot(id=f"7.{i}", n=7, lot_index=i, lot=f"Lot fictif {i}", reference="REF-FICTIVE-X",
@@ -159,3 +166,14 @@ def test_opening_kinds_round_trip(kind, s, monkeypatch):
     assert stored.fields["opening"] is None
     assert [lot["id"] for lot in stored.fields["lots"]] == ["7.1", "7.2"]
     assert all(lot["opening"] is None for lot in stored.fields["lots"])
+
+
+def test_preparation_kind_accepted_by_check_constraint(s, monkeypatch):
+    """The migrated database holds a preparation checklist: the memory store alone would not catch ck_drafts_kind."""
+    from modules.proc_drafts.tests.test_preparation_checklist import fields
+    monkeypatch.setattr(audit, "record", lambda event: event)
+    created = service.create_draft("preparation_checklist", "preparation:abc123", "Préparation : 50 ordinateurs",
+                                   fields(), created_by="u-officer", now=NOW, store=s)
+    stored = s.get(created.id)
+    assert stored == created and stored.kind == "preparation_checklist" and stored.fields["estimated_ttc"] == "153456.789"
+    assert [d.id for d in s.list(None, "preparation_checklist", None, 10)] == [created.id]

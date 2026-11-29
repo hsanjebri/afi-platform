@@ -12,7 +12,9 @@ import socket
 from collections.abc import Mapping
 
 from kernel.config import InferenceSettings, Settings
+from modules.inference.adapters.anthropic import AnthropicAdapter
 from modules.inference.adapters.http_client import GuardedHttpClient
+from modules.inference.adapters.openai import OpenAIAdapter
 from modules.inference.adapters.openai_compat import OpenAICompatAdapter
 from modules.inference.locality import addresses_are_local
 from modules.inference.meter import AsyncMeter, MemorySink
@@ -118,8 +120,10 @@ def _url(server) -> str | None:
 
 def build_runtime(registry_path, servers: Mapping[str, object], *, local_hosts: str = "", meter=None, cache=None,
                   resolver=None, budgets: Mapping[str, float] | None = None, api_key: str | None = FAKE_KEY,
-                  guards=None, guards_timeout_s: float | None = None) -> Runtime:
+                  guards=None, guards_timeout_s: float | None = None, real_adapters: bool = False) -> Runtime:
     """An isolated runtime: real adapters and client over `servers` (provider -> fake server or URL).
+    `servers` may name `lunaroute`, `ollama`, `anthropic` and `openai`. With `real_adapters` the runtime builds
+    its own adapters and client from the settings (the production path; `resolver` is then not used).
 
     The caller installs it with `use_runtime` and shuts it down with `shutdown`. With no `meter`, an
     `AsyncMeter` over a `MemorySink` (read through `runtime.meter._sink`) is used. `guards` defaults to the
@@ -128,19 +132,26 @@ def build_runtime(registry_path, servers: Mapping[str, object], *, local_hosts: 
     limits = {**BUDGETS, **(budgets or {})}
     timing = {f"{cls}_{name}": value for cls in ("live", "background") for name, value in limits.items()}
     lunaroute, ollama = _url(servers.get("lunaroute")), _url(servers.get("ollama"))
+    anthropic, openai = _url(servers.get("anthropic")), _url(servers.get("openai"))
     settings = Settings(_env_file=None, inference=InferenceSettings(
         _env_file=None, registry_file=registry_path, lunaroute_base_url=lunaroute, lunaroute_api_key=api_key,
-        ollama_base_url=ollama, local_hosts=local_hosts, allow_fake=False, meter="memory", cache_enabled=False,
+        ollama_base_url=ollama, anthropic_base_url=anthropic, anthropic_api_key=api_key,
+        openai_base_url=openai, openai_api_key=api_key, local_hosts=local_hosts, allow_fake=False, meter="memory", cache_enabled=False,
         **timing, **({} if guards_timeout_s is None else {"guards_timeout_s": guards_timeout_s})))
+    if meter is None:
+        meter = AsyncMeter(MemorySink(), flush_interval_s=0.05)
+    if real_adapters:
+        return _build_runtime(settings, cache=cache, meter=meter,
+                              guards=guards if guards is not None else MemoryGuards())
     names = settings.inference.local_host_names
     http = GuardedHttpClient(is_local=lambda host, addresses: addresses_are_local(host, addresses, names),
                              resolver=resolver or socket.getaddrinfo)
     adapters = {
         "lunaroute": OpenAICompatAdapter("lunaroute", lunaroute, http, api_key, require_key=True),
         "ollama": OpenAICompatAdapter("ollama", ollama, http, None, require_key=False),
+        "anthropic": AnthropicAdapter("anthropic", anthropic, http, api_key, require_key=True),
+        "openai": OpenAIAdapter(openai, http, api_key, require_key=True),
     }
-    if meter is None:
-        meter = AsyncMeter(MemorySink(), flush_interval_s=0.05)
     return _build_runtime(settings, adapters=adapters, cache=cache, meter=meter,
                           guards=guards if guards is not None else MemoryGuards())
 
@@ -151,6 +162,8 @@ def standard_models() -> list[dict]:
         http_model("lunaroute.chat2", name="luna-chat-2"),
         {"id": "lunaroute.embed", "provider": "lunaroute", "name": "luna-embed", "clearance": "internal",
          "operations": ["embed"], "dimensions": 4},
+        http_model("anthropic.chat", provider="anthropic", name="claude-chat", decide_mode="verbalized"),
+        http_model("openai.chat", provider="openai", name="openai-chat"),
         http_model("ollama.chat", provider="ollama", name="ollama-chat", clearance="confidential",
                    decide_mode="verbalized"),
         {"id": "ollama.embed", "provider": "ollama", "name": "ollama-embed", "clearance": "confidential",
@@ -173,6 +186,9 @@ def standard_tasks(primary: str = "lunaroute.chat") -> list[dict]:
         task("proc.pick_luna", "decide", primary),
         task("proc.emb_luna", "embed", "lunaroute.embed", priority="background"),
         task("proc.only_ollama", "generate", "ollama.chat"),
+        task("proc.only_anthropic", "generate", "anthropic.chat"),
+        task("proc.stream_anthropic", "stream", "anthropic.chat"),
+        task("proc.only_openai", "generate", "openai.chat"),
     ]
 
 

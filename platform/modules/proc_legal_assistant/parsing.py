@@ -50,6 +50,12 @@ _GLUED_UNIT = re.compile(r"^(?:k|dt|tnd|ttc|dinars?|mille)(?![a-z])")
 _MARK_AFTER = re.compile(r"^\s*(?:dt|tnd|dinars?|ttc|د\.ت|دينار|دنانير)(?!\w)")
 _MARK_BEFORE = re.compile(r"(?:^|\s)(?:dt|tnd|dinars?|ttc|د\.ت|دينار|دنانير)\s*:?\s*$")
 _YEAR = re.compile(r"(?:19|20)\d{2}")
+# a number directly followed by a counted noun is a quantity ("50 ordinateurs"), never the amount
+_COUNTED = "|".join(normalise(w) for w in (
+    r"ordinateurs?(?: portables?)?", r"portables?", "pcs?", r"postes?(?: de travail)?", r"laptops?", r"computers?",
+    r"imprimantes?", r"serveurs?", r"ecrans?", r"licences?", r"unites?", r"pieces?", r"exemplaires?", r"units?",
+    r"items?", "وحدة", "وحدات", "قطعة", "قطع", "حاسوبا?", "حواسيب", "كمبيوترات?", "كمبيوتر"))
+_QUANTITY_NOUN = re.compile(rf"^\s*(?:{_COUNTED})(?!\w)")
 
 # a word right after a number that scales it; Arabic forms are written as `normalise` leaves them
 _THOUSANDS = ("mille", "milliers?", "k", "thousands?", "alf", "alef", "alaf", "laf", "الف", "الاف")
@@ -134,6 +140,8 @@ def _amount(text: str, english_amounts: bool = False, unsure: bool = False) -> t
         is_marked = bool(scale or _MARK_AFTER.match(text[m.end():]) or _MARK_BEFORE.search(text[:m.start()]))
         if not is_marked and not m.group("tail") and _YEAR.fullmatch(m.group("int")):
             continue
+        if not is_marked and not m.group("tail") and _QUANTITY_NOUN.match(text[m.end():]):
+            continue  # a currency mark always wins; an unmarked count of things is a quantity
         (marked if is_marked else plain).append(_value(m, scale, english_amounts, unsure))
     candidates = marked or plain
     if not candidates:
@@ -142,6 +150,22 @@ def _amount(text: str, english_amounts: bool = False, unsure: bool = False) -> t
         return None, "amount_ambiguous"
     only = candidates[0]
     return (None, only) if isinstance(only, str) else (only, None)
+
+
+def read_amount(text: str, *, english: bool = False) -> tuple[Decimal | None, str | None]:
+    """The exact amount a free text states and the problem that stops us reading it, if any.
+
+    Reference digits (tender, lot, article) and counted quantities ("50 ordinateurs") are never amounts."""
+    parsed = parse(text, lambda _key: None, english_amounts=english, amounts_unsure=False)
+    return parsed.amount, parsed.amount_problem
+
+
+def read_quantity(text: str) -> int | None:
+    """The single counted number of a text ("50 ordinateurs", "٥٠ حاسوب"); None for none or several."""
+    plain = _ascii_digits(normalise(text))
+    counts = {int(m.group("int").replace(" ", "")) for m in _NUMBER.finditer(plain)
+              if not m.group("tail") and _QUANTITY_NOUN.match(plain[m.end():])}
+    return counts.pop() if len(counts) == 1 else None
 
 
 def _targets(tenders: list[TargetRef], lots: list[int]) -> list[TargetRef]:

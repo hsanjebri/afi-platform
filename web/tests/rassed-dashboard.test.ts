@@ -89,8 +89,8 @@ describe("headingValues", () => {
     expect(String(headingValues(dated, "fr", tStep).someDate)).toMatch(/^1 /);
   });
 
-  it("lists the 19 heading keys", () => {
-    expect(HEADING_KEYS).toHaveLength(19);
-    expect(new Set(HEADING_KEYS).size).toBe(19);
+  it("lists the 29 heading keys", () => {
+    expect(HEADING_KEYS).toHaveLength(29);
+    expect(new Set(HEADING_KEYS).size).toBe(29);
   });
 });

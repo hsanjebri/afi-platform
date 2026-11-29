@@ -39,6 +39,9 @@ class Repository(Protocol):
     def seed_super_admin(self, record: UserRecord) -> bool:
         """Atomic: False if any user holds super_admin; AccountConflict if the e-mail is held; else insert, True."""
 
+    def has_super_admin(self) -> bool:
+        """Read only: True if any user holds super_admin, by the same rule as seed_super_admin (whatever the e-mail or active flag)."""
+
     def add_invitation(self, record: InvitationRecord) -> None: ...
 
     def redeem_invitation(

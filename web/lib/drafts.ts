@@ -10,6 +10,9 @@ export const DRAFT_KINDS = [
   "opening_checklist",
   "opening_minutes",
   "dg_synthesis",
+  "preparation_checklist",
+  "weekly_brief",
+  "formal_notice",
 ] as const;
 export type DraftKind = (typeof DRAFT_KINDS)[number];
 export const DRAFT_STATUSES = ["pending", "validated", "discarded"] as const;
@@ -24,6 +27,9 @@ export const EDITABLE_FIELDS: Record<DraftKind, readonly string[]> = {
   opening_checklist: ["observations"],
   opening_minutes: ["observations"],
   dg_synthesis: ["observations"],
+  preparation_checklist: ["observations"],
+  weekly_brief: ["observations"],
+  formal_notice: ["recipient", "supplier", "subject", "extra_paragraph"],
 };
 
 export const MAX_TEXT_LENGTH = 2000;

@@ -95,9 +95,13 @@ def _string_list(value, name: str, *, allow_empty: bool) -> list[str]:
 
 
 def load_vocabulary(path: Path) -> Vocabulary:
-    """Read the vocabulary file. The whole file is refused (ValueError naming the problem) on any error."""
+    """Read the vocabulary file. The whole file is refused (ValueError naming the problem) on any error.
+
+    At most `MAX_FILE_BYTES + 1` bytes are requested from one descriptor: a file that grew after `stat`, or whose
+    metadata lies, is still refused. A valid file of exactly `MAX_FILE_BYTES` is accepted."""
     try:
-        raw_bytes = Path(path).read_bytes()
+        with open(path, "rb") as stream:
+            raw_bytes = stream.read(MAX_FILE_BYTES + 1)
     except OSError:
         raise _refuse("file unreadable") from None
     if len(raw_bytes) > MAX_FILE_BYTES:

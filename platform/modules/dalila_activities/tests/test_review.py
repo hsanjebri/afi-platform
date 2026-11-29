@@ -633,3 +633,62 @@ def test_confirm_reports_the_first_refusal_in_the_documented_order(env, causes, 
     with pytest.raises(ReviewRefused) as excinfo:
         review.confirm_zone(env.store, env.directory, env.vocab, env.zone, fingerprint, ALICE)
     assert _reason(excinfo) == expected
+
+
+# ---------------------------------------------------------------- vocabulary re-read during confirmation
+
+def _provider(*vocabs):
+    queue = list(vocabs)
+
+    def provide():
+        return queue.pop(0) if len(queue) > 1 else queue[0]
+    return provide
+
+
+def _abandoned_entries(e):
+    return [x for x in audit.list_events(f"zone:{e.zone}", module="dalila_activities")
+            if x.action == ACTION_CONFIRMATION_ABANDONED]
+
+
+def test_confirmation_rechecks_vocabulary_before_begin(env):
+    expected = _table(env).pending_fingerprint
+    moved = env.vocab.model_copy(update={"fingerprint": "moved"})
+    with pytest.raises(ReviewRefused) as excinfo:
+        review.confirm_zone(env.store, env.directory, env.vocab, env.zone, expected, ALICE,
+                            current_vocabulary=_provider(moved))
+    assert _reason(excinfo) == "table_changed"
+    assert env.store.active_confirmation(env.zone) is None
+    assert env.store.get_confirmation(1) is None  # no attempt was even recorded
+    assert ACTION_ZONE_CONFIRMED not in _actions(env)
+
+
+def test_confirmation_rechecks_vocabulary_before_activation(env):
+    expected = _table(env).pending_fingerprint
+    moved = env.vocab.model_copy(update={"fingerprint": "moved"})
+    with pytest.raises(ReviewRefused) as excinfo:
+        review.confirm_zone(env.store, env.directory, env.vocab, env.zone, expected, ALICE,
+                            current_vocabulary=_provider(env.vocab, moved))
+    assert _reason(excinfo) == "superseded"
+    assert env.store.active_confirmation(env.zone) is None
+    [abandoned] = _abandoned_entries(env)
+    assert abandoned.actor == "alice"
+    assert _actions(env).count(ACTION_CONFIRMATION_ABANDONED) == 1
+
+
+def test_invalid_vocabulary_before_activation_abandons_attempt(env):
+    expected = _table(env).pending_fingerprint
+    calls = {"count": 0}
+
+    def provider():
+        calls["count"] += 1
+        if calls["count"] == 1:
+            return env.vocab
+        raise ValueError("vocabulary refused: invalid YAML")
+
+    with pytest.raises(ReviewRefused) as excinfo:
+        review.confirm_zone(env.store, env.directory, env.vocab, env.zone, expected, ALICE,
+                            current_vocabulary=provider)
+    assert _reason(excinfo) == "superseded"
+    assert env.store.active_confirmation(env.zone) is None
+    [abandoned] = _abandoned_entries(env)
+    assert abandoned.actor == "alice"
