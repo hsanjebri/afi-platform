@@ -270,7 +270,7 @@ def converse(request: ConverseRequest) -> ConverseReply:
         state, reply = DialogueState(language=state.language, script=state.script), _unavailable(state,
                                                                                                conversation_id)
     memory.save(request.device_id, reply.conversation_id, state)
-    insight_events.publish_turn(before, state, reply)  # after the save: a publishing failure cannot lose the state
+    insight_events.publish_turn(before, state, reply, request.channel)  # after the save: a publishing failure cannot lose the state
     analysis_runner.submit_turn_analysis(request.text, reply.conversation_id)   # background, never awaited
     log.info("turn step=%s outcome=%s cards=%s model=%s", reply.step, reply.outcome, len(reply.ranked),
              reply.model_written)

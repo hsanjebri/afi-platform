@@ -11,7 +11,7 @@ from modules.dalila_tools.contract import DataChanged, DataNotImported
 from modules.identity.contract import has_any_role
 from modules.insights import contract
 from modules.insights.contract import (
-    RISK_READERS, DalilaDashboard, DashboardFilters, InsightsUnavailable, PhaseTwoCharts, RassedDashboard,
+    RISK_READERS, DalilaDashboard, DalilaPhaseTwoPayload, DashboardFilters, InsightsUnavailable, PhaseTwoCharts, RassedDashboard,
 )
 
 router = APIRouter(tags=["insights"])
@@ -73,3 +73,17 @@ def get_rassed_phase_two(
         return contract.rassed_phase_two(filters, include_risk=has_any_role(user, RISK_READERS))
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
+
+
+@router.get("/dashboard/dalila/phase-two", response_model=DalilaPhaseTwoPayload)
+def get_dalila_phase_two(
+    day_from: date | None = Query(None), day_to: date | None = Query(None),
+) -> DalilaPhaseTwoPayload:
+    """Journey, language, channel and incentive views over released cells; same default window as phase 1."""
+    try:
+        day_from, day_to = contract.resolve_dalila_window(day_from, day_to)
+        return contract.dalila_phase_two(day_from, day_to)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    except InsightsUnavailable:
+        raise HTTPException(503, {"reason": "summaries_unavailable"}) from None

@@ -215,6 +215,13 @@ MILESTONE_LABEL = {
     "j60": "J60 (point de contrôle)", "j90": "J90 (point de contrôle)", "j120_minus_45": "J120 − 45 (point de contrôle)",
     "j120": "J120 (fin de validité des offres)",
     "control_commission_opinion": "avis de la commission de contrôle (art. 72)",
+    "works_statement_acceptance": "acceptation du décompte provisoire (art. 101)",
+    "supplies_services_acceptance": "réception des fournitures ou services livrés (art. 101)",
+    "payment_refusal_notice": "notification d'un refus de paiement (art. 102)",
+    "payment_order": "ordonnancement du paiement (art. 103)",
+    "payment_by_accountant": "paiement par le comptable public (art. 103)",
+    "final_settlement_submission": "établissement du décompte définitif (art. 104)",
+    "final_settlement_review": "examen du décompte définitif par la commission (art. 104)",
 }
 RULE_KIND_LABEL = {"legal": "légal", "contractual": "contractuel", "internal": "interne",
                    "recommendation": "recommandation"}
@@ -235,7 +242,7 @@ def reminder_from_alert(alert_id: int, *, created_by: str = "system", store: Dra
         "due": alert.due.isoformat(),
         "days_left": alert.days_left,
         "level_label": LEVEL_LABEL[alert.level],
-        "rule_kind": RULE_KIND_LABEL[alert.kind],
+        "rule_kind": RULE_KIND_LABEL[alert.kind] + (", à confirmer" if alert.rule_status == "to_confirm" else ""),
         "source": alert.source,
         "legal_reference": None if legal is None else f"art. {legal.article}, {legal.version}",
         "recipient": "Service des marchés",

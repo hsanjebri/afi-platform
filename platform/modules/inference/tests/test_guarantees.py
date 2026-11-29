@@ -1,5 +1,6 @@
 """End-to-end guarantees over real local sockets: the contract functions, the real adapters and HTTP
 client, fake servers on 127.0.0.1. Needs neither PostgreSQL nor Redis. Fake values only."""
+import json
 import logging
 import threading
 import time
@@ -493,6 +494,44 @@ def test_stream_over_http_with_fallback_before_first_chunk(world):
     with use_runtime(rt):
         chunks = list(stream(gen("proc.stream")))
     assert chunks[-1].usage.fallback_used is False and chunks[-1].usage.model == "lunaroute.chat"
+
+
+TEXTLESS_STREAMS = (
+    '{"choices": []}',
+    '{"choices": [{"delta": {"reasoning_content": "x"}}]}',
+    '{"choices": [{"delta": {"content": ""}}]}',
+    '{"choices": [{"delta": {"role": "assistant"}}]}',
+)
+
+
+@pytest.mark.parametrize("event", TEXTLESS_STREAMS)
+def test_textless_stream_falls_back_to_the_next_model(world, event):
+    luna = world.server(Sse(events=(event,)))
+    olla = world.server()
+    rt = world.runtime({"lunaroute": luna, "ollama": olla})
+    with use_runtime(rt):
+        chunks = list(stream(gen("proc.stream")))
+    assert "".join(c.text for c in chunks) == "hello world"
+    assert chunks[-1].done and chunks[-1].usage.model == "ollama.chat"
+    assert chunks[-1].usage.fallback_used is True
+    assert luna.request_count() == 1 and olla.request_count() == 1
+    assert [(r.outcome, r.model, r.error_kind) for r in world.rows(rt)] == [
+        ("failed", "lunaroute.chat", "invalid_response"), ("ok", "ollama.chat", None)]
+
+
+def test_empty_chat_reply_falls_back(world):
+    empty = {"choices": [{"message": {"role": "assistant", "content": ""}}]}
+    luna = world.server(Respond(headers=(("Content-Type", "application/json"),),
+                                body=json.dumps(empty).encode()))
+    olla = world.server()
+    rt = world.runtime({"lunaroute": luna, "ollama": olla})
+    with use_runtime(rt):
+        result = generate(gen("proc.gen"))
+    assert result.text == "ok-reply"
+    assert result.usage.model == "ollama.chat" and result.usage.fallback_used is True
+    assert luna.request_count() == 1 and olla.request_count() == 1
+    assert [(r.outcome, r.model, r.error_kind) for r in world.rows(rt)] == [
+        ("failed", "lunaroute.chat", "invalid_response"), ("ok", "ollama.chat", None)]
 
 
 # -- G9 ---------------------------------------------------------------------------------------------

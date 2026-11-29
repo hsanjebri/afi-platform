@@ -60,7 +60,7 @@ describe("message catalogues", () => {
   });
 
   it("every sign-in error code has a message", () => {
-    for (const code of ["invalid", "unavailable"])
+    for (const code of ["invalid", "unavailable", "codeInvalid", "challengeExpired", "authenticatorUnavailable"])
       for (const messages of Object.values(catalogues)) expect(messages.has(`signIn.${code}`)).toBe(true);
   });
 });
@@ -73,5 +73,24 @@ describe("roles", () => {
     expect(literal, "Role = Literal[...] not found in contract.py").not.toBeNull();
     const roles = [...literal![1].matchAll(/"([a-z_]+)"/g)].map((m) => m[1]);
     expect([...ROLES]).toEqual(roles);
+  });
+});
+
+describe("sign-in outcomes and invitation errors", () => {
+  it("every SignInOutcome of identity's contract has an admin label in both languages", () => {
+    const path = fileURLToPath(new URL("../../platform/modules/identity/contract.py", import.meta.url));
+    const source = readFileSync(path, "utf8");
+    const literal = /SignInOutcome = Literal\[([^\]]*)\]/.exec(source);
+    expect(literal, "SignInOutcome = Literal[...] not found in contract.py").not.toBeNull();
+    const outcomes = [...literal![1].matchAll(/"([a-z_]+)"/g)].map((m) => m[1]);
+    expect(outcomes.length).toBeGreaterThan(0);
+    for (const messages of Object.values(catalogues))
+      for (const outcome of outcomes) expect(messages.has(`admin.outcomes.${outcome}`), outcome).toBe(true);
+  });
+
+  it("every invitation error code has a message", () => {
+    const codes = ["missingToken", "expired", "mismatch", "invalidInput", "exists", "unavailable"];
+    for (const messages of Object.values(catalogues))
+      for (const code of codes) expect(messages.has(`invitation.${code}`), code).toBe(true);
   });
 });

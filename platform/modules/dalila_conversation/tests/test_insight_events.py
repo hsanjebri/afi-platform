@@ -18,7 +18,7 @@ from modules.identity.contract import SessionRef, SessionRefKeyMissing
 FP = "abcd1234"  # fake key fingerprint
 SENTINEL = "SENTINEL-TEXT-7731"
 SESSION_KEYS = {"session_ref", "session_key_fp", "actor_kind"}
-TURN_KEYS = {"step", "outcome", "language"} | SESSION_KEYS
+TURN_KEYS = {"step", "outcome", "language", "channel"} | SESSION_KEYS
 SEARCH_KEYS = {"governorate_id", "zone_code", "area_band", "outcome", "candidates"} | SESSION_KEYS
 CONVERSATION = "c" * 32
 OTHER_CONVERSATION = "d" * 32

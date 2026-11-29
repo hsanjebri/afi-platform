@@ -8,7 +8,7 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from modules.proc_contracts.contract import (
     ENTRY_TRIGGERS, NOTE_MAX, OPTIONAL_PHASES, PHASES, Acceptance, Amendment, BidReceived, CommitteeSessionEntry,
-    ContractRecord, ContractStage, EntryRejected, GuaranteeLodged, GuaranteeReleased, PaymentStatement, Phase,
+    ContractRecord, ContractStage, EntryRejected, ExecutionEvent, GuaranteeLodged, GuaranteeReleased, PaymentStatement, Phase,
     PhaseStatus, PlanLine, RecordEntry, RecordedEntry, RecordedEvent, ServiceOrder, TenderLot,
 )
 
@@ -18,10 +18,21 @@ ZERO = Decimal("0.000")
 PHASE_OF: dict[str, Phase] = {
     "bid": "bids", "committee_session": "committee_sessions", "service_order": "service_orders",
     "payment_statement": "payment_statements", "amendment": "amendments", "acceptance": "acceptances",
-    "guarantee": "guarantees", "guarantee_release": "guarantees",
+    "guarantee": "guarantees", "guarantee_release": "guarantees", "execution_event": "payment_statements",
 }
 # a lot that did not succeed has no execution: bids, sessions and bid guarantees stay recordable
-EXECUTION_KINDS = frozenset({"service_order", "payment_statement", "amendment", "acceptance"})
+EXECUTION_KINDS = frozenset({"service_order", "payment_statement", "amendment", "acceptance", "execution_event"})
+# event -> (kinds of the entry it concerns: None when it must have none)
+_STATEMENTS = (("payment_statement", "interim"), ("payment_statement", "final"))
+EVENT_TARGETS: dict[str, tuple[tuple[str, str], ...] | None] = {
+    "delivery": None, "statement_accepted": _STATEMENTS,
+    "payment_refused": _STATEMENTS + (("acceptance", "provisional"), ("acceptance", "final")),
+    "file_regularized": _STATEMENTS, "payment_ordered": _STATEMENTS, "payment_order_received": _STATEMENTS,
+    "payment_made": _STATEMENTS, "settlement_received": None, "settlement_reviewed": None,
+}
+# one logical answer per statement (checked on the resolved root); the last two are one per lot
+ONCE_PER_STATEMENT = frozenset({"statement_accepted", "payment_ordered", "payment_order_received", "payment_made"})
+ONCE_PER_LOT = frozenset({"settlement_received", "settlement_reviewed"})
 LASTING_GUARANTEES = frozenset({"performance", "retention"})    # held until the final acceptance
 # last phase a lot must have covered once it reached a stage (D6); a stage before planning requires none
 REQUIRED_THROUGH: dict[ContractStage, Phase | None] = {
@@ -47,10 +58,14 @@ def subkind_of(entry: RecordEntry) -> str | None:
         return entry.acceptance
     if isinstance(entry, GuaranteeLodged):
         return entry.guarantee
+    if isinstance(entry, ExecutionEvent):
+        return entry.event
     return None
 
 
 def phase_of(entry: RecordEntry) -> Phase:
+    if isinstance(entry, ExecutionEvent) and entry.event == "delivery":
+        return "acceptances"
     return PHASE_OF[entry.kind]
 
 
@@ -101,6 +116,17 @@ def superseded_ids(entries: list[RecordedEntry]) -> dict[int, int]:
         if rec.entry.correction and rec.entry.corrects is not None and rec.id is not None:
             out[rec.entry.corrects] = rec.id
     return out
+
+
+def resolve_entry_id(entries: list[RecordedEntry], entry_id: int) -> int:
+    """The id of the current entry that replaced `entry_id`, following every correction; `entry_id` itself
+    when it is current or unknown."""
+    gone = superseded_ids(entries)
+    seen = {entry_id}
+    while entry_id in gone and gone[entry_id] not in seen:
+        entry_id = gone[entry_id]
+        seen.add(entry_id)
+    return entry_id
 
 
 def current_entries(entries: list[RecordedEntry]) -> list[RecordedEntry]:
@@ -176,6 +202,8 @@ def apply_entry(lot: TenderLot, entry: RecordEntry, existing: list[RecordedEntry
     _check_single_occurrence(entry, others)
     if isinstance(entry, GuaranteeReleased):
         _check_release(entry, others)
+    if isinstance(entry, ExecutionEvent):
+        _check_event(entry, others, existing)
     if isinstance(entry, Amendment):
         original = original_amount(lot)
         if original is not None and quantise(original + amount_delta_sum(others) + entry.amount_delta) <= 0:
@@ -215,6 +243,33 @@ def _check_release(entry: GuaranteeReleased, others: list[RecordedEntry]) -> Non
         raise EntryRejected(f"la caution {entry.of_entry} a déjà une mainlevée enregistrée")
 
 
+def _check_event(entry: ExecutionEvent, others: list[RecordedEntry], existing: list[RecordedEntry]) -> None:
+    """An event points at a current statement (or acceptance) of this lot when it needs one, and a chain step
+    happens once per statement: the root is followed through corrections, so a correction opens no second chain."""
+    allowed = EVENT_TARGETS[entry.event]
+    if allowed is None:
+        if entry.of_entry is not None:
+            raise EntryRejected(f"l'événement {entry.event} ne vise aucune entrée : of_entry doit rester vide")
+    else:
+        if entry.of_entry is None:
+            raise EntryRejected(f"l'événement {entry.event} doit viser un décompte ou une réception (of_entry)")
+        target = next((r for r in others if r.id == entry.of_entry), None)
+        if target is None:
+            raise EntryRejected("of_entry doit être une entrée courante de ce lot : introuvable, corrigée ou "
+                                "d'un autre lot")
+        if (target.entry.kind, subkind_of(target.entry)) not in allowed:
+            raise EntryRejected(f"l'événement {entry.event} ne peut pas viser ce genre d'entrée")
+    if entry.event in ONCE_PER_LOT:
+        if any(r.entry.event == entry.event for r in _of(others, ExecutionEvent)):
+            raise EntryRejected(f"l'événement {entry.event} est déjà enregistré : corriger l'entrée existante")
+    elif entry.event in ONCE_PER_STATEMENT:
+        root = entry.of_entry
+        if any(r.entry.event == entry.event and r.entry.of_entry is not None
+               and resolve_entry_id(existing, r.entry.of_entry) == root for r in _of(others, ExecutionEvent)):
+            raise EntryRejected(f"l'événement {entry.event} est déjà enregistré pour ce décompte : corriger "
+                                "l'entrée existante")
+
+
 # ---- flags (an entry out of the usual order is kept and labelled, never blocked) ----------------
 def entry_flags(lot: TenderLot, entry: RecordEntry, others: list[RecordedEntry]) -> list[str]:
     flags: list[str] = []
@@ -239,6 +294,10 @@ def entry_flags(lot: TenderLot, entry: RecordEntry, others: list[RecordedEntry])
             final = next((r for r in _of(others, Acceptance) if r.entry.acceptance == "final"), None)
             if final is None or entry.on < final.entry.on:
                 flags.append("guarantee_released_before_final_acceptance")
+    if isinstance(entry, ExecutionEvent) and entry.of_entry is not None:
+        target = next((r for r in others if r.id == entry.of_entry), None)
+        if target is not None and entry.on < target.entry.on:
+            flags.append("event_before_its_entry")
     if isinstance(entry, ServiceOrder) and entry.order == "resume":
         stopped = False
         for r in sorted(_of(others, ServiceOrder), key=lambda r: (r.entry.on, r.id or 0)):
@@ -294,6 +353,8 @@ def build_record(lot: TenderLot, all_entries: list[RecordedEntry], lifecycle: li
 
     by_phase: dict[str, int] = {}
     for r in current:
+        if r.entry.kind == "execution_event":       # an event never covers a phase on its own
+            continue
         by_phase[r.phase] = by_phase.get(r.phase, 0) + 1
     signed_by_person = any(e.step == "signature_date" for e in lifecycle)
     phases: list[PhaseStatus] = []
@@ -324,9 +385,11 @@ def build_record(lot: TenderLot, all_entries: list[RecordedEntry], lifecycle: li
         flags.append("lot_changed_since_recording:" + ",".join(moved))
     if any(r.entry.label == "simulé" for r in entries):
         flags.append("simulated_entries")
+    from modules.proc_contracts.execution_deadlines import execution_deadlines   # it imports this module
     return ContractRecord(
         lot_id=lot.id, n=lot.n, plan_line=plan_line, stage=stage, phases=phases, missing_phases=missing,
         timeline=current, lifecycle=sorted(lifecycle, key=lambda e: (e.on, e.id or 0)),
         original_amount=original, current_amount=amount_now, total_paid=paid, contract_days=lot.contract_days,
         current_days=current_days(lot, current), outstanding_guarantees=outstanding_guarantees(current),
-        flags=flags, simulated="simulated_entries" in flags)
+        flags=flags, simulated="simulated_entries" in flags,
+        deadlines=execution_deadlines(lot, entries, as_of))
