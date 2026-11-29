@@ -97,6 +97,30 @@ Le noyau garde en mémoire les derniers appels de contrat, champs bornés seulem
 
 Ces chiffres sont calculés par le code, jamais par un modèle.
 
+### Pages d'administration par module (#22)
+
+Le module `admin_console` expose trois routes, réservées au rôle `super_admin` (aucune donnée métier, seulement
+des mesures d'appels) :
+
+- `GET /admin/modules` : tous les modules du registre (`modules/admin_console/registry.py`, comparé au disque
+  par un test), avec appels, erreurs, p95, niveau de log et statut. Un module sans appel est `unknown`, jamais
+  `healthy`. Tri : `failing`, `degraded`, `unknown`, `healthy`, puis nom.
+- `GET /admin/modules/{module}?limit=` : la ligne du module et ses derniers appels (`limit` de 1 à 200 ;
+  422 hors bornes, 404 si le module est inconnu). Seuls les champs bornés sont montrés : jamais d'arguments,
+  de résultats ni de texte d'exception.
+- `PUT /admin/modules/{module}/log-level` (corps `{"level"}`) : DEBUG, INFO, WARNING ou ERROR ; 422 sinon.
+
+**Critère « en panne »** (calculé par le code) : `failing` si `calls >= 5` et `errors / calls >= 0,5` ;
+`unknown` si `calls == 0` ; sinon `degraded` dès une erreur, `healthy` sans erreur. Moins de 5 appels ne
+donnent donc jamais `failing`. Un résultat `cancelled` n'est pas une erreur.
+
+**Niveau de log à chaud** : `kernel.telemetry.set_module_log_level` fixe `modules.<m>` et `afi.<m>` et mémorise
+l'override ; `configure_logging` le réapplique, donc `configure_telemetry` ne l'écrase pas. Le changement est une
+action humaine explicite ; il est consigné par un log structuré (module, niveau), sans entrée d'audit : à décider.
+
+**Portée** : les chiffres sont ceux du **processus API seulement** (réponse `scope = "api_process"`, affichée à
+l'écran). Le worker et la voix ne sont pas couverts, et un redémarrage remet les compteurs à zéro.
+
 ## Espaces de noms des journaux
 
 Les journaux de la plateforme sont ceux dont le premier segment est `modules`, `kernel`, `app` ou `afi` : leur
