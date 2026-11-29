@@ -535,6 +535,7 @@
       "no_offer_amount": "montant d’offre absent",
       "no_confirmed_estimate": "estimation non confirmée par une personne",
       "estimate_shared": "estimation partagée par plusieurs marchés",
+      "estimate_not_per_lot": "estimation non ventilée par lot",
       "lot_unsuccessful": "lot infructueux",
       "no_planned_month": "mois prévu absent",
       "rule_invalid": "règle invalide dans le catalogue",
@@ -546,6 +547,7 @@
       "category_from_title": "catégorie déduite du titre",
       "estimate_basis_to_confirm": "estimation : base TTC à confirmer",
       "amount_basis_to_confirm": "montant : base TTC à confirmer",
+      "offer_count_to_confirm": "nombre d’offres à confirmer",
       "unknown": "à vérifier"
     },
     "coverage": {
