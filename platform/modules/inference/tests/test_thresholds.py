@@ -129,3 +129,8 @@ def test_decision_from_another_model_is_not_covered(harness):  # noqa: F811
     with use_runtime(rt):
         assert contract.applicable_threshold(probe_request(), _decision(0.9, model="fake.a")) is not None
         assert contract.applicable_threshold(probe_request(), _decision(0.9, model="fake.b")) is None
+
+
+def test_unknown_task_is_not_applicable(harness):  # noqa: F811
+    with use_runtime(harness.build()):
+        assert contract.applicable_threshold(probe_request(task="proc.ghost")) is None

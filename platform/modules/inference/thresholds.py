@@ -12,7 +12,7 @@ levels change. The deadline is not part of it.
 import hashlib
 import json
 
-from modules.inference.contract import DecideRequest, Decision, DecisionThreshold
+from modules.inference.contract import DecideRequest, Decision, DecisionThreshold, UnknownTask
 from modules.inference.runtime import runtime
 
 
@@ -35,7 +35,10 @@ def applicable_threshold(request: DecideRequest, decision: Decision | None = Non
     fingerprint equals the current one, and, when `decision` is given, the decision was served by the model
     the threshold was measured on (a fallback answer was never measured)."""
     rt = runtime()
-    stored = rt.registry.threshold(request.task)
+    try:
+        stored = rt.registry.threshold(request.task)
+    except UnknownTask:
+        return None  # no such task: nothing was measured, the consumer keeps its constant
     if stored is None or stored.basis != "measured":
         return None
     if stored.model_fingerprint != rt.registry.model_fingerprint(stored.model):
