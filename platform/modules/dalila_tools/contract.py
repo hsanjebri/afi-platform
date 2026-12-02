@@ -168,6 +168,8 @@ def zone_lots(*, zone_code: int) -> ZoneLots:
 def lot_detail(*, lot_id: int) -> LotDetail:
     """One lot on the map: its sheet and the recorded distances of its zone (never measured from the lot)."""
     return map_views.lot_detail(lot_id)
+
+
 def incentive_sectors() -> tuple[str, ...]:
     """Sector slugs of the catalogue, in file order (a copy). The agent maps the promoter's words to one of these
     slugs when it prepares the project profile; a sector outside this list is answered as undetermined."""
@@ -175,8 +177,9 @@ def incentive_sectors() -> tuple[str, ...]:
 
 
 def incentive_sector_options() -> tuple[SectorOption, ...]:
-    """The sectors of the catalogue with their French and Arabic labels, in file order. Empty until the list is
-    written (#287); the conversation offers a sector step only when this is not empty."""
+    """The sectors of the catalogue with their French and Arabic labels, in file order (a copy). Empty until the list
+    is written (#287); the conversation offers a sector step only when this is not empty, and screens read their
+    buttons from here: labels are never duplicated in a message file."""
     cat = catalogue.current()[0]
     return tuple(SectorOption(slug=slug, label_fr=cat.sector_labels[slug].fr, label_ar=cat.sector_labels[slug].ar)
                  for slug in cat.sectors)

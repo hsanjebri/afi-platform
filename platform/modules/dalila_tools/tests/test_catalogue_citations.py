@@ -13,7 +13,7 @@ from modules.dalila_tools.catalogue import (
     verify_citations,
 )
 from modules.dalila_tools.models import ConfigError
-from modules.dalila_tools.tests.catalogue_helpers import citation, entry, load, texts
+from modules.dalila_tools.tests.catalogue_helpers import citation, entry, load, sector, texts
 
 
 def _problems(tmp_path: Path, entries: list[dict], **kwargs):
@@ -125,3 +125,31 @@ def test_shipped_catalogue_citations_resolve():
 
 def test_shipped_texts_are_not_fictitious():
     assert all(not source.fictitious for source in load_texts(DEFAULT_TEXTS_DIR))
+
+
+# ---- the sector vocabulary carries a cited source too ------------------------------------------------------------
+
+def _with_sector(tmp_path: Path, **over):
+    return load(tmp_path, [], sectors=["textile"], sector_labels={"textile": sector("textile", **over)})
+
+
+def test_sector_citation_resolving_accepted(tmp_path):
+    cat, _ = _with_sector(tmp_path)
+    assert verify_citations(cat, texts(tmp_path), allow_fictitious=True) == []
+
+
+def test_verify_citations_covers_sector_labels(tmp_path):
+    cat, _ = _with_sector(tmp_path, citation=citation(article="Art. 99"))
+    problems = verify_citations(cat, texts(tmp_path), allow_fictitious=True)
+    assert [(p.entry_id, p.reason) for p in problems] == [("sector:textile", "article_not_found")]
+
+
+def test_sector_citation_unresolved_refused_at_load(tmp_path, monkeypatch):
+    _with_sector(tmp_path, citation=citation(text_id="fictif-inconnu"))
+    monkeypatch.setattr(catalogue, "DEFAULT_PATH", tmp_path / "catalogue.yaml")
+    monkeypatch.setattr(catalogue, "DEFAULT_TEXTS_DIR", texts(tmp_path))
+    monkeypatch.setattr(catalogue, "_loaded", None)
+    with pytest.raises(ConfigError) as err:
+        catalogue.current()
+    assert "citation does not resolve: sector:textile:text_not_found" in str(err.value)
+    assert "zorbilon" not in str(err.value)

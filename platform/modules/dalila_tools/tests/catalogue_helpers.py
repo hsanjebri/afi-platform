@@ -35,6 +35,13 @@ def entry(entry_id="e1", **over) -> dict:
     return item
 
 
+def sector(slug="textile", **over) -> dict:
+    """The `sector_labels` value of one slug, citing the invented decree of the proc_legal fixtures."""
+    item = {"fr": f"Secteur {slug}", "ar": "قطاع وهمي", "label": "legal", "citation": citation()}
+    item.update(over)
+    return item
+
+
 def write_catalogue(tmp_path: Path, entries: list[dict], status="to_confirm", **top) -> Path:
     path = tmp_path / "catalogue.yaml"
     if top.get("sectors") and "sector_labels" not in top:

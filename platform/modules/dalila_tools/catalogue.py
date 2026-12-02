@@ -21,8 +21,8 @@ from modules.dalila_data.contract import Zone
 from modules.dalila_tools import provenance, service
 from modules.dalila_tools.models import (
     CatalogueEntry, CatalogueRef, CatalogueResult, Citation, CitationProblem, CitationProblemReason, Condition,
-    ConditionCheck, ConditionOutcome, ConfigError, ConfigRef, EntryEvaluation, ProjectProfileInput, SubjectNotFound,
-    _Model,
+    ConditionCheck, ConditionOutcome, ConfigError, ConfigRef, EntryEvaluation, ProjectProfileInput, RuleKind,
+    SubjectNotFound, _Model,
 )
 from modules.proc_legal.contract import LegalSource, TEXT_ID_PATTERN, load_source_file, normalize_article_key
 
@@ -100,6 +100,10 @@ def _normalise(condition: Condition) -> Condition:
 class SectorLabels(_Model):
     fr: str
     ar: str
+    # The slug and both labels are read from a written source: when the catalogue quotes it, the kind of the cited
+    # rule and the citation travel with the label and are resolved against `config/texts/` like an entry's citation.
+    label: RuleKind | None = None
+    citation: Citation | None = None
 
     @field_validator("fr", "ar")
     @classmethod
@@ -108,6 +112,12 @@ class SectorLabels(_Model):
         if not 1 <= len(value) <= _LABEL_MAX:
             raise ValueError(f"a sector label is 1 to {_LABEL_MAX} characters once stripped")
         return value
+
+    @model_validator(mode="after")
+    def _citation_carries_its_label(self):
+        if (self.citation is None) != (self.label is None):
+            raise ValueError("sector_labels: a citation and the label of the cited rule go together")
+        return self
 
 
 class Catalogue(_Model):
@@ -250,7 +260,7 @@ def _fold(text: str) -> str:
     return " ".join(unicodedata.normalize("NFC", text).split())
 
 
-def _problem(entry: CatalogueEntry, cite: Citation, texts: list[LegalSource],
+def _problem(entry: CatalogueEntry | SectorLabels, cite: Citation, texts: list[LegalSource],
              allow_fictitious: bool) -> CitationProblemReason | None:
     if entry.label in _LABELS_WITHOUT_REPO_FORMAT:
         return "no_repo_format_for_label"
@@ -278,7 +288,8 @@ def verify_citations(catalogue: Catalogue, texts_dir: Path | str = DEFAULT_TEXTS
                      allow_fictitious: bool = False) -> list[CitationProblem]:
     """Resolve every non-inactive entry that carries a citation against the source files, in check order.
 
-    A to_confirm entry is checked too, for its reviewers, but only an active entry is refused at runtime.
+    A to_confirm entry is checked too, for its reviewers, but only an active entry is refused at runtime. Every
+    sector label is checked as well, under the id `sector:<slug>`; a sector has no status, so none is skipped.
     """
     texts = load_texts(texts_dir)
     problems = []
@@ -288,6 +299,12 @@ def verify_citations(catalogue: Catalogue, texts_dir: Path | str = DEFAULT_TEXTS
         reason = _problem(entry, entry.citation, texts, allow_fictitious)
         if reason is not None:
             problems.append(CitationProblem(entry_id=entry.id, reason=reason))
+    for slug, labels in catalogue.sector_labels.items():
+        if labels.citation is None:
+            continue
+        reason = _problem(labels, labels.citation, texts, allow_fictitious)
+        if reason is not None:
+            problems.append(CitationProblem(entry_id=f"sector:{slug}", reason=reason))
     return problems
 
 
@@ -303,7 +320,8 @@ def current() -> tuple[Catalogue, ConfigRef]:
     if _loaded is None:
         loaded, ref = load_catalogue(DEFAULT_PATH)
         active = {entry.id for entry in loaded.entries if entry.status == "active"}
-        problems = [p for p in verify_citations(loaded, DEFAULT_TEXTS_DIR) if p.entry_id in active]
+        problems = [p for p in verify_citations(loaded, DEFAULT_TEXTS_DIR)
+                    if p.entry_id in active or p.entry_id.startswith("sector:")]
         if problems:
             reasons = "; ".join(f"{p.entry_id}:{p.reason}" for p in problems)
             raise ConfigError(f"{FILE_NAME}: citation does not resolve: {reasons}")

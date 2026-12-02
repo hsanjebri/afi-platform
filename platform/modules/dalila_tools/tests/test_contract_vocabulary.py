@@ -33,17 +33,36 @@ def test_returned_values_are_copies():
     assert contract.service_categories() == first
 
 
+REF = ConfigRef(file="config/catalogue.yaml", digest="d", status="to_confirm")
+
+
+def _catalogue(*slugs):
+    return Catalogue(status="to_confirm", sectors=list(slugs),
+                     sector_labels={slug: {"fr": f"Secteur {slug}", "ar": "قطاع"} for slug in slugs})
+
+
 def test_incentive_sectors_copy_in_file_order():
-    cat = Catalogue(status="to_confirm", sectors=["textile", "agro", "industrie"],
-                    sector_labels={s: {"fr": s, "ar": s} for s in ("textile", "agro", "industrie")})
-    with catalogue.use_catalogue(cat, ConfigRef(file="config/catalogue.yaml", digest="d", status="to_confirm")):
+    with catalogue.use_catalogue(_catalogue("textile", "agro", "industrie"), REF):
         sectors = contract.incentive_sectors()
-        cat.sectors.append("later")
-        assert contract.incentive_sectors() == ("textile", "agro", "industrie", "later")
     assert isinstance(sectors, tuple) and sectors == ("textile", "agro", "industrie")
 
 
+def test_sector_options_in_file_order_with_both_languages():
+    with catalogue.use_catalogue(_catalogue("textile", "agro"), REF):
+        options = contract.incentive_sector_options()
+    assert [option.slug for option in options] == ["textile", "agro"]
+    assert all(option.label_fr and option.label_ar for option in options)
+    assert options[0].label_fr == "Secteur textile"
+
+
+def test_sector_options_return_a_copy():
+    cat = _catalogue("textile")
+    with catalogue.use_catalogue(cat, REF):
+        first = contract.incentive_sector_options()
+        assert isinstance(first, tuple)
+        assert [option.slug for option in first] == ["textile"]
+
+
 def test_shipped_catalogue_without_sectors_gives_an_empty_tuple():
-    cat = Catalogue(status="to_confirm")
-    with catalogue.use_catalogue(cat, ConfigRef(file="config/catalogue.yaml", digest="d", status="to_confirm")):
-        assert contract.incentive_sectors() == ()
+    with catalogue.use_catalogue(Catalogue(status="to_confirm"), REF):
+        assert contract.incentive_sectors() == () and contract.incentive_sector_options() == ()

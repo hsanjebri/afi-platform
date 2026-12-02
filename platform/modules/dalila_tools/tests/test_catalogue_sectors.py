@@ -3,7 +3,7 @@ from pydantic import ValidationError
 
 from modules.dalila_tools import catalogue, contract
 from modules.dalila_tools.models import ConfigError, ConfigRef, SectorOption
-from modules.dalila_tools.tests.catalogue_helpers import load
+from modules.dalila_tools.tests.catalogue_helpers import citation, load
 
 REF = ConfigRef(file="config/catalogue.yaml", digest="d", status="to_confirm")
 
@@ -85,3 +85,14 @@ def test_sector_option_is_frozen_and_forbids_extra():
 def test_real_catalogue_has_no_sector_options():
     assert contract.incentive_sector_options() == ()
     assert contract.incentive_sectors() == ()
+
+
+def test_citation_without_its_rule_kind_refused(tmp_path):
+    with pytest.raises(ConfigError, match="go together"):
+        load(tmp_path, [], sectors=["alpha"],
+             sector_labels={"alpha": {"fr": "A", "ar": "ب", "citation": citation()}})
+
+
+def test_rule_kind_without_a_citation_refused(tmp_path):
+    with pytest.raises(ConfigError, match="go together"):
+        load(tmp_path, [], sectors=["alpha"], sector_labels={"alpha": {"fr": "A", "ar": "ب", "label": "legal"}})
