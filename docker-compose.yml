@@ -18,6 +18,47 @@ x-platform: &platform
     AFI_TELEMETRY_TRACES: ${AFI_TELEMETRY_TRACES:-none}
     AFI_TELEMETRY_METRICS: ${AFI_TELEMETRY_METRICS:-none}
     OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://jaeger:4318}
+    # Langfuse export (#20): off by default; the keys come from the Langfuse interface, then .env
+    LANGFUSE_ENABLED: ${LANGFUSE_ENABLED:-false}
+    LANGFUSE_HOST: ${LANGFUSE_HOST:-http://langfuse-web:3000}
+    LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+    LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+
+# Langfuse stack (#20): opt-in, `docker compose --profile langfuse up`. Compose reads every variable of the
+# file even for a profile that is off, so a required secret cannot use ${VAR:?} (it would break the default
+# stack): the secrets default to empty here and each service refuses to start while one is empty.
+x-langfuse-env: &langfuse-env
+  DATABASE_URL: postgresql://langfuse:${LANGFUSE_POSTGRES_PASSWORD:-}@langfuse-postgres:5432/langfuse
+  LANGFUSE_POSTGRES_PASSWORD: ${LANGFUSE_POSTGRES_PASSWORD:-}
+  SALT: ${LANGFUSE_SALT:-}
+  ENCRYPTION_KEY: ${LANGFUSE_ENCRYPTION_KEY:-}
+  NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET:-}
+  NEXTAUTH_URL: ${LANGFUSE_URL:-http://localhost:3100}
+  TELEMETRY_ENABLED: "false"
+  CLICKHOUSE_MIGRATION_URL: clickhouse://langfuse-clickhouse:9000
+  CLICKHOUSE_URL: http://langfuse-clickhouse:8123
+  CLICKHOUSE_USER: langfuse
+  CLICKHOUSE_PASSWORD: ${LANGFUSE_CLICKHOUSE_PASSWORD:-}
+  CLICKHOUSE_CLUSTER_ENABLED: "false"
+  REDIS_HOST: langfuse-redis
+  REDIS_PORT: "6379"
+  REDIS_AUTH: ${LANGFUSE_REDIS_AUTH:-}
+  REDIS_TLS_ENABLED: "false"
+  LANGFUSE_USE_AZURE_BLOB: "false"
+  LANGFUSE_S3_EVENT_UPLOAD_BUCKET: langfuse
+  LANGFUSE_S3_EVENT_UPLOAD_REGION: us-east-1
+  LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: http://langfuse-minio:9000
+  LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: langfuse
+  LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY: ${LANGFUSE_MINIO_PASSWORD:-}
+  LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: "true"
+  LANGFUSE_S3_EVENT_UPLOAD_PREFIX: events/
+  LANGFUSE_S3_MEDIA_UPLOAD_BUCKET: langfuse
+  LANGFUSE_S3_MEDIA_UPLOAD_REGION: us-east-1
+  LANGFUSE_S3_MEDIA_UPLOAD_ENDPOINT: http://langfuse-minio:9000
+  LANGFUSE_S3_MEDIA_UPLOAD_ACCESS_KEY_ID: langfuse
+  LANGFUSE_S3_MEDIA_UPLOAD_SECRET_ACCESS_KEY: ${LANGFUSE_MINIO_PASSWORD:-}
+  LANGFUSE_S3_MEDIA_UPLOAD_FORCE_PATH_STYLE: "true"
+  LANGFUSE_S3_MEDIA_UPLOAD_PREFIX: media/
 
 services:
   postgres:
@@ -190,11 +231,147 @@ services:
       - "${AFI_BIND_ADDRESS:-127.0.0.1}:${JAEGER_UI_HOST_PORT:-16686}:16686"
     restart: "no"
 
+  # Langfuse (#20): opt-in, nothing depends on it, no secret has a default (see the note above x-langfuse-env).
+  # Its stores sit on the internal network `langfuse`: only langfuse-web and langfuse-worker reach them.
+  langfuse-web:
+    image: docker.io/langfuse/langfuse:3.227.1@sha256:314f4d79d6761299e4299dc646943f01bfabbc1daff286ab818245549aa5e9d6
+    profiles: [langfuse]
+    entrypoint: ["dumb-init", "--", "sh", "-c", ': "$${NEXTAUTH_SECRET:?set LANGFUSE_NEXTAUTH_SECRET in .env}" "$${SALT:?set LANGFUSE_SALT in .env}" "$${ENCRYPTION_KEY:?set LANGFUSE_ENCRYPTION_KEY in .env}" "$${REDIS_AUTH:?set LANGFUSE_REDIS_AUTH in .env}" "$${CLICKHOUSE_PASSWORD:?set LANGFUSE_CLICKHOUSE_PASSWORD in .env}" "$${LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY:?set LANGFUSE_MINIO_PASSWORD in .env}" "$${LANGFUSE_POSTGRES_PASSWORD:?set LANGFUSE_POSTGRES_PASSWORD in .env}"; exec ./web/entrypoint.sh "$$@"', "langfuse-web"]
+    command: ["node", "./web/server.js", "--keepAliveTimeout", "110000"]
+    environment:
+      <<: *langfuse-env
+      HOSTNAME: 0.0.0.0                 # the server otherwise listens on the container name only: no health check
+    networks: [default, langfuse]
+    ports:
+      - "${AFI_BIND_ADDRESS:-127.0.0.1}:${LANGFUSE_HOST_PORT:-3100}:3000"
+    depends_on:
+      langfuse-postgres:
+        condition: service_healthy
+      langfuse-clickhouse:
+        condition: service_healthy
+      langfuse-redis:
+        condition: service_healthy
+      langfuse-minio:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/public/health').then(r=>process.exit(r.status===200?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 90s
+    restart: "no"
+
+  langfuse-worker:
+    image: docker.io/langfuse/langfuse-worker:3.227.1@sha256:02c87eda9a9c6be5b3bf9a78041db86f06bad568d9dd434be3b3c1159f8d0579
+    profiles: [langfuse]
+    entrypoint: ["dumb-init", "--", "sh", "-c", ': "$${NEXTAUTH_SECRET:?set LANGFUSE_NEXTAUTH_SECRET in .env}" "$${SALT:?set LANGFUSE_SALT in .env}" "$${ENCRYPTION_KEY:?set LANGFUSE_ENCRYPTION_KEY in .env}" "$${REDIS_AUTH:?set LANGFUSE_REDIS_AUTH in .env}" "$${CLICKHOUSE_PASSWORD:?set LANGFUSE_CLICKHOUSE_PASSWORD in .env}" "$${LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY:?set LANGFUSE_MINIO_PASSWORD in .env}" "$${LANGFUSE_POSTGRES_PASSWORD:?set LANGFUSE_POSTGRES_PASSWORD in .env}"; exec ./worker/entrypoint.sh "$$@"', "langfuse-worker"]
+    command: ["node", "worker/dist/index.js"]
+    environment:
+      <<: *langfuse-env
+      HOSTNAME: 0.0.0.0                 # same as the web service: listen on every address, so the check reaches it
+    networks: [langfuse]
+    depends_on:
+      langfuse-web:                     # the web service applies the database migrations the worker needs
+        condition: service_healthy
+      langfuse-postgres:
+        condition: service_healthy
+      langfuse-clickhouse:
+        condition: service_healthy
+      langfuse-redis:
+        condition: service_healthy
+      langfuse-minio:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3030/api/health').then(r=>process.exit(r.status===200?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 90s
+    restart: "no"
+
+  langfuse-postgres:
+    image: docker.io/library/postgres:17.5-alpine@sha256:6567bca8d7bc8c82c5922425a0baee57be8402df92bae5eacad5f01ae9544daa
+    profiles: [langfuse]
+    environment:
+      POSTGRES_USER: langfuse
+      POSTGRES_DB: langfuse
+      POSTGRES_PASSWORD: ${LANGFUSE_POSTGRES_PASSWORD:-}   # empty: the image refuses to initialise the database
+    networks: [langfuse]
+    volumes:
+      - langfuse_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U langfuse -d langfuse"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    restart: "no"
+
+  langfuse-clickhouse:
+    image: docker.io/clickhouse/clickhouse-server:24.12@sha256:a65ca89ddbe8e04a05036dd7d7110a203256293b407b9359130ed5e4333f45ff
+    profiles: [langfuse]
+    entrypoint: ["sh", "-c", ': "$${CLICKHOUSE_PASSWORD:?set LANGFUSE_CLICKHOUSE_PASSWORD in .env}"; exec /entrypoint.sh']
+    environment:
+      CLICKHOUSE_DB: default
+      CLICKHOUSE_USER: langfuse
+      CLICKHOUSE_PASSWORD: ${LANGFUSE_CLICKHOUSE_PASSWORD:-}
+    networks: [langfuse]
+    volumes:
+      - langfuse_clickhousedata:/var/lib/clickhouse
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://127.0.0.1:8123/ping || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    restart: "no"
+
+  langfuse-redis:
+    image: docker.io/library/redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    profiles: [langfuse]
+    entrypoint: ["sh", "-c", ': "$${LANGFUSE_REDIS_AUTH:?set LANGFUSE_REDIS_AUTH in .env}"; exec redis-server --requirepass "$$LANGFUSE_REDIS_AUTH" --maxmemory-policy noeviction']
+    environment:
+      LANGFUSE_REDIS_AUTH: ${LANGFUSE_REDIS_AUTH:-}
+      REDISCLI_AUTH: ${LANGFUSE_REDIS_AUTH:-}
+    networks: [langfuse]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+    restart: "no"
+
+  # Object store for events and media. The -dev variant has the shell the bucket creation and the health check need.
+  langfuse-minio:
+    image: cgr.dev/chainguard/minio:latest-dev@sha256:ac762bc1dde2a925364117c7c0974b4b8dd720b9427c5f86ff7442823d25bd73
+    profiles: [langfuse]
+    user: root
+    entrypoint: ["sh", "-c", "mkdir -p /data/langfuse && exec /usr/bin/minio server --address :9000 /data"]
+    environment:
+      MINIO_ROOT_USER: langfuse
+      MINIO_ROOT_PASSWORD: ${LANGFUSE_MINIO_PASSWORD:-}   # empty: minio refuses a short root password
+    networks: [langfuse]
+    volumes:
+      - langfuse_miniodata:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://127.0.0.1:9000/minio/health/live || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+    restart: "no"
+
 volumes:
   pgdata: {}
   fusekidata: {}
+  langfuse_pgdata: {}
+  langfuse_clickhousedata: {}
+  langfuse_miniodata: {}
 
 networks:
   default: {}
   semantic:
+    internal: true
+  langfuse:
     internal: true

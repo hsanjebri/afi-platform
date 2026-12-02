@@ -42,7 +42,7 @@ docker compose down
 docker compose down -v
 ```
 
-La seconde forme supprime aussi les volumes (base, Fuseki) : les données chargées sont perdues.
+La seconde forme supprime aussi les volumes (base, Fuseki, et ceux de Langfuse s'il a été démarré) : les données chargées et les traces sont perdues. Profil Langfuse : [docs/langfuse.md](langfuse.md).
 
 ## Variables
 

@@ -76,6 +76,7 @@ from modules.inference.recording import Capture
 from modules.inference.protection import Built, CallProtection, Prepared, is_local_destination, request_sources
 from modules.inference.resilience import Attempt, policy_for, run_chain
 from modules.inference.runtime import Runtime, describe, runtime
+from modules.inference.trace_capture import payload_for
 
 MAX_TOP_LOGPROBS = 20  # OpenAI-compatible APIs cap top_logprobs here
 
@@ -139,7 +140,8 @@ def _ms(seconds: float) -> int:
 
 
 def _record_attempts(rt: Runtime, attempts, by_id: dict[str, ModelEntry], spec: TaskSpec, operation: str,
-                     level, trace: str, done: _Done | None, *, skip_ok: bool = False) -> None:
+                     level, trace: str, done: _Done | None, *, skip_ok: bool = False,
+                     protection: CallProtection | None = None) -> None:
     for a in attempts:
         if a.ok and skip_ok:
             continue
@@ -152,7 +154,10 @@ def _record_attempts(rt: Runtime, attempts, by_id: dict[str, ModelEntry], spec: 
         ins = done.input_tokens if (a.ok and done) else 0
         outs = done.output_tokens if (a.ok and done) else 0
         cost = cost_usd(ins, outs, model.price_in_per_mtok, model.price_out_per_mtok) if model else 0.0
-        _record(rt, trace_id=trace, task=spec.task, operation=operation, priority=spec.priority, data_level=level,
+        text = None
+        if protection is not None and model is not None:
+            text = payload_for(rt, protection, level, model, protection.replies.get(a.model_id) if a.ok else None)
+        _record(rt, trace_text=text, trace_id=trace, task=spec.task, operation=operation, priority=spec.priority, data_level=level,
                 provider=a.provider, model=a.model_id, outcome="ok" if a.ok else "failed", error_kind=a.error_kind,
                 attempt=a.attempt, input_tokens=ins, output_tokens=outs, cost_usd=cost, latency_ms=a.latency_ms,
                 fallback_used=a.model_id != spec.model)
@@ -325,10 +330,12 @@ def _outbound(rt: Runtime, protection: CallProtection, gated: GateResult, reques
     write the egress record, and send exactly what was scanned."""
     if is_local_destination(rt, model):
         built = build(model, request_sources(request))
+        protection.sent[model.id] = None
         return _Outbound(built.outbound, built.sent_options, None,
                          gated.require_local or model.provider != "fake")
     prepared = protection.prepare(model, budget, build)
     protection.record_send(model, prepared, budget)
+    protection.sent[model.id] = prepared
     return _Outbound(prepared.outbound, prepared.sent_options, prepared, gated.require_local)
 
 
@@ -372,6 +379,7 @@ def _generate_attempt(rt: Runtime, request: GenerateRequest, spec: TaskSpec, gat
                                         top_logprobs=None, priority=spec.priority, require_local=out.require_local,
                                         request_options=model.request_options)
         reply = _adapter(rt, model).chat(call, budget)
+        protection.replies[model.id] = reply.text
         text = reply.text
         if out.prepared is not None:
             text = protection.restore(out.prepared, text, budget)  # only this attempt's own mappings
@@ -394,6 +402,7 @@ def _decide_attempt(rt: Runtime, request: DecideRequest, spec: TaskSpec, gated: 
             top_logprobs=min(MAX_TOP_LOGPROBS, len(options)) if use_logprobs else None, priority=spec.priority,
             require_local=out.require_local, request_options=model.request_options)
         reply = _adapter(rt, model).chat(call, budget)
+        protection.replies[model.id] = reply.text
         try:
             if use_logprobs:
                 wanted = set(lbls)
@@ -548,7 +557,7 @@ def _fail(rt: Runtime, protection: CallProtection, outcome, by_id: dict[str, Mod
     """The exception for a chain that served nothing. Attempts skipped after a guards failure write no
     row. When every remaining attempt was a scan refusal the call is refused as `PolicyBlocked`."""
     attempts = [a for a in outcome.attempts if a.error_kind != "guard_skipped"]
-    _record_attempts(rt, attempts, by_id, spec, operation, level, trace, None)
+    _record_attempts(rt, attempts, by_id, spec, operation, level, trace, None, protection=protection)
     refusal = protection.refusal()
     if attempts and refusal is not None and all(a.error_kind == "scan_refused" for a in attempts):
         exc = PolicyBlocked(spec.task, *refusal)
@@ -617,7 +626,7 @@ def _serve(request, operation: str, only: str | None = None):
     if done is None or outcome.served_by is None:
         raise _fail(rt, protection, outcome, by_id, spec, operation, level, trace, started_at)
     _record_attempts(rt, [a for a in outcome.attempts if a.error_kind != "guard_skipped"], by_id, spec, operation,
-                     level, trace, done)
+                     level, trace, done, protection=protection)
     served = outcome.served_by
     usage = CallUsage(
         provider=served.provider, model=served.id, input_tokens=done.input_tokens, output_tokens=done.output_tokens,
@@ -664,9 +673,11 @@ class _ChunkStream:
     closes the provider stream and records the call."""
 
     def __init__(self, rt: Runtime, spec: TaskSpec, level, trace: str, started_at: float, deadline: float,
-                 served: ModelEntry, attempt_no: int, source: Iterator, first, lease, request=None) -> None:
+                 served: ModelEntry, attempt_no: int, source: Iterator, first, lease,
+                 protection: CallProtection | None = None, request=None) -> None:
         self._lease = lease  # the place on the model, held until the stream ends one way or another
         self._rt, self._spec, self._level, self._trace = rt, spec, level, trace
+        self._protection = protection
         self._request = request
         self._text: list[str] = []
         self._started_at, self._deadline = started_at, deadline
@@ -681,7 +692,11 @@ class _ChunkStream:
 
     def _row(self, outcome: str, kind: str | None, ins: int = 0, outs: int = 0) -> None:
         s = self._served
-        _record(self._rt, trace_id=self._trace, task=self._spec.task, operation="stream",
+        text = None
+        if self._protection is not None:
+            text = payload_for(self._rt, self._protection, self._level, s, None,
+                               streamed=self._text if outcome == "ok" else None)
+        _record(self._rt, trace_text=text, trace_id=self._trace, task=self._spec.task, operation="stream",
                 priority=self._spec.priority, data_level=self._level, provider=s.provider, model=s.id,
                 outcome=outcome, error_kind=kind, attempt=self._attempt_no, input_tokens=ins, output_tokens=outs,
                 cost_usd=cost_usd(ins, outs, s.price_in_per_mtok, s.price_out_per_mtok),
@@ -730,8 +745,8 @@ class _ChunkStream:
             self._row("ok", None, ins, outs)
             self._capture(usage)
             return StreamChunk(task=self._spec.task, index=self._index, text="", done=True, usage=usage)
-        chunk = StreamChunk(task=self._spec.task, index=self._index, text=event.text)
         self._text.append(event.text)
+        chunk = StreamChunk(task=self._spec.task, index=self._index, text=event.text)
         self._index += 1
         return chunk
 
@@ -793,10 +808,10 @@ def stream(request: GenerateRequest) -> Iterator[StreamChunk]:
     if outcome.value is None or outcome.served_by is None:
         raise _fail(rt, protection, outcome, by_id, spec, "stream", gated.level, trace, started_at)
     _record_attempts(rt, [a for a in outcome.attempts if a.error_kind != "guard_skipped"], by_id, spec, "stream",
-                     gated.level, trace, None, skip_ok=True)
+                     gated.level, trace, None, skip_ok=True, protection=protection)
     source, first, lease = outcome.value
     return _ChunkStream(rt, spec, gated.level, trace, started_at, deadline, outcome.served_by,
-                        outcome.attempts[-1].attempt, source, first, lease, request)
+                        outcome.attempts[-1].attempt, source, first, lease, protection, request)
 
 
 # -- the rest ------------------------------------------------------------------------------------

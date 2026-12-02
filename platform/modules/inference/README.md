@@ -249,6 +249,14 @@ contient de texte.
   alignée à la main.
 - La limite de 200 000 caractères s'applique à la requête entière vers une destination externe.
 
+## Export vers Langfuse (#20)
+
+Optionnel, désactivé par défaut (`LANGFUSE_ENABLED`). Le texte est capturé à l'appel, après rédaction, et
+n'est exporté que si `trace_gate.decide_text` l'autorise (niveau, destination, valeurs connues, scan). `calls`
+ne reçoit jamais de texte ; il vit dans `inference.trace_payloads` jusqu'à la livraison. Un échec d'écriture
+du texte ne perd pas la ligne du compteur. Démarrage, clés et limites (compteurs par processus, nom non
+déclaré indétectable, `down -v` efface aussi Langfuse) : [docs/langfuse.md](../../../docs/langfuse.md).
+
 ## Cache et compteur
 
 - Le cache ne reçoit jamais un appel confidentiel ou personnel. Chaque lecture et écriture est bornée

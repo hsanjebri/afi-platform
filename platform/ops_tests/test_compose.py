@@ -13,7 +13,9 @@ COMPOSE_FILE = REPO / "docker-compose.yml"
 
 LONG_RUNNING = ["postgres", "redis", "fuseki", "api", "worker", "voice", "web"]
 ONE_SHOT = ["migrate", "load"]
-OPT_IN = {"jaeger": ["observability"]}
+LANGFUSE_SERVICES = ["langfuse-web", "langfuse-worker", "langfuse-postgres", "langfuse-clickhouse", "langfuse-redis",
+                     "langfuse-minio"]
+OPT_IN = {"jaeger": ["observability"], **{name: ["langfuse"] for name in LANGFUSE_SERVICES}}
 JAEGER_IMAGE = "docker.io/jaegertracing/jaeger:2.1.0@sha256:778b0f45d1cb4f94abcfdb86e5ad83155e16c0bce86d5fc2b6bb1cbd5b7386bc"
 HEALTH_KEYS = ("test", "interval", "timeout", "retries", "start_period")
 TAG = "${AFI_IMAGE_TAG:-dev}"
@@ -209,7 +211,8 @@ def check_opt_in(compose: dict) -> list[str]:
             problems.append("jaeger: image is not the pinned jaeger 2.1.0")
         for other, spec in services(compose).items():
             depends = spec.get("depends_on") or {}
-            if name in depends:
+            # a member of the same opt-in group may depend on its siblings; nothing else may
+            if name in depends and OPT_IN.get(other) != profiles:
                 problems.append(f"{other}: depends on the opt-in service {name}")
     return problems
 
@@ -440,6 +443,11 @@ def test_opt_in_checker_rejects_a_missing_profile_and_a_dependant():
     assert check_opt_in(mutated(lambda d: d["services"]["jaeger"].update(profiles=["observability", "tools"])))
     assert check_opt_in(mutated(lambda d: d["services"]["api"]["depends_on"].update(jaeger={"condition": "service_started"})))
     assert check_opt_in(mutated(lambda d: d["services"]["jaeger"].update(image="docker.io/jaegertracing/jaeger:2.1.0")))
+    assert check_opt_in(mutated(lambda d: d["services"]["api"]["depends_on"].update(
+        **{"langfuse-web": {"condition": "service_healthy"}})))
+    assert check_opt_in(mutated(lambda d: d["services"]["jaeger"].update(
+        depends_on={"langfuse-redis": {"condition": "service_healthy"}})))
+    assert check_opt_in(mutated(lambda d: d["services"]["langfuse-redis"].pop("profiles")))
     assert check_load(mutated(lambda d: d["services"]["api"].update(profiles=["observability"])))
     assert check_load(mutated(lambda d: d["services"]["load"].update(profiles=["observability"])))
 

@@ -33,6 +33,8 @@ PLATFORM_DIR = Path(__file__).resolve().parents[2]
 EXPECTED_RELATIONS: dict[str, set[str]] = {
     **{o.name: {"alembic_version"} for o in owners()},
     "audit": {"alembic_version", "events"},
+    "dalila_semantic": {"alembic_version", "concept_index", "knowledge_index"},
+    "dalila_widget": {"alembic_version", "site_keys", "site_key_origins"},
     "dalila_data": {"alembic_version", "zones", "zone_outlines", "lots", "lot_holders", "lot_footprints",
                     "zone_services", "zone_amenities", "zone_documents", "zone_indicators", "chatbot_logs",
                     "chatbot_needs", "chatbot_reports", "chatbot_knowledge", "chatbot_sources", "import_runs",
@@ -41,7 +43,7 @@ EXPECTED_RELATIONS: dict[str, set[str]] = {
                           "confirmed_rows"},
     "identity": {"alembic_version", "users", "invitations", "sessions", "sign_in_challenges",
                  "sign_in_events"},
-    "inference": {"alembic_version", "calls", "recordings"},
+    "inference": {"alembic_version", "calls", "recordings", "trace_deliveries", "trace_payloads"},
     "retrieval": {"alembic_version", "chunks"},
     "proc_legal": {"alembic_version", "texts", "versions", "version_languages", "articles"},
     "proc_contracts": {"alembic_version", "tender_lots", "plan_items", "lifecycle_events", "alerts",

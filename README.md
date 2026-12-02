@@ -147,7 +147,7 @@ docker compose down
 
 Ordre : démarrer la pile (postgres, redis, fuseki, api, worker, voix, web), charger les données (jeu
 synthétique « simulé » si aucun dossier AFI n'est monté), arrêter (`docker compose down -v` efface aussi les
-volumes). L'interface web est sur http://localhost:3000, l'API sur http://localhost:8000. La pile démarre sans
+volumes, ceux de Langfuse compris ; voir [docs/langfuse.md](docs/langfuse.md)). L'interface web est sur http://localhost:3000, l'API sur http://localhost:8000. La pile démarre sans
 clé de fournisseur de modèle. Détails, santé des services, images et limites : [docs/docker.md](docs/docker.md).
 
 Le dump Dalila se charge à part, avec `sh docker/dalila/rebuild.sh` (voir « Données Dalila » dans [docs/docker.md](docs/docker.md)).

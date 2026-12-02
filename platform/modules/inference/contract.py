@@ -39,6 +39,17 @@ from kernel.health import ModuleHealth
 SCHEMA = 'inference'  # PostgreSQL schema owned by this module
 PLANNED = ['generate', 'stream', 'decide', 'embed', 'transcribe', 'speak', 'read_image', 'list_tasks', 'list_models']
 
+class ExportReport(BaseModel):
+    """What one Langfuse export run did: rows delivered and not delivered, the meter's own loss counters
+    for this process, and how many delivered rows had each text status. Counts only, never a value."""
+
+    exported: int = Field(ge=0)
+    skipped: int = Field(ge=0)
+    dropped_rows: int = Field(ge=0)
+    lost_rows: int = Field(ge=0)
+    statuses: dict[str, int] = Field(default_factory=dict)
+
+
 Operation = Literal["generate", "stream", "decide", "embed", "transcribe", "speak", "read_image"]
 Priority = Literal["live", "background"]
 # Azure Speech (STT and TTS) and Cohere Transcribe are the planned speech engines; Tapra speaks derja.
@@ -630,6 +641,13 @@ def list_models() -> list[ModelSpec]:
     """The model registry: provider, clearance and operations per model."""
     from modules.inference import service
     return service.list_models()
+
+
+def export_traces(*, now: datetime | None = None) -> ExportReport:
+    """Send the next batch of undelivered meter rows to Langfuse (metadata, and redacted text only when the
+    gate allowed it). A no-op when `LANGFUSE_ENABLED` is false. Never raises, never delays a model call."""
+    from modules.inference import trace_export
+    return trace_export.export_traces(now=now)
 
 
 def health() -> ModuleHealth:

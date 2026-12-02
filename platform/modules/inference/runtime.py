@@ -52,6 +52,7 @@ class Runtime:
     recorder: AsyncRecorder | DisabledRecorder
     clock: Callable[[], float] = time.monotonic
     sleep: Callable[[float], None] = time.sleep
+    trace_enabled: bool = False  # capture redacted text for the Langfuse export (#20)
     limiter: Limiter = field(default_factory=MemoryLimiter)
     _closed: bool = field(default=False, repr=False)
 
@@ -137,7 +138,8 @@ def build_runtime(
     scan_runner = GuardRunner(inf.guards_workers, inf.guards_timeout_s, inf.guards_breaker_s, clock)
     return Runtime(registry=registry, adapters=adapters, cache=cache, meter=meter, settings=inf,
                    base_urls=base_urls, guards=guards, guard_runner=guard_runner, scan_runner=scan_runner,
-                   recording_store=recording_store, recorder=recorder, clock=clock, sleep=sleep, limiter=limiter)
+                   recording_store=recording_store, recorder=recorder, clock=clock, sleep=sleep, limiter=limiter,
+                   trace_enabled=settings.trace.enabled)
 
 
 _lock = threading.Lock()
