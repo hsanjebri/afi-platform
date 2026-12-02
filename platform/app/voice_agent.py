@@ -6,6 +6,7 @@ them: when one is missing only the variable names are printed.
 """
 import sys
 
+from app import voice_hands_free
 from modules.voice import contract as voice
 from modules.voice.settings import VoiceSettings, get_voice_settings
 
@@ -35,6 +36,7 @@ def main(settings: VoiceSettings | None = None) -> None:
         print(_EXTRA_MESSAGE, file=sys.stderr)
         raise SystemExit(2) from None
     assert settings.livekit_api_key is not None and settings.livekit_api_secret is not None
+    voice_hands_free.register()  # a `rassed-dg-` room is answered by the briefing agent; any other room is unchanged
     cli.run_app(WorkerOptions(  # parameter names are to_confirm
         entrypoint_fnc=voice.livekit_entrypoint,
         ws_url=settings.livekit_url,

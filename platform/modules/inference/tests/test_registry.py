@@ -240,6 +240,16 @@ def test_shipped_speech_models_are_external_internal_and_to_confirm():
     assert [m.name for m in reg.chain("voice.speak")] == ["neural-tts-v1", "tapra-speak-v1"]
 
 
+def test_voice_transcribe_local_is_local_only():
+    reg = load_registry(REGISTRY_FILE, allow_fake=False)
+    spec = reg.task("voice.transcribe_local")
+    assert (spec.operation, spec.model, spec.fallbacks, spec.local_only) == ("transcribe", "cohere.transcribe_ar", [], True)
+    # the only model in its chain is external: local_only drops it, so no destination can serve this task today
+    assert [m.provider for m in reg.chain("voice.transcribe_local")] == ["cohere"]
+    # the task that Dalila and push-to-talk use is a different one, still pointing at the external engines
+    assert reg.task("voice.transcribe").local_only is False
+
+
 def test_shipped_lunaroute_chat_is_verbalized_with_reasoning_off():
     reg = load_registry(REGISTRY_FILE, allow_fake=False)
     luna = reg._models["lunaroute.chat"]

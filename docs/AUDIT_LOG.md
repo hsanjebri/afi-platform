@@ -332,3 +332,11 @@ Handled in other sessions, not here: #7 identity and #8 audit (#8 lands first).
 | 10-5 | Round 2 (final): audit SOUND WITH FIXES, red team DO NOT IMPLEMENT (blocker: lone surrogate leaks text via raw UnicodeEncodeError). Ruled fixes: refuse non-UTF-8 strings, the store wraps every exception; level re-check inside the snapshot; retrieval engine with hide_parameters=True; PydanticCustomError rebuild; U5 depends on U1. No round 3 | Each blocker or major has a deterministic fix with a named test, so parking is not warranted (G7) |
 | 10-6 | Wave 1 built and committed (U1-U4, 4 commits; gate 1162 passed / 2 AFI-data skips). Rulings during build: U3's positional RRF ranks for duplicates accepted; non-finite floats in citation/metadata to be refused at validation (follow-up after the build); recorded limit: `simple` full-text does not match Arabic prefixed forms (و/ال), vector side covers meaning — input for #48 and #18 | Keep wave file lists intact; limits stated, not hidden |
 | 8-11 | PR #100 merged by the repository owner (a15c295); verified on main by content; GitHub #8 closed by the merge; kata 65z1 closed; worktree removed | — |
+
+### #91 Rassed : voix mains libres du DG (LiveKit)
+
+| # | Decision | Why |
+| --- | --- | --- |
+| 91-0 | Les rulings 91-0 à 91-14 cités dans le commentaire du plan étaient absents du worktree ; réécrits ici à partir du plan fourni (`docs/plans/2026-11-29-issue-91-livekit-hands-free-voice.md`) | Le plan approuvé est la source ; rien n'a été inventé au-delà |
+| 91-9 | Provisoire, à confirmer : transcription par la tâche locale `voice.transcribe_local` (`local_only`, aucun modèle activé). Sans moteur local, la question parlée échoue et le panneau passe en texte | L'écoute continue ne doit pas envoyer d'audio vers un moteur externe par défaut |
+| 91-15 | Seul le code peut abaisser le niveau d'une réponse : `decide_speakable` appelle `guards.scan_outbound` sur le texte exact et vérifie que chaque nombre/date figure dans les valeurs connues ; ni le LLM ni le client ne le peuvent. Doute => affiché, non parlé | Règle d'or : faits par le code, mots par le LLM ; fail-closed |

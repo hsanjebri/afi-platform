@@ -183,6 +183,8 @@ POLICY: dict[tuple[str, str], Rule] = {
     ("OPTIONS", "/carte/chatbot"): PUBLIC,
     # the push-to-talk turn of the Director General's dock: audio in, a transcript out, nothing kept
     ("POST", "/voice/turns"): VOICE_USERS,
+    # the hands-free session (#91): a short-lived LiveKit token for the Director General only
+    ("POST", "/voice/session"): VOICE_USERS,
 }
 
 

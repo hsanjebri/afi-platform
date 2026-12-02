@@ -7,6 +7,8 @@ import threading
 import time
 from collections import deque
 
+from datetime import UTC, datetime
+
 from fastapi import APIRouter, Header, HTTPException, Request, Response
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
@@ -168,3 +170,21 @@ async def voice_turn(request: Request, response: Response) -> VoiceTurnOut:
         voice.transcribe_turn, clip, actor=user.id, notice_version=request.headers.get("x-voice-notice", ""))
     return VoiceTurnOut(outcome=result.outcome, text=result.text, language=result.language, notice=result.notice,
                         notice_text=result.notice_text)
+
+
+# ---- the hands-free session (#91): a short-lived token, the Director General only, no body ----
+
+@router.post("/voice/session", response_model=voice.VoiceSessionToken)
+async def voice_session(request: Request, response: Response) -> voice.VoiceSessionToken:
+    """A 10-minute LiveKit token for the signed-in Director General. The request carries no body: nothing from the
+    client (a level, a room, a role) is read. The roles come from the session, never from the request."""
+    user = getattr(request.state, "user", None)
+    if user is None:
+        raise _refuse(401, "Session requise.")
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return voice.mint_session_token(actor_id=user.id, actor_roles=list(user.roles), now=datetime.now(UTC))
+    except PermissionError:
+        raise _refuse(403, "La voix mains libres est réservée à la direction générale.") from None
+    except voice.VoiceError:
+        raise _refuse(503, "La voix mains libres n'est pas configurée.") from None

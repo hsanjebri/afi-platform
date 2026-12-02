@@ -8,9 +8,9 @@ confidential. The engine never writes or alters a number: the reply is the respo
 A session has one consent attempt and ends for good on revocation, disconnect or a failed consent record.
 Importing this contract never imports the LiveKit SDK.
 """
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import datetime
-from typing import TYPE_CHECKING, Literal, Protocol
+from typing import TYPE_CHECKING, Literal, NamedTuple, Protocol
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
@@ -19,6 +19,7 @@ from kernel.health import ModuleHealth
 from modules.language.contract import LanguageCode
 from modules.voice.audio import SPEECH_RATES, duration_ms, wav_to_pcm
 from modules.voice.settings import VoiceSettings, get_voice_settings
+from modules.voice.speakable import SpeakDecision, decide_speakable
 from modules.voice.voices import Product, VoiceChoice
 
 if TYPE_CHECKING:
@@ -36,6 +37,8 @@ __all__ = [
     "voice_for", "placeholder_responder", "notice_text", "run_room", "livekit_entrypoint", "health",
     "wav_duration_ms", "push_to_talk", "UnsupportedAudio", "UnsupportedLocale", "UtteranceTooLong", "PushToTalkReply",
     "PUSH_TO_TALK_CEILING", "PushToTalkResult", "clip_from_wav", "max_turn_bytes", "transcribe_turn",
+    "SpeakDecision", "decide_speakable", "HandsFreeRoomPort", "HandsFreeConfig", "run_hands_free_room",
+    "VoiceSessionToken", "mint_session_token", "HandsFreeBinding", "HandsFreeFactory", "register_hands_free",
 ]
 
 SCHEMA = None  # owns no tables
@@ -44,7 +47,8 @@ FUNCTIONS = [
     "open_session", "record_consent", "end_session", "record_revocation", "revoke_consent", "phase",
     "has_consent", "handle_utterance", "transcribe", "synthesize", "voice_for", "placeholder_responder",
     "notice_text", "run_room", "livekit_entrypoint", "wav_duration_ms", "push_to_talk",
-    "clip_from_wav", "max_turn_bytes", "transcribe_turn",
+    "clip_from_wav", "max_turn_bytes", "transcribe_turn", "decide_speakable", "run_hands_free_room",
+    "mint_session_token", "register_hands_free",
 ]
 
 # the most sensitive level a push-to-talk turn may run at (#61, D1): raising it is a reviewed one-line change,
@@ -52,7 +56,7 @@ FUNCTIONS = [
 PUSH_TO_TALK_CEILING: DataLevel = "public"
 
 Phase = Literal["awaiting", "recording", "granted", "ended"]
-EndReason = Literal["revoked", "participant_left", "consent_failed", "send_unconfirmed", "fatal"]
+EndReason = Literal["revoked", "participant_left", "consent_failed", "send_unconfirmed", "fatal", "fallback"]
 TurnOutcome = Literal[
     "consent_required", "busy", "session_closed",
     "empty_audio", "too_long", "unsupported_audio",
@@ -66,6 +70,7 @@ NoticeCode = Literal[
     "voice_not_allowed", "stt_unavailable", "nothing_heard",
     "responder_failed", "responder_timeout",
     "no_voice_for_language", "too_long_to_speak", "speech_unavailable",
+    "not_spoken", "fallback_text",
 ]
 
 
@@ -108,6 +113,9 @@ class SessionConfig(_PrivateModel):
     actor: str = Field(min_length=1, repr=False)  # pseudonymous id, written to the audit trail only
     actor_kind: Literal["user", "api_client", "system"]
     product: Product | None = None  # None: the shared voice table
+    # hands-free (#91): `level` covers the incoming audio only; the speech models see the reply at the level the
+    # responder's code granted it (`ResponderReply.level`), and nothing is spoken without one
+    speech_level_from_reply: bool = False
 
 
 class Consent(_PrivateModel):
@@ -211,6 +219,60 @@ class RoomPort(Protocol):
         ...
 
     async def wait_closed(self) -> None: ...
+
+
+class HandsFreeConfig(_PrivateModel):
+    """The limits of a hands-free session (#91). Never read from a client."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
+
+    room_prefix: str = Field("rassed-dg-", min_length=1)  # the only rooms the worker joins
+    max_utterance_s: float = Field(30.0, gt=0.5, le=55)  # an utterance is cut here
+    end_silence_ms: int = Field(700, gt=0)  # this much silence ends an utterance
+
+
+class HandsFreeBinding(NamedTuple):
+    """How one hands-free room is answered: the responder, and what to tell it once the Director General is admitted
+    (the identity the signed token gave them: the actor of the briefing)."""
+
+    responder: "Responder"
+    on_admitted: Callable[[str], None]
+
+
+HandsFreeFactory = Callable[[], HandsFreeBinding]
+
+
+class VoiceSessionToken(_PrivateModel):
+    """What the screen needs to join a hands-free session. `token` is a credential: never log it."""
+
+    token: str = Field(repr=False)
+    url: str
+    room: str
+    expires_at: AwareDatetime
+
+
+class HandsFreeRoomPort(RoomPort, Protocol):
+    """A room port for hands-free voice (#91): it also knows the room, who is in it and with which role, and can stop
+    the playback, stop reading the microphone and remove a participant."""
+
+    @property
+    def room_name(self) -> str: ...
+
+    def participant_roles(self, participant: str) -> frozenset[str]:
+        """The roles the signed session token gave this participant; empty when unknown."""
+        ...
+
+    def clear_playback(self) -> None:
+        """Drop the audio still queued for the client (sync, idempotent)."""
+        ...
+
+    def stop_listening(self) -> None:
+        """Stop reading the participant's microphone (sync, idempotent)."""
+        ...
+
+    def remove_participant(self, participant: str) -> None:
+        """Disconnect a participant from the room (sync; the disconnect itself may finish later)."""
+        ...
 
 
 class VoiceError(Exception):
@@ -400,6 +462,31 @@ async def run_room(room: RoomPort, *, responder: Responder | None = None,
     """Run one voice session over a room port (delegates to modules.voice.room)."""
     from modules.voice import room as room_module
     await room_module.run_room(room, responder=responder, settings=settings)
+
+
+def mint_session_token(*, actor_id: str, actor_roles: Sequence[str], now: datetime,
+                       settings: VoiceSettings | None = None) -> VoiceSessionToken:
+    """A 10-minute LiveKit token for the Director General's hands-free session: one `rassed-dg-` room, the microphone
+    as the only published source, the role in a signed attribute. Raises PermissionError for any other role and
+    `token.SessionTokenUnavailable` (a VoiceError) when the LiveKit URL, key or secret is not set. Never logged."""
+    from modules.voice import token
+    return token.mint_session_token(actor_id=actor_id, actor_roles=actor_roles, now=now, settings=settings)
+
+
+async def run_hands_free_room(room: "HandsFreeRoomPort", *, config: HandsFreeConfig, responder: Responder,
+                              transcribe_task: str = "voice.transcribe_local", settings: VoiceSettings | None = None,
+                              on_admitted: Callable[[str], None] | None = None) -> None:
+    """Run one hands-free session for the Director General (delegates to modules.voice.hands_free): admission,
+    local-only transcription, interruption and the fallback to text. The level is fixed at confidential."""
+    from modules.voice import hands_free
+    await hands_free.run_hands_free_room(room, config=config, responder=responder, transcribe_task=transcribe_task,
+                                         settings=settings, on_admitted=on_admitted)
+
+
+def register_hands_free(factory: HandsFreeFactory | None) -> None:
+    """Called by the composition root: how a `rassed-dg-` room is answered. Without it the worker refuses those rooms."""
+    from modules.voice import livekit_adapter
+    livekit_adapter.register_hands_free(factory)
 
 
 async def livekit_entrypoint(ctx) -> None:

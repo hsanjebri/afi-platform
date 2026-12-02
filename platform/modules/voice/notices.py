@@ -50,6 +50,14 @@ NOTICES: dict[str, dict[str, str]] = {
         "fr": "La synthèse vocale est indisponible ; la réponse est donnée en texte.",
         "ar": "خدمة تحويل النص إلى كلام غير متوفرة ؛ الجواب مكتوب.",
     },
+    "not_spoken": {
+        "fr": "Réponse affichée, non lue à voix haute : elle n'a pas pu être vérifiée pour la parole.",
+        "ar": "الجواب معروض وغير مقروء بصوت عال ؛ لم يمكن التحقق منه للقراءة الصوتية.",
+    },
+    "fallback_text": {
+        "fr": "L'audio ne fonctionne plus ; continuez par écrit, la saisie et les commandes restent disponibles.",
+        "ar": "الصوت لا يعمل ؛ تابع بالكتابة، فالإدخال والأوامر متاحة.",
+    },
 }
 
 _ARABIC_LANGUAGES = frozenset({"ar", "aeb", "arq", "ayl"})

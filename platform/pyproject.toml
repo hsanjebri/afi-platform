@@ -46,7 +46,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8.2", "httpx>=0.27", "import-linter>=2.1", "trustme>=1.1"]
-voice = ["livekit-agents>=1.0,<2"]  # the LiveKit agent worker (app.voice_agent); to_confirm
+voice = ["livekit-agents>=1.0,<2", "livekit-api>=1.0,<2"]  # the LiveKit agent worker (app.voice_agent); to_confirm
 
 [project.scripts]
 rassed = "app.cli:main"
