@@ -7,12 +7,13 @@ from kernel.config import get_settings
 from kernel.health import ModuleHealth
 from kernel.results import RuleResult
 from modules.proc_rules.adapters.yaml_catalogue import (
-    Catalogue, citation, get_catalogue, normalize_status, status_flags,
+    Catalogue, citation, get_catalogue, normalize_status, screening_problems, status_flags,
 )
 from modules.proc_rules.citations import CitationState, citation_state
 from modules.proc_rules.adapters.holidays import HolidayCalendar, get_holidays
 from modules.proc_rules.models import (
-    PREPARATION_NATURES, AlertPolicy, DayType, DeadlineRule, DeadlineType, PreparationDocument, Suspension,
+    PREPARATION_NATURES, AlertPolicy, DayType, DeadlineRule, DeadlineType, EvaluationScreening, PreparationDocument,
+    Suspension,
 )
 
 PENALTY_CAP = Fraction(5, 100)  # "5% of the final contract amount excluding VAT" (AFI note)
@@ -338,6 +339,30 @@ def preparation_documents(nature: str, cat: Catalogue | None = None) -> list[Pre
             kind=item.get("kind", section.get("kind", "recommendation")), status=status,
             flags=[] if confirmed else ["to_confirm"]))
     return documents
+
+
+def evaluation_screening(cat: Catalogue | None = None) -> EvaluationScreening:
+    """The offer-screening parameters; ValueError when the section is missing or invalid (no invented defaults).
+
+    The article and version are returned only when both are filled and the rule is active; otherwise None with
+    "to_confirm" in the flags (and "inactive" when the rule is inactive)."""
+    cat = cat or get_catalogue()
+    section = cat.evaluation_screening
+    problems = screening_problems(section) if section else ["evaluation_screening: section is missing"]
+    if problems:
+        raise ValueError("; ".join(problems))
+    _, article = citation(section)
+    version = section.get("citation", {}).get("version")
+    version = str(version).strip() or None if isinstance(version, (str, int)) else None
+    status = normalize_status(section.get("status"))
+    confirmed = status == "active" and article is not None and version is not None
+    flags = [] if confirmed else ["to_confirm"]
+    if status == "inactive":
+        flags.append("inactive")
+    return EvaluationScreening(
+        rule_id=str(section.get("id", "evaluation_screening")), low_ratio=Decimal(str(section["low_ratio"])),
+        high_ratio=Decimal(str(section["high_ratio"])), min_offers=section["min_offers"], kind=section["kind"],
+        status=status, article=article if confirmed else None, version=version if confirmed else None, flags=flags)
 
 
 def health(db_schema: str) -> ModuleHealth:

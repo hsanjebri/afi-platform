@@ -31,6 +31,7 @@ BUSINESS_ROUTES = [
     ("GET", "/rules/penalty"), ("PUT", "/tenders/{n}/location"), ("GET", "/tenders/{n}/location/history"),
     ("GET", "/plan/matching"), ("PUT", "/tenders/{n}/plan-link"), ("GET", "/tenders/{n}/plan-link/history"),
     ("POST", "/lots/{lot_id}/record/entries"), ("GET", "/lots/{lot_id}/record/entries"), ("GET", "/lots/{lot_id}/record"),
+    ("GET", "/lots/{lot_id}/evaluation"),
 ]
 IDENTITY_ROUTES = [
     ("POST", "/auth/login"), ("POST", "/auth/logout"), ("GET", "/auth/me"), ("POST", "/auth/invitations/accept"),
@@ -298,6 +299,8 @@ LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("POST", "/lots/{lot_id}/record/entries"): frozenset({"procurement_officer"}),
     ("GET", "/lots/{lot_id}/record/entries"): _PLAN,
     ("GET", "/lots/{lot_id}/record"): _PLAN,
+    ("GET", "/lots/{lot_id}/evaluation"): frozenset({"procurement_officer", "committee_secretariat", "director_general",
+                                                      "evaluation_member"}),
     ("GET", "/tenders/{n}/risk"): _PLAN,
     ("POST", "/or/schedule"): _PLAN,
     ("POST", "/or/what-if"): _PLAN,

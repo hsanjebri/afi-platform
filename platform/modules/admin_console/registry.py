@@ -30,6 +30,7 @@ MODULE_NAMES: tuple[str, ...] = (
     "proc_contracts",
     "proc_conversation",
     "proc_drafts",
+    "proc_evaluation",
     "proc_execution",
     "proc_importers",
     "proc_legal",
