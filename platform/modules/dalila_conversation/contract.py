@@ -43,11 +43,26 @@ AREA_BANDS: tuple[str, ...] = get_args(AreaBand)
 UNMET_OUTCOMES: tuple[Outcome, ...] = ("none_found", "fewer_than_three")      # a search that left the visitor short
 UNANSWERED_OUTCOMES: tuple[Outcome, ...] = ("restate", "fallback")            # a turn the guide could not answer
 SEARCH_OUTCOMES: tuple[Outcome, ...] = ("ranked", "fewer_than_three", "none_found")
+TURN_ANALYSED = "dalila_conversation.turn_analysed"
 INSIGHT_EVENTS: tuple[str, ...] = (
     "dalila_conversation.turn_completed",
     "dalila_conversation.search_completed",
     "dalila_conversation.search_unmet",
+    TURN_ANALYSED,
 )
+
+# --- conversation analysis (#43): four closed lists, chosen by a local decision model, never free text ---------------
+AnalysisProfile = Literal["individual", "company", "diaspora", "intermediary", "other", "unknown"]
+AnalysisIntent = Literal["browse_lots", "price_and_terms", "procedure", "visit_or_contact", "other", "unknown"]
+AnalysisStage = Literal["discovering", "comparing", "deciding", "ready_to_act", "unknown"]
+AnalysisSentiment = Literal["positive", "neutral", "negative", "unknown"]
+ANALYSIS_PROFILE_CODES: tuple[str, ...] = get_args(AnalysisProfile)
+ANALYSIS_INTENT_CODES: tuple[str, ...] = get_args(AnalysisIntent)
+ANALYSIS_STAGE_CODES: tuple[str, ...] = get_args(AnalysisStage)   # the investor journey, not the dialogue `Step`
+ANALYSIS_SENTIMENT_CODES: tuple[str, ...] = get_args(AnalysisSentiment)
+ANALYSIS_UNKNOWN = "unknown"      # a choice below the threshold; a failed call is never `unknown`, it stores nothing
+MIN_CONFIDENCE = 0.5              # team choice, `recommendation`: replaced by the threshold of #24 when it exists
+MIN_ANALYSIS_LETTERS = 3          # a typed turn with fewer letters carries nothing to analyse
 
 
 class DialogueState(BaseModel):
@@ -79,6 +94,16 @@ class DialogueState(BaseModel):
         if len(self.shown_lot_numbers) not in (0, len(self.shown_lot_ids)):
             raise ValueError("shown_lot_numbers is empty or parallel to shown_lot_ids")
         return self
+
+
+class TurnAnalysis(BaseModel):
+    """What the analysis of one typed turn keeps: four codes, no text, no conversation id."""
+    model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
+
+    profile: AnalysisProfile
+    intent: AnalysisIntent
+    stage: AnalysisStage
+    sentiment: AnalysisSentiment
 
 
 class ChoiceOption(BaseModel):
@@ -199,6 +224,21 @@ def area_band(area: int | None) -> AreaBand:
     return AREA_BANDS[bisect_right(AREA_BAND_EDGES, area)]
 
 
+def should_analyse(text: str, *, is_button: bool) -> bool:
+    """True for a typed turn of at least `MIN_ANALYSIS_LETTERS` letters; buttons and bare numbers are skipped."""
+    from modules.dalila_conversation import turn_analysis
+    return turn_analysis.should_analyse(text, is_button=is_button)
+
+
+def analyse_turn(redacted_text: str) -> TurnAnalysis | None:
+    """Profile, intent, stage and sentiment of an already redacted turn, from four local decision calls.
+
+    A choice below `MIN_CONFIDENCE` is `unknown`. None when a call fails, is refused or the payload would change
+    when redacted again: nothing is stored then, a failure never looks like `unknown`."""
+    from modules.dalila_conversation import turn_analysis
+    return turn_analysis.analyse_turn(redacted_text)
+
+
 def sector_step_active() -> bool:
     """True when the incentive vocabulary lists at least one sector, so the flow asks the sector after the governorate."""
     from modules.dalila_conversation import choices
@@ -240,4 +280,4 @@ def health() -> ModuleHealth:
     """Module status: `ok` (the state lives in a store, no schema of its own)."""
     return ModuleHealth(module="dalila_conversation", status="ok", db_schema=SCHEMA,
                         details={"functions": ["converse", "resume", "forget", "converse_spoken", "area_band",
-                                     "sector_step_active"]})
+                                     "sector_step_active", "should_analyse", "analyse_turn"]})

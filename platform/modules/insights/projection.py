@@ -39,6 +39,10 @@ DALILA_OUTCOMES = frozenset(get_args(dalila.Outcome))
 DALILA_LANGUAGES = frozenset(dalila.LANGUAGES)
 DALILA_CHANNELS = frozenset(get_args(dalila.Channel))
 DALILA_AREA_BANDS = frozenset(dalila.AREA_BANDS)
+ANALYSIS_PROFILES = frozenset(dalila.ANALYSIS_PROFILE_CODES)
+ANALYSIS_INTENTS = frozenset(dalila.ANALYSIS_INTENT_CODES)
+ANALYSIS_STAGES = frozenset(dalila.ANALYSIS_STAGE_CODES)
+ANALYSIS_SENTIMENTS = frozenset(dalila.ANALYSIS_SENTIMENT_CODES)
 
 # a Dalila search event: where the visitor looked (catalogue codes), a coded band of the surface, and what came back
 _DALILA_SEARCH: dict[str, tuple[str, Kind]] = {
@@ -102,6 +106,12 @@ ALLOWLIST: dict[str, tuple[str | None, Kind | None, dict[str, tuple[str, Kind]]]
     }),
     "dalila_conversation.search_completed": (None, None, dict(_DALILA_SEARCH)),
     "dalila_conversation.search_unmet": (None, None, dict(_DALILA_SEARCH)),
+    "dalila_conversation.turn_analysed": (None, None, {      # four closed codes of a typed turn (#43), no text
+        "profile": ("profile", ANALYSIS_PROFILES),
+        "intent": ("intent", ANALYSIS_INTENTS),
+        "stage": ("stage", ANALYSIS_STAGES),
+        "sentiment": ("sentiment", ANALYSIS_SENTIMENTS),
+    }),
 }
 
 # value of the residual cell of a dimension: the sessions that have no value for it. Stored for coverage, never shown.
@@ -117,6 +127,7 @@ DIMENSIONS: dict[str, tuple[str, ...]] = {
     "dalila_conversation.turn_completed": ("step", "outcome", "language", "channel"),
     "dalila_conversation.search_completed": ("governorate_id", "zone_code", "area_band", "outcome", "sector"),
     "dalila_conversation.search_unmet": ("governorate_id", "zone_code", "area_band", "outcome"),
+    "dalila_conversation.turn_analysed": ("profile", "intent", "stage", "sentiment"),
 }
 
 # the one summary dimension that never leaves through `visible`; only `release_sector` lets it out

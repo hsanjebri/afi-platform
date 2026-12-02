@@ -11,9 +11,9 @@ from kernel.events import Event
 from modules.insights import projection
 from modules.insights import store as sql_store
 from modules.insights.contract import (
-    CAPTURED_EVENTS, BreakdownRow, CapturedEvent, CaptureOutcome, CaptureStore, DalilaDashboard, DalilaPhaseTwoPayload,
-    DashboardFilters,
-    OfferTimeline, PlanGaps, RassedDashboard, SignedSeries, StepDurations, Summary, SummaryRebuild, Watchlist,
+    CAPTURED_EVENTS, BreakdownRow, CapturedEvent, CaptureOutcome, CaptureStore, DalilaDashboard,
+    DalilaPhaseTwoPayload, DashboardFilters, JourneySignalRow, OfferTimeline, PlanGaps, RassedDashboard,
+    SignedSeries, StepDurations, Summary, SummaryRebuild, Watchlist,
 )
 
 log = logging.getLogger(__name__)
@@ -129,6 +129,13 @@ def dalila_phase_two(day_from: date, day_to: date, engine: Engine | None = None)
     _check_window(day_from, day_to)
     turns = breakdowns(day_from, day_to, dashboard_dalila_phase2.TURN_COMPLETED, engine)
     return dashboard_dalila_phase2.build(day_from, day_to, turns)
+
+
+def investor_journey_signals(day_from: date, day_to: date, engine: Engine | None = None) -> list[JourneySignalRow]:
+    """Reads only `breakdowns`, so only released cells."""
+    from modules.insights import dashboard_journey
+    _check_window(day_from, day_to)
+    return dashboard_journey.build(day_from, day_to, breakdowns(day_from, day_to, dashboard_journey.EVENT, engine))
 
 
 DEFAULT_DALILA_DAYS = 30

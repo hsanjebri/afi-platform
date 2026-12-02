@@ -149,6 +149,10 @@ tasks:
   - {task: proc.legal_assistant_draft, operation: generate, priority: live, model: ollama.chat, fallbacks: []}
   - {task: proc.watch_summary, operation: generate, priority: background, model: ollama.chat, fallbacks: [], local_only: true, max_attempts: 1}
   - {task: dalila.concept_decide, operation: decide, priority: live, model: ollama.chat, fallbacks: []}
+  - {task: dalila.analysis_profile, operation: decide, priority: background, model: ollama.chat, fallbacks: [], local_only: true, max_attempts: 1}
+  - {task: dalila.analysis_intent, operation: decide, priority: background, model: ollama.chat, fallbacks: [], local_only: true, max_attempts: 1}
+  - {task: dalila.analysis_stage, operation: decide, priority: background, model: ollama.chat, fallbacks: [], local_only: true, max_attempts: 1}
+  - {task: dalila.analysis_sentiment, operation: decide, priority: background, model: ollama.chat, fallbacks: [], local_only: true, max_attempts: 1}
   # off until a person enables a vision model above (every model of the chain is disabled)
   - {task: ocr.read_page, operation: read_image, priority: background, model: lunaroute.vision, fallbacks: [ollama.vision], max_attempts: 1}
 # Confidence thresholds of the decide tasks (#24), derived by code from benchmark reports. A block is applied
