@@ -5,9 +5,9 @@ cited verbatim search. Every answer cites the article and the version. Legal tex
 import re
 from datetime import date
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, StringConstraints, field_validator, model_validator
 
 from kernel.data_levels import DataLevel
 from kernel.health import ModuleHealth
@@ -22,6 +22,10 @@ LANGUAGES = ("fr", "ar")
 
 TEXT_ID_PATTERN = r"^[a-z0-9][a-z0-9-]{0,63}$"
 VERSION_PATTERN = r"^[a-z0-9][a-z0-9.-]{0,63}$"
+NOTE_ID_PATTERN = r"^[a-z0-9][a-z0-9-]{0,63}$"
+TEXT_REF_PATTERN = r"^[^\x00-\x1f\x7f]{1,200}$"
+HASH_PATTERN = r"^[0-9a-f]{64}$"
+AMENDMENT_KINDS = ("amends", "repeals", "supersedes")
 
 ARTICLE_KEY_PATTERN = (
     r"^[1-9][0-9]{0,3}(\.[0-9]{1,3}){0,3}"
@@ -185,6 +189,71 @@ class ArticleLookup(BaseModel):
     missing_languages: list[Language] = []
 
 
+class NoteRefused(LegalError):
+    """The note is refused before anything is stored; `reason` is a stable code."""
+
+    def __init__(self, reason: str):
+        self.reason = reason
+        super().__init__(f"Note interne refusée : {reason}")
+
+
+class AmendmentRefused(LegalError):
+    """The amendment link is refused before anything is stored; `reason` is a stable code."""
+
+    def __init__(self, reason: str):
+        self.reason = reason
+        super().__init__(f"Amendement refusé : {reason}")
+
+
+class InternalNote(BaseModel):
+    """AFI's own internal note: a reference and a hash of its text, never the text. `awaiting` until received."""
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    note_id: Annotated[str, StringConstraints(pattern=NOTE_ID_PATTERN)]
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
+    received_on: date | None = None
+    text_ref: Annotated[str, StringConstraints(pattern=TEXT_REF_PATTERN)] | None = None
+    text_hash: Annotated[str, StringConstraints(pattern=HASH_PATTERN)] | None = None
+    label: Literal["internal"] = "internal"
+    status: Literal["awaiting", "received"] | None = None
+    recorded_by: Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=120)]
+    recorded_at: AwareDatetime | None = None  # set by the store
+    revision: int | None = None               # set by the store
+
+    @model_validator(mode="after")
+    def _status_matches_receipt(self) -> "InternalNote":
+        expected = "received" if self.received_on is not None else "awaiting"
+        if self.status is not None and self.status != expected:
+            raise ValueError("status disagrees with received_on")
+        object.__setattr__(self, "status", expected)
+        return self
+
+
+class AmendmentLink(BaseModel):
+    """`to_version` <kind>s `from_version` in one text, in force from the effective date of `to_version`.
+
+    Append-only; never edited or deleted.
+    """
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    text_id: Annotated[str, StringConstraints(pattern=TEXT_ID_PATTERN)]
+    from_version: Annotated[str, StringConstraints(pattern=VERSION_PATTERN)]
+    to_version: Annotated[str, StringConstraints(pattern=VERSION_PATTERN)]
+    kind: Literal["amends", "repeals", "supersedes"]
+    recorded_by: Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=120)]
+    at: AwareDatetime | None = None  # set by the store
+    link_id: int | None = None       # set by the store
+    effective_on: date | None = None  # effective date of `to_version`, set on read
+
+
+class ArticleWithAmendments(BaseModel):
+    """An article lookup plus the amendment links of its text; `in_force` are those effective at `at`."""
+    article: ArticleLookup | None
+    amendments: list[AmendmentLink]
+    in_force: list[AmendmentLink]
+    at: date
+
+
 class VersionLanguage(BaseModel):
     title: str
     articles: int
@@ -290,3 +359,53 @@ def search(query: str, k: int = 5, language: Language | None = None, text_id: st
 def health() -> ModuleHealth:
     from modules.proc_legal import service
     return service.health()
+
+
+def hash_note_text(text: str) -> str:
+    """SHA-256 of a note's text with whitespace collapsed; the person loading a note computes it, the text stays out."""
+    from modules.proc_legal import amendments
+    return amendments.hash_note_text(text)
+
+
+def add_internal_note(note_id: str, title: str, recorded_by: str, text_ref: str | None = None) -> InternalNote:
+    """Record a note as `awaiting` (not received yet). Refused when the id exists (NoteRefused)."""
+    from modules.proc_legal import amendments
+    return amendments.add_internal_note(note_id, title, recorded_by, text_ref)
+
+
+def receive_internal_note(note_id: str, received_on: date, text_hash: str, recorded_by: str) -> InternalNote:
+    """A person records that the note was received on `received_on`, with the hash of its text. New revision.
+
+    Refused (NoteRefused): unknown_note, received_in_future, text_hash_required.
+    """
+    from modules.proc_legal import amendments
+    return amendments.receive_internal_note(note_id, received_on, text_hash, recorded_by)
+
+
+def get_internal_note(note_id: str) -> InternalNote | None:
+    from modules.proc_legal import amendments
+    return amendments.get_internal_note(note_id)
+
+
+def list_internal_notes() -> list[InternalNote]:
+    from modules.proc_legal import amendments
+    return amendments.list_internal_notes()
+
+
+def add_amendment_link(text_id: str, from_version: str, to_version: str, kind: str, recorded_by: str
+                       ) -> AmendmentLink:
+    """Append one link. Raises AmendmentRefused: unknown_text, unknown_version, same_version, duplicate_link, cycle."""
+    from modules.proc_legal import amendments
+    return amendments.add_amendment_link(text_id, from_version, to_version, kind, recorded_by)
+
+
+def list_amendments(text_id: str, at: date | None = None) -> list[AmendmentLink]:
+    """Links of one text; with `at`, only those whose amending version is in force on that day."""
+    from modules.proc_legal import amendments
+    return amendments.list_amendments(text_id, at)
+
+
+def get_article_with_amendments(text_id: str, article: str, version: str | None = None, at: date | None = None
+                                ) -> ArticleWithAmendments:
+    from modules.proc_legal import amendments
+    return amendments.get_article_with_amendments(text_id, article, version, at)

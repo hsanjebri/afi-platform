@@ -178,7 +178,8 @@ def test_non_legal_results_unchanged():
     g = get_deadline("offer_validity_j120")
     assert (g.kind, g.status, g.article, g.version) == ("contractual", "active", None, None)
     e = service.evaluation_target(date(2026, 8, 19), date(2026, 11, 27))
-    assert e.status == "inactive" and e.details == {"evaluation_days": 100, "over_target": True}
+    assert e.status == "inactive" and e.value is None and e.details == {"evaluation_days": 100, "over_target": None}
+    assert get_deadline("evaluation_target").days is None  # an inactive internal rule hands out no value
     assert get_deadline("evaluation_target").status == "inactive"
 
 

@@ -10,7 +10,7 @@ import { routing } from "@/i18n/routing";
 import { AuthUnavailable } from "@/lib/auth";
 import { DEV_ACCOUNTS } from "@/lib/auth/dev";
 import { landingPath } from "@/lib/landing";
-import { RULE_FACTS } from "@/lib/rule-facts";
+import { SHOWN_FACTS } from "@/lib/rule-facts";
 import { currentUser } from "@/lib/session";
 import { SignInForm } from "./sign-in-form";
 
@@ -41,7 +41,7 @@ export default async function SignInPage({ searchParams }: PageProps<"/[locale]/
         <Wordmark locale={locale} />
         <p className="sign-in-pitch">{t("signIn.pitch")}</p>
         <dl className="facts">
-          {RULE_FACTS.map((f) => (
+          {SHOWN_FACTS.map((f) => (
             <div key={f.key} className="fact">
               <dt>
                 <Counter value={f.value} locale={locale} />

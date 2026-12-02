@@ -162,12 +162,15 @@ deadlines:
     source: "Tracking sheet: '15 jours de dépouillement' = sent for evaluation + 15 days"
     trigger: sent_for_evaluation
     days: 15
-    status: inactive_until_afi_note   # spec: do not call it legal; activate once AFI sends the DG note
+    internal_note: afi-dg-evaluation-note   # the note this rule comes from; a person records its receipt, then validates
+    status: inactive_until_afi_note   # informative only: an internal rule is active only after a person's validation (#62)
   - id: dg_authorization_if_late_evaluation
     kind: internal
     source: "Tracking sheet: 'Une autorisation de la DG est requise' = Oui when evaluation > 15 days"
     condition: "evaluation_days > 15"
-    status: inactive_until_afi_note
+    days: 15                          # the threshold the condition names; read by code through proc_rules, never typed elsewhere
+    internal_note: afi-dg-evaluation-note
+    status: inactive_until_afi_note   # informative only: an internal rule is active only after a person's validation (#62)
 
 alert_levels:                       # internal parameters, not legal deadlines (spec section VI)
   reminder_days_before: 5

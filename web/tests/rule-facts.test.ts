@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { OFFER_MILESTONES, RULE_FACTS } from "@/lib/rule-facts";
+import { OFFER_MILESTONES, RULE_FACTS, SHOWN_FACTS } from "@/lib/rule-facts";
 
 const read = (path: string) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8");
 const fact = (key: string) => RULE_FACTS.find((f) => f.key === key)!.value;
@@ -20,8 +20,15 @@ describe("sign-in rule facts match their sources", () => {
     expect(fact("j120")).toBe(ruleDays(catalogue, "offer_validity_j120"));
   });
 
-  it("evaluation target is the catalogue's evaluation_target days", () => {
-    expect(fact("evaluation")).toBe(ruleDays(catalogue, "evaluation_target"));
+  it("the internal evaluation target shows no number: it is not a fact until a person validates it (#62)", () => {
+    expect(fact("evaluation")).toBeNull();
+    expect(SHOWN_FACTS.map((f) => f.key)).not.toContain("evaluation");
+    expect(SHOWN_FACTS.every((f) => typeof f.value === "number")).toBe(true);
+  });
+
+  it("the catalogue labels that rule internal, so it cannot be shown as a fact", () => {
+    const block = catalogue.split(/\n\s*- id: /).find((b) => b.startsWith("evaluation_target"))!;
+    expect(/\n\s*kind:\s*internal/.test(block)).toBe(true);
   });
 
   it("penalty cap is proc_rules' PENALTY_CAP as a percentage", () => {

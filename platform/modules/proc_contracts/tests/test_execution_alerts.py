@@ -111,7 +111,9 @@ def test_alert_message_has_no_amount():
     assert "60000" not in a.message and "100000" not in a.message and "TND" not in a.message
 
 
-def test_unlabelled_rule_alert_uses_rule_id(tmp_path, monkeypatch):
+def test_internal_rule_alert_waits_for_a_person_to_validate_it(tmp_path, monkeypatch):
+    """A rule added to the file as internal is inert until a person validates it (#62): the file alone cannot
+    invent an applicable deadline."""
     path = get_settings().rules_path
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     data["deadlines"].append({"id": "extra_delivery_rule", "kind": "internal", "source": "Règle inventée",
@@ -123,8 +125,8 @@ def test_unlabelled_rule_alert_uses_rule_id(tmp_path, monkeypatch):
     try:
         repo = repo_with(signed_lot())
         record(repo, ev("delivery", -7))
-        found = [a for a in service.list_alerts(AS_OF, repo=repo) if a.milestone == "extra_delivery_rule"]
-        assert len(found) == 1 and "extra_delivery_rule" in found[0].message
+        alerts = service.list_alerts(AS_OF, repo=repo)
+        assert [a for a in alerts if a.milestone == "extra_delivery_rule"] == []
     finally:
         monkeypatch.delenv("RASSED_RULES_FILE", raising=False)
         get_settings.cache_clear()

@@ -23,9 +23,10 @@ def _as_date(d: date | datetime) -> date:
     return d.date() if isinstance(d, datetime) else d
 
 
-def _state(rule_id: str, cat: Catalogue | None = None) -> CitationState:
-    """Effective state of one rule (KeyError if unknown): a legal rule is never read from the YAML status alone."""
-    return citation_state(rule_id, cat or get_catalogue())
+def _state(rule_id: str, cat: Catalogue | None = None, at: datetime | None = None) -> CitationState:
+    """Effective state of one rule (KeyError if unknown): a legal rule is never read from the YAML status alone,
+    an internal rule only from the decision log (`at` reads the log as it stood at that instant)."""
+    return citation_state(rule_id, cat or get_catalogue(), at)
 
 
 def _cited(state: CitationState) -> dict[str, str | None]:
@@ -145,20 +146,25 @@ def late_penalty(amount_excl_vat: float | Decimal, daily_rate: str | float | Fra
 
 def evaluation_target(sent_for_evaluation: date | datetime, as_of: date,
                       evaluation_report: date | datetime | None = None,
-                      cat: Catalogue | None = None) -> RuleResult:
-    """AFI internal 15-day target. Computed for information; inactive until AFI's DG note."""
+                      cat: Catalogue | None = None, at: datetime | None = None) -> RuleResult:
+    """AFI internal evaluation target. It has a value only once a person has validated the internal rule (#62):
+    while it is inactive the result carries no target date and no over-target verdict, only the elapsed days.
+    `at` reads the rule as it stood at that instant; earlier results are never rewritten."""
     cat = cat or get_catalogue()
     rule = cat.deadline("evaluation_target")
     sent = _as_date(sent_for_evaluation)
     end = _as_date(evaluation_report) if evaluation_report else as_of
-    status = _state("evaluation_target", cat).status
+    state = _state("evaluation_target", cat, at)
     elapsed = (end - sent).days
+    active = state.status == "active"
+    days = rule["days"] if active else None
+    flags = status_flags(state.status) + (["review_needed"] if state.review_needed else [])
     return RuleResult(
-        rule_id=rule["id"], value=sent + timedelta(days=rule["days"]), unit="date",
-        formula="sent_for_evaluation + 15 days",
+        rule_id=rule["id"], value=sent + timedelta(days=days) if active else None, unit="date",
+        formula=f"sent_for_evaluation + {days} days" if active else "inactive: no target until a person validates the rule",
         inputs={"sent_for_evaluation": sent, "evaluation_report": evaluation_report, "as_of": as_of},
-        source=rule["source"], kind=rule["kind"], status=status, flags=status_flags(status),
-        details={"evaluation_days": elapsed, "over_target": elapsed > rule["days"]},
+        source=rule["source"], kind=rule["kind"], status=state.status, flags=flags,
+        details={"evaluation_days": elapsed, "over_target": elapsed > days if active else None},
     )
 
 
@@ -177,8 +183,10 @@ def get_deadline(rule_id: str, cat: Catalogue | None = None) -> DeadlineRule:
     raw = cat.deadline(rule_id)  # KeyError if unknown
     state = _state(rule_id, cat)
     cited = _cited(state) if state.kind == "legal" else {}
+    gated = state.note is not None or raw.get("kind") == "internal" or state.review_needed
+    days = raw.get("days") if not gated or state.status == "active" else None  # an inactive internal rule gives no value
     return DeadlineRule(id=raw["id"], kind=raw["kind"], source=raw["source"], status=state.status,
-                        trigger=raw.get("trigger"), days=raw.get("days"), day_type=raw.get("day_type"),
+                        trigger=raw.get("trigger"), days=days, day_type=raw.get("day_type"),
                         rule=raw.get("rule"), **cited)
 
 
@@ -270,6 +278,10 @@ def deadline_for(rule_id: str, trigger: date | datetime, suspensions: list[Suspe
                           formula="reading of the rule (period or ceiling) not established; no legal date",
                           flags=status_flags(status) + ["legal_reading_pending"], details=dict(cited))
     days = raw.get("special_case_days") if special_case else rule.days
+    if days is None and not special_case and raw.get("days") is not None:  # an inactive internal rule: no value
+        return RuleResult(**base, value=None, status=status,
+                          formula="inactive internal rule: no value until a person validates it",
+                          flags=status_flags(status) + ["internal_rule_inactive"], details=dict(cited))
     if days is None:
         return RuleResult(**base, value=None, status=status,
                           formula=f"no uniform period: {rule.rule or 'set case by case'}",

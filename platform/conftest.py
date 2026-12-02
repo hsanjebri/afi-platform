@@ -147,6 +147,16 @@ def _fresh_rule_confirmations():
     """Every test starts without rule confirmations: ids restart from 1 and no confirmation leaks between tests."""
     from modules.proc_rules import confirmations
     confirmations._reset_memory_store()
+    from modules.proc_rules import decisions
+    decisions._reset_memory_store()
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _fresh_legal_notes():
+    """Every test starts without internal notes or amendment links: ids restart from 1."""
+    from modules.proc_legal import notes
+    notes._reset_memory_store()
     yield
 
 

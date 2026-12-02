@@ -36,7 +36,7 @@ def test_report_moves_lot_to_evaluated_and_keeps_trace(repo):
     assert (rec.id, rec.status_before, rec.status_after, rec.previous) == (1, "under_evaluation", "evaluated", None)
     t = repo.lots["12"]
     assert t.status == "evaluated" and t.evaluation_report == datetime(2026, 11, 27)
-    assert t.evaluation_days == 86 and t.dg_authorization_needed is True
+    assert t.evaluation_days == 86 and t.dg_authorization_needed is None  # the DG rule is not validated (#62)
     assert list_events("12", repo) == [rec] and seen[0].payload["lot_id"] == "12"
 
 

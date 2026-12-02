@@ -26,6 +26,10 @@ DELIVERY_RECORDERS: frozenset[Role] = frozenset({"procurement_officer", "technic
 # the regulatory watch: who reads the items, and who decides on them (kept equal to proc_watch by a test)
 WATCH_READERS: frozenset[Role] = frozenset({"legal_admin", "director_general", "procurement_officer"})
 WATCH_VALIDATORS: frozenset[Role] = frozenset({"legal_admin"})
+# internal rules (#62): who decides on them (kept equal to proc_rules.INTERNAL_ROLES by a test) and who records
+# AFI's internal notes and amendment links (the legal administrator)
+INTERNAL_RULE_DECIDERS: frozenset[Role] = frozenset({"legal_admin", "director_general"})
+LEGAL_RECORDERS: frozenset[Role] = frozenset({"legal_admin"})
 # who reads the web sources queue and decides on a flagged page
 SOURCE_REVIEWERS: frozenset[Role] = frozenset({"dalila_admin"})
 # who confirms the activity rules of a zone, and who may read and check them
@@ -136,6 +140,16 @@ POLICY: dict[tuple[str, str], Rule] = {
     ("GET", "/legal/texts"): READ_TENDERS | {"legal_admin"},
     ("GET", "/legal/texts/{text_id}/articles/{article}"): READ_TENDERS | {"legal_admin"},
     ("GET", "/legal/search"): READ_TENDERS | {"legal_admin"},
+    ("GET", "/legal/notes"): READ_TENDERS | {"legal_admin"},
+    ("POST", "/legal/notes"): LEGAL_RECORDERS,
+    ("POST", "/legal/notes/{note_id}/receive"): LEGAL_RECORDERS,
+    ("GET", "/legal/amendments/{text_id}"): READ_TENDERS | {"legal_admin"},
+    ("POST", "/legal/amendments/{text_id}"): LEGAL_RECORDERS,
+    ("GET", "/rules/internal"): READ_TENDERS | {"legal_admin"},
+    ("GET", "/rules/internal/{rule_id}/decisions"): READ_TENDERS | {"legal_admin"},
+    ("POST", "/rules/internal/{rule_id}/validate"): INTERNAL_RULE_DECIDERS,
+    ("POST", "/rules/internal/{rule_id}/deactivate"): INTERNAL_RULE_DECIDERS,
+    ("POST", "/rules/internal/{rule_id}/undo"): INTERNAL_RULE_DECIDERS,
     ("GET", "/dashboard/rassed"): READ_TENDERS,
     ("GET", "/exports/tracking"): EXPORT_TRACKING,
     ("GET", "/dashboard/dalila"): DALILA_INSIGHT_READERS,
