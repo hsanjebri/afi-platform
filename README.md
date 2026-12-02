@@ -1,3 +1,57 @@
+<div align="center">
+
+# 🏗️ AFI Platform — Rassed &amp; Dalila
+
+**Procurement co-pilot for Tunisia's Agence Foncière Industrielle: track tenders, predict offer expiry, schedule commissions, explain the rules with sources.**
+
+[![Tests](https://github.com/hsanjebri/afi-platform/actions/workflows/tests.yml/badge.svg)](https://github.com/hsanjebri/afi-platform/actions/workflows/tests.yml)
+![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
+![Next.js](https://img.shields.io/badge/Next.js-000000?logo=nextdotjs&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-PostGIS%20%2B%20pgvector-4169E1?logo=postgresql&logoColor=white)
+![Docker](https://img.shields.io/badge/Docker-2496ED?logo=docker&logoColor=white)
+![OR-Tools](https://img.shields.io/badge/OR--Tools-CP--SAT-4285F4?logo=google&logoColor=white)
+
+</div>
+
+## ✨ At a glance
+
+| | |
+|---|---|
+| ⏱️ **J120 offer-expiry risk** | Monte Carlo simulation of the critical path warns the Direction générale before an offer lapses. |
+| 🧮 **CP-SAT commission scheduler** | Operations research decides which tender to treat first, with "what if" scenarios. |
+| 📚 **Rules with sources** | Thresholds, deadlines and penalties live in a versioned YAML catalogue and are cited, never invented by an LLM. |
+| 🛡️ **Human in the loop** | The agent prepares, a human decides: no award, approval, signature or payment without explicit confirmation. |
+| 🗣️ **Multilingual** | French, English, Arabic, Arabizi and Derja through language detection, rewriting and voice. |
+| 🔒 **Privacy by design** | Personal data stripped before any model call; confidential data never leaves for an external model. |
+
+**Golden rule:** facts come from code, choices from decision models, words from the LLM.
+
+## 🧭 Architecture
+
+```mermaid
+flowchart LR
+  Web[Web - Next.js] --> API
+  Mobile[Mobile - Expo] --> API
+  Voice[Voice - LiveKit] --> API
+  subgraph Platform[Modular monolith - FastAPI]
+    API --> Guards[guards]
+    Guards --> Inference[inference]
+    API --> Proc[proc_contracts / proc_rules / proc_legal]
+    Proc --> OR[proc_or - Monte Carlo + CP-SAT]
+    API --> Retrieval[retrieval]
+  end
+  Platform --> PG[(PostgreSQL + PostGIS + pgvector)]
+  Platform --> Redis[(Redis)]
+  Worker[Celery worker - daily alerts 07:00] --> Redis
+  Worker --> PG
+```
+
+---
+
+<details>
+<summary><b>🇫🇷 Documentation détaillée (cliquer pour ouvrir)</b></summary>
+
 # AFI Platform — Dalila et Rassed
 
 Monorepo de la plateforme commune de l'équipe pour l'AFI (Agence Foncière Industrielle), hackathon
@@ -441,3 +495,6 @@ Les données ne bougent pas ; seuls les index sont reconstruits. Un volume neuf 
   documentation en français.
 - Chaque règle et chaque calcul a un test, limites comprises (dont le plafond de 5 %).
 - Une branche par grande fonctionnalité (`feat/...`), petits commits, fusion par pull request.
+
+
+</details>
