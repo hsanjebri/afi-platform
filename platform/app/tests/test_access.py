@@ -42,6 +42,9 @@ DRAFT_ROUTES = [
     ("GET", "/drafts"), ("GET", "/drafts/{draft_id}"), ("GET", "/drafts/{draft_id}/document"),
     ("POST", "/drafts/reminders"), ("POST", "/drafts/dg-syntheses"), ("POST", "/drafts/{draft_id}/edit"),
     ("POST", "/drafts/{draft_id}/validate"), ("POST", "/drafts/{draft_id}/discard"),
+    ("POST", "/minutes/drafts"), ("POST", "/minutes/recordings"),
+    ("POST", "/minutes/drafts/{draft_id}/steps/{index}/confirm"),
+    ("POST", "/minutes/drafts/{draft_id}/steps/{index}/reject"),
 ]
 EXECUTION_ROUTES = [
     ("GET", "/execution/penalties"), ("GET", "/execution/exposure"),
@@ -72,7 +75,7 @@ DALILA_MAP_ROUTES = [
 DALILA_INSIGHT_ROUTES = [("GET", "/dashboard/dalila"), ("GET", "/dashboard/dalila/phase-two")]
 SAMPLE_PARAMS = {"n": "1", "lot_id": "1.1", "alert_id": "abc", "event_id": "abc", "draft_id": "999", "ref": "S-404",
                  "text_id": "fictif-x", "article": "1", "item_id": "999", "document_id": "999", "zone_code": "999",
-                 "module": "proc_or"}
+                 "module": "proc_or", "index": "0"}
 GUARDED = sorted(key for key, rule in POLICY.items() if rule != PUBLIC)
 NON_PUBLIC_NON_ADMIN = [key for key in GUARDED if key[1] not in ("/auth/me", "/auth/logout")]
 
@@ -317,6 +320,12 @@ LITERAL_MATRIX: dict[tuple[str, str], object] = {
     ("POST", "/drafts/opening-checklists"): _PLAN,
     ("POST", "/drafts/opening-minutes"): _PLAN,
     ("POST", "/drafts/dg-syntheses"): _PLAN,
+    ("POST", "/minutes/drafts"): _PLAN,
+    ("POST", "/minutes/recordings"): _PLAN,
+    ("POST", "/minutes/drafts/{draft_id}/steps/{index}/confirm"): frozenset({"procurement_officer",
+                                                                             "committee_secretariat"}),
+    ("POST", "/minutes/drafts/{draft_id}/steps/{index}/reject"): frozenset({"procurement_officer",
+                                                                            "committee_secretariat"}),
     ("POST", "/drafts/{draft_id}/edit"): _PLAN,
     ("POST", "/drafts/{draft_id}/validate"): frozenset({"procurement_officer", "director_general"}),
     ("POST", "/drafts/{draft_id}/discard"): frozenset({"procurement_officer", "director_general"}),

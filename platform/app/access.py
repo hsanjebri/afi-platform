@@ -125,6 +125,13 @@ POLICY: dict[tuple[str, str], Rule] = {
     ("POST", "/drafts/{draft_id}/edit"): DRAFT_EDITORS,
     ("POST", "/drafts/{draft_id}/validate"): DRAFT_VALIDATORS,
     ("POST", "/drafts/{draft_id}/discard"): DRAFT_VALIDATORS,
+    # commission minutes from a transcript (#89): confirming a date records it, so only who may record an event
+    ("POST", "/minutes/drafts"): DRAFT_EDITORS,
+    ("POST", "/minutes/recordings"): DRAFT_EDITORS,
+    ("POST", "/minutes/drafts/{draft_id}/steps/{index}/confirm"): frozenset({"procurement_officer",
+                                                                             "committee_secretariat"}),
+    ("POST", "/minutes/drafts/{draft_id}/steps/{index}/reject"): frozenset({"procurement_officer",
+                                                                            "committee_secretariat"}),
     ("GET", "/execution/penalties"): READ_TENDERS | {"legal_admin"},
     ("GET", "/execution/exposure"): READ_TENDERS | {"legal_admin"},
     ("GET", "/execution/contracts/{ref}/deliveries"): READ_TENDERS,

@@ -567,6 +567,51 @@ def _dalila_weekly_brief(doc, f: dict) -> None:
     doc.add_paragraph(DALILA_SCOPE_NOTE.format(k=_dash(f.get("min_sessions"))))
 
 
+COMMISSION_SCOPE_NOTE = ("Ce procès-verbal est un projet tiré d'un enregistrement : les propos sont cités tels quels, sans "
+                         "interprétation. Rassed ne déduit aucun avis et ne propose ni attribution ni élimination. Les "
+                         "dates proposées ne sont enregistrées qu'après confirmation d'une personne.")
+LIFECYCLE_STEP_FR = {"tuneps_insertion": "insertion sur TUNEPS", "opening": "ouverture des plis",
+           "sent_for_evaluation": "envoi pour évaluation", "evaluation_report": "rapport d'évaluation",
+           "commission_submission": "soumission à la commission",
+           "commission_file_complete": "dossier complet reçu par la commission", "board_date": "séance du conseil",
+           "signature_date": "signature"}
+PROPOSAL_STATUS_FR = {"proposed": "proposée, en attente d'une personne", "confirmed": "confirmée",
+                      "rejected": "rejetée"}
+
+
+def _commission_minutes(doc, f: dict) -> None:
+    doc.add_paragraph("Procès-verbal de séance de commission")
+    doc.add_paragraph(f"Instance : {_held(f.get('session_body'))}")
+    doc.add_paragraph(f"Date de la séance : {_held_date(f.get('held_on'))}")
+    doc.add_paragraph("Lots examinés : " + (", ".join(f.get("lot_ids") or []) or BLANK))
+    doc.add_paragraph(f"Membres présents : {BLANK}")
+    doc.add_paragraph("Propos relevés (cités tels quels)")
+    statements = f.get("statements") or []
+    for item in statements:
+        stamp = f"[{item['at']}] " if item.get("at") else ""
+        doc.add_paragraph(f"{stamp}« {item['text']} »")
+    if not statements:
+        doc.add_paragraph(f"Aucun propos relevé : {BLANK}")
+    doc.add_paragraph("Dates proposées pour le suivi des étapes")
+    steps = f.get("proposed_steps") or []
+    if steps:
+        table = doc.add_table(rows=1, cols=4)
+        for cell, name in zip(table.rows[0].cells, ("Lot", "Étape", "Date", "État")):
+            cell.text = name
+        for item in steps:
+            values = (item["lot_id"], LIFECYCLE_STEP_FR.get(item["step"], item["step"]), _date_fr(item["on"]),
+                      PROPOSAL_STATUS_FR.get(item["status"], item["status"]))
+            for cell, value in zip(table.add_row().cells, values):
+                cell.text = value
+    else:
+        doc.add_paragraph("Aucune date proposée.")
+    if f.get("observations"):
+        doc.add_paragraph(f["observations"])
+    doc.add_paragraph(COMMISSION_SCOPE_NOTE)
+    doc.add_paragraph("Signatures des membres de la commission : à apposer à la main après validation")
+    doc.add_paragraph(BLANK)
+
+
 def build_docx(draft: Draft) -> bytes:
     doc = Document()
     doc.core_properties.author = "Rassed"
@@ -579,7 +624,8 @@ def build_docx(draft: Draft) -> bytes:
     {"reminder_letter": _reminder, "penalty_letter": _penalty, "opening_checklist": _opening_checklist,
      "opening_minutes": _opening_minutes, "dg_synthesis": _dg_synthesis,
      "preparation_checklist": _preparation_checklist, "weekly_brief": _weekly_brief,
-     "formal_notice": _formal_notice, "dalila_weekly_brief": _dalila_weekly_brief}[draft.kind](doc, draft.fields)
+     "formal_notice": _formal_notice, "dalila_weekly_brief": _dalila_weekly_brief,
+     "commission_minutes": _commission_minutes}[draft.kind](doc, draft.fields)
     _banner(doc, draft)
     out = io.BytesIO()
     doc.save(out)

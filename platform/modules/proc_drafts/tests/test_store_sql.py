@@ -159,6 +159,14 @@ def test_dalila_weekly_brief_kind_accepted_by_check(s):
     assert again.id == draft.id          # the one-pending rule is the idempotency of the Monday job
 
 
+def test_commission_minutes_kind_accepted_by_check(s):
+    fields = {name: None for name in REQUIRED_FIELDS["commission_minutes"]} | {"observations": ""}
+    draft = service.create_draft("commission_minutes", "minutes:2026-11-20:1.1", "PV de commission", fields,
+                                 now=NOW, store=s)
+    assert draft.kind == "commission_minutes"
+    assert s.get(draft.id).kind == "commission_minutes"
+
+
 @pytest.mark.parametrize("kind", ["opening_checklist", "opening_minutes"])
 def test_opening_kinds_round_trip(kind, s, monkeypatch):
     lots = [contracts.TenderLot(id=f"7.{i}", n=7, lot_index=i, lot=f"Lot fictif {i}", reference="REF-FICTIVE-X",
