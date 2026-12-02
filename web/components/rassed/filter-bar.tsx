@@ -32,8 +32,17 @@ const INVALID_LABELS: Record<string, string> = {
   step: "step",
 };
 
-function optionLabel(option: FilterOption, t: Translate): string {
-  return `${option.value === "unset" ? t("filters.unset") : option.value} (${option.count})`;
+/** Procedure codes from the API, shown with the chart legend's labels. */
+const PROCEDURES = new Set(["ordinary", "simplified", "framework"]);
+
+function optionLabel(name: string, option: FilterOption, t: Translate): string {
+  const text =
+    option.value === "unset"
+      ? t("filters.unset")
+      : name === "procedure" && PROCEDURES.has(option.value)
+        ? t(`procedure.${option.value}`)
+        : option.value;
+  return `${text} (${option.count})`;
 }
 
 export function FilterBar({ filters, options, step, invalid, locale, t }: FilterBarProps) {
@@ -62,7 +71,7 @@ export function FilterBar({ filters, options, step, invalid, locale, t }: Filter
                 <option value="">{t("filters.all")}</option>
                 {options[optionsKey].map((option) => (
                   <option key={option.value} value={option.value}>
-                    {optionLabel(option, t)}
+                    {optionLabel(name, option, t)}
                   </option>
                 ))}
               </select>

@@ -171,3 +171,18 @@ détail (voir garde-fou 3). La recherche répond aussi 503 quand l'index est inc
 app/tests/test_api_legal_unavailable.py app/tests/test_legal_through_retrieval.py` ; les garde-fous sont couverts
 par `modules/proc_legal/tests/test_import_safeguards.py`, `test_store_unavailable.py` et les deux fichiers
 `*_safeguards.py` / `*_unavailable.py` de `app/tests/`. `test_legal_through_retrieval.py` a besoin de PostgreSQL et traverse le vrai module `retrieval` avec l'embedder factice déterministe.
+
+## Corpus chargé en local (e2e, 29/11/2026)
+
+`platform/scripts/build_legal_corpus.py` transforme les originaux téléchargés (hors dépôt, dossier `corpus/` ignoré
+par git) en fichiers YAML pour `rassed import-legal`, par nettoyages **mécaniques uniquement** (NFKC, kashida,
+parenthèses inversées par l'extraction RTL, en-têtes du JORT, espace manquant dans « الفصل9 ») :
+
+- décret n° 2014-1039 du 13 mars 2014 (arabe, JORT n° 22) : 194 articles, version d'origine **non consolidée**
+  (les modifications ultérieures ne sont pas chargées) ;
+- guide d'accès des PME aux marchés publics (français, décembre 2016) : 40 sections, `recommendation` ;
+- note AFI « غرامات التأخير » : 1 article, rang `circular`, étiquette `recommendation` (le catalogue n'accepte pas
+  `internal` pour un texte du corpus).
+
+L'indexation demande `OLLAMA_BASE_URL=http://localhost:11434/v1` (le suffixe `/v1` est requis : l'adaptateur appelle
+`/embeddings` compatible OpenAI) et le modèle `bge-m3`.

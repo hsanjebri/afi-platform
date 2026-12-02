@@ -877,3 +877,14 @@
     flex-direction: column;
   }
 }
+
+.workspace .brief-asked {
+  margin: 0 0 0.75rem;
+  font-weight: 600;
+}
+
+.workspace .save-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.5rem;
+}

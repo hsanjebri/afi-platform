@@ -10,7 +10,7 @@ import logging
 from kernel.health import ModuleHealth
 from modules.agent import contract as agent
 from modules.grounding import contract as grounding
-from modules.proc_assistant import briefing, code_answer, execution_figures, languages, tools
+from modules.proc_assistant import briefing, code_answer, execution_figures, languages, local_router, tools
 from modules.proc_assistant.contract import (
     BriefingReply, BriefingRequest, DraftRef, ReminderAlertNotFound, ReminderNotAllowed, ReminderRejected,
 )
@@ -46,21 +46,25 @@ def _reminder(request: BriefingRequest, actor_id: str, actor_roles: frozenset[st
                        label=DRAFT_LABEL[lang_of(language)]))
 
 
-def _no_model_reply(reply_language: str, agent_language: str, *, can_read_risk: bool) -> BriefingReply:
-    """The route call could not reach a local model: the at-risk answer is built by code, inside a boundary.
-    A role outside RISK_READERS gets no risk line: the tool is not called at all (#162)."""
+def _no_model_reply(reply_language: str, agent_language: str, *, can_read_risk: bool,
+                    question: str | None = None, topic: str | None = None) -> BriefingReply:
+    """The route call could not reach a local model: code picks the tool from the topic or the question's tender
+    number and keywords (local_router), inside a boundary. A role outside RISK_READERS gets no risk line: the tool
+    is not called at all (#162)."""
     if not can_read_risk:
         return BriefingReply(text=briefing.TEXTS["unavailable"][agent_language], outcome="unavailable",
                              language=reply_language, route=None, model_written=False)
+    route = "at_risk"
     try:
-        output = tools.lots_at_risk(language=agent_language)
-        text = code_answer.render(output, agent_language, "no_model")
+        route, output = local_router.answer(question, topic, agent_language)
+        text = (code_answer.render(output, agent_language, "no_model") if route == "at_risk"
+                else local_router.render(output, agent_language))
         outcome = "code_answer"
     except Exception as exc:
-        log.warning("direct at-risk call failed: %s", type(exc).__name__)
+        log.warning("direct %s call failed: %s", route, type(exc).__name__)
         text = briefing.TEXTS["tool_failed"][agent_language]
         outcome = "tool_failed"
-    return BriefingReply(text=text, outcome=outcome, language=reply_language, route="at_risk",
+    return BriefingReply(text=text, outcome=outcome, language=reply_language, route=route,
                          model_written=False)
 
 
@@ -101,7 +105,8 @@ def _ask(request: BriefingRequest, on_reply=None, *, can_read_risk: bool) -> Bri
         elif reply.outcome == "fallback":
             result = _code_reply(reply, reply_language, agent_language, "fallback", [])
         elif reply.outcome == "unavailable" and reply.route is None:
-            result = _no_model_reply(reply_language, agent_language, can_read_risk=can_read_risk)
+            result = _no_model_reply(reply_language, agent_language, can_read_risk=can_read_risk,
+                                     question=resolved.question, topic=request.topic)
             result.trace = reply.trace
         else:
             result = BriefingReply(text=reply.text, outcome=reply.outcome, language=reply_language,

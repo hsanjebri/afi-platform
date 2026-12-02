@@ -1,3 +1,4 @@
+import { localiseDays } from "@/components/rassed/briefing-reply";
 import { getLocale, getTranslations } from "next-intl/server";
 import "../drafts.css";
 import { Link } from "@/i18n/navigation";
@@ -6,6 +7,7 @@ import {
   canDecide,
   canEdit,
   computedEntries,
+  sourceText,
   editableFields,
   parseDraftId,
   parseTarget,
@@ -87,7 +89,12 @@ export default async function DraftDetail({ params, searchParams }: PageProps<"/
           </h3>
           <dl className="draft-facts">
             {computedEntries(draft).map(([key, value]) => {
-              const lines = valueLines(value);
+              const lines =
+                key === "source" && typeof value === "string"
+                  ? [sourceText(value, locale === "ar" ? "ar" : "fr")]
+                  : key === "days_left" && typeof value === "number"
+                    ? [value < 0 ? t("drafts.overdueDays", { days: -value }) : value === 0 ? t("drafts.dueToday") : t("drafts.daysLeftValue", { days: value })]
+                    : valueLines(value).map((l) => localiseDays(l, locale === "ar" ? "ar" : "fr"));
               return (
                 <div key={key}>
                   <dt>{label(key)}</dt>

@@ -198,3 +198,44 @@ export type Preparable = keyof typeof PREPARABLE;
 export function isPreparable(value: unknown): value is Preparable {
   return typeof value === "string" && value in PREPARABLE;
 }
+
+/** The rule catalogue writes its `source` in English; these are the same sources for a reader, per locale. */
+const SOURCE_TEXT: Record<string, { fr: string; ar: string }> = {
+  "Tracking sheet: J120 = opening + 1 + 120 days": {
+    fr: "Fichier de suivi AFI : J120 = ouverture des plis + 1 + 120 jours",
+    ar: "ملف المتابعة للوكالة: J120 = تاريخ فتح العروض + 1 + 120 يوما",
+  },
+  "Tracking sheet: '15 jours de dépouillement' = sent for evaluation + 15 days": {
+    fr: "Fichier de suivi AFI : « 15 jours de dépouillement » = envoi en évaluation + 15 jours",
+    ar: "ملف المتابعة للوكالة: « 15 يوما للفرز » = تاريخ الإحالة على التقييم + 15 يوما",
+  },
+  "Tracking sheet: 'Une autorisation de la DG est requise' = Oui when evaluation > 15 days": {
+    fr: "Fichier de suivi AFI : « Une autorisation de la DG est requise » = Oui quand l’évaluation dépasse 15 jours",
+    ar: "ملف المتابعة للوكالة: « يتطلب ترخيص الإدارة العامة » = نعم إذا تجاوز التقييم 15 يوما",
+  },
+  "Procurement decree: article and version to confirm": {
+    fr: "Décret des marchés publics : article et version à confirmer",
+    ar: "أمر الصفقات العمومية: الفصل والصيغة في انتظار التأكيد",
+  },
+  "AFI spec / practice: list to confirm with AFI (article per document)": {
+    fr: "Cahier des charges et pratique de l’AFI : liste à confirmer avec l’AFI (article par pièce)",
+    ar: "كراس شروط الوكالة وممارستها: قائمة في انتظار التأكيد مع الوكالة (فصل لكل وثيقة)",
+  },
+};
+
+/** A rule source in the reader's language; « Art. 53 (amended version) » keeps its number. Unknown text stays as is. */
+export function sourceText(source: string, locale: "fr" | "ar"): string {
+  const known = SOURCE_TEXT[source];
+  if (known) return known[locale];
+  const art = /^Art\.\s*(\d+)(?:\s*\((.+)\))?$/.exec(source.trim());
+  if (!art) return source;
+  const note = art[2];
+  const noteText =
+    note === "amended version"
+      ? locale === "ar" ? "الصيغة المنقحة" : "version modifiée"
+      : note === "as quoted in the AFI spec, section IV"
+        ? locale === "ar" ? "كما ورد في كراس شروط الوكالة، الباب الرابع" : "tel que cité dans le cahier des charges de l’AFI, section IV"
+        : note;
+  const head = locale === "ar" ? `الفصل ${art[1]}` : `Article ${art[1]}`;
+  return noteText ? `${head} (${noteText})` : head;
+}

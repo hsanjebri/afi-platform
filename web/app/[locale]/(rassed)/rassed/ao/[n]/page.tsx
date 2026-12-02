@@ -16,6 +16,7 @@ import {
   type FileDraft,
   type FileLot,
   type RecordedEvent,
+  tunisToday,
 } from "@/lib/tender-file";
 import { canReadRecord, canRecordEntry, type ContractRecord, type RecordedEntry } from "@/lib/contract-record";
 import { canEditLocation, knownValues, type PlanLinkDecision, type TenderLocation } from "@/lib/rassed-tools";
@@ -105,7 +106,7 @@ export default async function TenderFile({ params, searchParams }: PageProps<"/[
   const missingPieces = loadedRecords.reduce((sum, r) => sum + r.missing_phases.length, 0);
   const riskByLot = new Map((risk?.lots ?? []).map((r) => [r.lot_id, r]));
   const mayRecord = canRecord(user?.roles ?? []);
-  const today = new Date().toISOString().slice(0, 10);
+  const today = tunisToday();
 
   const dateFmt = new Intl.DateTimeFormat(locale === "ar" ? "ar-TN" : "fr-TN", { dateStyle: "medium", timeZone: "UTC" });
   const date = (iso: string) => dateFmt.format(new Date(`${iso.slice(0, 10)}T00:00:00Z`));

@@ -122,6 +122,11 @@ export interface MilestoneRow {
 
 const DAY_MS = 86_400_000;
 
+/** Today's calendar day at AFI (Africa/Tunis), as YYYY-MM-DD: every day count on the screens starts here. */
+export function tunisToday(now: Date = new Date()): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Tunis", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+}
+
 export function daysBetween(fromIso: string, toIso: string): number {
   return Math.round((Date.parse(`${toIso}T00:00:00Z`) - Date.parse(`${fromIso}T00:00:00Z`)) / DAY_MS);
 }

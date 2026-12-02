@@ -378,7 +378,15 @@ def test_article_found_and_unknown():
 def test_search_passes_confidential():
     rec = Recorder(search=lambda query, **kw: rec.search_calls.append({"query": query, **kw}) or [])
     search_facts("une question", lang="ar", ports=rec.ports)
-    assert rec.search_calls == [{"query": "une question", "k": 3, "language": "ar", "level": "confidential"}]
+    assert rec.search_calls == [{"query": "une question", "k": 3, "language": "ar", "level": "confidential"},
+                                {"query": "une question", "k": 2, "language": "fr", "level": "confidential"}]
+
+
+def test_an_arabic_question_on_the_french_screen_searches_the_arabic_texts_first():
+    rec = Recorder(search=lambda query, **kw: rec.search_calls.append({"query": query, **kw}) or [])
+    search_facts("متى يمكن فسخ الصفقة ؟", lang="fr", ports=rec.ports)
+    assert [c["language"] for c in rec.search_calls] == ["ar", "fr"]
+    assert all(c["level"] == "confidential" for c in rec.search_calls)
 
 
 def test_search_hits_keep_their_label_and_empty_unavailable_are_said():

@@ -17,6 +17,7 @@ from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.types import UserDefinedType
 
 from kernel.config import get_settings
+from modules.retrieval.stopwords import content_lexemes
 
 SCHEMA = "retrieval"
 Key = tuple[str, int]
@@ -229,11 +230,11 @@ class Snapshot:
 
     def text_candidates(self, query: str, ref: Ref, filters: dict | None, limit: int) -> list[Candidate]:
         def work():
-            lexemes = sorted(
+            lexemes = content_lexemes(sorted(
                 r[0] for r in self._conn.execute(
                     text("SELECT unnest(tsvector_to_array(to_tsvector('simple', :q)))"), {"q": query}
                 )
-            )
+            ))
             if not lexemes:
                 return []
             tsq = " | ".join("'" + x.replace("\\", "\\\\").replace("'", "''") + "'" for x in lexemes)

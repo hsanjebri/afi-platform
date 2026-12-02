@@ -72,6 +72,8 @@ export interface PenaltyLine {
     amount_excl_vat: string;
     due: string;
     physical_progress: string | null;
+    /** Validated suspension days: they push the contractual end, as in the analysis. */
+    suspension_days?: number;
     delivered?: string | null;
     delivered_source?: "sample" | "recorded" | null;
     payments?: { paid_on: string; amount_excl_vat: string }[];
@@ -181,4 +183,13 @@ export function money(value: string, locale: "fr" | "ar"): string {
     minimumFractionDigits: 3,
     maximumFractionDigits: 3,
   }).format(Number(value));
+}
+
+/** The contractual end once validated suspensions are added: the date the analysis shows as « fin contractuelle ». */
+export function extendedDue(due: string, suspensionDays: number | undefined): string {
+  const days = suspensionDays ?? 0;
+  if (days <= 0) return due;
+  const d = new Date(`${due.slice(0, 10)}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
 }

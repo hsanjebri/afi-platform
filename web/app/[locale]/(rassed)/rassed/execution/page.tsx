@@ -5,6 +5,7 @@ import { Link } from "@/i18n/navigation";
 import { ApiUnavailable, apiGet, apiPost } from "@/lib/api";
 import {
   decimal,
+  extendedDue,
   money,
   parseQuery,
   ruler,
@@ -203,7 +204,10 @@ export default async function ExecutionAnalysisScreen({ searchParams }: PageProp
                       )}
                     </td>
                     <td>
-                      {day(l.contract.due)}
+                      {day(extendedDue(l.contract.due, l.contract.suspension_days))}
+                      {(l.contract.suspension_days ?? 0) > 0 && (
+                        <span className="exec-note"> {t("suspended", { n: l.contract.suspension_days ?? 0 })}</span>
+                      )}
                       <span className="exec-late-days">{t("portfolio.daysLate", { n: l.days_late })}</span>
                     </td>
                     <td>
